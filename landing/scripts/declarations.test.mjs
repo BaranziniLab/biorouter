@@ -17,6 +17,7 @@ import {
   ORDINARY_FILES,
   SHARED_FOLDERS,
   buildDeclarations,
+  buildSkillReleases,
   credentialRowRefusal,
   credentialsSourceFailures,
   extensionEntryRefusal,
@@ -27,6 +28,8 @@ import {
   parseDeclarations,
   programRefusal,
   serializeDeclarations,
+  skillReleaseAddress,
+  skillRowRefusal,
   storeGlobRefusal,
   tokenCommandRefusal,
   toolKindRowRefusal,
@@ -40,7 +43,7 @@ const want = (c) => (c.ok ? null : c.refused);
 
 test('the case table is format 1, holds both outcomes of every group, and names its limits', () => {
   assert.equal(CASES.format, 1);
-  for (const group of ['store_globs', 'programs', 'token_commands', 'credential_rows', 'tool_kind_rows', 'extension_entries']) {
+  for (const group of ['store_globs', 'programs', 'token_commands', 'credential_rows', 'tool_kind_rows', 'extension_entries', 'skill_rows']) {
     const cases = CASES[group];
     assert.ok(cases.some((c) => c.ok === true), `${group} has a passing case`);
     assert.ok(cases.some((c) => typeof c.refused === 'string'), `${group} has a refused case`);
@@ -109,10 +112,40 @@ test('documents: every case in the shared table', () => {
   for (const c of CASES.documents) {
     const res = parseDeclarations(JSON.stringify(c.document));
     assert.equal(res.refused ?? null, want(c), c.label);
-    if (c.kept) assert.deepEqual(res.kept, { extensions: c.kept.extensions, tool_kinds: c.kept.tool_kinds, credentials: c.kept.credentials }, c.label);
+    if (c.kept) {
+      assert.deepEqual(
+        { extensions: res.kept.extensions, tool_kinds: res.kept.tool_kinds, credentials: res.kept.credentials },
+        { extensions: c.kept.extensions, tool_kinds: c.kept.tool_kinds, credentials: c.kept.credentials },
+        c.label,
+      );
+      if (c.kept.skills) assert.deepEqual(res.kept.skills, c.kept.skills, c.label);
+    }
   }
   for (const c of CASES.document_texts) assert.equal(parseDeclarations(c.text).refused, c.refused, c.label);
   assert.equal(parseDeclarations(' '.repeat(LIMITS.document_bytes + 1)).refused, 'too-large');
+});
+
+test('skill rows: every case in the shared table', () => {
+  for (const c of CASES.skill_rows) assert.equal(skillRowRefusal(c.id, c.row), want(c), `${c.id} ${JSON.stringify(c.row).slice(0, 120)}`);
+});
+
+test('skill release addresses: one pinned address per id, never read from data', () => {
+  for (const c of CASES.skill_release_addresses) assert.equal(skillReleaseAddress(c.id), c.address);
+});
+
+test('a malformed skills value drops the skill rows and never the document', () => {
+  const good = CASES.credential_rows.find((c) => c.ok).row;
+  for (const skills of [[], 'x', 7, null]) {
+    const res = parseDeclarations(JSON.stringify({ format: 1, credentials: [good], skills }));
+    assert.equal(res.refused, undefined);
+    assert.deepEqual(res.kept.credentials, [good.id]);
+    assert.deepEqual(res.kept.skills, []);
+    assert.deepEqual(res.dropped, [{ field: 'skills', key: '*', reason: 'skills' }]);
+  }
+  const many = Object.fromEntries(Array.from({ length: LIMITS.skill_rows + 1 }, (_, i) => [`example-${i}`, CASES.skill_rows[0].row]));
+  const res = parseDeclarations(JSON.stringify({ format: 1, skills: many }));
+  assert.equal(res.refused, undefined);
+  assert.deepEqual(res.dropped, [{ field: 'skills', key: '*', reason: 'skill_rows' }]);
 });
 
 test('an unknown field in a row is ignored and the row still applies', () => {
@@ -153,7 +186,8 @@ const exampleSources = () => ({
 
 test('declarations.json carries each min_biorouter and credential row, sorted, and nothing else', () => {
   const built = buildDeclarations(exampleSources());
-  assert.deepEqual(Object.keys(built), ['format', 'extensions', 'tool_kinds', 'credentials']);
+  assert.deepEqual(Object.keys(built), ['format', 'extensions', 'tool_kinds', 'credentials', 'skills']);
+  assert.deepEqual(built.skills, {});
   assert.equal(built.format, DECLARATIONS_FORMAT);
   assert.deepEqual(built.extensions, { 'example-alpha': { min_biorouter: '1.90.0' }, 'example-zeta': { min_biorouter: '1.95.0' } });
   assert.deepEqual(built.tool_kinds, []);
@@ -166,6 +200,37 @@ test('declarations.json carries each min_biorouter and credential row, sorted, a
   });
   const res = parseDeclarations(serializeDeclarations(built));
   assert.deepEqual(res.dropped, []);
+});
+
+const SHA = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const exampleSkills = () => ({
+  format: 2,
+  items: [
+    { id: 'example-zeta', version: '1.0.0', kind: 'skill', status: 'active', release: { tag: 'skill-example-zeta', asset: 'example-zeta.zip', sha256: SHA } },
+    { id: 'example-pack', version: '2.1.0', kind: 'bundle', status: 'active', components: { 'example-b': {}, 'example-a': {} }, release: { tag: 'skill-example-pack', asset: 'example-pack.zip', sha256: SHA } },
+    { id: 'example-old', version: '1.1.0', kind: 'skill', status: 'superseded_by:example-zeta', release: { tag: 'skill-example-old', asset: 'example-old.zip', sha256: SHA } },
+    { id: 'example-shipped', version: '1.1.1', kind: 'skill', status: 'superseded_by:builtin:develop-biorouter-skill', release: { tag: 'skill-example-shipped', asset: 'example-shipped.zip', sha256: SHA } },
+    { id: 'example-gone', version: '1.0.2', kind: 'skill', status: 'retired', release: { tag: 'skill-example-gone', asset: 'example-gone.zip', sha256: SHA } },
+    { id: 'example-dead-end', version: '1.0.0', kind: 'skill', status: 'superseded_by:example-gone', release: { tag: 'skill-example-dead-end', asset: 'example-dead-end.zip', sha256: SHA } },
+    { id: 'example-unreleased', version: '1.0.0', kind: 'skill', status: 'active' },
+  ],
+});
+
+test('the skills map: one row per released skill, sorted, statuses translated, no address', () => {
+  const skills = buildSkillReleases(exampleSkills());
+  assert.deepEqual(Object.keys(skills), ['example-gone', 'example-old', 'example-pack', 'example-shipped', 'example-zeta']);
+  assert.deepEqual(skills['example-pack'], { version: '2.1.0', sha256: SHA, kind: 'bundle', status: 'active', components: ['example-a', 'example-b'] });
+  assert.deepEqual(skills['example-old'], { version: '1.1.0', sha256: SHA, kind: 'skill', status: 'superseded', replacement: 'example-zeta' });
+  assert.equal(skills['example-shipped'].replacement, 'builtin:develop-biorouter-skill');
+  assert.deepEqual(skills['example-gone'], { version: '1.0.2', sha256: SHA, kind: 'skill', status: 'retired' });
+  assert.equal(skills['example-dead-end'], undefined, 'a replacement that is not active is dropped');
+  assert.ok(!JSON.stringify(skills).includes('https://'), 'no address is ever written');
+  const reversed = exampleSkills();
+  reversed.items.reverse();
+  assert.equal(JSON.stringify(buildSkillReleases(reversed)), JSON.stringify(skills));
+  const bad = exampleSkills();
+  bad.items[0].version = 'v1';
+  assert.throws(() => buildSkillReleases(bad), /floors/);
 });
 
 test('the build is deterministic: input order never changes a byte', () => {
@@ -203,12 +268,14 @@ test('declarations.json is deterministic and current', () => {
   const sources = {
     extensions: readJson('catalog/extensions.json'),
     credentials: readJson('catalog/credentials.json'),
+    skills: readJson('catalog/skills.json'),
   };
   const committed = readFileSync(join(LANDING, 'declarations.json'), 'utf8');
   assert.equal(serializeDeclarations(buildDeclarations(sources)), committed, 'run node landing/scripts/build-registry.mjs');
   const shuffled = structuredClone(sources);
   shuffled.extensions.items.reverse();
   shuffled.credentials.rows.reverse();
+  shuffled.skills.items.reverse();
   assert.equal(serializeDeclarations(buildDeclarations(shuffled)), committed);
   const res = parseDeclarations(committed);
   assert.equal(res.refused, undefined);
