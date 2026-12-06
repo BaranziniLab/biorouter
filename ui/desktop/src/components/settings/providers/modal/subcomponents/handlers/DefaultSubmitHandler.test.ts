@@ -7,6 +7,7 @@ vi.mock('../../../../../../api', () => ({
 }));
 
 import { providerConfigSubmitHandler } from './DefaultSubmitHandler';
+import { UnreachableProviderError } from './unreachable';
 import { BROWSER_SURFACE_MARKER } from '../../../../../../utils/surface';
 import {
   loadProviderSetupAccess,
@@ -506,5 +507,83 @@ describe('providerConfigSubmitHandler in a browser', () => {
         'OPENAI_TIMEOUT',
       ])
     );
+  });
+});
+
+/**
+ * An address that does not answer (models page design PR 2, "Changed: the provider dialog"). The
+ * daemon answers the live check with a 200 carrying `unreachable`, which says nothing about the
+ * key, so the save stops and the dialog offers Save anyway and Try again. A rejected key is still
+ * a refusal, Save anyway or not.
+ */
+describe('providerConfigSubmitHandler when the address does not answer', () => {
+  const anthropic = {
+    name: 'anthropic',
+    metadata: {
+      config_keys: [
+        { name: 'ANTHROPIC_API_KEY', required: true, secret: true },
+        {
+          name: 'ANTHROPIC_HOST',
+          required: false,
+          secret: false,
+          default: 'https://api.anthropic.com',
+        },
+      ],
+    },
+  };
+  let upsert: UpsertMock;
+  let check: Mock;
+  beforeEach(async () => {
+    upsert = vi.fn<UpsertFn>(async () => undefined);
+    check = (await import('../../../../../../api')).checkProvider as unknown as Mock;
+    check.mockReset().mockResolvedValue({ data: { unreachable: false } });
+  });
+
+  it('stops before saving anything, naming the error class', async () => {
+    check.mockResolvedValueOnce({ data: { unreachable: true, class: 'network' } });
+    const saving = providerConfigSubmitHandler(upsert, anthropic, {
+      ANTHROPIC_API_KEY: 'sk-test-value',
+      ANTHROPIC_HOST: 'https://proxy.example.org',
+    });
+    await expect(saving).rejects.toBeInstanceOf(UnreachableProviderError);
+    await expect(saving).rejects.toMatchObject({ errorClass: 'network' });
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('saves on Save anyway, after the same checks', async () => {
+    check.mockResolvedValue({ data: { unreachable: true, class: 'server' } });
+    await providerConfigSubmitHandler(
+      upsert,
+      anthropic,
+      { ANTHROPIC_API_KEY: 'sk-test-value', ANTHROPIC_HOST: 'https://proxy.example.org' },
+      () => true,
+      { saveAnyway: true }
+    );
+    // The moved address is checked with the key, then the key itself: both still run.
+    expect(check).toHaveBeenCalled();
+    expect(check.mock.invocationCallOrder[0]).toBeLessThan(upsert.mock.invocationCallOrder[0]);
+    expect(written(upsert)).toEqual({
+      ANTHROPIC_API_KEY: 'sk-test-value',
+      ANTHROPIC_HOST: 'https://proxy.example.org',
+    });
+  });
+
+  it('still refuses a rejected key on Save anyway', async () => {
+    check.mockRejectedValueOnce('The provider rejected the key.');
+    await expect(
+      providerConfigSubmitHandler(
+        upsert,
+        anthropic,
+        { ANTHROPIC_API_KEY: 'sk-test-value' },
+        () => true,
+        { saveAnyway: true }
+      )
+    ).rejects.toMatch(/rejected the key/);
+    expect(upsert).not.toHaveBeenCalled();
+  });
+
+  it('saves at once when the address answered', async () => {
+    await providerConfigSubmitHandler(upsert, anthropic, { ANTHROPIC_API_KEY: 'sk-test-value' });
+    expect(written(upsert)).toEqual({ ANTHROPIC_API_KEY: 'sk-test-value' });
   });
 });

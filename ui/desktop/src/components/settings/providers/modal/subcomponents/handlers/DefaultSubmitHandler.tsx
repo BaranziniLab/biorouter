@@ -1,7 +1,12 @@
-import { checkProvider, type CheckProviderRequest } from '../../../../../../api';
+import {
+  checkProvider,
+  type CheckProviderRequest,
+  type CheckProviderResponse,
+} from '../../../../../../api';
 import { userActionHeaders } from '../../../../../../utils/userAction';
 import { isHostManagedConfigKey } from '../../../../../../utils/surface';
 import { providersAreHostManaged } from '../../../../../../utils/providerSetupAccess';
+import { UnreachableProviderError } from './unreachable';
 import { coerceConfigKeyValue } from '../../../configKeyValue';
 import { isDestinationConfigKey } from '../../../../destinationConfigKeys';
 
@@ -21,19 +26,41 @@ type LiveCheckRequest = CheckProviderRequest & {
   candidate: Record<string, string>;
 };
 
-/** Check `values` for `providerName` before any of them is saved. Throws the refusal. */
+/**
+ * Check `values` for `providerName` before any of them is saved. Throws the refusal (a rejected
+ * key), and answers the daemon's 200: `unreachable` when the address did not answer.
+ */
 export async function checkCandidateCredentials(
   providerName: string,
   values: Record<string, string>
-): Promise<void> {
+): Promise<CheckProviderResponse | undefined> {
   const body: LiveCheckRequest = { provider: providerName, live: true, candidate: values };
-  await checkProvider({
+  const answer = await checkProvider({
     body,
     // The daemon refuses a live or candidate check that cannot prove a person
     // asked, because it can send a credential to a host the candidate names.
     headers: await userActionHeaders(),
     throwOnError: true,
   });
+  return answer?.data;
+}
+
+/** Run the candidate check; an unreachable address stops the save unless the person said save. */
+async function checkCandidateOrStop(
+  providerName: string,
+  values: Record<string, string>,
+  saveAnyway: boolean
+): Promise<void> {
+  const answer = await checkCandidateCredentials(providerName, values);
+  if (answer?.unreachable && !saveAnyway) throw new UnreachableProviderError(answer.class);
+}
+
+export interface SubmitOptions {
+  /**
+   * The person chose **Save anyway** after a check that could not reach the address: save
+   * without waiting for it to answer. A rejected key still refuses the save.
+   */
+  saveAnyway?: boolean;
 }
 
 /**
@@ -64,7 +91,8 @@ export const providerConfigSubmitHandler = async (
     };
   },
   configValues: Record<string, string>,
-  isCurrent: () => boolean = () => true
+  isCurrent: () => boolean = () => true,
+  { saveAnyway = false }: SubmitOptions = {}
 ) => {
   const declared = provider.metadata.config_keys || [];
   // W2-PRV-2, round 4. In a browser served by `biorouter serve` that the daemon
@@ -90,7 +118,7 @@ export const providerConfigSubmitHandler = async (
           : [[parameter.name, String(value)]];
       })
     );
-    await checkCandidateCredentials(provider.name, candidate);
+    await checkCandidateOrStop(provider.name, candidate, saveAnyway);
     if (!isCurrent()) return;
   }
 
@@ -142,9 +170,10 @@ export const providerConfigSubmitHandler = async (
   const carriesKey = writes.some(({ parameter }) => parameter.secret === true);
   const holdsKey = parameters.some((parameter) => parameter.secret === true);
   if (writes.length > 0 && (carriesKey || (holdsKey && !providersAreHostManaged()))) {
-    await checkCandidateCredentials(
+    await checkCandidateOrStop(
       provider.name,
-      Object.fromEntries(writes.map(({ parameter, value }) => [parameter.name, String(value)]))
+      Object.fromEntries(writes.map(({ parameter, value }) => [parameter.name, String(value)])),
+      saveAnyway
     );
   }
   if (!isCurrent()) return;
