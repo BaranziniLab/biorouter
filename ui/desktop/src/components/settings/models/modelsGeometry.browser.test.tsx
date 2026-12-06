@@ -28,6 +28,7 @@ import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withEveryApiExport } from '../../../test/browserApiStub';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAIN_CSS = readFileSync(resolve(here, '../../../styles/main.css'), 'utf8');
@@ -284,7 +285,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
   { filter: /\/SwitchModelModal$/, contents: `export const SwitchModelModal = () => null;` },
   {
     filter: /\/api$/,
-    contents: `
+    contents: withEveryApiExport(`
       const status = ${JSON.stringify(STATUS)};
       export const llamacppStatus = async () => ({ data: status });
       export const llamacppEnsure = async () => ({ data: status });
@@ -292,7 +293,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
       export const llamacppDelete = async () => ({ data: { deleted_fallback_cache: false, status } });
       export const getDictationHistorySettings = async () => ({ response: { ok: false, status: 404 } });
       export const changeDictationHistorySettings = async () => ({ response: { ok: false, status: 404 } });
-    `,
+    `),
   },
   {
     filter: /\/toasts$/,
