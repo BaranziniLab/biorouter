@@ -428,7 +428,9 @@ what did not" section first**; the rest of that document is the design, not the 
   (`retire_public_basis_for_unenforced_turn`), so re-enabling ratchets such a chat by its model.
 - **Eight gates.** A — bind (`Agent::update_provider`; the HTTP route's half, DR-16's raise
   check, is `routes::agent::bind_chat_provider`, handed a `BindStanding` that only
-  `BindStanding::from_headers` makes, from the route's own header reads). B — turn (top of
+  `BindStanding::from_headers` makes, from the route's own header reads, or
+  `BindStanding::from_approved_card` from a `ProvenApproval` for Model setup's `switch_chat`
+  card, called only by `bind_chat_from_approved_card`). B — turn (top of
   `Agent::reply`; repair-first, and where the ratchet fires). C — dispatch
   (`ExtensionManager::dispatch_tool_call`, the one choke point every tool call passes through, plus
   its resource/prompt siblings). D — `chatrecall` SEARCH (a SQL predicate in both builders) and
@@ -1077,6 +1079,53 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
 - **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
   --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
   ignored `-p biorouter-server --test models_checks_live`.
+
+**From a chat (PR 4): the `models` capability.** User guide:
+[`docs/extensions/built-in/models.md`](docs/extensions/built-in/models.md).
+
+- **Two tools, `models__read` and `models__change`** (`agents/models_extension.rs`, on by default).
+  `PersonCapability::Models.offer` decides both from one `ModelsToolStanding` sampled per reader:
+  a person's own chat, an installed host (`model_setup::tool_host::install`), and for the change
+  tool a host that changes AND `user_proof_available()`. The roster filter (`ToolAudience::Model`
+  in `agent.rs`) and the dispatch refusal (`authorize_requested_tool`) read the same standing, so
+  a `serve` page and a terminal chat read only, and `POST /agent/call_tool` is refused
+  (`direct_person_tool_refusal`). The CLI's `build_session` installs `ReadOnlyHost`;
+  `biorouterd` installs `routes::models_tools::ChatModelsHost` beside Crew's.
+- **No read sends a request, and every change is a card** (decision 10 reversed: no destination
+  standing). The host parks a `ToolApprovalRequest` with `requires_user_proof` naming the
+  provider, its tier and institution and the address its key goes to, one card per chat at a time
+  (`OPEN_CARDS`), and re-reads the address snapshot after Allow (`ADDRESS_CHANGED_WHILE_OPEN`).
+  Results for a public or bridged caller go through `reduce_for` / `reduce_job` / `reduce_check`
+  (`tool_host::detail_standing`).
+- ⚠ **`ProvenApproval` is minted only in `PendingUserActions::resolve_matching`**, for an allow a
+  proven surface gave; `wait_for_approval` hands it back beside the outcome. `switch_chat` needs
+  it to call `bind_chat_from_approved_card`, the only caller of `BindStanding::from_approved_card`;
+  the `privacy_guard_wiring` census counts both, so a second door fails it.
+- **The provider credential card** is `SecretDestination::Provider`, built only by
+  `model_setup::credentials::park_provider_card`, which records the card in a registry bound to
+  the chat and provider; `POST /action-required/secrets` refuses a provider card that registry
+  does not hold. Its fields carry a `SecretFieldHint` (a key is masked and never prefilled, an
+  address or setting is shown in clear and prefilled). The key is checked with the provider
+  before it is saved (`build_for_check`, its Gate H row now counts `credentials.rs`): a refusal
+  answers `rejected`, an address that does not answer `unreachable`, and only the second takes
+  `saveAnyway`. `extension_install::ExtensionDestination` has no provider arm, so an extension's
+  spec cannot carry one.
+- **The DR-26 preview reads metadata**: `model_setup::preview::preview_axes` builds no provider,
+  and `ExtensionManager::cross_affiliation_preview` (two rows in `privacy_capability.rs`'s site
+  table, and one call each in `privacy_guard_wiring`'s `resolve_extension` and `privacy_refusal`
+  rows) gives the `switch_chat` card the warnings the bind would give.
+- **The composer and the message editor warn on a key shape** (`utils/apiKeyShape.ts`) with
+  **Send anyway**; the person decides.
+- **`set_default` writes through `write_default_provider` and adopts nothing**: it moves neither
+  SD-12's launch pin nor SD-10's served standing, and `only_the_provider_routes_adopt` pins it
+  as that function's second caller.
+- **Tests:** `cargo test -p biorouter --lib -- model_setup models_extension pending_user_action
+  person_tools`, `-p biorouter-server --lib routes::models_tools`, `-p biorouter --test
+  privacy_guard_wiring --test privacy_capability`, `-p biorouter-server --test models_tools`
+  (its own binary: the digest, the host and the pending actions are process-global), and the
+  vitest files
+  `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`, `UserMessage.keyPaste.test.tsx`
+  and `utils/apiKeyShape.test.ts`.
 
 ### Artifact side panel (desktop)
 

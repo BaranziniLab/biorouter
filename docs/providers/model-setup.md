@@ -9,8 +9,10 @@
 > After each setup, Biorouter runs a real check.
 > **Status:** Proposed (revision 4, 2026-12-05: the third review's findings fixed; see "Changes in
 > revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10 and added
-> local Clef). PR 1, the check service, its routes and the CLI, is built; what it does
-> differently from this text is in "What PR 1 built" near the end. PRs 2 to 6 are not built.
+> local Clef). PR 1, the check service, its routes and the CLI, is built, and so is PR 4, the
+> chat tools; what each does differently from this text is in "What PR 1 built" and "What PR 4
+> built" near the end. PR 3's extractions are built and recorded in
+> [privacy tiers](../security/privacy-tiers.md). PRs 2, 5 and 6 are not built.
 > Line numbers below were read at d178166e0 and drift as the code moves.
 > **Audience:** The maintainer who will approve the plan, and the agents who will build it in the
 > six pull requests listed at the end.
@@ -2685,9 +2687,44 @@ PR 1 is the service under every surface: `crates/biorouter/src/model_setup/` (`m
 - **No chat starts a check yet.** `CheckJobs::start` takes the chat's session id, which PR 4's
   tools pass; in PR 1 every job names no chat.
 
+## What PR 4 built
+
+PR 4 is the `models` capability in a chat: `agents/models_extension.rs` (the two tools, their
+offer rule and the roster and dispatch filters), `model_setup/tool_host.rs` (the host trait, the
+read actions and the read-only host), `model_setup/preview.rs` (the metadata tier preview),
+`model_setup/credentials.rs` (`park_provider_card` and the candidate check),
+`ProvenApproval` in `pending_user_action.rs`, the server host in
+`crates/biorouter-server/src/routes/models_tools/`, the `rejected` and `unreachable` statuses of
+`POST /action-required/secrets`, the provider card in `SecretRequestCard.tsx`, the key warning in
+the composer and the message editor (`utils/apiKeyShape.ts`), the capability row, the provider
+card and the read-only host in the terminal, and `biorouter models setup <provider>`. The user
+guide is [Model setup](../extensions/built-in/models.md). Where it differs from the text above:
+
+- **A check waits in the tool call.** `check` and the check after `set_up_provider` wait up to
+  180 seconds for the job and return its reduced result; there is no live progress subscription
+  in the tool row. A longer job is followed with `models__read` `checks` and its `job_id`.
+- **The tool row shows the result as text.** The `ModelCheckList` renderer belongs to PR 2's
+  Models page component, which this branch does not have; a second copy here would be the
+  divergence that component exists to prevent, so the row keeps the default tool output until
+  PR 2 lands.
+- **The Copilot and Browser line on the `switch_chat` card is always shown**, worded "if either
+  has one", because the host does not read either permission before the card.
+- **The `remove_provider_key` card names what stops working** (new chats, the worker model, Crew
+  tasks, and chats on the provider) but does not count the chats.
+- **The DR-26 preview is read from metadata.** `preview_axes` builds no provider: a non-default
+  address shows as Public until the switch confirms the tier, and
+  `ExtensionManager::cross_affiliation_preview` gives the card the warnings the bind would give.
+- **`set_default` adopts nothing.** It writes through `write_default_provider`; open chats keep
+  their model, and no agent is refreshed.
+- **`biorouter models setup <provider>`** is `biorouter configure --provider <provider>
+  --secret-stdin` followed by `biorouter models check <provider>`. It takes the provider's secret
+  settings only; an address is still changed with `biorouter configure`.
+- **There is no `docs/desktop-ui/models-page.md` on this branch**, so the "From a chat" section
+  is the user guide named above.
+
 ## Related documentation
 
-
+- [Model setup (built-in capability)](../extensions/built-in/models.md)
 - [Provider catalog](../desktop-ui/provider-catalog.md)
 - [Decision models (desktop)](../desktop-ui/decision-models.md)
 - [Decision models (agent loop)](../agent-loop/decision-models.md)
