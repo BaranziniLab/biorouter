@@ -670,14 +670,14 @@ mod tests {
     /// `env::var_os(`) — `HOME` is read in production, and reading
     /// `BIOROUTER_PATH_ROOT` here is the neighbouring guard's business. They
     /// are counted, not matched, so a line that reads the variable AND sets it
-    /// is still caught.
+    /// is still caught. The one other line allowed is a name in a table of
+    /// names, pinned whole in `NAME_ONLY_LISTINGS`.
     #[test]
     fn only_the_sandbox_relocates_the_path_root_and_only_in_a_process_of_its_own() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .expect("crates/")
             .to_path_buf();
-        const PATH_ROOT: &str = concat!("BIOROUTER_", "PATH_ROOT");
         // (crate, files that may move them, variables, fewest files a real walk finds)
         let audits: [(&str, &[&str], &[&str], usize); 3] = [
             (
@@ -701,6 +701,7 @@ mod tests {
         ];
 
         let mut offenders: Vec<String> = Vec::new();
+        let mut listed = vec![0usize; NAME_ONLY_LISTINGS.len()];
         for (krate, allowed, variables, fewest) in audits {
             let crate_src = crates.join(krate).join("src");
             assert!(
@@ -726,26 +727,7 @@ mod tests {
                     continue;
                 }
                 let body = std::fs::read_to_string(path).expect("a readable source file");
-                for (number, line) in body.lines().enumerate() {
-                    let code = line.trim_start();
-                    if code.starts_with("//") {
-                        continue;
-                    }
-                    for variable in variables {
-                        let literal = format!("\"{variable}\"");
-                        let moves = code.matches(&literal).count();
-                        // `env::var(`, not `var(`: `set_var(` and
-                        // `remove_var(` end in `var(` too.
-                        let benign: usize = [".env(", "env::var(", "env::var_os("]
-                            .iter()
-                            .map(|call| code.matches(&format!("{call}{literal}")).count())
-                            .sum();
-                        if moves > benign {
-                            offenders
-                                .push(format!("{krate}/src/{rel}:{} ({variable})", number + 1));
-                        }
-                    }
-                }
+                offenders.extend(moves_in(krate, &rel, &body, variables, &mut listed));
             }
             assert!(
                 scanned > fewest,
@@ -762,6 +744,129 @@ mod tests {
              directory. Hand the subject a directory of its own, or start the test with \
              `if !test_sandbox::in_a_process_of_its_own() {{ return; }}` and move it with \
              that crate's `test_sandbox::relocate_*` helper."
+        );
+        let stale: Vec<String> = NAME_ONLY_LISTINGS
+            .iter()
+            .zip(&listed)
+            .filter(|(_, seen)| **seen != 1)
+            .map(|((krate, rel, line), seen)| {
+                format!("{krate}/src/{rel}: `{line}` seen {seen} times")
+            })
+            .collect();
+        assert!(
+            stale.is_empty(),
+            "a pinned name-only listing must appear exactly once where it is pinned: {stale:?}. \
+             If the row moved or changed, re-read it: only a name in a table of names may be \
+             pinned, never a line that sets the variable."
+        );
+    }
+
+    const PATH_ROOT: &str = concat!("BIOROUTER_", "PATH_ROOT");
+
+    /// Lines that name a moved variable as a string literal and move nothing: a
+    /// name in a table of names. Each is (crate, file, the whole line without its
+    /// indent), matched exactly and only in that file, and must be found there
+    /// exactly once, so an edited, copied or moved row fails the scan rather than
+    /// passing unseen. Nothing else in the file is exempt.
+    ///
+    /// - The settings registry's census of unregistered configuration keys
+    ///   (`settings::UNREGISTERED_CONFIG_KEYS`) lists the path root as a launch key
+    ///   a chat can never set. It is a `(&str, &str)` const: the name and its
+    ///   reason, which nothing passes to `set_var` or `lock_env`.
+    const NAME_ONLY_LISTINGS: &[(&str, &str, &str)] = &[(
+        "biorouter",
+        "settings/unregistered.rs",
+        concat!("(\"BIOROUTER_", "PATH_ROOT\", LAUNCH),"),
+    )];
+
+    /// The scan's verdict on one file: every line outside a comment that names one
+    /// of `variables` as a string literal more often than a child's `.env(` or a
+    /// read spells it, unless the whole line is a pinned name-only listing of this
+    /// file. `listed` counts each listing's matches.
+    fn moves_in(
+        krate: &str,
+        rel: &str,
+        body: &str,
+        variables: &[&str],
+        listed: &mut [usize],
+    ) -> Vec<String> {
+        let mut offenders = Vec::new();
+        for (number, line) in body.lines().enumerate() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            let listing = NAME_ONLY_LISTINGS.iter().position(|(k, file, whole)| {
+                *k == krate && *file == rel && code.trim_end() == *whole
+            });
+            if let Some(index) = listing {
+                listed[index] += 1;
+                continue;
+            }
+            for variable in variables {
+                let literal = format!("\"{variable}\"");
+                let moves = code.matches(&literal).count();
+                // `env::var(`, not `var(`: `set_var(` and
+                // `remove_var(` end in `var(` too.
+                let benign: usize = [".env(", "env::var(", "env::var_os("]
+                    .iter()
+                    .map(|call| code.matches(&format!("{call}{literal}")).count())
+                    .sum();
+                if moves > benign {
+                    offenders.push(format!("{krate}/src/{rel}:{} ({variable})", number + 1));
+                }
+            }
+        }
+        offenders
+    }
+
+    /// The pinned listing exempts that one line in that one file and nothing
+    /// else: a real relocation beside it, the same row in another file, and a
+    /// `lock_env` pair spelled like the row are all still caught. And the pinned
+    /// row is what it claims to be, a name in the unregistered-keys table.
+    #[test]
+    fn the_relocation_scan_exempts_only_the_pinned_listing() {
+        let (krate, rel, row) = NAME_ONLY_LISTINGS[0];
+        let scan = |file: &str, body: &str| {
+            let mut listed = vec![0usize; NAME_ONLY_LISTINGS.len()];
+            let offenders = moves_in(krate, file, body, &[PATH_ROOT], &mut listed);
+            (offenders, listed[0])
+        };
+
+        assert_eq!(scan(rel, &format!("    {row}\n")), (vec![], 1));
+
+        let set = format!("    {row}\n    std::env::set_var(\"{PATH_ROOT}\", dir);\n");
+        assert_eq!(
+            scan(rel, &set),
+            (vec![format!("{krate}/src/{rel}:2 ({PATH_ROOT})")], 1),
+            "a relocation in the listing's own file is still caught"
+        );
+
+        let lock = format!("let _env = env_lock::lock_env([(\"{PATH_ROOT}\", Some(dir))]);\n");
+        assert_eq!(
+            scan(rel, &lock).0,
+            vec![format!("{krate}/src/{rel}:1 ({PATH_ROOT})")],
+            "a `lock_env` pair is not the pinned row"
+        );
+
+        let elsewhere = "settings/registry.rs";
+        assert_eq!(
+            scan(elsewhere, &format!("    {row}\n")),
+            (vec![format!("{krate}/src/{elsewhere}:1 ({PATH_ROOT})")], 0),
+            "the row is exempt only in the file it is pinned to"
+        );
+
+        assert_eq!(
+            scan(rel, &format!("{row}\n{row}\n")).1,
+            2,
+            "a copied row is counted, so the walk's exactly-once check refuses it"
+        );
+
+        assert!(
+            crate::settings::UNREGISTERED_CONFIG_KEYS
+                .iter()
+                .any(|(name, _)| *name == PATH_ROOT),
+            "the pinned row is the unregistered-keys listing of the path root"
         );
     }
 

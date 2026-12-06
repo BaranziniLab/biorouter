@@ -298,7 +298,11 @@ export default function PrivacyPanel() {
             V4-R2-1). The header and the served statement do not wait on the switch: the statement
             renders in both positions, and only the strip, the "not being stopped" line and the
             switch's value depend on the answer. */}
-        <SettingRow label={privacyRowCopy.label} help={privacyRowCopy.help}>
+        <SettingRow
+          data-setting-id="privacy.tiers"
+          label={privacyRowCopy.label}
+          help={privacyRowCopy.help}
+        >
           <StoredSwitch
             checked={enabled}
             disabled={busy}
@@ -407,6 +411,7 @@ export default function PrivacyPanel() {
             onChange={(e) => setTyped(e.target.value)}
             placeholder={DISABLE_PHRASE}
             aria-label="Confirmation phrase"
+            data-setting-id="privacy.tiers"
           />
           <div className="biorouter-settings-control-strip">
             <Button

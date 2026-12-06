@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { cn } from '../utils';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
+import type { SettingId } from '../settings/registry.generated';
 
 /**
  * The one dialog shell for Biorouter's app-level modals (Astryx §3.6).
@@ -168,6 +169,12 @@ export interface ModalShellProps {
    * shell (spec 2.6, V3-R7-1).
    */
   testId?: string;
+  /**
+   * For a dialog Settings opens: the settings registry id its controls change, or why they are
+   * not registry settings (`SettingRow`'s two attributes, drawn on the dialog surface).
+   */
+  'data-setting-id'?: SettingId;
+  'data-setting-exempt'?: string;
 }
 
 export function ModalShell({
@@ -190,6 +197,8 @@ export function ModalShell({
   describedBy,
   headerRule,
   testId,
+  'data-setting-id': settingId,
+  'data-setting-exempt': settingExempt,
 }: ModalShellProps) {
   const dismissible = purpose !== 'required';
   const defaults = React.useContext(ModalShellDefaultsContext);
@@ -219,6 +228,8 @@ export function ModalShell({
         data-anchor={placement === 'top' ? 'top' : undefined}
         data-size={size}
         data-testid={testId}
+        data-setting-id={settingId}
+        data-setting-exempt={settingExempt}
         style={placement === 'top' ? MODAL_ANCHOR_TOP_STYLE : undefined}
         className={cn(
           'flex max-h-[85vh] flex-col gap-0 overflow-hidden p-0',

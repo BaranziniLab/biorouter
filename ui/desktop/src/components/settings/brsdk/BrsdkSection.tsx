@@ -2,6 +2,7 @@ import { Switch } from '../../ui/switch';
 import { SettingRow } from '../../ui/setting-row';
 import { useConfig } from '../../ConfigContext';
 import { BRSDK_TOGGLES, type BrsdkKey } from './copy';
+import { settingIdForConfigKey } from '../../../settings/registry.generated';
 
 // The four backend config keys gating the BRSDK App-SDK safety frameworks.
 // All default to false on the server, so these toggles only opt a user in.
@@ -32,6 +33,7 @@ export const BrsdkSection = () => {
         const enabled = brsdkConfig[toggle.key] ?? false;
         return (
           <SettingRow
+            data-setting-id={settingIdForConfigKey(toggle.key)}
             key={toggle.key}
             label={toggle.label}
             help={toggle.help}

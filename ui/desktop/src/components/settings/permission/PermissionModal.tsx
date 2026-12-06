@@ -127,6 +127,7 @@ export default function PermissionModal({
 
   return (
     <ModalShell
+      data-setting-id="approvals.tool_permission"
       open
       onOpenChange={(open) => !open && onClose()}
       size="lg"
@@ -189,6 +190,7 @@ export default function PermissionModal({
               const selectedPermission = updatedPermissions[tool.name] || tool.permission;
               return (
                 <SettingRow
+                  data-setting-id="approvals.tool_permission"
                   key={tool.name}
                   label={getToolLabel(tool.name)}
                   help={tool.description ? getFirstSentence(tool.description) : undefined}
