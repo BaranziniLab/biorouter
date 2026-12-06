@@ -365,8 +365,7 @@ Whether to keep the access token depends on who else can reach the server's loop
 
 **In the browser.** The person who opens the address `serve` printed can choose, add and edit the
 host's providers and its default model, in the same catalog the desktop application uses: on the
-first page when nothing is configured yet, and later in **Settings → Models** and the provider
-list. Once a provider works, the page continues into the app by itself. Keys you type go to the
+first page when nothing is configured yet, and later in **Models > Chat models**. Once a provider works, the page continues into the app by itself. Keys you type go to the
 serving machine's secret store (on a headless Linux host, the `secrets.yaml` file beside its
 configuration), the same place `biorouter configure` puts them, and are never shown again.
 
@@ -529,7 +528,7 @@ from inside it — `<application folder>\resources\bin\biorouter.exe setup-path`
 says why. The commonest cause is on the host rather than in the browser — for example *Failed to
 configure the selected provider for the new chat: Configuration value not found:
 OPENAI_API_KEY* means the default model has no credential on the serving machine. Add the key in
-**Settings → Models** in the browser, or with `biorouter configure` on the host (then restart
+**Models > Chat models** in the browser, or with `biorouter configure` on the host (then restart
 `serve` and open the new address it prints). **Copy error** on the
 notice copies the daemon's own words, for a bug report.
 

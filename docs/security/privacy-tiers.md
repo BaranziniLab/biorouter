@@ -3389,7 +3389,7 @@ The first button is the one-click fix: the wall is a repair prompt, not a dead e
 
 > `ucsfomopagent` is a private extension: it reaches UCSF clinical data, so only private models may
 > call it. This session is running on `anthropic` (public). Ask the user to switch this chat to a
-> private model — Settings → Models, or the model chip in the composer — and then try again. This
+> private model — Models > In use, or the model chip in the composer — and then try again. This
 > is a data-protection boundary set by the Biorouter marketplace, not something to work around: do
 > not retry with a different tool name, through code execution, or through a resource read.
 

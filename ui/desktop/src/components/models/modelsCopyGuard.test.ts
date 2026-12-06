@@ -13,18 +13,23 @@ import { describe, expect, it } from 'vitest';
  * What may still name the tab:
  * - its danger zone (Reset provider and model), which stayed there (decision 3), when the line or
  *   the line before it says so;
- * - the records of what shipped: `docs/history/`, `docs/releases/notes/` and test fixtures that
- *   hold an exported transcript;
+ * - the records of what shipped: `docs/history/`, `docs/releases/notes/`, the dated release
+ *   reviews (`docs/releases/v<version>-*.md`) and test fixtures that hold an exported transcript;
  * - the design of this move, `docs/providers/model-setup.md`, which quotes the old place to say
  *   what changed.
  */
 
 const REPO = join(__dirname, '..', '..', '..', '..', '..');
 
-/** The old place, in each spelling it was written: plain, with the arrow, in HTML, in Markdown. */
-const OLD_PLACE = /Settings (>|›|&gt;|&rsaquo;) ?Models|\*\*Settings\*\* *(>|›) *\*\*Models\*\*/;
+/**
+ * The old place, in each spelling it was written: `>`, `›` and `→` (with their HTML entities and
+ * `->`), plain or in bold Markdown.
+ */
+const OLD_PLACE =
+  /Settings ?(>|›|→|->|&gt;|&rsaquo;|&rarr;) ?Models|\*\*Settings\*\* *(>|›|→) *\*\*Models\*\*/;
 
-const RECORDS = ['docs/history/', 'docs/releases/notes/'];
+/** Records of what shipped: release notes, finished campaigns and the dated release reviews. */
+const RECORDS = ['docs/history/', 'docs/releases/notes/', 'docs/releases/v*'];
 const DESIGN_OF_THE_MOVE = 'docs/providers/model-setup.md';
 const DANGER_ZONE = /danger zone/i;
 
@@ -71,6 +76,24 @@ describe('the models page copy guard', () => {
       'Name the Models page instead: Models > In use, Models > Chat models, Models > Decision ' +
         'models or Models > Speech models.'
     ).toEqual([]);
+  });
+
+  it('knows every spelling of the old place', () => {
+    for (const line of [
+      'Settings > Models',
+      'Settings › Models',
+      'Settings → Models',
+      'Settings -> Models',
+      'Settings &gt; Models',
+      'Settings &rsaquo; Models',
+      'Settings &rarr; Models',
+      '**Settings** > **Models**',
+      '**Settings** → **Models**',
+    ]) {
+      expect(OLD_PLACE.test(line), line).toBe(true);
+    }
+    expect(OLD_PLACE.test('Models > In use')).toBe(false);
+    expect(OLD_PLACE.test('Settings > App > Privacy')).toBe(false);
   });
 
   it('still allows the danger zone, which stayed in the tab', () => {

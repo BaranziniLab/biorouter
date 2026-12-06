@@ -4888,7 +4888,7 @@ with the refusal a **constant** string that names no target:
 
 > This chat history is private: it was created under a model hosted inside the institution, so only
 > a private model may read it. This session is running on a public model. Ask the user to switch
-> this chat to a private model — Settings → Models, or the model chip in the composer — and try
+> this chat to a private model — Models > In use, or the model chip in the composer — and try
 > again. Do not retry with a different session id or through another tool; the boundary is the same
 > everywhere.
 

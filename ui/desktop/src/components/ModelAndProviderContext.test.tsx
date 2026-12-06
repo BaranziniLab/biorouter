@@ -550,7 +550,7 @@ describe('ModelAndProviderProvider announces the binding it just wrote', () => {
   });
 
   /**
-   * The app-wide picker (Settings → Models, Settings → Providers) passes
+   * The app-wide picker (Models > In use, the provider page) passes
    * `sessionId = null` and writes no row at all — which is exactly why an
    * existing chat goes on running its own model after such a switch, and why the
    * composer must say so. Nothing to announce here either.

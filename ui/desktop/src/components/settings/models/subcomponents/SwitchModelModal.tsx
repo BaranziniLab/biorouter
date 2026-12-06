@@ -323,7 +323,7 @@ const PROVIDER_NOT_SET_UP = 'this provider is not set up in Biorouter';
  *
  * Opened from a chat, the dialog changes that chat and nothing else unless the
  * box below the pickers is ticked; opened with no chat — Home's composer,
- * Settings → Models, onboarding — the only thing it can change is the model new
+ * Models > In use, onboarding — the only thing it can change is the model new
  * chats start on, in every window. A chat not sent yet counts as a chat
  * (W2-PRV-6, `onChooseForUnsentChat`). The old description, "for
  * your chats", fitted neither, and the switch it described did both.
