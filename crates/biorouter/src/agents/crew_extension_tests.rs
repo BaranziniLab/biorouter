@@ -5,6 +5,7 @@ use crate::config::permission::PermissionManager;
 use crate::config::BioRouterMode;
 use crate::crew::tool_host::{CrewToolHost, CHANGE_ACTIONS, READ_ACTIONS};
 use crate::privacy::{CallCapability, ProviderTier};
+use crate::session::session_manager::SessionType;
 use crate::session::Session;
 use rmcp::model::CallToolRequestParams;
 use std::sync::{Arc, Mutex};
