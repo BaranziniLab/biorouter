@@ -27,7 +27,7 @@ compliance boundary is on [the compliance page](compliance.md).
 | Config key naming the executable | `CLAUDE_CODE_COMMAND` | `CODEX_COMMAND` |
 | Surface driven | `claude -p` (headless) | `codex app-server` (JSON-RPC over stdio) |
 | Default model | `claude-opus-5-5`, or the CLI's own default when Claude Code does not offer it | `gpt-6.2-sol`, or the account's own default when Codex does not offer it |
-| Advertised models | Read live from the CLI's answer to the `initialize` control request (see [the live model list](#the-live-model-list)). The built-in fallback, from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, 1,000,000 each. A listed model Biorouter has no window for gets 200,000. All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
+| Advertised models | Read live from the CLI's answer to the `initialize` control request (see [the live model list](#the-live-model-list)). The built-in fallback, from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, 1,000,000 each except `claude-fable-5-2`, which is held at 200,000 until a real turn measures it (see [the context window](#the-context-window-each-model-gets)). A listed model Biorouter has no window for gets 200,000. All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
 | Unlisted models | Accepted — a user may type an alias such as `sonnet` by hand | Accepted |
 | Vendor documentation | [Claude Code headless mode](https://code.claude.com/docs/en/headless) | [Codex CLI](https://developers.openai.com/codex/cli) |
 | Privacy tier | `Public`, not `runs_locally` | `Public`, not `runs_locally` |
@@ -127,16 +127,15 @@ are unsupported.
 
 > **Why `claude-sonnet-4-6` is no longer advertised.** A bare `claude-sonnet-4-6` gets a
 > **200,000**-token window on a Max plan, not the 1M this table used to claim: the million needs
-> the `[1m]` suffix *and* usage credits. What this change does is take the id out of the
-> **picker**, and nothing more. Typed by hand it still runs, and its gauge still reads 1M, because
-> the window comes from `MODEL_CONTEXT_WINDOWS` in
-> [`crates/biorouter/src/model.rs`](../../../crates/biorouter/src/model.rs), which is keyed by
-> model name alone: the anthropic, Bedrock and Databricks providers serve that id at a genuine 1M,
-> and one shared entry cannot say "1M there, 200k here". Keeping the claim that narrow is the
-> point — an id nobody is offered is better than one offered with a number the CLI does not
-> honour, and the typed case stays wrong until the window becomes a per-provider fact.
-> `claude-fable-5` left for a duller reason: a newer Fable supersedes it at the same tier, and it
-> too remains usable by hand.
+> the `[1m]` suffix *and* usage credits. Taking the id out of the **picker** did nothing for the
+> window of a typed `claude-sonnet-4-6`, whose gauge kept reading 1M, because the window came from
+> `MODEL_CONTEXT_WINDOWS` in [`crates/biorouter/src/model.rs`](../../../crates/biorouter/src/model.rs),
+> which is keyed by model name alone: the anthropic, Bedrock and Databricks providers serve that id
+> at a genuine 1M, and one shared entry cannot say "1M there, 200k here". Since 2026-12-06 the
+> window is a per-provider fact: Claude Code states its own 200,000 for a typed `claude-sonnet-4-6`
+> and `claude-opus-4-6` (see [the context window](#the-context-window-each-model-gets)), and the
+> registry keeps the 1M the other providers serve. `claude-fable-5` left for a duller reason: a
+> newer Fable supersedes it at the same tier, and it too remains usable by hand.
 
 On the Codex side the picker is now the account's own list, so an id leaves it when Codex stops
 listing it. On `codex-cli` 0.174.0 (2026-12-05) `gpt-5.6-sol` and `gpt-5.6-terra` are hidden, with
@@ -191,8 +190,8 @@ The earlier catalogues were measured on 2026-09-25. For Codex, `codex-cli` 0.153
 was measured is whether `claude` 2.1.266, 2.1.275 and 2.1.280 recognize each id, together with the
 model catalogue each binary carries. The earlier round, on 2026-09-08 against `claude` 2.1.235 and
 2.1.260, did run a turn per id, and the Sonnet 5, Haiku 4.5 and Fable 5.1 windows are the ones the
-CLI reported back in `modelUsage` then. The Opus 5.5 window comes from the CLI's own catalogue and
-Anthropic's model page, and should be re-read from `modelUsage` on a signed-in 2.1.280.
+CLI reported back in `modelUsage` then. The current windows were measured on 2026-12-06; see
+[the context window](#the-context-window-each-model-gets).
 
 `model/list` carries no context-window field. OpenAI's published model pages give 1,050,000 tokens
 for every model in the catalogue, but that is the OpenAI API's window. The Codex backend's own model
@@ -205,14 +204,46 @@ sent Codex prompts larger than its window while the gauge read a quarter full. A
 `BIOROUTER_CONTEXT_LIMIT` still wins. The shared `MODEL_CONTEXT_WINDOWS` registry keeps 1,050,000,
 because the OpenAI API provider does serve the full window.
 
-The Claude Code list carries no window either. A listed id with its own `MODEL_CONTEXT_WINDOWS` row
-keeps it, which is 1,000,000 for all four current models. An id with no row, a model the CLI lists
-before BioRouter has heard of it, gets 200,000 rather than the global 128,000 or a family pattern's
-guess. A typed alias such as `opus` is sized as its row's id. A limit you set with
-`BIOROUTER_CONTEXT_LIMIT` still wins. ⚠ The CLI's own Fable choice is the `[1m]` variant, while
-BioRouter sends the plain `claude-fable-5-2`, which may run at a smaller window than the 1,000,000
-shown. No Fable turn was run to find out, because Fable can bill usage credits under `-p` without
-asking.
+### The context window each model gets
+
+The Claude Code list carries no window either, so the window is BioRouter's, from
+`claude_code_context_window` in `claude_code.rs`: the provider's own entry in `CLAUDE_CODE_WINDOWS`,
+else the id's `MODEL_CONTEXT_WINDOWS` row, else 200,000 for an id with no row (a model the CLI lists
+before BioRouter has heard of it), never the global 128,000 or a family pattern's guess. A typed
+alias such as `opus` is sized as its row's id. A name written with the CLI's `[1m]` suffix asks the
+CLI for the million-token context and is sized at the registry's window for the id before the
+suffix. A limit you set with `BIOROUTER_CONTEXT_LIMIT` still wins. `CLAUDE_CODE_WINDOWS` can only
+lower a registry window, which a test holds, so it can make compaction come sooner but never later.
+
+| Model | Window | Evidence |
+| --- | --- | --- |
+| `claude-opus-5-5` (the default) | 1,000,000 | The CLI states it for the plain id, and its own picker runs the plain id for `default` and `opus`. Its baked catalogue and Anthropic's model page agree. The real turn was refused on 2026-12-06 (below). |
+| `claude-sonnet-5-5`, `claude-haiku-5-5` | 1,000,000 | A real turn each on `claude` 2.1.321 (2026-11-12), reported in `modelUsage`. The CLI states the same. |
+| `claude-fable-5-2` | 200,000, held until a real turn measures it | The CLI states 1,000,000 for the plain id, and Anthropic documents 1,000,000. See below. |
+| `claude-sonnet-4-6`, `claude-opus-4-6`, typed by hand | 200,000 | The CLI states 200,000 for the plain id and 1,000,000 only for the `[1m]` value. For `claude-sonnet-4-6`, a real turn reported 200,000 on 2026-09-08. |
+
+**How they were measured.** On 2026-12-06, `claude` 2.1.337 signed in to a Max plan was started
+with a turn's isolation flags and `--model <id>`, sent `initialize` and then the `get_context_usage`
+control request, and never a prompt, so no usage was spent. It answers with the window it compacts
+at (`rawMaxTokens`). As controls it gave the 200,000 a real turn reported for a plain
+`claude-sonnet-4-6` and the 1,000,000 real turns reported for Sonnet 5.5 and Haiku 5.5.
+
+The window a turn really runs at is the `modelUsage.contextWindow` the CLI reports in the turn's
+result, so the default model's window is also to be read from one real turn. That turn could not
+run on 2026-12-06: the account's weekly limit refused it (HTTP 429). The ignored test
+`one_turn_reports_the_window_of_the_default_model` in `crates/biorouter/tests/claude_code_model_list_live.rs`
+runs it through BioRouter's own turn path and fails unless the reported window equals BioRouter's.
+`the_cli_states_the_window_biorouter_uses_for_each_listed_model` in the same file repeats the
+statement check for every listed model, with no prompt.
+
+⚠ **Why Fable 5.2 is held at 200,000.** The CLI's own picker runs Fable as `claude-fable-5-2[1m]`,
+while BioRouter sends the plain `claude-fable-5-2` so that nothing bills usage credits by surprise.
+The CLI also reports 200,000 for any larger window once the account's long-context credits are
+blocked (read from the code of `claude` 2.1.337), so its statement alone does not show what a plain
+Fable turn gets. Sizing Fable too small
+only makes compaction come early; sizing it too large would send prompts the CLI cannot take. Run
+the turn test with `BIOROUTER_LIVE_CLAUDE_TURN_MODELS=claude-fable-5-2` (a real Fable turn, which can
+bill usage credits under `-p` without asking), and raise the entry only when it reports 1,000,000.
 
 ## The live model list
 

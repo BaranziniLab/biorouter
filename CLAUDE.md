@@ -1047,7 +1047,10 @@ compliance page is required reading before research data goes near either.
   bundled fallbacks (`BUNDLED_MODELS` in `codex.rs`, default `gpt-6.2-sol`, and in
   `claude_code.rs`, default `claude-opus-5-5`) are pinned to
   `tests/fixtures/coding_agent/{codex/model-list-0.174.0,claude/initialize-2.1.337}-*.json`. A Claude
-  id the CLI stopped listing goes in `CLAUDE_CODE_LEGACY_MODELS`, so it still runs.
+  id the CLI stopped listing goes in `CLAUDE_CODE_LEGACY_MODELS`, so it still runs. Claude Code
+  sizes a chat with `claude_code_context_window`: its own `CLAUDE_CODE_WINDOWS` first (only ever
+  below the registry; plain `claude-fable-5-2` is held at 200,000 until a real turn measures it),
+  then the shared registry, then 200,000.
   A provider opts in with `ProviderMetadata::live_model_catalogue`; never branch on a provider's
   name. Codex Normal effort is the row's own `defaultReasoningEffort` (`effort.rs`).
 - ⚠ **Updating a CLI always needs a person.** `POST /coding_agents/{provider}/update`, the Settings
@@ -1066,7 +1069,9 @@ compliance page is required reading before research data goes near either.
 - **Tests:** `cargo test -p biorouter --lib -- providers::coding_agent providers::codex
   providers::claude_code` (the `--` is required: cargo takes one filter before it and rejects a
   second), `cargo test -p biorouter --test provider_model_refresh_claude_code` (a fake `claude`;
-  the ignored `--test claude_code_model_list_live` asks the real one),
+  the ignored `--test claude_code_model_list_live` asks the real one, and its
+  `one_turn_reports_the_window_of_the_default_model` is the one real turn that measures the
+  default model's window),
   `cargo test -p biorouter-server --test tool_bridge_routes`,
   `cargo test -p biorouter-server --test coding_agent_update_keyed` (its own binary: it installs a
   user-action digest), and `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor

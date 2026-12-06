@@ -200,6 +200,72 @@ const CLAUDE_CODE_LEGACY_MODELS: &[&str] = &[
 /// least this, and the global default (128,000) would undersell all of them.
 const UNLISTED_CONTEXT_WINDOW: usize = 200_000;
 
+/// The ids Claude Code runs at a smaller window than the shared
+/// `MODEL_CONTEXT_WINDOWS` registry gives them. The registry is keyed by bare
+/// id and shared with the Anthropic API, Bedrock and Databricks providers,
+/// which serve these ids at their full window, so this provider states its
+/// own, as Codex does with `CODEX_CONTEXT_WINDOW`. Read through
+/// [`claude_code_context_window`].
+///
+/// Measured 2026-12-06 on `claude` 2.1.337, signed in to a Max plan, with the
+/// CLI's own `get_context_usage` control request: started with a turn's
+/// isolation flags and `--model <id>`, sent `initialize` and then
+/// `get_context_usage`, and no prompt, so nothing reached the model and no
+/// usage was spent. The CLI answers with the window it compacts at
+/// (`rawMaxTokens`). As controls, it gave the 200,000 a real turn's
+/// `modelUsage` reported for a plain `claude-sonnet-4-6` on 2026-09-08, and
+/// the 1,000,000 real turns reported for `claude-sonnet-5-5` and
+/// `claude-haiku-5-5` on 2026-11-12.
+///
+/// * `claude-sonnet-4-6` and `claude-opus-4-6`: the CLI states 200,000 for the
+///   plain id and 1,000,000 only for the `[1m]` value, which can bill usage
+///   credits.
+/// * `claude-fable-5-2`: the CLI states 1,000,000 for the plain id too, and
+///   this is still a cautious 200,000 until one real turn measures it
+///   (decision 3 of the live-model design). The CLI's own picker runs Fable as
+///   `claude-fable-5-2[1m]`, BioRouter sends the plain id so that nothing bills
+///   usage credits by surprise, and the CLI reports 200,000 for any larger
+///   window once the account's long-context credits are blocked (read from the
+///   code of 2.1.337), so the statement alone does not show what a plain Fable
+///   turn gets. The turn could not run on 2026-12-06: the account's weekly
+///   limit refused it (HTTP 429). `claude_code_model_list_live`'s turn test
+///   measures it; raise this entry only when that test reports 1,000,000 for
+///   `claude-fable-5-2`.
+///
+/// Every entry is below the registry's window, which a test holds, so this
+/// table can only make compaction come sooner, never later.
+const CLAUDE_CODE_WINDOWS: &[(&str, usize)] = &[
+    ("claude-fable-5-2", 200_000),
+    ("claude-sonnet-4-6", 200_000),
+    ("claude-opus-4-6", 200_000),
+];
+
+/// The window Claude Code runs `id` at: its row in [`CLAUDE_CODE_WINDOWS`],
+/// else the registry's, else [`UNLISTED_CONTEXT_WINDOW`].
+///
+/// An id written with the CLI's `[1m]` suffix asks the CLI for the model's
+/// million-token context (the CLI states 1,000,000 for every `[1m]` value it
+/// was asked about), so it takes the registry's window for the id before the
+/// suffix, never this table's lower one. That spelling is only ever typed by a
+/// person: the picker lists plain ids.
+pub fn claude_code_context_window(id: &str) -> usize {
+    let id = id.trim();
+    if let Some(base) = without_one_million_suffix(id) {
+        return ModelConfig::registry_context_window(base).unwrap_or(UNLISTED_CONTEXT_WINDOW);
+    }
+    CLAUDE_CODE_WINDOWS
+        .iter()
+        .find(|(known, _)| *known == id)
+        .map(|(_, window)| *window)
+        .or_else(|| ModelConfig::registry_context_window(id))
+        .unwrap_or(UNLISTED_CONTEXT_WINDOW)
+}
+
+/// `id` without the CLI's `[1m]` suffix, or `None` when it has none.
+fn without_one_million_suffix(id: &str) -> Option<&str> {
+    id.strip_suffix("[1m]").or_else(|| id.strip_suffix("[1M]"))
+}
+
 /// Biorouter's built-in Claude Code list: id, display name, and the CLI's own
 /// names for it, in the CLI's order.
 ///
@@ -370,29 +436,33 @@ fn child_search_path(command: &Path) -> Option<std::ffi::OsString> {
 ///
 /// These are concrete ids rather than the CLI's `sonnet`/`opus` aliases (see
 /// `CLAUDE_CODE_DEFAULT_MODEL` above on why), each with its own exact
-/// `MODEL_CONTEXT_WINDOWS` entry, and `tests/context_windows.rs` pins each
-/// window to that entry.
+/// `MODEL_CONTEXT_WINDOWS` entry. Each declares the window this provider runs
+/// it at ([`claude_code_context_window`]), and `tests/context_windows.rs` pins
+/// each declared window to that function.
 fn known_models() -> Vec<ModelInfo> {
     // The evidence for each window, and it is not all the same kind:
     //
-    //   * 2026-09-25, for `claude-opus-5-5`: NOT a completion. The standalone
-    //     CLI was signed out, so nothing reached the API and no `modelUsage`
-    //     came back. What was measured is recognition on 2.1.266, 2.1.275 and
-    //     2.1.280, plus each binary's baked model catalog, which gives Opus 5.5
-    //     a native 1,000,000 window and 128,000 of output. That matches
-    //     https://platform.claude.com/docs/en/models/opus-5-5/overview.
+    //   * `claude-opus-5-5` (the default), 1,000,000: on 2026-12-06 the
+    //     signed-in `claude` 2.1.337 stated 1,000,000 for the plain id through
+    //     its `get_context_usage` control request (no prompt; see
+    //     `CLAUDE_CODE_WINDOWS` for the method and its controls), and the CLI's
+    //     own picker runs this plain id for both `default` and `opus`. Its
+    //     baked model catalog gives a native 1,000,000, as does
+    //     https://platform.claude.com/docs/en/models/opus-5-5/overview. The one
+    //     real turn decision 3 asks for was refused by the account's weekly
+    //     limit (HTTP 429) that day; `claude_code_model_list_live`'s turn test
+    //     reads its `modelUsage.contextWindow` and fails unless it equals this
+    //     provider's window.
     //   * 2026-11-12, a real one-turn completion per id on the owner's
     //     signed-in `claude` 2.1.321, run with a clean environment so the
     //     subscription answered: `claude-sonnet-5-5` and `claude-haiku-5-5`
     //     each reported `contextWindow` 1,000,000 and `maxOutputTokens`
     //     128,000 in `modelUsage`, with no `unrecognized_model` warning (the
-    //     control, `claude-not-a-model-9`, drew one).
-    //   * Fable 5.2's 1M window and vision support are documented in
-    //     Anthropic's model overview, checked 2026-11-17; no live CLI turn was
-    //     used for it. ⚠ The CLI's own Fable choice is the `[1m]` variant and
-    //     Biorouter sends the plain id, which may run at a smaller window. No
-    //     Fable turn is run to find out, because Fable can bill usage credits
-    //     under `-p` without asking.
+    //     control, `claude-not-a-model-9`, drew one). The CLI stated the same
+    //     1,000,000 for both on 2026-12-06.
+    //   * `claude-fable-5-2`, a cautious 200,000 until a real turn measures it,
+    //     although the CLI states 1,000,000 and Anthropic's model overview
+    //     documents 1,000,000; `CLAUDE_CODE_WINDOWS` says why.
     //
     // ⚠ Each model has its own CLI floor, and an older CLI gets the vendor's
     // `claude_code_version_too_old` 400, which is surfaced verbatim so it reads
@@ -423,12 +493,12 @@ fn known_models() -> Vec<ModelInfo> {
     //     this plan (measured); its 1M window needs the `[1m]` suffix plus usage
     //     credits. `MODEL_CONTEXT_WINDOWS` still declares 1,000,000 for it,
     //     because the anthropic, Bedrock and Databricks providers serve that id
-    //     at 1M, so a hand-typed `claude-sonnet-4-6` here still shows 1M
-    //     against a CLI serving 200k. The window is a per-provider fact, and a
-    //     registry keyed on the model name alone has no way to say so.
+    //     at 1M. Since 2026-12-06 this provider states its own 200,000 for it
+    //     (`CLAUDE_CODE_WINDOWS`), so a hand-typed `claude-sonnet-4-6` is sized
+    //     as the CLI runs it.
     BUNDLED_MODELS
         .iter()
-        .map(|(id, ..)| ModelInfo::new(*id, ModelConfig::context_window_for(id)).with_vision())
+        .map(|(id, ..)| ModelInfo::new(*id, claude_code_context_window(id)).with_vision())
         .collect()
 }
 
@@ -545,19 +615,25 @@ impl ClaudeCodeProvider {
     ///
     /// A limit that differs from the model's registry window came from the
     /// person (`BIOROUTER_CONTEXT_LIMIT`, a predefined model) and is kept.
-    /// Otherwise a typed alias (`opus`) is looked up as its row's id, the id's
-    /// own registry row decides, and an id the registry has no row for (a model
-    /// newer than this build) gets [`UNLISTED_CONTEXT_WINDOW`], never the
-    /// global default or a family pattern.
+    /// Otherwise a typed alias (`opus`) is looked up as its row's id and
+    /// [`claude_code_context_window`] decides: this provider's own window for
+    /// the id, else the id's registry row, else [`UNLISTED_CONTEXT_WINDOW`] for
+    /// an id the registry has no row for (a model newer than this build), never
+    /// the global default or a family pattern. A name written with `[1m]` is
+    /// sized as written, not as its row, because the suffix is what asks the
+    /// CLI for the larger window.
     fn with_claude_window(&self, mut model: ModelConfig) -> ModelConfig {
         let name = model.model_name.trim().to_string();
         let pinned = model
             .context_limit
             .is_some_and(|limit| limit != ModelConfig::context_window_for(&name));
         if !pinned {
-            let id = self.model_row(&name).map(|row| row.id).unwrap_or(name);
-            model.context_limit =
-                Some(ModelConfig::registry_context_window(&id).unwrap_or(UNLISTED_CONTEXT_WINDOW));
+            let id = if without_one_million_suffix(&name).is_some() {
+                name
+            } else {
+                self.model_row(&name).map(|row| row.id).unwrap_or(name)
+            };
+            model.context_limit = Some(claude_code_context_window(&id));
         }
         model
     }
@@ -3139,8 +3215,30 @@ mod tests {
         assert!(bundled[0].answers_to("opus") && bundled[0].answers_to("default"));
         assert!(bundled[1].answers_to("claude-fable-5-2[1m]") && bundled[1].answers_to("fable"));
 
+        // The windows this provider runs each at: 1,000,000 where the CLI
+        // runs the plain id at its full window, and Fable's cautious 200,000
+        // until a real turn measures it (`CLAUDE_CODE_WINDOWS`).
+        let windows: Vec<(&str, usize)> = m
+            .known_models
+            .iter()
+            .map(|model| (model.name.as_str(), model.context_limit))
+            .collect();
+        assert_eq!(
+            windows,
+            [
+                ("claude-opus-5-5", 1_000_000),
+                ("claude-fable-5-2", 200_000),
+                ("claude-sonnet-5-5", 1_000_000),
+                ("claude-haiku-5-5", 1_000_000),
+            ]
+        );
         for model in &m.known_models {
-            assert_eq!(model.context_limit, 1_000_000, "{}", model.name);
+            assert_eq!(
+                model.context_limit,
+                claude_code_context_window(&model.name),
+                "{}",
+                model.name
+            );
             assert_eq!(model.supports_vision, Some(true), "{}", model.name);
         }
     }
@@ -3207,9 +3305,10 @@ mod tests {
         assert!(p.affiliation().is_none());
     }
 
-    /// The window a turn's model gets: an alias finds its row's id, a known id
-    /// keeps its registry row, an id the registry lacks gets 200,000 (not a
-    /// family pattern's 1,000,000 or the global 128,000), and a pinned limit
+    /// The window a turn's model gets: an alias finds its row's id, the
+    /// provider's own window for an id comes before its registry row, an id the
+    /// registry lacks gets 200,000 (not a family pattern's 1,000,000 or the
+    /// global 128,000), a `[1m]` name is sized as written, and a pinned limit
     /// is kept.
     #[test]
     fn the_window_follows_the_row_then_the_registry_then_200k() {
@@ -3220,13 +3319,89 @@ mod tests {
         };
         assert_eq!(window("claude-opus-5-5"), Some(1_000_000));
         assert_eq!(window("opus"), Some(1_000_000));
-        assert_eq!(window("claude-fable-5-2[1m]"), Some(1_000_000));
+        assert_eq!(window("default"), Some(1_000_000));
         assert_eq!(window("claude-opus-5-6"), Some(UNLISTED_CONTEXT_WINDOW));
         assert_eq!(window("not-a-model"), Some(UNLISTED_CONTEXT_WINDOW));
         let pinned = ModelConfig::new("claude-opus-5-5")
             .unwrap()
             .with_context_limit(Some(300_000));
         assert_eq!(p.with_claude_window(pinned).context_limit, Some(300_000));
+    }
+
+    /// Plain Fable is not given the registry's 1,000,000 until a real turn
+    /// measures it: the picker id and the `fable` alias both get 200,000, so
+    /// compaction and the gauge can never run past what a plain Fable turn
+    /// may get. Only the `[1m]` spelling, which asks the CLI for the larger
+    /// window, keeps 1,000,000. `get_model_config` is what a chat reads.
+    #[test]
+    fn plain_fable_gets_the_cautious_window_until_a_turn_measures_it() {
+        let p = provider();
+        let window = |name: &str| {
+            p.with_claude_window(ModelConfig::new(name).unwrap())
+                .context_limit
+        };
+        assert_eq!(window("claude-fable-5-2"), Some(200_000));
+        assert_eq!(window("fable"), Some(200_000));
+        assert_eq!(window("claude-fable-5-2[1m]"), Some(1_000_000));
+        assert_eq!(
+            ModelConfig::registry_context_window("claude-fable-5-2"),
+            Some(1_000_000),
+            "the registry keeps the Anthropic API's window"
+        );
+
+        let fable = ClaudeCodeProvider::for_tests(PathBuf::from("claude"), "claude-fable-5-2");
+        assert_eq!(fable.get_model_config().context_limit, Some(200_000));
+        let opus = ClaudeCodeProvider::for_tests(PathBuf::from("claude"), "claude-opus-5-5");
+        assert_eq!(opus.get_model_config().context_limit, Some(1_000_000));
+    }
+
+    /// The two legacy ids the CLI runs at 200,000 unless asked for `[1m]`
+    /// (stated by `claude` 2.1.337 on 2026-12-06, and for
+    /// `claude-sonnet-4-6` measured with a real turn on 2026-09-08) are sized
+    /// that way when typed, not at the registry's 1,000,000.
+    #[test]
+    fn a_typed_legacy_id_gets_the_window_claude_code_runs_it_at() {
+        let p = provider();
+        for (name, expected) in [
+            ("claude-sonnet-4-6", 200_000),
+            ("claude-opus-4-6", 200_000),
+            ("claude-sonnet-4-6[1m]", 1_000_000),
+            ("claude-opus-4-6[1M]", 1_000_000),
+            ("claude-opus-4-7", 1_000_000),
+            ("claude-opus-4-5", 200_000),
+        ] {
+            assert_eq!(
+                p.with_claude_window(ModelConfig::new(name).unwrap())
+                    .context_limit,
+                Some(expected),
+                "{name}"
+            );
+        }
+    }
+
+    /// The provider's own windows only ever lower the registry's: an entry at
+    /// or above it would let compaction run later than the shared table says,
+    /// which no measurement here has shown. Every entry is an id this provider
+    /// lists or still runs, and each appears once.
+    #[test]
+    fn the_providers_own_windows_only_lower_the_registrys() {
+        let bundled: Vec<&str> = BUNDLED_MODELS.iter().map(|(id, ..)| *id).collect();
+        let mut seen = Vec::new();
+        for (id, window) in CLAUDE_CODE_WINDOWS {
+            let registry = ModelConfig::registry_context_window(id)
+                .unwrap_or_else(|| panic!("{id} has no registry row"));
+            assert!(
+                *window < registry,
+                "{id}: {window} is not below the registry's {registry}"
+            );
+            assert!(
+                bundled.contains(id) || CLAUDE_CODE_LEGACY_MODELS.contains(id),
+                "{id} is neither listed nor a legacy id"
+            );
+            assert!(!seen.contains(id), "{id} appears twice");
+            seen.push(*id);
+            assert_eq!(claude_code_context_window(id), *window, "{id}");
+        }
     }
 
     #[test]

@@ -25,6 +25,8 @@ Claude Code's picker is the list the installed `claude` CLI offers, read without
 
 Fable can bill separately to usage credits depending on the plan and seat. Claude Code's noninteractive mode does not show a consent prompt for those credits, so Fable remains an explicit selection. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
+Through Claude Code, Biorouter sizes a Fable 5.2 chat at 200,000 tokens, not the 1,000,000 Anthropic documents, until one real turn measures the window the full identifier runs at. Opus, Sonnet and Haiku 5.5 get 1,000,000. [The context window each model gets](coding-agents/how-it-works.md#the-context-window-each-model-gets).
+
 ## Keeping an existing selection
 
 Older served models remain available through a saved or manually entered identifier. Sonnet 4.5 is no longer advertised for new Anthropic API selections because Anthropic schedules its retirement for November 30, 2026, with Sonnet 5.5 as the replacement. Partner-operated clouds can use different retirement schedules. [Model lifecycle](https://platform.claude.com/docs/en/about-claude/model-deprecations).
