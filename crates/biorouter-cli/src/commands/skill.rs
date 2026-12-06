@@ -74,8 +74,17 @@ pub async fn handle_install(source: String, force: bool, choice: Option<String>)
     };
 
     let fetched = skill_package::fetch(&import_source).await?;
-    let plan =
+    let digest = fetched.archive_sha256.clone();
+    let mut plan =
         skill_package::plan_from_entries(fetched.entries, &fetched.id_hints, fetched.source)?;
+    // A copy of a BAAM release is installed with a receipt, so it is kept up
+    // to date like one installed from Browse.
+    skill_package::baam::recognise_by_digest(
+        &mut plan,
+        &digest,
+        &biorouter::marketplace_declarations::current_load().declarations,
+        skill_package::receipt::Door::Cli,
+    );
 
     // A terminal has no dialog, so an unanswered question is printed and the
     // command stops. It is NOT resolved by picking one — that is the flattening
@@ -104,7 +113,12 @@ pub async fn handle_install(source: String, force: bool, choice: Option<String>)
     refuse_before_installing(&plans, &root, force)?;
 
     for plan in &plans {
-        let installed = skill_package::install(plan, &root)?;
+        // On a blocking thread, as every door runs it: an install waits up to
+        // 10 seconds for an update of the same folder in flight.
+        let (unit, at) = (plan.clone(), root.clone());
+        let installed = tokio::task::spawn_blocking(move || skill_package::install(&unit, &at))
+            .await
+            .context("the install stopped")??;
         match installed.kind {
             skill_package::ImportKind::Single => {
                 let component = &plan.components[0];
@@ -761,13 +775,18 @@ fn display_root(root: &Path) -> String {
     root.display().to_string()
 }
 
-pub async fn handle_list() -> Result<()> {
+pub async fn handle_list(backups: bool) -> Result<()> {
     println!("  {} {}", style("▌").fg(ACCENT), style("Skills").bold());
     let skills = collect_installed_skills();
     if skills.is_empty() {
         println!("    {}", style("none installed").dim());
+        if backups {
+            print_backups(&biorouter::agents::skill_package::update::UpdateEnv::biorouter());
+        }
         return Ok(());
     }
+    let update_env = biorouter::agents::skill_package::update::UpdateEnv::biorouter();
+    let baam = biorouter::agents::skill_package::update::summaries(&update_env);
 
     let disabled = match load_skills_config(&skills_config_path()) {
         Ok(config) => disabled_set(&config),
@@ -812,9 +831,104 @@ pub async fn handle_list() -> Result<()> {
             ),
             None => style(&skill.description).dim().to_string(),
         };
+        let description = match baam_note(skill, &update_env.root, &baam) {
+            Some(note) => format!("{} {}", style(note).fg(ACCENT), description),
+            None => description,
+        };
         println!("    {} {}  {}  {}", dot, slug_cell, name_cell, description);
     }
+    if backups {
+        print_backups(&update_env);
+    }
     Ok(())
+}
+
+/// The BAAM version and, when it is not simply up to date, the update state,
+/// for a skill in Biorouter's own root that carries a BAAM receipt.
+fn baam_note(
+    skill: &InstalledSkill,
+    root: &Path,
+    baam: &HashMap<String, biorouter::agents::skill_package::update::BaamSummary>,
+) -> Option<String> {
+    if skill.source_root != root {
+        return None;
+    }
+    let install_id = skill.slug.split('/').next()?;
+    let summary = baam.get(install_id)?;
+    let version = summary
+        .version
+        .as_deref()
+        .map(|v| format!(" {v}"))
+        .unwrap_or_default();
+    let state = summary
+        .state
+        .filter(|state| *state != biorouter::agents::skill_package::update::UpdateState::UpToDate)
+        .map(|state| {
+            format!(
+                ", {}",
+                state_words(state, summary.available_version.as_deref())
+            )
+        })
+        .unwrap_or_default();
+    let stopped = if summary.updates == biorouter::agents::skill_package::receipt::UpdatesMode::Off
+        && state.is_empty()
+    {
+        ", updates stopped"
+    } else {
+        ""
+    };
+    Some(format!("[BAAM{version}{state}{stopped}]"))
+}
+
+fn print_backups(env: &biorouter::agents::skill_package::update::UpdateEnv) {
+    use biorouter::agents::skill_package::backup;
+    let root = env.backup_root();
+    let ids = backup::ids(&root);
+    println!();
+    println!(
+        "  {} {}",
+        style("▌").fg(ACCENT),
+        style("Kept copies").bold()
+    );
+    if ids.is_empty() {
+        println!("    {}", style("none").dim());
+        return;
+    }
+    println!("    {}", style(display_root(&root)).dim().underlined());
+    for id in ids {
+        for entry in backup::list(&root, &id) {
+            let from = entry.meta.from.version.as_deref().unwrap_or("unknown");
+            let to = entry.meta.to.version.as_deref().unwrap_or("unknown");
+            println!(
+                "    {}  {}",
+                style(&entry.name).bold(),
+                style(format!(
+                    "{} · {from} → {to} · {} KB",
+                    backup_reason_words(entry.meta.reason),
+                    entry.size.div_ceil(1024)
+                ))
+                .dim()
+            );
+        }
+    }
+    println!(
+        "    {}",
+        style("Put one back with `biorouter skill update --restore <id> --backup <name>`.").dim()
+    );
+}
+
+fn backup_reason_words(
+    reason: biorouter::agents::skill_package::backup::BackupReason,
+) -> &'static str {
+    use biorouter::agents::skill_package::backup::BackupReason;
+    match reason {
+        BackupReason::Update => "before an update",
+        BackupReason::Adopted => "your copy before BAAM's",
+        BackupReason::Switch => "before switching",
+        BackupReason::Changed => "your changed copy",
+        BackupReason::Restore => "before a restore",
+        BackupReason::Replaced => "before a reinstall",
+    }
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
@@ -1050,6 +1164,390 @@ fn kept_choices_line(kept: &biorouter::agents::skill_redirects::KeptChoices) -> 
         ));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+// update (docs/extensions/skill-updates.md)
+// ──────────────────────────────────────────────────────────────────────────────
+
+/// `biorouter skill update`'s flags.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateArgs {
+    pub ids: Vec<String>,
+    pub check: bool,
+    pub yes: bool,
+    pub stop: Option<String>,
+    pub resume: Option<String>,
+    pub restore: Option<String>,
+    pub backup: Option<String>,
+    pub history: bool,
+}
+
+/// A few plain words for a state, as `skill list` and `skill update` print it.
+fn state_words(
+    state: biorouter::agents::skill_package::update::UpdateState,
+    available: Option<&str>,
+) -> String {
+    use biorouter::agents::skill_package::update::UpdateState as S;
+    let to = available.map(|v| format!(" {v}")).unwrap_or_default();
+    match state {
+        S::UpToDate => "up to date".into(),
+        S::Updated => format!("updated to{to}"),
+        S::Adopted => "now kept up to date".into(),
+        S::AdoptedUpdated => format!("updated to{to}, your old copy kept"),
+        S::Switched => "switched to its replacement".into(),
+        S::UpdateListed => format!("update{to} listed"),
+        S::Superseded => "superseded".into(),
+        S::ChangedLocally => format!("you changed it; BAAM has{to}"),
+        S::SwitchWaiting => "waiting to switch".into(),
+        S::NewerThanBaam => "newer than BAAM's".into(),
+        S::WaitingForBaam => "waiting for BAAM".into(),
+        S::Failed => "update failed".into(),
+        S::Retired => "retired from BAAM".into(),
+        S::NotListed => "not listed in BAAM".into(),
+        S::NotInRelease => "no longer in its bundle".into(),
+        S::Stopped => "updates stopped".into(),
+    }
+}
+
+/// The question asked about one waiting skill, defaulting to no.
+fn update_question(item: &biorouter::agents::skill_package::update::SkillUpdateItem) -> String {
+    use biorouter::agents::skill_package::update::{PersonAction, UpdateState};
+    let id = &item.install_id;
+    let to = item
+        .available_version
+        .as_deref()
+        .map(|v| format!(" to {v}"))
+        .unwrap_or_default();
+    match (item.state, item.action) {
+        (UpdateState::ChangedLocally, Some(PersonAction::Switch)) => {
+            format!("Switch {id} to the skill that replaced it and keep a copy of your version?")
+        }
+        (UpdateState::ChangedLocally, _) => {
+            format!("Update {id}{to} and keep a copy of your version?")
+        }
+        _ => format!("Try updating {id}{to} again?"),
+    }
+}
+
+/// Ask a yes or no question on the terminal, defaulting to no.
+async fn ask_default_no(question: String) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        print!("  {} {} [y/N] ", style("?").yellow().bold(), question);
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        Ok(matches!(
+            answer.trim().to_ascii_lowercase().as_str(),
+            "y" | "yes"
+        ))
+    })
+    .await
+    .context("the question stopped")?
+}
+
+fn print_item(item: &biorouter::agents::skill_package::update::SkillUpdateItem) {
+    use biorouter::agents::skill_package::update::UpdateState;
+    let marker = match item.state {
+        UpdateState::Failed => style("✕").red().bold().to_string(),
+        state if state.needs_person() => style("?").yellow().bold().to_string(),
+        UpdateState::Updated
+        | UpdateState::AdoptedUpdated
+        | UpdateState::Adopted
+        | UpdateState::Switched => style("↻").green().to_string(),
+        _ => style("·").dim().to_string(),
+    };
+    let version = item
+        .installed_version
+        .as_deref()
+        .map(|v| format!(" {v}"))
+        .unwrap_or_default();
+    println!(
+        "    {} {}{}  {}",
+        marker,
+        style(&item.install_id).bold(),
+        style(version).dim(),
+        style(state_words(item.state, item.available_version.as_deref())).dim()
+    );
+    if let Some(reason) = item.reason.as_deref() {
+        println!("      {}", style(reason).dim());
+    }
+}
+
+fn print_history(lines: &[biorouter::agents::skill_package::update::HistoryLine]) {
+    println!(
+        "  {} {}",
+        style("▌").fg(ACCENT),
+        style("Skill update history").bold()
+    );
+    if lines.is_empty() {
+        println!("    {}", style("nothing yet").dim());
+        return;
+    }
+    for line in lines {
+        let result = serde_json::to_value(line.result)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        let from = line.from.version.as_deref().unwrap_or("");
+        let to = line.to.version.as_deref().unwrap_or("");
+        let versions = match (from.is_empty(), to.is_empty()) {
+            (true, true) => String::new(),
+            (true, false) => format!(" {to}"),
+            (false, true) => format!(" {from}"),
+            (false, false) => format!(" {from} → {to}"),
+        };
+        println!(
+            "    {}  {} {}{}",
+            style(&line.time).dim(),
+            style(&line.skill).bold(),
+            result,
+            style(versions).dim()
+        );
+        if let Some(reason) = line.reason.as_deref() {
+            println!("      {}", style(reason).dim());
+        }
+        if let Some(backup) = line.backup.as_deref() {
+            println!("      {}", style(format!("kept copy: {backup}")).dim());
+        }
+    }
+}
+
+/// `biorouter skill update`.
+pub async fn handle_update(args: UpdateArgs) -> Result<()> {
+    use biorouter::agents::skill_package::receipt::UpdatesMode;
+    use biorouter::agents::skill_package::update::{self, RunMode, UpdateEnv};
+
+    let env = UpdateEnv::biorouter();
+    if args.history {
+        let history_env = env.clone();
+        let mut lines =
+            tokio::task::spawn_blocking(move || update::history(&history_env, None)).await?;
+        if !args.ids.is_empty() {
+            lines.retain(|line| args.ids.contains(&line.skill));
+        }
+        print_history(&lines);
+        return Ok(());
+    }
+
+    let sessions = biorouter::session::SessionManager::instance();
+    let fetcher = biorouter::agents::skill_package::baam::HttpAssetFetcher;
+    let engine = update::Engine {
+        env: env.clone(),
+        fetcher: &fetcher,
+        sessions: Some(&sessions),
+    };
+    if let Some(id) = args.stop.as_deref() {
+        engine.set_updates(id, UpdatesMode::Off, false).await?;
+        println!(
+            "  {} automatic updates stopped for {}",
+            style("✓").green(),
+            style(id).bold()
+        );
+        return Ok(());
+    }
+    if let Some(id) = args.resume.as_deref() {
+        engine.set_updates(id, UpdatesMode::Auto, false).await?;
+        println!(
+            "  {} automatic updates resumed for {}",
+            style("✓").green(),
+            style(id).bold()
+        );
+        // Falls through to a run, which brings it current now rather than at
+        // the next scheduled one.
+    }
+    if let Some(id) = args.restore.as_deref() {
+        let restored = engine.restore(id, args.backup.as_deref()).await?;
+        println!(
+            "  {} put back {} {}",
+            style("✓").green(),
+            style(id).bold(),
+            style(format!("({restored}); its automatic updates are stopped")).dim()
+        );
+        return Ok(());
+    }
+
+    // A run in this process: repair what a killed process left first.
+    let repair_env = env.clone();
+    tokio::task::spawn_blocking(move || update::repair_at_start(&repair_env)).await?;
+    let load = update::fresh_load().await;
+    let live = load.is_live_within(update::LIVE_WITHIN);
+    let mode = if args.check {
+        RunMode::DISPLAY
+    } else {
+        RunMode::PERSON
+    };
+    let report = update::check_now(
+        &env,
+        &load,
+        mode,
+        Some(std::time::Duration::from_secs(30)),
+        Some(&sessions),
+    )
+    .await?;
+
+    let wanted = |id: &str| args.ids.is_empty() || args.ids.iter().any(|w| w == id);
+    let unknown: Vec<&String> = args
+        .ids
+        .iter()
+        .filter(|id| !report.items.iter().any(|i| &i.install_id == *id))
+        .collect();
+    println!(
+        "  {} {}",
+        style("▌").fg(ACCENT),
+        style("BAAM skills").bold()
+    );
+    if !live {
+        println!(
+            "    {}",
+            style("BAAM's listing could not be reached, so nothing was changed.").yellow()
+        );
+    }
+    let shown: Vec<_> = report
+        .items
+        .iter()
+        .filter(|i| wanted(&i.install_id))
+        .collect();
+    if shown.is_empty() {
+        println!("    {}", style("no skills installed from BAAM").dim());
+    }
+    for item in &shown {
+        print_item(item);
+    }
+    for id in &unknown {
+        println!(
+            "    {} {}",
+            style("·").dim(),
+            style(format!("{id} is not a skill Biorouter tracks from BAAM")).dim()
+        );
+    }
+    if args.check {
+        return failed_exit(
+            shown
+                .iter()
+                .any(|i| i.state == biorouter::agents::skill_package::update::UpdateState::Failed),
+        );
+    }
+
+    let waiting: Vec<_> = shown
+        .iter()
+        .filter(|i| i.state.needs_person())
+        .map(|i| (*i).clone())
+        .collect();
+    let mut chosen = Vec::new();
+    if !waiting.is_empty() && live {
+        use std::io::IsTerminal;
+        let can_ask = std::io::stdin().is_terminal();
+        for item in &waiting {
+            let yes = args.yes || (can_ask && ask_default_no(update_question(item)).await?);
+            if yes {
+                chosen.push(item.install_id.clone());
+            }
+        }
+        if !args.yes && !can_ask {
+            println!(
+                "    {}",
+                style("Run `biorouter skill update --yes` to apply these, keeping a copy of each.")
+                    .dim()
+            );
+        }
+    }
+    let mut failed = report.failed;
+    if !chosen.is_empty() {
+        let applied = update::apply_now(&env, &load, &chosen, Some(&sessions)).await?;
+        failed = applied.failed;
+        for item in applied
+            .items
+            .iter()
+            .filter(|i| chosen.contains(&i.install_id))
+        {
+            print_item(item);
+        }
+    }
+    failed_exit(failed)
+}
+
+fn failed_exit(failed: bool) -> Result<()> {
+    if failed {
+        bail!("Some skills could not be updated. Run `biorouter skill update` again, or see `biorouter skill update --history`.");
+    }
+    Ok(())
+}
+
+/// The one dim line an interactive session prints before its first prompt
+/// about the skill notices the terminal has not shown, or nothing.
+pub fn session_notice_line(
+    notices: &[biorouter::agents::skill_package::update::SkillNotice],
+) -> Option<String> {
+    use biorouter::agents::skill_package::update::NoticeKind;
+    let names = |kind: NoticeKind| -> Vec<&str> {
+        let mut names: Vec<&str> = notices
+            .iter()
+            .filter(|n| n.kind == kind)
+            .map(|n| n.install_id.as_str())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    };
+    let (changed, failed) = (names(NoticeKind::Changed), names(NoticeKind::Failed));
+    let mut parts = Vec::new();
+    match changed.len() {
+        0 => {}
+        1 => parts.push(format!(
+            "{} was not updated because you changed it",
+            changed[0]
+        )),
+        _ => parts.push(format!(
+            "{} were not updated because you changed them",
+            changed.join(", ")
+        )),
+    }
+    match failed.len() {
+        0 => {}
+        1 => parts.push(format!("{} could not be updated", failed[0])),
+        _ => parts.push(format!("{} could not be updated", failed.join(", "))),
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Skills: {}. Run `biorouter skill update` to review.",
+        parts.join(", and ")
+    ))
+}
+
+/// What an interactive `biorouter session` does about skill updates: claim
+/// the notices the terminal has not shown and print one dim line, then start
+/// the same run the daemon makes, in this process and silently. Only when
+/// standard input and output are both terminals.
+pub fn start_session_skill_updates(sessions: std::sync::Arc<biorouter::session::SessionManager>) {
+    use biorouter::agents::skill_package::update::{self, NoticeSurface, RunMode, UpdateEnv};
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return;
+    }
+    let env = UpdateEnv::biorouter();
+    match update::claim_notices(&env, NoticeSurface::Terminal) {
+        Ok(notices) => {
+            if let Some(line) = session_notice_line(&notices) {
+                println!("{}", style(line).dim());
+            }
+        }
+        Err(error) => tracing::debug!(%error, "could not read the skill update notices"),
+    }
+    tokio::spawn(async move {
+        let repair_env = env.clone();
+        let _ = tokio::task::spawn_blocking(move || update::repair_at_start(&repair_env)).await;
+        let load = update::fresh_load().await;
+        match update::check_now(&env, &load, RunMode::SCHEDULED, None, Some(&*sessions)).await {
+            Ok(_) => {}
+            Err(error) => {
+                tracing::debug!(error = %format!("{error:#}"), "skill update run in this session")
+            }
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1816,6 +2314,7 @@ mod tests {
             ambiguity: None,
             source: Default::default(),
             origin: None,
+            baam: None,
             shadows: Vec::new(),
             files: vec![("SKILL.md".to_string(), b"---\nname: x\n---\n".to_vec())],
         }
@@ -1873,5 +2372,128 @@ mod tests {
         // same name under another root is somebody else's to install over.
         let elsewhere = tmp.path().join("elsewhere");
         refuse_before_installing(&[plan_named(shipped)], &elsewhere, false).unwrap();
+    }
+
+    fn notice(
+        kind: biorouter::agents::skill_package::update::NoticeKind,
+        id: &str,
+    ) -> biorouter::agents::skill_package::update::SkillNotice {
+        biorouter::agents::skill_package::update::SkillNotice {
+            key: format!("{kind:?}:{id}:sha256-fixture"),
+            install_id: id.to_string(),
+            kind,
+            text: format!("{id} notice text"),
+            created_at: "2026-12-05T00:00:00Z".to_string(),
+            shown: Default::default(),
+        }
+    }
+
+    /// An interactive session prints at most one dim line about skill
+    /// notices: names in a stable order, each once, and nothing when there is
+    /// nothing to say.
+    #[test]
+    fn the_session_notice_line_is_one_line_or_nothing() {
+        use biorouter::agents::skill_package::update::NoticeKind::{Changed, Failed};
+
+        assert_eq!(session_notice_line(&[]), None);
+        assert_eq!(
+            session_notice_line(&[notice(Changed, "r-scripting")]).as_deref(),
+            Some(
+                "Skills: r-scripting was not updated because you changed it. \
+                 Run `biorouter skill update` to review."
+            )
+        );
+        let line = session_notice_line(&[
+            notice(Failed, "single-cell"),
+            notice(Changed, "python-scripting"),
+            notice(Changed, "ggplot-visualization"),
+            // A second notice for the same skill (a later release) names it once.
+            notice(Changed, "python-scripting"),
+        ])
+        .expect("a line");
+        assert_eq!(
+            line,
+            "Skills: ggplot-visualization, python-scripting were not updated because you \
+             changed them, and single-cell could not be updated. Run `biorouter skill update` \
+             to review."
+        );
+        assert!(!line.contains('\n'), "one line: {line}");
+    }
+
+    /// Every state has words, and the ones that name a version name the
+    /// available one.
+    #[test]
+    fn every_update_state_has_plain_words() {
+        use biorouter::agents::skill_package::update::UpdateState as S;
+        for state in [
+            S::UpToDate,
+            S::Updated,
+            S::Adopted,
+            S::AdoptedUpdated,
+            S::Switched,
+            S::UpdateListed,
+            S::Superseded,
+            S::ChangedLocally,
+            S::SwitchWaiting,
+            S::NewerThanBaam,
+            S::WaitingForBaam,
+            S::Failed,
+            S::Retired,
+            S::NotListed,
+            S::NotInRelease,
+            S::Stopped,
+        ] {
+            let words = state_words(state, Some("1.2.0"));
+            assert!(!words.is_empty(), "{state:?}");
+            assert!(!words.contains('—'), "{state:?}: {words}");
+        }
+        assert_eq!(state_words(S::Updated, Some("1.2.0")), "updated to 1.2.0");
+        assert_eq!(
+            state_words(S::ChangedLocally, Some("1.2.0")),
+            "you changed it; BAAM has 1.2.0"
+        );
+        assert_eq!(state_words(S::Updated, None), "updated to");
+        assert_eq!(state_words(S::UpToDate, Some("1.2.0")), "up to date");
+    }
+
+    /// The question for a waiting skill says what will happen to the person's
+    /// copy, and a switch is asked as a switch.
+    #[test]
+    fn a_waiting_skill_is_asked_about_in_its_own_words() {
+        use biorouter::agents::skill_package::update::{
+            PersonAction, SkillUpdateItem, UpdateState,
+        };
+        let item = |state, action| SkillUpdateItem {
+            install_id: "r-scripting".to_string(),
+            registry_id: Some("r-scripting".to_string()),
+            shape: None,
+            installed_version: Some("1.1.0".to_string()),
+            available_version: Some("1.2.0".to_string()),
+            digest: None,
+            state,
+            reason: None,
+            updates: None,
+            managed: true,
+            action,
+            checked_at: String::new(),
+        };
+        assert_eq!(
+            update_question(&item(
+                UpdateState::ChangedLocally,
+                Some(PersonAction::Update)
+            )),
+            "Update r-scripting to 1.2.0 and keep a copy of your version?"
+        );
+        assert_eq!(
+            update_question(&item(
+                UpdateState::ChangedLocally,
+                Some(PersonAction::Switch)
+            )),
+            "Switch r-scripting to the skill that replaced it and keep a copy of your version?"
+        );
+        assert_eq!(
+            update_question(&item(UpdateState::Failed, Some(PersonAction::Update))),
+            "Try updating r-scripting to 1.2.0 again?"
+        );
     }
 }
