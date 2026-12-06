@@ -682,8 +682,9 @@ is one sentence naming the setting or command; the detail sits in an InfoTip.
   otherwise reports "settings changed while checking; check again". No lock is needed: the marker
   and the result are separate files, and a rename is atomic.
 - Writes that are not configuration keep one explicit call, `model_setup::changed(target,
-  reason)`: local model downloads and deletes, decision model installs and speech model installs.
-  A census (`only_listed_writers_call_changed`) names those callers.
+  reason)`: local model downloads and deletes, decision model installs, speech model installs, and
+  a coding agent CLI's update, which drops the agent's result and its profiles'. A census
+  (`only_listed_writers_call_changed`) names those callers.
 - The daemon reads the files on each status request, so the page sees a terminal's change at its
   next read.
 - A change made outside Biorouter (a hand edit of `config.yaml`, an environment variable) is not
@@ -2407,8 +2408,8 @@ request stacked on it.
    `GET /models/checks/{id}` and `POST /models/checks/{id}/cancel`, with utoipa annotations.
    Register the routes. Run `just generate-openapi` and `npm run generate-api`.
 6. `crates/biorouter/src/catalog.rs`: `CatalogChanged.models`, published by the observer and by
-   `model_setup::changed`, which only the local download, delete and install paths call (with its
-   census). Per-target result files and changed-at markers in `model_setup/store.rs`.
+   `model_setup::changed`, which only the local download, delete, install and CLI update paths call
+   (with its census). Per-target result files and changed-at markers in `model_setup/store.rs`.
 7. `crates/biorouter-cli/src/cli.rs` and `commands/models.rs`: `biorouter models status` and
    `biorouter models check [--yes]`, which asks y/N for any target with a note. The CLI registers
    the observer, so `commands/configure.rs` needs no store call.

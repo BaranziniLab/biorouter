@@ -24,8 +24,8 @@
 //! changed, never their values. The observer records a changed-at marker per
 //! name; a target's result is dropped when a marker for a name it reads
 //! ([`KeyMap::reads`]) is newer than the check that produced it. Writes that are
-//! not configuration (a local model downloaded, deleted or installed) call
-//! [`changed`], and only the callers the census in
+//! not configuration (a local model downloaded, deleted or installed, a coding
+//! agent's CLI updated) call [`changed`], and only the callers the census in
 //! `checks::tests::only_listed_writers_call_changed` names may.
 //!
 //! A change made outside Biorouter (a hand edit of `config.yaml`, an
@@ -313,14 +313,23 @@ impl KeyMap {
 }
 
 /// Record that `target` changed in a way that is not a configuration write (a
-/// local model downloaded, deleted or installed), so its stored result is
-/// dropped, and tell the Models page. `reason` is logged, never shown.
+/// local model downloaded, deleted or installed, or a coding agent's CLI
+/// updated), so its stored result is dropped, and tell the Models page. `reason`
+/// is logged, never shown.
+///
+/// Every profile of a coding agent runs the one CLI, so a change to the agent
+/// also marks its provider id, which each profile's target reads
+/// ([`KeyMap::reads`]).
 ///
 /// ⚠ Only the callers `checks::tests::only_listed_writers_call_changed` names
 /// may call this. A configuration write needs no call: the observer sees it.
 pub fn changed(target: &CheckTarget, reason: &str) {
     tracing::debug!(target = %target.id(), reason, "model setup changed");
-    store::Store::default().mark_target(&target.id());
+    let store = store::Store::default();
+    store.mark_target(&target.id());
+    if target.kind == TargetKind::CodingAgent {
+        store.mark_names(&[target.base_provider().to_string()]);
+    }
     CatalogEvents::global().publish_models_changed();
 }
 

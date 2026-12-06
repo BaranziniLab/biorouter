@@ -2015,8 +2015,8 @@ mod tests {
     }
 
     /// `only_listed_writers_call_changed`: every explicit `changed()` caller
-    /// is a local download, delete or install, and each is listed with what it
-    /// changes. A configuration write needs no call: the observer sees it.
+    /// is a local download, delete, install or CLI update, and each is listed
+    /// with what it changes. A configuration write needs no call: the observer sees it.
     #[test]
     fn only_listed_writers_call_changed() {
         const LISTED: &[(&str, &str)] = &[
@@ -2036,6 +2036,10 @@ mod tests {
             (
                 "biorouter-cli/src/commands/models.rs",
                 "a Llama Server model pulled or removed with `biorouter models local`",
+            ),
+            (
+                "biorouter/src/providers/coding_agent/update.rs",
+                "a coding agent's CLI updated, from the route or the Extension Manager",
             ),
             (
                 "biorouter-cli/src/commands/dictation.rs",
