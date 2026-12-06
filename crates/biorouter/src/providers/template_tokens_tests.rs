@@ -716,14 +716,20 @@ impl Formatters {
             }
             for caps in structure.captures_iter(&code) {
                 let name = caps.get(1).expect("the pattern's one group");
-                let Some(offset) = code[name.end()..].find(['{', '(', ';']) else {
+                let Some(offset) = code
+                    .get(name.end()..)
+                    .and_then(|rest| rest.find(['{', '(', ';']))
+                else {
                     continue;
                 };
                 let open = name.end() + offset;
                 let Some(close) = matching(&code, open) else {
                     continue;
                 };
-                if !message_list.is_match(&code[open..close]) {
+                if !code
+                    .get(open..close)
+                    .is_some_and(|inside| message_list.is_match(inside))
+                {
                     continue;
                 }
                 // A struct with named fields is built with braces, a tuple
@@ -830,7 +836,8 @@ fn census(file: &str, source: &str, formatters: &Formatters) -> Census {
         for call in respelling.find_iter(function.body) {
             let open = call.end() - 1;
             let arguments: String = matching(function.body, open)
-                .map_or("", |close| &function.body[open + 1..close])
+                .and_then(|close| function.body.get(open + 1..close))
+                .unwrap_or_default()
                 .split_whitespace()
                 .collect();
             if !arguments.contains(OWN_POLICY) {
@@ -899,22 +906,24 @@ fn functions(code: &str) -> Vec<Function<'_>> {
         let Some(close) = matching(code, at) else {
             continue;
         };
-        let params = &code[at + 1..close];
+        let Some(params) = code.get(at + 1..close) else {
+            continue;
+        };
         // The body is the first brace after the signature outside any bracket
         // (`-> [u8; 4]` holds a `;`); a `;` first means there is none.
-        let Some(open) = first_outside_brackets(code, close + 1, &[b'{', b';']) else {
+        let Some(open) = first_outside_brackets(code, close + 1, b"{;") else {
             continue;
         };
         if bytes[open] != b'{' {
             continue;
         }
-        let Some(end) = matching(code, open) else {
+        let Some(body) = matching(code, open).and_then(|end| code.get(open + 1..end)) else {
             continue;
         };
         out.push(Function {
             name: name.as_str(),
             params,
-            body: &code[open + 1..end],
+            body,
         });
     }
     out
@@ -934,13 +943,13 @@ fn message_parameters(params: &str) -> Vec<&str> {
             b'>' if at > 0 && bytes[at - 1] == b'-' => {}
             b')' | b']' | b'>' => depth -= 1,
             b',' if depth == 0 => {
-                pieces.push(&params[start..at]);
+                pieces.push(params.get(start..at).unwrap_or_default());
                 start = at + 1;
             }
             _ => {}
         }
     }
-    pieces.push(&params[start..]);
+    pieces.push(params.get(start..).unwrap_or_default());
     pieces
         .into_iter()
         .filter_map(|parameter| {
@@ -982,7 +991,10 @@ fn code_only(source: &str) -> String {
         let next = bytes.get(at + 1).copied();
         match bytes[at] {
             b'/' if next == Some(b'/') => {
-                let end = source[at..].find('\n').map_or(bytes.len(), |k| at + k);
+                let end = source
+                    .get(at..)
+                    .and_then(|rest| rest.find('\n'))
+                    .map_or(bytes.len(), |k| at + k);
                 blank(&mut out, at, end);
                 at = end;
             }
@@ -1086,11 +1098,19 @@ fn without_test_items(code: &str) -> String {
         let Some(close) = matching(code, open) else {
             break;
         };
-        let Some(attribute_end) = code[close..].find(']').map(|k| close + k + 1) else {
+        let Some(attribute_end) = code
+            .get(close..)
+            .and_then(|rest| rest.find(']'))
+            .map(|k| close + k + 1)
+        else {
             break;
         };
         from = attribute_end;
-        let predicate: String = code[open + 1..close].split_whitespace().collect();
+        let predicate: String = code
+            .get(open + 1..close)
+            .unwrap_or_default()
+            .split_whitespace()
+            .collect();
         if !is_test_only(&predicate) {
             continue;
         }
@@ -1123,7 +1143,7 @@ fn is_test_only(predicate: &str) -> bool {
             b'(' => depth += 1,
             b')' => depth -= 1,
             b',' if depth == 0 => {
-                if &terms[start..at] == "test" {
+                if terms.get(start..at) == Some("test") {
                     return true;
                 }
                 start = at + 1;
@@ -1131,7 +1151,7 @@ fn is_test_only(predicate: &str) -> bool {
             _ => {}
         }
     }
-    &terms[start..] == "test"
+    terms.get(start..) == Some("test")
 }
 
 /// Where the item that follows an attribute ending at `from` ends: past its
@@ -1140,7 +1160,11 @@ fn item_end(code: &str, from: usize) -> usize {
     let bytes = code.as_bytes();
     let mut at = skip_space(code, from);
     while bytes.get(at) == Some(&b'#') {
-        let Some(open) = code[at..].find('[').map(|k| at + k) else {
+        let Some(open) = code
+            .get(at..)
+            .and_then(|rest| rest.find('['))
+            .map(|k| at + k)
+        else {
             return code.len();
         };
         let Some(close) = matching(code, open) else {
@@ -1148,7 +1172,7 @@ fn item_end(code: &str, from: usize) -> usize {
         };
         at = skip_space(code, close + 1);
     }
-    match first_outside_brackets(code, at, &[b'{', b';']) {
+    match first_outside_brackets(code, at, b"{;") {
         Some(open) if bytes[open] == b'{' => matching(code, open).map_or(code.len(), |k| k + 1),
         Some(semicolon) => semicolon + 1,
         None => code.len(),
@@ -1214,7 +1238,9 @@ fn generics_end(code: &str, open: usize) -> Option<usize> {
 }
 
 fn skip_space(code: &str, from: usize) -> usize {
-    from + code[from..]
+    from + code
+        .get(from..)
+        .unwrap_or_default()
         .bytes()
         .take_while(u8::is_ascii_whitespace)
         .count()
