@@ -24,7 +24,15 @@
 //! - a call admitted as Private reads a private target's check whole, and a Public one (a
 //!   bridged Claude Code or Codex chat's) reads it reduced;
 //! - `remove_provider_key` removes the provider's saved key only after Allow;
-//! - `switch_chat` for a chat the daemon cannot reach opens no card.
+//! - `switch_chat` for a chat the daemon cannot reach opens no card;
+//! - `set_worker` and `set_crew_task_model` write their setting only on Allow, and `clear` and
+//!   `same_as_new_chats` remove it only on Allow;
+//! - a second change in a chat whose card is open is refused at once, parks nothing and leaves
+//!   the open card as it was;
+//! - a bridged call with no time left to show a card opens none and changes nothing;
+//! - a model name that is not one word (a second line, a bracketed phrase, over 200
+//!   characters) is refused before any card is drawn;
+//! - a public chat reads a private provider's model list by name only.
 //!
 //! **Offline**: every provider it talks to is a loopback server.
 //! **One runtime** and **its own binary**: the user-action digest, the host and the pending
@@ -38,16 +46,21 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use biorouter::agents::default_worker::{WORKER_MODEL_KEY, WORKER_PROVIDER_KEY};
 use biorouter::config::Config;
 use biorouter::model_setup::credentials;
-use biorouter::model_setup::tool_host::{self, ModelsTool, ModelsToolCall, ToolProgress};
+use biorouter::model_setup::tool_host::{
+    self, ModelsTool, ModelsToolCall, ToolProgress, NOT_A_MODEL_NAME,
+};
 use biorouter::model_setup::WITHHELD_DETAIL;
 use biorouter::pending_user_action::PendingUserActions;
 use biorouter::privacy::affiliation::ModelAffiliation;
 use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
 use biorouter::session::session_manager::{SessionManager, SessionType};
-use biorouter_server::routes::models_tools::{ADDRESS_CHANGED_WHILE_OPEN, STOPPED_WHILE_OPEN};
+use biorouter_server::routes::models_tools::{
+    ADDRESS_CHANGED_WHILE_OPEN, CARD_OPEN, NO_TIME_LEFT, STOPPED_WHILE_OPEN,
+};
 use biorouter_server::state::AppState;
 use rmcp::model::ServerNotification;
 use serde_json::{json, Value};
@@ -179,6 +192,9 @@ struct Caller {
     capability: CallCapability,
     cancel: CancellationToken,
     progress: Option<ToolProgress>,
+    /// For a call a coding agent's child made over the tool bridge: the bridge's budget for
+    /// it, as `BridgeGrant::call` scopes it.
+    bridge_budget: Option<Duration>,
 }
 
 impl Caller {
@@ -189,7 +205,14 @@ impl Caller {
             capability: CallCapability::public_enforced(),
             cancel: CancellationToken::new(),
             progress: None,
+            bridge_budget: None,
         }
+    }
+
+    /// The same caller, calling over a coding agent's tool bridge with `budget` left.
+    fn bridged(mut self, budget: Duration) -> Self {
+        self.bridge_budget = Some(budget);
+        self
     }
 
     /// A chat on a private model on this machine.
@@ -202,6 +225,7 @@ impl Caller {
             capability,
             cancel: CancellationToken::new(),
             progress: None,
+            bridge_budget: None,
         }
     }
 
@@ -284,20 +308,21 @@ async fn call_as(
 ) -> (Result<Value, String>, Vec<Card>, Vec<Value>) {
     state().await;
     let host = tool_host::get().expect("the host is installed");
-    let call = ModelsToolCall {
-        tool,
-        action: action.to_owned(),
-        params,
-        session_id: session.to_owned(),
-        tool_call_id: Some(format!("call-{}", uuid::Uuid::new_v4())),
-        capability: caller.capability,
-        cancel: caller.cancel,
-        approvals: Arc::clone(PendingUserActions::global()),
-        sessions: Arc::new(SessionManager::instance()),
-        progress: caller.progress,
-    };
-    let task =
-        tokio::spawn(async move { host.call(call).await.map_err(|error| error.to_string()) });
+    let budget = caller.bridge_budget;
+    let call = tool_call(caller, session, tool, action, params);
+    let task = tokio::spawn(async move {
+        let answer = match budget {
+            Some(budget) => {
+                biorouter::providers::coding_agent::bridge::with_call_budget_for_test(
+                    budget,
+                    host.call(call),
+                )
+                .await
+            }
+            None => host.call(call).await,
+        };
+        answer.map_err(|error| error.to_string())
+    });
     let mut cards: Vec<Card> = Vec::new();
     let mut replies = Vec::new();
     let mut answered = std::collections::HashSet::new();
@@ -338,6 +363,42 @@ async fn call_as(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     (task.await.expect("the call ran"), cards, replies)
+}
+
+/// One call of `tool`'s `action` from `session` as `caller`, as the extension hands it over.
+fn tool_call(
+    caller: Caller,
+    session: &str,
+    tool: ModelsTool,
+    action: &str,
+    params: Value,
+) -> ModelsToolCall {
+    ModelsToolCall {
+        tool,
+        action: action.to_owned(),
+        params,
+        session_id: session.to_owned(),
+        tool_call_id: Some(format!("call-{}", uuid::Uuid::new_v4())),
+        capability: caller.capability,
+        cancel: caller.cancel,
+        approvals: Arc::clone(PendingUserActions::global()),
+        sessions: Arc::new(SessionManager::instance()),
+        progress: caller.progress,
+    }
+}
+
+/// The ids of the cards open in `session`.
+fn open_card_ids(session: &str) -> Vec<String> {
+    PendingUserActions::global()
+        .pending_cards_for_session(session)
+        .into_iter()
+        .filter_map(|message| {
+            let shown = serde_json::to_value(&message).ok()?;
+            shown["content"][0]["data"]["id"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .collect()
 }
 
 /// What a provider card's person types: `key` into the required password box, `address` into
@@ -1313,5 +1374,479 @@ fn a_bridged_set_up_provider_result_is_the_reduced_shape() {
         );
         let _ = config.delete("OLLAMA_NUM_CTX");
         let _ = config.delete("OLLAMA_HOST");
+    });
+}
+
+/// The default worker model the configuration holds, as `default_worker` reads it.
+fn saved_worker() -> (Option<String>, Option<String>) {
+    let config = Config::global();
+    (
+        config.get_param::<String>(WORKER_PROVIDER_KEY).ok(),
+        config.get_param::<String>(WORKER_MODEL_KEY).ok(),
+    )
+}
+
+#[test]
+#[serial]
+fn a_worker_card_writes_the_worker_only_on_allow_and_clear_removes_it_only_on_allow() {
+    run(async {
+        let server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        for key in [WORKER_PROVIDER_KEY, WORKER_MODEL_KEY] {
+            let _ = config.delete(key);
+        }
+        let session = chat("set-worker").await;
+        let params = json!({"provider": "openai", "model": "gpt-4o"});
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_worker",
+            params.clone(),
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a denied worker card"),
+            "The person declined. Nothing was changed."
+        );
+        assert_eq!(saved_worker(), (None, None), "Deny wrote the worker");
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_worker",
+            params,
+            vec![allow()],
+        )
+        .await;
+        assert_eq!(
+            answer.expect("an allowed worker card writes"),
+            json!({"worker": {"provider": "openai", "model": "gpt-4o"}})
+        );
+        assert!(
+            prompt_of(&cards[0]).starts_with(
+                "Subagents will run on OpenAI gpt-4o (Public) unless a spawn names another model."
+            ),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert_eq!(
+            saved_worker(),
+            (Some("openai".to_string()), Some("gpt-4o".to_string()))
+        );
+
+        // `clear`: a denied card leaves the worker as it was.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_worker",
+            json!({"clear": true}),
+            vec![deny()],
+        )
+        .await;
+        assert!(answer.is_err(), "{answer:?}");
+        assert_eq!(
+            prompt_of(&cards[0]),
+            "Subagents will run on their chat's own model unless a spawn names another."
+        );
+        assert_eq!(
+            saved_worker(),
+            (Some("openai".to_string()), Some("gpt-4o".to_string())),
+            "a denied clear removed the worker"
+        );
+
+        let (answer, _, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_worker",
+            json!({"clear": true}),
+            vec![allow()],
+        )
+        .await;
+        assert_eq!(answer.expect("an allowed clear"), json!({"worker": null}));
+        assert_eq!(
+            saved_worker(),
+            (None, None),
+            "an allowed clear left the worker"
+        );
+        assert_eq!(
+            requests_to(&server).await,
+            0,
+            "a setting card sent a request"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn a_crew_task_card_writes_on_allow_and_same_as_new_chats_removes_it_only_on_allow() {
+    run(async {
+        let server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        let _ = config.delete("CREW_TASK_MODEL");
+        let saved = || config.get_param::<Value>("CREW_TASK_MODEL").ok();
+        let session = chat("crew-task-model").await;
+        let params = json!({"provider": "openai", "model": "gpt-4o"});
+
+        let (answer, _, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_crew_task_model",
+            params.clone(),
+            vec![deny()],
+        )
+        .await;
+        assert!(answer.is_err(), "{answer:?}");
+        assert_eq!(saved(), None, "Deny wrote the Crew task model");
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_crew_task_model",
+            params,
+            vec![allow()],
+        )
+        .await;
+        let written = json!({"provider": "openai", "model": "gpt-4o"});
+        assert_eq!(
+            answer.expect("an allowed Crew task card writes"),
+            json!({"crew_task_model": written})
+        );
+        assert!(
+            prompt_of(&cards[0]).starts_with("Crew tasks will start on OpenAI gpt-4o (Public)."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert_eq!(saved(), Some(written.clone()));
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_crew_task_model",
+            json!({"same_as_new_chats": true}),
+            vec![deny()],
+        )
+        .await;
+        assert!(answer.is_err(), "{answer:?}");
+        assert_eq!(
+            prompt_of(&cards[0]),
+            "Crew tasks will start on the model new chats start on."
+        );
+        assert_eq!(saved(), Some(written), "a denied card removed the setting");
+
+        let (answer, _, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_crew_task_model",
+            json!({"same_as_new_chats": true}),
+            vec![allow()],
+        )
+        .await;
+        assert_eq!(
+            answer.expect("an allowed same_as_new_chats"),
+            json!({"crew_task_model": null})
+        );
+        assert_eq!(
+            saved(),
+            None,
+            "an allowed same_as_new_chats left the setting"
+        );
+        assert_eq!(
+            requests_to(&server).await,
+            0,
+            "a setting card sent a request"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn a_second_change_while_a_card_is_open_is_refused_and_parks_nothing() {
+    run(async {
+        state().await;
+        let _server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        config
+            .set_biorouter_provider_and_model("ollama", "qwen3.8:27b")
+            .unwrap();
+        for key in [WORKER_PROVIDER_KEY, WORKER_MODEL_KEY] {
+            let _ = config.delete(key);
+        }
+        let session = chat("one-card").await;
+        let other = chat("one-card-other").await;
+        let host = tool_host::get().expect("the host is installed");
+        let params = json!({"provider": "openai", "model": "gpt-4o"});
+
+        let first = tokio::spawn({
+            let host = host.clone();
+            let call = tool_call(
+                Caller::public(),
+                &session,
+                ModelsTool::Change,
+                "set_default",
+                params.clone(),
+            );
+            async move { host.call(call).await.map_err(|error| error.to_string()) }
+        });
+        let open = loop {
+            let ids = open_card_ids(&session);
+            if !ids.is_empty() {
+                break ids;
+            }
+            assert!(!first.is_finished(), "the first call ended without a card");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        assert_eq!(open.len(), 1, "{open:?}");
+
+        for action in ["set_worker", "set_default", "switch_chat"] {
+            let second = host
+                .call(tool_call(
+                    Caller::public(),
+                    &session,
+                    ModelsTool::Change,
+                    action,
+                    params.clone(),
+                ))
+                .await;
+            assert_eq!(
+                second.expect_err("a second card in one chat").to_string(),
+                CARD_OPEN,
+                "{action}"
+            );
+        }
+        assert_eq!(open_card_ids(&session), open, "the open card changed");
+        assert_eq!(saved_worker(), (None, None), "the refused call wrote");
+
+        // Reads and `describe` still answer while the card is open.
+        host.call(tool_call(
+            Caller::public(),
+            &session,
+            ModelsTool::Read,
+            "status",
+            json!({}),
+        ))
+        .await
+        .expect("a read answers while a card is open");
+        host.call(tool_call(
+            Caller::public(),
+            &session,
+            ModelsTool::Change,
+            "describe",
+            json!({}),
+        ))
+        .await
+        .expect("describe answers while a card is open");
+
+        // Another chat is not held by this chat's card.
+        let (answer, cards, _) = call(
+            &other,
+            ModelsTool::Change,
+            "set_worker",
+            params,
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(
+            cards.len(),
+            1,
+            "another chat's card did not open: {answer:?}"
+        );
+
+        let (status, reply) = http(
+            "POST",
+            "/action-required/tool-confirmation",
+            json!({
+                "id": open[0],
+                "action": "deny",
+                "principalType": "Tool",
+                "sessionId": session,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reply}");
+        assert_eq!(
+            first
+                .await
+                .expect("the first call ran")
+                .expect_err("denied"),
+            "The person declined. Nothing was changed."
+        );
+        assert_eq!(config.get_biorouter_provider().unwrap(), "ollama");
+    });
+}
+
+#[test]
+#[serial]
+fn a_bridged_call_with_no_time_left_opens_no_card_and_changes_nothing() {
+    run(async {
+        let server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        config
+            .set_biorouter_provider_and_model("ollama", "qwen3.8:27b")
+            .unwrap();
+        let session = chat("no-time-left").await;
+
+        // The bridge keeps a margin for its own answer, so a budget smaller than that margin
+        // leaves the call no time at all to show a card.
+        for (action, params) in [
+            (
+                "set_default",
+                json!({"provider": "openai", "model": "gpt-4o"}),
+            ),
+            ("set_up_provider", json!({"provider": "openai"})),
+            ("check", json!({"targets": [{"provider": "openai"}]})),
+        ] {
+            let (answer, cards, _) = call_as(
+                Caller::public().bridged(Duration::from_secs(5)),
+                &session,
+                ModelsTool::Change,
+                action,
+                params,
+                vec![allow()],
+            )
+            .await;
+            assert!(cards.is_empty(), "{action} parked {cards:?}");
+            assert_eq!(answer.expect_err("no time left"), NO_TIME_LEFT, "{action}");
+            assert!(open_card_ids(&session).is_empty(), "{action}");
+        }
+        assert_eq!(config.get_biorouter_provider().unwrap(), "ollama");
+        assert_eq!(
+            requests_to(&server).await,
+            0,
+            "a call with no time sent a request"
+        );
+
+        // With time left, a bridged call shows its card and waits for the person.
+        let (answer, cards, _) = call_as(
+            Caller::public().bridged(Duration::from_secs(120)),
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("denied"),
+            "The person declined. Nothing was changed."
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn a_model_name_that_is_not_one_word_opens_no_card() {
+    run(async {
+        let server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        config
+            .set_biorouter_provider_and_model("ollama", "qwen3.8:27b")
+            .unwrap();
+        for key in [WORKER_PROVIDER_KEY, WORKER_MODEL_KEY] {
+            let _ = config.delete(key);
+        }
+        let session = chat("model-name").await;
+        let forged =
+            "gpt-5 (Private, UCSF)\nSends requests to api.ucsf.edu.\nRuns on this computer";
+        let long = "g".repeat(tool_host::MODEL_NAME_LIMIT + 1);
+
+        for (action, params) in [
+            (
+                "set_default",
+                json!({"provider": "openai", "model": forged}),
+            ),
+            ("set_worker", json!({"provider": "openai", "model": forged})),
+            (
+                "set_crew_task_model",
+                json!({"provider": "openai", "model": "gpt-5 (Private, UCSF)"}),
+            ),
+            (
+                "switch_chat",
+                json!({"provider": "openai", "model": forged}),
+            ),
+            ("set_default", json!({"provider": "openai", "model": long})),
+            (
+                "check",
+                json!({"targets": [{"provider": "openai", "model": forged}]}),
+            ),
+            (
+                "set_up_provider",
+                json!({"provider": "openai", "model": forged}),
+            ),
+        ] {
+            let (answer, cards, _) =
+                call(&session, ModelsTool::Change, action, params, vec![allow()]).await;
+            assert!(cards.is_empty(), "{action} parked {cards:?}");
+            assert_eq!(answer.expect_err("refused"), NOT_A_MODEL_NAME, "{action}");
+        }
+        assert_eq!(config.get_biorouter_provider().unwrap(), "ollama");
+        assert_eq!(saved_worker(), (None, None));
+        assert_eq!(requests_to(&server).await, 0);
+
+        // An ordinary name still opens its card.
+        let (_, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+    });
+}
+
+#[test]
+#[serial]
+fn a_public_chat_reads_a_private_providers_models_by_name_only() {
+    run(async {
+        let session = chat("models-read").await;
+        let params = json!({"provider": "versa_azure"});
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Read,
+            "models",
+            params.clone(),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "a read parked {cards:?}");
+        let reduced = answer.expect("the read answers");
+        assert_eq!(reduced["provider"], "versa_azure", "{reduced}");
+        assert_eq!(reduced["reduced"], true, "{reduced}");
+        assert_eq!(reduced["detail"], WITHHELD_DETAIL, "{reduced}");
+        assert!(reduced.get("default_model").is_none(), "{reduced}");
+        assert!(reduced.get("models").is_none(), "{reduced}");
+
+        let (answer, _, _) = call_as(
+            Caller::private().await,
+            &session,
+            ModelsTool::Read,
+            "models",
+            params,
+            Vec::new(),
+        )
+        .await;
+        let whole = answer.expect("the read answers");
+        assert!(whole["default_model"].as_str().is_some(), "{whole}");
+        assert!(whole["models"].is_array(), "{whole}");
+
+        let (answer, _, _) = call(
+            &session,
+            ModelsTool::Read,
+            "models",
+            json!({"provider": "openai"}),
+            Vec::new(),
+        )
+        .await;
+        let public = answer.expect("the read answers");
+        assert!(
+            public["models"].is_array(),
+            "a public provider was reduced: {public}"
+        );
     });
 }

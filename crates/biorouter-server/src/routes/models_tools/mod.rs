@@ -56,11 +56,11 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 const CARD_PAYLOAD_CHARS: usize = 2_000;
 
 /// Said when a second card is asked for while one is open in the chat.
-pub(crate) const CARD_OPEN: &str = "A card is already open in this chat.";
+pub const CARD_OPEN: &str = "A card is already open in this chat.";
 /// Said where no person's proof can be obtained.
 pub(crate) const NO_PROOF: &str = tool_host::CHANGE_UNAVAILABLE;
 /// Said when a bridged call has no time left to show a card.
-pub(crate) const NO_TIME_LEFT: &str =
+pub const NO_TIME_LEFT: &str =
     "There was no time left to show the card, so nothing was changed. Ask again.";
 /// Said when an address changed while the card was open.
 pub const ADDRESS_CHANGED_WHILE_OPEN: &str =
@@ -290,11 +290,22 @@ fn snapshots(known: &[&Known]) -> Vec<credentials::DestinationSnapshot> {
         .collect()
 }
 
-/// Two text parameters, both or neither.
+/// A provider id and a model name, both required. The model name is one a card may show
+/// ([`tool_host::card_model_name`]): the card writes it into its first line, so a name that
+/// carries a second line or a phrase is refused before any card is drawn.
 fn provider_and_model(params: &Value) -> Result<(String, String)> {
     let provider = tool_host::param_str(params, "provider")?.trim().to_string();
-    let model = tool_host::param_str(params, "model")?.trim().to_string();
+    let model = tool_host::model_param(params, "model")?;
     Ok((provider, model))
+}
+
+/// An optional model name, as [`provider_and_model`] admits a required one; absent or blank is
+/// `None`.
+fn optional_model(params: &Value) -> Result<Option<String>> {
+    match params.get("model").and_then(Value::as_str).map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(model) => tool_host::card_model_name(model).map(Some),
+    }
 }
 
 fn not_approved(outcome: &UserActionOutcome, stopped: bool) -> anyhow::Error {
@@ -376,13 +387,7 @@ impl ChatModelsHost {
         standing: DetailStanding,
     ) -> Result<Value> {
         let provider = tool_host::param_str(&call.params, "provider")?;
-        let model = call
-            .params
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|model| !model.is_empty())
-            .map(str::to_string);
+        let model = optional_model(&call.params)?;
         let known = known(provider).await?;
         if known.is_coding_agent() {
             bail!(CODING_AGENT_HAS_NO_KEY);
@@ -495,8 +500,8 @@ impl ChatModelsHost {
                 .iter()
                 .map(|item| {
                     let provider = tool_host::param_str(item, "provider")?;
-                    let model = item.get("model").and_then(Value::as_str);
-                    Ok(CheckTarget::chat(provider, model))
+                    let model = optional_model(item)?;
+                    Ok(CheckTarget::chat(provider, model.as_deref()))
                 })
                 .collect::<Result<_>>()?,
             Some(_) => bail!("targets must be a list of {{provider, model?}}."),

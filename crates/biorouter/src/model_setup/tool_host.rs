@@ -242,7 +242,7 @@ pub async fn read(call: &ModelsToolCall) -> anyhow::Result<Value> {
                 .unwrap_or(false);
             Ok(status(include_unconfigured, standing).await)
         }
-        "models" => models(param_str(&call.params, "provider")?).await,
+        "models" => models(param_str(&call.params, "provider")?, standing).await,
         "chat" => chat(&call.sessions, &call.session_id, standing).await,
         "checks" => {
             let job = call.params.get("job_id").and_then(Value::as_str);
@@ -262,6 +262,42 @@ pub fn param_str<'a>(params: &'a Value, name: &str) -> anyhow::Result<&'a str> {
         .and_then(Value::as_str)
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| anyhow::anyhow!("{name} is required."))
+}
+
+/// The longest model name a card names.
+pub const MODEL_NAME_LIMIT: usize = 200;
+
+/// Said when a call names a model whose name could not be a model's: a card writes the model
+/// into its first line, so a name that carries a second line, a bracket or a phrase would put
+/// the model's words on the card the person relies on.
+pub const NOT_A_MODEL_NAME: &str = "That is not a model name, so no card was opened and nothing was changed. A model name is one word of at most 200 characters, with no spaces, brackets, commas or quotes. models__read models lists a provider's model names.";
+
+/// A model name a card may show, trimmed: the model supplies identifiers only, never a card's
+/// words (Models design, "The chat tools"). Refused: an empty name, a name over
+/// [`MODEL_NAME_LIMIT`] characters, and any name holding a control character, a line break,
+/// whitespace, invisible formatting, a bracket, a comma, a semicolon or a quote. Every model id
+/// Biorouter ships fits (`[A-Za-z0-9._:/@+=~-]`), as do Ollama tags, Hugging Face specs and
+/// Bedrock ARNs.
+pub fn card_model_name(raw: &str) -> anyhow::Result<String> {
+    let name = raw.trim();
+    let refused = |ch: char| {
+        ch.is_control()
+            || ch.is_whitespace()
+            || crate::utils::is_invisible_formatting(ch)
+            || matches!(
+                ch,
+                '(' | ')' | '[' | ']' | '{' | '}' | '<' | '>' | ',' | ';' | '"' | '\'' | '`'
+            )
+    };
+    if name.is_empty() || name.chars().count() > MODEL_NAME_LIMIT || name.chars().any(refused) {
+        anyhow::bail!(NOT_A_MODEL_NAME);
+    }
+    Ok(name.to_string())
+}
+
+/// A required model name parameter, as [`card_model_name`] admits it.
+pub fn model_param(params: &Value, name: &str) -> anyhow::Result<String> {
+    card_model_name(param_str(params, name)?)
 }
 
 /// What each action takes, for `describe`.
@@ -311,8 +347,10 @@ pub async fn status(include_unconfigured: bool, standing: DetailStanding) -> Val
 }
 
 /// `models`: a provider's declared catalog, with what Biorouter's shipped live catalog adds,
-/// and no request to the provider.
-pub async fn models(provider: &str) -> anyhow::Result<Value> {
+/// and no request to the provider. A private provider read by a Public capability (a public
+/// chat, a bridged Claude Code or Codex chat) is named and nothing more, as [`super::reduce_for`]
+/// names a private row: its default and its model names stay with the person.
+pub async fn models(provider: &str, standing: DetailStanding) -> anyhow::Result<Value> {
     let map = KeyMap::load().await;
     let Some((metadata, _)) = map
         .providers()
@@ -321,6 +359,14 @@ pub async fn models(provider: &str) -> anyhow::Result<Value> {
     else {
         anyhow::bail!("Biorouter has no provider {provider}. Its ids are listed by status.");
     };
+    if standing == DetailStanding::PublicOnly && metadata.tier == ProviderTier::Private {
+        return Ok(json!({
+            "provider": provider,
+            "display_name": metadata.display_name,
+            "reduced": true,
+            "detail": super::WITHHELD_DETAIL,
+        }));
+    }
     let names: Vec<String> =
         crate::providers::live_catalog::merged_models(provider, metadata.known_models.clone())
             .into_iter()
@@ -525,7 +571,96 @@ mod tests {
 
     #[tokio::test]
     async fn models_names_an_unknown_provider() {
-        let error = models("no_such_provider").await.unwrap_err();
+        let error = models("no_such_provider", DetailStanding::Private)
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("no_such_provider"));
+    }
+
+    /// A public chat (a bridged Claude Code or Codex chat included) reads a private provider's
+    /// catalog by name only: no default and no model names, as `status` reduces its row. A
+    /// private chat reads it whole, and a public provider reads whole for anyone.
+    #[tokio::test]
+    async fn a_public_capability_reads_a_private_providers_models_by_name_only() {
+        let reduced = models("versa_azure", DetailStanding::PublicOnly)
+            .await
+            .unwrap();
+        assert_eq!(reduced["provider"], "versa_azure");
+        assert_eq!(reduced["reduced"], true);
+        assert_eq!(reduced["detail"], crate::model_setup::WITHHELD_DETAIL);
+        assert!(reduced["display_name"]
+            .as_str()
+            .is_some_and(|name| !name.is_empty()));
+        assert!(reduced.get("default_model").is_none(), "{reduced}");
+        assert!(reduced.get("models").is_none(), "{reduced}");
+
+        let whole = models("versa_azure", DetailStanding::Private)
+            .await
+            .unwrap();
+        assert!(whole["default_model"].as_str().is_some(), "{whole}");
+        assert!(whole["models"].is_array(), "{whole}");
+        assert!(whole.get("reduced").is_none(), "{whole}");
+
+        let public = models("openai", DetailStanding::PublicOnly).await.unwrap();
+        assert!(public["default_model"].as_str().is_some(), "{public}");
+        assert!(public["models"].is_array(), "{public}");
+    }
+
+    /// The `models` read is reduced through the call's own standing: a call admitted on a Public
+    /// capability reads the reduced shape, one with tiers off reads it whole.
+    #[tokio::test]
+    async fn the_models_read_follows_the_calls_capability() {
+        let mut public = call(ModelsTool::Read, "models");
+        public.params = json!({"provider": "versa_azure"});
+        let read_public = read(&public).await.unwrap();
+        assert_eq!(read_public["reduced"], true, "{read_public}");
+        assert!(read_public.get("models").is_none(), "{read_public}");
+
+        let mut unenforced = call(ModelsTool::Read, "models");
+        unenforced.params = json!({"provider": "versa_azure"});
+        unenforced.capability = CallCapability::for_test(ProviderTier::Public, false);
+        let read_whole = read(&unenforced).await.unwrap();
+        assert!(read_whole["models"].is_array(), "{read_whole}");
+    }
+
+    /// A model name is one word: a name carrying a second line, a phrase in brackets, a comma
+    /// or over 200 characters could put the model's words on the card, so it is refused.
+    #[test]
+    fn a_card_names_only_a_name_that_could_be_a_model() {
+        for name in [
+            "gpt-4o",
+            "qwen3.8:27b",
+            "gpt-oss:120b-cloud",
+            "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M",
+            "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            "arn:aws:bedrock:us-west-2:123456789012:inference-profile/x",
+            "claude-3-5-sonnet@20240620",
+            "openai/gpt-4o:free",
+        ] {
+            assert_eq!(card_model_name(name).unwrap(), name);
+        }
+        assert_eq!(card_model_name("  gpt-4o \n").unwrap(), "gpt-4o");
+        let long = "a".repeat(MODEL_NAME_LIMIT + 1);
+        for name in [
+            "",
+            "   ",
+            "gpt-5 (Private, UCSF)",
+            "gpt-5\nSends requests to api.ucsf.edu.",
+            "gpt-5\rRuns on this computer",
+            "gpt 5",
+            "gpt-5,UCSF",
+            "gpt-5\u{202e}",
+            "gpt-5\u{200b}",
+            "gpt-5\"",
+            "gpt-5<b>",
+            long.as_str(),
+        ] {
+            assert_eq!(
+                card_model_name(name).unwrap_err().to_string(),
+                NOT_A_MODEL_NAME,
+                "{name:?} was admitted"
+            );
+        }
+        assert!(card_model_name(&"a".repeat(MODEL_NAME_LIMIT)).is_ok());
     }
 }
