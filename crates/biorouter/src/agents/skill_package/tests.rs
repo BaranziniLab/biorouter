@@ -1363,9 +1363,10 @@ fn only_the_removal_door_calls_the_plain_remove() {
             ),
             // The shipped-skill guard's two cases.
             concat!("agents/skill_package/tests.rs: remove", "_in( x2"),
-            // The update engine's test of a folder removed between its survey
-            // and its write: the removal itself, standing in for a door.
-            concat!("agents/skill_package/update_tests.rs: remove", "_in( x1"),
+            // The update engine's tests of a folder removed between its survey
+            // and its write, and of a removal deleting the skill's saved
+            // copies: the removal itself, standing in for a door.
+            concat!("agents/skill_package/update_tests.rs: remove", "_in( x2"),
         ],
         "a door must remove through `remove_keeping_choices`"
     );

@@ -7,7 +7,7 @@
 //! digest that does not match, and a lease someone else holds are each
 //! checked to leave the folder exactly as it was.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -115,6 +115,7 @@ impl World {
             root: temp.path().join("skills"),
             seeded_root: temp.path().join("seeded"),
             state_dir: temp.path().join("state").join(STATE_SUBDIR),
+            legacy: baam::LegacyTrees::default(),
         };
         std::fs::create_dir_all(&env.root).unwrap();
         Self {
@@ -401,10 +402,25 @@ async fn a_persons_own_skill_of_the_same_name_is_never_touched() {
     world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
 
     let report = world.run(RunMode::PERSON).await;
-    assert!(report.items.iter().all(|i| i.install_id != "demo"));
+    // Shown as not tracked, so the person can see why it never updates, and
+    // left exactly as it was.
+    let shown = item(&report, "demo");
+    assert_eq!(shown.state, UpdateState::NotTracked);
+    assert!(!shown.state.needs_person());
+    assert!(!shown.managed);
     assert!(read(&folder.join("SKILL.md")).contains("Mine."));
     assert!(matches!(receipt::read(&folder), ReceiptRead::Absent));
     assert_eq!(world.asked(), 0, "a person's own skill was looked up");
+    assert!(claim_notices(&world.env, NoticeSurface::Desktop)
+        .unwrap()
+        .is_empty());
+    let applied = world
+        .engine()
+        .apply_waiting(&world.load(MarketplaceCatalogSource::Live), &[])
+        .await
+        .unwrap();
+    assert!(applied.changed.is_empty());
+    assert!(read(&folder.join("SKILL.md")).contains("Mine."));
 
     // Nor a folder that carries the marker but a version the release does not
     // know as older and files it never had, under a name a bundle component
@@ -949,7 +965,7 @@ async fn chosen_components_follow_their_bundle_and_all_takes_new_ones() {
 
 #[test]
 fn only_the_installer_takes_the_lease() {
-    // The lease has exactly three callers, all in install.rs; this module
+    // The lease has exactly four callers, all in install.rs; this module
     // must never take it (docs/extensions/skill-updates.md, "One owner").
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agents/skill_package");
     let mut callers = Vec::new();
@@ -965,7 +981,8 @@ fn only_the_installer_takes_the_lease() {
         }
     }
     callers.sort();
-    assert_eq!(callers, vec![("install.rs".to_owned(), 3)]);
+    // install_in, remove_in, delete_backups_in, and the start repair.
+    assert_eq!(callers, vec![("install.rs".to_owned(), 4)]);
 }
 
 // ---------------------------------------------------------------------------
@@ -1237,4 +1254,265 @@ fn a_second_run_skips_while_the_run_lock_is_held() {
         waiting.join().unwrap().is_ok(),
         "the waiting run never got the lock"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Review round 1: a person's check, restores that stop part way, which
+// folders are read, saved copies, and copies from before the marker.
+// ---------------------------------------------------------------------------
+
+/// A person's "Check now" waits for leases, and nothing more: an edited copy
+/// is held exactly as a scheduled run holds it, whether it has a receipt and
+/// was superseded, or has no receipt and states the release's own version.
+/// Only the person's approval (`apply_waiting`) writes over it.
+#[tokio::test]
+async fn a_persons_check_never_overwrites_an_edited_copy() {
+    let world = World::new();
+
+    // A receipt-bearing skill the person edited, superseded in BAAM.
+    let old = single("old-skill", "1.0.0", "old");
+    world.install(
+        "old-skill",
+        &old,
+        &row("old-skill", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    std::fs::write(world.folder("old-skill").join("mine.md"), "mine\n").unwrap();
+    let replacement = single("new-skill", "1.0.0", "replacement");
+    world.publish(
+        row("new-skill", "1.0.0", &replacement, SkillReleaseKind::Skill),
+        &replacement,
+    );
+    let stub = zip_of(&[(
+        "old-skill/SKILL.md".to_owned(),
+        stub_skill("old-skill", "new-skill"),
+    )]);
+    let mut superseded = row("old-skill", "9.0.0", &stub, SkillReleaseKind::Skill);
+    superseded.status = SkillReleaseStatus::Superseded;
+    superseded.replacement = Some(SkillReplacement::Catalog("new-skill".into()));
+    world.publish(superseded, &stub);
+
+    // A copy with no receipt that carries the marker at the release's own
+    // version, with a file the release does not have.
+    let current = single("demo", "1.1.0", "current");
+    unpack_without_receipt(&world, "demo", &current);
+    std::fs::write(world.folder("demo").join("mine.md"), "mine\n").unwrap();
+    world.publish(
+        row("demo", "1.1.0", &current, SkillReleaseKind::Skill),
+        &current,
+    );
+    let (old_before, demo_before) = (
+        tree(&world.folder("old-skill")),
+        tree(&world.folder("demo")),
+    );
+
+    let report = world.run(RunMode::PERSON).await;
+    let held = item(&report, "old-skill");
+    assert_eq!(held.state, UpdateState::ChangedLocally);
+    assert_eq!(held.action, Some(PersonAction::Switch));
+    let held = item(&report, "demo");
+    assert_eq!(held.state, UpdateState::ChangedLocally);
+    assert_eq!(held.action, Some(PersonAction::Update));
+    assert_eq!(tree(&world.folder("old-skill")), old_before);
+    assert_eq!(tree(&world.folder("demo")), demo_before);
+    assert!(!world.folder("new-skill").exists());
+    assert!(matches!(
+        receipt::read(&world.folder("demo")),
+        ReceiptRead::Absent
+    ));
+    assert!(backup::ids(&world.env.backup_root()).is_empty());
+
+    // The person's approval applies both, keeping their copies.
+    let applied = world
+        .engine()
+        .apply_waiting(&world.load(MarketplaceCatalogSource::Live), &[])
+        .await
+        .unwrap();
+    assert!(applied.changed.contains(&"old-skill".to_owned()));
+    assert!(applied.changed.contains(&"demo".to_owned()));
+    let kept = backup::list(&world.env.backup_root(), "old-skill");
+    assert_eq!(kept[0].meta.reason, BackupReason::Changed);
+    let kept = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(kept[0].meta.reason, BackupReason::Changed);
+    assert!(!world.folder("demo").join("mine.md").exists());
+    assert!(receipt::read(&world.folder("demo")).valid().is_some());
+}
+
+/// A restore that stops after staging (a killed process) leaves the backup
+/// whole: the start repair deletes the staging, and the backup still restores.
+#[tokio::test]
+async fn a_restore_that_stops_part_way_keeps_the_backup() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    world.run(RunMode::SCHEDULED).await;
+    let name = backup::list(&world.env.backup_root(), "demo")[0]
+        .name
+        .clone();
+
+    install::fail_point::arm(install::fail_point::AFTER_RESTORE_STAGED);
+    install::install_in(
+        &world.env.seeded_root,
+        Payload::Backup(name.clone()),
+        &world.env.root,
+        &InstallOptions::person(),
+    )
+    .unwrap_err();
+    assert!(leftovers(&world, "demo")
+        .iter()
+        .any(|n| n.starts_with(".br-import-demo-")));
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("new"));
+
+    install::repair_leftovers(&world.env.root);
+    assert!(leftovers(&world, "demo").is_empty());
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert!(
+        backups.iter().any(|b| b.name == name),
+        "the backup was lost"
+    );
+    let folder = backup::folder_of(&world.env.backup_root(), &name).unwrap();
+    assert!(read(&folder.join(backup::TREE).join("SKILL.md")).contains("old"));
+
+    world.engine().restore("demo", Some(&name)).await.unwrap();
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+}
+
+/// The run never opens a folder without a receipt unless BAAM publishes a
+/// skill of its name. Receipt-bearing folders are always read.
+#[test]
+fn only_folders_named_like_a_published_skill_are_read() {
+    let world = World::new();
+    for id in ["mine", "demo"] {
+        let folder = world.folder(id);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), format!("---\nname: {id}\n---\n")).unwrap();
+    }
+    let old = single("kept", "1.0.0", "old");
+    world.install(
+        "kept",
+        &old,
+        &row("kept", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let published: BTreeSet<String> = ["demo".to_owned()].into_iter().collect();
+    let names: Vec<String> = survey(&world.env.root, &published)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, vec!["demo".to_owned(), "kept".to_owned()]);
+}
+
+/// Removing a skill deletes its saved copies with it.
+#[tokio::test]
+async fn removing_a_skill_deletes_its_saved_copies() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    world.run(RunMode::SCHEDULED).await;
+    assert_eq!(backup::list(&world.env.backup_root(), "demo").len(), 1);
+
+    install::remove_in(&world.env.seeded_root, "demo", &world.env.root, None).unwrap();
+    assert!(!world.folder("demo").exists());
+    assert!(backup::list(&world.env.backup_root(), "demo").is_empty());
+    assert!(!backup::ids(&world.env.backup_root()).contains(&"demo".to_owned()));
+}
+
+/// Saved copies can be deleted one at a time or all at once, including the
+/// ones a skill removed before this change left behind, which the overview
+/// lists so they can be found.
+#[tokio::test]
+async fn saved_copies_can_be_deleted_one_or_all() {
+    let world = World::new();
+    let first = plant_backup(&world, "gone", "20261101T000000Z", false);
+    plant_backup(&world, "gone", "20261102T000000Z", true);
+    let listed = overview(&world.env);
+    let orphan = listed
+        .items
+        .iter()
+        .find(|s| s.item.install_id == "gone")
+        .expect("a removed skill's copies are listed");
+    assert_eq!(orphan.backups.len(), 2);
+
+    let engine = world.engine();
+    let deleted = engine.delete_backups("gone", Some(&first)).await.unwrap();
+    assert_eq!(deleted, vec![first.clone()]);
+    assert_eq!(backup::list(&world.env.backup_root(), "gone").len(), 1);
+    assert!(engine.delete_backups("gone", Some(&first)).await.is_err());
+    assert!(engine
+        .delete_backups(
+            "other",
+            Some(&format!("gone/{}", "20261102T000000Z-update"))
+        )
+        .await
+        .is_err());
+
+    engine.delete_backups("gone", None).await.unwrap();
+    assert!(backup::list(&world.env.backup_root(), "gone").is_empty());
+    assert!(overview(&world.env)
+        .items
+        .iter()
+        .all(|s| s.item.install_id != "gone"));
+    assert!(engine.delete_backups("gone", None).await.is_err());
+}
+
+/// An unmarked folder is not a dead end: when its whole tree is a BAAM
+/// release from before the marker, it is updated like any older BAAM copy.
+/// One changed byte makes it not tracked, and it is left alone.
+#[tokio::test]
+async fn a_copy_from_before_the_marker_is_found_by_its_whole_tree() {
+    let mut world = World::new();
+    let unmarked = |body: &str| -> Vec<u8> {
+        zip_of(&[
+            (
+                "demo/SKILL.md".to_owned(),
+                format!("---\nname: demo\ndescription: A test skill.\n---\n\n# demo\n\n{body}\n"),
+            ),
+            ("demo/references/notes.md".to_owned(), "notes\n".to_owned()),
+        ])
+    };
+    unpack_without_receipt(&world, "demo", &unmarked("legacy"));
+    let legacy_tree = receipt::tree_digest(&tree(&world.folder("demo")));
+    world.env.legacy = baam::LegacyTrees::from_json(&format!(
+        "{{\"format\":1,\"trees\":{{\"demo\":[\"{legacy_tree}\"]}}}}"
+    ))
+    .unwrap();
+    let new = single("demo", "1.0.0", "new");
+    world.publish(row("demo", "1.0.0", &new, SkillReleaseKind::Skill), &new);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    let adopted = item(&report, "demo");
+    assert_eq!(adopted.state, UpdateState::AdoptedUpdated);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("new"));
+    let receipt = receipt::read(&world.folder("demo")).valid().unwrap();
+    assert_eq!(receipt.door, Door::Adopted);
+    let kept = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(kept[0].meta.reason, BackupReason::Adopted);
+    let line = &history(&world.env, Some("demo"))[0];
+    assert_eq!(line.result, HistoryResult::AdoptedUpdated);
+    assert_eq!(line.from.version, None);
+
+    // The same folder with one byte changed: no evidence, never touched.
+    let world = {
+        let mut other = World::new();
+        other.env.legacy = world.env.legacy.clone();
+        other
+    };
+    unpack_without_receipt(&world, "demo", &unmarked("legacy"));
+    std::fs::write(world.folder("demo").join("references/notes.md"), "Notes\n").unwrap();
+    world.publish(row("demo", "1.0.0", &new, SkillReleaseKind::Skill), &new);
+    let before = tree(&world.folder("demo"));
+    let report = world.run(RunMode::PERSON).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::NotTracked);
+    assert_eq!(tree(&world.folder("demo")), before);
+    assert_eq!(world.asked(), 0);
 }

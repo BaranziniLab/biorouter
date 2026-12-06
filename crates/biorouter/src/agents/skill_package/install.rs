@@ -381,11 +381,17 @@ fn install_plan(
     })
 }
 
-/// Rename a backup's tree back into the root, under the lease
+/// Put a backup's tree back into the root, under the lease
 /// ([`Payload::Backup`]). The tree keeps every file, link and mode it had; its
 /// receipt is set to `updates: "off"` (or written, from `backup.json`'s
 /// registry id, when it had none), so the engine leaves the person's choice
 /// standing.
+///
+/// ⚠ **The backup is copied, never moved, and deleted only after the swap.**
+/// Staging lives at `.br-import-<id>-*`, which `repair_id` deletes, so a tree
+/// moved there was lost whenever the process died mid-restore or the move back
+/// failed. A copy leaves the backup whole at every moment: the worst a crash
+/// does is leave the backup in place beside the restored folder.
 fn restore_backup(
     name: &str,
     id: &str,
@@ -402,15 +408,28 @@ fn restore_backup(
         bail!("no backup named `{name}`");
     }
     let staging = root.join(format!(".br-import-{id}-{}", nonce()));
-    backup::move_tree(&tree, &staging)
-        .with_context(|| format!("moving the backup `{name}` back"))?;
+    let copied = backup::copy_tree(&tree, &staging)
+        .with_context(|| format!("copying the backup `{name}` back"))
+        .and_then(|()| {
+            // What landed is what the backup holds, or nothing is swapped.
+            let (Ok(landed), Ok(kept)) = (FolderScan::of(&staging), FolderScan::of(&tree)) else {
+                bail!("the backup `{name}` could not be read back");
+            };
+            if landed != kept {
+                bail!("the backup `{name}` did not copy back whole");
+            }
+            Ok(())
+        });
+    if let Err(error) = copied {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if fail_point::hit(fail_point::AFTER_RESTORE_STAGED) {
+        // A test stops here as if the process died: only the staging is left.
+        bail!("stopped after staging a restore");
+    }
     let put_back = |error: anyhow::Error| -> anyhow::Error {
-        if backup::move_tree(&staging, &tree).is_err() {
-            tracing::warn!(
-                "restoring `{name}` failed and its tree is left at {}",
-                staging.display()
-            );
-        }
+        let _ = std::fs::remove_dir_all(&staging);
         error
     };
 
@@ -455,6 +474,39 @@ fn restore_backup(
         replaced,
         catalog_generation: catalog.generation,
     })
+}
+
+/// Points a test can stop [`install_in`] at, as if the process died there.
+/// Never hit outside tests.
+pub(super) mod fail_point {
+    pub const AFTER_RESTORE_STAGED: u8 = 1;
+
+    #[cfg(test)]
+    thread_local! {
+        static ARMED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Stop at `point` once, on this thread.
+    #[cfg(test)]
+    pub fn arm(point: u8) {
+        ARMED.with(|armed| armed.set(point));
+    }
+
+    #[cfg(test)]
+    pub(super) fn hit(point: u8) -> bool {
+        ARMED.with(|armed| {
+            let hit = armed.get() == point;
+            if hit {
+                armed.set(0);
+            }
+            hit
+        })
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn hit(_point: u8) -> bool {
+        false
+    }
 }
 
 /// Leave a restored tree with a receipt that keeps the engine away.
@@ -1106,9 +1158,80 @@ pub(super) fn remove_in(
         .with_context(|| format!("removing {}", directory.display()))?;
     std::fs::remove_dir_all(&condemned)
         .with_context(|| format!("removing {}", condemned.display()))?;
+    // A removed skill's saved copies go with it, still under the lease
+    // (docs/extensions/skill-updates.md, "Backups"): nothing would ever show
+    // or delete them again.
+    delete_backup_folders(&backup::backup_root(root), &sanitized, None);
 
     skill_catalog::refresh();
     Ok(summary)
+}
+
+/// Delete saved copies of `id` (docs/extensions/skill-updates.md, "Backups"):
+/// the backup named `name`, or every one when `name` is `None`. Under the
+/// lease, like every other write to an id, so a restore or an update that is
+/// moving a tree into a backup is never cut short. Works whether or not the
+/// skill is still installed. Returns the names deleted.
+pub(super) fn delete_backups_in(
+    seeded_root: &Path,
+    id: &str,
+    root: &Path,
+    name: Option<&str>,
+) -> Result<Vec<String>> {
+    let sanitized = super::sanitize_package_id(id)
+        .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
+    if let Some(refusal) = refuse_shipped(seeded_root, root, &sanitized) {
+        bail!(refusal);
+    }
+    let backups = backup::backup_root(root);
+    if let Some(name) = name {
+        // The name must be one of this id's, in the form `list` gives.
+        backup::folder_of(&backups, name)?;
+        if name.split('/').next() != Some(sanitized.as_str()) {
+            bail!("`{name}` is not a saved copy of `{sanitized}`");
+        }
+    }
+    let _lease = if root.is_dir() {
+        let lease = lease::acquire(root, &sanitized, Contention::PERSON)?;
+        repair_id(root, &backups, &sanitized);
+        Some(lease)
+    } else {
+        None
+    };
+    if let Some(name) = name {
+        if !backup::list(&backups, &sanitized)
+            .iter()
+            .any(|entry| entry.name == name)
+        {
+            bail!("no saved copy named `{name}`");
+        }
+    }
+    let deleted = delete_backup_folders(&backups, &sanitized, name);
+    if name.is_none() && deleted.is_empty() {
+        bail!("`{sanitized}` has no saved copies");
+    }
+    Ok(deleted)
+}
+
+/// Delete one backup of `id`, or all of them and the id's folder in the
+/// backup root. The caller holds the lease.
+fn delete_backup_folders(backups: &Path, id: &str, name: Option<&str>) -> Vec<String> {
+    let mut deleted = Vec::new();
+    for entry in backup::list(backups, id) {
+        if name.is_some_and(|name| name != entry.name) {
+            continue;
+        }
+        if let Ok(folder) = backup::folder_of(backups, &entry.name) {
+            if std::fs::remove_dir_all(&folder).is_ok() {
+                deleted.push(entry.name);
+            }
+        }
+    }
+    if name.is_none() {
+        // Half-written backups and finished intents are deleted with them.
+        let _ = std::fs::remove_dir_all(backups.join(id));
+    }
+    deleted
 }
 
 /// Why touching `id` under `root` is refused, or `None` to go ahead.

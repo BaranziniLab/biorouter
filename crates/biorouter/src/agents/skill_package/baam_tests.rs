@@ -338,3 +338,33 @@ fn an_archive_cannot_carry_its_own_receipt_at_any_depth_or_shape() {
         );
     }
 }
+
+/// The table of pre-marker trees is compiled in, parses, and names only
+/// registry ids with SHA-256 digests. A table that failed to parse would
+/// silently adopt nothing (`LegacyTrees::embedded` falls back to empty).
+#[test]
+fn the_legacy_tree_table_is_compiled_in_and_well_formed() {
+    let table = LegacyTrees::from_json(LEGACY_TREES).unwrap();
+    let ids: Vec<&str> = table.ids().collect();
+    assert!(ids.len() >= 100, "only {} ids", ids.len());
+    for id in &ids {
+        assert_eq!(
+            crate::agents::skill_package::sanitize_package_id(id).as_deref(),
+            Some(*id),
+            "{id} is not a registry id"
+        );
+    }
+    let mut count = 0;
+    for (id, tree) in table.trees() {
+        assert_eq!(tree.len(), 64, "{id}: {tree}");
+        assert!(
+            tree.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{id}: {tree}"
+        );
+        count += 1;
+    }
+    assert!(count >= ids.len());
+    assert_eq!(LegacyTrees::embedded().trees().count(), count);
+    assert!(LegacyTrees::from_json("{\"format\":2,\"trees\":{}}").is_err());
+}

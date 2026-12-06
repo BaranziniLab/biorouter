@@ -140,3 +140,34 @@ fn the_installed_version_prefers_the_declared_one_then_the_highest_stated() {
     r.skill_versions.clear();
     assert_eq!(r.installed_version(), None);
 }
+
+/// A file is hashed in pieces, and the digest is the one of its whole bytes,
+/// across the piece size.
+#[test]
+fn a_large_file_hashes_the_same_in_pieces() {
+    let temp = TempDir::new().unwrap();
+    let path = temp.path().join("big.bin");
+    let bytes: Vec<u8> = (0..(200 * 1024 + 7)).map(|i| (i % 251) as u8).collect();
+    std::fs::write(&path, &bytes).unwrap();
+    assert_eq!(sha256_of_file(&path).unwrap(), sha256_hex(&bytes));
+    let empty = temp.path().join("empty");
+    std::fs::write(&empty, b"").unwrap();
+    assert_eq!(sha256_of_file(&empty).unwrap(), sha256_hex(b""));
+}
+
+/// The tree digest is the one `scripts/write-skill-legacy-trees.py` writes:
+/// `<path>\t<sha256>\n` per file, paths in order. The expected value was
+/// computed by that script's `tree_digest`.
+#[test]
+fn the_tree_digest_matches_the_legacy_table_writer() {
+    let files: BTreeMap<String, String> = [
+        ("references/notes.md".to_owned(), sha256_hex(b"b")),
+        ("SKILL.md".to_owned(), sha256_hex(b"a")),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(
+        tree_digest(&files),
+        "c3b8560620a8c7ef30f2775ece76de855bbcdfab4f42a596e4594b0681b6447f"
+    );
+}

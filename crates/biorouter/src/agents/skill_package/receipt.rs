@@ -320,6 +320,40 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// The lowercase hex SHA-256 of a file, read in pieces so a large file is
+/// never held in memory whole.
+pub fn sha256_of_file(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut file =
+        std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .with_context(|| format!("reading {}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+/// One digest for a whole file tree: the SHA-256 of `<path>\t<sha256>\n` for
+/// every file, in path order. `scripts/write-skill-legacy-trees.py` computes
+/// the same digest from the biorouter-skills history.
+pub fn tree_digest(files: &BTreeMap<String, String>) -> String {
+    let mut hasher = Sha256::new();
+    for (path, digest) in files {
+        hasher.update(path.as_bytes());
+        hasher.update(b"\t");
+        hasher.update(digest.as_bytes());
+        hasher.update(b"\n");
+    }
+    format!("{:x}", hasher.finalize())
+}
+
 /// The digests a plan's files will have once written, keyed by their path in
 /// the install folder. The receipt and the package record are never listed.
 pub fn plan_digests(files: &[(String, Vec<u8>)]) -> BTreeMap<String, String> {
@@ -410,9 +444,7 @@ fn walk(root: &Path, dir: &Path, scan: &mut FolderScan) -> Result<()> {
             if is_untracked(&relative) || is_tool_made(&relative) {
                 continue;
             }
-            let bytes =
-                std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-            scan.files.insert(relative, sha256_hex(&bytes));
+            scan.files.insert(relative, sha256_of_file(&path)?);
         }
     }
     Ok(())

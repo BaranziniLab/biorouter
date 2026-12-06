@@ -13,10 +13,13 @@
 //!    SHA-256 equals the digest published for the plan's own id.
 //!
 //! The BAAM marker ([`folder_marker`]) is the adoption evidence for a folder
-//! installed before receipts existed.
+//! installed before receipts existed. A folder from a release older than the
+//! marker carries none; its evidence is its whole file tree matching one BAAM
+//! published ([`LegacyTrees`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::{bail, Context, Result};
 
@@ -341,6 +344,59 @@ pub fn recorded_components(folder: &Path) -> Option<Vec<(String, String)>> {
             Some((name, directory))
         })
         .collect()
+}
+
+/// The file trees of every BAAM skill release from before the marker existed
+/// (2026-11-22), as [`super::receipt::tree_digest`] computes them, by registry
+/// id. A folder whose tree is one of these is byte for byte a BAAM release,
+/// which is the positive evidence the engine adopts on when there is no
+/// marker. The set is closed: every later release carries the marker.
+/// Written by `scripts/write-skill-legacy-trees.py` from the biorouter-skills
+/// history into `legacy_trees.json`, which is compiled in.
+#[derive(Debug, Clone, Default)]
+pub struct LegacyTrees(Arc<BTreeMap<String, BTreeSet<String>>>);
+
+const LEGACY_TREES: &str = include_str!("legacy_trees.json");
+
+impl LegacyTrees {
+    /// The table compiled into this build.
+    pub fn embedded() -> Self {
+        static TABLE: OnceLock<LegacyTrees> = OnceLock::new();
+        TABLE
+            .get_or_init(|| Self::from_json(LEGACY_TREES).unwrap_or_default())
+            .clone()
+    }
+
+    /// Read a table in the `legacy_trees.json` format.
+    pub fn from_json(text: &str) -> Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct Table {
+            format: u32,
+            trees: BTreeMap<String, BTreeSet<String>>,
+        }
+        let table: Table = serde_json::from_str(text).context("reading the legacy tree table")?;
+        if table.format != 1 {
+            bail!("unknown legacy tree table format {}", table.format);
+        }
+        Ok(Self(Arc::new(table.trees)))
+    }
+
+    /// Whether `tree` is the digest of a pre-marker release of `id`.
+    pub fn holds(&self, id: &str, tree: &str) -> bool {
+        self.0.get(id).is_some_and(|trees| trees.contains(tree))
+    }
+
+    /// Every registry id with at least one tree.
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    /// Every tree, by registry id.
+    pub fn trees(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.0
+            .iter()
+            .flat_map(|(id, trees)| trees.iter().map(move |t| (id.as_str(), t.as_str())))
+    }
 }
 
 /// The id a bundle's `biorouter-package.json` records.

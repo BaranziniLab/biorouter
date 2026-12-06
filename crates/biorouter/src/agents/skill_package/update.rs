@@ -100,6 +100,10 @@ pub enum UpdateState {
     NotListed,
     /// The component is gone from its bundle's release; left installed.
     NotInRelease,
+    /// Named like a BAAM skill, with nothing showing it came from BAAM: never
+    /// touched and never updated. Replacing it with the BAAM version starts
+    /// updates.
+    NotTracked,
     /// A person turned automatic updates off.
     Stopped,
 }
@@ -283,6 +287,8 @@ pub struct UpdateEnv {
     pub seeded_root: PathBuf,
     /// `<state>/skill-updates`.
     pub state_dir: PathBuf,
+    /// The trees of BAAM releases from before the marker (adoption evidence).
+    pub legacy: baam::LegacyTrees,
 }
 
 impl UpdateEnv {
@@ -292,6 +298,7 @@ impl UpdateEnv {
             seeded_root: root.clone(),
             root,
             state_dir: crate::config::paths::Paths::in_state_dir(STATE_SUBDIR),
+            legacy: baam::LegacyTrees::embedded(),
         }
     }
 
@@ -663,6 +670,11 @@ struct RunCtx<'d> {
     decl: &'d Declarations,
     live: bool,
     mode: RunMode,
+    /// A person approved acting on these items ([`Engine::apply_waiting`]).
+    /// Only an approval writes over a copy that may hold a person's edits; a
+    /// person's "Check now" ([`RunMode::PERSON`]) waits for leases and holds
+    /// edited copies exactly as a scheduled run does.
+    approved: bool,
     downloads: usize,
     /// The last release downloaded, by registry id: components of one bundle
     /// share one download, and only one archive is held at a time.
@@ -692,6 +704,7 @@ impl Engine<'_> {
             decl: &load.declarations,
             live,
             mode,
+            approved: false,
             downloads: 0,
             cached: None,
             report: RunReport {
@@ -706,7 +719,8 @@ impl Engine<'_> {
         };
 
         let root = self.env.root.clone();
-        let found = blocking(move || survey(&root)).await?;
+        let published: BTreeSet<String> = load.declarations.skills.keys().cloned().collect();
+        let found = blocking(move || survey(&root, &published)).await?;
         // Components of one bundle share one download, so they are visited
         // together, after the whole releases.
         let mut components: BTreeMap<String, Vec<(String, Receipt, FolderState)>> = BTreeMap::new();
@@ -1258,7 +1272,7 @@ impl Engine<'_> {
             }
             let edited =
                 receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty();
-            if edited && !ctx.mode.person {
+            if edited && !ctx.approved {
                 self.held_changed(ctx, item, &release, PersonAction::Switch);
                 return;
             }
@@ -1655,22 +1669,36 @@ impl Engine<'_> {
         let dir = self.env.root.join(id);
         let history = history(&self.env, Some(id));
         let decl = ctx.decl.clone();
+        let legacy = self.env.legacy.clone();
         let candidate = {
             let id = id.to_owned();
             let scan = scan.clone();
             let dir = dir.clone();
-            blocking(move || adoption_candidate(&dir, &id, &scan, &decl, &history))
+            blocking(move || adoption_candidate(&dir, &id, &scan, &decl, &history, &legacy))
                 .await
-                .ok()
-                .flatten()
+                .unwrap_or(Adoption::Skip)
         };
-        let Some((release, marker_version)) = candidate else {
-            // Never touched, and not listed: it is a person's own skill or an
-            // unrecognised copy.
-            return;
+        let (release, evidence) = match candidate {
+            Adoption::Candidate(release, evidence) => (release, evidence),
+            Adoption::NoEvidence(release) => {
+                // Named and shaped like a BAAM skill, but nothing shows it
+                // came from BAAM: a person's own skill, or a copy changed
+                // since. Never touched; the row says why it is not updated.
+                let mut item =
+                    self.base_item(ctx, id, None, Some(&release), UpdateState::NotTracked);
+                item.reason = Some(
+                    "Nothing shows this copy came from BAAM, so it is not updated. Replace it with the BAAM version to get updates."
+                        .to_owned(),
+                );
+                self.record(ctx, item);
+                return;
+            }
+            // Not shaped like the published skill of its name, kept by a
+            // person, or not listed: never touched.
+            Adoption::Skip => return,
         };
         let mut item = self.base_item(ctx, id, None, Some(&release), UpdateState::UpToDate);
-        item.installed_version = Some(marker_version.to_string());
+        item.installed_version = evidence.version();
         let status = effective_status(&release);
         if status == SkillReleaseStatus::Retired {
             item.state = UpdateState::Retired;
@@ -1688,11 +1716,15 @@ impl Engine<'_> {
                 self.record(ctx, item);
                 return;
             }
-            if marker_version >= release.version && !ctx.mode.person {
+            // A copy that states the release's own version (or a later one)
+            // but is not it may hold a person's edits: only their approval
+            // switches it.
+            let may_be_edited = !evidence.older_than(&release.version);
+            if may_be_edited && !ctx.approved {
                 self.held_changed(ctx, item, &release, PersonAction::Switch);
                 return;
             }
-            let backup = if marker_version >= release.version {
+            let backup = if may_be_edited {
                 BackupReason::Changed
             } else {
                 BackupReason::Adopted
@@ -1708,7 +1740,7 @@ impl Engine<'_> {
             .await;
             return;
         }
-        if marker_version > release.version {
+        if evidence.newer_than(&release.version) {
             item.state = UpdateState::NewerThanBaam;
             item.reason =
                 Some("Your copy is newer than the one BAAM lists, so it is kept.".to_owned());
@@ -1769,13 +1801,15 @@ impl Engine<'_> {
             }
             return;
         }
-        let agrees = shape_agrees(&dir, &scan, &plan);
-        if marker_version < release.version && agrees && !ctx.mode.person {
+        // A legacy tree is a whole release, byte for byte, so its shape is
+        // the release's own.
+        let agrees = evidence == Evidence::Legacy || shape_agrees(&dir, &scan, &plan);
+        if evidence.older_than(&release.version) && agrees {
             if let Some(origin) = plan.baam.as_mut() {
                 origin.door = Door::Adopted;
             }
             let from = VersionDigest {
-                version: Some(marker_version.to_string()),
+                version: evidence.version(),
                 sha256: None,
             };
             let options = InstallOptions {
@@ -1813,8 +1847,8 @@ impl Engine<'_> {
             }
             return;
         }
-        if ctx.mode.person {
-            // A person asked for this one: the release over their copy, kept.
+        if ctx.approved {
+            // A person approved this one: the release over their copy, kept.
             let options = InstallOptions {
                 expect: Expect::Unmanaged(scan),
                 backup: Some(BackupReason::Changed),
@@ -1832,7 +1866,7 @@ impl Engine<'_> {
                         id,
                         Some(&release.id),
                         VersionDigest {
-                            version: Some(marker_version.to_string()),
+                            version: evidence.version(),
                             sha256: None,
                         },
                         Some(&release),
@@ -2119,6 +2153,7 @@ impl Engine<'_> {
             decl: &load.declarations,
             live: true,
             mode: RunMode::PERSON,
+            approved: true,
             downloads: 0,
             cached: None,
             report: RunReport {
@@ -2396,6 +2431,16 @@ impl Engine<'_> {
         );
         Ok(chosen.name)
     }
+
+    /// Delete saved copies of `id`: the backup `name`, or every one. A
+    /// person's action, under the lease; the skill itself is not touched, and
+    /// a removed skill's leftover copies can be deleted the same way. Returns
+    /// the names deleted.
+    pub async fn delete_backups(&self, id: &str, name: Option<&str>) -> Result<Vec<String>> {
+        let (seeded, root) = (self.env.seeded_root.clone(), self.env.root.clone());
+        let (id, name) = (id.to_owned(), name.map(str::to_owned));
+        blocking(move || install::delete_backups_in(&seeded, &id, &root, name.as_deref())).await?
+    }
 }
 
 enum SwitchBlock {
@@ -2501,8 +2546,10 @@ fn component_plan(
 }
 
 /// Every folder directly in `root` the engine may look at: real folders (not
-/// symbolic links), not dot folders, not shipped names.
-fn survey(root: &Path) -> Vec<(String, Found)> {
+/// symbolic links), not dot folders, not shipped names. A folder without a
+/// receipt is read only when its name is a skill BAAM publishes (`published`):
+/// any other one is a person's own, and its files are never opened.
+fn survey(root: &Path, published: &BTreeSet<String>) -> Vec<(String, Found)> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -2513,7 +2560,7 @@ fn survey(root: &Path) -> Vec<(String, Found)> {
             if name.starts_with('.') || is_shipped_entry_name(&name) {
                 return None;
             }
-            let found = inspect(&entry.path())?;
+            let found = inspect_where(&entry.path(), published.contains(&name))?;
             Some((name, found))
         })
         .collect();
@@ -2525,6 +2572,12 @@ fn survey(root: &Path) -> Vec<(String, Found)> {
 /// or (`None`) something the engine never touches (a symbolic link, a variant
 /// or invalid receipt, an unreadable tree).
 fn inspect(dir: &Path) -> Option<Found> {
+    inspect_where(dir, true)
+}
+
+/// [`inspect`], reading a folder without a receipt only when `unmanaged` is
+/// true.
+fn inspect_where(dir: &Path, unmanaged: bool) -> Option<Found> {
     let meta = std::fs::symlink_metadata(dir).ok()?;
     if !meta.is_dir() {
         return None;
@@ -2537,21 +2590,81 @@ fn inspect(dir: &Path) -> Option<Found> {
             };
             Some(Found::Receipt(receipt, state))
         }
-        ReceiptRead::Absent => Some(Found::Unmanaged(FolderScan::of(dir).ok()?)),
-        ReceiptRead::Invalid(_) => None,
+        ReceiptRead::Absent if unmanaged => Some(Found::Unmanaged(FolderScan::of(dir).ok()?)),
+        ReceiptRead::Absent | ReceiptRead::Invalid(_) => None,
     }
 }
 
+/// What shows a folder without a receipt came from BAAM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Evidence {
+    /// The BAAM marker, with the version it states.
+    Marker(semver::Version),
+    /// The whole tree is a BAAM release from before the marker existed
+    /// ([`baam::LegacyTrees`]): unchanged, and older than every release that
+    /// carries the marker. Such a release stated no version.
+    Legacy,
+}
+
+impl Evidence {
+    fn version(&self) -> Option<String> {
+        match self {
+            Self::Marker(version) => Some(version.to_string()),
+            Self::Legacy => None,
+        }
+    }
+
+    /// Older than `release`. A legacy tree always is: a release with the same
+    /// files is found by the same-files test before this is asked.
+    fn older_than(&self, release: &semver::Version) -> bool {
+        match self {
+            Self::Marker(version) => version < release,
+            Self::Legacy => true,
+        }
+    }
+
+    fn newer_than(&self, release: &semver::Version) -> bool {
+        match self {
+            Self::Marker(version) => version > release,
+            Self::Legacy => false,
+        }
+    }
+}
+
+/// What the adoption tests found.
+#[derive(Debug, Clone)]
+enum Adoption {
+    /// Every test passed.
+    Candidate(SkillRelease, Evidence),
+    /// A folder shaped like the published skill of its name, with neither the
+    /// marker nor a legacy tree: never touched, shown as not tracked.
+    NoEvidence(SkillRelease),
+    /// Not the engine's business.
+    Skip,
+}
+
 /// The adoption tests (docs/extensions/skill-updates.md, "Skills installed
-/// before this change"). Returns the published row and the marker's version
-/// when every test passes; `None` means the folder is never touched.
+/// before this change"). [`Adoption::Skip`] and [`Adoption::NoEvidence`] mean
+/// the folder is never touched.
 fn adoption_candidate(
     dir: &Path,
     id: &str,
     scan: &FolderScan,
     decl: &Declarations,
     history: &[HistoryLine],
-) -> Option<(SkillRelease, semver::Version)> {
+    legacy: &baam::LegacyTrees,
+) -> Adoption {
+    adoption_tests(dir, id, scan, decl, history, legacy).unwrap_or(Adoption::Skip)
+}
+
+fn adoption_tests(
+    dir: &Path,
+    id: &str,
+    scan: &FolderScan,
+    decl: &Declarations,
+    history: &[HistoryLine],
+    legacy: &baam::LegacyTrees,
+) -> Option<Adoption> {
     // 1. A real folder holding no symbolic link.
     if !scan.symlinks.is_empty() {
         return None;
@@ -2586,8 +2699,6 @@ fn adoption_candidate(
         }
         _ => return None,
     }
-    // 4. The BAAM marker.
-    let (version, _) = baam::folder_marker(dir, release.kind)?;
     // 5. No valid receipt: the caller found it Absent.
     // 6. No person has kept it.
     if history
@@ -2602,7 +2713,14 @@ fn adoption_candidate(
     {
         return None;
     }
-    Some((release, version))
+    // 4. The BAAM marker, or a whole tree BAAM released before the marker.
+    if let Some((version, _)) = baam::folder_marker(dir, release.kind) {
+        return Some(Adoption::Candidate(release, Evidence::Marker(version)));
+    }
+    if legacy.holds(id, &receipt::tree_digest(&scan.files)) {
+        return Some(Adoption::Candidate(release, Evidence::Legacy));
+    }
+    Some(Adoption::NoEvidence(release))
 }
 
 /// Whether a folder without a receipt has the shape its release would give
