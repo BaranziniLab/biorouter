@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use regex::Regex;
 
-use super::census_source::{
+use super::census_source_tests::{
     enclosing_rust_fn, line_of, repository_root, shipped_rust_sources, RustSource,
 };
 
@@ -152,7 +152,7 @@ fn assert_matches_rows(what: &str, found: &Calls, rows: &[&Site]) {
     assert!(
         unlisted.is_empty(),
         "{what} has a shipped caller with no row in \
-         crates/biorouter/src/config/biorouter_mode/door_census.rs:\n  {}",
+         crates/biorouter/src/config/biorouter_mode/door_census_tests.rs:\n  {}",
         unlisted.join("\n  ")
     );
     let stale: Vec<String> = listed

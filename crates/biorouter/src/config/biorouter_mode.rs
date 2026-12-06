@@ -64,7 +64,7 @@ impl BioRouterMode {
 /// its next tool call, and the prompt and the gates always name the same mode.
 ///
 /// ⚠ `Agent::set_mode` is the only door that changes a cell
-/// ([`Self::replace_mode`] is crate-private, and `door_census` fails on any
+/// ([`Self::replace_mode`] is crate-private, and `door_census_tests` fails on any
 /// other caller): it also tells Biorouter Copilot and the Biorouter Browser,
 /// which revoke their grants on a move to Chat. A caller that set the cell
 /// directly would leave them acting in a chat that refuses every tool.
@@ -114,7 +114,7 @@ impl ModeCell {
 
     /// Replace the mode and return the one it replaced.
     ///
-    /// Crate-private, and called only by `Agent::set_mode` (`door_census`
+    /// Crate-private, and called only by `Agent::set_mode` (`door_census_tests`
     /// fails on any other caller outside test code), because that door also
     /// tells Biorouter Copilot and the Biorouter Browser.
     pub(crate) fn replace_mode(&self, mode: BioRouterMode) -> BioRouterMode {
@@ -173,11 +173,11 @@ impl From<BioRouterMode> for ModeHandle {
 }
 
 #[cfg(test)]
-mod census_source;
+mod census_source_tests;
 #[cfg(test)]
-mod door_census;
+mod door_census_tests;
 #[cfg(test)]
-mod reader_census;
+mod reader_census_tests;
 
 #[cfg(test)]
 mod tests {

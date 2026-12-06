@@ -24,7 +24,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use super::census_source::repository_root;
+use super::census_source_tests::repository_root;
 
 /// When a reader reads the configuration's mode, which decides what a written
 /// mode does to it.
@@ -202,7 +202,7 @@ fn readers_in_source(root: &Path) -> BTreeMap<(String, String), Vec<usize>> {
     )
     .unwrap();
 
-    let this_file = "crates/biorouter/src/config/biorouter_mode/reader_census.rs";
+    let this_file = "crates/biorouter/src/config/biorouter_mode/reader_census_tests.rs";
     let mut found: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
     let mut scanned = 0usize;
     for entry in walkdir::WalkDir::new(root.join("crates")) {
@@ -393,7 +393,7 @@ fn every_reader_of_the_approval_mode_is_classified() {
          {} saying when it reads (each use, at start, or display) and what a written \
          mode does to it; if it judges one chat's tool calls, read that agent's own \
          mode (`Agent::mode`, or a `ModeHandle`) instead:\n  {}",
-        "crates/biorouter/src/config/biorouter_mode/reader_census.rs",
+        "crates/biorouter/src/config/biorouter_mode/reader_census_tests.rs",
         unclassified.join("\n  ")
     );
 

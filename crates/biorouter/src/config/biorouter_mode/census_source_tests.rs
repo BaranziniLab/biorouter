@@ -423,7 +423,7 @@ fn the_test_only_marks_follow_cfg_test() {
     let tests_file = by_rel("crates/biorouter/src/agents/agent_mode_cell_tests.rs");
     assert!(tests_file.test_only.iter().all(|t| *t));
     // A plain `#[cfg(test)] mod name;` too, resolved beside a non-mod file.
-    let census = by_rel("crates/biorouter/src/config/biorouter_mode/reader_census.rs");
+    let census = by_rel("crates/biorouter/src/config/biorouter_mode/reader_census_tests.rs");
     assert!(census.test_only.iter().all(|t| *t));
 
     // In a shipped file, the door is shipped and the inline test module is not.
