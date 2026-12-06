@@ -162,7 +162,7 @@ describe('ExtensionsSection — Crew is a capability, not an extension', () => {
 });
 
 /** Model setup's key is a word an extension may be named, and a person's own keeps its place. */
-describe('ExtensionsSection — an extension of the person’s own named models', () => {
+describe('ExtensionsSection with an extension of the person’s own named models', () => {
   it('is listed with the rest, and Model setup is not', async () => {
     mocks.extensionsList = [
       {
