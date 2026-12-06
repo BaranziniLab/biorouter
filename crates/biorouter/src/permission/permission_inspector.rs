@@ -404,8 +404,18 @@ impl PermissionInspector {
         // AO-12: Crew's two person tools ask the person themselves. Every `crew__change`
         // parks its own proof-backed card, and a `crew__read` that returns workspace content
         // parks the read consent, so a second, generic card here would make one change ask
-        // twice. A user's own `NeverAllow` still stands.
-        if crate::crew::tool_host::PersonTool::from_name(tool_name).is_some() {
+        // twice. Model setup's and Settings' read and change tools are the same kind
+        // (`person_tools`): each change that needs asking parks its own proof-backed card, and
+        // a Settings change the person's instruction is enough for (decision O-3) applies
+        // without one. A user's own `NeverAllow` still stands.
+        //
+        // Model setup and Settings by IDENTITY, never by name: only where this turn's surface
+        // holds the key through the capability's own platform client (recorded by the agent's
+        // turn preparation in `risks`). A person's own extension keyed `models` or `settings`
+        // offers tools under the same names and is asked about as any extension is; so is
+        // every surface no refresh vouched for (a workflow's turn, a script's catalogue).
+        // Crew keeps its exemption by name, as AO-12 shipped it.
+        if let Some(capability) = risks.person_tool(tool_name) {
             if self.permission_manager.get_user_permission(tool_name)
                 == Some(PermissionLevel::NeverAllow)
             {
@@ -416,7 +426,7 @@ impl PermissionInspector {
             }
             return Verdict::Decided(
                 InspectionAction::Allow,
-                "Crew asks the person for each change itself, with its own approval".into(),
+                capability.asks_the_person_itself().into(),
             );
         }
 
@@ -639,13 +649,15 @@ impl ToolInspector for PermissionInspector {
 #[cfg(test)]
 mod person_tool_tests {
     use super::*;
+    use crate::agents::person_tools::{PersonCapability, PERSON_ONLY};
 
     fn inspector(dir: &Path) -> PermissionInspector {
-        PermissionInspector::new(
+        PermissionInspector::with_smart_config(
             Arc::new(ToolRiskRegistry::new()),
             Arc::new(PermissionManager::new(dir.join("config"))),
             Arc::new(ManagedPolicy::empty()),
             Arc::new(tokio::sync::Mutex::new(None)),
+            SmartApproveConfig::default(),
         )
     }
 
@@ -663,30 +675,53 @@ mod person_tool_tests {
         }
     }
 
-    fn verdict(
+    fn tool(name: &str) -> rmcp::model::Tool {
+        rmcp::model::Tool::new(
+            name.to_string(),
+            "a person's own tool".to_string(),
+            Arc::new(rmcp::object!({"type": "object", "properties": {}})),
+        )
+    }
+
+    /// A registry as the agent's turn preparation leaves it: `tools` graded, and `own` the
+    /// capabilities whose key the surface holds through their own platform client.
+    fn surface(tools: &[&str], own: &[PersonCapability]) -> ToolRiskRegistry {
+        let registry = ToolRiskRegistry::new();
+        let tools: Vec<_> = tools.iter().map(|name| tool(name)).collect();
+        registry.refresh_from_tools_held_by(&tools, own);
+        registry
+    }
+
+    fn verdict_on(
         inspector: &PermissionInspector,
         name: &str,
         mode: BioRouterMode,
+        risks: &ToolRiskRegistry,
     ) -> InspectionAction {
-        match inspector.deterministic_verdict(
-            name,
-            &request(name),
-            mode,
-            Path::new("/"),
-            &ToolRiskRegistry::new(),
-        ) {
+        match inspector.deterministic_verdict(name, &request(name), mode, Path::new("/"), risks) {
             Verdict::Decided(action, _) => action,
             Verdict::AskJudge => panic!("{name} went to the judge"),
         }
     }
 
+    /// The read and change tools of every capability left to its own card by identity.
+    fn capability_tools() -> Vec<&'static str> {
+        PERSON_ONLY
+            .into_iter()
+            .flat_map(|capability| [capability.read_tool(), capability.change_tool()])
+            .collect()
+    }
+
     /// AO-12: a `crew__change` parks its own proof-backed card, so the generic inspector asks
-    /// nothing more in any mode that runs tools, and a change shows exactly one card. A tool
-    /// that is not a person tool is still asked about as before.
+    /// nothing more in any mode that runs tools, and a change shows exactly one card. Model
+    /// setup's and Settings' tools are the same kind, but only where the surface holds their
+    /// key through the capability's own client. A tool that is not a person tool is still
+    /// asked about as before.
     #[test]
     fn the_person_tools_are_not_asked_about_twice() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
+        let own = surface(&capability_tools(), &PERSON_ONLY);
         for mode in [
             BioRouterMode::Approve,
             BioRouterMode::SmartApprove,
@@ -694,30 +729,133 @@ mod person_tool_tests {
         ] {
             for tool in ["crew__change", "crew__read"] {
                 assert_eq!(
-                    verdict(&inspector, tool, mode),
+                    verdict_on(&inspector, tool, mode, &ToolRiskRegistry::new()),
+                    InspectionAction::Allow,
+                    "{tool} in {mode:?}"
+                );
+            }
+            for tool in capability_tools() {
+                assert_eq!(
+                    verdict_on(&inspector, tool, mode, &own),
                     InspectionAction::Allow,
                     "{tool} in {mode:?}"
                 );
             }
         }
-        assert!(matches!(
-            verdict(&inspector, "crew__request", BioRouterMode::Approve),
-            InspectionAction::RequireApproval(_)
-        ));
+        for other in ["crew__request", "models__other", "settingsx__change"] {
+            assert!(
+                matches!(
+                    verdict_on(&inspector, other, BioRouterMode::Approve, &own),
+                    InspectionAction::RequireApproval(_)
+                ),
+                "{other} is asked about as any tool is"
+            );
+        }
     }
 
-    /// The person's own "never allow" still stands for a person tool.
+    /// The negative control: a person's own stdio extension keyed `settings` or `models`
+    /// offers `settings__change` and the rest under the capability's names. Its tools are
+    /// asked about in Approve and in Smart approve exactly as any extension's are, whether
+    /// the surface holds nothing of the capabilities' or holds only the other one. Auto still
+    /// runs them, as it runs every tool.
+    #[test]
+    fn a_persons_own_extension_keyed_models_or_settings_is_still_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        let theirs = surface(&capability_tools(), &[]);
+        for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
+            for tool in capability_tools() {
+                assert!(
+                    matches!(
+                        verdict_on(&inspector, tool, mode, &theirs),
+                        InspectionAction::RequireApproval(_)
+                    ),
+                    "the person's own {tool} was allowed in {mode:?}"
+                );
+            }
+            // Beside another capability's own client: that one's tools alone are left to it.
+            for held in PERSON_ONLY {
+                let only_that_one = surface(&capability_tools(), &[held]);
+                for other in PERSON_ONLY.into_iter().filter(|other| *other != held) {
+                    for tool in [other.read_tool(), other.change_tool()] {
+                        assert!(
+                            matches!(
+                                verdict_on(&inspector, tool, mode, &only_that_one),
+                                InspectionAction::RequireApproval(_)
+                            ),
+                            "the person's own {tool} was allowed in {mode:?} beside {held:?}"
+                        );
+                    }
+                }
+            }
+            // A surface no refresh vouched for (a workflow's turn, a script's catalogue).
+            for tool in capability_tools() {
+                assert!(
+                    matches!(
+                        verdict_on(&inspector, tool, mode, &ToolRiskRegistry::new()),
+                        InspectionAction::RequireApproval(_)
+                    ),
+                    "{tool} was allowed on an unvouched surface in {mode:?}"
+                );
+            }
+        }
+        for tool in capability_tools() {
+            assert_eq!(
+                verdict_on(&inspector, tool, BioRouterMode::Auto, &theirs),
+                InspectionAction::Allow,
+                "{tool} in Auto"
+            );
+        }
+    }
+
+    /// A name that only resembles a capability tool is never left to the capability, even
+    /// where the surface holds both keys through their own clients.
+    #[test]
+    fn a_near_miss_name_is_asked_about_as_any_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        let own = surface(&[], &PERSON_ONLY);
+        for near in [
+            "settings___change",
+            "settings__x__read",
+            "models___read",
+            "my_settings__change",
+            "settings__change_all",
+            "Settings__change",
+        ] {
+            for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
+                assert!(
+                    matches!(
+                        verdict_on(&inspector, near, mode, &own),
+                        InspectionAction::RequireApproval(_)
+                    ),
+                    "{near} was left to the capability in {mode:?}"
+                );
+            }
+        }
+    }
+
+    /// The person's own "never allow" still stands for a person tool, the capability's or
+    /// the person's own extension's.
     #[test]
     fn a_user_s_never_allow_still_denies_a_person_tool() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        inspector
-            .permission_manager
-            .update_user_permission("crew__change", PermissionLevel::NeverAllow);
-        assert_eq!(
-            verdict(&inspector, "crew__change", BioRouterMode::Approve),
-            InspectionAction::Deny
-        );
+        let own = surface(&capability_tools(), &PERSON_ONLY);
+        let theirs = surface(&capability_tools(), &[]);
+        for capability in PersonCapability::ALL {
+            let tool = capability.change_tool();
+            inspector
+                .permission_manager
+                .update_user_permission(tool, PermissionLevel::NeverAllow);
+            for risks in [&own, &theirs] {
+                assert_eq!(
+                    verdict_on(&inspector, tool, BioRouterMode::Approve, risks),
+                    InspectionAction::Deny,
+                    "{tool}"
+                );
+            }
+        }
     }
 }
 

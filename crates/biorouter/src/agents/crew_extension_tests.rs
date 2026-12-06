@@ -5,6 +5,7 @@ use crate::config::permission::PermissionManager;
 use crate::config::BioRouterMode;
 use crate::crew::tool_host::{CrewToolHost, CHANGE_ACTIONS, READ_ACTIONS};
 use crate::privacy::{CallCapability, ProviderTier};
+use crate::session::session_manager::SessionType;
 use crate::session::Session;
 use rmcp::model::CallToolRequestParams;
 use std::sync::{Arc, Mutex};
@@ -1038,6 +1039,21 @@ async fn the_childs_call_id_is_a_person_tools_call_id() {
     assert_eq!(id("crew__change", None).await, None);
     assert_eq!(id("crew__request", Some("toolu_01")).await, None);
     assert_eq!(id("developer__shell", Some("toolu_01")).await, None);
+    // Model setup's and Settings' read and change tools are person tools too: a retried
+    // bridged change carries the child's id, so it is applied once.
+    for tool in [
+        "models__read",
+        "models__change",
+        "settings__read",
+        "settings__change",
+    ] {
+        assert_eq!(
+            id(tool, Some("toolu_02")).await.as_deref(),
+            Some("toolu_02"),
+            "{tool}"
+        );
+    }
+    assert_eq!(id("settings__other", Some("toolu_02")).await, None);
 }
 
 #[tokio::test]

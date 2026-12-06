@@ -209,6 +209,14 @@ pub async fn update_cli_bounded(
     let before = discovery::version_line(kind, &exe, None, VERSION_BOUND).await;
     let ran = run_updater(kind, &exe, timeout, &cancel).await;
     let after = discovery::version_line(kind, &exe, None, VERSION_BOUND).await;
+    // Whatever the updater's own answer (a timeout can come after the new CLI
+    // is in place), a different version is not the CLI a stored check read.
+    if after != before {
+        crate::model_setup::changed(
+            &crate::model_setup::CheckTarget::chat(kind.provider_id(), None),
+            "coding agent CLI updated",
+        );
+    }
     report.result = match ran {
         Ran::Exited {
             code: Some(0),
@@ -532,6 +540,58 @@ mod tests {
         assert_eq!(next.source, catalog::CatalogSource::Live);
         assert_eq!(next.ids(), ["old", "new"]);
         assert_eq!(next.version_line.as_deref(), Some("codex-cli 2.0.0"));
+    }
+
+    /// A model check stored before an update read the old CLI, so an update
+    /// that moves the version drops it, the default profile's and every other
+    /// profile's; one that leaves the version alone drops nothing.
+    #[tokio::test]
+    async fn an_update_drops_the_stored_check_of_the_agent_and_its_profiles() {
+        use crate::model_setup::{store::Store, CheckTarget, KeyMap};
+
+        let _serial = UPDATE_TEST_LOCK.lock().await;
+        let map = KeyMap::from_parts(Vec::new(), Default::default());
+        let newest = |selector: &str| {
+            let target = CheckTarget::chat(selector, None);
+            Store::default().newest_change(&target.id(), &|name| map.reads(&target, name))
+        };
+        let selectors = ["codex", "codex@work"];
+        let update = |body: &'static str| async move {
+            let dir = tempfile::tempdir().unwrap();
+            with_binary_for_tests(
+                fake(dir.path(), body),
+                update_cli_bounded(
+                    CodingAgentKind::Codex,
+                    Duration::from_secs(20),
+                    CancellationToken::new(),
+                ),
+            )
+            .await
+        };
+
+        let before = selectors.map(newest);
+        let report = update("echo 'already up to date'; exit 0").await;
+        assert!(matches!(report.result, UpdateOutcome::Unchanged { .. }));
+        assert_eq!(selectors.map(newest), before, "nothing changed");
+
+        let started = chrono::Utc::now();
+        // Exit 1: the version moved all the same.
+        for end in [
+            "printf 'codex-cli 2.0.0\\n' > \"$V\"; exit 0",
+            "printf 'codex-cli 2.0.0\\n' > \"$V\"; exit 1",
+        ] {
+            let floor = selectors.map(newest);
+            update(end).await;
+            for (selector, floor) in selectors.iter().zip(floor) {
+                let changed = newest(selector);
+                assert!(
+                    changed > floor && changed >= Some(started),
+                    "{selector} kept a check of the CLI before the update ({end})"
+                );
+            }
+        }
+        // Another agent's check is its own.
+        assert!(newest("claude_code").is_none_or(|changed| changed < started));
     }
 
     #[tokio::test]

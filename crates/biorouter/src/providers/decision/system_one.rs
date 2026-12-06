@@ -98,7 +98,7 @@ impl SystemOneAdapter {
         let key: String = config.get_secret("BASETEN_API_KEY").map_err(|_| {
             DecisionError::NoModel(
                 "Baseten decision models need a Baseten API key. Add BASETEN_API_KEY in \
-                 Settings › Models."
+                 Models › Chat models."
                     .to_string(),
             )
         })?;
@@ -464,7 +464,7 @@ fn status_sentence(name: &str, status: u16, error_type: Option<&str>) -> String 
     let kind = error_type.map(|t| format!(" ({t})")).unwrap_or_default();
     match status {
         401 | 403 => format!(
-            "{name} refused the credential (HTTP {status}{kind}). Check the API key in Settings › Models."
+            "{name} refused the credential (HTTP {status}{kind}). Check the API key in Models › Chat models."
         ),
         404 => format!("{name} was not found on the server (HTTP 404{kind})."),
         400 | 413 | 422 => format!(

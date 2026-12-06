@@ -181,15 +181,15 @@ const READERS: &[Reader] = &[
         file: "ui/desktop/src/settings/registry.generated.ts",
         function: "SETTINGS_REGISTRY",
         reads: Reads::Display,
-        effect: "The generated settings registry names the key as where the Approval mode \
-                 setting is stored; it reads no value.",
+        effect: "The settings registry's entry for the mode (`approvals.mode`), generated from \
+                 `settings/registry.json`, names the key it is stored under; it reads no value.",
     },
     Reader {
         file: "ui/desktop/src/settings/registry.generated.ts",
         function: "CONFIG_KEY_SETTINGS",
         reads: Reads::Display,
-        effect: "Maps the key to its settings registry id, which a Settings row carries as \
-                 `data-setting-id`; it reads no value.",
+        effect: "The generated index from a configuration key to its registry entry, by which \
+                 the Configuration editor's row carries `approvals.mode`; it reads no value.",
     },
 ];
 

@@ -92,6 +92,48 @@ fn a_real_exported_session_parses_and_yields_both_failure_spellings() {
     );
 }
 
+/// ⚠ The fixture's Gate C refusal is the sentence as the shipping code wrote it
+/// THEN, naming the Settings tab the models later left. A saved session keeps
+/// its wording, so the extractor must label both that one and today's: keying
+/// on the whole current sentence turned this test red the day the sentence
+/// named the Models page, while every refusal in a user's older chats went
+/// unlabelled with it.
+#[test]
+fn the_real_refusal_is_labelled_in_its_saved_wording_and_in_todays() {
+    use biorouter::privacy::refusal::{ASK_THE_USER_TO_SWITCH, ASK_THE_USER_TO_SWITCH_OPENING};
+
+    let raw = export();
+    assert!(
+        raw.contains(ASK_THE_USER_TO_SWITCH_OPENING) && !raw.contains(ASK_THE_USER_TO_SWITCH),
+        "the fixture must keep the earlier wording it was recorded with, or this test \
+         no longer proves a saved session's refusal is still read as one"
+    );
+
+    let refusal_of = |export: &str| {
+        let conversation = conversation_from_export(export).expect("a real export deserializes");
+        let (failures, ..) = failures_in(&conversation);
+        failures
+            .into_iter()
+            .find(|f| f.tool_name.as_deref() == Some("workspace__workspace_read_conversation"))
+            .expect("the real session's own failed call is found")
+    };
+    assert!(refusal_of(&raw).looks_deliberate);
+
+    // The same session as today's daemon would write it. The JSON string holds
+    // the sentence verbatim, so swapping the sentence from its opening to its
+    // last word is enough.
+    let (before, rest) = raw
+        .split_once(ASK_THE_USER_TO_SWITCH_OPENING)
+        .expect("the opening is in the fixture");
+    let (_, after) = rest
+        .split_once("composer.")
+        .expect("the sentence ends on the composer");
+    let today = format!("{before}{ASK_THE_USER_TO_SWITCH}{after}");
+    assert!(today.contains(ASK_THE_USER_TO_SWITCH));
+    let refusal = refusal_of(&today);
+    assert!(refusal.looks_deliberate, "{refusal:#?}");
+}
+
 /// Every string the report could carry out of this session survives the
 /// scrubber unchanged only because the fixture has nothing left to redact —
 /// which is itself worth pinning, since a fixture that leaked would make the

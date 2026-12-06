@@ -689,6 +689,22 @@ export const SECRET_COPY = {
     }`,
 } as const;
 
+/** A provider credential card's own words (Models PR 4). */
+export const PROVIDER_CARD_COPY = {
+  private: 'Private',
+  public: 'Public',
+  sendsTo: (host: string) => `Sends requests to ${host}.`,
+  noAddress: 'Runs through its own program; Biorouter sends it no key.',
+  notDefault: (host: string, defaultHost: string) =>
+    `Sends your key to ${host}, not ${defaultHost}.`,
+  detailName: 'What the provider said',
+  saveAnyway: 'Save anyway',
+  tryAgain: 'Try again',
+  canceled: (provider: string) => `${provider} setup canceled. Nothing was saved.`,
+  gone: (provider: string) =>
+    `This request is no longer waiting for an answer. Ask again to set up ${provider}.`,
+} as const;
+
 export const ARTIFACT_CARD_COPY = {
   kind: {
     figure: 'Figure',

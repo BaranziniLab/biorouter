@@ -986,7 +986,7 @@ No speech model is part of an install or an update; a person chooses to install 
 
 | Surface | How a person opts in | Authority |
 |---|---|---|
-| S1 to S4 desktop app | The microphone's setup popover (**Install**) or **Settings > Models > Speech models**; or `biorouter dictation install` | The desktop holds the user action proof |
+| S1 to S4 desktop app | The microphone's setup popover (**Install**) or **Models > Speech models**; or `biorouter dictation install` | The desktop holds the user action proof |
 | S5 to S7 `serve` | The browser's Settings; or `biorouter dictation install` on the host | The daemon secret on a keyless daemon, unless `biorouter serve --no-dictation-install`, `BIOROUTER_DICTATION_BROWSER_INSTALL=false` or managed policy forbids it (O-2, decided by the owner on 2026-11-05) |
 | S8 CLI package on a server | `sudo -u biorouter -H biorouter dictation install`, or `sudo biorouter dictation install --system` | A person at a terminal |
 | S9 to S11, S19 terminal | `biorouter dictation install`, `/dictate install` | A terminal confirmation, or `--yes` without a terminal; refused when `BIOROUTER_TERMINAL=1` even with `--yes` (MSG-INSTALL-SHELL) |
@@ -1005,7 +1005,7 @@ Agents never install (DD-20, P-7): no tool installs, removes or selects a model,
 
 "Installation location" is read as Biorouter's own per user data folder for the account that runs Biorouter, plus an administrator's system folder on servers (DD-19, O-1, decided by the owner on 2026-11-05). Inside the app is impossible on macOS, where writing into the signed bundle breaks its seal and every update replaces the bundle [I], and in the Linux packages, where `/usr` belongs to the package manager. On Windows it is possible: beside Squirrel's versioned `app-<version>` folder, which each update replaces while the folder around it survives, or in the folder where a person unpacked the zip. But an uninstall deletes the first, and the zip has no fixed location [I from Squirrel's layout, not measured]. The per user data folder behaves the same way on every OS, and the desktop app and the CLI share one copy there.
 
-Where speech models go, per OS and deployment (O-1). In every case the folder is created by the installer, shown with the account in **Settings > Models > Speech models** (**Model folder** row) and printed by `biorouter dictation status`.
+Where speech models go, per OS and deployment (O-1). In every case the folder is created by the installer, shown with the account in **Models > Speech models** (**Model folder** row) and printed by `biorouter dictation status`.
 
 | Deployment | Account that owns the files | Folder | How a person installs |
 |---|---|---|---|

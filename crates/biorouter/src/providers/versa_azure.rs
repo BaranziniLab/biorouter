@@ -499,6 +499,16 @@ fn resolve_override(fallback: &str, own: Option<String>) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
+/// The endpoint `config` sends Versa's requests to: `VERSA_AZURE_ENDPOINT`, or UCSF's gateway.
+/// `from_env` and a card's tier preview (`model_setup::preview`) both ask this, so a card and
+/// the instance a chat is bound to cannot read two addresses.
+pub(crate) fn configured_endpoint(config: &crate::config::Config) -> String {
+    resolve_override(
+        VERSA_AZURE_ENDPOINT,
+        config.get_param::<String>("VERSA_AZURE_ENDPOINT").ok(),
+    )
+}
+
 /// What to say when the store refused to read a configured `VERSA_AZURE_API_KEY`. It names
 /// the store that refused, as `providers::read_provider_credential` does: the file
 /// `BIOROUTER_DISABLE_KEYRING` selected, where Keychain advice would send the person to a
@@ -564,10 +574,7 @@ impl VersaAzureProvider {
         // The first draft of the 2026-09-03 namespacing did exactly that and
         // took three keys off the privacy surface without anyone deciding to;
         // two tests in that module caught it.
-        let endpoint = resolve_override(
-            VERSA_AZURE_ENDPOINT,
-            config.get_param::<String>("VERSA_AZURE_ENDPOINT").ok(),
-        );
+        let endpoint = configured_endpoint(config);
         // There is no shipped default deployment any more: the model picks it.
         // What the configuration names is a CANDIDATE override, and
         // `explicit_override` decides whether it is one — which is what keeps

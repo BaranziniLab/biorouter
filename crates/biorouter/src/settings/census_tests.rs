@@ -1607,8 +1607,8 @@ fn every_lock_kind_sits_where_its_policy_narrows_a_door() {
                 "dictionary.learn_from_chats",
             ]),
             // A browser-served daemon refuses a capability-key write from a page it did not admit
-            // (SD-1, SD-18), so Switch models (the default and the decision models) and the
-            // provider reset are disabled there; Manage providers stays live.
+            // (SD-1, SD-18), so Switch models (the default), a decision model's install and the
+            // provider reset are disabled or refused there; the provider list stays live.
             Lock::HostManaged => BTreeSet::from([
                 "elsewhere.default_model",
                 "elsewhere.decision_model",
@@ -1680,6 +1680,34 @@ fn capability_and_destination_keys_are_never_written_by_settings() {
         }
     }
     assert!(offenders.is_empty(), "{offenders:?}");
+}
+
+/// Every pointer to Model setup's change tool names an action the tool takes, so a chat is never
+/// sent to one that does not exist.
+#[test]
+fn every_pointer_to_model_setup_names_an_action_it_takes() {
+    let mut pointed = Vec::new();
+    for entry in &registry().settings {
+        let Store::Pointer {
+            tool: Some(tool),
+            action,
+        } = &entry.store
+        else {
+            continue;
+        };
+        if tool != crate::agents::models_extension::CHANGE_TOOL {
+            continue;
+        }
+        assert!(
+            action.as_deref().is_some_and(
+                |action| crate::model_setup::tool_host::CHANGE_ACTIONS.contains(&action)
+            ),
+            "{} points at {tool} {action:?}",
+            entry.id
+        );
+        pointed.push(entry.id.as_str());
+    }
+    assert!(pointed.len() >= 4, "{pointed:?}");
 }
 
 // ---------------------------------------------------------------------------- census 6

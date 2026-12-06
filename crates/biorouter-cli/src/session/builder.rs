@@ -1099,6 +1099,12 @@ fn system_prompt_file_mode(setting: Option<&str>) -> (SystemPromptFileMode, Opti
 #[allow(clippy::too_many_lines)]
 pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
     let config = Config::global();
+    // Model setup in a terminal chat reads only (Models PR 4): its change tool needs a card a
+    // person answers with proof, which this in-process session has no surface for, so the
+    // model names `biorouter models setup <provider>` instead.
+    biorouter::model_setup::tool_host::install(std::sync::Arc::new(
+        biorouter::model_setup::tool_host::ReadOnlyHost,
+    ));
     // #31: `--no-session` gets a private per-run store so it can never write
     // to — or contend on — the shared sessions.db.
     let mut ephemeral_store_dir: Option<tempfile::TempDir> = None;

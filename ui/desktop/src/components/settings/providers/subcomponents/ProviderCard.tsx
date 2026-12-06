@@ -47,6 +47,20 @@ type ProviderCardProps = {
    * Copilot, Xiaomi MiMo). The description stays the row's accessible description.
    */
   summary?: string;
+  /**
+   * The Models page only (`ProviderCatalog` in `page` mode): where the provider's saved key is
+   * sent (`ProviderLine`), drawn under the row's line. Text only, so it may sit inside an
+   * expandable row's toggle.
+   */
+  line?: React.ReactNode;
+  /**
+   * The Models page only: the row's status chip and its Check action, always shown (not revealed
+   * on hover like the Configure action), between the name and the action cell. A press inside
+   * it never reaches the row's own click.
+   */
+  pageSlot?: React.ReactNode;
+  /** Drop the resting "Configured" word: the page slot's status chip says more than it. */
+  hideConfigured?: boolean;
   children?: React.ReactNode;
 };
 
@@ -89,6 +103,9 @@ export const ProviderCard = function ProviderCard({
   onToggle,
   statusSlot,
   summary,
+  line,
+  pageSlot,
+  hideConfigured = false,
   children,
 }: ProviderCardProps) {
   const providerMetadata: ProviderMetadata | null = provider?.metadata || null;
@@ -158,8 +175,26 @@ export const ProviderCard = function ProviderCard({
           </TooltipContent>
         </Tooltip>
       )}
+      {line}
     </div>
   );
+
+  /**
+   * The Models page's chip and Check, outside the toggle (a button in a button is invalid markup)
+   * and outside the row's click: a press here, or in the readout card it opens (a portal, whose
+   * React events still bubble through this tree), must not open the Configure dialog.
+   */
+  const slot = pageSlot ? (
+    <div
+      className="br-provider-page-slot"
+      data-row-no-toggle
+      data-testid={`provider-page-slot-${slug}`}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      {pageSlot}
+    </div>
+  ) : null;
 
   /**
    * The daemon's own sentence, for assistive tech, when the line shows a short summary in its
@@ -200,16 +235,17 @@ export const ProviderCard = function ProviderCard({
    * path), where the panel has no primary that does the same thing.
    */
   const panelHoldsTheAction = isOnboarding && expandable;
-  const configured = provider.is_configured ? (
-    <span
-      className={`br-provider-configured text-supporting text-text-muted${
-        panelHoldsTheAction ? '' : ' br-row-actions-meta'
-      }`}
-    >
-      <StatusDot tone="success" />
-      {catalogCopy.configured}
-    </span>
-  ) : null;
+  const configured =
+    provider.is_configured && !hideConfigured ? (
+      <span
+        className={`br-provider-configured text-supporting text-text-muted${
+          panelHoldsTheAction ? '' : ' br-row-actions-meta'
+        }`}
+      >
+        <StatusDot tone="success" />
+        {catalogCopy.configured}
+      </span>
+    ) : null;
   // The full description, as the row's action's (or toggle's) accessible description.
   const fullDescriptionRef = metadata.description
     ? summary
@@ -266,6 +302,7 @@ export const ProviderCard = function ProviderCard({
             {identity}
           </button>
           {fullDescription}
+          {slot}
           {actions}
         </div>
         {expanded && (
@@ -289,6 +326,7 @@ export const ProviderCard = function ProviderCard({
     >
       {identity}
       {fullDescription}
+      {slot}
       {actions}
     </div>
   );

@@ -68,7 +68,7 @@ import {
 } from './speechModelStore';
 
 /**
- * Settings > Models > Speech models (DD-66, PR-18), rendered with fake daemons: the status store's
+ * Models > Speech models (DD-66, PR-18), rendered with fake daemons: the status store's
  * API and the model routes' API. The rows' anatomy and their geometry are measured in a real
  * layout engine by `modelsGeometry.browser.test.tsx`; this file holds what each row offers, what
  * it sends, and the sentences it shows.
@@ -437,6 +437,50 @@ describe('the model rows', () => {
     expect(modelsApi.install).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Install anyway' }));
     await waitFor(() => expect(modelsApi.install).toHaveBeenCalledWith(TURBO));
+  });
+
+  it('draws the Models page’s chip and Check on an installed model only, not while it downloads', async () => {
+    // The Models page hands each row its status chip and Check; Check all lists the installed
+    // speech models, so an installed row must show what a check found.
+    const slot = vi.fn((id: string) => <span data-testid={`slot-${id}`}>CHIP</span>);
+    serve(
+      status({
+        models: [model(TURBO, { installed: true, location: 'user' }), model(SMALL)],
+        active_model: TURBO,
+      })
+    );
+    const view = render(<SpeechModelSection rowSlot={slot} />);
+    await screen.findByTestId('speech-privacy-line');
+    expect(within(row(TURBO)).getByTestId(`slot-${TURBO}`)).toBeInTheDocument();
+    expect(within(row(SMALL)).queryByTestId(`slot-${SMALL}`)).toBeNull();
+    expect(slot).not.toHaveBeenCalledWith(SMALL);
+    view.unmount();
+
+    // An Update downloading over the installed copy shows its progress, not a chip.
+    serve(
+      status({
+        models: [model(TURBO, { installed: true, location: 'user', superseded: true })],
+        active_model: TURBO,
+        install_job: {
+          model: TURBO,
+          bytes_done: 1_000_000,
+          bytes_total: 574_926_293,
+          bytes_per_second: 30_000_000,
+          phase: 'downloading',
+          error: null,
+        },
+      })
+    );
+    render(<SpeechModelSection rowSlot={slot} />);
+    await screen.findByTestId('speech-privacy-line');
+    expect(within(row(TURBO)).getByRole('progressbar')).toBeInTheDocument();
+    expect(within(row(TURBO)).queryByTestId(`slot-${TURBO}`)).toBeNull();
+  });
+
+  it('draws no chip at all without the Models page’s slot', async () => {
+    serve(status({ models: both(), active_model: TURBO }));
+    await renderSection();
+    expect(within(row(TURBO)).queryByText('CHIP')).toBeNull();
   });
 
   it('shows In use on the active model, and Use on another installed one', async () => {

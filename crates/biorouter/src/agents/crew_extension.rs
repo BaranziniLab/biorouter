@@ -4,7 +4,7 @@ use crate::agents::{
     mcp_client::{Error, McpClientTrait, McpMeta},
 };
 use crate::crew::tool_host::{self, PersonTool, PersonToolCall};
-use crate::session::{session_manager::SessionType, SessionManager};
+use crate::session::SessionManager;
 use rmcp::model::{
     CallToolResult, Content, Implementation, InitializeResult, JsonObject, ListToolsResult,
     ProtocolVersion, ServerCapabilities, Tool, ToolAnnotations,
@@ -111,12 +111,6 @@ pub(crate) const PERSON_TOOL_NO_HOST: &str = "This Biorouter runs without its da
 /// (`biorouter serve`, SD-8).
 pub(crate) const PERSON_TOOL_NO_PROOF: &str = "Crew changes wait for your approval, which this Biorouter can't ask you for here. Make the change in the Crew view of the desktop app or with biorouter crew in a terminal.";
 
-/// The in-process server every app's agent with a page carries (`routes/apps.rs`).
-const APP_CONTROL_EXTENSION: &str = "appcontrol";
-/// The daemon names every app's chat `app:<app id>` and every worker profile's
-/// `app:<app id>:<profile>`; the desktop's `chatKindOf` reads it the same way.
-const APP_SESSION_NAME_PREFIX: &str = "app:";
-
 /// What decides which Crew tools a chat is offered (AO-12, "Which chats"), sampled together,
 /// once, by each reader: the model's tool list (`Agent::list_tools`), dispatch
 /// (`ExtensionManager::dispatch_tool_call`) and the tool itself (`call_tool`). One rule,
@@ -148,9 +142,16 @@ impl CrewToolStanding {
         if self.scoped {
             return crate::crew::SCOPED_CREW_TOOLS.contains(&name);
         }
+        // The rule the person capabilities share, with Crew's `direct_only_ok: false`: no
+        // change tool without a proof.
+        let offer = crate::agents::person_tools::PersonCapability::Crew.offer(
+            self.persons_chat,
+            self.host,
+            self.proof,
+        );
         match PersonTool::from_name(name) {
-            Some(PersonTool::Read) => self.persons_chat && self.host,
-            Some(PersonTool::Change) => self.persons_chat && self.host && self.proof,
+            Some(PersonTool::Read) => offer.read,
+            Some(PersonTool::Change) => offer.change.is_offered(),
             None => false,
         }
     }
@@ -187,7 +188,8 @@ pub(crate) async fn crew_tool_standing(
     let scoped = crew.is_scoped_session(session_id).await;
     CrewToolStanding {
         scoped,
-        persons_chat: !scoped && is_persons_chat(sessions, extensions, session_id).await,
+        persons_chat: !scoped
+            && crate::agents::person_chat::is_persons_chat(sessions, extensions, session_id).await,
         host,
         proof: crate::pending_user_action::user_proof_available(),
     }
@@ -234,8 +236,10 @@ pub(crate) fn is_crew_tool(name: &str) -> bool {
 /// Run `future`, a coding agent's bridged call of the tool `name` (prefixed), with the child's
 /// own id for that call, `child_call_id`, as the tool-call id a person tool's host keys each
 /// change on (owner ruling D3). The child sends the same id when it retries the call, so a
-/// retried bridged change is applied at most once, as a retried agent-loop call is. Any other
-/// tool, or a call the child named no id for, runs as it is.
+/// retried bridged change is applied at most once, as a retried agent-loop call is. A person
+/// tool is any person capability's read or change tool (Crew's, Model setup's and Settings'),
+/// by name, which nothing else can notice (`person_tools::keys_on_a_call_id`). Any other tool,
+/// or a call the child named no id for, runs as it is.
 ///
 /// For the bridge's `BridgeGrant::call_for_child`, the one place the child's id is known
 /// (`bridge::child_call_id`): it wraps its `self.call(call)` in this.
@@ -245,7 +249,7 @@ pub fn with_bridged_call_id<F: std::future::Future>(
     future: F,
 ) -> impl std::future::Future<Output = F::Output> {
     let id = child_call_id
-        .filter(|_| PersonTool::from_name(name).is_some())
+        .filter(|_| crate::agents::person_tools::keys_on_a_call_id(name))
         .map(str::to_owned);
     // Keep the scope small before other task locals wrap it. Boxing inside an async fn
     // would still leave the large dispatch future in that fn's captured inputs.
@@ -325,39 +329,6 @@ async fn dispatch_refusal(
     crew_tool_standing_for(crew, extensions, session_id)
         .await
         .refusal(name)
-}
-
-/// Whether `session_id` is a person's own chat (AO-12): a `SessionType::User` chat that is not
-/// an app's. Fails closed: a chat whose row or extensions cannot be read is not one.
-///
-/// An app's chat is recognised two ways, because neither alone is durable: the daemon's name
-/// for it (`app:…`, which the auto-namer can replace after the first turn) and the app-control
-/// server its agent carries (absent from an app that turned its page control off). Apps cannot
-/// arm the Crew extension in the first place (`app_platform_tools`), so this is a second fence.
-///
-/// A coding agent's child (Claude Code, Codex) reaching the tools over the bridge is asked the
-/// same question and nothing more (owner ruling D3): in the person's own chat it may read and
-/// change Crew as they can, each change on their proof-backed card, and a read still takes the
-/// bridge's capability, which for both coding agents is Public. In an app's chat or a subagent
-/// it is refused, as any model there is.
-async fn is_persons_chat(
-    sessions: &SessionManager,
-    extensions: Option<&ExtensionManager>,
-    session_id: &str,
-) -> bool {
-    let Some(extensions) = extensions else {
-        return false;
-    };
-    if extensions.is_extension_enabled(APP_CONTROL_EXTENSION).await {
-        return false;
-    }
-    sessions
-        .get_session(session_id, false)
-        .await
-        .is_ok_and(|session| {
-            session.session_type == SessionType::User
-                && !session.name.starts_with(APP_SESSION_NAME_PREFIX)
-        })
 }
 
 pub struct CrewClient {

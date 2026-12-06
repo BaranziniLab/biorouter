@@ -32,6 +32,7 @@ use rmcp::model::{Tool, ToolAnnotations};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
+use crate::agents::person_tools::PersonCapability;
 use crate::config::Config;
 
 /// Per-action risk grade for a tool call.
@@ -187,9 +188,23 @@ impl SmartApproveConfig {
 /// A tool the registry has never seen grades [`ToolRisk::Unknown`], so a tool
 /// call arriving before any refresh (or naming a tool that no longer exists)
 /// fails closed.
+///
+/// It also records which of Model setup's and Settings' configuration keys the chat's tool
+/// surface holds through that capability's own platform client
+/// ([`ToolRiskRegistry::person_tool`]), so the permission inspector leaves a
+/// `settings__change` to the capability's own card only when the tool is the capability's and
+/// asks about a person's own extension keyed `settings` as it asks about any tool. Every
+/// refresh replaces both together, and a refresh that does not say who holds the keys
+/// ([`ToolRiskRegistry::refresh_from_tools`]) records nobody, so those paths fail closed.
 #[derive(Debug, Default)]
 pub struct ToolRiskRegistry {
-    risks: RwLock<HashMap<String, ToolRisk>>,
+    table: RwLock<RiskTable>,
+}
+
+#[derive(Debug, Default)]
+struct RiskTable {
+    risks: HashMap<String, ToolRisk>,
+    own_person_clients: Vec<PersonCapability>,
 }
 
 impl ToolRiskRegistry {
@@ -197,29 +212,52 @@ impl ToolRiskRegistry {
         Self::default()
     }
 
-    /// Replace the table with grades derived from `tools`.
+    /// Replace the table with grades derived from `tools`, recording that no person
+    /// capability's key is held by its own client.
     pub fn refresh_from_tools(&self, tools: &[Tool]) {
+        self.refresh_from_tools_held_by(tools, &[]);
+    }
+
+    /// Replace the table with grades derived from `tools`, and record `own` as the person
+    /// capabilities whose configuration key the surface holds through the capability's own
+    /// platform client (`ExtensionManager::own_person_clients`). Only the agent's own turn
+    /// preparation knows that, so only it calls this.
+    pub fn refresh_from_tools_held_by(&self, tools: &[Tool], own: &[PersonCapability]) {
         let graded: HashMap<String, ToolRisk> = tools
             .iter()
             .map(|tool| (tool.name.to_string(), grade_tool(tool)))
             .collect();
-        if let Ok(mut risks) = self.risks.write() {
-            *risks = graded;
+        if let Ok(mut table) = self.table.write() {
+            table.risks = graded;
+            table.own_person_clients = own.to_vec();
         }
     }
 
     /// The grade for `tool_name`; [`ToolRisk::Unknown`] when unseen.
     pub fn risk_for(&self, tool_name: &str) -> ToolRisk {
-        self.risks
+        self.table
             .read()
             .ok()
-            .and_then(|risks| risks.get(tool_name).copied())
+            .and_then(|table| table.risks.get(tool_name).copied())
             .unwrap_or(ToolRisk::Unknown)
+    }
+
+    /// The person capability whose read or change tool `tool_name` is on the surface the last
+    /// refresh graded (`person_tools::tool_in_chat`): Model setup's and Settings' only where
+    /// that refresh recorded the capability's own client, Crew's by name. No record, or a
+    /// poisoned lock, is nobody: fail closed.
+    pub fn person_tool(&self, tool_name: &str) -> Option<PersonCapability> {
+        let own = self
+            .table
+            .read()
+            .map(|table| table.own_person_clients.clone())
+            .unwrap_or_default();
+        crate::agents::person_tools::tool_in_chat(tool_name, &own)
     }
 
     /// Test/diagnostic helper: number of graded tools.
     pub fn len(&self) -> usize {
-        self.risks.read().map(|r| r.len()).unwrap_or(0)
+        self.table.read().map(|t| t.risks.len()).unwrap_or(0)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -334,6 +372,41 @@ mod tests {
         registry.refresh_from_tools(&[tool("b__y", Some(annot(Some(true), Some(false))))]);
         assert_eq!(registry.risk_for("a__x"), ToolRisk::Unknown);
         assert_eq!(registry.risk_for("b__y"), ToolRisk::Low);
+    }
+
+    /// Who holds Model setup's and Settings' keys is recorded only by a refresh that says so,
+    /// and every refresh replaces it: a plain refresh (a workflow's turn, a script's catalogue,
+    /// the bridge's tests) records nobody, so the inspector asks about those tools.
+    #[test]
+    fn the_own_client_record_is_replaced_by_every_refresh() {
+        use crate::agents::person_tools::PERSON_ONLY;
+        let registry = ToolRiskRegistry::new();
+        let held = |capability: PersonCapability| {
+            registry.person_tool(capability.change_tool()) == Some(capability)
+        };
+        for capability in PERSON_ONLY {
+            let change = capability.change_tool();
+            assert!(!held(capability), "{capability:?} before any refresh");
+
+            registry.refresh_from_tools_held_by(&[], &[capability]);
+            for other in PERSON_ONLY {
+                assert_eq!(
+                    held(other),
+                    other == capability,
+                    "{other:?} beside {capability:?}"
+                );
+            }
+
+            registry.refresh_from_tools(&[tool(change, None)]);
+            assert!(!held(capability), "{capability:?} after a plain refresh");
+
+            registry.refresh_from_tools_held_by(&[], &[capability]);
+            registry.refresh_from_tools_held_by(&[], &[]);
+            assert!(
+                !held(capability),
+                "{capability:?} after one that names nobody"
+            );
+        }
     }
 
     #[test]

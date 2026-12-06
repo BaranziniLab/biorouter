@@ -4,6 +4,8 @@ use crate::agents::code_execution_extension;
 use crate::agents::decisions_extension;
 use crate::agents::dictionary_extension;
 use crate::agents::extension_manager_extension;
+use crate::agents::models_extension;
+use crate::agents::settings_extension;
 use crate::agents::skills_extension;
 use crate::agents::todo_extension;
 use crate::agents::workspace_extension;
@@ -197,9 +199,52 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             default_enabled: true,
             client_factory: |ctx| Box::new(crate::agents::crew_extension::CrewClient::new(ctx)),
         });
+
+        // Model setup and Settings: the person's own capabilities. Neither is counted by the
+        // delegation gate, and every agent door refuses both, by identity: only their own
+        // platform clients are the capabilities, and a person's own extension keyed `models`
+        // or `settings` is not (`person_tools::capability_of_client`). Model setup is on by
+        // default (Models design, decision 7) now that its host is installed (Models pull
+        // request 4); Settings stays off, and kept out of the configuration
+        // (`NOT_YET_OFFERED`), until agent-settings S5 installs its host.
+        map.insert(
+            models_extension::EXTENSION_NAME,
+            PlatformExtensionDef {
+                name: models_extension::EXTENSION_NAME,
+                description:
+                    "Set up providers and models from a chat, each change on your approval",
+                default_enabled: true,
+                client_factory: |ctx| Box::new(models_extension::ModelsClient::new(ctx)),
+            },
+        );
+        map.insert(
+            settings_extension::EXTENSION_NAME,
+            PlatformExtensionDef {
+                name: settings_extension::EXTENSION_NAME,
+                description: "Change Biorouter's own settings from a chat when you ask",
+                default_enabled: false,
+                client_factory: |ctx| Box::new(settings_extension::SettingsClient::new(ctx)),
+            },
+        );
         map
     },
 );
+
+/// Capabilities registered in [`PLATFORM_EXTENSIONS`] whose hosts have not landed yet: Settings
+/// (agent-settings S5). Model setup left this list with Models pull request 4. The configuration
+/// never gains an entry for them (`config::extensions::inject_platform_extensions`), so no
+/// extension write saves them as `enabled: false`, which would outlive the day each turns on by
+/// default, and neither the desktop's Extensions page nor a composer lists a row that does
+/// nothing. Each pull request that installs a host and turns its capability on deletes its line
+/// here and adds the capability's row to the desktop's `capabilities.ts` in the same change:
+/// `capabilities.test.ts` reads this list, and requires a row for every registered capability not
+/// on it and none for one that is.
+pub const NOT_YET_OFFERED: &[&str] = &[settings_extension::EXTENSION_NAME];
+
+/// Whether the [`PLATFORM_EXTENSIONS`] entry `key` is [`NOT_YET_OFFERED`].
+pub fn is_not_yet_offered(key: &str) -> bool {
+    NOT_YET_OFFERED.contains(&key)
+}
 
 #[derive(Clone)]
 pub struct PlatformExtensionContext {
@@ -1000,7 +1045,7 @@ mod tests {
     /// be made on purpose rather than noticed later.
     #[test]
     fn workspace_is_a_default_on_capability_granting_its_whole_surface() {
-        assert_eq!(PLATFORM_EXTENSIONS.len(), 10);
+        assert_eq!(PLATFORM_EXTENSIONS.len(), 12);
         assert!(
             PLATFORM_EXTENSIONS["workspace"].default_enabled,
             "workspace is a capability now, so it ships on"
@@ -1010,8 +1055,8 @@ mod tests {
     #[test]
     fn platform_extension_defaults_match_capabilities() {
         // todo, chatrecall, workspace, extensionmanager, skills, code_execution,
-        // decisions, dictionary, crew and browser.
-        assert_eq!(PLATFORM_EXTENSIONS.len(), 10);
+        // decisions, dictionary, crew, browser, models and settings.
+        assert_eq!(PLATFORM_EXTENSIONS.len(), 12);
         assert!(PLATFORM_EXTENSIONS["browser"].default_enabled);
         assert!(PLATFORM_EXTENSIONS["todo"].default_enabled);
         assert!(PLATFORM_EXTENSIONS["decisions"].default_enabled);
@@ -1024,6 +1069,47 @@ mod tests {
         // absent entry (`config::extensions::inject_platform_extensions`).
         assert!(PLATFORM_EXTENSIONS["dictionary"].default_enabled);
         assert!(!PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
+        // Model setup is on by default (Models design, decision 7). A capability whose host has
+        // not landed (Settings, agent-settings S5) is off: read from `NOT_YET_OFFERED`, so the
+        // pull request that offers one deletes only its line there and states its own default
+        // here.
+        assert!(PLATFORM_EXTENSIONS["models"].default_enabled);
+        for key in super::NOT_YET_OFFERED {
+            assert!(!PLATFORM_EXTENSIONS[key].default_enabled, "{key}");
+        }
+    }
+
+    /// The person's capabilities (Crew, Model setup, Settings) are registered platform
+    /// capabilities, and those held back from the configuration until their hosts land are
+    /// among them. Every name in `NOT_YET_OFFERED` is registered under its own name and off by
+    /// default: a capability turned on by default has its host, so its line goes. Read from
+    /// the list, so each pull request that offers one edits only its own line there.
+    #[test]
+    fn the_person_capabilities_are_capabilities_and_not_yet_offered_ones_are_off() {
+        for capability in crate::agents::person_tools::PersonCapability::ALL {
+            let key = capability.extension_key();
+            assert!(PLATFORM_EXTENSIONS.contains_key(key), "{key}");
+            let config = ExtensionConfig::Platform {
+                name: key.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            };
+            assert!(config.is_capability(), "{key}");
+        }
+        for key in super::NOT_YET_OFFERED {
+            assert!(super::is_not_yet_offered(key), "{key}");
+            let def = &PLATFORM_EXTENSIONS[key];
+            assert_eq!(def.name, *key);
+            assert!(
+                !def.default_enabled,
+                "{key} is on by default, so it is offered"
+            );
+            assert!(
+                crate::agents::person_tools::PersonCapability::of_extension_key(key).is_some(),
+                "{key} is held back but is not a person capability"
+            );
+        }
     }
 
     /// Crew is a capability, not an extension: the desktop lists it in Settings → Chat →

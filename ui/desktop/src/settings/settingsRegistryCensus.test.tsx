@@ -1,34 +1,36 @@
 /**
- * Census 12 of the agent settings design: every control in Settings is a registry setting or says
- * why it is not.
+ * Census 12 of the agent settings design: every control in Settings and on the Models page, which
+ * holds the rows Settings' Models tab gave up, is a registry setting or says why it is not.
  *
  * Three halves:
  *
- * 1. **Rendered.** The real `SettingsView` is rendered on each tab, once per platform (`darwin`,
- *    `win32`, `linux`) and on the browser surface, with Show costs on and off, twice over:
+ * 1. **Rendered.** The real `SettingsView` is rendered on each tab, and the real `ModelsView` on its
+ *    Local and Public tabs, once per platform (`darwin`, `win32`, `linux`) and on the browser
+ *    surface, with Show costs on and off, twice over:
  *    - with the daemon refused (as on CI with nothing listening), so the offline and loading
  *      variants of each row are held too;
- *    - against a census daemon (`test/settingsCensusDaemon.ts`) that answers every route Settings
- *      reads, with dictation history kept and not kept (the only history setting whose rows change
+ *    - against a census daemon (`test/settingsCensusDaemon.ts`) that answers every route the two
+ *      read, with dictation history kept and not kept (the only history setting whose rows change
  *      with it), a managed policy in force and not (the managed lock on the dictation rows; the
  *      served page's provider controls are host managed there too), the external server on and a
  *      Chrome import recorded, so the rows drawn only from daemon and main answers (the Models
- *      tab, Speech models, dictation, dictionary and history, usage limits, privacy, memory, the
- *      Configuration editor, Remove imported data) render.
- *    Every dialog or panel a Settings row opens is opened against the census daemon (Permission
- *    rules and one extension's tool rules, Switch models, the Configuration editor, the Project
- *    hints editor, Copilot Check setup, a local model's details, the speech model install and
- *    remove confirmations, Remove imported data); an opener that is missing or disabled fails, and
- *    so does one that opens nothing, so this half cannot pass by opening nothing.
+ *      page's rows, Speech models, dictation, dictionary and history, usage limits, privacy,
+ *      memory, the Configuration editor, Remove imported data) render.
+ *    Every dialog or panel a row opens is opened against the census daemon (Permission rules and
+ *    one extension's tool rules, the Configuration editor, the Project hints editor, Copilot Check
+ *    setup, Remove imported data; on the Models page, Switch models, Check all, a provider's setup,
+ *    a custom provider, a decision model's install, a local model's details, and the speech model
+ *    install and remove confirmations); an opener that is missing or disabled fails, and so does
+ *    one that opens nothing, so this half cannot pass by opening nothing.
  *    Every interactive control (switch, radio, slider, select, combobox, checkbox, text field,
  *    pressed button) must sit inside an element carrying `data-setting-id` equal to a registry id,
  *    or `data-setting-exempt` with a reason.
- * 2. **Covered.** Every registry entry that names a Settings section is seen rendered with its id
+ * 2. **Covered.** Every registry entry that names a section is seen rendered with its id
  *    in at least one case or dialog, unless `NOT_DRAWN` says why no control of its own draws it;
  *    a `NOT_DRAWN` id that is seen fails, so the list cannot go stale. This is what makes a census
  *    that renders too little fail.
- * 3. **Static.** Every `<SettingRow>` and every `<ModalShell>` under `components/settings/**` (and
- *    the serve update rows) carries one of the two attributes in its opening tag, and every literal
+ * 3. **Static.** Every `<SettingRow>` and every `<ModalShell>` under `components/settings/**` and
+ *    `components/models/**` (and the serve update rows) carries one of the two attributes in its opening tag, and every literal
  *    `data-setting-id` in the renderer is a registry id. The `SettingId` type also makes a typed
  *    literal on `SettingRow` fail `tsc`.
  */
@@ -38,6 +40,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import ModelsView from '../components/models/ModelsView';
+import { decisionModelsCopy, modelsPageCopy } from '../components/models/copy';
 import SettingsView from '../components/settings/SettingsView';
 import { MemoryRouter } from 'react-router-dom';
 import { ConfigProvider } from '../components/ConfigContext';
@@ -63,6 +67,7 @@ import {
   localModelsCopy,
   speechModelsCopy,
 } from '../components/settings/models/copy';
+import { catalogCopy } from '../components/settings/providers/copy';
 import { copilotSetupCopy } from '../components/copilot/copy';
 import { COPILOT_SETUP_PANEL_ID } from '../components/copilot/CopilotSetup';
 import { censusDaemon, type CensusDaemonState } from '../test/settingsCensusDaemon';
@@ -248,16 +253,26 @@ async function settle() {
   }
 }
 
-const TABS = ['models', 'chat', 'app'] as const;
+/**
+ * Where a control is drawn: a Settings tab, or the Models page as a link to it opens it. The page
+ * opens on the tab of the provider in use (Public, for the census daemon's), and on Local with the
+ * downloaded models shown for a link to them.
+ */
+const PAGES = ['models', 'chat', 'app', '/models', '/models?section=localModels'] as const;
+type Page = (typeof PAGES)[number];
 
-/** Settings inside the providers the app mounts it in. */
-function renderSettings(section: string) {
+/** The page inside the providers the app mounts it in. */
+function renderPage(page: Page) {
   return render(
     <ThemeProvider>
       <ConfigProvider>
         <ModelAndProviderProvider>
-          <MemoryRouter>
-            <SettingsView onClose={() => {}} setView={() => {}} viewOptions={{ section }} />
+          <MemoryRouter initialEntries={[page.startsWith('/') ? page : '/settings']}>
+            {page.startsWith('/') ? (
+              <ModelsView />
+            ) : (
+              <SettingsView onClose={() => {}} setView={() => {}} viewOptions={{ section: page }} />
+            )}
           </MemoryRouter>
         </ModelAndProviderProvider>
       </ConfigProvider>
@@ -374,10 +389,10 @@ async function renderCase(census: CensusCase): Promise<Finding> {
   stage(census);
   const problems: string[] = [];
   const seen = new Set<string>();
-  for (const tab of TABS) {
-    renderSettings(tab);
+  for (const page of PAGES) {
+    renderPage(page);
     await settle();
-    for (const problem of unannotatedControls()) problems.push(`${tab}: ${problem}`);
+    for (const problem of unannotatedControls()) problems.push(`${page}: ${problem}`);
     for (const id of annotatedIds()) seen.add(id);
     cleanup();
   }
@@ -388,10 +403,10 @@ async function renderCase(census: CensusCase): Promise<Finding> {
 
 type User = ReturnType<typeof userEvent.setup>;
 
-/** A dialog or panel a Settings row opens: the tab, how a person opens it, and what appears. */
+/** A dialog or panel a row opens: its page, how a person opens it, and what appears. */
 interface CensusDialog {
   name: string;
-  tab: (typeof TABS)[number];
+  page: Page;
   open: (user: User) => Promise<void>;
   /** What must appear once it is open; a dialog by default. */
   opens?: string;
@@ -417,12 +432,12 @@ async function choose(user: User, menu: string, item: string) {
 const DIALOGS: CensusDialog[] = [
   {
     name: 'Permission rules',
-    tab: 'chat',
+    page: 'chat',
     open: (user) => press(user, approvalsCopy.editToolPermissions),
   },
   {
     name: "Developer's tool rules",
-    tab: 'chat',
+    page: 'chat',
     open: async (user) => {
       await press(user, approvalsCopy.editToolPermissions);
       await press(user, 'Developer');
@@ -430,44 +445,66 @@ const DIALOGS: CensusDialog[] = [
   },
   {
     name: 'Switch models',
-    tab: 'models',
+    page: '/models',
     open: (user) => press(user, defaultModelCopy.changeName),
   },
   {
+    name: 'Check all',
+    page: '/models',
+    open: (user) => press(user, modelsPageCopy.checkAll),
+    opens: '[data-testid="models-check-all-popover"]',
+  },
+  {
+    name: 'custom provider',
+    page: '/models',
+    open: (user) => choose(user, modelsPageCopy.more, modelsPageCopy.addCustomProvider),
+  },
+  {
+    name: "a provider's setup",
+    page: '/models',
+    open: (user) => press(user, catalogCopy.configureRow('Anthropic')),
+  },
+  {
+    name: "a decision model's install",
+    page: '/models',
+    open: (user) => press(user, decisionModelsCopy.installName),
+    opens: '[data-testid="models-decision-install-panel"]',
+  },
+  {
     name: "a local model's details",
-    tab: 'models',
+    page: '/models?section=localModels',
     open: (user) => choose(user, localModelsCopy.more('Qwen3.8 27B'), localModelsCopy.viewInfo),
   },
   {
     name: 'the speech model install confirmation',
-    tab: 'models',
+    page: '/models',
     open: (user) => press(user, `${speechModelsCopy.install} Whisper large-v3 turbo`),
   },
   {
     name: 'the speech model remove confirmation',
-    tab: 'models',
+    page: '/models',
     open: (user) =>
       choose(user, speechModelsCopy.more('Whisper small.en (Light)'), speechModelsCopy.remove),
   },
   {
     name: 'Configuration editor',
-    tab: 'app',
+    page: 'app',
     open: (user) => press(user, configCopy.editName),
   },
   {
     name: 'Project hints editor',
-    tab: 'chat',
+    page: 'chat',
     open: (user) => press(user, projectCopy.editHints),
   },
   {
     name: 'Copilot Check setup',
-    tab: 'chat',
+    page: 'chat',
     open: (user) => press(user, copilotSetupCopy.check),
     opens: `#${COPILOT_SETUP_PANEL_ID}`,
   },
   {
     name: 'Remove imported data',
-    tab: 'app',
+    page: 'app',
     open: (user) => press(user, CHROME_IMPORT_COPY.removeNamed('Person 1')),
   },
 ];
@@ -483,7 +520,7 @@ const DIALOG_STATE: CensusCase = {
 async function renderDialog(dialog: CensusDialog): Promise<Finding> {
   stage(DIALOG_STATE);
   const user = userEvent.setup();
-  renderSettings(dialog.tab);
+  renderPage(dialog.page);
   await settle();
   await dialog.open(user);
   await settle();
@@ -498,7 +535,7 @@ async function renderDialog(dialog: CensusDialog): Promise<Finding> {
 }
 
 /**
- * Registry entries that name a Settings section but that no control of their own draws, with the
+ * Registry entries that name a section but that no control of their own draws, with the
  * reason. Each is read and changed through the settings tools; its section is where the agent
  * points a person who asks where it lives.
  */
@@ -526,9 +563,7 @@ const NOT_DRAWN: Partial<Record<SettingId, string>> = {
   'elsewhere.privacy_notice':
     'The first-run notice, shown once before Settings exists; Privacy holds what it says.',
   'elsewhere.model_options':
-    "A provider's own options are set in its configuration dialog, which carries elsewhere.providers.",
-  'elsewhere.decision_model':
-    "Chosen in Switch models' provider menu under its Decision models heading; that menu is the elsewhere.default_model control.",
+    'Configuration keys with no control of their own; the Configuration editor, the elsewhere.configuration_editor control, edits them.',
 };
 
 /** The stage every case starts from: no daemon, no layout, no surface, no stored preference. */
@@ -571,7 +606,7 @@ afterEach(() => {
 });
 
 describe('every Settings control is in the registry', () => {
-  it.each(OFFLINE)('$name, every tab', async (census) => {
+  it.each(OFFLINE)('$name, every page', async (census) => {
     const { problems, seen } = await renderCase(census);
     expect(problems).toEqual([]);
     // The instrument: the rows that render without a daemon are annotated, so a census that
@@ -581,7 +616,7 @@ describe('every Settings control is in the registry', () => {
     }
   });
 
-  it.each(ONLINE)('$name, every tab, against the census daemon', async (census) => {
+  it.each(ONLINE)('$name, every page, against the census daemon', async (census) => {
     const { problems } = await renderCase(census);
     expect(problems).toEqual([]);
   });
@@ -606,13 +641,13 @@ describe('every Settings control is in the registry', () => {
 
     const shown = SETTING_IDS.filter((id) => SETTINGS_REGISTRY[id].section !== undefined);
     const missing = shown.filter((id) => !seen.has(id) && NOT_DRAWN[id] === undefined);
-    expect(missing, 'shown in Settings but never rendered with its id').toEqual([]);
+    expect(missing, 'shown in a section but never rendered with its id').toEqual([]);
     const stale = Object.keys(NOT_DRAWN).filter((id) => seen.has(id));
     expect(stale, 'NOT_DRAWN ids that a control does draw').toEqual([]);
     const unshown = Object.keys(NOT_DRAWN).filter(
       (id) => !isSettingId(id) || SETTINGS_REGISTRY[id].section === undefined
     );
-    expect(unshown, 'NOT_DRAWN ids that name no Settings section').toEqual([]);
+    expect(unshown, 'NOT_DRAWN ids that name no section').toEqual([]);
   });
 
   it('flags a control with no registry id around it', () => {
@@ -653,10 +688,11 @@ function walk(dir: string, out: string[] = []): string[] {
 describe('every Settings row names its registry id in its source', () => {
   const settingsFiles = [
     ...walk(join(SRC, 'components/settings')),
+    ...walk(join(SRC, 'components/models')),
     join(SRC, 'components/serveUpdate/ServeUpdateEntryPoints.tsx'),
   ];
 
-  it('every <SettingRow> and <ModalShell> under components/settings carries one', () => {
+  it('every <SettingRow> and <ModalShell> in Settings and on the Models page carries one', () => {
     const missing: string[] = [];
     for (const path of settingsFiles) {
       const text = readFileSync(path, 'utf8');

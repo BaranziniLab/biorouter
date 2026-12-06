@@ -18,7 +18,7 @@ import { Switch } from '../../ui/switch';
 import { SETTINGS_GROUP_IDS } from '../settingsSections';
 
 /**
- * The dictation history's rows in **Settings > Models > Speech models** (DD-96, "Settings" in
+ * The dictation history's rows in **Models > Speech models** (DD-96, "Settings" in
  * the history design). One group at the end of the section, after the dictionary's rows, which
  * the deep link `dictation-history` scrolls to:
  *

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ArrowUp,
   ChevronDown,
@@ -17,6 +17,8 @@ import { getSteerAriaKeyShortcuts, getSteerShortcutText } from '../utils/keyboar
 import { SteerUnavailableNote } from './privacy/SteerUnavailableNote';
 import { steerUnavailableReason } from './privacy/steerUnavailableCopy';
 import { COMPOSER_COPY } from './composer/copy';
+import { InfoTip } from './ui/info-tip';
+import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { cn } from '../utils';
 import './composer/composer.css';
 
@@ -140,6 +142,11 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
   const [dragOverItem, setDragOverItem] = useState<string | null>(null);
   const [editingMessage, setEditingMessage] = useState<string | null>(null);
   const [editContent, setEditContent] = useState<string>('');
+  // Models PR 4, decision 8: a queued message is sent later without the composer, so an edit
+  // that puts a provider key shape into it waits for the person's Save anyway, as the
+  // composer's own send does. The text they allowed is remembered; a changed text asks again.
+  const [editKeyWarning, setEditKeyWarning] = useState<string | null>(null);
+  const editKeyAllowedRef = useRef<string | null>(null);
 
   if (queuedMessages.length === 0) {
     return null;
@@ -219,6 +226,19 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
       setTimeout(onTriggerQueueProcessing, 100);
     }
     setEditContent('');
+    setEditKeyWarning(null);
+    editKeyAllowedRef.current = null;
+  };
+
+  /** Saves the edit unless it newly holds a key shape the person has not allowed. */
+  const saveEdit = (message: QueuedMessage) => {
+    const shape = editContent === message.content ? null : apiKeyShapeIn(editContent);
+    if (shape && editKeyAllowedRef.current !== editContent) {
+      setEditKeyWarning(shape);
+      return;
+    }
+    onEditMessage?.(message.id, editContent);
+    endEditing();
   };
 
   const startEditing = (message: QueuedMessage) => {
@@ -375,26 +395,48 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                     focus, three rows at least. */}
                 <Textarea
                   value={splitComposerText(editContent).body}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setEditKeyWarning(null);
                     setEditContent(
                       joinComposerText(e.target.value, splitComposerText(editContent).refs)
-                    )
-                  }
+                    );
+                  }}
                   aria-label={COPY.fallbackLabel}
                   className="resize-none text-secondary"
                   rows={Math.min(Math.ceil(editContent.length / 60), 4)}
                   autoFocus
                 />
+                {editKeyWarning && (
+                  <div
+                    data-testid="queue-edit-key-paste-notice"
+                    className="flex flex-wrap items-center gap-1"
+                    role="alert"
+                  >
+                    <span className="text-supporting">
+                      {KEY_PASTE_COPY.warning(editKeyWarning)}
+                    </span>
+                    <InfoTip label={KEY_PASTE_COPY.helpName} help={KEY_PASTE_COPY.help} />
+                    <Button
+                      type="button"
+                      variant="link"
+                      size="xs"
+                      className="h-auto px-0 text-supporting"
+                      onClick={() => {
+                        editKeyAllowedRef.current = editContent;
+                        saveEdit(message);
+                      }}
+                    >
+                      {KEY_PASTE_COPY.saveAnyway}
+                    </Button>
+                  </div>
+                )}
                 <div className="flex gap-1">
                   <Button
                     type="button"
                     variant="secondary"
                     size="xs"
                     className="text-supporting"
-                    onClick={() => {
-                      onEditMessage?.(message.id, editContent);
-                      endEditing();
-                    }}
+                    onClick={() => saveEdit(message)}
                   >
                     {COPY.save}
                   </Button>

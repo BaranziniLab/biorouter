@@ -161,6 +161,9 @@ biorouter models status --format json
 biorouter models check
 biorouter models check chat/openai agent/claude_code
 biorouter models check --yes chat/anthropic
+
+# Set up a provider: its key at a hidden prompt, then the check
+biorouter models setup openai
 ```
 
 ### Provider profiles
@@ -239,6 +242,12 @@ failure. It prints where each key goes first, and asks y/N before sending when a
 is not its provider's default or it sends another provider's key, unless `--yes`. It exits 1
 when any check failed. Both run in the terminal's own process, so no daemon is needed, and the
 desktop's Models page shows the same results. See [Model setup](../providers/model-setup.md).
+
+`models setup <PROVIDER>` asks for the provider's key at a hidden prompt, the same entry as
+`configure --provider <PROVIDER> --secret-stdin`, saves it once the provider accepts it, then runs
+`models check <PROVIDER>`. A chat in the terminal names this command when you ask it to set up a
+provider, because its Model setup tools only read there and a key is never typed into a chat
+([Model setup](../extensions/built-in/models.md)).
 
 `models decision pull [MODEL]` installs a decision model into the Ollama that `OLLAMA_HOST` names,
 which must run on this computer, and checks that Ollama answers decisions with it: a decision

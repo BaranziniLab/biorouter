@@ -9,7 +9,7 @@ import {
 import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
 import { nameToKey } from '../extensions/utils';
 import { toggleExtensionDefault } from '../extensions';
-import { CAPABILITIES, CapabilityMeta } from './capabilities';
+import { CAPABILITIES, CapabilityMeta, yieldsToPersonsOwn } from './capabilities';
 import { settingIdForCapability } from '../../../settings/registry.generated';
 
 /** The extension key Biorouter Copilot kept for config compatibility. */
@@ -141,7 +141,7 @@ export const CapabilitiesSection = () => {
   // scope (R-27), and a row is told apart by its rhythm and its hover fill.
   return (
     <>
-      {CAPABILITIES.map((meta) => {
+      {CAPABILITIES.filter((meta) => !yieldsToPersonsOwn(meta, extensionsList)).map((meta) => {
         const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
         return (
           <Item

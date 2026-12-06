@@ -9,8 +9,11 @@
 > After each setup, Biorouter runs a real check.
 > **Status:** Proposed (revision 4, 2026-12-05: the third review's findings fixed; see "Changes in
 > revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10 and added
-> local Clef). PR 1, the check service, its routes and the CLI, is built; what it does
-> differently from this text is in "What PR 1 built" near the end. PRs 2 to 6 are not built.
+> local Clef). PR 1, the check service, its routes and the CLI, PR 2, the Models page, and PR 4,
+> the chat tools, are built; what each does differently from this text is in "What PR 1 built",
+> "What PR 2 built" and "What PR 4 built" near the end, and the page itself is described in
+> [The Models page](../desktop-ui/models-page.md). PR 3's extractions are built and recorded in
+> [privacy tiers](../security/privacy-tiers.md). PRs 5 and 6 are not built.
 > Line numbers below were read at d178166e0 and drift as the code moves.
 > **Audience:** The maintainer who will approve the plan, and the agents who will build it in the
 > six pull requests listed at the end.
@@ -580,7 +583,8 @@ The page is `ui/desktop/src/components/models/ModelsView.tsx`, on `MainPanelLayo
 
 The header band holds:
 
-- one primary button, **Check all**, which becomes **Stop** while its job runs;
+- one primary button, **Check all**, which becomes **Stop** while any job the page started runs,
+  and stops every one of them;
 - a `⋯` menu with **Add custom provider…** and **Open provider documentation**.
 
 ### Sections
@@ -630,7 +634,8 @@ door by door").
    - A line says a chat's monitors are chosen in that chat's Monitors dialog. That choice stays
      there because of DR-33.
 4. **Speech models.**
-   - `SpeechModelSection` unchanged, with its link to the Dictionary page.
+   - `SpeechModelSection`, with its link to the Dictionary page; each installed model's row has its
+     chip and **Check**.
 
 ### One status vocabulary
 
@@ -677,8 +682,9 @@ is one sentence naming the setting or command; the detail sits in an InfoTip.
   otherwise reports "settings changed while checking; check again". No lock is needed: the marker
   and the result are separate files, and a rename is atomic.
 - Writes that are not configuration keep one explicit call, `model_setup::changed(target,
-  reason)`: local model downloads and deletes, decision model installs and speech model installs.
-  A census (`only_listed_writers_call_changed`) names those callers.
+  reason)`: local model downloads and deletes, decision model installs, speech model installs, and
+  a coding agent CLI's update, which drops the agent's result and its profiles'. A census
+  (`only_listed_writers_call_changed`) names those callers.
 - The daemon reads the files on each status request, so the page sees a terminal's change at its
   next read.
 - A change made outside Biorouter (a hand edit of `config.yaml`, an environment variable) is not
@@ -1435,8 +1441,9 @@ This is the owner-facing summary of how far each direction goes.
    - A key typed into the composer is the remaining path. The composer warns before sending when
      a message matches a known key shape (`ui/desktop/src/utils/apiKeyShape.ts`, new in PR 4:
      `sk-`, `sk-ant-`, `AKIA`, Google's `AIza`, and the shapes `candidates_for_key` uses). It
-     offers **Send anyway**, because the person decides (decision 8). The warning covers the
-     composer and the in-place message editor, not attachments. A key sent anyway is an ordinary
+     offers **Send anyway**, because the person decides (decision 8). The warning covers every
+     way the composer sends (Send and Enter, the queue a send joins while a turn runs, and a
+     steer), an edit to a queued message, and the in-place message editor, not attachments. A key sent anyway is an ordinary
      message: it is in the session database, transcripts, exports and shares, and the chat's
      provider has it. The output scanner reads tool results, not user messages. The live test's
      "the key is found nowhere" assertion holds for the card path only.
@@ -1973,7 +1980,7 @@ before and after, with the census anchors intact.
     and posts only after Check anyway; a row without a warning line posts at once;
   - on a browser surface whose operator is Public, a private row shows the app and
     `biorouter models check` line and no Check button;
-  - **Stop** cancels through `/models/checks/{id}/cancel`;
+  - **Stop** cancels every running page job through `/models/checks/{id}/cancel`;
   - a provider modal save ends in a check job for that provider;
   - a `models` change on the catalog feed re-reads without a reload;
   - on a browser surface, install rows show the command and no button.
@@ -2401,8 +2408,8 @@ request stacked on it.
    `GET /models/checks/{id}` and `POST /models/checks/{id}/cancel`, with utoipa annotations.
    Register the routes. Run `just generate-openapi` and `npm run generate-api`.
 6. `crates/biorouter/src/catalog.rs`: `CatalogChanged.models`, published by the observer and by
-   `model_setup::changed`, which only the local download, delete and install paths call (with its
-   census). Per-target result files and changed-at markers in `model_setup/store.rs`.
+   `model_setup::changed`, which only the local download, delete, install and CLI update paths call
+   (with its census). Per-target result files and changed-at markers in `model_setup/store.rs`.
 7. `crates/biorouter-cli/src/cli.rs` and `commands/models.rs`: `biorouter models status` and
    `biorouter models check [--yes]`, which asks y/N for any target with a note. The CLI registers
    the observer, so `commands/configure.rs` needs no store call.
@@ -2685,9 +2692,116 @@ PR 1 is the service under every surface: `crates/biorouter/src/model_setup/` (`m
 - **No chat starts a check yet.** `CheckJobs::start` takes the chat's session id, which PR 4's
   tools pass; in PR 1 every job names no chat.
 
+## What PR 2 built
+
+PR 2 is the page: `ui/desktop/src/components/models/`, the sidebar row and route, the provider
+catalog's `page` mode, the provider dialog's check before a save, Settings' Models tab slimmed to
+its link row and danger zone, the redirects, and the copy sweep with its guard
+(`modelsCopyGuard.test.ts`). [The Models page](../desktop-ui/models-page.md) describes it. Where it
+differs from the text above:
+
+- **One Check per row, and the fix through the chip.** A set-up row has one **Check**; a row that
+  is not set up keeps the catalog's Configure. **Fix…**, **Details…** and **Sign in…** are not row
+  buttons: the chip's readout card holds the failed or warned step's fix and **Check again**.
+- **A check after a save asks nothing more.** The provider dialog shows `ProviderLine` and its
+  warning beside the address field the person saved, so the check job the save starts does not
+  confirm the address again. A row's own Check still asks when its line warns.
+- **Decision model Install… opens the existing install panel in place**, the one the Monitors
+  dialog and the model picker mount. Rows for decision models that are not installed (Clef) are
+  PR 6.
+- **Speech model rows carry their chip and Check** through `SpeechModelSection`'s `rowSlot`, drawn
+  only on an installed model with no download running. A model that is not installed shows
+  **Install** and no chip, as Check all lists only installed (set-up) speech targets.
+- **The page keeps a list of its check jobs.** A row's Check, a Check again or a dialog's save
+  during Check all starts a second job beside the first, as the daemon allows; Stop cancels every
+  running job, and a row shows the newest job that holds it.
+- **The Model setup capability switch** in Settings › Chat › Capabilities came with the
+  `models` capability, in PR 4.
+- **The Baseten decision key** is pointed at Models › Chat models, where the Baseten provider row
+  is, since the Decision models section lists installed models and the key belongs to the
+  provider.
+- **The copy guard reads the tracked tree with `git grep`** and allows, beside the danger zone and
+  the records, the dated release reviews under `docs/releases/`, test fixtures (exported
+  transcripts) and this file, which quotes the old place to say what changed.
+- **The sweep also covers the arrow spelling, `Settings → Models`**, which the counts above did
+  not measure: the website pages, the landing pages (`download.html`, `faq.html`,
+  `local-models.html`, `landing-site-content.md`), several provider and security docs and some
+  code comments used it. The guard knows it too.
+
+## What PR 4 built
+
+PR 4 is the `models` capability in a chat: `agents/models_extension.rs` (the two tools, their
+offer rule and the roster and dispatch filters), `model_setup/tool_host.rs` (the host trait, the
+read actions and the read-only host), `model_setup/preview.rs` (the metadata tier preview),
+`model_setup/credentials.rs` (`park_provider_card` and the candidate check),
+`ProvenApproval` in `pending_user_action.rs`, the server host in
+`crates/biorouter-server/src/routes/models_tools/`, the `rejected` and `unreachable` statuses of
+`POST /action-required/secrets`, the provider card in `SecretRequestCard.tsx`, the key warning in
+the composer and the message editor (`utils/apiKeyShape.ts`), the capability row, the provider
+card and the read-only host in the terminal, and `biorouter models setup <provider>`. The user
+guide is [Model setup](../extensions/built-in/models.md). Where it differs from the text above:
+
+- **A check waits in the tool call, and its row says what runs.** `check` and the check after
+  `set_up_provider` wait up to 180 seconds for the job and return its reduced result. While they
+  wait, the tool row's live line names the target and its step ("Checking OpenAI: tool call",
+  "Checking 2 of 4: Versa API Azure, reply"), sent as MCP progress notifications on the
+  dispatch's own token (`ModelsClient::register_dispatch`, `ToolProgress` in `tool_host.rs`);
+  each line's `progress` is a counter with no total, so the newest line wins. The terminal and a
+  bridged call have no row and show nothing. A longer job is followed with `models__read`
+  `checks` and its `job_id`.
+- **The tool row draws the page's list.** `ModelCheckToolSummary.tsx` reads a check's result, or
+  the newest progress notification of a running one, into PR 2's `ModelCheckList`; the running
+  list rides that notification's `_meta` (`tool_host::CHECK_PROGRESS_META`), and the result names
+  each target (`tool_host::job_result`). [The Models page](../desktop-ui/models-page.md#from-a-chat)
+  describes it.
+- **`models__read models` follows the call's capability.** For a Public capability (a public
+  chat, or a bridged call) a private provider's read returns its id, display name and "Open
+  Models > Chat models for details", never its default model or its model list
+  (`a_public_capability_reads_a_private_providers_models_by_name_only`,
+  `a_public_chat_reads_a_private_providers_models_by_name_only`).
+- **A model name is one word before any card is built.** `tool_host::card_model_name` refuses an
+  empty name, one over 200 characters, and any whitespace, control or invisible formatting
+  character, bracket, comma, semicolon or quote, with `NOT_A_MODEL_NAME` and no card. Every
+  shipped model id passes. It is a shape rule, not a catalog check: Ollama tags, Hugging Face
+  specs and Azure deployments are often absent from a provider's list, and the card shows the
+  person the name and its tier before anything is written.
+- **Every composer send path asks about a key shape.** Send and Enter, the queue a send joins
+  while a turn runs, the steer chord (Cmd/Ctrl+Enter) and an edit to a queued message hold a
+  key-shaped message; **Send anyway** repeats the send it held, so a steer stays a steer
+  (`ChatInput.keyPasteSteer.test.tsx`).
+- **Every card that names a model states that model's tier.** `set_default`, `set_worker`,
+  `set_crew_task_model`, `switch_chat` and each target of `check` run `preview_axes` and write
+  the model into the provider line ("New chats will start on Ollama gpt-oss:120b-cloud
+  (Public)."). An Ollama cloud tag adds "Ollama sends this model to ollama.com, so it is
+  public."; a private provider sent to an address that makes it public adds "Its address is not
+  the provider's own, so it is public."
+- **Stop while a card is open** answers "Nothing was changed: the chat was stopped." (or
+  "Nothing was saved: the chat was stopped." for a provider card), withdraws the card and frees
+  the chat's one card. A provider card whose address moved while it was open answers the card's
+  own sentence to the model.
+- **The Copilot and Browser line on the `switch_chat` card is always shown**, worded "if either
+  has one", because the host does not read either permission before the card.
+- **The `remove_provider_key` card names what stops working** (new chats, the worker model, Crew
+  tasks, and chats on the provider) but does not count the chats.
+- **The DR-26 preview is read from metadata, and equals the bind.** `preview_axes` builds no
+  provider: it resolves the configured address with the function the provider's constructor calls
+  and asks the predicate the provider's own `tier()` asks, which
+  `the_preview_axes_match_the_built_instance` holds for every provider. So an Ollama moved to
+  another loopback port stays Private, a Versa sent elsewhere is Public, and an Ollama model whose
+  facts are not cached reads what the bound instance would say (the "tier confirmed when you
+  switch" line above is not needed: that instance refuses to send to a model it then learns is
+  remote). `ExtensionManager::cross_affiliation_preview` gives the card the warnings the bind
+  would give.
+- **`set_default` adopts nothing.** It writes through `write_default_provider`; open chats keep
+  their model, and no agent is refreshed.
+- **`biorouter models setup <provider>`** is `biorouter configure --provider <provider>
+  --secret-stdin` followed by `biorouter models check <provider>`. It takes the provider's secret
+  settings only; an address is still changed with `biorouter configure`.
+
 ## Related documentation
 
-
+- [The Models page](../desktop-ui/models-page.md)
+- [Model setup (built-in capability)](../extensions/built-in/models.md)
 - [Provider catalog](../desktop-ui/provider-catalog.md)
 - [Decision models (desktop)](../desktop-ui/decision-models.md)
 - [Decision models (agent loop)](../agent-loop/decision-models.md)

@@ -132,11 +132,13 @@ export const SETTINGS_AREAS = [
 
 /** Each Settings section's deep-link key and the path a person follows to it. */
 export const SETTINGS_SECTION_PATHS: Readonly<Record<string, string>> = {
-  defaultModel: 'Settings > Models > Default model',
-  localModels: 'Settings > Models > Local models',
-  dictation: 'Settings > Models > Speech models',
-  dictionary: 'Settings > Models > Speech models > Dictionary',
-  'dictation-history': 'Settings > Models > Speech models > Dictation history',
+  defaultModel: 'Models > In use',
+  chatModels: 'Models > Chat models',
+  localModels: 'Models > Chat models > Downloaded models',
+  decisionModels: 'Models > Decision models',
+  dictation: 'Models > Speech models',
+  dictionary: 'Models > Speech models > Dictionary',
+  'dictation-history': 'Models > Speech models > Dictation history',
   modelsDangerZone: 'Settings > Models > Danger zone',
   approvals: 'Settings > Chat > Approvals',
   display: 'Settings > Chat > Display',
@@ -247,6 +249,7 @@ export const SETTING_IDS = [
   'capabilities.workspace',
   'capabilities.crew',
   'capabilities.decisions',
+  'capabilities.models',
   'capabilities.dictionary',
   'contexts.office_word',
   'contexts.office_powerpoint',
@@ -1435,6 +1438,17 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     store: {
       kind: 'extension_default',
       key: 'decisions',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    section: 'capabilities',
+  },
+  'capabilities.models': {
+    area: 'capabilities',
+    label: 'Model setup',
+    class: 'V',
+    store: {
+      kind: 'extension_default',
+      key: 'models',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'capabilities',
@@ -2955,11 +2969,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     class: 'X',
     store: {
       kind: 'pointer',
-      tool: 'models__change',
-      action: 'configure_provider',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    section: 'defaultModel',
+    section: 'configuration',
   },
   'elsewhere.providers': {
     area: 'elsewhere',
@@ -2968,10 +2980,10 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     store: {
       kind: 'pointer',
       tool: 'models__change',
-      action: 'configure_provider',
+      action: 'set_up_provider',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    section: 'defaultModel',
+    section: 'chatModels',
   },
   'elsewhere.worker_model': {
     area: 'elsewhere',
@@ -2992,7 +3004,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     store: {
       kind: 'pointer',
       tool: 'models__change',
-      action: 'set_crew_task',
+      action: 'set_crew_task_model',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'defaultModel',
@@ -3003,11 +3015,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     class: '$',
     store: {
       kind: 'pointer',
-      tool: 'models__change',
-      action: 'set_decision',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    section: 'defaultModel',
+    section: 'decisionModels',
   },
   'elsewhere.local_models': {
     area: 'elsewhere',
@@ -3015,8 +3025,6 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     class: 'D',
     store: {
       kind: 'pointer',
-      tool: 'models__change',
-      action: 'local',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'localModels',
@@ -3027,8 +3035,6 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     class: 'D',
     store: {
       kind: 'pointer',
-      tool: 'models__change',
-      action: 'speech',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'dictation',
@@ -3483,6 +3489,7 @@ const CAPABILITY_SETTINGS: Readonly<Record<string, SettingId>> = {
   workspace: 'capabilities.workspace',
   crew: 'capabilities.crew',
   decisions: 'capabilities.decisions',
+  models: 'capabilities.models',
   dictionary: 'capabilities.dictionary',
 };
 

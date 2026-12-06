@@ -167,9 +167,8 @@ export const DICTATION_MESSAGES = {
   // that replaced it; the last two are the Settings row **Type into the app you are using**.
   'MSG-INSERT-LOST': 'Biorouter could not find the box this text was for.',
   'MSG-INSERT-NO-PERMISSION':
-    'Copied, because Biorouter is not allowed to type into other apps. Allow it in Settings > Models > Speech models.',
-  'MSG-INSERT-SECURE':
-    'macOS Secure Event Input was on. Biorouter put the text on the clipboard.',
+    'Copied, because Biorouter is not allowed to type into other apps. Allow it in Models > Speech models.',
+  'MSG-INSERT-SECURE': 'macOS Secure Event Input was on. Biorouter put the text on the clipboard.',
   'MSG-INSERT-TARGET-CHANGED':
     'You switched apps before the text was ready, so Biorouter copied it. Paste with <key>.',
   'MSG-INSERT-FAILED': 'Biorouter could not type the text, so it copied it. Paste with <key>.',

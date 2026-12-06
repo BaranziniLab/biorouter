@@ -16,7 +16,7 @@ Nothing in a chat writes a setting yet; the registry is read only. The **Approva
 - [General](#general) (9): menu bar, Dock, sleep, tabs
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
-- [Capabilities](#capabilities) (17): what new chats start with
+- [Capabilities](#capabilities) (18): what new chats start with
 - [Contexts](#contexts) (10): contexts, auto-compaction
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
@@ -166,7 +166,8 @@ Area `capabilities`: what new chats start with.
 | `capabilities.workspace` | **Workspace Control**. Whether new chats start with Workspace Control. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.workspace.enabled` in `config.yaml` | P | direct |
 | `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
 | `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
-| `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Settings > Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
+| `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
+| `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
 
 ## Contexts
 
@@ -203,19 +204,19 @@ Area `dictation`: speech input.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `dictation.language` | **Language**. The language dictation listens for, as a language code. Settings > Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
-| `dictation.microphone` | **Microphone**. Which microphone dictation records from, by the browser's device id; System default when unset. Settings > Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
-| `dictation.noise_reduction` | **Noise reduction**. Reduce background noise while recording. Settings > Models > Speech models. | `true`, `false` | off | the app's `biorouter:dictation-viewer` (`noiseReduction`) | V | direct |
-| `dictation.floating_button` | **Dictation button**. Show the microphone button in the composer. Settings > Models > Speech models. | `true`, `false` | on | the app's `biorouter:dictation-viewer` (`showButton`) | V | direct |
-| `dictation.anywhere` | **Dictate into other apps**. A shortcut and tray item dictate into whatever app is in front. Settings > Models > Speech models. | `true`, `false` | off | `dictation/anywhere.json` (`enabled`) | P | on needs approval |
-| `dictation.shortcut` | **Dictation shortcut**. The keyboard shortcut that starts dictating into other apps. Settings > Models > Speech models. | a keyboard shortcut | none | `dictation/anywhere.json` (`shortcut`) | V | direct |
-| `dictation.fn_key` | **Dictate with the fn key**. Hold fn to talk, double-tap for hands-free (macOS). Settings > Models > Speech models. | `true`, `false` | on | `dictation/fn-key.json` (`enabled`) | P | on needs approval |
-| `dictation.key` | **Dictation key**. Which press dictates: Automatic, fn alone, or a modifier with fn. Settings > Models > Speech models. | `automatic`, `fn`, `modifier` | `automatic` | `dictation/fn-key.json` (`combination`) | V | direct |
-| `dictation.fn_modifier` | **Key held with fn**. The modifier held with fn. Settings > Models > Speech models. | `option`, `control`, `shift` | `option` | `dictation/fn-key.json` (`modifier`) | V | direct |
-| `dictation.fn_other_apps` | **Use fn in other apps**. fn also dictates into other apps, through Dictate into other apps. Settings > Models > Speech models. | `true`, `false` | off | `dictation/fn-key.json` (`otherApps`) | P | on needs approval |
-| `dictation.type_into_front_app` | **Type into the front app**. Dictation into another app types the words there instead of leaving them on the clipboard (macOS). Settings > Models > Speech models. | `true`, `false` | on | `dictation/insert.json` (`enabled`) | P | on needs approval |
-| `dictation.history` | **Dictation history**. Keep new dictations so you can find them later. Settings > Models > Speech models > Dictation history. | `true`, `false` | on | the dictation_history record | X | on needs approval |
-| `dictation.public_by_default` | **Save new dictations as public**. A new dictation may be public when nothing about it says private. Settings > Models > Speech models > Dictation history. | `true`, `false` | off | the dictation_history record | X | on needs approval |
+| `dictation.language` | **Language**. The language dictation listens for, as a language code. Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
+| `dictation.microphone` | **Microphone**. Which microphone dictation records from, by the browser's device id; System default when unset. Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
+| `dictation.noise_reduction` | **Noise reduction**. Reduce background noise while recording. Models > Speech models. | `true`, `false` | off | the app's `biorouter:dictation-viewer` (`noiseReduction`) | V | direct |
+| `dictation.floating_button` | **Dictation button**. Show the microphone button in the composer. Models > Speech models. | `true`, `false` | on | the app's `biorouter:dictation-viewer` (`showButton`) | V | direct |
+| `dictation.anywhere` | **Dictate into other apps**. A shortcut and tray item dictate into whatever app is in front. Models > Speech models. | `true`, `false` | off | `dictation/anywhere.json` (`enabled`) | P | on needs approval |
+| `dictation.shortcut` | **Dictation shortcut**. The keyboard shortcut that starts dictating into other apps. Models > Speech models. | a keyboard shortcut | none | `dictation/anywhere.json` (`shortcut`) | V | direct |
+| `dictation.fn_key` | **Dictate with the fn key**. Hold fn to talk, double-tap for hands-free (macOS). Models > Speech models. | `true`, `false` | on | `dictation/fn-key.json` (`enabled`) | P | on needs approval |
+| `dictation.key` | **Dictation key**. Which press dictates: Automatic, fn alone, or a modifier with fn. Models > Speech models. | `automatic`, `fn`, `modifier` | `automatic` | `dictation/fn-key.json` (`combination`) | V | direct |
+| `dictation.fn_modifier` | **Key held with fn**. The modifier held with fn. Models > Speech models. | `option`, `control`, `shift` | `option` | `dictation/fn-key.json` (`modifier`) | V | direct |
+| `dictation.fn_other_apps` | **Use fn in other apps**. fn also dictates into other apps, through Dictate into other apps. Models > Speech models. | `true`, `false` | off | `dictation/fn-key.json` (`otherApps`) | P | on needs approval |
+| `dictation.type_into_front_app` | **Type into the front app**. Dictation into another app types the words there instead of leaving them on the clipboard (macOS). Models > Speech models. | `true`, `false` | on | `dictation/insert.json` (`enabled`) | P | on needs approval |
+| `dictation.history` | **Dictation history**. Keep new dictations so you can find them later. Models > Speech models > Dictation history. | `true`, `false` | on | the dictation_history record | X | on needs approval |
+| `dictation.public_by_default` | **Save new dictations as public**. A new dictation may be public when nothing about it says private. Models > Speech models > Dictation history. | `true`, `false` | off | the dictation_history record | X | on needs approval |
 | `dictation.idle_unload` | **Unload speech model after**. Seconds of quiet before the speech model leaves memory. | 0 to 86400, seconds, 0 means never unloads | `300` | `BIOROUTER_DICTATION_IDLE_UNLOAD_SECS` in `config.yaml` | V | direct |
 
 ## Dictionary
@@ -224,8 +225,8 @@ Area `dictionary`: agent's terms, learning words.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `dictionary.agent_terms` | **Agent's terms**. What happens to a word an agent adds to your dictionary. Settings > Models > Speech models > Dictionary. | `suggest`, `on_request`, `add` | `on_request` | the dictionary record | P | toward `add` needs approval |
-| `dictionary.learn_from_chats` | **Suggest words from my messages**. Suggest dictionary words from what you write in public chats. Settings > Models > Speech models > Dictionary. | `true`, `false` | on | the dictionary record | X | on needs approval |
+| `dictionary.agent_terms` | **Agent's terms**. What happens to a word an agent adds to your dictionary. Models > Speech models > Dictionary. | `suggest`, `on_request`, `add` | `on_request` | the dictionary record | P | toward `add` needs approval |
+| `dictionary.learn_from_chats` | **Suggest words from my messages**. Suggest dictionary words from what you write in public chats. Models > Speech models > Dictionary. | `true`, `false` | on | the dictionary record | X | on needs approval |
 
 ## Usage
 
@@ -371,15 +372,15 @@ Area `elsewhere`: owned by other tools.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `elsewhere.default_model` | **Default model**. The model new chats use. Settings > Models > Default model. |  |  | `models__change` `set_default` | X | use `models__change` |
-| `elsewhere.model_options` | **Model options**. Temperature, context limit, output limit, tool shim, thinking budget, and the embedding, editor and planner models. Settings > Models > Default model. |  |  | `models__change` `configure_provider` | X | use `models__change` |
-| `elsewhere.providers` | **Providers**. Model providers and their sign-in. Settings > Models > Default model. |  |  | `models__change` `configure_provider` | X | use `models__change` |
-| `elsewhere.worker_model` | **Default worker model**. The model subagents use. Settings > Models > Default model. |  |  | `models__change` `set_worker` | $ | use `models__change` |
-| `elsewhere.crew_task_model` | **Crew tasks model**. The model Crew tasks use. Settings > Models > Default model. |  |  | `models__change` `set_crew_task` | $ | use `models__change` |
-| `elsewhere.decision_model` | **Decision models**. The models that decide for monitors and gates. Settings > Models > Default model. |  |  | `models__change` `set_decision` | $ | use `models__change` |
-| `elsewhere.local_models` | **Local models**. Install, warm up or delete local models. Settings > Models > Local models. |  |  | `models__change` `local` | D | use `models__change` |
-| `elsewhere.speech_model` | **Speech model**. Install, update, use or remove a speech model; test speed and microphone. Settings > Models > Speech models. |  |  | `models__change` `speech` | D | use `models__change` |
-| `elsewhere.speech_model_folder` | **Speech model folder**. Show or rescan the speech models folder. Settings > Models > Speech models. |  |  |  | V | only the person |
+| `elsewhere.default_model` | **Default model**. The model new chats use. Models > In use. |  |  | `models__change` `set_default` | X | use `models__change` |
+| `elsewhere.model_options` | **Model options**. Temperature, context limit, output limit, tool shim, thinking budget, and the embedding, editor and planner models. Settings > App > Configuration. |  |  |  | X | only the person |
+| `elsewhere.providers` | **Providers**. Model providers and their sign-in. Models > Chat models. |  |  | `models__change` `set_up_provider` | X | use `models__change` |
+| `elsewhere.worker_model` | **Default worker model**. The model subagents use. Models > In use. |  |  | `models__change` `set_worker` | $ | use `models__change` |
+| `elsewhere.crew_task_model` | **Crew tasks model**. The model Crew tasks use. Models > In use. |  |  | `models__change` `set_crew_task_model` | $ | use `models__change` |
+| `elsewhere.decision_model` | **Decision models**. The models that decide for monitors and gates. Models > Decision models. |  |  |  | $ | only the person |
+| `elsewhere.local_models` | **Local models**. Install, warm up or delete local models. Models > Chat models > Downloaded models. |  |  |  | D | only the person |
+| `elsewhere.speech_model` | **Speech model**. Install, update, use or remove a speech model; test speed and microphone. Models > Speech models. |  |  |  | D | only the person |
+| `elsewhere.speech_model_folder` | **Speech model folder**. Show or rescan the speech models folder. Models > Speech models. |  |  |  | V | only the person |
 | `elsewhere.skills` | **Skills**. Turn a skill on or off. |  |  | `skills__setSkillEnabled` | V | use `skills__setSkillEnabled` |
 | `elsewhere.skill_updates` | **Skill updates**. Stop, resume or restore automatic updates of one skill. |  |  | `skills__updateSkills` | V | use `skills__updateSkills` |
 | `elsewhere.skill_update_history` | **Skill update history**. What changed in each skill update. |  |  |  | V | only the person |

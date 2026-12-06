@@ -9,7 +9,11 @@ import DefaultProviderSetupForm, {
 import { hostManagedDestinationRequired } from '../../../privacy/hostManagedModelCopy';
 import ProviderSetupActions from './subcomponents/ProviderSetupActions';
 import { SecureStorageNotice } from './subcomponents/SecureStorageNotice';
-import { providerConfigSubmitHandler } from './subcomponents/handlers/DefaultSubmitHandler';
+import {
+  providerConfigSubmitHandler,
+  type SubmitOptions,
+} from './subcomponents/handlers/DefaultSubmitHandler';
+import { UnreachableProviderError } from './subcomponents/handlers/unreachable';
 import { useConfig } from '../../../ConfigContext';
 import { useModelAndProvider } from '../../../ModelAndProviderContext';
 import { ProviderDetails, removeCustomProvider } from '../../../../api';
@@ -52,6 +56,12 @@ export default function ProviderConfigurationModal({
    */
   const [setFromEnvironment, setSetFromEnvironment] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * The live check could not reach the address (`UnreachableProviderError`): nothing was saved,
+   * and the error dialog offers **Save anyway** and **Try again** in place of its usual advice.
+   * `null` for every other error.
+   */
+  const [unreachable, setUnreachable] = useState<{ errorClass: string | null } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const submissionGenerationRef = useRef(0);
@@ -77,6 +87,7 @@ export default function ProviderConfigurationModal({
     setValidationErrors({});
     setConfigValues({});
     setError(null);
+    setUnreachable(null);
     setCheckedAgents(undefined);
     setShowDeleteConfirmation(false);
     setSetFromEnvironment(null);
@@ -148,7 +159,7 @@ export default function ProviderConfigurationModal({
           ? undefined
           : providerSetupCopy.noKey(provider.metadata.display_name);
 
-  const handleSubmitForm = async (e?: React.SyntheticEvent) => {
+  const handleSubmitForm = async (e?: React.SyntheticEvent, options: SubmitOptions = {}) => {
     e?.preventDefault();
     if (submittingRef.current) return;
 
@@ -194,8 +205,12 @@ export default function ProviderConfigurationModal({
     const isCurrent = () => mountedRef.current && generation === submissionGenerationRef.current;
     setIsSubmitting(true);
     try {
-      await providerConfigSubmitHandler(upsert, provider, toSubmit, isCurrent);
+      // An ordinary save calls the handler as it always has; only Save anyway passes its option.
+      await (options.saveAnyway
+        ? providerConfigSubmitHandler(upsert, provider, toSubmit, isCurrent, options)
+        : providerConfigSubmitHandler(upsert, provider, toSubmit, isCurrent));
       if (!isCurrent()) return;
+      setUnreachable(null);
       // The provider check can succeed by listing static models without ever
       // authenticating the CLI. Model selection requires a separate live probe.
       if (codingAgentKind) {
@@ -217,7 +232,13 @@ export default function ProviderConfigurationModal({
     } catch (error) {
       if (!isCurrent()) return;
       setCheckedAgents(undefined);
-      setError(`${error}`);
+      if (error instanceof UnreachableProviderError) {
+        setUnreachable({ errorClass: error.errorClass });
+        setError(providerSetupCopy.unreachable(provider.metadata.display_name));
+      } else {
+        setUnreachable(null);
+        setError(`${error}`);
+      }
       setCheckAttempt((attempt) => attempt + 1);
     } finally {
       if (isCurrent()) {
@@ -321,9 +342,11 @@ export default function ProviderConfigurationModal({
         purpose={isSubmitting ? 'required' : 'info'}
         scrollBody
         title={
-          codingAgentKind
-            ? providerSetupCopy.setUp(provider.metadata.display_name)
-            : providerSetupCopy.needsAttention
+          unreachable
+            ? providerSetupCopy.unreachableTitle(provider.metadata.display_name)
+            : codingAgentKind
+              ? providerSetupCopy.setUp(provider.metadata.display_name)
+              : providerSetupCopy.needsAttention
         }
         titleInfo={
           codingAgentKind ? (
@@ -339,7 +362,11 @@ export default function ProviderConfigurationModal({
           ) : undefined
         }
         subtitle={
-          codingAgentKind ? providerSetupCopy.agentCheckFailed : providerSetupCopy.checkFailed
+          unreachable
+            ? undefined
+            : codingAgentKind
+              ? providerSetupCopy.agentCheckFailed
+              : providerSetupCopy.checkFailed
         }
         footer={
           <div className="flex flex-wrap items-center gap-2">
@@ -350,7 +377,26 @@ export default function ProviderConfigurationModal({
             >
               {codingAgentKind ? providerSetupCopy.editCommandPath : providerSetupCopy.goBack}
             </Button>
-            {provider.name === 'ollama' && (
+            {unreachable && (
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => void handleSubmitForm()}
+                  disabled={isSubmitting}
+                  data-testid="provider-unreachable-try-again"
+                >
+                  {isSubmitting ? providerSetupCopy.checking : providerSetupCopy.tryAgainAction}
+                </Button>
+                <Button
+                  onClick={() => void handleSubmitForm(undefined, { saveAnyway: true })}
+                  disabled={isSubmitting}
+                  data-testid="provider-unreachable-save-anyway"
+                >
+                  {providerSetupCopy.saveAnyway}
+                </Button>
+              </>
+            )}
+            {!unreachable && provider.name === 'ollama' && (
               <Button
                 variant="secondary"
                 onClick={() => void handleSubmitForm()}
@@ -363,7 +409,14 @@ export default function ProviderConfigurationModal({
         }
       >
         <div className="py-3">
-          {codingAgentKind && error ? (
+          {unreachable ? (
+            <div data-testid="provider-unreachable">
+              <p className="whitespace-pre-wrap break-words text-body">{error}</p>
+              <p className="mt-3 text-secondary text-text-muted">
+                {providerSetupCopy.unreachableClass(unreachable.errorClass ?? 'network')}
+              </p>
+            </div>
+          ) : codingAgentKind && error ? (
             <CodingAgentSetupRecovery
               key={checkAttempt}
               kind={codingAgentKind}

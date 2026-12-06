@@ -1,7 +1,7 @@
 /**
  * A daemon and an Electron bridge for census 12 (`settings/settingsRegistryCensus.test.tsx`), so
- * Settings renders the rows drawn only from daemon answers: the Models tab's rows and dialogs,
- * Speech models and the dictation, dictionary and history rows, usage limits, privacy, memory, the
+ * Settings and the Models page render the rows drawn only from daemon answers: the Models page's
+ * rows and dialogs, Speech models and the dictation, dictionary and history rows, usage limits, privacy, memory, the
  * Copilot setup check, an extension's tool rules and the Configuration editor.
  *
  * Every answer is shaped as the route answers it (the generated types say which). A request this
@@ -17,6 +17,8 @@ import type {
   DictionarySettings,
   LlamaCppStatusResponse,
   MemoryInventoryResponse,
+  ModelRow,
+  ModelStatus,
   PricingResponse,
   PrivacyDisclosureResponse,
   ProviderDetails,
@@ -30,7 +32,7 @@ import { speechStatus } from '../components/dictation/dictationTestKit';
 import { scan, settings as dictionarySettings } from '../components/dictionary/dictionaryTestKit';
 import { historySettings } from '../components/dictionary/history/historyTestKit';
 
-/** The states a census case renders Settings in. */
+/** The states a census case renders its pages in. */
 export interface CensusDaemonState {
   /** Dictation history kept (`keep_history`), so its second row shows. */
   history: boolean;
@@ -262,7 +264,46 @@ const usageReport = (group: UsageGroup): UsageReportResponse => ({
 
 type Answer = { status?: number; body: unknown };
 
-/** The census daemon: answers the routes Settings reads, records the rest. */
+/** One set-up model of each kind, so the Models page has a row in every section. */
+const MODEL_ROWS: ModelRow[] = [
+  {
+    id: 'chat/anthropic',
+    target: { kind: 'chat', provider: 'anthropic' },
+    display_name: 'Anthropic',
+    model: 'claude-sonnet-4-5',
+    local: false,
+    state: 'not_checked',
+    tier: 'public',
+    destination: {
+      default: { kind: 'default' },
+      host: 'api.anthropic.com',
+      key_names: ['ANTHROPIC_API_KEY'],
+    },
+  },
+  {
+    id: 'decision/baseten_decision/census/classifier',
+    target: { kind: 'decision', provider: 'baseten_decision', model: 'census/classifier' },
+    display_name: 'Census classifier',
+    local: false,
+    state: 'not_checked',
+    tier: 'public',
+    destination: {
+      default: { kind: 'default' },
+      host: 'inference.baseten.co',
+      key_names: ['BASETEN_API_KEY'],
+    },
+  },
+  {
+    id: 'speech/whisper-small.en-q8_0',
+    target: { kind: 'speech', provider: 'dictation', model: 'whisper-small.en-q8_0' },
+    display_name: 'Whisper small.en (Light)',
+    local: true,
+    state: 'not_checked',
+    tier: 'private',
+  },
+];
+
+/** The census daemon: answers the routes Settings and the Models page read, records the rest. */
 export function censusDaemon(state: CensusDaemonState): CensusDaemon {
   const unanswered = new Set<string>();
   const answered = new Set<string>();
@@ -286,6 +327,8 @@ export function censusDaemon(state: CensusDaemonState): CensusDaemon {
         return { body: COPILOT_SETUP };
       case 'GET /config/providers':
         return { body: [PROVIDER] };
+      case 'GET /models/status':
+        return { body: { rows: MODEL_ROWS } satisfies ModelStatus };
       case 'GET /llamacpp/status':
         return { body: LLAMACPP };
       case 'GET /memory/inventory':

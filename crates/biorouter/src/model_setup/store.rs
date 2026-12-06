@@ -5,8 +5,8 @@
 //!   target's result and two targets written at once keep both.
 //! - Changed-at markers beside them, under `changed/`: one per configuration
 //!   key name the Config write observer reported, and one per target that
-//!   [`super::changed`] named (a local download, delete or install). A target's
-//!   marker time is the newest of its own marker and the markers of every name
+//!   [`super::changed`] named (a local download, delete, install or CLI
+//!   update). A target's marker time is the newest of its own marker and the markers of every name
 //!   it reads ([`super::KeyMap::reads`]).
 //!
 //! The observer writes markers by key name, not by target, because it runs

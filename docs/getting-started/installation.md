@@ -109,7 +109,7 @@ biorouter configure
 
 ### Switch or update your provider
 
-**Desktop:** to change the model of a chat, choose the model chip under its message box. To set up or change a provider, open **Settings** > **Models** > **Providers** > **Manage…**, and choose **Configure** on its row.
+**Desktop:** to change the model of a chat, choose the model chip under its message box. To set up or change a provider, open **Models** > **Chat models**, and choose **Configure** on its row.
 
 **CLI:**
 
@@ -150,7 +150,7 @@ biorouter configure
 # Select "Add Extension" > "Built-in Extension"
 ```
 
-Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, and Crew are enabled by default. Chat Recall ships disabled by default. You can change any of these choices in Settings → Chat → Capabilities.
+Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, Crew, and Model setup are enabled by default. Chat Recall ships disabled by default. You can change any of these choices in Settings → Chat → Capabilities.
 
 ### Add external MCP servers
 

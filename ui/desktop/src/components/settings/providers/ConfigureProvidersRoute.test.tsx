@@ -38,7 +38,7 @@ function renderAt(state?: unknown) {
 }
 
 // W2-PRV-5: "Use other provider" navigated here with no return path, and Back
-// went to Settings > Models.
+// went to the Models tab of Settings. It goes to the Models page now.
 describe('ConfigureProvidersRoute', () => {
   it('opened from a chat, goes back to that chat and scopes the model step to it', () => {
     renderAt({
@@ -79,12 +79,12 @@ describe('ConfigureProvidersRoute', () => {
     expect(seen.props?.heldChatTabId).toBeNull();
   });
 
-  it('opened from Settings, Back still goes to Settings and nothing is scoped to a chat', () => {
+  it('opened from anywhere else, Back goes to the Models page and nothing is scoped to a chat', () => {
     renderAt();
     expect(seen.props?.chatSessionId).toBeNull();
     expect(seen.props?.heldChatTabId).toBeNull();
     expect(seen.props?.onProviderLaunched).toBeUndefined();
     fireEvent.click(screen.getByText('Back'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/settings');
+    expect(screen.getByTestId('where')).toHaveTextContent('/models');
   });
 });

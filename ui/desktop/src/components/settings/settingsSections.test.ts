@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MODELS_PAGE_LINKS,
+  MODELS_PAGE_SECTIONS,
   SETTINGS_DEEP_LINKS,
+  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   SETTINGS_SECTION_IDS,
   SETTINGS_TABS,
+  modelsPageRedirect,
+  resolveModelsPageSection,
   resolveSettingsDeepLink,
 } from './settingsSections';
 
@@ -107,5 +112,64 @@ describe('settings deep links', () => {
       const section = Object.values(SETTINGS_SECTIONS).find((s) => s.id === target.sectionId);
       expect(section?.tab).toBe(target.tab);
     }
+  });
+});
+
+/**
+ * The Models page (models page design PR 2): the default model rows, local models and speech
+ * models moved to `/models`, and every Settings deep link that named one of them redirects there,
+ * to the same section id. The danger zone stays in Settings.
+ */
+describe('settings deep links that moved to the Models page', () => {
+  it('redirects every old Models tab key to its /models anchor', () => {
+    expect(modelsPageRedirect('models')).toBe('/models');
+    expect(modelsPageRedirect('defaultModel')).toBe('/models?section=defaultModel');
+    expect(modelsPageRedirect('localModels')).toBe('/models?section=localModels');
+    expect(modelsPageRedirect('dictation')).toBe('/models?section=dictation');
+    expect(modelsPageRedirect('dictionary')).toBe('/models?section=dictionary');
+    expect(modelsPageRedirect('dictation-history')).toBe('/models?section=dictation-history');
+  });
+
+  it('covers every section and group of the old Models tab except the danger zone', () => {
+    const oldTab = [...Object.entries(SETTINGS_SECTIONS), ...Object.entries(SETTINGS_GROUPS)]
+      .filter(([, section]) => section.tab === 'models')
+      .map(([key]) => key)
+      .filter((key) => key !== 'modelsDangerZone');
+    for (const key of oldTab) expect(modelsPageRedirect(key)).not.toBeNull();
+    expect(modelsPageRedirect('modelsDangerZone')).toBeNull();
+  });
+
+  it('lands each redirected key on the section id it always had', () => {
+    expect(resolveModelsPageSection('models')).toBeNull();
+    expect(resolveModelsPageSection('defaultModel')).toBe('settings-default-model');
+    expect(resolveModelsPageSection('localModels')).toBe('settings-local-models');
+    expect(resolveModelsPageSection('dictation')).toBe('settings-dictation');
+    expect(resolveModelsPageSection('dictionary')).toBe('settings-dictionary');
+    expect(resolveModelsPageSection('dictation-history')).toBe('settings-dictation-history');
+    for (const [key, id] of Object.entries(MODELS_PAGE_LINKS)) {
+      if (id === null || key in MODELS_PAGE_SECTIONS) continue;
+      expect(resolveSettingsDeepLink(key)?.sectionId).toBe(id);
+    }
+  });
+
+  it('lands on the page’s own sections, which Settings never held', () => {
+    expect(modelsPageRedirect('chatModels')).toBe('/models?section=chatModels');
+    expect(resolveModelsPageSection('chatModels')).toBe('models-chat-models');
+    expect(modelsPageRedirect('decisionModels')).toBe('/models?section=decisionModels');
+    expect(resolveModelsPageSection('decisionModels')).toBe('models-decision-models');
+    for (const key of Object.keys(MODELS_PAGE_SECTIONS)) {
+      expect(resolveSettingsDeepLink(key), `${key} is not a Settings key`).toBeNull();
+    }
+  });
+
+  it('leaves every other key in Settings, and ignores unknown and prototype keys', () => {
+    for (const key of ['update', 'modes', 'styles', 'tools', 'app', 'chat', 'privacy', 'usage']) {
+      expect(modelsPageRedirect(key)).toBeNull();
+    }
+    expect(modelsPageRedirect(undefined)).toBeNull();
+    expect(modelsPageRedirect('')).toBeNull();
+    expect(modelsPageRedirect('toString')).toBeNull();
+    expect(modelsPageRedirect('__proto__')).toBeNull();
+    expect(resolveModelsPageSection('__proto__')).toBeNull();
   });
 });

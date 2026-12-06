@@ -6,6 +6,7 @@ import { FixedExtensionEntry, useConfig } from '../ConfigContext';
 import {
   CAPABILITIES,
   isCapabilityExtension,
+  yieldsToPersonsOwn,
   type CapabilityMeta,
 } from '../settings/capabilities/capabilities';
 import { nameToKey } from '../settings/extensions/utils';
@@ -474,8 +475,12 @@ export function useExtensionPicker(
     // and the list it labels can never disagree about what an extension is.
     //
     // Session data may arrive before the global catalog; capability identity
-    // must not depend on that fetch completing.
-    const isShippedCapability = (name: string) => isCapabilityExtension({ name });
+    // must not depend on that fetch completing. The session's own entry, or the
+    // catalog's, also tells a capability from the person's extension of its name.
+    const isShippedCapability = (name: string) =>
+      isCapabilityExtension(
+        [...sessionExtensions, ...allExtensions].find((ext) => ext.name === name) ?? { name }
+      );
 
     if (isHubView) {
       return allExtensions.filter(
@@ -603,7 +608,12 @@ export function useExtensionPicker(
     const hubOverrides = getExtensionOverrides();
     const entries = new Map(allExtensions.map((ext) => [nameToKey(ext.name), ext]));
     const held = new Set(sessionExtensions.map((ext) => nameToKey(ext.name)));
-    return PER_CHAT_CAPABILITIES.map((capability) => {
+    // A capability that gave its key up to the person's own extension has no row: theirs is
+    // among their extensions, and a switch here would be that extension's.
+    const offered = PER_CHAT_CAPABILITIES.filter(
+      (capability) => !yieldsToPersonsOwn(capability, [...allExtensions, ...sessionExtensions])
+    );
+    return offered.map((capability) => {
       const entry = entries.get(capability.key);
       if (!entry) {
         // Nothing to add from; in a chat the read still says whether it is held.

@@ -6,7 +6,7 @@ import { crewTaskModelCopy } from '../copy';
 import { CrewTaskModelRow } from './CrewTaskModelRow';
 
 /**
- * Settings › Models › Default model › Crew tasks (Crew design OW-11): the model Ask my agent and
+ * Models › In use › Crew tasks (Crew design OW-11): the model Ask my agent and
  * `@agent` start a Crew task on, stored as `CREW_TASK_MODEL`. Every configured provider is offered,
  * Claude Code and Codex included (coding-agent parity).
  */

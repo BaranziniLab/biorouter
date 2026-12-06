@@ -4888,7 +4888,7 @@ with the refusal a **constant** string that names no target:
 
 > This chat history is private: it was created under a model hosted inside the institution, so only
 > a private model may read it. This session is running on a public model. Ask the user to switch
-> this chat to a private model — Settings → Models, or the model chip in the composer — and try
+> this chat to a private model — Models > In use, or the model chip in the composer — and try
 > again. Do not retry with a different session id or through another tool; the boundary is the same
 > everywhere.
 
@@ -5846,7 +5846,7 @@ pub fn forget_unlocked(root: &std::path::Path, kb_id: &str) -> anyhow::Result<()
 pub const KB_PRIVATE_REFUSAL: &str = "\
 This knowledge base is private: a session running an institutional or self-hosted model has \
 ingested into it, so only a private model may read or write it. This session is running on a \
-public model. Ask the user to switch this chat to a private model — Settings > Models, or the \
+public model. Ask the user to switch this chat to a private model — Models > In use, or the \
 model chip in the composer — and try again. Do not retry with a different knowledge base id, \
 through an export, or through a raw-source search; the boundary is the same everywhere.";
 ```
@@ -10305,7 +10305,7 @@ pub fn privacy_refusal(
         format!(
             "`{extension}` is a private extension: it reaches data held inside the institution, \
              so only a private model may call it. This session is running on a public model. \
-             Ask the user to switch this chat to a private model — Settings > Models, or the \
+             Ask the user to switch this chat to a private model — Models > In use, or the \
              model chip in the composer — and then try again. This is a data-protection \
              boundary set by the Biorouter marketplace, not something to work around: do not \
              retry with a different tool name, through code execution, or through a resource \
@@ -12607,7 +12607,7 @@ pub fn refusal_text(tool: &str, hit: &str) -> String {
              institution, so Biorouter does not let its tools read those directories off the \
              disk. Everything else on this machine is readable and writable exactly as before.\n\n\
              There are two ways forward and there is no third:\n\
-             1. Switch this chat to a private model — Settings > Models, or the model chip in \
+             1. Switch this chat to a private model — Models > In use, or the model chip in \
              the composer. Private chats are not restricted this way.\n\
              2. Turn privacy tiers off for this machine in Settings > Privacy. That removes \
              every privacy guardrail here, not just this one.\n\n\
@@ -15512,7 +15512,7 @@ and a new arm **before** `Some(entry) => Ok(entry.config)` at `:123`:
                  marks it as reaching data held inside the institution, so only a private model \
                  may enable or call it. This session is running on a public model, so do not \
                  enable it. If it is needed for this task, ask the user to switch this chat to a \
-                 private model first — in the desktop app under Settings > Models, or with the \
+                 private model first — in the desktop app under Models > In use, or with the \
                  model chip in the composer."
             ),
             None,
@@ -16074,7 +16074,7 @@ provider and returns *"Could not configure agent: missing provider"* (`agent.rs:
 /// Task 18's `check_enable_allowed` arm, which this task rewrites to use it.
 pub const ASK_THE_USER_TO_SWITCH: &str =
     "ask the user to switch this chat to a private model first — in the desktop app under \
-     Settings > Models, or with the model chip in the composer.";
+     Models > In use, or with the model chip in the composer.";
 ```
 
 *Model-facing* (`update_provider`, 409 body, surfaced as a tool result):
@@ -16082,7 +16082,7 @@ pub const ASK_THE_USER_TO_SWITCH: &str =
 > Switching this chat to a private model is the user's decision, not yours. This request did not
 > come from the model picker, so the chat is unchanged and still on its current model. Do not retry —
 > the same call will be refused again. If this task genuinely needs a private model, stop and ask the
-> user to switch this chat to a private model first — in the desktop app under Settings > Models, or
+> user to switch this chat to a private model first — in the desktop app under Models > In use, or
 > with the model chip in the composer.
 
 *Model-facing* (`add_extension`, 409 body) — the same shape as Task 18's F1, so the two channels
@@ -16091,7 +16091,7 @@ speak with one voice:
 > Extension '{name}' is a private extension: the Biorouter marketplace marks it as reaching data held
 > inside the institution, so only a private model may enable or call it. This session is running on a
 > public model, so the extension was not attached. Do not retry. If it is needed for this task, ask
-> the user to switch this chat to a private model first — in the desktop app under Settings > Models,
+> the user to switch this chat to a private model first — in the desktop app under Models > In use,
 > or with the model chip in the composer.
 
 *Model-facing* (the config routes, 409 body):
@@ -16099,7 +16099,7 @@ speak with one voice:
 > '{key}' decides what privacy level new chats start at, so changing it is the user's decision, not
 > yours. The setting is unchanged. Do not retry. If *this* task needs a private model, that is a
 > per-chat change and not a default: ask the user to switch this chat to a private model first — in
-> the desktop app under Settings > Models, or with the model chip in the composer.
+> the desktop app under Models > In use, or with the model chip in the composer.
 
 *User-facing* — a toast the user should ordinarily **never** see, because the picker carries the
 proof. It appears only on a backend the user started themselves (open question 23), so it names that

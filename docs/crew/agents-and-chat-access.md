@@ -22,14 +22,14 @@ Workspaces and connections start Private, so you usually need a model approved f
 2. A Private connection has an institution, set in **Connection settings…**.
 3. The model is approved for that institution, or is local.
 
-Crew checks the model before you start or allow. Model rules stay the same at every level of [server access](#what-your-agent-may-do-on-the-server): a public model never gets any of it. **Ask my agent** and the Chat access pane say why a model will be refused, such as "chen-lab is Private, so a public model can’t read it. Choose a private model.", and keep their start or Allow button unavailable. Crew checks the first two conditions when you choose the button. A model is approved when its provider carries your institution, and you cannot approve one yourself. To add such a provider, open **Settings** > **Models** > **Configure providers**, then the **Institutional** tab.
+Crew checks the model before you start or allow. Model rules stay the same at every level of [server access](#what-your-agent-may-do-on-the-server): a public model never gets any of it. **Ask my agent** and the Chat access pane say why a model will be refused, such as "chen-lab is Private, so a public model can’t read it. Choose a private model.", and keep their start or Allow button unavailable. Crew checks the first two conditions when you choose the button. A model is approved when its provider carries your institution, and you cannot approve one yourself. To add such a provider, open **Models** > **Chat models**, then the **Institutional** tab.
 
 ## Choose the model for Crew tasks
 
 Crew tasks start on one model you choose for them, whichever way you start them.
 
-1. Open **Settings** > **Models**.
-2. Under the default model, the **Crew tasks** row reads "Same as new chats" until you choose. Choose **Change…**.
+1. Open **Models** in the sidebar.
+2. Under **In use**, the **Crew tasks** row reads "Same as new chats" until you choose. Choose **Change…**.
 3. Choose a model in "Models for Crew tasks", or "Same as new chats".
 
 The list offers every model you have set up, Claude Code and Codex included. The row says "Ask my agent and @agent in Crew start on this model. A private workspace refuses a public model, and a workspace can refuse a model its institution has not approved." A model whose provider is no longer set up reads, for example, "GPT-5.5 · Versa isn’t set up, so Crew tasks use the model for new chats." In **Ask my agent**, a model you picked for one task offers **Use for future tasks** under it, which makes it the model for Crew tasks. From a terminal, `biorouter crew defaults set --provider PROVIDER --model MODEL` does the same ([Run an agent task](command-line.md#run-an-agent-task)).
@@ -456,7 +456,7 @@ Each row is one task, with the Crew view's control, the command, and the chat ac
 | Chats with access, and permissions to read | **Agent access** tab, **Revoke**, "Reads as you" in the Chat access pane, **Revoke** in the chat's own bar | `grants list`, `context SESSION_ID`, `grants revoke` | `grants_list`, `grants_revoke` |
 | Privacy | **Privacy…**, **Connection settings…** | `privacy show`, `privacy set-personal`, `privacy set-workspace` | `privacy_show`, `privacy_set_personal`, `privacy_set_workspace` |
 | Your profile and computers | **Edit profile…**, **Keys and security…**, **Acknowledge** | `profile show`, `profile set`, `profile devices`, `profile devices --acknowledge`, `profile revoke-device` | `profile_show`, `profile_set`, `profile_devices`, `profile_devices_acknowledge`, `profile_revoke_device` |
-| The model for Crew tasks | **Settings** > **Models** > **Crew tasks** | `defaults show`, `defaults set`, `defaults clear` | `defaults_show`, `defaults_set`, `defaults_clear` |
+| The model for Crew tasks | **Models** > **In use** > **Crew tasks** | `defaults show`, `defaults set`, `defaults clear` | `defaults_show`, `defaults_set`, `defaults_clear` |
 
 `setup_check` against a server login that no saved connection names with the same port, key file and jump host, `open` and `join` are changes, so they show a card too. `open` needs a finished `setup_check` of the server login from a chat first ([When the chat says it cannot](#when-the-chat-says-it-cannot)). When the Crew in your account is too old to list the workspaces and this Biorouter can update it, the chat's answer names the chat's own way to do that, such as "Crew 1.93.0 in your account on lab.example.edu is too old to list workspaces. Update it with crew__change action setup, which then lists them."
 

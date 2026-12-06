@@ -344,7 +344,7 @@ describe('SwitchModelModal — what the switch changes', () => {
   });
 
   /**
-   * With no chat — Home, a chat not started, Settings → Models, onboarding —
+   * With no chat — Home, a chat not started, Models > In use, onboarding —
    * the only thing a switch can change is the model new chats start on, so
    * there is no box to offer, and the description says how far it reaches.
    */

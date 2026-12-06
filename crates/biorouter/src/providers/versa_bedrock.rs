@@ -31,9 +31,9 @@ use super::formats::bedrock::{
 /// returned HTTP 403 (unauthorized) ... no further detail was returned" for
 /// both, and named nowhere to fix it.
 ///
-/// T3-SH-8: the place named is where the row really is. "Settings > Models >
-/// Versa API Bedrock" named a page that does not exist; the row is in the
-/// provider catalog, which Settings > Models opens with Configure providers.
+/// T3-SH-8: the place named is where the row really is. An earlier message
+/// named a Versa API Bedrock page that does not exist; the row is in the
+/// provider catalog, the Models page's Chat models section, Institutional tab.
 ///
 /// A 403 that refuses the MODEL is not about the pair, and is said as that.
 /// AWS answers a working pair asking for a model UCSF's account may not invoke
@@ -92,8 +92,8 @@ pub(crate) fn versa_refusal(
             }
         }
         ProviderError::Authentication(_) => ProviderError::Authentication(format!(
-            "Versa rejected this key pair ({}). Replace it in Settings > Models > Configure \
-             providers > Institutional > Versa API Bedrock.",
+            "Versa rejected this key pair ({}). Replace it in Models > Chat models > \
+             Institutional > Versa API Bedrock.",
             said.unwrap_or_else(|| "no reason was given".to_string())
         )),
         other => other,
@@ -214,6 +214,17 @@ pub const VERSA_BEDROCK_KNOWN_MODELS: &[&str] = &[
 // UCSF MuleSoft Bedrock proxy. UCSF-issued access keys are signed against this
 // endpoint instead of public AWS, so this must be set for Versa Bedrock to work.
 pub const VERSA_BEDROCK_DEFAULT_ENDPOINT: &str = "https://unified-api.ucsf.edu/general/awsai";
+
+/// The endpoint `config` sends Versa's requests to: `VERSA_BEDROCK_ENDPOINT`, or UCSF's
+/// gateway. Asked by `from_env` and by a card's tier preview, as `versa_azure`'s is.
+pub(crate) fn configured_endpoint(config: &crate::config::Config) -> String {
+    config
+        .get_param::<String>("VERSA_BEDROCK_ENDPOINT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| VERSA_BEDROCK_DEFAULT_ENDPOINT.to_string())
+}
+
 pub const VERSA_BEDROCK_DEFAULT_REGION: &str = "us-west-2";
 
 pub const VERSA_BEDROCK_DEFAULT_MAX_RETRIES: usize = 6;
@@ -282,11 +293,7 @@ impl VersaBedrockProvider {
         //
         // ⚠ Each key is a STRING LITERAL passed straight to `get_param`, as in
         // `versa_azure`, because `privacy::config_keys` scans this file for them.
-        let endpoint_url: String = config
-            .get_param::<String>("VERSA_BEDROCK_ENDPOINT")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| VERSA_BEDROCK_DEFAULT_ENDPOINT.to_string());
+        let endpoint_url = configured_endpoint(config);
 
         let region: String = config
             .get_param::<String>("VERSA_BEDROCK_REGION")
@@ -928,8 +935,8 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             ProviderError::Authentication(
-                "Versa rejected this key pair (Invalid Client Id). Replace it in Settings > \
-                 Models > Configure providers > Institutional > Versa API Bedrock."
+                "Versa rejected this key pair (Invalid Client Id). Replace it in Models > \
+                 Chat models > Institutional > Versa API Bedrock."
                     .to_string()
             )
             .to_string()

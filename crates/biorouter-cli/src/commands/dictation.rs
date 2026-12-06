@@ -47,9 +47,11 @@ pub const STATUS_SCHEMA: u32 = 1;
 pub const AGENT_SHELL_ENV: &str = "BIOROUTER_TERMINAL";
 
 /// MSG-INSTALL-SHELL.
-pub const MSG_INSTALL_SHELL: &str = "Install the speech model yourself: run this in a terminal, or use Settings > Models > Speech models.";
+pub const MSG_INSTALL_SHELL: &str =
+    "Install the speech model yourself: run this in a terminal, or use Models > Speech models.";
 /// The same refusal for `remove` and `use`, which an agent may not run either (P-7).
-pub const MSG_CHANGE_SHELL: &str = "Change speech models yourself: run this in a terminal, or use Settings > Models > Speech models.";
+pub const MSG_CHANGE_SHELL: &str =
+    "Change speech models yourself: run this in a terminal, or use Models > Speech models.";
 
 /// MSG-OFFLINE with `<folder>` filled in: the one sentence the daemon's install job prints
 /// too, from one place.
@@ -1827,7 +1829,7 @@ mod tests {
         );
         assert_eq!(
             MSG_INSTALL_SHELL,
-            "Install the speech model yourself: run this in a terminal, or use Settings > Models > Speech models."
+            "Install the speech model yourself: run this in a terminal, or use Models > Speech models."
         );
     }
 
@@ -1874,7 +1876,7 @@ mod tests {
             (MSG_NO_SHARED_FOLDER.into(), "This computer has no shared model folder."),
             (MSG_NO_RECOMMENDED.into(), "This computer has no recommended speech model."),
             (MSG_NOTHING_INSTALLED.into(), "No speech model is installed."),
-            (MSG_CHANGE_SHELL.into(), "Change speech models yourself: run this in a terminal, or use Settings > Models > Speech models."),
+            (MSG_CHANGE_SHELL.into(), "Change speech models yourself: run this in a terminal, or use Models > Speech models."),
             (msg_detector_only("v"), "v is installed with every speech model; install a speech model instead."),
             (msg_detector_needed("v", "m"), "m needs v; it is removed with the last speech model that needs it."),
             (msg_retired("old", "new"), "old is retired; Biorouter uses new in its place."),

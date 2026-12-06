@@ -3405,7 +3405,7 @@ The first button is the one-click fix: the wall is a repair prompt, not a dead e
 
 > `ucsfomopagent` is a private extension: it reaches UCSF clinical data, so only private models may
 > call it. This session is running on `anthropic` (public). Ask the user to switch this chat to a
-> private model — Settings → Models, or the model chip in the composer — and then try again. This
+> private model — Models > In use, or the model chip in the composer — and then try again. This
 > is a data-protection boundary set by the Biorouter marketplace, not something to work around: do
 > not retry with a different tool name, through code execution, or through a resource read.
 
@@ -3433,7 +3433,7 @@ states the disjunction — a private extension, or a name that is not installed 
 > public model a private extension — one that reaches data held inside the institution — and a name
 > that is not installed here are the same answer, and Biorouter does not say which
 > `nonexistent_ext` is. If it is a private extension, ask the user to switch this chat to a private
-> model (Settings > Models, or the model chip in the composer) and try again; if it is not
+> model (Models > In use, or the model chip in the composer) and try again; if it is not
 > installed, no model will reach it. …
 
 ⚠ **Answering "no such extension" for the absent branch would be an existence oracle.** A public

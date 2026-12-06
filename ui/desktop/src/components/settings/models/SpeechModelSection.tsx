@@ -78,7 +78,7 @@ import {
 } from './DictationShortcutRows';
 
 /**
- * **Settings > Models > Speech models** (DD-66, PR-18): install, use, remove, update and cancel
+ * **Models > Speech models** (DD-66, PR-18): install, use, remove, update and cancel
  * speech models, Rescan the model folder, and set the language and the microphone. One section
  * of the Models tab, between the local model inventory and the danger zone;
  * there is no fourth tab.
@@ -95,8 +95,18 @@ import {
  * apps**, **Type into the app you are using** is `TypeIntoFrontAppRow` in
  * `DictationShortcutRows.tsx`.
  */
-export default function SpeechModelSection() {
-  return <SpeechModelSectionBody />;
+export interface SpeechModelSectionProps {
+  /**
+   * The Models page's status chip and Check for an installed model, by its catalog id (the
+   * model's `speech/<id>` check target), or `null` for none. Drawn first in the row's trailing
+   * controls while the model is installed and no download for it runs. Without it the rows are
+   * as they were in Settings.
+   */
+  rowSlot?: (modelId: string) => React.ReactNode;
+}
+
+export default function SpeechModelSection({ rowSlot }: SpeechModelSectionProps = {}) {
+  return <SpeechModelSectionBody rowSlot={rowSlot} />;
 }
 
 const MIC_ROW_ID = 'settings-dictation-microphone';
@@ -113,7 +123,7 @@ export function meterPercent(rms: number): number {
   return Math.max(0, Math.min(100, Math.round(((db + 60) / 60) * 100)));
 }
 
-function SpeechModelSectionBody() {
+function SpeechModelSectionBody({ rowSlot }: SpeechModelSectionProps) {
   const { load, status } = useDictationStatus();
 
   // Mounting the section is a sign of interest (it warms the device list) and a reason to read
@@ -140,7 +150,7 @@ function SpeechModelSectionBody() {
         modelReady={Boolean(status && hasUsableModel(status))}
       />
       {status ? (
-        <SpeechModelRows status={status} />
+        <SpeechModelRows status={status} rowSlot={rowSlot} />
       ) : load === 'absent' ? (
         <Note tone="warning" role="status" icon={AlertTriangle}>
           {dictationMessage('MSG-REMOTE-OLD', remoteOldValues())}
@@ -210,7 +220,13 @@ function SpeechSectionNotes({ status }: { status: DictationStatus }) {
   );
 }
 
-function SpeechModelRows({ status }: { status: DictationStatus }) {
+function SpeechModelRows({
+  status,
+  rowSlot,
+}: {
+  status: DictationStatus;
+  rowSlot?: SpeechModelSectionProps['rowSlot'];
+}) {
   const models = useSpeechModels();
   const activation = useDictionaryActivationChoice(status);
   const rows = useMemo(() => speechModelRows(status, models), [status, models]);
@@ -298,6 +314,7 @@ function SpeechModelRows({ status }: { status: DictationStatus }) {
           blockInstall={firstChoicePending}
           onInstall={install}
           onRemove={setConfirmRemove}
+          slot={row.model.installed && !row.installing ? rowSlot?.(row.model.id) : null}
         />
       ))}
 
@@ -375,12 +392,15 @@ function SpeechModelRowView({
   blockInstall,
   onInstall,
   onRemove,
+  slot = null,
 }: {
   row: SpeechModelRow;
   showInstall: boolean;
   blockInstall: boolean;
   onInstall: (model: SpeechModel) => void;
   onRemove: (model: SpeechModel) => void;
+  /** The Models page's chip and Check (`SpeechModelSectionProps.rowSlot`), or `null`. */
+  slot?: React.ReactNode;
 }) {
   const { model } = row;
   const use = () => void selectSpeechModel(model.id, model.display_name);
@@ -538,6 +558,7 @@ function SpeechModelRowView({
         )}
       </div>
       <div className="br-setting-row-control br-local-model-actions">
+        {slot}
         {items.length > 0 ? (
           <RowActions
             menu={items}

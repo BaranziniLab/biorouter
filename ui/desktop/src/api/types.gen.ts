@@ -6962,6 +6962,31 @@ export type ProviderAffiliation = {
  */
 export type ProviderAffiliationKind = 'local' | 'institutions' | 'unstated';
 
+/**
+ * The provider line on a provider's credential card: who the key is for and where it goes,
+ * written by the daemon from the provider's registry entry and its configuration, never by
+ * a model.
+ */
+export type ProviderCardLine = {
+    displayName: string;
+    /**
+     * The address the key goes to now, without a scheme.
+     */
+    host?: string | null;
+    /**
+     * The institutions whose agreements cover it, by display name.
+     */
+    institutions?: Array<string>;
+    /**
+     * One plain line when the address is not the provider's default.
+     */
+    note?: string | null;
+    /**
+     * `private` or `public`.
+     */
+    tier: string;
+};
+
 export type ProviderDetails = {
     affiliation?: ProviderAffiliation | null;
     is_configured: boolean;
@@ -7977,7 +8002,33 @@ export type SecretDestination = {
 } | {
     extensionName: string;
     kind: 'extensionEnv';
+} | {
+    kind: 'provider';
+    line: ProviderCardLine;
+    provider: string;
 };
+
+/**
+ * A provider card field's display hint ([`SecretKeyRequest::hint`]).
+ */
+export type SecretFieldHint = {
+    /**
+     * The default the provider declares, for an address: a surface shows a warning line
+     * while the field names anything else.
+     */
+    defaultValue?: string | null;
+    kind: SecretFieldKind;
+    /**
+     * The value the field starts with: the configured setting, else the provider's default.
+     * Never set on a [`SecretFieldKind::Secret`] field.
+     */
+    value?: string | null;
+};
+
+/**
+ * What kind of field a provider card shows.
+ */
+export type SecretFieldKind = 'secret' | 'setting' | 'address';
 
 /**
  * One credential a [`ActionRequiredData::SecretRequest`] card asks for.
@@ -7987,6 +8038,7 @@ export type SecretKeyRequest = {
      * Optional help text: where to get the value, what format it takes.
      */
     description?: string | null;
+    hint?: SecretFieldHint | null;
     /**
      * The name it is stored under — an env var name, a keyring entry.
      */
@@ -9557,6 +9609,12 @@ export type SubmitSecretsRequest = {
      */
     id: string;
     /**
+     * A provider card only: the person pressed **Save anyway** after the provider's
+     * address could not be reached, so the values are saved without the candidate check.
+     * A provider that answered and refused the key is never saved anyway.
+     */
+    saveAnyway?: boolean;
+    /**
      * What the user typed, keyed by the card's key names.
      */
     values?: {
@@ -10680,7 +10738,7 @@ export type SubmitSecretsErrors = {
 
 export type SubmitSecretsResponses = {
     /**
-     * Names of the keys configured, or which required ones are still missing
+     * Names of the keys configured, which required ones are still missing, or, for a provider card, that the provider refused the key (`rejected`) or could not be reached (`unreachable`)
      */
     200: unknown;
 };
@@ -10779,7 +10837,7 @@ export type AgentAddExtensionErrors = {
      */
     401: unknown;
     /**
-     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56)
+     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56); or the extension is Model setup or Settings and the request carried no proof it came from the user
      */
     403: unknown;
     /**
@@ -11376,7 +11434,7 @@ export type StartAgentErrors = {
      */
     401: unknown;
     /**
-     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.
+     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.
      */
     403: ErrorResponse;
     /**

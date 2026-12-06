@@ -184,7 +184,7 @@ export default function LlamaServerInlineCard({ onSuccess }: LlamaServerInlineCa
   const operationName =
     catalog.find((entry) => entry.name === operation?.model)?.display_name ?? operation?.model;
   const system = status?.system ?? null;
-  // Any in-flight operation (started here or in Settings → Models) renders
+  // Any in-flight operation (started here or on the Models page) renders
   // the live progress box; the store keeps polling across unmounts.
   const isStarting = operation !== null;
 

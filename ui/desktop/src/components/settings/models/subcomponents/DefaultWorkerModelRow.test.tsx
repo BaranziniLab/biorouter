@@ -12,7 +12,7 @@ import {
 } from './DefaultWorkerModelRow';
 
 /**
- * Settings › Models › Default model › Default worker model: the model a subagent runs on when the
+ * Models › In use › Default worker model: the model a subagent runs on when the
  * agent names none, stored as `BIOROUTER_WORKER_PROVIDER` and `BIOROUTER_WORKER_MODEL`. It
  * replaced lead/worker mode, and "Same as the chat’s model" (both keys unset) is the default.
  */
