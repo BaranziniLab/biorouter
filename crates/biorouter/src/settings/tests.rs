@@ -177,6 +177,11 @@ fn describe_entry_carries_the_unit_example_and_reach() {
         "{text}"
     );
     assert!(text.contains("administrator"), "{text}");
+    // A rule for one tool is read at each call, so it reaches the work nobody is watching too.
+    assert!(
+        text.contains("Also reaches: scheduled runs, background work, every chat at once."),
+        "{text}"
+    );
 }
 
 #[test]

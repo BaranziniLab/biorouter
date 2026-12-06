@@ -2,7 +2,8 @@
 //! reads (directly or through a helper that forwards its key), it never offers a capability
 //! or destination key, sensitive entries are never plainly direct, no entry names a secret,
 //! and no built-in skill names a registry id. Beside them, every lock kind sits exactly on
-//! the entries whose door its policy narrows. Census 5 is `golden_tiers_tests.rs`.
+//! the entries whose door its policy narrows, and every loosening names the unattended work it
+//! reaches. Census 5 is `golden_tiers_tests.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,8 +13,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::registry::{
-    registry, Area, Class, Effect, Entry, ListItem, Lock, Rule, Scope, Store, Surface, Tier,
-    ValueType,
+    registry, Area, Class, Effect, Entry, ListItem, Lock, Reach, Registry, Rule, Scope, Store,
+    Surface, Tier, ValueType,
 };
 use super::unregistered::{unregistered_reason, UNREGISTERED_CONFIG_KEYS};
 
@@ -2039,47 +2040,70 @@ fn every_example_payload_is_a_value_its_entry_takes() {
 
 // ------------------------------------------------------- what a loosening also reaches
 
-/// Applications read these at their own requests and nothing else does.
-const APPLICATIONS_ONLY: &str = "read only by applications, in `routes/apps.rs`, at each \
-     request an application's page makes; no chat, scheduled run or background watch reads it";
 /// Dictation starts from a person's recording.
 const A_PERSONS_RECORDING: &str = "a dictation is a recording a person makes on this \
      computer; no scheduled run, background watch or subagent dictates";
 
+/// An entry whose rule asks before a loosening and that names no `reaches`.
+#[derive(Clone, Copy)]
+struct ReachesNothingElse {
+    id: &'static str,
+    /// Why no unattended work reads it.
+    reason: &'static str,
+    /// For a `config.yaml` key, every file of non-test code that names the key or its accessor.
+    /// The reason is a claim about these files, so a new reader fails the census rather than
+    /// making the reason false. Empty for any other store.
+    key_read_in: &'static [&'static str],
+}
+
+const fn no_key(id: &'static str, reason: &'static str) -> ReachesNothingElse {
+    ReachesNothingElse {
+        id,
+        reason,
+        key_read_in: &[],
+    }
+}
+
 /// Entries whose rule asks before a loosening and that name no `reaches`, each with the reason
 /// no unattended work reads them. Every other such entry names what it reaches (DESIGN, the
 /// `reaches` row: "Unattended or other work the change also reaches. The card names each").
-const REACHES_NO_UNATTENDED_WORK: &[(&str, &str)] = &[
-    (
-        "approvals.max_active_agents",
-        "how many chats the server keeps loaded (`execution/manager.rs`); a scheduled run \
-         builds its own agent outside that cache, and a larger cache starts no work",
-    ),
-    ("app_sdk.pii_guardrail", APPLICATIONS_ONLY),
-    ("app_sdk.encrypted_vault", APPLICATIONS_ONLY),
-    ("app_sdk.output_retries", APPLICATIONS_ONLY),
-    ("dictation.anywhere", A_PERSONS_RECORDING),
-    ("dictation.fn_key", A_PERSONS_RECORDING),
-    ("dictation.fn_other_apps", A_PERSONS_RECORDING),
-    ("dictation.type_into_front_app", A_PERSONS_RECORDING),
-    ("dictation.history", A_PERSONS_RECORDING),
-    ("dictation.public_by_default", A_PERSONS_RECORDING),
-    (
+///
+/// The three App SDK entries were here until S1's round 4, as "read only by applications". An
+/// application's agent can run with nobody at it: `routes/apps.rs` starts a turn on a message
+/// from the application's page, the page is its author's code and may send one from a timer for
+/// as long as it stays open, and a scheduled run or a background turn with a shell can open one
+/// (`biorouter apps open`). They name their reach now, and [`no_reason_exempts`] keeps a
+/// `config.yaml` key read at each request out of this table.
+const REACHES_NO_UNATTENDED_WORK: &[ReachesNothingElse] = &[
+    ReachesNothingElse {
+        id: "approvals.max_active_agents",
+        reason: "how many chats the server keeps loaded (`execution/manager.rs`); a scheduled \
+                 run builds its own agent outside that cache, and a larger cache starts no work",
+        key_read_in: &[
+            "biorouter/src/config/base.rs",
+            "biorouter/src/execution/manager.rs",
+        ],
+    },
+    no_key("dictation.anywhere", A_PERSONS_RECORDING),
+    no_key("dictation.fn_key", A_PERSONS_RECORDING),
+    no_key("dictation.fn_other_apps", A_PERSONS_RECORDING),
+    no_key("dictation.type_into_front_app", A_PERSONS_RECORDING),
+    no_key("dictation.history", A_PERSONS_RECORDING),
+    no_key("dictation.public_by_default", A_PERSONS_RECORDING),
+    no_key(
         "dictionary.learn_from_chats",
         "the extractor learns only from a person's own message in a user chat \
-         (`dictation::extractor::chat_may_learn`), never from a scheduled run, a subagent or \
-         a Crew chat",
+         (`dictation::extractor::chat_may_learn`, held by its own test \
+         `only_a_persons_own_chat_outside_crew_may_learn`), never from a scheduled run, a \
+         subagent or a Crew chat",
     ),
-    (
-        "this_chat.usage_limit",
-        "the calling chat's own limit, approved in that chat; it changes no other chat, \
-         schedule or watch",
-    ),
-    (
-        "terminal.system_prompt_mode",
-        "read only when a terminal session starts (`biorouter-cli`'s `session/builder.rs`); \
-         the daemon's scheduled runs and background watches never read it",
-    ),
+    ReachesNothingElse {
+        id: "terminal.system_prompt_mode",
+        reason: "read only when a terminal session starts (`biorouter-cli`'s \
+                 `session/builder.rs`); the daemon's scheduled runs and background watches \
+                 never read it",
+        key_read_in: &["biorouter-cli/src/session/builder.rs"],
+    },
 ];
 
 /// A rule that can ask the person before a change loosens something.
@@ -2090,22 +2114,76 @@ fn asks_before_loosening(entry: &Entry) -> bool {
     )
 }
 
-/// S1's round 3 review found guardrails, Smart approval, the done gate, search paths and the
-/// App SDK asking before a loosening without saying that it also reaches scheduled runs and
-/// background work. Every entry whose rule asks before a loosening names its reach or sits in
-/// `REACHES_NO_UNATTENDED_WORK` with a reason. An exemption cannot be a machine configuration
-/// key read at the next turn or in new chats: scheduled runs and background watches start both
-/// in the daemon, so such a key always reaches them.
-#[test]
-fn every_loosening_names_the_unattended_work_it_reaches() {
-    let registry = registry();
+/// Read at each call by every chat that is open, whatever started its turn: `permission.yaml`,
+/// and the two privacy records, which the daemon holds in memory.
+fn every_chat_reads_it_at_each_call(entry: &Entry) -> bool {
+    entry.scope == Scope::Machine
+        && (entry.area == Area::Privacy || matches!(entry.store, Store::Permission { .. }))
+}
+
+/// Entries unattended work certainly reads, so no row of [`REACHES_NO_UNATTENDED_WORK`] can
+/// stand for their reach: what every chat reads at each call, the usage limits, the extensions a
+/// new chat starts with, and a machine configuration key read at each request, at the next turn
+/// or in new chats. Scheduled runs and background turns read all of those in the daemon. A key
+/// read only when a process or a terminal session starts may be exempt, with its readers named.
+fn no_reason_exempts(entry: &Entry) -> bool {
+    entry.scope == Scope::Machine
+        && (every_chat_reads_it_at_each_call(entry)
+            || entry.area == Area::Usage
+            || matches!(entry.store, Store::ExtensionDefault { .. })
+            || matches!(entry.store, Store::Config { .. })
+                && !matches!(
+                    entry.effect,
+                    Effect::NewWindows | Effect::NextSession | Effect::Restart
+                ))
+}
+
+/// The reach an entry that asks, and is not exempt, has to name, with why.
+fn reach_it_has(entry: &Entry) -> Vec<(Reach, &'static str)> {
+    let mut reach = match entry.scope {
+        Scope::Machine => vec![
+            (
+                Reach::Schedules,
+                "one value for the machine, which every scheduled run reads too",
+            ),
+            (
+                Reach::Background,
+                "one value for the machine, which background turns, subagents and watches \
+                 read too",
+            ),
+        ],
+        Scope::Chat => vec![(
+            Reach::Background,
+            "the chat's background subagents, and the turns it takes by itself, run under the \
+             chat's own value",
+        )],
+        Scope::AppWindow => Vec::new(),
+    };
+    if every_chat_reads_it_at_each_call(entry) {
+        reach.push((
+            Reach::AllChatsNow,
+            "every open chat reads it at its next call",
+        ));
+    }
+    if matches!(&entry.store, Store::Config { key } if key == "BIOROUTER_MODE") {
+        reach.push((
+            Reach::LocalProviderRequests,
+            "Ollama and Llama Server read the mode at each request",
+        ));
+    }
+    reach
+}
+
+/// What is wrong with the reach `registry` states, given the entries left out of it.
+fn reach_problems(registry: &Registry, exempt: &[ReachesNothingElse]) -> Vec<String> {
     let mut problems = Vec::new();
-    let mut exempt = BTreeSet::new();
-    for (id, reason) in REACHES_NO_UNATTENDED_WORK {
-        if !exempt.insert(*id) {
+    let mut exempt_ids = BTreeSet::new();
+    for row in exempt {
+        let id = row.id;
+        if !exempt_ids.insert(id) {
             problems.push(format!("{id}: exempt twice"));
         }
-        if reason.trim().is_empty() {
+        if row.reason.trim().is_empty() {
             problems.push(format!("{id}: exempt with no reason"));
         }
         let Some(entry) = registry.entry(id) else {
@@ -2120,34 +2198,217 @@ fn every_loosening_names_the_unattended_work_it_reaches() {
         if !entry.reaches.is_empty() {
             problems.push(format!("{id}: names its reach and is exempt too"));
         }
-        if entry.scope == Scope::Machine
-            && matches!(entry.store, Store::Config { .. })
-            && matches!(
-                entry.effect,
-                Effect::NextTurn | Effect::NewChats | Effect::ThisChatAndNewChats
-            )
-        {
+        if no_reason_exempts(entry) {
             problems.push(format!(
-                "{id}: a machine configuration key read at the next turn or in new chats \
-                 reaches scheduled runs and background watches, which start both"
+                "{id}: exempt, but scheduled runs and background turns read it as every chat \
+                 does, so it names them"
+            ));
+        }
+        if matches!(entry.store, Store::Config { .. }) == row.key_read_in.is_empty() {
+            problems.push(format!(
+                "{id}: an exempt configuration key lists the files that read it, and nothing \
+                 else does"
             ));
         }
     }
     for entry in &registry.settings {
-        if asks_before_loosening(entry)
-            && entry.reaches.is_empty()
-            && !exempt.contains(entry.id.as_str())
-        {
+        let id = &entry.id;
+        if entry.reaches.contains(&Reach::AllChatsNow) && entry.effect != Effect::Now {
             problems.push(format!(
-                "{}: asks before a loosening and names neither what else it reaches nor why it \
-                 reaches nothing",
-                entry.id
+                "{id}: says it reaches every chat at once and takes effect \"{}\"",
+                entry.effect.phrase()
             ));
         }
+        if !asks_before_loosening(entry) || exempt_ids.contains(id.as_str()) {
+            continue;
+        }
+        if entry.reaches.is_empty() {
+            problems.push(format!(
+                "{id}: asks before a loosening and names neither what else it reaches nor why \
+                 it reaches nothing"
+            ));
+        }
+        for (reach, why) in reach_it_has(entry) {
+            if !entry.reaches.contains(&reach) {
+                problems.push(format!(
+                    "{id}: asks before a loosening and does not say it reaches {} ({why})",
+                    reach.phrase()
+                ));
+            }
+        }
     }
+    problems
+}
+
+/// What an approval says a loosening reaches is right, not only present (census of `reaches`).
+///
+/// Every entry whose rule asks before a loosening names its reach or sits in
+/// [`REACHES_NO_UNATTENDED_WORK`] with a reason, and the reach it names includes everything
+/// [`reach_it_has`] gives it: scheduled runs and background work for every machine-wide value,
+/// every chat at once for what each call reads (`permission.yaml`, the privacy records), local
+/// model requests for the approval mode, and background work for this chat's own limit.
+///
+/// S1's round 3 review found loosenings that named no reach; round 4 found this census taking
+/// any reach at all, so the tool permissions and both privacy entries said only "every chat at
+/// once", and `["all_chats_now"]` on the approval mode would have passed. The mutations are
+/// [`the_reach_census_refuses_a_wrong_reach`], so they run every time. By hand, the same one is:
+/// in `registry.json`, replace the approval mode's `reaches` with `["all_chats_now"]`, and this
+/// test fails naming `approvals.mode` three times (scheduled runs, background work, local model
+/// requests) and once for its effect.
+#[test]
+fn every_loosening_names_the_unattended_work_it_reaches() {
+    let problems = reach_problems(registry(), REACHES_NO_UNATTENDED_WORK);
     assert!(
         problems.is_empty(),
-        "loosenings with no stated reach:\n{}",
+        "loosenings whose stated reach is missing or wrong:\n{}",
         problems.join("\n")
     );
+}
+
+/// The reach census fails on every wrong reach it is there to catch, each tried on a copy of the
+/// registry: every entry that asks, with its reach emptied, replaced by "every chat at once"
+/// alone, or short of one value it has; and every entry no reason can exempt, exempted anyway.
+#[test]
+fn the_reach_census_refuses_a_wrong_reach() {
+    let problems_about = |id: &str, reaches: &[Reach], exempt: &[ReachesNothingElse]| {
+        let mut changed = registry().clone();
+        let entry = changed
+            .settings
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .expect("the entry");
+        entry.reaches = reaches.to_vec();
+        let about = format!("{id}: ");
+        reach_problems(&changed, exempt)
+            .into_iter()
+            .filter(|problem| problem.starts_with(&about))
+            .collect::<Vec<_>>()
+    };
+
+    // The mutation the review named.
+    let named = problems_about(
+        "approvals.mode",
+        &[Reach::AllChatsNow],
+        REACHES_NO_UNATTENDED_WORK,
+    );
+    assert_eq!(named.len(), 4, "{named:#?}");
+
+    let exempt_ids: BTreeSet<&str> = REACHES_NO_UNATTENDED_WORK
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    let mut tried = 0;
+    let mut never_exempt = BTreeSet::new();
+    for entry in &registry().settings {
+        if !asks_before_loosening(entry) || exempt_ids.contains(entry.id.as_str()) {
+            continue;
+        }
+        let mut wrong = vec![Vec::new()];
+        if entry.scope != Scope::AppWindow {
+            wrong.push(vec![Reach::AllChatsNow]);
+        }
+        for (missing, _) in reach_it_has(entry) {
+            wrong.push(
+                entry
+                    .reaches
+                    .iter()
+                    .copied()
+                    .filter(|reach| *reach != missing)
+                    .collect(),
+            );
+        }
+        for reaches in wrong {
+            tried += 1;
+            assert!(
+                !problems_about(&entry.id, &reaches, REACHES_NO_UNATTENDED_WORK).is_empty(),
+                "{}: the census takes {reaches:?}",
+                entry.id
+            );
+        }
+        if no_reason_exempts(entry) {
+            never_exempt.insert(entry.id.as_str());
+            let key_read_in: &[&str] = match entry.store {
+                Store::Config { .. } => &["biorouter/src/lib.rs"],
+                _ => &[],
+            };
+            let mut exempt = REACHES_NO_UNATTENDED_WORK.to_vec();
+            exempt.push(ReachesNothingElse {
+                id: entry.id.as_str(),
+                reason: "read only by applications",
+                key_read_in,
+            });
+            assert!(
+                !problems_about(&entry.id, &[], &exempt).is_empty(),
+                "{}: the census takes an exemption",
+                entry.id
+            );
+        }
+    }
+    assert!(tried > 150, "only {tried} wrong reaches were tried");
+    for id in [
+        "approvals.mode",
+        "approvals.tool_permission",
+        "approvals.smart_permission",
+        "privacy.tiers",
+        "privacy.mixing",
+        "usage.monthly_limit",
+        "usage.chat_default_limit",
+        "capabilities.dictionary",
+        "app_sdk.pii_guardrail",
+        "app_sdk.encrypted_vault",
+        "app_sdk.output_retries",
+    ] {
+        assert!(never_exempt.contains(id), "{id} can be exempted");
+    }
+}
+
+/// A configuration key that reaches no unattended work is read only in the files its exemption
+/// names, so the reason stays a claim about code this test has seen.
+#[test]
+fn an_exempt_key_is_read_only_where_its_reason_says() {
+    for row in REACHES_NO_UNATTENDED_WORK {
+        let Some(Store::Config { key }) = registry().entry(row.id).map(|entry| &entry.store) else {
+            continue;
+        };
+        // `config_value!(KEY, T)` reads through `get_key()`, so the case of the name varies.
+        let key = key.to_ascii_lowercase();
+        let found: BTreeSet<String> = WORKSPACE_SOURCE
+            .files
+            .iter()
+            .filter(|(_, code)| code.to_ascii_lowercase().contains(&key))
+            .map(|(shown, _)| shown.replace('\\', "/"))
+            .collect();
+        let named: BTreeSet<String> = row
+            .key_read_in
+            .iter()
+            .map(|file| file.to_string())
+            .collect();
+        assert_eq!(
+            found, named,
+            "{}: check that its reason still holds in every file that reads it ({})",
+            row.id, row.reason
+        );
+    }
+}
+
+/// Project instruction files are read each time a chat's instructions are built, which is every
+/// turn (`SystemPromptBuilder::with_hints`, from `prepare_tools_and_prompt`), so a change reaches the
+/// chats already open. The entry said "new chats", which understated a loosening on its card.
+#[test]
+fn the_instruction_file_names_take_effect_at_the_next_turn() {
+    let entry = registry()
+        .entry("advanced.context_file_names")
+        .expect("the context file names entry");
+    let read_in: Vec<&str> = WORKSPACE_SOURCE
+        .files
+        .iter()
+        .filter(|(_, code)| code.contains("\"CONTEXT_FILE_NAMES\""))
+        .map(|(shown, _)| shown.as_str())
+        .collect();
+    assert_eq!(read_in.len(), 1, "{read_in:?}");
+    assert!(
+        read_in[0].ends_with("prompt_manager.rs"),
+        "the key is read in {read_in:?}, so check when a change takes effect"
+    );
+    assert_eq!(entry.effect, Effect::NextTurn);
 }
