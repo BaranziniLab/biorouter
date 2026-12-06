@@ -139,6 +139,15 @@ pub struct DeleteExtensionPackageParams {
     pub registry_ids: Vec<String>,
 }
 
+/// The arguments of `update_coding_agent_cli`: which CLI. The command itself is
+/// fixed per CLI and never comes from the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCodingAgentCliParams {
+    /// `codex` or `claude_code`.
+    pub agent: String,
+}
+
 /// Uninstall an extension that the marketplace cannot name (#164).
 ///
 /// ⚠ **Keyed on the INSTALLED NAME, and that is the whole point of the tool.**
@@ -350,6 +359,11 @@ pub const BROWSE_MARKETPLACE_EXTENSIONS_TOOL_NAME: &str = "browse_marketplace_ex
 pub const SEARCH_MARKETPLACE_EXTENSIONS_TOOL_NAME: &str = "search_marketplace_extensions";
 pub const DELETE_EXTENSION_PACKAGE_TOOL_NAME: &str = "delete_extension_package";
 pub const REMOVE_EXTENSION_TOOL_NAME: &str = "remove_extension";
+pub const UPDATE_CODING_AGENT_CLI_TOOL_NAME: &str = "update_coding_agent_cli";
+pub const UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE: &str =
+    "extensionmanager__update_coding_agent_cli";
+/// How long the update card waits for a person.
+const CODING_AGENT_UPDATE_APPROVAL_TTL: Duration = Duration::from_secs(5 * 60);
 pub const MANAGE_EXTENSIONS_TOOL_NAME_COMPLETE: &str = "extensionmanager__manage_extensions";
 
 /// The risk an install declares: it writes and destroys nothing, which is how
@@ -735,6 +749,42 @@ impl InstallRetry {
                 .settle(&retry.ticket, report, cancelled);
         }
     }
+}
+
+/// The card a CLI update parks: the fixed command, which binary it runs as and
+/// the version it reports now. Proof-backed, so neither Auto mode, an "Always
+/// allow" answer nor a coding-agent child's bridge can grant it.
+fn coding_agent_update_approval_request(
+    kind: crate::providers::coding_agent::CodingAgentKind,
+    exe: &std::path::Path,
+    version: Option<&str>,
+) -> crate::pending_user_action::UserActionRequest {
+    let current = match version {
+        Some(version) => format!("{version}, {}", exe.display()),
+        None => exe.display().to_string(),
+    };
+    crate::pending_user_action::UserActionRequest::ToolApproval(
+        crate::pending_user_action::ToolApprovalRequest {
+            tool_name: UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE.to_owned(),
+            arguments: serde_json::json!({
+                "agent": kind.provider_id(),
+                "command": kind.update_command(),
+                "path": exe.display().to_string(),
+                "version": version,
+            })
+            .as_object()
+            .expect("coding-agent update approval is an object")
+            .clone(),
+            prompt: Some(format!(
+                "Allow Biorouter to run `{}`, which updates {} ({current})?",
+                kind.update_command(),
+                kind.display_name(),
+            )),
+            risk: Some(crate::permission::tool_risk::ToolRisk::Medium),
+            preview: None,
+            requires_user_proof: true,
+        },
+    )
 }
 
 fn extension_enable_approval_request(
@@ -2621,6 +2671,7 @@ impl ExtensionManagerClient {
                 - install_extension: Install an exact trusted registry id after user approval
                 - delete_extension_package: Permanently delete one or several validated marketplace packages after one user approval
                 - remove_extension: Permanently remove one or several installed extensions by installed name, marketplace or not
+                - update_coding_agent_cli: Update the Codex or Claude Code CLI with its own updater after user approval, when a newer model is missing from its list
                 - list_resources/read_resource: Resource tools, when they are advertised for the current session
 
                 When you lack the tools needed to complete a task, use search_available_extensions first
@@ -3197,6 +3248,64 @@ impl ExtensionManagerClient {
         }
     }
 
+    /// Update a coding-agent CLI with the vendor's own updater, after a
+    /// person's proof-backed approval of this one run.
+    ///
+    /// The command is fixed per CLI (`codex update`, `claude update`); the
+    /// only argument names which CLI. Nothing persists from the answer: an
+    /// "Always allow" approves this run and the next call asks again.
+    async fn handle_update_coding_agent_cli(
+        &self,
+        arguments: Option<JsonObject>,
+        session_id: String,
+        cancel: CancellationToken,
+    ) -> Result<Vec<Content>, ExtensionManagerToolError> {
+        use crate::providers::coding_agent::{discovery, update, CodingAgentKind};
+
+        let arguments = arguments.ok_or(ExtensionManagerToolError::MissingParameter {
+            param_name: "arguments".to_owned(),
+        })?;
+        let params: UpdateCodingAgentCliParams = serde_json::from_value(Value::Object(arguments))?;
+        let kind = CodingAgentKind::from_provider_id(params.agent.trim()).ok_or_else(|| {
+            ExtensionManagerToolError::OperationFailed {
+                message: "`agent` is `codex` or `claude_code`.".to_owned(),
+            }
+        })?;
+        let exe = update::resolve(kind).ok_or_else(|| {
+            ExtensionManagerToolError::OperationFailed {
+                message: format!("{}. Nothing was updated.", kind.not_installed_summary()),
+            }
+        })?;
+        let version =
+            discovery::version_line(kind, &exe, None, Duration::from_secs(10)).await;
+        await_extension_change_approval(
+            crate::pending_user_action::PendingUserActions::global(),
+            &session_id,
+            coding_agent_update_approval_request(kind, &exe, version.as_deref()),
+            CODING_AGENT_UPDATE_APPROVAL_TTL,
+            Some(&cancel),
+        )
+        .await?;
+        if cancel.is_cancelled() {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: format!("The {} update was stopped; nothing was run.", kind.display_name()),
+            });
+        }
+        let report = update::update_cli(kind, cancel).await;
+        let body = serde_json::json!({
+            "summary": report.summary(),
+            "report": report,
+        });
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| report.summary());
+        if report.result.succeeded() {
+            Ok(vec![Content::text(text)])
+        } else {
+            // A failed, stopped or busy update is an error result, so the model
+            // does not read it as done.
+            Err(ExtensionManagerToolError::OperationFailed { message: text })
+        }
+    }
+
     async fn handle_delete_extension_package(
         &self,
         arguments: Option<JsonObject>,
@@ -3750,6 +3859,16 @@ impl McpClientTrait for ExtensionManagerClient {
                 )
                 .await
             }
+            // Changes software on the machine, so a person approves every run.
+            // The cancellation token is the turn's Stop: it ends the updater.
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME => {
+                self.handle_update_coding_agent_cli(
+                    arguments,
+                    meta.session_id.clone(),
+                    _cancellation_token.clone(),
+                )
+                .await
+            }
             // #164. Carries the admitted capability for the same reason its
             // marketplace sibling does: the removal runs inside the driven
             // future, and a fresh sample there would let a Public-admitted call
@@ -3961,6 +4080,25 @@ impl ExtensionManagerClient {
                 destructive_hint: Some(true),
                 idempotent_hint: Some(false),
                 open_world_hint: Some(false),
+            }),
+            Tool::new(
+                UPDATE_CODING_AGENT_CLI_TOOL_NAME.to_owned(),
+                "Update the Codex or Claude Code CLI (`agent`: `codex` or `claude_code`) with the vendor's own updater, after the user's proof-backed approval. Newer models arrive with newer CLIs: use it when a model the user wants is missing from the CLI's list. The result names the version before and after and the models the CLI lists now."
+                    .to_owned(),
+                Arc::new(
+                    serde_json::to_value(schema_for!(UpdateCodingAgentCliParams))
+                        .expect("Failed to serialize schema")
+                        .as_object()
+                        .expect("Schema must be an object")
+                        .clone(),
+                ),
+            )
+            .annotate(ToolAnnotations {
+                title: Some("Update a coding-agent CLI".to_owned()),
+                read_only_hint: Some(false),
+                destructive_hint: Some(false),
+                idempotent_hint: Some(false),
+                open_world_hint: Some(true),
             }),
         ]);
         }
@@ -8004,6 +8142,8 @@ mod proof_gated_roster_tests {
             // it either — advertised-and-always-refused is the state SD-8 exists
             // to prevent.
             REMOVE_EXTENSION_TOOL_NAME,
+            // Changes software on the machine behind the same kind of card.
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME,
         ] {
             assert!(
                 !offered.contains(&withheld.to_string()),
@@ -8037,6 +8177,7 @@ mod proof_gated_roster_tests {
             INSTALL_EXTENSION_TOOL_NAME,
             DELETE_EXTENSION_PACKAGE_TOOL_NAME,
             REMOVE_EXTENSION_TOOL_NAME,
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME,
         ] {
             assert!(
                 offered.contains(&proof_backed.to_string()),
@@ -8044,7 +8185,7 @@ mod proof_gated_roster_tests {
             );
         }
         // The gate removes exactly those entries and nothing else.
-        assert_eq!(offered.len(), names(false).len() + 3);
+        assert_eq!(offered.len(), names(false).len() + 4);
     }
 }
 

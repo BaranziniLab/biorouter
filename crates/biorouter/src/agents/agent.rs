@@ -1354,6 +1354,12 @@ const CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS: &[&str] = &[
     "extensionmanager__install_extension",
     "extensionmanager__delete_extension_package",
     "extensionmanager__remove_extension",
+    // A Claude Code or Codex chat may ask for its own CLI to be updated. The
+    // tool parks its proof-backed card on Biorouter's side after the call
+    // arrives, so neither the child's own approval nor its bypass mode can
+    // stand in for the person (`bridge.rs`,
+    // `update_bridge_cannot_approve_a_cli_update_without_a_person`).
+    "extensionmanager__update_coding_agent_cli",
 ];
 
 // Every Crew tool, by the owner's rulings: D3 (2026-11-06) gave a Claude Code or Codex chat
