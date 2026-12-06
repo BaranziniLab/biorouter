@@ -3,7 +3,10 @@ use crate::commands::session_watch::cards;
 use crate::daemon_client::{CrewClient, DaemonEventStream, DaemonRefusal};
 use crate::session::APPROVAL_EXPIRED;
 use anyhow::{bail, ensure, Context, Result};
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
+use biorouter::conversation::message::{
+    ActionRequiredData, Message, MessageContent, ProviderCardLine, SecretDestination,
+    SecretFieldKind, SecretKeyRequest,
+};
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEventKind,
     KeyModifiers,
@@ -959,9 +962,83 @@ impl Conversation {
             "Unsupported secret request {}: expected 1–32 fields",
             safe_text(id)
         );
-        self.notice(&format!("{}\nCredential destination: {}\nValues are hidden and sent only to the daemon credential endpoint.", prompt, serde_json::to_string(&destination)?))?;
+        // A provider's card (Models PR 4) names who the key is for and where it goes, from the
+        // daemon's registry line; an extension's card names its destination as before.
+        let provider_card = matches!(destination, SecretDestination::Provider { .. });
+        let mut heading = vec![prompt];
+        match &destination {
+            SecretDestination::Provider { line, .. } => heading.extend(provider_card_heading(line)),
+            other => heading.push(format!(
+                "Credential destination: {}",
+                serde_json::to_string(other)?
+            )),
+        }
+        heading
+            .push("Values are hidden and sent only to the daemon credential endpoint.".to_string());
+        self.notice_lines(&heading)?;
         let mut secrets = SecretValues(Map::new());
-        let values = &mut secrets.0;
+        loop {
+            if !self.ask_secret_values(&keys, &mut secrets.0, id).await? {
+                return Ok(Interaction::Continue);
+            }
+            let mut save_anyway = false;
+            loop {
+                let status = self
+                    .submit_secret_values(id, &secrets.0, save_anyway)
+                    .await?;
+                match status["status"].as_str() {
+                    Some("configured") => {
+                        self.notice("The daemon confirmed credential configuration; no values were added to the conversation.")?;
+                        return Ok(Interaction::Continue);
+                    }
+                    Some("unknown") => {
+                        self.notice("The credential request is no longer pending; the daemon did not confirm configuration.")?;
+                        return Ok(Interaction::Continue);
+                    }
+                    // The provider refused the key: nothing was saved and the card is still
+                    // open, so the person types it again (Esc cancels).
+                    Some("rejected") if provider_card => {
+                        let mut lines =
+                            vec![status["sentence"].as_str().unwrap_or_default().to_string()];
+                        if let Some(detail) = status["detail"].as_str() {
+                            lines.push(format!("The provider said: {detail}"));
+                        }
+                        self.notice_lines(&lines)?;
+                        break;
+                    }
+                    // The address did not answer: save anyway, or type the values again.
+                    Some("unreachable") if provider_card && !save_anyway => {
+                        self.notice(status["sentence"].as_str().unwrap_or_default())?;
+                        let answer = terminal_input(
+                            "Save anyway without checking? [y/N] ",
+                            false,
+                            8,
+                            None,
+                            None,
+                            None,
+                        )
+                        .await?;
+                        if answer.is_some_and(|answer| answer.trim().eq_ignore_ascii_case("y")) {
+                            save_anyway = true;
+                            continue;
+                        }
+                        break;
+                    }
+                    _ => bail!("Credential configuration was not confirmed; inspect the request in the desktop"),
+                }
+            }
+        }
+    }
+
+    /// Asks for each of a credential card's fields into `values`, which it clears first.
+    /// `false` when the person cancelled, after the cancellation was posted.
+    async fn ask_secret_values(
+        &self,
+        keys: &[SecretKeyRequest],
+        values: &mut Map<String, Value>,
+        id: &str,
+    ) -> Result<bool> {
+        erase_values(values);
         for key in keys {
             ensure!(
                 !key.key.is_empty() && key.key.len() <= 256 && !values.contains_key(&key.key),
@@ -977,7 +1054,16 @@ impl Conversation {
                     " (optional)"
                 }
             );
-            let Some(secret) = terminal_input(&label, true, 4096, None, None, None).await? else {
+            // A provider card's setting or address is shown in clear and starts with the
+            // value the daemon put in its hint; a key is hidden and never seeded.
+            let shown = key
+                .hint
+                .as_ref()
+                .filter(|hint| hint.kind != SecretFieldKind::Secret);
+            let initial = shown.and_then(|hint| hint.value.as_deref());
+            let Some(secret) =
+                terminal_input(&label, shown.is_none(), 4096, initial, None, None).await?
+            else {
                 erase_values(values);
                 self.client
                     .request(
@@ -986,7 +1072,7 @@ impl Conversation {
                         Some(json!({"id":id,"cancelled":true})),
                     )
                     .await?;
-                return Ok(Interaction::Continue);
+                return Ok(false);
             };
             ensure!(
                 !key.required || !secret.is_empty(),
@@ -994,29 +1080,38 @@ impl Conversation {
                 safe_text(id)
             );
             if !secret.is_empty() {
-                values.insert(key.key, Value::String(secret.to_string()));
+                values.insert(key.key.clone(), Value::String(secret.to_string()));
             }
         }
-        let mut body = Map::new();
-        body.insert("id".into(), json!(id));
-        body.insert("values".into(), Value::Object(std::mem::take(values)));
-        body.insert("cancelled".into(), json!(false));
+        Ok(true)
+    }
+
+    /// Posts a credential card's values (`collect_secrets`). The values travel only in this
+    /// request body; the reply carries a status and key names, never a value.
+    async fn submit_secret_values(
+        &self,
+        id: &str,
+        values: &Map<String, Value>,
+        save_anyway: bool,
+    ) -> Result<Value> {
+        let mut body = SecretValues(Map::new());
+        body.0.insert("id".into(), json!(id));
+        body.0
+            .insert("values".into(), Value::Object(values.clone()));
+        body.0.insert("cancelled".into(), json!(false));
+        if save_anyway {
+            body.0.insert("saveAnyway".into(), json!(true));
+        }
         // The transport owns ordinary JSON/byte copies; complete memory erasure is not promised.
         let result = self
             .client
             .request(
                 "POST",
                 "/action-required/secrets",
-                Some(Value::Object(body)),
+                Some(Value::Object(std::mem::take(&mut body.0))),
             )
             .await;
-        let result = result.map_err(|_| anyhow::anyhow!("Credential submission was not confirmed; inspect the request in the desktop. No values were added to the conversation"))?;
-        match result["status"].as_str() {
-            Some("configured") => self.notice("The daemon confirmed credential configuration; no values were added to the conversation.")?,
-            Some("unknown") => self.notice("The credential request is no longer pending; the daemon did not confirm configuration.")?,
-            _ => bail!("Credential configuration was not confirmed; inspect the request in the desktop"),
-        }
-        Ok(Interaction::Continue)
+        result.map_err(|_| anyhow::anyhow!("Credential submission was not confirmed; inspect the request in the desktop. No values were added to the conversation"))
     }
 
     async fn elicitation(&self, id: &str, prompt: &str, schema: &Value) -> Result<Interaction> {
@@ -1338,6 +1433,29 @@ impl Drop for SecretValues {
         erase_values(&mut self.0);
     }
 }
+/// A provider card's heading in the terminal (Models PR 4): the provider, its tier and
+/// institutions, where the key goes, and the daemon's note when the address is not the default.
+fn provider_card_heading(line: &ProviderCardLine) -> Vec<String> {
+    let tier = if line.tier == "private" {
+        "Private"
+    } else {
+        "Public"
+    };
+    let who = std::iter::once(tier.to_string())
+        .chain(line.institutions.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut lines = vec![
+        format!("{} ({who})", line.display_name),
+        match &line.host {
+            Some(host) => format!("Sends requests to {host}."),
+            None => "Runs through its own program; Biorouter sends it no key.".to_string(),
+        },
+    ];
+    lines.extend(line.note.clone());
+    lines
+}
+
 fn erase_values(values: &mut Map<String, Value>) {
     use zeroize::Zeroize;
     for value in values.values_mut() {

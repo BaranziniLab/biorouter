@@ -215,6 +215,14 @@ fn print_summary(view: &checks::CheckJobView, names: &HashMap<String, String>) -
     failed
 }
 
+/// `biorouter models setup <provider>` (Models PR 4): the key at a hidden prompt, saved once
+/// the provider accepts it (`biorouter configure --provider … --secret-stdin`), then the check.
+/// A chat in the terminal names this command, because a key is never typed into a chat.
+pub async fn handle_models_setup(provider: String) -> Result<()> {
+    super::configure::handle_configure_provider_secret(provider.clone()).await?;
+    handle_models_check(vec![provider], false).await
+}
+
 /// `biorouter models check [--yes] [TARGET...]`.
 pub async fn handle_models_check(named: Vec<String>, yes: bool) -> Result<()> {
     let rows = status::rows().await;
