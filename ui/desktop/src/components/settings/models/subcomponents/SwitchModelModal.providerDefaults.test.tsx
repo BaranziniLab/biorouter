@@ -15,6 +15,7 @@ const MODELS = [
 const mocks = vi.hoisted(() => ({
   getProviders: vi.fn(),
   getProviderModels: vi.fn(),
+  codingAgentCatalog: vi.fn(),
   read: vi.fn(),
   changeModel: vi.fn(),
   currentProvider: 'anthropic' as string,
@@ -35,6 +36,11 @@ vi.mock('../../../ModelAndProviderContext', () => ({
     currentModel: mocks.currentModel,
     currentProvider: mocks.currentProvider,
   }),
+}));
+
+vi.mock('../../../../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../api')>()),
+  codingAgentCatalog: mocks.codingAgentCatalog,
 }));
 
 vi.mock('../predefinedModelsUtils', () => ({
@@ -86,22 +92,45 @@ beforeEach(() => {
   mocks.changeModel.mockResolvedValue(true);
 });
 
+function codexProvider(): ProviderDetails {
+  const codex = versaProvider(['gpt-6.2-sol', 'gpt-6-sol']);
+  codex.name = 'codex';
+  codex.metadata.name = 'codex';
+  codex.metadata.display_name = 'Codex';
+  codex.metadata.default_model = 'gpt-6.2-sol';
+  codex.metadata.tier = 'public';
+  codex.metadata.live_model_catalogue = true;
+  codex.metadata.allows_unlisted_models = true;
+  codex.resolved_tier = 'public';
+  return codex;
+}
+
+function catalog(
+  rows: Array<{ id: string; cliDefault?: boolean; upgrade?: string }>,
+  rest: Record<string, unknown> = {}
+) {
+  return {
+    data: {
+      models: rows.map((row) => ({ efforts: [], cliDefault: false, ...row })),
+      source: 'live',
+      ...rest,
+    },
+  };
+}
+
 describe('SwitchModelModal provider defaults', () => {
   it('uses the Codex account default instead of the bundled default', async () => {
-    const codex = versaProvider(['gpt-6-astra', 'gpt-6-sol']);
-    codex.name = 'codex';
-    codex.metadata.name = 'codex';
-    codex.metadata.display_name = 'Codex';
-    codex.metadata.default_model = 'gpt-6-astra';
-    codex.metadata.tier = 'public';
-    codex.resolved_tier = 'public';
-    mocks.getProviders.mockResolvedValue([codex]);
-    mocks.getProviderModels.mockResolvedValue(['gpt-6-sol']);
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog.mockResolvedValue(catalog([{ id: 'gpt-6-sol', cliDefault: true }]));
     openPicker('codex');
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Select model' })).toBeEnabled());
     expect(screen.getByText('GPT-6 Sol')).toBeInTheDocument();
-    expect(mocks.getProviderModels).toHaveBeenCalledWith('codex');
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { provider: 'codex' } })
+    );
+    expect(mocks.getProviderModels).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('switch-model-catalog-note')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Select model' }));
 
     await waitFor(() =>
@@ -111,6 +140,30 @@ describe('SwitchModelModal provider defaults', () => {
         expect.any(Object)
       )
     );
+  });
+
+  it('says when the Codex list is from the last sign-in, and marks older rows', async () => {
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog.mockResolvedValue(
+      catalog(
+        [
+          { id: 'gpt-6.2-sol', cliDefault: true },
+          { id: 'gpt-5.6-sol', upgrade: 'gpt-6-sol' },
+        ],
+        { source: 'previous', reason: 'signed_out' }
+      )
+    );
+    openPicker('codex');
+
+    expect(await screen.findByTestId('switch-model-catalog-note')).toHaveTextContent(
+      'Codex is not signed in, so this is the list from your last sign-in.'
+    );
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'ArrowDown' });
+    const options = await screen.findAllByRole('option');
+    const older = options.find((option) => option.textContent?.includes('gpt-5.6-sol'));
+    expect(older).toHaveTextContent('Older');
+    expect(options[0]).not.toHaveTextContent('Older');
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'Escape' });
   });
 
   it('selects the declared default when it is available later in the provider catalogue', async () => {
@@ -190,6 +243,7 @@ function copilotProvider(): ProviderDetails {
   provider.metadata.display_name = 'GitHub Copilot';
   provider.metadata.default_model = 'gpt-5.3-codex';
   provider.metadata.allows_unlisted_models = true;
+  provider.metadata.live_model_catalogue = true;
   provider.metadata.tier = 'public';
   provider.resolved_tier = 'public';
   return provider;

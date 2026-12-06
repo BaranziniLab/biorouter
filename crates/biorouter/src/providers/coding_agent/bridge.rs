@@ -3826,6 +3826,227 @@ mod tests {
         )
     }
 
+    /// Forwards a bridged call to a real Extension Manager client, so the card
+    /// the update tool parks is the tool's own, not a stand-in's.
+    struct ExtensionManagerToolDispatch {
+        client: crate::agents::extension_manager_extension::ExtensionManagerClient,
+        // Keeps the manager the client points at alive for the test.
+        _manager: Arc<crate::agents::extension_manager::ExtensionManager>,
+    }
+
+    #[async_trait::async_trait]
+    impl BridgeToolDispatch for ExtensionManagerToolDispatch {
+        async fn dispatch(
+            &self,
+            session_id: &str,
+            call: CallToolRequestParams,
+            capability: CallCapability,
+            cancel: CancellationToken,
+        ) -> Result<CallToolResult, String> {
+            use crate::agents::mcp_client::McpClientTrait;
+            let name = call
+                .name
+                .strip_prefix("extensionmanager__")
+                .unwrap_or(&call.name)
+                .to_string();
+            self.client
+                .call_tool(
+                    &name,
+                    call.arguments,
+                    crate::agents::mcp_client::McpMeta::new(session_id, capability),
+                    cancel,
+                )
+                .await
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    /// Decision 4 and review M10: a Claude Code or Codex chat may ASK for its
+    /// CLI to be updated, but only a person can allow it. The bridged call in
+    /// Completely Autonomous mode reaches the real tool, which parks its own
+    /// proof-backed card on Biorouter's side; an unproven answer (any door that
+    /// cannot prove a person, the bridge's included) is refused and the updater
+    /// never starts; a proven allow runs it once; and an "Always allow" leaves
+    /// no rule, so the next call asks again.
+    #[tokio::test]
+    async fn update_bridge_cannot_approve_a_cli_update_without_a_person() {
+        use crate::pending_user_action::{DecisionAuthority, ResolveOutcome};
+        use crate::permission::Permission;
+        use crate::providers::coding_agent::update;
+
+        let _serial = update::UPDATE_TEST_LOCK.lock().await;
+        let _guard = path_jail_lock().await;
+        let root = tempfile::tempdir().unwrap();
+        let starts = root.path().join("starts");
+        let exe = root.path().join("codex");
+        crate::providers::coding_agent::test_support::write_script(
+            &exe,
+            &format!(
+                "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'codex-cli 1.0.0'; exit 0; fi\n\
+                 if [ \"$1\" = \"update\" ]; then echo started >> '{}'; echo 'no network' >&2; exit 1; fi\n\
+                 exit 3\n",
+                starts.display()
+            ),
+        );
+        let start_count = || {
+            std::fs::read_to_string(&starts)
+                .map(|text| text.lines().count())
+                .unwrap_or(0)
+        };
+
+        let manager = Arc::new(
+            crate::agents::extension_manager::ExtensionManager::new_without_provider(
+                root.path().to_path_buf(),
+            ),
+        );
+        let client = crate::agents::extension_manager_extension::ExtensionManagerClient::new(
+            crate::agents::extension::PlatformExtensionContext {
+                extension_manager: Some(Arc::downgrade(&manager)),
+                session_manager: manager.get_context().session_manager.clone(),
+            },
+        )
+        .unwrap();
+        let permissions = Arc::new(crate::config::permission::PermissionManager::new(
+            root.path().join("permissions"),
+        ));
+        let mut inspections = ToolInspectionManager::new();
+        inspections.add_inspector(Box::new(
+            crate::permission::permission_inspector::PermissionInspector::new(
+                Arc::new(ToolRiskRegistry::new()),
+                Arc::clone(&permissions),
+                Arc::new(crate::managed::ManagedPolicy::empty()),
+                Arc::new(tokio::sync::Mutex::new(None)),
+            ),
+        ));
+        let tool =
+            crate::agents::extension_manager_extension::UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE;
+        let grant = Arc::new(BridgeGrant::new(
+            session_named(&format!("update-bridge-{}", uuid::Uuid::new_v4())),
+            BioRouterMode::Auto,
+            Arc::new(ExtensionManagerToolDispatch {
+                client,
+                _manager: manager,
+            }) as Arc<dyn BridgeToolDispatch>,
+            Arc::new(inspections),
+            test_capability(),
+            vec![Tool::new(
+                tool,
+                "update a coding-agent CLI",
+                serde_json::Map::new(),
+            )],
+            Conversation::new_unvalidated(vec![]),
+            None,
+            no_hooks(),
+            None,
+            Arc::new(ToolRiskRegistry::new()),
+        ));
+        let session = grant.session.id.clone();
+        let call = || CallToolRequestParams {
+            name: tool.into(),
+            arguments: Some(
+                serde_json::json!({ "agent": "codex" })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            ),
+            meta: None,
+            task: None,
+        };
+        let run = |grant: Arc<BridgeGrant>| {
+            let exe = exe.clone();
+            let call = call();
+            tokio::spawn(update::with_binary_for_tests(exe, async move {
+                grant.call(call).await
+            }))
+        };
+
+        // 1. Unproven, then proven.
+        let running = run(Arc::clone(&grant));
+        let id = approval_card_id(&session).await;
+        let Some(UserActionRequest::ToolApproval(request)) = PendingUserActions::global().peek(&id)
+        else {
+            panic!("expected a tool approval");
+        };
+        assert!(request.requires_user_proof, "the card must need a person");
+        assert!(
+            request
+                .prompt
+                .as_deref()
+                .is_some_and(|prompt| prompt.contains("`codex update`")
+                    && prompt.contains("codex-cli 1.0.0")),
+            "{:?}",
+            request.prompt
+        );
+        let unproven = PendingUserActions::global().resolve_in_session(
+            &session,
+            &id,
+            UserActionOutcome::Approved {
+                permission: Permission::AllowOnce,
+            },
+            DecisionAuthority::unproven(),
+        );
+        assert_eq!(unproven, ResolveOutcome::Unproven);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(
+            start_count(),
+            0,
+            "an unproven allow must not start the updater"
+        );
+        assert!(PendingUserActions::global().is_pending(&id));
+        assert_eq!(
+            memory_bridge_answer(&session, &id, Permission::AllowOnce),
+            ResolveOutcome::Delivered
+        );
+        let answered = tokio::time::timeout(Duration::from_secs(20), running)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let text = answered.content[0].as_text().expect("text").text.clone();
+        assert!(text.contains("could not update itself"), "{text}");
+        assert_eq!(start_count(), 1);
+
+        // 2. "Always allow" approves this run only: the next call asks again.
+        let running = run(Arc::clone(&grant));
+        let id = approval_card_id(&session).await;
+        assert_eq!(
+            memory_bridge_answer(&session, &id, Permission::AlwaysAllow),
+            ResolveOutcome::Delivered
+        );
+        tokio::time::timeout(Duration::from_secs(20), running)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(start_count(), 2);
+        let running = run(Arc::clone(&grant));
+        let next = approval_card_id(&session).await;
+        assert_ne!(next, id, "a new card, not a remembered answer");
+        assert_eq!(start_count(), 2);
+        PendingUserActions::global().resolve_in_session(
+            &session,
+            &next,
+            UserActionOutcome::Denied {
+                permission: Permission::DenyOnce,
+            },
+            DecisionAuthority::unproven(),
+        );
+        let denied = tokio::time::timeout(Duration::from_secs(20), running)
+            .await
+            .unwrap()
+            .unwrap();
+        let denied_text = match &denied {
+            Ok(result) => result.content[0].as_text().expect("text").text.clone(),
+            Err(error) => error.clone(),
+        };
+        assert!(denied_text.contains("not made"), "{denied_text}");
+        assert_eq!(
+            start_count(),
+            2,
+            "a denial lands from anywhere and runs nothing"
+        );
+    }
+
     #[tokio::test]
     async fn memory_bridge_preserves_the_finding_and_requires_a_persons_proof() {
         use crate::pending_user_action::{DecisionAuthority, ResolveOutcome};

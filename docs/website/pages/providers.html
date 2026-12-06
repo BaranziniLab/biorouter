@@ -76,13 +76,13 @@ biorouter models local list</code></pre>
   <thead><tr><th>Agent and CLI name</th><th>Default model</th><th>Plan</th></tr></thead>
   <tbody>
     <tr><td><strong>Claude Code</strong><br><code>claude_code</code></td><td><code>claude-opus-5-5</code></td><td>A Claude Pro or Max plan</td></tr>
-    <tr><td><strong>Codex</strong><br><code>codex</code></td><td><code>gpt-6-astra</code></td><td>A ChatGPT plan</td></tr>
+    <tr><td><strong>Codex</strong><br><code>codex</code></td><td><code>gpt-6.2-sol</code></td><td>A ChatGPT plan</td></tr>
   </tbody>
 </table></div>
 <p>The Claude Code picker lists Claude Opus 5.5 (the default), Sonnet 5.5, Haiku 5.5, Fable 5.2, Fable 5.1, Sonnet 5 and Haiku 4.5. Older models such as <code>claude-opus-5</code> are not listed but still work: choose <strong>Enter a model not listed…</strong> and type the name. Some newer models need a newer <code>claude</code> than the default does: Sonnet 5.5 needs 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321. An older <code>claude</code> refuses such a model, and Biorouter shows that refusal as Claude Code wrote it.</p>
-<p>The Codex picker shows the models your ChatGPT account offers, read from <code>codex</code> itself. If it cannot read them, it lists GPT-6 Astra (the default), GPT-6 Sol and GPT-6 Luna, then GPT-5.6 Sol, GPT-5.6 Terra and GPT-5.6 Luna. GPT-6 Sol and GPT-6 Luna need <code>codex-cli</code> 0.156.1 or newer. An older one refuses them as if the account could not use them, so Biorouter adds the version they need to that message.</p>
+<p>The Codex picker shows every model your ChatGPT account offers, read from <code>codex</code> itself, with GPT-6.2 Sol first when your account lists it and Codex's own default first when it does not. If it cannot read them, it shows the list from your last sign-in, or else a built-in list read from <code>codex-cli</code> 0.174.0: GPT-6.2 Sol (the default), GPT-6.2 Astra, GPT-6.1 Terra, GPT-6.1 Sol, GPT-6 Astra, GPT-6 Sol, GPT-6 Luna and GPT-5.6 Luna. Newer models arrive with a newer <code>codex</code>: the <strong>Update</strong> button on the Codex row runs <code>codex update</code> after you approve it, and the picker then reads the new list. GPT-6 Sol and GPT-6 Luna need <code>codex-cli</code> 0.156.1 or newer. An older one refuses them as if the account could not use them, so Biorouter adds the version they need to that message.</p>
 <ol class="steps">
-  <li><strong>Install the tool yourself</strong> Biorouter shows the command for your system but does not run it. The defaults above need <code>claude</code> 2.1.280 or newer and <code>codex-cli</code> 0.153.4 or newer.
+  <li><strong>Install the tool yourself</strong> Biorouter shows the command for your system but does not run it. The Claude Code default needs <code>claude</code> 2.1.280 or newer. The Codex default, GPT-6.2 Sol, was checked on <code>codex-cli</code> 0.174.0; if an older <code>codex</code> does not offer it, update the CLI.
 <pre><code># Claude Code on macOS and Linux
 curl -fsSL https://claude.ai/install.sh | bash
 # Claude Code on Windows

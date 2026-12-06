@@ -21,7 +21,12 @@ import {
   isCodingAgentProviderId,
   saveCodingAgentCommand,
 } from '../../../onboarding/codingAgentControls';
-import Model, { getProviderMetadata, fetchModelsForProviders } from '../modelInterface';
+import Model, {
+  codingAgentCatalogNote,
+  fetchModelsForProviders,
+  getProviderMetadata,
+} from '../modelInterface';
+import { agentCopy } from '../../../onboarding/copy';
 import { getPredefinedModelsFromEnv, shouldShowPredefinedModels } from '../predefinedModelsUtils';
 import { pickerFitLabel } from '../localModelMemory';
 import { stateWord } from '../localModelFacts';
@@ -48,6 +53,7 @@ import './model-dialogs.css';
 import {
   llamacppStatus,
   ProviderType,
+  type CatalogRead,
   type LlamaCppModel,
   type LlamaCppSystemInfo,
   type ProviderDetails,
@@ -119,7 +125,11 @@ const llamaModelOption = (
  * A chat model's row (T1 F2): its display name ("Claude Haiku 5.5"), the name the chip and every
  * other surface show, with the id it stands for under it.
  */
-const chatModelOption = (modelName: string, selectedProvider: ProviderDetails): ModelOption => {
+const chatModelOption = (
+  modelName: string,
+  selectedProvider: ProviderDetails,
+  detail?: string
+): ModelOption => {
   const label = modelDisplayName(modelName);
   return {
     value: modelName,
@@ -127,7 +137,26 @@ const chatModelOption = (modelName: string, selectedProvider: ProviderDetails): 
     provider: selectedProvider.name,
     providerType: selectedProvider.provider_type,
     ...(label !== modelName ? { idLine: modelName } : {}),
+    ...(detail ? { detail } : {}),
   };
+};
+
+/**
+ * A coding agent's row mark, from its catalog row: "Older" when the CLI names a
+ * newer model for it, "Codex's default" on the CLI's own default when another
+ * row leads (Biorouter's default leads even then).
+ */
+const catalogRowDetail = (
+  catalog: CatalogRead | null | undefined,
+  modelName: string,
+  index: number,
+  agentName: string
+): string | undefined => {
+  const row = catalog?.models?.find((entry) => entry.id === modelName);
+  if (!row) return undefined;
+  if (row.upgrade) return agentCopy.catalogOlder;
+  if (row.cliDefault && index > 0) return agentCopy.catalogCliDefault(agentName);
+  return undefined;
 };
 
 const modelOptionSearchText = (option: ModelOption) =>
@@ -490,6 +519,12 @@ export const SwitchModelModal = ({
   const [modelOptionsByProvider, setModelOptionsByProvider] = useState<
     Record<string, ModelOption[]>
   >({});
+  // A coding agent's one muted line under the model field: why its list is not
+  // the account's own (signed out, the CLI did not answer, still listing), or
+  // that Biorouter's default is not offered to this account.
+  const [catalogNoteByProvider, setCatalogNoteByProvider] = useState<Record<string, string | null>>(
+    {}
+  );
   const [provider, setProvider] = useState<string | null>(
     initialProvider || currentProvider || null
   );
@@ -1111,7 +1146,8 @@ export const SwitchModelModal = ({
           }
         }
 
-        const options: ModelOption[] = modelList.map((m) =>
+        const agentName = selectedProvider.metadata.display_name || selectedProvider.name;
+        const options: ModelOption[] = modelList.map((m, index) =>
           selectedProvider.name === 'llamacpp'
             ? llamaModelOption(m, llamaCatalog, llamaSystem, selectedProvider)
             : isDecisionProvider(selectedProvider.name)
@@ -1122,8 +1158,19 @@ export const SwitchModelModal = ({
                   providerType: selectedProvider.provider_type,
                   detail: switchModelCopy.decisionModel,
                 }
-              : chatModelOption(m, selectedProvider)
+              : chatModelOption(
+                  m,
+                  selectedProvider,
+                  catalogRowDetail(result.catalog, m, index, agentName)
+                )
         );
+        const catalogNote = result.catalog
+          ? codingAgentCatalogNote(agentName, result.catalog, modelDisplayName)
+          : null;
+        setCatalogNoteByProvider((current) => ({
+          ...current,
+          [selectedProvider.name]: catalogNote,
+        }));
 
         if (selectedProvider.metadata.allows_unlisted_models) {
           options.push({
@@ -1563,6 +1610,14 @@ export const SwitchModelModal = ({
                     />
 
                     {modelMessageNode}
+                    {!loadingModels && catalogNoteByProvider[provider] && (
+                      <p
+                        data-testid="switch-model-catalog-note"
+                        className="mt-1 text-supporting text-text-muted [overflow-wrap:anywhere]"
+                      >
+                        {catalogNoteByProvider[provider]}
+                      </p>
+                    )}
                   </div>
                 ) : (
                   <div className="br-model-field">

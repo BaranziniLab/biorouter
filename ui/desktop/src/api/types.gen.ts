@@ -733,6 +733,70 @@ export type CatalogExtensionChange = {
 };
 
 /**
+ * One model the CLI offers, in the shape every surface shares.
+ */
+export type CatalogModel = {
+    /**
+     * Other names the CLI listed for the same id. Used only to find a typed
+     * alias's row; a typed alias is still sent as typed.
+     */
+    aliases?: Array<string>;
+    /**
+     * The CLI marks this row as its own default.
+     */
+    cliDefault?: boolean;
+    defaultEffort?: string | null;
+    displayName?: string | null;
+    efforts?: Array<string>;
+    /**
+     * The id sent to the CLI.
+     */
+    id: string;
+    /**
+     * The CLI names a newer model for this one. The row stays listed and is
+     * only marked older.
+     */
+    upgrade?: string | null;
+};
+
+/**
+ * What a read returns. The desktop and the CLI word `reason` themselves.
+ */
+export type CatalogRead = {
+    /**
+     * The id the CLI marks as its own default, when the list says.
+     */
+    cliDefault?: string | null;
+    /**
+     * A one-line reason the CLI's account cannot be used (an API-key sign-in),
+     * written by the provider. Never CLI output.
+     */
+    detail?: string | null;
+    /**
+     * In picker order: see [`ordered`].
+     */
+    models: Array<CatalogModel>;
+    /**
+     * Biorouter's default for this provider.
+     */
+    ownerDefault?: string | null;
+    reason?: CatalogReason | null;
+    /**
+     * A refresh is running behind this answer.
+     */
+    refreshing?: boolean;
+    /**
+     * `false` when the refresh found the CLI signed out, `true` for a list
+     * that came from a signed-in answer, `None` when nothing says either.
+     */
+    signedIn?: boolean | null;
+    source: CatalogSource;
+    versionLine?: string | null;
+};
+
+export type CatalogReason = 'refreshing' | 'did_not_answer' | 'signed_out' | 'owner_default_not_offered';
+
+/**
  * One skill, as the interface and the model both see it.
  */
 export type CatalogSkill = {
@@ -809,6 +873,8 @@ export type CatalogSkillChange = {
      */
     sourceExtensionKey?: string | null;
 };
+
+export type CatalogSource = 'live' | 'cached' | 'previous' | 'bundled';
 
 /**
  * The serialisable catalog: what `GET /skills/catalog` returns and what the
@@ -963,6 +1029,14 @@ export type CodingAgentKind = 'claude_code' | 'codex';
 
 export type CodingAgentStatusResponse = {
     agents: Array<AgentAvailability>;
+};
+
+export type CodingAgentUpdateResponse = {
+    report: UpdateReport;
+    /**
+     * One plain sentence saying what happened.
+     */
+    summary: string;
 };
 
 export type CommandType = 'Builtin' | 'Workflow';
@@ -6661,6 +6735,17 @@ export type ProviderMetadata = {
      */
     known_models: Array<ModelInfo>;
     /**
+     * The provider reads its model list from the account at run time (the
+     * coding-agent CLIs, GitHub Copilot), so `known_models` is only its
+     * fallback. Pickers ask `GET /config/providers/{name}/models` for such a
+     * provider instead of trusting `known_models`, and `biorouter configure`
+     * lists what the account offers.
+     *
+     * A capability, declared by the provider in its own module, so no surface
+     * keeps a list of provider names that read their models live.
+     */
+    live_model_catalogue?: boolean;
+    /**
      * Link to the docs where models can be found
      */
     model_doc_link: string;
@@ -9243,6 +9328,32 @@ export type UpdateFromSessionRequest = {
     session_id: string;
 };
 
+/**
+ * What the update did.
+ */
+export type UpdateOutcome = {
+    after: string;
+    before?: string | null;
+    outcome: 'updated';
+} | {
+    outcome: 'unchanged';
+    outputTail: string;
+    version?: string | null;
+} | {
+    exitCode?: number | null;
+    outcome: 'failed';
+    outputTail: string;
+} | {
+    outcome: 'timed_out';
+    outputTail: string;
+} | {
+    outcome: 'cancelled';
+} | {
+    outcome: 'busy';
+} | {
+    outcome: 'not_installed';
+};
+
 export type UpdateProviderRequest = {
     context_limit?: number | null;
     model?: string | null;
@@ -9251,6 +9362,25 @@ export type UpdateProviderRequest = {
         [key: string]: unknown;
     } | null;
     session_id: string;
+};
+
+/**
+ * What a door reports back.
+ */
+export type UpdateReport = {
+    /**
+     * The command, as a person would type it.
+     */
+    command: string;
+    displayName: string;
+    kind: CodingAgentKind;
+    models?: CatalogRead | null;
+    /**
+     * The binary the updater ran as, when it was found.
+     */
+    path?: string | null;
+    providerId: string;
+    result: UpdateOutcome;
 };
 
 export type UpdateScheduleRequest = {
@@ -10947,6 +11077,75 @@ export type CodingAgentsStatusResponses = {
 };
 
 export type CodingAgentsStatusResponse = CodingAgentsStatusResponses[keyof CodingAgentsStatusResponses];
+
+export type CodingAgentCatalogData = {
+    body?: never;
+    path: {
+        /**
+         * A coding-agent provider (`codex`, `claude_code`) or one of its profiles (`codex@work`)
+         */
+        provider: string;
+    };
+    query?: {
+        /**
+         * Ask the CLI again even when the list Biorouter holds is fresh.
+         */
+        refresh?: boolean;
+    };
+    url: '/coding_agents/{provider}/catalog';
+};
+
+export type CodingAgentCatalogErrors = {
+    /**
+     * Not a coding-agent provider, or one that does not read its list from the CLI
+     */
+    404: unknown;
+    /**
+     * The CLI cannot be started
+     */
+    409: unknown;
+};
+
+export type CodingAgentCatalogResponses = {
+    /**
+     * The models the CLI offers, where the list came from and why
+     */
+    200: CatalogRead;
+};
+
+export type CodingAgentCatalogResponse = CodingAgentCatalogResponses[keyof CodingAgentCatalogResponses];
+
+export type CodingAgentUpdateData = {
+    body?: never;
+    path: {
+        /**
+         * The coding-agent provider whose CLI to update (`codex`, `claude_code`; a profile updates the same CLI)
+         */
+        provider: string;
+    };
+    query?: never;
+    url: '/coding_agents/{provider}/update';
+};
+
+export type CodingAgentUpdateErrors = {
+    /**
+     * The user-action proof is required
+     */
+    403: unknown;
+    /**
+     * Not a coding-agent provider
+     */
+    404: unknown;
+};
+
+export type CodingAgentUpdateResponses = {
+    /**
+     * What the vendor's updater did, and the model list read after it
+     */
+    200: CodingAgentUpdateResponse;
+};
+
+export type CodingAgentUpdateResponse2 = CodingAgentUpdateResponses[keyof CodingAgentUpdateResponses];
 
 export type ReadAllConfigData = {
     body?: never;
