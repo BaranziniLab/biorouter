@@ -19,6 +19,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 
+use super::backup::{self, BackupReason, VersionDigest};
+use super::lease::{self, Contention};
+use super::receipt::{self, FolderScan, Receipt, ReceiptShape, UpdatesMode};
 use super::{ImportKind, ImportPlan};
 use crate::agents::skill_catalog::{self, PackageSummary, PACKAGE_RECORD_FILE};
 use crate::agents::skills_extension::SkillsClient;
@@ -96,30 +99,144 @@ pub fn shipped_refusal(plan: &ImportPlan, root: &Path) -> Option<String> {
 /// the whole point of that field is that somebody has to answer it, and an
 /// installer that quietly picked one of the answers would be the flattening
 /// this module exists to remove.
+///
+/// A person's door: it waits up to 10 seconds for an update in flight, and a
+/// folder it replaces in Biorouter's own skills root is kept as a backup
+/// (reason `replaced`), so a reinstall over anything there can be undone.
 pub fn install(plan: &ImportPlan, root: &Path) -> Result<InstalledPackage> {
-    install_in(&install_root(), plan, root)
+    let seeded = install_root();
+    let options = InstallOptions {
+        backup: (root == seeded).then_some(BackupReason::Replaced),
+        ..InstallOptions::person()
+    };
+    install_in(&seeded, Payload::Plan(plan), root, &options)
 }
 
-/// [`install`] against an explicit seeded root.
+/// What [`install_in`] writes.
+#[derive(Debug, Clone)]
+pub enum Payload<'a> {
+    /// Every install and update: the plan's bytes, staged.
+    Plan(&'a ImportPlan),
+    /// A restore: the backup tree itself, by its name relative to the backup
+    /// root, renamed back whole (symbolic links and modes kept).
+    Backup(String),
+    /// A receipt written in place, nothing else changed: adoption of a folder
+    /// that already holds the current release, a filled-in declared version,
+    /// stopping or resuming automatic updates, or keeping a person's copy.
+    Receipt(Box<Receipt>),
+}
+
+/// What an install folder held when a caller looked at it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderState {
+    pub receipt: Option<Receipt>,
+    pub scan: FolderScan,
+}
+
+impl FolderState {
+    /// Read `folder`'s receipt (by listing) and walk its files.
+    pub fn of(folder: &Path) -> Result<Self> {
+        Ok(Self {
+            receipt: receipt::read(folder).valid(),
+            scan: FolderScan::of(folder)?,
+        })
+    }
+}
+
+/// What the destination must still be once the lease is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+// Built once per write and passed by reference; never stored in bulk.
+#[allow(clippy::large_enum_variant)]
+pub enum Expect {
+    /// Today's doors, and a restore.
+    Anything,
+    /// Installing a replacement: nothing may be there.
+    Absent,
+    /// An update: this receipt, these files.
+    Receipt(FolderState),
+    /// An adoption: no valid receipt, and the files the check compared.
+    Unmanaged(FolderScan),
+}
+
+/// How [`install_in`] behaves beyond writing the payload.
+#[derive(Debug, Clone)]
+pub struct InstallOptions {
+    pub expect: Expect,
+    /// Keep the replaced tree as a backup, and why.
+    pub backup: Option<BackupReason>,
+    /// Skip at once when the lease is held (the background engine), or wait
+    /// (a person's door).
+    pub contention: Contention,
+    /// The registry id a backup records when the replaced tree has no valid
+    /// receipt of its own (an adoption, or a reinstall over a folder named
+    /// like a BAAM id).
+    pub registry_hint: Option<String>,
+}
+
+impl InstallOptions {
+    /// A person's door: anything may be there, no backup, wait for the lease.
+    pub fn person() -> Self {
+        Self {
+            expect: Expect::Anything,
+            backup: None,
+            contention: Contention::PERSON,
+            registry_hint: None,
+        }
+    }
+}
+
+/// Why [`install_in`] or [`remove_in`] left the destination as it was. Raised
+/// as an `anyhow` error a caller can downcast.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum InstallRefusal {
+    #[error("`{0}` changed since Biorouter checked it, so it was left as it is")]
+    Changed(String),
+    #[error("`{0}` is no longer installed, so it was not put back")]
+    Gone(String),
+    #[error("`{0}` is already there, so it was left as it is")]
+    Present(String),
+}
+
+/// [`install`] against an explicit seeded root, with its options stated.
 ///
-/// Split out for the same reason [`refuse_shipped`] takes that root as an
-/// argument: a test can then hold both halves without setting
-/// `BIOROUTER_PATH_ROOT`, whose process-global reach makes a test of it
+/// The one function that takes the per-install-id lease for a write
+/// (`lease.rs`): installs, updates, switches, restores and in-place receipt
+/// writes all come here, and nothing calls it while holding the lease. Under
+/// the lease it repairs whatever a killed process left for this id, checks
+/// [`InstallOptions::expect`], stages, swaps the new tree in, and only then
+/// moves the old one into a backup, so a complete copy is in the root at every
+/// moment.
+///
+/// Split out with the seeded root as an argument for the same reason
+/// [`refuse_shipped`] takes it: a test can then hold both halves without
+/// setting `BIOROUTER_PATH_ROOT`, whose process-global reach makes a test of it
 /// order-dependent on everything else in the binary.
-pub(super) fn install_in(
+pub(crate) fn install_in(
     seeded_root: &Path,
-    plan: &ImportPlan,
+    payload: Payload<'_>,
     root: &Path,
+    options: &InstallOptions,
 ) -> Result<InstalledPackage> {
-    if let Some(ambiguity) = &plan.ambiguity {
-        bail!(
-            "this import needs an answer before it can be installed: {}",
-            ambiguity.reason
-        );
-    }
-    if plan.components.is_empty() {
-        bail!("nothing selected to install");
-    }
+    let id = match &payload {
+        Payload::Plan(plan) => {
+            if let Some(ambiguity) = &plan.ambiguity {
+                bail!(
+                    "this import needs an answer before it can be installed: {}",
+                    ambiguity.reason
+                );
+            }
+            if plan.components.is_empty() {
+                bail!("nothing selected to install");
+            }
+            plan.id.clone()
+        }
+        Payload::Backup(name) => name
+            .split('/')
+            .next()
+            .and_then(super::sanitize_package_id)
+            .ok_or_else(|| anyhow::anyhow!("`{name}` is not a backup name"))?,
+        Payload::Receipt(receipt) => receipt.install_id.clone(),
+    };
     // ⚠ **The same guard as `remove`, and it has to be here too.** Installing
     // over a shipped name renames the seeded directory aside and deletes it,
     // and then three things compound: the next `ensure_builtin_skills` writes
@@ -127,16 +244,89 @@ pub(super) fn install_in(
     // Delete control is hidden because `builtin` now reads true; and `remove`
     // REFUSES it. A guard on one side of the pair turns a shadowing bug into
     // something the user cannot uninstall by any means.
-    if let Some(refusal) = refuse_shipped(seeded_root, root, &plan.id) {
+    if let Some(refusal) = refuse_shipped(seeded_root, root, &id) {
         bail!(refusal);
     }
 
     std::fs::create_dir_all(root)
         .with_context(|| format!("creating the skills directory {}", root.display()))?;
+    let _lease = lease::acquire(root, &id, options.contention)?;
+    let backups = backup::backup_root(root);
+    repair_id(root, &backups, &id);
 
+    let destination = root.join(&id);
+    check_expectation(&id, &destination, &options.expect)?;
+
+    match payload {
+        Payload::Plan(plan) => install_plan(plan, root, &backups, options),
+        Payload::Backup(name) => restore_backup(&name, &id, root, &backups, options),
+        Payload::Receipt(receipt) => {
+            if let Some(reason) = receipt.refusal(&id) {
+                bail!("not a receipt Biorouter can write for `{id}` ({reason})");
+            }
+            if !destination.is_dir() {
+                bail!(InstallRefusal::Gone(id));
+            }
+            match receipt::read(&destination) {
+                receipt::ReceiptRead::Absent => receipt::write_new(&destination, &receipt)?,
+                receipt::ReceiptRead::Valid(_) => receipt::replace(&destination, &receipt)?,
+                receipt::ReceiptRead::Invalid(reason) => {
+                    bail!("`{id}` holds a receipt Biorouter cannot read ({reason}), so it was left as it is")
+                }
+            }
+            let catalog = skill_catalog::refresh();
+            Ok(InstalledPackage {
+                id: id.clone(),
+                display_name: id.clone(),
+                kind: match receipt.shape {
+                    ReceiptShape::Bundle => ImportKind::Bundle,
+                    _ => ImportKind::Single,
+                },
+                skills: receipt.skill_versions.keys().cloned().collect(),
+                entry_point: None,
+                directory: destination,
+                replaced: false,
+                catalog_generation: catalog.generation,
+            })
+        }
+    }
+}
+
+fn check_expectation(id: &str, destination: &Path, expect: &Expect) -> Result<()> {
+    let present = std::fs::symlink_metadata(destination).is_ok();
+    match expect {
+        Expect::Anything => Ok(()),
+        Expect::Absent if present => bail!(InstallRefusal::Present(id.to_owned())),
+        Expect::Absent => Ok(()),
+        Expect::Receipt(_) | Expect::Unmanaged(_) if !present => {
+            bail!(InstallRefusal::Gone(id.to_owned()))
+        }
+        Expect::Receipt(seen) => {
+            let now = FolderState::of(destination)?;
+            if seen.receipt.is_none() || now != *seen {
+                bail!(InstallRefusal::Changed(id.to_owned()));
+            }
+            Ok(())
+        }
+        Expect::Unmanaged(seen) => {
+            let changed = !matches!(receipt::read(destination), receipt::ReceiptRead::Absent)
+                || FolderScan::of(destination)? != *seen;
+            if changed {
+                bail!(InstallRefusal::Changed(id.to_owned()));
+            }
+            Ok(())
+        }
+    }
+}
+
+fn install_plan(
+    plan: &ImportPlan,
+    root: &Path,
+    backups: &Path,
+    options: &InstallOptions,
+) -> Result<InstalledPackage> {
     let nonce = nonce();
     let staging = root.join(format!(".br-import-{}-{nonce}", plan.id));
-    let replaced_dir = root.join(format!(".br-replaced-{}-{nonce}", plan.id));
     let destination = root.join(&plan.id);
 
     // Anything from here to the swap cleans up after itself.
@@ -159,30 +349,24 @@ pub(super) fn install_in(
         bail!(refusal);
     }
 
-    let replaced = destination.exists();
-    if replaced {
-        std::fs::rename(&destination, &replaced_dir).map_err(|e| {
+    let to = plan.baam.as_ref().map(|origin| VersionDigest {
+        version: origin.declared_version.clone(),
+        sha256: origin.archive_sha256.clone(),
+    });
+    let replaced = match swap_in(
+        root,
+        backups,
+        &plan.id,
+        &staging,
+        options,
+        to.unwrap_or_default(),
+    ) {
+        Ok(replaced) => replaced,
+        Err(error) => {
             let _ = std::fs::remove_dir_all(&staging);
-            anyhow::anyhow!(
-                "could not move the existing `{}` aside, so it was left untouched: {e}",
-                plan.id
-            )
-        })?;
-    }
-
-    if let Err(error) = std::fs::rename(&staging, &destination) {
-        // Put the previous install back before reporting. Leaving it under its
-        // temporary name would read to every surface as an uninstall.
-        if replaced {
-            let _ = std::fs::rename(&replaced_dir, &destination);
+            return Err(error);
         }
-        let _ = std::fs::remove_dir_all(&staging);
-        bail!("could not install `{}`: {error}", plan.id);
-    }
-
-    if replaced {
-        let _ = std::fs::remove_dir_all(&replaced_dir);
-    }
+    };
 
     let catalog = skill_catalog::refresh();
     Ok(InstalledPackage {
@@ -195,6 +379,430 @@ pub(super) fn install_in(
         replaced,
         catalog_generation: catalog.generation,
     })
+}
+
+/// Rename a backup's tree back into the root, under the lease
+/// ([`Payload::Backup`]). The tree keeps every file, link and mode it had; its
+/// receipt is set to `updates: "off"` (or written, from `backup.json`'s
+/// registry id, when it had none), so the engine leaves the person's choice
+/// standing.
+fn restore_backup(
+    name: &str,
+    id: &str,
+    root: &Path,
+    backups: &Path,
+    options: &InstallOptions,
+) -> Result<InstalledPackage> {
+    let folder = backup::folder_of(backups, name)?;
+    let Some(meta) = backup::read_meta(&folder) else {
+        bail!("no backup named `{name}`");
+    };
+    let tree = folder.join(backup::TREE);
+    if !tree.is_dir() {
+        bail!("no backup named `{name}`");
+    }
+    let staging = root.join(format!(".br-import-{id}-{}", nonce()));
+    backup::move_tree(&tree, &staging)
+        .with_context(|| format!("moving the backup `{name}` back"))?;
+    let put_back = |error: anyhow::Error| -> anyhow::Error {
+        if backup::move_tree(&staging, &tree).is_err() {
+            tracing::warn!(
+                "restoring `{name}` failed and its tree is left at {}",
+                staging.display()
+            );
+        }
+        error
+    };
+
+    let staged = match restored_receipt(&staging, id, &meta) {
+        Ok(()) => staged_components(&staging),
+        Err(error) => return Err(put_back(error)),
+    };
+    let components = match staged {
+        Ok(components) => components,
+        Err(error) => return Err(put_back(error)),
+    };
+    let destination = root.join(id);
+    if let Some(refusal) = crate::agents::skill_redirects::stub_collision(
+        &components,
+        &skill_catalog::current().skills(),
+        &destination,
+    ) {
+        return Err(put_back(anyhow::anyhow!(refusal)));
+    }
+    let to = VersionDigest {
+        version: meta.from.version.clone(),
+        sha256: meta.from.sha256.clone(),
+    };
+    let replaced = match swap_in(root, backups, id, &staging, options, to) {
+        Ok(replaced) => replaced,
+        Err(error) => return Err(put_back(error)),
+    };
+    let _ = std::fs::remove_dir_all(&folder);
+    let catalog = skill_catalog::refresh();
+    let skills = components.into_iter().map(|(name, _)| name).collect();
+    Ok(InstalledPackage {
+        id: id.to_owned(),
+        display_name: id.to_owned(),
+        kind: if destination.join(PACKAGE_RECORD_FILE).is_file() {
+            ImportKind::Bundle
+        } else {
+            ImportKind::Single
+        },
+        skills,
+        entry_point: None,
+        directory: destination,
+        replaced,
+        catalog_generation: catalog.generation,
+    })
+}
+
+/// Leave a restored tree with a receipt that keeps the engine away.
+fn restored_receipt(staging: &Path, id: &str, meta: &backup::BackupMeta) -> Result<()> {
+    match receipt::read_as(staging, id) {
+        receipt::ReceiptRead::Valid(mut kept) => {
+            kept.updates = UpdatesMode::Off;
+            receipt::replace(staging, &kept)
+        }
+        receipt::ReceiptRead::Invalid(reason) => {
+            bail!("the backup holds a receipt Biorouter cannot read ({reason})")
+        }
+        receipt::ReceiptRead::Absent => {
+            let Some(registry_id) = &meta.registry_id else {
+                return Ok(());
+            };
+            let shape = if staging.join(PACKAGE_RECORD_FILE).is_file() {
+                ReceiptShape::Bundle
+            } else {
+                ReceiptShape::Single
+            };
+            if registry_id != id {
+                return Ok(());
+            }
+            let fresh = receipt::unverified(
+                id,
+                registry_id,
+                shape,
+                &FolderScan::of(staging)?,
+                receipt::skill_versions_on_disk(staging),
+                receipt::Door::Restore,
+            );
+            receipt::write_new(staging, &fresh)
+        }
+    }
+}
+
+/// Each skill a staged tree holds, read from disk: the package record's
+/// components for a bundle, the root `SKILL.md` for a single skill. Returns
+/// each name and whether it is a stub.
+fn staged_components(staging: &Path) -> Result<Vec<(String, bool)>> {
+    let files: Vec<PathBuf> = match super::baam::recorded_components(staging) {
+        Some(components) if staging.join(PACKAGE_RECORD_FILE).is_file() => components
+            .into_iter()
+            .map(|(_, directory)| staging.join(directory).join("SKILL.md"))
+            .collect(),
+        _ => vec![staging.join("SKILL.md")],
+    };
+    let mut out = Vec::new();
+    for path in files {
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok((metadata, _)) = SkillsClient::parse_frontmatter(&content) else {
+            continue;
+        };
+        let is_stub = metadata.superseded_by.is_some() || metadata.retired;
+        out.push((metadata.name, is_stub));
+    }
+    Ok(out)
+}
+
+/// Swap `staging` in as `<root>/<id>`, keeping the replaced tree as a backup
+/// when [`InstallOptions::backup`] says so. Returns whether a tree was
+/// replaced.
+///
+/// The order always leaves a complete copy in the root: an intent file is
+/// written and synced, the destination moves to `.br-replaced-<id>-<nonce>`
+/// beside it, staging moves into place, and only then does the replaced tree
+/// move into the backup (its `backup.json` last) and the intent go. A kill
+/// anywhere in between is finished by [`repair_id`]. When the backup root is
+/// on another file system, the destination is copied into the backup and
+/// checked before anything moves.
+fn swap_in(
+    root: &Path,
+    backups: &Path,
+    id: &str,
+    staging: &Path,
+    options: &InstallOptions,
+    to: VersionDigest,
+) -> Result<bool> {
+    let destination = root.join(id);
+    let replaced = std::fs::symlink_metadata(&destination).is_ok();
+    let nonce = nonce();
+    let replaced_name = format!(".br-replaced-{id}-{nonce}");
+    let replaced_dir = root.join(&replaced_name);
+
+    // The backup this swap keeps, decided before anything moves.
+    let mut pending: Option<(String, backup::BackupMeta, bool)> = None;
+    if let (true, Some(reason)) = (replaced, options.backup) {
+        std::fs::create_dir_all(backups)
+            .with_context(|| format!("creating {}", backups.display()))?;
+        let state = FolderState::of(&destination)?;
+        let routine = state
+            .receipt
+            .as_ref()
+            .is_some_and(|r| r.archive_sha256.is_some() && state.scan.edits(&r.files).is_empty());
+        let meta = backup::BackupMeta {
+            reason,
+            from: VersionDigest {
+                version: state
+                    .receipt
+                    .as_ref()
+                    .and_then(|r| r.installed_version())
+                    .map(|v| v.to_string()),
+                sha256: state
+                    .receipt
+                    .as_ref()
+                    .and_then(|r| r.archive_sha256.clone()),
+            },
+            to,
+            registry_id: state
+                .receipt
+                .as_ref()
+                .map(|r| r.registry_id.clone())
+                .or_else(|| options.registry_hint.clone()),
+            routine,
+            time: receipt::now_rfc3339(),
+        };
+        let name = backup::new_name(backups, id, reason);
+        let copied = if backup::same_device(root, backups) {
+            false
+        } else {
+            copy_backup_first(backups, &name, &destination, &state.scan, &meta)?;
+            true
+        };
+        pending = Some((name, meta, copied));
+    }
+
+    let intent = match &pending {
+        Some((name, meta, false)) => Some(backup::write_intent(
+            backups,
+            id,
+            &backup::Intent {
+                replaced: replaced_name.clone(),
+                backup: name.clone(),
+                meta: meta.clone(),
+            },
+        )?),
+        _ => None,
+    };
+    let drop_intent = || {
+        if let Some(path) = &intent {
+            let _ = std::fs::remove_file(path);
+        }
+    };
+
+    if replaced {
+        if let Err(error) = std::fs::rename(&destination, &replaced_dir) {
+            drop_intent();
+            bail!("could not move the existing `{id}` aside, so it was left untouched: {error}");
+        }
+    }
+    if let Err(error) = std::fs::rename(staging, &destination) {
+        // Put the previous install back before reporting. Leaving it under its
+        // temporary name would read to every surface as an uninstall.
+        if replaced {
+            let _ = std::fs::rename(&replaced_dir, &destination);
+        }
+        drop_intent();
+        bail!("could not install `{id}`: {error}");
+    }
+    if !replaced {
+        drop_intent();
+        return Ok(false);
+    }
+    match pending {
+        Some((name, meta, false)) => {
+            let folder = backup::folder_of(backups, &name)?;
+            let moved = std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::rename(&replaced_dir, folder.join(backup::TREE)));
+            if let Err(error) = moved {
+                // Undo the swap: the new tree out, the old one back in.
+                let _ = std::fs::rename(&destination, staging);
+                let _ = std::fs::rename(&replaced_dir, &destination);
+                let _ = std::fs::remove_dir_all(&folder);
+                drop_intent();
+                bail!("could not keep a backup of `{id}`, so it was left as it was: {error}");
+            }
+            backup::write_meta(&folder, &meta)?;
+            drop_intent();
+        }
+        _ => {
+            let _ = std::fs::remove_dir_all(&replaced_dir);
+        }
+    }
+    backup::prune(backups, id);
+    Ok(true)
+}
+
+/// Copy `destination` into a backup before a cross-device swap, and check the
+/// copy against the digests just computed. A copy that fails for space prunes
+/// the routine pool down to its newest one and tries once more; a person's
+/// copy is never deleted to make room.
+fn copy_backup_first(
+    backups: &Path,
+    name: &str,
+    destination: &Path,
+    scan: &FolderScan,
+    meta: &backup::BackupMeta,
+) -> Result<()> {
+    let folder = backup::folder_of(backups, name)?;
+    let attempt = || -> Result<()> {
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder)?;
+        backup::copy_tree(destination, &folder.join(backup::TREE))?;
+        if FolderScan::of(&folder.join(backup::TREE))? != *scan {
+            bail!("the backup copy does not match the folder it was copied from");
+        }
+        backup::write_meta(&folder, meta)
+    };
+    if attempt().is_ok() {
+        return Ok(());
+    }
+    let id = name.split('/').next().unwrap_or_default();
+    backup::prune_routine_to_one(backups, id);
+    attempt().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&folder);
+    })
+}
+
+/// Finish or undo whatever a killed process left for `id` in `root`. Called
+/// under the lease by [`install_in`], [`remove_in`] and [`repair_leftovers`].
+///
+/// - `.br-import-<id>-*`, unfinished staging, is deleted: until a swap
+///   completes, the old tree is at the destination or in `.br-replaced-*`.
+/// - `.br-replaced-<id>-*`: with the destination missing, the newest is renamed
+///   back (a swap killed between its two renames). With the destination
+///   present, one an intent file names is moved into its backup, and any other
+///   is deleted, as before this change.
+/// - `.br-removing-<id>-*` is deleted: a removal a person asked for.
+fn repair_id(root: &Path, backups: &Path, id: &str) {
+    let leftovers = leftovers_of(root, id);
+    for (kind, path, _) in &leftovers {
+        if matches!(kind, Leftover::Import | Leftover::Removing) {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+    let mut replaced: Vec<(PathBuf, u128)> = leftovers
+        .into_iter()
+        .filter(|(kind, _, _)| *kind == Leftover::Replaced)
+        .map(|(_, path, nonce)| (path, nonce))
+        .collect();
+    replaced.sort_by_key(|(_, nonce)| std::cmp::Reverse(*nonce));
+    let destination = root.join(id);
+    let intents = backup::intents(backups, id);
+    if std::fs::symlink_metadata(&destination).is_err() {
+        if let Some((newest, _)) = replaced.first() {
+            if std::fs::rename(newest, &destination).is_ok() {
+                let newest_name = newest.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                for (path, intent) in &intents {
+                    if intent.replaced == newest_name {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+                replaced.remove(0);
+            }
+        }
+    }
+    let intents = backup::intents(backups, id);
+    for (path, _) in &replaced {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        match intents.iter().find(|(_, intent)| intent.replaced == name) {
+            Some((intent_path, intent)) => {
+                backup::finish_intent(root, backups, intent_path, intent)
+            }
+            None => {
+                let _ = std::fs::remove_dir_all(path);
+            }
+        }
+    }
+    // An intent whose `.br-replaced-*` already moved: write the metadata it
+    // carried, or drop it.
+    for (path, intent) in backup::intents(backups, id) {
+        backup::finish_intent(root, backups, &path, &intent);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Leftover {
+    Import,
+    Replaced,
+    Removing,
+}
+
+/// The `.br-*` folders a swap or removal of `id` leaves, with their nonce.
+fn leftovers_of(root: &Path, id: &str) -> Vec<(Leftover, PathBuf, u128)> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            let (kind, leftover_id, nonce) = parse_leftover(&name)?;
+            (leftover_id == id).then(|| (kind, entry.path(), nonce))
+        })
+        .collect()
+}
+
+/// `.br-<kind>-<id>-<hex nonce>`, split.
+fn parse_leftover(name: &str) -> Option<(Leftover, &str, u128)> {
+    let (kind, rest) = if let Some(rest) = name.strip_prefix(".br-import-") {
+        (Leftover::Import, rest)
+    } else if let Some(rest) = name.strip_prefix(".br-replaced-") {
+        (Leftover::Replaced, rest)
+    } else if let Some(rest) = name.strip_prefix(".br-removing-") {
+        (Leftover::Removing, rest)
+    } else {
+        return None;
+    };
+    let (id, nonce) = rest.rsplit_once('-')?;
+    if id.is_empty() || nonce.is_empty() || !nonce.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((kind, id, u128::from_str_radix(nonce, 16).ok()?))
+}
+
+/// Repair every id that has a `.br-*` folder in `root` or an intent file in
+/// its backup root, each under its own lease, skipping ids whose lease is
+/// held. Run once at daemon start and at the start of the command line's own
+/// run, so a skill a crash left only in `.br-replaced-*` is back under its own
+/// name before the catalog is read for long. Also prunes any id over its
+/// backup limit.
+pub fn repair_leftovers(root: &Path) {
+    let backups = backup::backup_root(root);
+    let mut ids = std::collections::BTreeSet::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            if let Some(name) = entry.file_name().to_str() {
+                if let Some((_, id, _)) = parse_leftover(name) {
+                    ids.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    for id in backup::ids(&backups) {
+        if !backup::intents(&backups, &id).is_empty() {
+            ids.insert(id.clone());
+        }
+        backup::prune(&backups, &id);
+    }
+    for id in ids {
+        let Ok(_lease) = lease::acquire(root, &id, Contention::Skip) else {
+            continue;
+        };
+        repair_id(root, &backups, &id);
+    }
 }
 
 /// Write the package into `staging` and verify what landed. Returns each
@@ -286,6 +894,14 @@ fn stage(plan: &ImportPlan, staging: &Path) -> Result<Vec<(String, bool)>> {
         .context("writing the package record")?;
     }
 
+    // The receipt last, created new, inside staging: it lands in the same
+    // swap as the files it describes, and a variant spelling that somehow
+    // reached staging fails the install instead of being written over.
+    if let Some(origin) = &plan.baam {
+        let versions = super::baam::staged_versions(staging, plan);
+        receipt::write_new(staging, &super::baam::receipt_for(plan, origin, versions))?;
+    }
+
     Ok(staged)
 }
 
@@ -313,8 +929,48 @@ fn common_component_root(components: &[super::PlannedSkill]) -> Option<String> {
 /// no other crate can reach this, and `only_the_removal_door_calls_the_plain_remove`
 /// (`skill_package/tests.rs`) holds this crate to the same rule. The name is
 /// unique so that census can find every use, however it is imported.
-pub(crate) fn remove_dropping_choices(id: &str, root: &Path) -> Result<PackageSummary> {
-    remove_in(&install_root(), id, root)
+pub(crate) fn remove_dropping_choices(
+    id: &str,
+    root: &Path,
+    expect: Option<&StubSet>,
+) -> Result<PackageSummary> {
+    remove_in(&install_root(), id, root, expect)
+}
+
+/// The names a folder's `SKILL.md` files carry, each with its stub status
+/// (`superseded_by` target, retired), read from disk. What a removal's pins
+/// were computed from, re-checked under the lease.
+pub type StubSet = std::collections::BTreeSet<(String, Option<String>, bool)>;
+
+/// Read a folder's [`StubSet`], without following symbolic links.
+pub fn stub_set(directory: &Path) -> StubSet {
+    fn walk(dir: &Path, depth: usize, out: &mut StubSet) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(&path, depth + 1, out);
+            } else if kind.is_file() && entry.file_name() == "SKILL.md" {
+                if let Some((metadata, _)) = std::fs::read_to_string(&path)
+                    .ok()
+                    .and_then(|text| SkillsClient::parse_frontmatter(&text).ok())
+                {
+                    out.insert((metadata.name, metadata.superseded_by, metadata.retired));
+                }
+            }
+        }
+    }
+    let mut out = StubSet::new();
+    walk(directory, 0, &mut out);
+    out
 }
 
 /// [`remove_dropping_choices`], first pinning every saved choice a redirect stub inside the
@@ -330,6 +986,12 @@ pub(crate) fn remove_dropping_choices(id: &str, root: &Path) -> Result<PackageSu
 /// The pins are written before the package is removed, so a removal that then
 /// fails leaves them in place, where they decide what the redirect already
 /// decided.
+///
+/// The pins are async writes to the session store, so they cannot run under
+/// the blocking per-id lease. Instead the removal passes the [`StubSet`] the
+/// pins were computed from, and [`remove_in`] re-checks it under the lease: an
+/// update or switch that landed in between answers `Changed`, the pins are
+/// computed again for what is there now, and the removal is tried once more.
 pub async fn remove_keeping_choices(
     id: &str,
     root: &Path,
@@ -339,39 +1001,88 @@ pub async fn remove_keeping_choices(
     let sanitized = super::sanitize_package_id(id)
         .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
     let directory = root.join(&sanitized);
-    let kept = if directory.is_dir() && refuse_shipped(&install_root(), root, &sanitized).is_none()
-    {
-        let after = crate::agents::skill_redirects::without_directory(before, &directory);
-        crate::agents::skill_redirects::keep_choices_through_removal(
-            session_manager,
-            before,
-            &after,
-        )
-        .await
-    } else {
-        Default::default()
-    };
-    let problems = kept.all_problems();
-    if !problems.is_empty() {
-        tracing::warn!(
-            "removing `{sanitized}`: some saved skill choices could not be kept: {problems:?}"
-        );
+    let mut catalog = before.clone();
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let seen = stub_set(&directory);
+        let kept =
+            if directory.is_dir() && refuse_shipped(&install_root(), root, &sanitized).is_none() {
+                let after = crate::agents::skill_redirects::without_directory(&catalog, &directory);
+                crate::agents::skill_redirects::keep_choices_through_removal(
+                    session_manager,
+                    &catalog,
+                    &after,
+                )
+                .await
+            } else {
+                Default::default()
+            };
+        let problems = kept.all_problems();
+        if !problems.is_empty() {
+            tracing::warn!(
+                "removing `{sanitized}`: some saved skill choices could not be kept: {problems:?}"
+            );
+        }
+        let (name, at) = (sanitized.clone(), root.to_path_buf());
+        let removed =
+            tokio::task::spawn_blocking(move || remove_dropping_choices(&name, &at, Some(&seen)))
+                .await
+                .context("removing the skill package")?;
+        match removed {
+            Ok(summary) => return Ok((summary, kept)),
+            Err(error)
+                if attempt < 2
+                    && matches!(
+                        error.downcast_ref::<InstallRefusal>(),
+                        Some(InstallRefusal::Changed(_))
+                    ) =>
+            {
+                catalog = (*skill_catalog::current().skills()).clone();
+            }
+            Err(error)
+                if matches!(
+                    error.downcast_ref::<InstallRefusal>(),
+                    Some(InstallRefusal::Changed(_))
+                ) =>
+            {
+                bail!("Biorouter is updating `{sanitized}`; try again in a moment.")
+            }
+            Err(error) => return Err(error),
+        }
     }
-    Ok((remove_dropping_choices(&sanitized, root)?, kept))
 }
 
 /// [`remove_dropping_choices`] against an explicit seeded root. See
-/// [`install_in`].
-pub(super) fn remove_in(seeded_root: &Path, id: &str, root: &Path) -> Result<PackageSummary> {
+/// [`install_in`]. Takes the same per-id lease, waiting for an update in
+/// flight, so an uninstall and an update never race; with `expect` set, the
+/// folder's [`StubSet`] must still be what the caller computed its pins from.
+pub(super) fn remove_in(
+    seeded_root: &Path,
+    id: &str,
+    root: &Path,
+    expect: Option<&StubSet>,
+) -> Result<PackageSummary> {
     let sanitized = super::sanitize_package_id(id)
         .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
+    if let Some(refusal) = refuse_shipped(seeded_root, root, &sanitized) {
+        bail!(refusal);
+    }
     let directory = root.join(&sanitized);
+    let _lease = if root.is_dir() {
+        let lease = lease::acquire(root, &sanitized, Contention::PERSON)?;
+        repair_id(root, &backup::backup_root(root), &sanitized);
+        Some(lease)
+    } else {
+        None
+    };
     if !directory.is_dir() {
         bail!("no package named `{sanitized}` is installed");
     }
-
-    if let Some(refusal) = refuse_shipped(seeded_root, root, &sanitized) {
-        bail!(refusal);
+    if let Some(seen) = expect {
+        if stub_set(&directory) != *seen {
+            bail!(InstallRefusal::Changed(sanitized));
+        }
     }
 
     let summary = std::fs::read_to_string(directory.join(PACKAGE_RECORD_FILE))
@@ -433,10 +1144,14 @@ pub(super) fn refuse_shipped(seeded_root: &Path, root: &Path, sanitized: &str) -
     ))
 }
 
-fn nonce() -> String {
+pub(super) fn nonce() -> String {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or_default();
-    format!("{nanos:x}")
+    // Hex only, so `parse_leftover` can split it from the id; the counter
+    // keeps two names made in one clock tick apart.
+    let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed) & 0xfff;
+    format!("{nanos:x}{count:03x}")
 }

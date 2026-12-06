@@ -2169,7 +2169,7 @@ mod tests {
     fn the_skills_capability_advertises_only_the_operations_this_conversation_can_call() {
         use crate::agents::extension::ExtensionInfo;
 
-        const ALL: [&str; 7] = [
+        const ALL: [&str; 9] = [
             "searchSkills",
             "loadSkill",
             "searchMarketplaceSkills",
@@ -2177,6 +2177,8 @@ mod tests {
             "importSkillPackage",
             "removeSkillPackage",
             "setSkillEnabled",
+            "checkSkillUpdates",
+            "updateSkills",
         ];
         let prose = |granted: &[&str]| {
             let mut entries = vec![ExtensionInfo::capability("skills", "FULL GUIDANCE", false)];

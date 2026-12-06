@@ -1,0 +1,1240 @@
+//! The update engine against fake releases, offline.
+//!
+//! Each test builds a real release archive, publishes its digest in a
+//! declarations copy the test states, and serves the bytes from a fetcher
+//! that never reaches the network. The negative controls are the point: a
+//! person's own skill of the same name, a shipped name, an edited copy, a
+//! digest that does not match, and a lease someone else holds are each
+//! checked to leave the folder exactly as it was.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::SystemTime;
+
+use tempfile::TempDir;
+
+use super::*;
+use crate::marketplace::MarketplaceCatalogSource;
+use crate::marketplace_declarations::skill_release_address;
+
+const CURATOR: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
+
+fn marked_skill(name: &str, version: &str, body: &str) -> String {
+    format!(
+        "---\nname: {name}\ndescription: A test skill.\nmetadata:\n  version: \"{version}\"\n  origin: \"in-house\"\n  curated_by: \"{CURATOR}\"\n---\n\n# {name}\n\n{body}\n"
+    )
+}
+
+fn stub_skill(name: &str, target: &str) -> String {
+    format!(
+        "---\nname: {name}\ndescription: Moved.\nmetadata:\n  version: \"9.0.0\"\n  status: \"superseded_by:{target}\"\n---\n\nThis skill moved to {target}.\n"
+    )
+}
+
+fn zip_of(files: &[(String, String)]) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buffer));
+        let options =
+            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (path, contents) in files {
+            writer.start_file(path.as_str(), options).unwrap();
+            writer.write_all(contents.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+    }
+    buffer
+}
+
+fn single(id: &str, version: &str, body: &str) -> Vec<u8> {
+    zip_of(&[
+        (format!("{id}/SKILL.md"), marked_skill(id, version, body)),
+        (
+            format!("{id}/references/notes.md"),
+            format!("notes {version}\n"),
+        ),
+    ])
+}
+
+fn bundle(id: &str, version: &str, components: &[(&str, &str)]) -> Vec<u8> {
+    let files: Vec<(String, String)> = components
+        .iter()
+        .map(|(name, body)| {
+            (
+                format!("{id}/{name}/SKILL.md"),
+                marked_skill(name, version, body),
+            )
+        })
+        .collect();
+    zip_of(&files)
+}
+
+fn row(id: &str, version: &str, bytes: &[u8], kind: SkillReleaseKind) -> SkillRelease {
+    SkillRelease {
+        id: id.to_owned(),
+        version: semver::Version::parse(version).unwrap(),
+        sha256: receipt::sha256_hex(bytes),
+        kind,
+        status: SkillReleaseStatus::Active,
+        replacement: None,
+        components: Vec::new(),
+    }
+}
+
+struct Fetcher {
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
+    asked: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl AssetFetcher for Fetcher {
+    async fn fetch(&self, url: &str) -> Result<Vec<u8>> {
+        self.asked.lock().unwrap().push(url.to_owned());
+        self.files
+            .lock()
+            .unwrap()
+            .get(url)
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("offline"))
+    }
+}
+
+struct World {
+    _temp: TempDir,
+    env: UpdateEnv,
+    fetcher: Fetcher,
+    rows: Mutex<BTreeMap<String, SkillRelease>>,
+}
+
+impl World {
+    fn new() -> Self {
+        let temp = TempDir::new().unwrap();
+        let env = UpdateEnv {
+            root: temp.path().join("skills"),
+            seeded_root: temp.path().join("seeded"),
+            state_dir: temp.path().join("state").join(STATE_SUBDIR),
+        };
+        std::fs::create_dir_all(&env.root).unwrap();
+        Self {
+            _temp: temp,
+            env,
+            fetcher: Fetcher {
+                files: Mutex::new(BTreeMap::new()),
+                asked: Mutex::new(Vec::new()),
+            },
+            rows: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Put `bytes` at `id`'s release address and publish `release` for it.
+    fn publish(&self, release: SkillRelease, bytes: &[u8]) {
+        self.fetcher
+            .files
+            .lock()
+            .unwrap()
+            .insert(skill_release_address(&release.id), bytes.to_vec());
+        self.rows
+            .lock()
+            .unwrap()
+            .insert(release.id.clone(), release);
+    }
+
+    fn load(&self, source: MarketplaceCatalogSource) -> DeclarationsLoad {
+        let declarations = Declarations {
+            skills: self.rows.lock().unwrap().clone(),
+            ..Default::default()
+        };
+        DeclarationsLoad {
+            declarations: Arc::new(declarations),
+            source,
+            fetched_at: (source == MarketplaceCatalogSource::Live).then(SystemTime::now),
+        }
+    }
+
+    fn engine(&self) -> Engine<'_> {
+        Engine {
+            env: self.env.clone(),
+            fetcher: &self.fetcher,
+            sessions: None,
+        }
+    }
+
+    async fn run(&self, mode: RunMode) -> RunReport {
+        self.engine()
+            .run(&self.load(MarketplaceCatalogSource::Live), mode)
+            .await
+            .unwrap()
+    }
+
+    /// Install a release the way Settings does: from its pinned address,
+    /// checked against its published digest.
+    fn install(&self, id: &str, bytes: &[u8], release: &SkillRelease) {
+        let plan =
+            baam::plan_release_bytes(id, bytes, Some(release), true, Door::Settings).unwrap();
+        let plan = if plan.kind == ImportKind::Bundle {
+            plan.as_bundle()
+        } else {
+            plan
+        };
+        install::install_in(
+            &self.env.seeded_root,
+            Payload::Plan(&plan),
+            &self.env.root,
+            &InstallOptions::person(),
+        )
+        .unwrap();
+    }
+
+    fn folder(&self, id: &str) -> PathBuf {
+        self.env.root.join(id)
+    }
+
+    fn asked(&self) -> usize {
+        self.fetcher.asked.lock().unwrap().len()
+    }
+}
+
+fn item<'a>(report: &'a RunReport, id: &str) -> &'a SkillUpdateItem {
+    report
+        .items
+        .iter()
+        .find(|i| i.install_id == id)
+        .unwrap_or_else(|| panic!("no item for {id}: {:?}", report.items))
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn tree(path: &Path) -> BTreeMap<String, String> {
+    FolderScan::of(path).unwrap().files
+}
+
+// ---------------------------------------------------------------------------
+// Updating.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn an_older_release_is_updated_with_a_backup_and_one_history_line() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    let report = world.run(RunMode::SCHEDULED).await;
+
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("new"));
+    let receipt = receipt::read(&world.folder("demo")).valid().unwrap();
+    assert_eq!(receipt.declared_version.as_deref(), Some("1.1.0"));
+    assert_eq!(receipt.door, Door::Update);
+
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].meta.reason, BackupReason::Update);
+    let kept = backup::folder_of(&world.env.backup_root(), &backups[0].name).unwrap();
+    assert!(read(&kept.join(backup::TREE).join("SKILL.md")).contains("old"));
+
+    let lines = history(&world.env, Some("demo"));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].result, HistoryResult::Updated);
+    assert_eq!(lines[0].backup.as_deref(), Some(backups[0].name.as_str()));
+
+    // The next run finds the digest equal and downloads nothing.
+    let asked = world.asked();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::UpToDate);
+    assert_eq!(
+        world.asked(),
+        asked,
+        "an up-to-date skill was downloaded again"
+    );
+    assert_eq!(history(&world.env, Some("demo")).len(), 1);
+}
+
+#[tokio::test]
+async fn a_copy_that_is_not_live_computes_states_and_changes_nothing() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    let before = tree(&world.folder("demo"));
+    for source in [
+        MarketplaceCatalogSource::LastGood,
+        MarketplaceCatalogSource::Embedded,
+    ] {
+        let report = world
+            .engine()
+            .run(&world.load(source), RunMode::SCHEDULED)
+            .await
+            .unwrap();
+        assert!(!report.acted);
+        assert_eq!(item(&report, "demo").state, UpdateState::UpdateListed);
+    }
+    let report = world.run(RunMode::DISPLAY).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::UpdateListed);
+    assert_eq!(tree(&world.folder("demo")), before);
+    assert_eq!(world.asked(), 0);
+}
+
+#[tokio::test]
+async fn an_installed_newer_version_is_never_downgraded() {
+    let world = World::new();
+    let newer = single("demo", "2.0.0", "newer");
+    world.install(
+        "demo",
+        &newer,
+        &row("demo", "2.0.0", &newer, SkillReleaseKind::Skill),
+    );
+    let older = single("demo", "1.5.0", "older");
+    world.publish(
+        row("demo", "1.5.0", &older, SkillReleaseKind::Skill),
+        &older,
+    );
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::NewerThanBaam);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("newer"));
+    assert_eq!(world.asked(), 0);
+}
+
+#[tokio::test]
+async fn an_equal_version_with_a_new_digest_is_still_an_update() {
+    let world = World::new();
+    let first = single("demo", "1.0.0", "first build");
+    world.install(
+        "demo",
+        &first,
+        &row("demo", "1.0.0", &first, SkillReleaseKind::Skill),
+    );
+    let rebuilt = single("demo", "1.0.0", "rebuilt");
+    world.publish(
+        row("demo", "1.0.0", &rebuilt, SkillReleaseKind::Skill),
+        &rebuilt,
+    );
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("rebuilt"));
+}
+
+#[tokio::test]
+async fn a_retired_skill_keeps_working_and_a_stopped_one_is_left_alone() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    let mut retired = row("demo", "1.1.0", &new, SkillReleaseKind::Skill);
+    retired.status = SkillReleaseStatus::Retired;
+    world.publish(retired, &new);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Retired);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+
+    // Stopped, then resumed.
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    world
+        .engine()
+        .set_updates("demo", UpdatesMode::Off, false)
+        .await
+        .unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Stopped);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert_eq!(world.asked(), 0);
+
+    world
+        .engine()
+        .set_updates("demo", UpdatesMode::Auto, false)
+        .await
+        .unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
+    let results: Vec<HistoryResult> = history(&world.env, Some("demo"))
+        .into_iter()
+        .map(|l| l.result)
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            HistoryResult::Updated,
+            HistoryResult::Resumed,
+            HistoryResult::Stopped,
+            HistoryResult::Retired
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Negative controls.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn a_persons_own_skill_of_the_same_name_is_never_touched() {
+    let world = World::new();
+    let folder = world.folder("demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("SKILL.md"),
+        "---\nname: demo\ndescription: mine\n---\n\nMine.\n",
+    )
+    .unwrap();
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    let report = world.run(RunMode::PERSON).await;
+    assert!(report.items.iter().all(|i| i.install_id != "demo"));
+    assert!(read(&folder.join("SKILL.md")).contains("Mine."));
+    assert!(matches!(receipt::read(&folder), ReceiptRead::Absent));
+    assert_eq!(world.asked(), 0, "a person's own skill was looked up");
+
+    // Nor a folder that carries the marker but a version the release does not
+    // know as older and files it never had, under a name a bundle component
+    // could hold.
+    let pack = bundle("pack", "1.0.0", &[("demo", "component"), ("other", "x")]);
+    let mut pack_row = row("pack", "1.0.0", &pack, SkillReleaseKind::Bundle);
+    pack_row.components = vec!["demo".into(), "other".into()];
+    world.publish(pack_row, &pack);
+    std::fs::write(
+        folder.join("SKILL.md"),
+        marked_skill("demo", "1.0.0", "marked"),
+    )
+    .unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert!(report.items.iter().all(|i| i.install_id != "demo"));
+    assert!(read(&folder.join("SKILL.md")).contains("marked"));
+}
+
+#[tokio::test]
+async fn a_shipped_name_is_never_touched_or_installed_over() {
+    let world = World::new();
+    let env = UpdateEnv {
+        seeded_root: world.env.root.clone(),
+        ..world.env.clone()
+    };
+    let shipped = "about-biorouter";
+    let folder = env.root.join(shipped);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("SKILL.md"),
+        marked_skill(shipped, "1.0.0", "shipped"),
+    )
+    .unwrap();
+    let bytes = single(shipped, "1.1.0", "from baam");
+    world.publish(
+        row(shipped, "1.1.0", &bytes, SkillReleaseKind::Skill),
+        &bytes,
+    );
+
+    let engine = Engine {
+        env: env.clone(),
+        fetcher: &world.fetcher,
+        sessions: None,
+    };
+    let report = engine
+        .run(&world.load(MarketplaceCatalogSource::Live), RunMode::PERSON)
+        .await
+        .unwrap();
+    assert!(report.items.iter().all(|i| i.install_id != shipped));
+    assert!(read(&folder.join("SKILL.md")).contains("shipped"));
+
+    let plan = baam::plan_release_bytes(shipped, &bytes, None, false, Door::Settings).unwrap();
+    assert!(install::install_in(
+        &env.seeded_root,
+        Payload::Plan(&plan),
+        &env.root,
+        &InstallOptions::person()
+    )
+    .is_err());
+}
+
+#[tokio::test]
+async fn an_edited_copy_is_held_and_a_person_can_apply_the_update() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    std::fs::write(
+        world.folder("demo").join("references/notes.md"),
+        "my notes\n",
+    )
+    .unwrap();
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    let held = item(&report, "demo");
+    assert_eq!(held.state, UpdateState::ChangedLocally);
+    assert_eq!(held.action, Some(PersonAction::Update));
+    assert_eq!(
+        read(&world.folder("demo").join("references/notes.md")),
+        "my notes\n"
+    );
+
+    // Said once per surface.
+    let desktop = claim_notices(&world.env, NoticeSurface::Desktop).unwrap();
+    assert_eq!(desktop.len(), 1);
+    assert_eq!(desktop[0].kind, NoticeKind::Changed);
+    assert!(claim_notices(&world.env, NoticeSurface::Desktop)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        pending_notices(&world.env, NoticeSurface::Terminal).len(),
+        1
+    );
+    // A second run says it again nowhere, and logs nothing new.
+    world.run(RunMode::SCHEDULED).await;
+    assert!(claim_notices(&world.env, NoticeSurface::Desktop)
+        .unwrap()
+        .is_empty());
+    assert_eq!(history(&world.env, Some("demo")).len(), 1);
+    assert_eq!(overview(&world.env).needs_you, 1);
+
+    let report = world
+        .engine()
+        .apply_waiting(
+            &world.load(MarketplaceCatalogSource::Live),
+            &["demo".to_owned()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("new"));
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(backups[0].meta.reason, BackupReason::Changed);
+    assert!(
+        !backups[0].meta.routine,
+        "a person's changed copy is kept in its own pool"
+    );
+    let kept = backup::folder_of(&world.env.backup_root(), &backups[0].name).unwrap();
+    assert_eq!(
+        read(&kept.join(backup::TREE).join("references/notes.md")),
+        "my notes\n"
+    );
+    assert_eq!(overview(&world.env).needs_you, 0);
+}
+
+#[tokio::test]
+async fn a_digest_that_does_not_match_waits_then_fails_after_seven_days() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let served = single("demo", "1.1.0", "poisoned");
+    let mut listed = row("demo", "1.1.0", &served, SkillReleaseKind::Skill);
+    listed.sha256 = "f".repeat(64);
+    world.publish(listed, &served);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::WaitingForBaam);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert!(pending_notices(&world.env, NoticeSurface::Desktop).is_empty());
+
+    // Eight days later the same digest still does not match.
+    with_state(&world.env, |state| {
+        let record = state.items.get_mut("demo").unwrap();
+        let (digest, _) = record.unmatched_since.clone().unwrap();
+        let earlier = chrono::Utc::now() - chrono::Duration::days(8);
+        record.unmatched_since = Some((digest, earlier.to_rfc3339()));
+    })
+    .unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Failed);
+    assert!(report.failed);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert_eq!(pending_notices(&world.env, NoticeSurface::Desktop).len(), 1);
+}
+
+#[tokio::test]
+async fn a_lease_someone_else_holds_defers_the_update_and_a_removal_wins() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    // A removal (or an install) holds the lease: the scheduled run skips.
+    let held = super::super::lease::acquire(&world.env.root, "demo", Contention::Skip).unwrap();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::UpdateListed);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    drop(held);
+
+    // The folder the run surveyed is removed before it acts: the install
+    // refuses rather than putting it back.
+    let surveyed = FolderState::of(&world.folder("demo")).unwrap();
+    install::remove_in(&world.env.seeded_root, "demo", &world.env.root, None).unwrap();
+    let plan = baam::plan_release_bytes(
+        "demo",
+        &new,
+        Some(&row("demo", "1.1.0", &new, SkillReleaseKind::Skill)),
+        true,
+        Door::Update,
+    )
+    .unwrap();
+    let options = InstallOptions {
+        expect: Expect::Receipt(surveyed),
+        backup: Some(BackupReason::Update),
+        contention: Contention::Skip,
+        registry_hint: Some("demo".into()),
+    };
+    let error = install::install_in(
+        &world.env.seeded_root,
+        Payload::Plan(&plan),
+        &world.env.root,
+        &options,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error.downcast_ref::<InstallRefusal>(),
+            Some(InstallRefusal::Gone(_))
+        ),
+        "{error:#}"
+    );
+    assert!(!world.folder("demo").exists(), "a removed skill came back");
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert!(report.items.iter().all(|i| i.install_id != "demo"));
+    assert!(!world.folder("demo").exists());
+}
+
+#[tokio::test]
+async fn a_folder_that_changed_since_the_survey_is_not_overwritten() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    let release = row("demo", "1.0.0", &old, SkillReleaseKind::Skill);
+    world.install("demo", &old, &release);
+    let surveyed = FolderState::of(&world.folder("demo")).unwrap();
+    std::fs::write(world.folder("demo").join("mine.md"), "mine\n").unwrap();
+
+    let new = single("demo", "1.1.0", "new");
+    let plan = baam::plan_release_bytes(
+        "demo",
+        &new,
+        Some(&row("demo", "1.1.0", &new, SkillReleaseKind::Skill)),
+        true,
+        Door::Update,
+    )
+    .unwrap();
+    let options = InstallOptions {
+        expect: Expect::Receipt(surveyed),
+        backup: Some(BackupReason::Update),
+        contention: Contention::Skip,
+        registry_hint: Some("demo".into()),
+    };
+    let error = install::install_in(
+        &world.env.seeded_root,
+        Payload::Plan(&plan),
+        &world.env.root,
+        &options,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error.downcast_ref::<InstallRefusal>(),
+            Some(InstallRefusal::Changed(_))
+        ),
+        "{error:#}"
+    );
+    assert_eq!(read(&world.folder("demo").join("mine.md")), "mine\n");
+}
+
+// ---------------------------------------------------------------------------
+// Adoption.
+// ---------------------------------------------------------------------------
+
+/// Unpack a release into a folder with no receipt, as an older Biorouter did.
+fn unpack_without_receipt(world: &World, id: &str, bytes: &[u8]) {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+    for index in 0..archive.len() {
+        let mut file = archive.by_index(index).unwrap();
+        let name = file.name().to_owned();
+        let relative = name
+            .strip_prefix(&format!("{id}/"))
+            .unwrap_or(&name)
+            .to_owned();
+        if relative.is_empty() || name.ends_with('/') {
+            continue;
+        }
+        let target = world.folder(id).join(&relative);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let mut out = std::fs::File::create(target).unwrap();
+        std::io::copy(&mut file, &mut out).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_pre_existing_baam_copy_is_adopted_in_place_when_its_files_match() {
+    let world = World::new();
+    let current = single("demo", "1.1.0", "current");
+    unpack_without_receipt(&world, "demo", &current);
+    world.publish(
+        row("demo", "1.1.0", &current, SkillReleaseKind::Skill),
+        &current,
+    );
+    let before = tree(&world.folder("demo"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Adopted);
+    assert_eq!(
+        tree(&world.folder("demo")),
+        before,
+        "adopting rewrote files"
+    );
+    let receipt = receipt::read(&world.folder("demo")).valid().unwrap();
+    assert_eq!(receipt.door, Door::Adopted);
+    assert_eq!(receipt.declared_version.as_deref(), Some("1.1.0"));
+    assert!(backup::list(&world.env.backup_root(), "demo").is_empty());
+}
+
+#[tokio::test]
+async fn an_older_pre_existing_baam_copy_is_updated_and_kept_as_a_backup() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    unpack_without_receipt(&world, "demo", &old);
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::AdoptedUpdated);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("new"));
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(backups[0].meta.reason, BackupReason::Adopted);
+    assert!(!backups[0].meta.routine);
+}
+
+#[tokio::test]
+async fn a_pre_existing_copy_with_extra_files_is_held_and_one_kept_is_never_adopted() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    unpack_without_receipt(&world, "demo", &old);
+    std::fs::write(world.folder("demo").join("mine.md"), "mine\n").unwrap();
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::ChangedLocally);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+
+    // Keep my version: a kept receipt, and never adopted again.
+    world
+        .engine()
+        .set_updates("demo", UpdatesMode::Off, true)
+        .await
+        .unwrap();
+    let receipt = receipt::read(&world.folder("demo")).valid().unwrap();
+    assert_eq!(receipt.door, Door::Kept);
+    assert_eq!(receipt.updates, UpdatesMode::Off);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Stopped);
+    assert_eq!(read(&world.folder("demo").join("mine.md")), "mine\n");
+}
+
+// ---------------------------------------------------------------------------
+// Restore and switch.
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn restoring_a_backup_brings_back_the_old_copy_with_updates_off() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    world.run(RunMode::SCHEDULED).await;
+
+    let restored = world.engine().restore("demo", None).await.unwrap();
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    let receipt = receipt::read(&world.folder("demo")).valid().unwrap();
+    assert_eq!(receipt.updates, UpdatesMode::Off);
+    // The replaced copy is a backup now, and the restored one is gone.
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert!(backups.iter().all(|b| b.name != restored));
+    assert!(backups
+        .iter()
+        .any(|b| b.meta.reason == BackupReason::Restore));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Stopped);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert_eq!(
+        history(&world.env, Some("demo"))[0].result,
+        HistoryResult::Restored
+    );
+}
+
+#[tokio::test]
+async fn a_superseded_skill_switches_replacement_first_then_becomes_its_stub() {
+    let world = World::new();
+    let old = single("old-skill", "1.0.0", "old");
+    world.install(
+        "old-skill",
+        &old,
+        &row("old-skill", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+
+    let replacement = single("new-skill", "1.0.0", "replacement");
+    world.publish(
+        row("new-skill", "1.0.0", &replacement, SkillReleaseKind::Skill),
+        &replacement,
+    );
+    let stub = zip_of(&[(
+        "old-skill/SKILL.md".to_owned(),
+        stub_skill("old-skill", "new-skill"),
+    )]);
+    let mut superseded = row("old-skill", "9.0.0", &stub, SkillReleaseKind::Skill);
+    superseded.status = SkillReleaseStatus::Superseded;
+    superseded.replacement = Some(SkillReplacement::Catalog("new-skill".into()));
+    world.publish(superseded, &stub);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "old-skill").state, UpdateState::Switched);
+    let new_receipt = receipt::read(&world.folder("new-skill")).valid().unwrap();
+    assert_eq!(new_receipt.door, Door::Switch);
+    assert!(read(&world.folder("new-skill").join("SKILL.md")).contains("replacement"));
+    let set = install::stub_set(&world.folder("old-skill"));
+    assert!(set
+        .iter()
+        .all(|(_, target, _)| target.as_deref() == Some("new-skill")));
+    let backups = backup::list(&world.env.backup_root(), "old-skill");
+    assert_eq!(backups[0].meta.reason, BackupReason::Switch);
+
+    // The stub's digest now matches: nothing more happens.
+    let asked = world.asked();
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "old-skill").state, UpdateState::UpToDate);
+    assert_eq!(world.asked(), asked);
+}
+
+#[tokio::test]
+async fn a_switch_waits_while_another_skill_holds_the_replacements_name() {
+    let world = World::new();
+    let old = single("old-skill", "1.0.0", "old");
+    world.install(
+        "old-skill",
+        &old,
+        &row("old-skill", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let mine = world.folder("new-skill");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: new-skill\ndescription: mine\n---\n",
+    )
+    .unwrap();
+
+    let replacement = single("new-skill", "1.0.0", "replacement");
+    world.publish(
+        row("new-skill", "1.0.0", &replacement, SkillReleaseKind::Skill),
+        &replacement,
+    );
+    let stub = zip_of(&[(
+        "old-skill/SKILL.md".to_owned(),
+        stub_skill("old-skill", "new-skill"),
+    )]);
+    let mut superseded = row("old-skill", "9.0.0", &stub, SkillReleaseKind::Skill);
+    superseded.status = SkillReleaseStatus::Superseded;
+    superseded.replacement = Some(SkillReplacement::Catalog("new-skill".into()));
+    world.publish(superseded, &stub);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "old-skill").state, UpdateState::SwitchWaiting);
+    assert!(read(&world.folder("old-skill").join("SKILL.md")).contains("old"));
+    assert!(read(&mine.join("SKILL.md")).contains("mine"));
+}
+
+// ---------------------------------------------------------------------------
+// Components.
+// ---------------------------------------------------------------------------
+
+fn install_components(world: &World, bytes: &[u8], release: &SkillRelease, keep: &[&str]) {
+    let plan = baam::plan_release_bytes(&release.id, bytes, Some(release), true, Door::Settings)
+        .unwrap()
+        .as_bundle();
+    let keep: Vec<String> = keep.iter().map(|k| k.to_string()).collect();
+    for sub in plan.into_individual(&keep) {
+        install::install_in(
+            &world.env.seeded_root,
+            Payload::Plan(&sub),
+            &world.env.root,
+            &InstallOptions::person(),
+        )
+        .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn chosen_components_follow_their_bundle_and_all_takes_new_ones() {
+    let world = World::new();
+    let v1 = bundle("pack", "1.0.0", &[("alpha", "a1"), ("beta", "b1")]);
+    let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+    r1.components = vec!["alpha".into(), "beta".into()];
+    install_components(&world, &v1, &r1, &["alpha"]);
+    let receipt = receipt::read(&world.folder("alpha")).valid().unwrap();
+    assert_eq!(receipt.shape, ReceiptShape::Component);
+    assert_eq!(
+        receipt.selection.as_ref().unwrap().mode,
+        SelectionMode::Chosen
+    );
+
+    let v2 = bundle(
+        "pack",
+        "1.1.0",
+        &[("alpha", "a2"), ("beta", "b2"), ("gamma", "g2")],
+    );
+    let mut r2 = row("pack", "1.1.0", &v2, SkillReleaseKind::Bundle);
+    r2.components = vec!["alpha".into(), "beta".into(), "gamma".into()];
+    world.publish(r2.clone(), &v2);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "alpha").state, UpdateState::Updated);
+    assert!(read(&world.folder("alpha").join("SKILL.md")).contains("a2"));
+    assert!(
+        !world.folder("beta").exists(),
+        "a component the person left out was added"
+    );
+    assert!(
+        !world.folder("gamma").exists(),
+        "a new component joined a chosen selection"
+    );
+    let receipt = receipt::read(&world.folder("alpha")).valid().unwrap();
+    assert_eq!(
+        receipt.selection.unwrap().release_components,
+        vec!["alpha".to_owned(), "beta".to_owned(), "gamma".to_owned()]
+    );
+
+    // A second world with every component chosen takes gamma.
+    let world = World::new();
+    install_components(&world, &v1, &r1, &["alpha", "beta"]);
+    world.publish(r2, &v2);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "beta").state, UpdateState::Updated);
+    assert!(read(&world.folder("gamma").join("SKILL.md")).contains("g2"));
+    let gamma = receipt::read(&world.folder("gamma")).valid().unwrap();
+    assert_eq!(gamma.selection.unwrap().mode, SelectionMode::All);
+}
+
+#[test]
+fn only_the_installer_takes_the_lease() {
+    // The lease has exactly three callers, all in install.rs; this module
+    // must never take it (docs/extensions/skill-updates.md, "One owner").
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/agents/skill_package");
+    let mut callers = Vec::new();
+    for entry in std::fs::read_dir(&here).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "tests.rs" {
+            continue;
+        }
+        let text = std::fs::read_to_string(entry.path()).unwrap();
+        let count = text.matches("lease::acquire(").count();
+        if count > 0 {
+            callers.push((name, count));
+        }
+    }
+    callers.sort();
+    assert_eq!(callers, vec![("install.rs".to_owned(), 3)]);
+}
+
+// ---------------------------------------------------------------------------
+// Start repair and backup pools.
+// ---------------------------------------------------------------------------
+
+/// Every `.br-*` folder and intent file `id` has left behind.
+fn leftovers(world: &World, id: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(&world.env.root)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|name| name.starts_with(".br-") && name.contains(id))
+        .collect();
+    names.extend(
+        backup::intents(&world.env.backup_root(), id)
+            .into_iter()
+            .map(|(path, _)| path.display().to_string()),
+    );
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn a_kill_between_the_two_renames_is_repaired_at_start() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let before = tree(&world.folder("demo"));
+
+    // A swap killed after moving the old tree aside and before renaming the
+    // staged tree in: the skill is only in `.br-replaced-*`, and the staging
+    // folder is half written. An older leftover of an earlier crash is there
+    // too.
+    std::fs::rename(
+        world.folder("demo"),
+        world.env.root.join(".br-replaced-demo-0100"),
+    )
+    .unwrap();
+    std::fs::create_dir_all(world.env.root.join(".br-replaced-demo-00ff")).unwrap();
+    std::fs::write(
+        world.env.root.join(".br-replaced-demo-00ff/SKILL.md"),
+        "older\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(world.env.root.join(".br-import-demo-0101")).unwrap();
+    std::fs::write(
+        world.env.root.join(".br-import-demo-0101/SKILL.md"),
+        "half\n",
+    )
+    .unwrap();
+
+    repair_at_start(&world.env);
+
+    assert_eq!(
+        tree(&world.folder("demo")),
+        before,
+        "the newest replaced tree came back whole"
+    );
+    assert!(receipt::read(&world.folder("demo")).valid().is_some());
+    assert!(
+        leftovers(&world, "demo").is_empty(),
+        "{:?}",
+        leftovers(&world, "demo")
+    );
+
+    // Negative control: a skill that is in place keeps its folder, and a
+    // repair with nothing to do changes nothing.
+    repair_at_start(&world.env);
+    assert_eq!(tree(&world.folder("demo")), before);
+}
+
+#[tokio::test]
+async fn an_intent_file_finishes_a_backup_move() {
+    let world = World::new();
+    let new = single("demo", "1.1.0", "new");
+    world.install(
+        "demo",
+        &new,
+        &row("demo", "1.1.0", &new, SkillReleaseKind::Skill),
+    );
+    let installed = tree(&world.folder("demo"));
+
+    // A swap killed after the new tree was in place and before the old one,
+    // still in `.br-replaced-*`, moved into the backup its intent names.
+    let replaced = world.env.root.join(".br-replaced-demo-0200");
+    std::fs::create_dir_all(&replaced).unwrap();
+    std::fs::write(replaced.join("SKILL.md"), "the old release\n").unwrap();
+    let backups = world.env.backup_root();
+    let name = "demo/20261201T000000Z-update".to_owned();
+    let meta = backup::BackupMeta {
+        reason: BackupReason::Update,
+        from: VersionDigest {
+            version: Some("1.0.0".into()),
+            sha256: None,
+        },
+        to: VersionDigest {
+            version: Some("1.1.0".into()),
+            sha256: None,
+        },
+        registry_id: Some("demo".into()),
+        routine: true,
+        time: "2026-12-01T00:00:00Z".into(),
+    };
+    backup::write_intent(
+        &backups,
+        "demo",
+        &backup::Intent {
+            replaced: ".br-replaced-demo-0200".into(),
+            backup: name.clone(),
+            meta: meta.clone(),
+        },
+    )
+    .unwrap();
+
+    repair_at_start(&world.env);
+
+    let kept = backup::list(&backups, "demo");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].name, name);
+    assert_eq!(kept[0].meta, meta);
+    let folder = backup::folder_of(&backups, &name).unwrap();
+    assert_eq!(
+        read(&folder.join(backup::TREE).join("SKILL.md")),
+        "the old release\n"
+    );
+    assert_eq!(
+        tree(&world.folder("demo")),
+        installed,
+        "the installed tree was left alone"
+    );
+    assert!(
+        leftovers(&world, "demo").is_empty(),
+        "{:?}",
+        leftovers(&world, "demo")
+    );
+}
+
+/// A complete backup folder of `id` with the given time and pool.
+fn plant_backup(world: &World, id: &str, stamp: &str, routine: bool) -> String {
+    let name = format!(
+        "{id}/{stamp}-{}",
+        if routine { "update" } else { "changed" }
+    );
+    let folder = backup::folder_of(&world.env.backup_root(), &name).unwrap();
+    std::fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+    std::fs::write(
+        folder.join(backup::TREE).join("SKILL.md"),
+        format!("{stamp}\n"),
+    )
+    .unwrap();
+    backup::write_meta(
+        &folder,
+        &backup::BackupMeta {
+            reason: if routine {
+                BackupReason::Update
+            } else {
+                BackupReason::Changed
+            },
+            from: VersionDigest::default(),
+            to: VersionDigest::default(),
+            registry_id: Some(id.to_owned()),
+            routine,
+            time: stamp.to_owned(),
+        },
+    )
+    .unwrap();
+    name
+}
+
+#[test]
+fn routine_updates_never_push_out_a_persons_copy() {
+    let world = World::new();
+    let mine = plant_backup(&world, "demo", "20261101T000000Z", false);
+    for day in 2..=6 {
+        plant_backup(&world, "demo", &format!("2026110{day}T000000Z"), true);
+    }
+    let backups = world.env.backup_root();
+    let deleted = backup::prune(&backups, "demo");
+    assert_eq!(deleted.len(), 2, "{deleted:?}");
+    assert!(
+        !deleted.contains(&mine),
+        "a routine update evicted the person's copy"
+    );
+    let names: Vec<String> = backup::list(&backups, "demo")
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "demo/20261106T000000Z-update".to_owned(),
+            "demo/20261105T000000Z-update".to_owned(),
+            "demo/20261104T000000Z-update".to_owned(),
+            mine,
+        ]
+    );
+}
+
+#[test]
+fn each_pool_keeps_its_newest_three() {
+    let world = World::new();
+    for day in 1..=5 {
+        plant_backup(&world, "demo", &format!("2026110{day}T000000Z"), false);
+    }
+    let backups = world.env.backup_root();
+    backup::prune(&backups, "demo");
+    let left: Vec<String> = backup::list(&backups, "demo")
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(
+        left,
+        vec![
+            "demo/20261105T000000Z-changed".to_owned(),
+            "demo/20261104T000000Z-changed".to_owned(),
+            "demo/20261103T000000Z-changed".to_owned(),
+        ]
+    );
+    // Negative control: another skill's backups are never counted or pruned.
+    plant_backup(&world, "other", "20261001T000000Z", false);
+    backup::prune(&backups, "demo");
+    assert_eq!(backup::list(&backups, "other").len(), 1);
+}
+
+#[test]
+fn backup_names_are_relative_to_the_backup_root() {
+    let root = Path::new("/backups");
+    assert_eq!(
+        backup::folder_of(root, "demo/20261201T000000Z-update").unwrap(),
+        root.join("demo").join("20261201T000000Z-update")
+    );
+    for name in [
+        "../demo",
+        "demo/..",
+        "demo/../x",
+        "/etc/passwd",
+        "demo/.intent-1.json",
+        "demo",
+        "demo/a/b",
+        "demo/a b",
+        "",
+    ] {
+        assert!(
+            backup::folder_of(root, name).is_err(),
+            "`{name}` was accepted"
+        );
+    }
+}
+
+#[test]
+fn a_second_run_skips_while_the_run_lock_is_held() {
+    let world = World::new();
+    let held = acquire_run_lock(&world.env, None).unwrap();
+    let error = acquire_run_lock(&world.env, None).unwrap_err();
+    assert!(error.downcast_ref::<RunBusy>().is_some(), "{error:#}");
+    // A person's run waits, and gets the lock once the first run lets go.
+    let waiting = {
+        let env = world.env.clone();
+        std::thread::spawn(move || acquire_run_lock(&env, Some(std::time::Duration::from_secs(10))))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    drop(held);
+    assert!(
+        waiting.join().unwrap().is_ok(),
+        "the waiting run never got the lock"
+    );
+}

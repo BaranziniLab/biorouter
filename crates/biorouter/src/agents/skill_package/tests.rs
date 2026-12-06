@@ -823,11 +823,11 @@ fn removing_a_package_takes_every_component_with_it() {
     .unwrap();
     install::install(&plan, &root).unwrap();
 
-    let removed = install::remove_dropping_choices("pack", &root).unwrap();
+    let removed = install::remove_dropping_choices("pack", &root, None).unwrap();
     assert_eq!(removed.id, "pack");
     assert!(installed_names(&root).is_empty());
     assert!(!root.join("pack").exists());
-    assert!(install::remove_dropping_choices("pack", &root).is_err());
+    assert!(install::remove_dropping_choices("pack", &root, None).is_err());
 }
 
 /// A package this importer wrote can be re-imported: the record is a manifest,
@@ -1186,7 +1186,7 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
 
     let error = format!(
         "{:#}",
-        install::remove_in(&seeded, "about-biorouter", &seeded).unwrap_err()
+        install::remove_in(&seeded, "about-biorouter", &seeded, None).unwrap_err()
     );
     assert!(error.contains("ships with Biorouter"), "{error}");
     assert!(
@@ -1209,7 +1209,13 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
     .unwrap();
     let error = format!(
         "{:#}",
-        install::install_in(&seeded, &mine, &seeded).unwrap_err()
+        install::install_in(
+            &seeded,
+            install::Payload::Plan(&mine),
+            &seeded,
+            &install::InstallOptions::person()
+        )
+        .unwrap_err()
     );
     assert!(error.contains("ships with Biorouter"), "{error}");
     assert_eq!(
@@ -1222,9 +1228,14 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
     // Without this the guard would be a blanket ban on the name.
     let elsewhere = tmp.path().join("claude-skills");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    install::install_in(&seeded, &mine, &elsewhere)
-        .expect("a same-named package under another root must install");
-    install::remove_in(&seeded, "about-biorouter", &elsewhere)
+    install::install_in(
+        &seeded,
+        install::Payload::Plan(&mine),
+        &elsewhere,
+        &install::InstallOptions::person(),
+    )
+    .expect("a same-named package under another root must install");
+    install::remove_in(&seeded, "about-biorouter", &elsewhere, None)
         .expect("and must be removable again");
 }
 
@@ -1269,7 +1280,13 @@ fn installing_a_live_skill_over_an_installed_stubs_name_is_refused_at_the_door()
     let seeded = tmp.path().join("seeded");
     let error = format!(
         "{:#}",
-        install::install_in(&seeded, &mine, &elsewhere).unwrap_err()
+        install::install_in(
+            &seeded,
+            install::Payload::Plan(&mine),
+            &elsewhere,
+            &install::InstallOptions::person()
+        )
+        .unwrap_err()
     );
     assert!(
         error.contains("has moved into 'frontend-design'"),
@@ -1346,6 +1363,9 @@ fn only_the_removal_door_calls_the_plain_remove() {
             ),
             // The shipped-skill guard's two cases.
             concat!("agents/skill_package/tests.rs: remove", "_in( x2"),
+            // The update engine's test of a folder removed between its survey
+            // and its write: the removal itself, standing in for a door.
+            concat!("agents/skill_package/update_tests.rs: remove", "_in( x1"),
         ],
         "a door must remove through `remove_keeping_choices`"
     );

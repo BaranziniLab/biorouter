@@ -24,7 +24,13 @@
 //! the skill loads as before. An `origin` outside the four is read as unknown.
 //!
 //! These are the skill's statements about itself, like its description: shown
-//! as text, never trusted for anything else.
+//! as text, and trusted for one thing only. Together with `metadata.version`
+//! they make up the BAAM marker ([`skill_marker_in_frontmatter`]), which
+//! decides whether BAAM's own verified release may replace a folder that
+//! already has a BAAM id's name in Biorouter's skills root
+//! (`skill_package::update`'s adoption). That replacement always keeps the
+//! folder as a backup in the person's-copy pool, and a marked copy that states
+//! the published version but differs is asked about, never replaced.
 
 use serde::{Deserialize, Serialize};
 
@@ -68,9 +74,73 @@ pub(crate) fn skill_credit_in_frontmatter(yaml: &str) -> Option<SkillCredit> {
     (!credit.is_empty()).then_some(credit)
 }
 
+/// The curator line every BAAM release writes, exactly.
+pub(crate) const BAAM_CURATOR_LINE: &str =
+    "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
+
+/// The lines a BAAM release writes into every SKILL.md: a plain
+/// `metadata.version`, an `origin` of the four, and the curator line when one
+/// is present.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SkillMarker {
+    pub version: semver::Version,
+    pub origin: CreditOrigin,
+}
+
+/// The plain `metadata.version` a front matter block states, or `None`.
+pub(crate) fn skill_version_in_frontmatter(yaml: &str) -> Option<String> {
+    let value: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let version = value.get("metadata")?.get("version")?.as_str()?;
+    crate::marketplace_declarations::is_plain_version(version).then(|| version.to_owned())
+}
+
+/// The BAAM marker a front matter block carries, or `None` when any part of
+/// it is missing or different: `metadata.version` a plain version,
+/// `metadata.origin` one of the four, and `metadata.curated_by`, when present,
+/// exactly [`BAAM_CURATOR_LINE`].
+pub(crate) fn skill_marker_in_frontmatter(yaml: &str) -> Option<SkillMarker> {
+    let value: serde_yaml::Value = serde_yaml::from_str(yaml).ok()?;
+    let metadata = value.get("metadata")?;
+    let version = metadata.get("version")?.as_str()?;
+    if !crate::marketplace_declarations::is_plain_version(version) {
+        return None;
+    }
+    let origin = CreditOrigin::parse(metadata.get("origin")?.as_str()?)?;
+    if let Some(curated) = metadata.get("curated_by") {
+        if curated.as_str() != Some(BAAM_CURATOR_LINE) {
+            return None;
+        }
+    }
+    Some(SkillMarker {
+        version: semver::Version::parse(version).ok()?,
+        origin,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_marker_needs_a_plain_version_a_known_origin_and_the_exact_curator_line() {
+        let ok = "name: x\ndescription: y\nmetadata:\n  version: \"1.2.0\"\n  origin: \"in-house\"\n  curated_by: \"Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.\"\n";
+        let marker = skill_marker_in_frontmatter(ok).unwrap();
+        assert_eq!(marker.version, semver::Version::new(1, 2, 0));
+        assert_eq!(marker.origin, CreditOrigin::InHouse);
+        assert_eq!(skill_version_in_frontmatter(ok).as_deref(), Some("1.2.0"));
+        let no_curator =
+            "name: x\ndescription: y\nmetadata:\n  version: \"1.0.0\"\n  origin: adapted\n";
+        assert!(skill_marker_in_frontmatter(no_curator).is_some());
+        for bad in [
+            "name: x\ndescription: y\nmetadata:\n  version: \"1.0.0\"\n",
+            "name: x\ndescription: y\nmetadata:\n  version: \"1.0\"\n  origin: adapted\n",
+            "name: x\ndescription: y\nmetadata:\n  version: \"1.0.0\"\n  origin: native\n",
+            "name: x\ndescription: y\nmetadata:\n  version: \"1.0.0\"\n  origin: adapted\n  curated_by: \"Curated by someone else.\"\n",
+            "name: x\ndescription: y\n",
+        ] {
+            assert_eq!(skill_marker_in_frontmatter(bad), None, "{bad}");
+        }
+    }
 
     const CURATED: &str = "Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.";
 
