@@ -1035,14 +1035,19 @@ compliance page is required reading before research data goes near either.
   (`settings/providers/ProviderCatalog.tsx`; the state machine and controls are
   `onboarding/codingAgentControls.tsx`), on first run and in Settings, beside the Local tab's
   `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
-- **Codex's picker is the account's own `model/list`, read once per CLI and shared**
-  (`coding_agent/catalog.rs`): keyed by the binary's file identity plus profile home and re-checked
+- **Each picker is the CLI's own list, read once per CLI and shared** (`coding_agent/catalog.rs`):
+  Codex's account `model/list`, and Claude Code's answer to the stream-json `initialize` control
+  request (`list_models` when refused; no user message, never the `account` object;
+  `claude_code/model_list.rs`), listed by each row's plain `resolvedModel`, never the
+  `claude-fable-5-2[1m]` value. Keyed by the binary's file identity plus profile home and re-checked
   against `--version` on every read, one request per key at a time, pickers wait at most 3 s, a
   signed-out answer is never stored, a refresh that did not list (signed out, refused, failed) is
   remembered in memory for `NOT_LISTED_FOR` (60 s) per key and version so neither a picker nor
   `GET /coding_agents/status` (`catalog::needs_refresh`) starts a child per request, and the
-  bundled fallback (`BUNDLED_MODELS` in `codex.rs`,
-  default `gpt-6.2-sol`) is pinned to `tests/fixtures/coding_agent/codex/model-list-0.174.0-*.json`.
+  bundled fallbacks (`BUNDLED_MODELS` in `codex.rs`, default `gpt-6.2-sol`, and in
+  `claude_code.rs`, default `claude-opus-5-5`) are pinned to
+  `tests/fixtures/coding_agent/{codex/model-list-0.174.0,claude/initialize-2.1.337}-*.json`. A Claude
+  id the CLI stopped listing goes in `CLAUDE_CODE_LEGACY_MODELS`, so it still runs.
   A provider opts in with `ProviderMetadata::live_model_catalogue`; never branch on a provider's
   name. Codex Normal effort is the row's own `defaultReasoningEffort` (`effort.rs`).
 - ⚠ **Updating a CLI always needs a person.** `POST /coding_agents/{provider}/update`, the Settings
@@ -1058,8 +1063,10 @@ compliance page is required reading before research data goes near either.
   than offering a bind `from_env` would refuse. Sign-in is deliberately NOT part of it: learning
   it spawns the CLI, and `GET /config/providers` runs for every provider. See
   [`docs/desktop-ui/provider-catalog.md`](docs/desktop-ui/provider-catalog.md).
-- **Tests:** `cargo test -p biorouter --lib -- providers::coding_agent providers::codex` (the
-  `--` is required: cargo takes one filter before it and rejects a second),
+- **Tests:** `cargo test -p biorouter --lib -- providers::coding_agent providers::codex
+  providers::claude_code` (the `--` is required: cargo takes one filter before it and rejects a
+  second), `cargo test -p biorouter --test provider_model_refresh_claude_code` (a fake `claude`;
+  the ignored `--test claude_code_model_list_live` asks the real one),
   `cargo test -p biorouter-server --test tool_bridge_routes`,
   `cargo test -p biorouter-server --test coding_agent_update_keyed` (its own binary: it installs a
   user-action digest), and `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor

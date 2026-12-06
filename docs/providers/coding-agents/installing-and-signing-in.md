@@ -62,16 +62,17 @@ then asks for a model. There is no key to enter. The only setting either provide
 path of its executable, which defaults to `claude` and `codex` respectively.
 
 > **Note: which models you can pick depends on your CLI version.** The newest models in each
-> catalogue have a vendor-set version floor. Codex's picker is the signed-in account's own list,
-> read from the CLI; GPT-6.2 Sol comes first when the account lists it, and an explicit saved choice
-> stays selected. The table gives the floors measured so far:
+> catalogue have a vendor-set version floor. Each picker is the CLI's own list, so an older CLI
+> simply does not offer a model it cannot run. Codex lists the signed-in account's models, GPT-6.2
+> Sol first when the account has it; Claude Code lists the models it offers, Opus 5.5 first. An
+> explicit saved choice stays selected. The table gives the floors measured so far:
 >
 > | Model | Needs at least |
 > | --- | --- |
 > | `claude-opus-5-5` (the Claude Code default) | `claude` **2.1.280** |
-> | `claude-fable-5-1` | `claude` **2.1.257** |
-> | `claude-sonnet-5` | `claude` **2.1.197** |
-> | `claude-sonnet-5-5`, `claude-haiku-5-5` | not measured; both answered on `claude` 2.1.321 |
+> | `claude-fable-5-2` | `claude` **2.1.321** |
+> | `claude-sonnet-5-5` | `claude` **2.1.284** |
+> | `claude-haiku-5-5` | `claude` **2.1.293** |
 > | `gpt-6.2-sol` (the Codex default), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | not measured; all four listed by `codex-cli` 0.174.0 |
 > | `gpt-6-astra` | `codex-cli` **0.153.4** |
 > | `gpt-6-sol`, `gpt-6-luna` | `codex-cli` **0.156.1** |
@@ -82,8 +83,10 @@ path of its executable, which defaults to `claude` and `codex` respectively.
 > its own remedy: for Claude Code, `claude update` (or updating the Claude desktop app); for Codex,
 > `codex update`, or re-running step 1's `npm install -g @openai/codex@latest`. The **Update**
 > button on the agent's row runs the same command for you ([updating the CLI](#updating-the-cli)). Check what you have
-> with `claude --version` or `codex --version`. The models not in the table (`claude-haiku-4-5` and
-> the three `gpt-5.6` models) have no floor that any CLI measured here falls below.
+> with `claude --version` or `codex --version`. The models not in the table (the three `gpt-5.6`
+> models) have no floor that any CLI measured here falls below. Fable 5.1, Sonnet 5 and Haiku 4.5
+> left the Claude Code picker when the CLI stopped listing them, and still run in a chat that
+> already uses one or when you type the id.
 > Details, including the exact messages, are on
 > [which models you can pick depends on the CLI version](how-it-works.md#which-models-you-can-pick-depends-on-the-cli-version).
 

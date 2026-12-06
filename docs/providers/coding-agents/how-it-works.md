@@ -1,7 +1,7 @@
 # How the coding-agent providers work
 
 > **What this is.** The mechanism behind the two subscription-billed providers — what each one
-> spawns, which models each offers (Codex's read live from the CLI) and the CLI version each of those
+> spawns, which models each offers (read live from each CLI) and the CLI version each of those
 > needs, how the CLI is updated, where each vendor's
 > credential lives and who reads it, how the CLI is located without spawning anything, how a
 > BioRouter conversation becomes one prompt, how a turn streams and its tool calls are mirrored into
@@ -26,8 +26,8 @@ compliance boundary is on [the compliance page](compliance.md).
 | Executable | `claude` | `codex` |
 | Config key naming the executable | `CLAUDE_CODE_COMMAND` | `CODEX_COMMAND` |
 | Surface driven | `claude -p` (headless) | `codex app-server` (JSON-RPC over stdio) |
-| Default model | `claude-opus-5-5` | `gpt-6.2-sol`, or the account's own default when Codex does not offer it |
-| Advertised models | `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-sonnet-5` (1,000,000 each), `claude-haiku-4-5` (200,000). All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
+| Default model | `claude-opus-5-5`, or the CLI's own default when Claude Code does not offer it | `gpt-6.2-sol`, or the account's own default when Codex does not offer it |
+| Advertised models | Read live from the CLI's answer to the `initialize` control request (see [the live model list](#the-live-model-list)). The built-in fallback, from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5`, `claude-haiku-5-5`, 1,000,000 each. A listed model Biorouter has no window for gets 200,000. All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
 | Unlisted models | Accepted — a user may type an alias such as `sonnet` by hand | Accepted |
 | Vendor documentation | [Claude Code headless mode](https://code.claude.com/docs/en/headless) | [Codex CLI](https://developers.openai.com/codex/cli) |
 | Privacy tier | `Public`, not `runs_locally` | `Public`, not `runs_locally` |
@@ -48,11 +48,10 @@ compliance boundary is on [the compliance page](compliance.md).
 The model lists are advertised as concrete ids rather than the CLIs' `sonnet`/`opus` aliases.
 An alias has no entry in `MODEL_CONTEXT_WINDOWS`, so it would silently take the 128k default and
 the settings UI would display the wrong context window for a 1M-token model. Both spellings work
-when a user types one; only the advertised set is pinned. The authoritative catalogue is in
+when a user types one. The authoritative lists are each CLI's own answer, with the fallbacks in
 [`crates/biorouter/src/providers/claude_code.rs`](../../../crates/biorouter/src/providers/claude_code.rs)
-and, for Codex, the account's own `model/list`, with the fallback in
-[`crates/biorouter/src/providers/codex.rs`](../../../crates/biorouter/src/providers/codex.rs)
-(`BUNDLED_MODELS`), not on this page.
+and [`crates/biorouter/src/providers/codex.rs`](../../../crates/biorouter/src/providers/codex.rs)
+(`BUNDLED_MODELS` in each), not on this page.
 
 ## Which models you can pick depends on the CLI version
 
@@ -61,13 +60,16 @@ The floors are the vendor's, not BioRouter's:
 
 | Model | Minimum CLI | What an older CLI says |
 | --- | --- | --- |
-| `claude-opus-5-5` (the default) | `claude` **2.1.280** | The same `claude_code_version_too_old` 400 as the next row, naming 2.1.280. Not captured for this model, because the CLI used for the 2026-09-25 probe was signed out; the shape is Anthropic's documented one. |
-| `claude-fable-5-1` | `claude` **2.1.257** | `400 Claude Code 2.1.235 does not support this model; version 2.1.251 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.` |
-| `claude-sonnet-5` | `claude` **2.1.197** | The same 400. |
-| `claude-sonnet-5-5`, `claude-haiku-5-5` | not measured | Both answered on `claude` 2.1.321 (2026-11-12), each with a 1,000,000 window and 128,000 output. An older CLI that predates them gets the same 400. |
+| `claude-opus-5-5` (the default) | `claude` **2.1.280** | The `claude_code_version_too_old` 400, naming 2.1.280. Not captured for this model, because the CLI used for the 2026-09-25 probe was signed out; the shape is the one Fable 5.1 produced on 2.1.235: `400 Claude Code 2.1.235 does not support this model; version 2.1.251 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.` |
+| `claude-fable-5-2` | `claude` **2.1.321** | The same 400. |
+| `claude-sonnet-5-5`, `claude-haiku-5-5` | `claude` **2.1.284** and **2.1.293** | The same 400. Both answered on `claude` 2.1.321 (2026-11-12), each with a 1,000,000 window and 128,000 output. |
 | `gpt-6.2-sol` (the default), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | not measured | All four were listed by `codex-cli` 0.174.0 on 2026-12-05. An older CLI that does not list one is fixed by updating the CLI, which the **Update** button does. |
 | `gpt-6-astra` | `codex-cli` **0.153.4** | `The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.` |
 | `gpt-6-sol`, `gpt-6-luna` | `codex-cli` **0.156.1** | `The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.` BioRouter adds the floor and the update command, because this sentence does not say that an update fixes it. |
+
+The Claude Code floors are from Anthropic's model-configuration page (2026-11-17). A CLI older than
+a model's floor also leaves the model out of its own list, so the picker follows the installed CLI
+and **Update** (see [updating the CLI](#updating-the-cli)) is what brings a newer model in.
 
 BioRouter surfaces that text **verbatim** and stops the turn. It does not quietly retry on an older
 model: the vendor's message names the fix, and answering from a model you did not pick is worse
@@ -81,19 +83,32 @@ the vendor wrote it.
 The gate is per model, not per catalogue. On the older CLIs probed, every model without a row here
 still works. `codex-cli` 0.153.4 still lists the three 5.6 models, which answered on it on
 2026-09-08. `claude` 2.1.266 still recognizes Fable 5.1, Sonnet 5 and Haiku 4.5 by name, though not
-Opus 5.5.
+Opus 5.5. Those three left the picker on 2026-12-05 (see below) and still run when named.
 
 > **Note.** The sources for the Fable 5.1 floor have moved. The API's own 400 on 2.1.235 named
 > 2.1.251 (measured 2026-09-08). Anthropic's model-configuration page said v2.1.255 on that date and
 > says v2.1.257 now, which is also the version whose changelog added the model. The table gives the
 > highest of the three, because a CLI at that version is certain to work.
 
-Aliases still work. On `claude` 2.1.280 they land where you would expect: `opus` resolves to
-`claude-opus-5-5`, `fable` and `best` to `claude-fable-5-1`, `sonnet` to `claude-sonnet-5`, and
-`haiku` to `claude-haiku-4-5`. By 2.1.321 (measured 2026-11-12) `sonnet` runs `claude-sonnet-5-5`
-and `haiku` runs `claude-haiku-5-5`. From 2.1.219 through 2.1.279, `opus` means `claude-opus-5`. Advertising
-concrete ids rather than these aliases is the context-window decision above, not a claim that
-aliases are unsupported.
+Aliases still work. The CLI's own list says where each lands, as a row's `value` and
+`resolvedModel`. On 2.1.323 and 2.1.337 (2026-12-05): `default` and `opus` resolve to
+`claude-opus-5-5`, `claude-fable-5-2[1m]` (signed in) or `fable` (signed out) to `claude-fable-5-2`,
+`sonnet` to `claude-sonnet-5-5`, and `haiku` to `claude-haiku-5-5`. Earlier CLIs moved them: on
+2.1.280 `fable` meant `claude-fable-5-1`, `sonnet` `claude-sonnet-5` and `haiku`
+`claude-haiku-4-5`, and from 2.1.219 through 2.1.279 `opus` meant `claude-opus-5`.
+
+BioRouter lists and sends the resolved id, never the value. A value can be an alias that moves when
+the CLI's alias map moves (`sonnet`), or a variant that can bill usage credits
+(`claude-fable-5-2[1m]`), and BioRouter does not parse it to tell which. A value is kept as an alias
+of its row, so a typed `opus` still runs as typed and BioRouter finds its row to size the window and
+the effort. Advertising concrete ids is the context-window decision above, not a claim that aliases
+are unsupported.
+
+> **Why Fable 5.1, Sonnet 5 and Haiku 4.5 left the picker.** The Claude Code CLI no longer offers
+> them: neither 2.1.323 nor 2.1.337 lists them, signed in or out (2026-12-05), and the picker is the
+> CLI's own list. Anthropic still serves all three, so they stay usable: a chat bound to one keeps
+> its model, a typed id still runs, each keeps its window (1,000,000, 1,000,000 and 200,000), and a
+> failure on one gets no "not one of the models" hint (`CLAUDE_CODE_LEGACY_MODELS`).
 
 > **Why `claude-opus-5` left the picker.** Anthropic now lists Opus 5 as a legacy model,
 > superseded at the same tier by Opus 5.5, which also costs less ($4 input and $20 output per million
@@ -107,7 +122,7 @@ aliases are unsupported.
 > rather than to plan limits, depending on plan and seat tier. Under `claude -p`, which is how
 > BioRouter drives the CLI, Claude Code never asks before billing those credits. A provider built to
 > use your subscription should not start every new chat on the model most likely to spend credits
-> you did not choose to spend. Fable 5.1 is still the most capable model in the catalogue, and it is
+> you did not choose to spend. Fable is still the most capable model in the catalogue, and it is
 > still in the picker.
 
 > **Why `claude-sonnet-4-6` is no longer advertised.** A bare `claude-sonnet-4-6` gets a
@@ -120,7 +135,7 @@ aliases are unsupported.
 > and one shared entry cannot say "1M there, 200k here". Keeping the claim that narrow is the
 > point — an id nobody is offered is better than one offered with a number the CLI does not
 > honour, and the typed case stays wrong until the window becomes a per-provider fact.
-> `claude-fable-5` left for a duller reason — Fable 5.1 supersedes it at the same tier — and it
+> `claude-fable-5` left for a duller reason: a newer Fable supersedes it at the same tier, and it
 > too remains usable by hand.
 
 On the Codex side the picker is now the account's own list, so an id leaves it when Codex stops
@@ -158,6 +173,18 @@ in a throwaway `CODEX_HOME`, send `initialize`, `initialized` and `model/list` t
 `codex app-server`, strip every account and path field (no `@` may remain), replace the fixture, then
 update `BUNDLED_MODELS` and `CODEX_DEFAULT_MODEL` until the test passes.
 
+The Claude Code fallback list was read on 2026-12-05 from `claude` 2.1.337 signed in and from 2.1.323
+and 2.1.337 signed out, by sending the `initialize` and `list_models` control requests; all three
+answers give the same four models. The rows and their order are those answers merged by resolved
+id, and the files `initialize-2.1.337-signed-in.json`, `initialize-2.1.337-signed-out.json` and
+`list-models-2.1.323.json` under `crates/biorouter/tests/fixtures/coding_agent/claude/` hold the
+answers' `models` and nothing else; a test holds the list and the files together. To refresh them
+from a new release: install it into a throwaway folder (never over the person's own install), point
+`CLAUDE_CONFIG_DIR` and `HOME` at throwaway folders (signed out, or signed in to a throwaway
+login), start it with the listing arguments under [the live model list](#the-live-model-list), send
+`initialize`, keep only the `models` array (no `@` may remain), replace the files, then update
+`BUNDLED_MODELS` and `CLAUDE_CODE_DEFAULT_MODEL` until the tests pass.
+
 The earlier catalogues were measured on 2026-09-25. For Codex, `codex-cli` 0.153.4 and 0.157.0
 (the npm `latest` that day) were each asked for `model/list`, and each GPT-6 id was run once with
 `codex exec`. For Claude Code, the CLI on this machine was signed out, so no turn could run; what
@@ -178,14 +205,27 @@ sent Codex prompts larger than its window while the gauge read a quarter full. A
 `BIOROUTER_CONTEXT_LIMIT` still wins. The shared `MODEL_CONTEXT_WINDOWS` registry keeps 1,050,000,
 because the OpenAI API provider does serve the full window.
 
+The Claude Code list carries no window either. A listed id with its own `MODEL_CONTEXT_WINDOWS` row
+keeps it, which is 1,000,000 for all four current models. An id with no row, a model the CLI lists
+before BioRouter has heard of it, gets 200,000 rather than the global 128,000 or a family pattern's
+guess. A typed alias such as `opus` is sized as its row's id. A limit you set with
+`BIOROUTER_CONTEXT_LIMIT` still wins. ⚠ The CLI's own Fable choice is the `[1m]` variant, while
+BioRouter sends the plain `claude-fable-5-2`, which may run at a smaller window than the 1,000,000
+shown. No Fable turn was run to find out, because Fable can bill usage credits under `-p` without
+asking.
+
 ## The live model list
 
 Codex's picker reads the signed-in account's own `model/list` from `codex app-server`
-(`initialize`, `initialized`, `model/list`). Every surface asks the same shared catalog
+(`initialize`, `initialized`, `model/list`). Claude Code's reads the CLI's answer to the
+`initialize` control request on its stream-json input (see
+[how Claude Code lists its models](#how-claude-code-lists-its-models)). Every surface asks the same
+shared catalog
 ([`crates/biorouter/src/providers/coding_agent/catalog.rs`](../../../crates/biorouter/src/providers/coding_agent/catalog.rs)):
 the Settings model picker, the default worker picker, Crew's task picker, `biorouter configure` and
 `GET /coding_agents/{provider}/catalog`. A provider says it reads its list this way with
-`ProviderMetadata::live_model_catalogue`, which `codex` and `github_copilot` set, and a saved
+`ProviderMetadata::live_model_catalogue`, which `codex`, `claude_code` and `github_copilot` set,
+and a saved
 profile of either reads its list the way its provider does; nothing branches on a provider's name
 any more.
 
@@ -196,7 +236,7 @@ any more.
   The last signed-in list is kept on disk under the state folder, in
   `provider-catalogs/coding-agents/`, so a fresh daemon or a `biorouter configure` process starts
   from it.
-- **One process at a time.** Several pickers opening at once share one `model/list` request per
+- **One process at a time.** Several pickers opening at once share one listing request per
   CLI. A picker waits at most 3 seconds, then shows the list it already has with a note saying the
   CLI is still listing its models; the read finishes in the background (bounded at 15 seconds) and
   the next open shows it.
@@ -207,8 +247,8 @@ any more.
   again** on the agent's row: the check sees the sign-in and the next picker opens on the
   account's own list.
 - **A refresh that does not list is not repeated at once.** When a refresh finds the CLI signed
-  out, finds an account Biorouter refuses, or fails (an older CLI with no `model/list`, or one that
-  stays silent for 15 seconds), Biorouter remembers that answer for that binary and version for one
+  out, finds an account Biorouter refuses, or fails (an older CLI that answers neither listing
+  request, or one that stays silent for 15 seconds, 12 for Claude Code), Biorouter remembers that answer for that binary and version for one
   minute, in memory only. Pickers inside that minute show it at once, without asking the CLI for
   its list again or waiting for it, and the status check does not start another refresh. A stale
   list whose refresh failed is still shown as the account's list. Asking again with
@@ -217,8 +257,9 @@ any more.
 - **Rows.** Hidden rows stay hidden. A row with an `upgrade` pointer is shown and marked
   **Older**, and Codex's own default is marked when it is not first. Only the model rows are kept:
   nothing about the account is stored or served.
-- **Not offered.** When Codex does not list `gpt-6.2-sol` for the account, Codex's own default
-  comes first, with a line saying so. A saved selection stays selected whatever the list says.
+- **Not offered.** When Codex does not list `gpt-6.2-sol` for the account, or Claude Code does
+  not list `claude-opus-5-5`, the CLI's own default comes first, with a line saying so. A saved
+  selection stays selected whatever the list says.
 - **API key sign-in.** An API-key account is refused as before; the list says why rather than
   showing it as the account's own.
 
@@ -226,6 +267,42 @@ any more.
 whose stored list is out of date and whose last refresh did not just fail, so the picker usually
 opens on a fresh list.
 `GET /coding_agents/{provider}/catalog?refresh=true` asks the CLI again whatever is stored.
+
+### How Claude Code lists its models
+
+The Claude Code CLI answers two control requests with the models the account may use: `initialize`,
+which every Agent SDK version sends first (its `supportedModels()` reads the answer), and
+`list_models`, which later SDKs added. Both were measured on 2.1.323 and 2.1.337, signed in and
+signed out, answering in about half a second.
+[`claude_code/model_list.rs`](../../../crates/biorouter/src/providers/claude_code/model_list.rs):
+
+- runs the CLI's own `auth status` first, uncached, so an API-key account is refused and a
+  signed-out CLI is not asked for a list;
+- starts the CLI the way a turn does (the resolved binary, the augmented `PATH`, the profile, the
+  credential scrub) with `-p --input-format stream-json --output-format stream-json --verbose
+  --setting-sources "" --strict-mcp-config --tools "" --no-session-persistence`, in a new empty
+  folder. Never `--bare`, `--model` or `--mcp-config`;
+- writes `initialize`, and only when that is refused or carries no models, `list_models`. It never
+  writes a `user` message, so nothing reaches a model and no usage is spent;
+- closes stdin once answered, gives the CLI 2 seconds to leave and then stops it. A CLI that
+  answers neither request within 12 seconds is stopped at once, and the built-in or last list is
+  shown;
+- reads the answer into a type that holds `models` and nothing else. The `initialize` answer also
+  carries an `account` object (on a signed-in CLI, the email address and organization); it is never
+  read, stored, logged or returned. A failure logs the response's subtype and the CLI's own error
+  text, cut to 200 characters, never the line itself.
+
+Each row becomes a model by its `resolvedModel`. Rows with the same id merge, every `value` becomes
+an alias of the merged row, the row whose value is `default` marks the CLI's own default, and the
+display name is the first one from a row that is not `default` ("Opus", not "Default
+(recommended)"). A row with no `resolvedModel` is left out and its value logged once; if none is
+left, the answer counts as no answer. A row that says `supportsEffort: false` gets no `--effort` on a
+turn (see [thinking effort](#thinking-effort-climbs-the-clis-own-ladder)).
+
+A turn that fails on a model the list lacks adds one sentence to the CLI's own error: the models
+the CLI lists, that `claude` accepts an unknown name with only a warning, and that a newer model
+needs Claude Code updated. That failure, and a turn that fails on its account, also mark the list
+out of date so the next picker asks the CLI again.
 
 ### Updating the CLI
 
@@ -547,6 +624,12 @@ Both CLIs expose a taller reasoning scale than the API providers do —
 | `quick` | `low` | the lowest ordinary rung the model's row lists | nothing sent |
 | *default* | `high` | the row's own `defaultReasoningEffort` | nothing sent |
 | `deep` | `max` | the highest ordinary rung the row lists, never `ultra` | nothing sent |
+
+Claude Code's column holds for every model both measured CLIs list, since each row lists `low`
+through `max`. A row the CLI lists with fewer levels moves the request to the highest level it
+lists at or below the one asked for, else its lowest, and a row that says `supportsEffort: false`
+gets no `--effort` at all, because the CLI accepts a level it does not offer with only a warning and
+falls back silently. A model in no list gets the column as shown.
 
 Three things follow that are worth knowing before you rely on it.
 

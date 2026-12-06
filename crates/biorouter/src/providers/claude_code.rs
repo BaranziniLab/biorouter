@@ -66,7 +66,7 @@
 //! [`assert_subscription_auth`], which fails loudly rather than quietly billing an
 //! API account.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -80,6 +80,7 @@ use super::base::{
     ConfigKey, MessageStream, ModelInfo, PendingToolCall, Provider, ProviderMetadata,
     ProviderSteerReceiver, ProviderSteerRequest, ProviderStreamItem, ProviderUsage,
 };
+use super::coding_agent::catalog::{self, CatalogModel, CatalogQuery, CatalogRead};
 use super::coding_agent::{
     self, bridge, claude_stream, discovery, effort, env as agent_env, mirror, transcript,
     CodingAgentKind,
@@ -89,6 +90,8 @@ use super::provider_binding::{AbsoluteCommandPath, ProviderRestoreBinding};
 use crate::config::search_path::SearchPaths;
 use crate::conversation::message::{Message, MessageContent};
 use crate::model::ModelConfig;
+
+mod model_list;
 
 const KIND: CodingAgentKind = CodingAgentKind::ClaudeCode;
 
@@ -133,7 +136,12 @@ const KIND: CodingAgentKind = CodingAgentKind::ClaudeCode;
 /// Claude Code never shows the consent prompt and bills those credits without
 /// asking. A subscription provider should not start every new chat on the
 /// model most likely to spend credits the user did not choose to spend.
-/// Fable 5.2 and 5.1 stay in the picker for anyone who picks them.
+/// Fable stays in the picker for anyone who picks it.
+///
+/// Since 2026-12-05 the picker is the CLI's own list (`model_list`), and this
+/// constant is Biorouter's choice of which listed model leads it: it leads
+/// whenever the list has it, and it is the CLI's own default too (the row
+/// whose `value` is `default` resolves to it on 2.1.323 and 2.1.337).
 ///
 /// ⚠ It needs **`claude` 2.1.280 or newer** ("Opus 5.5 requires Claude Code
 /// v2.1.280 or later", same page). Measured 2026-09-25: 2.1.280 knows the id,
@@ -154,21 +162,28 @@ pub const CLAUDE_CODE_DEFAULT_MODEL: &str = "claude-opus-5-5";
 
 pub const CLAUDE_CODE_DOC_URL: &str = "https://code.claude.com/docs/en/headless";
 
-/// Ids that are deliberately NOT advertised but are still real: Anthropic's
-/// model overview labels every one "Legacy (still available)" (read
-/// 2026-09-25), Anthropic still serves them, and the CLI recognizes each name.
-/// The first three (`claude-opus-5`, `claude-fable-5`, `claude-sonnet-4-6`)
-/// were in the picker until recently, so a chat may already be bound to one;
-/// the rest are older ids a user can type by hand, which is exactly what
-/// `with_unlisted_models` is there to allow.
+/// Ids that are deliberately NOT offered but are still real, so a saved chat
+/// or a typed name keeps running and a failure on one is not called a typo.
+///
+/// Two kinds. `claude-fable-5-1`, `claude-sonnet-5` and `claude-haiku-4-5`
+/// left the picker on 2026-12-05 because the Claude Code CLI no longer offers
+/// them: neither 2.1.323 nor 2.1.337 lists them, signed in or out. Anthropic
+/// still serves all three, the CLI still runs them when asked by name, a chat
+/// bound to one keeps its model, and each keeps its registry window. The rest
+/// are older ids Anthropic's model overview labels "Legacy (still available)"
+/// (read 2026-09-25); `claude-opus-5`, `claude-fable-5` and
+/// `claude-sonnet-4-6` were in the picker before that.
 ///
 /// `unknown_model_hint` stays silent for these. Without the list, dropping an
-/// id from `known_models` would have turned every later failure on it — a rate
-/// limit, a dropped connection — into "probably a typo", which sends the reader
+/// id from the picker would have turned every later failure on it (a rate
+/// limit, a dropped connection) into "probably a typo", which sends the reader
 /// after the wrong thing. Exact ids only, and short on purpose: this is not a
 /// second catalog. Remove an id once Anthropic retires it, because from then
 /// on the hint's pointer to the current lineup is the right advice.
 const CLAUDE_CODE_LEGACY_MODELS: &[&str] = &[
+    "claude-fable-5-1",
+    "claude-sonnet-5",
+    "claude-haiku-4-5",
     "claude-opus-5",
     "claude-fable-5",
     "claude-sonnet-4-6",
@@ -179,159 +194,242 @@ const CLAUDE_CODE_LEGACY_MODELS: &[&str] = &[
     "claude-sonnet-4-5",
 ];
 
+/// The window an id gets when the registry has no row of its own for it: a
+/// model the CLI lists before Biorouter has heard of it. Cautious on purpose
+/// (decision 3 of the live-model design): every current Claude model has at
+/// least this, and the global default (128,000) would undersell all of them.
+const UNLISTED_CONTEXT_WINDOW: usize = 200_000;
+
+/// Biorouter's built-in Claude Code list: id, display name, and the CLI's own
+/// names for it, in the CLI's order.
+///
+/// Served only when the CLI has never answered for this binary and profile
+/// (`catalog`): the CLI's own `initialize` answer is the authority, read by
+/// `model_list`. These rows are that answer from `claude` 2.1.337 signed in
+/// and 2.1.323 and 2.1.337 signed out (2026-12-05), merged by resolved id; the
+/// fixtures under `tests/fixtures/coding_agent/claude/` are the same answers
+/// with nothing but `models` kept, and a test holds the two together. Every
+/// row lists the effort levels `low` to `max`. Fable is second because the CLI
+/// lists it second; a new chat starts on the first row, the default.
+///
+/// Refresh this table from a new release with the steps in
+/// `docs/providers/coding-agents/how-it-works.md`.
+const BUNDLED_MODELS: &[(&str, &str, &[&str])] = &[
+    ("claude-opus-5-5", "Opus", &["default", "opus"]),
+    (
+        "claude-fable-5-2",
+        "Fable",
+        &["claude-fable-5-2[1m]", "fable"],
+    ),
+    ("claude-sonnet-5-5", "Sonnet", &["sonnet"]),
+    ("claude-haiku-5-5", "Haiku", &["haiku"]),
+];
+
+/// The bundled list in the catalog's shape.
+pub fn bundled_catalog() -> Vec<CatalogModel> {
+    BUNDLED_MODELS
+        .iter()
+        .map(|(id, name, aliases)| CatalogModel {
+            id: id.to_string(),
+            display_name: Some(name.to_string()),
+            aliases: aliases.iter().map(|alias| alias.to_string()).collect(),
+            cli_default: *id == CLAUDE_CODE_DEFAULT_MODEL,
+            upgrade: None,
+            default_effort: None,
+            efforts: model_list::CLI_EFFORTS
+                .iter()
+                .map(|effort| effort.to_string())
+                .collect(),
+        })
+        .collect()
+}
+
+/// The sentence inside a refusal, for the catalog's `detail`.
+fn refusal_text(error: ProviderError) -> String {
+    match error {
+        ProviderError::Authentication(message) | ProviderError::ExecutionError(message) => message,
+        other => other.to_string(),
+    }
+}
+
 /// The sentence to append to a failed turn when the model name is the likely
 /// cause. Codex's twin, `codex::unknown_model_hint`, and written to the same
 /// rules; read that one for the reasoning about hinting on the failure path
 /// rather than refusing before the call.
 ///
-/// The case for it is *stronger* here than next door, and the reason is recorded
-/// at length in `known_models` below: `claude --model X -p` **accepts an
-/// unknown id and merely warns** on stderr —
+/// The case for it is *stronger* here than next door: `claude --model X -p`
+/// **accepts an unknown id and merely warns** on stderr,
 ///
 ///   [claude-code:unrecognized_model] {"model":"X","query_source":"sdk"}
 ///
 /// (the shape 2.1.266, 2.1.275 and 2.1.280 print, measured 2026-09-25; older
-/// CLIs wrote a sentence instead, and nothing in Biorouter parses either) — so
+/// CLIs wrote a sentence instead, and nothing in Biorouter parses either), so
 /// a typo neither fails loudly nor gets a pointer. When the turn does then
 /// end badly, nothing in the message names the model, and the frame above it
-/// invites a retry that cannot come true. Codex got this hint; the structurally
-/// identical failures here did not.
+/// invites a retry that cannot come true.
+///
+/// `listed` is what the CLI offers this binary (the cached answer, else the
+/// bundled list), and a name matches a row by its id or by one of the CLI's
+/// own names for it (`opus`). A model the CLI's list lacks may be newer than
+/// the installed CLI, so the hint also says how to update it.
 ///
 /// ⚠ **Only ever additive to text the vendor already produced.** It never
 /// replaces a real explanation, and it is empty for a listed model or a
 /// recognized legacy one (`CLAUDE_CODE_LEGACY_MODELS`), so a genuine outage on
 /// a known id reads exactly as it did before.
-fn unknown_model_hint(model: &str) -> String {
-    let known = known_models();
-    if known.iter().any(|m| m.name == model) || CLAUDE_CODE_LEGACY_MODELS.contains(&model) {
+fn unknown_model_hint(model: &str, listed: &[CatalogModel]) -> String {
+    let model = model.trim();
+    if model.is_empty()
+        || listed.iter().any(|row| row.answers_to(model))
+        || CLAUDE_CODE_LEGACY_MODELS.contains(&model)
+    {
         return String::new();
     }
-    let names: Vec<&str> = known.iter().map(|m| m.name.as_str()).collect();
+    let names: Vec<&str> = listed.iter().map(|row| row.id.as_str()).collect();
     format!(
-        " — and `{model}` is not one of the models this build knows Claude Code to \
-         offer ({}). `claude` accepts an unrecognized name with only a warning, so \
-         a typo fails here rather than at the point it was made",
+        ", and `{model}` is not one of the models Claude Code lists ({}). `claude` accepts \
+         an unrecognized name with only a warning, so a typo fails here rather than at the \
+         point it was made. If the model is newer than this Claude Code, ask Biorouter to \
+         update Claude Code, or run `claude update`",
         names.join(", ")
     )
 }
 
-/// Models advertised in the picker, with each id's measured context window.
+/// What `command` lists for `profile_home` without waiting: the catalog's
+/// entry for this binary, else the bundled list.
+fn listed_for(command: &Path, profile_home: Option<&Path>) -> Vec<CatalogModel> {
+    catalog::cached_models(KIND, command, profile_home)
+        .filter(|models| !models.is_empty())
+        .unwrap_or_else(bundled_catalog)
+}
+
+/// The failure hint for `model` on this binary and profile. A non-empty hint
+/// also marks the catalog stale for it, so the next read asks the CLI again:
+/// a model the list lacks may be one the CLI has learned since.
+fn hint_for(command: &Path, profile_home: Option<&Path>, model: &str) -> String {
+    let hint = unknown_model_hint(model, &listed_for(command, profile_home));
+    if !hint.is_empty() {
+        catalog::invalidate_for(KIND, profile_home);
+    }
+    hint
+}
+
+/// The effort level to send when `wanted` is asked of a row that lists
+/// `efforts`, or `None` to send none.
+///
+/// A row that lists no level (the CLI said `supportsEffort: false`) gets none,
+/// because the CLI would accept the flag with only a warning. A listed level is
+/// sent as asked. Otherwise the highest listed level not above `wanted` is
+/// sent, else the lowest listed one: `Deep` (`max`) takes the row's highest,
+/// `Quick` (`low`) its lowest, and `Normal` (`high`) the highest at or below
+/// `high`. Levels outside the CLI's ladder are never guessed at.
+fn clamp_effort(wanted: &str, efforts: &[String]) -> Option<String> {
+    if efforts.is_empty() {
+        return None;
+    }
+    if efforts.iter().any(|level| level == wanted) {
+        return Some(wanted.to_string());
+    }
+    let rank = |level: &str| {
+        model_list::CLI_EFFORTS
+            .iter()
+            .position(|known| *known == level)
+    };
+    let wanted_rank = rank(wanted)?;
+    let mut ranked: Vec<(usize, &String)> = efforts
+        .iter()
+        .filter_map(|level| rank(level).map(|position| (position, level)))
+        .collect();
+    ranked.sort_by_key(|(position, _)| *position);
+    ranked
+        .iter()
+        .rev()
+        .find(|(position, _)| *position <= wanted_rank)
+        .or_else(|| ranked.first())
+        .map(|(_, level)| level.to_string())
+}
+
+/// The `PATH` a Claude Code child gets: the CLI's own folder first (an npm
+/// global install puts `node` beside it), then npm's and the version managers'
+/// folders a GUI child never inherits. Shared by a turn and a model-list read.
+fn child_search_path(command: &Path) -> Option<std::ffi::OsString> {
+    let mut search = SearchPaths::builder().with_npm().with_node_runtimes();
+    if let Some(dir) = command.parent() {
+        search = search.with_leading_dir(dir);
+    }
+    search.path().ok()
+}
+
+/// The bundled list as `ProviderMetadata::known_models`, each with its
+/// measured context window.
 ///
 /// `ProviderMetadata::with_models` is used rather than `::new` because `::new`
-/// hard-codes `supports_vision: None` (see `base.rs`), and this catalog carries a
-/// per-model vision answer: all six of these take image input, which Anthropic
-/// states for every current model — recording a known fact as unknown is its
-/// own defect.
+/// hard-codes `supports_vision: None` (see `base.rs`), and every current Claude
+/// model takes image input, which Anthropic states for every current model:
+/// recording a known fact as unknown is its own defect.
 ///
-/// The windows are *not* the reason. These are concrete ids rather than the CLI's
-/// `sonnet`/`opus` aliases (see `CLAUDE_CODE_DEFAULT_MODEL` above on why), each
-/// with its own exact `MODEL_CONTEXT_WINDOWS` entry, so `::new`'s
-/// `ModelConfig::new_or_fail(name).context_limit()` would resolve every one of
-/// them correctly — and `tests/context_windows.rs` pins them under either
-/// constructor.
+/// These are concrete ids rather than the CLI's `sonnet`/`opus` aliases (see
+/// `CLAUDE_CODE_DEFAULT_MODEL` above on why), each with its own exact
+/// `MODEL_CONTEXT_WINDOWS` entry, and `tests/context_windows.rs` pins each
+/// window to that entry.
 fn known_models() -> Vec<ModelInfo> {
-    // Each window must equal the one `MODEL_CONTEXT_WINDOWS` declares, because
-    // `tests/context_windows.rs::provider_declared_windows_match_the_registry`
-    // compares the two.
+    // The evidence for each window, and it is not all the same kind:
     //
-    // Anthropic's current daily tiers lead the optional Fable tiers.
-    //
-    // Two rounds of evidence, and they are not the same kind:
-    //
-    //   * 2026-09-08, a real one-turn completion per id: `claude` 2.1.235 (then
-    //     the PATH copy) for `claude-sonnet-5` and `claude-haiku-4-5`, and
-    //     `claude` 2.1.260 (then the desktop-bundled binary) for
-    //     `claude-fable-5-1`. Each of those windows is the number the CLI
-    //     reported in `modelUsage[<id>].contextWindow`.
     //   * 2026-09-25, for `claude-opus-5-5`: NOT a completion. The standalone
-    //     CLI was signed out ("OAuth session expired"), so nothing reached the
-    //     API and no `modelUsage` came back. What was measured is recognition
-    //     (see the warning below) on 2.1.266, 2.1.275 and 2.1.280, plus each
-    //     binary's baked model catalog, which gives Opus 5.5 a native
-    //     1,000,000 window and 128,000 of output. That matches
-    //     https://platform.claude.com/docs/en/models/opus-5-5/overview. Re-read
-    //     the window from `modelUsage` on a signed-in 2.1.280 when one is
-    //     available.
-    //
+    //     CLI was signed out, so nothing reached the API and no `modelUsage`
+    //     came back. What was measured is recognition on 2.1.266, 2.1.275 and
+    //     2.1.280, plus each binary's baked model catalog, which gives Opus 5.5
+    //     a native 1,000,000 window and 128,000 of output. That matches
+    //     https://platform.claude.com/docs/en/models/opus-5-5/overview.
     //   * 2026-11-12, a real one-turn completion per id on the owner's
-    //     signed-in `claude` 2.1.321 (the desktop-bundled binary; the PATH
-    //     copy was a broken npm install that day), run with a clean
-    //     environment so the subscription answered: `claude-sonnet-5-5` and
-    //     `claude-haiku-5-5` each reported `contextWindow` 1,000,000 and
-    //     `maxOutputTokens` 128,000 in `modelUsage`, with no
-    //     `unrecognized_model` warning (the control, `claude-not-a-model-9`,
-    //     drew one). On that CLI the `sonnet` and `haiku` aliases run them.
-    //
-    // Fable 5.2's 1M window and vision support are documented in Anthropic's
-    // model overview, checked 2026-11-17; no live CLI turn was used for it.
-    // All seven windows match
-    // https://platform.claude.com/docs/en/models/overview, which
-    // also states that every current model takes text *and* image input —
-    // hence `with_vision()` on all seven. Sonnet 5 and Haiku 4.5 stay listed:
-    // Anthropic still lists both as current models, not legacy.
+    //     signed-in `claude` 2.1.321, run with a clean environment so the
+    //     subscription answered: `claude-sonnet-5-5` and `claude-haiku-5-5`
+    //     each reported `contextWindow` 1,000,000 and `maxOutputTokens`
+    //     128,000 in `modelUsage`, with no `unrecognized_model` warning (the
+    //     control, `claude-not-a-model-9`, drew one).
+    //   * Fable 5.2's 1M window and vision support are documented in
+    //     Anthropic's model overview, checked 2026-11-17; no live CLI turn was
+    //     used for it. ⚠ The CLI's own Fable choice is the `[1m]` variant and
+    //     Biorouter sends the plain id, which may run at a smaller window. No
+    //     Fable turn is run to find out, because Fable can bill usage credits
+    //     under `-p` without asking.
     //
     // ⚠ Each model has its own CLI floor, and an older CLI gets the vendor's
     // `claude_code_version_too_old` 400, which is surfaced verbatim so it reads
     // as "update the CLI", not as a Biorouter fault (see
     // `CLAUDE_CODE_DEFAULT_MODEL`). From the model-config page on 2026-11-17:
     //   claude-opus-5-5   2.1.280  (the default, so the floor that matters)
-    //   claude-fable-5-1  2.1.257  (the page said 2.1.255 on 2026-09-08, and the
-    //                               API's own 400 on 2.1.235 then named 2.1.251)
     //   claude-fable-5-2  2.1.321
     //   claude-sonnet-5-5 2.1.284
     //   claude-haiku-5-5  2.1.293
-    //   claude-sonnet-5   2.1.197
+    // A CLI that does not offer a model also leaves it out of its own list,
+    // so the picker follows the installed CLI.
     //
-    // ⚠ The probe has to be checked before it is trusted: `claude --model X -p`
-    // ACCEPTS an unknown id and merely warns. Current CLIs (2.1.266, 2.1.275
-    // and 2.1.280, measured 2026-09-25) print it to stderr as
-    //   [claude-code:unrecognized_model] {"model":"X","query_source":"sdk"}
-    // before they authenticate; older ones wrote "X is not a model this
-    // version of Claude Code recognizes, so auto-compact will keep this
-    // session within 200k tokens". Nothing in Biorouter parses either shape.
-    // So "it ran" proves nothing on its own, and "it was recognized" proves
-    // only that the CLI knows the NAME: the check is catalog-family based, and
-    // a retired id such as `claude-3-7-sonnet-latest` still passes it. The
-    // control, `claude-not-a-model-9`, draws the warning on all three.
+    // ⚠ `claude --model X -p` ACCEPTS an unknown id and merely warns, so "it
+    // ran" proves nothing on its own, and "it was recognized" proves only that
+    // the CLI knows the NAME: the check is catalog-family based, and a retired
+    // id such as `claude-3-7-sonnet-latest` still passes it.
     //
-    // Three ids that used to be here are gone. The first two were merely
-    // superseded; the third was a live defect:
+    // Ids that used to be here and why they left:
     //
-    //   * `claude-opus-5` — removed 2026-09-25. Anthropic's overview now lists
-    //     it under legacy models, superseded at the same tier by Opus 5.5,
-    //     which is also cheaper ($4/$20 per MTok against $5/$25), and the CLI's
-    //     `opus` alias moved off it in 2.1.280. It is still served (retirement
-    //     not sooner than 2027-07-24) and `with_unlisted_models` still lets a
-    //     user type it. That also covers a user whose CLI is older than 2.1.280
-    //     and so cannot run the default: `claude-opus-5` answered on 2.1.235
-    //     (2026-09-08) and 2.1.266 still recognizes it.
-    //   * `claude-fable-5` — legacy, superseded at the same tier by Fable 5.1.
-    //     Anthropic still serves it, and `with_unlisted_models` still lets a
-    //     user type it, so nothing breaks; it just is not advertised.
-    //   * `claude-sonnet-4-6` — legacy, and the 1,000,000 this catalog
-    //     declared for it was a live **defect** in the picker. A bare
-    //     `claude-sonnet-4-6` runs at **200,000** on this plan (measured);
-    //     Sonnet 4.6's 1M window needs the `[1m]` id suffix plus usage credits
-    //     on Max, so the picker was offering a budget five times the one the
-    //     agent actually had.
-    //
-    //     ⚠ Dropping it from this list fixes the **picker** and nothing else.
-    //     `MODEL_CONTEXT_WINDOWS` still declares `("claude-sonnet-4-6",
-    //     1_000_000)`, because the anthropic, Bedrock and Databricks providers
-    //     genuinely serve that id at 1M and need the entry; and
-    //     `with_unlisted_models` still lets a user type it here. So a
-    //     hand-typed `claude-sonnet-4-6` on *this* provider still shows 1M
+    //   * `claude-fable-5-1`, `claude-sonnet-5`, `claude-haiku-4-5`: removed
+    //     2026-12-05, because the CLI no longer lists them. They are legacy
+    //     ids now (`CLAUDE_CODE_LEGACY_MODELS`).
+    //   * `claude-opus-5`, removed 2026-09-25: superseded at the same tier by
+    //     Opus 5.5, and the CLI's `opus` alias moved off it in 2.1.280.
+    //   * `claude-fable-5`: superseded at the same tier by Fable 5.1.
+    //   * `claude-sonnet-4-6`: the 1,000,000 this list declared for it was a
+    //     live **defect**. A bare `claude-sonnet-4-6` runs at **200,000** on
+    //     this plan (measured); its 1M window needs the `[1m]` suffix plus usage
+    //     credits. `MODEL_CONTEXT_WINDOWS` still declares 1,000,000 for it,
+    //     because the anthropic, Bedrock and Databricks providers serve that id
+    //     at 1M, so a hand-typed `claude-sonnet-4-6` here still shows 1M
     //     against a CLI serving 200k. The window is a per-provider fact, and a
     //     registry keyed on the model name alone has no way to say so.
-    vec![
-        ModelInfo::new("claude-opus-5-5", 1_000_000).with_vision(),
-        ModelInfo::new("claude-sonnet-5-5", 1_000_000).with_vision(),
-        ModelInfo::new("claude-haiku-5-5", 1_000_000).with_vision(),
-        ModelInfo::new("claude-fable-5-2", 1_000_000).with_vision(),
-        ModelInfo::new("claude-fable-5-1", 1_000_000).with_vision(),
-        ModelInfo::new("claude-sonnet-5", 1_000_000).with_vision(),
-        ModelInfo::new("claude-haiku-4-5", 200_000).with_vision(),
-    ]
+    BUNDLED_MODELS
+        .iter()
+        .map(|(id, ..)| ModelInfo::new(*id, ModelConfig::context_window_for(id)).with_vision())
+        .collect()
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -342,6 +440,9 @@ pub struct ClaudeCodeProvider {
     profile_home: Option<PathBuf>,
     #[serde(skip)]
     name: String,
+    /// A shorter bound for the model-list read, set only by tests.
+    #[serde(skip)]
+    list_bound: Option<Duration>,
 }
 
 impl ClaudeCodeProvider {
@@ -372,6 +473,7 @@ impl ClaudeCodeProvider {
             model,
             profile_home: super::provider_profiles::active_native_home(),
             name: KIND.provider_id().to_string(),
+            list_bound: None,
         })
     }
 
@@ -389,6 +491,100 @@ impl ClaudeCodeProvider {
             model: ModelConfig::new(model).expect("a valid test model"),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+            list_bound: None,
+        }
+    }
+
+    /// Shorten the bound of the model-list read, so a test of a CLI that never
+    /// answers does not wait the full twelve seconds.
+    #[doc(hidden)]
+    pub fn with_list_bound_for_tests(mut self, bound: Duration) -> Self {
+        self.list_bound = Some(bound);
+        self
+    }
+
+    fn catalog_query(&self) -> CatalogQuery {
+        CatalogQuery {
+            kind: KIND,
+            exe: self.command.clone(),
+            profile_home: self.profile_home.clone(),
+            owner_default: Some(CLAUDE_CODE_DEFAULT_MODEL.to_string()),
+            bundled: bundled_catalog(),
+        }
+    }
+
+    /// One read of the shared catalog for this binary and profile. The reader
+    /// (`model_list`) asks the CLI for its list and never sends a prompt.
+    pub async fn read_catalog(&self) -> CatalogRead {
+        let target = model_list::ListingTarget {
+            command: self.command.clone(),
+            profile_home: self.profile_home.clone(),
+            list_bound: self.list_bound,
+        };
+        catalog::read(&self.catalog_query(), move || target.read()).await
+    }
+
+    /// What this binary offers, without waiting: the catalog's entry for it,
+    /// else the bundled list. Used where a turn needs a row (effort, window, a
+    /// failure's hint) and must not spawn.
+    fn listed_models(&self) -> Vec<CatalogModel> {
+        listed_for(&self.command, self.profile_home.as_deref())
+    }
+
+    /// The listed row `name` names, as its id or as one of the CLI's own names
+    /// for it.
+    fn model_row(&self, name: &str) -> Option<CatalogModel> {
+        let name = name.trim();
+        self.listed_models()
+            .into_iter()
+            .find(|row| row.answers_to(name))
+    }
+
+    /// `model`, sized to the window Claude Code runs it at unless the person
+    /// pinned one. Codex's `with_codex_window`, for this provider.
+    ///
+    /// A limit that differs from the model's registry window came from the
+    /// person (`BIOROUTER_CONTEXT_LIMIT`, a predefined model) and is kept.
+    /// Otherwise a typed alias (`opus`) is looked up as its row's id, the id's
+    /// own registry row decides, and an id the registry has no row for (a model
+    /// newer than this build) gets [`UNLISTED_CONTEXT_WINDOW`], never the
+    /// global default or a family pattern.
+    fn with_claude_window(&self, mut model: ModelConfig) -> ModelConfig {
+        let name = model.model_name.trim().to_string();
+        let pinned = model
+            .context_limit
+            .is_some_and(|limit| limit != ModelConfig::context_window_for(&name));
+        if !pinned {
+            let id = self.model_row(&name).map(|row| row.id).unwrap_or(name);
+            model.context_limit =
+                Some(ModelConfig::registry_context_window(&id).unwrap_or(UNLISTED_CONTEXT_WINDOW));
+        }
+        model
+    }
+
+    /// The `--effort` value for a turn on `model_config`, or `None` to send
+    /// none. `effort::claude_effort` picks the rung; the model's row then
+    /// decides whether the CLI takes it, because the CLI accepts an unknown
+    /// level with only a warning and falls back silently. See
+    /// [`clamp_effort`].
+    fn effort_for(&self, model_config: &ModelConfig) -> Option<String> {
+        let wanted = effort::claude_effort(model_config.reasoning_effort);
+        match self.model_row(&model_config.model_name) {
+            Some(row) => clamp_effort(wanted, &row.efforts),
+            None => Some(wanted.to_string()),
+        }
+    }
+
+    /// The failure hint for `model`, against what this binary lists; see
+    /// [`hint_for`].
+    fn failure_hint(&self, model: &str) -> String {
+        self.turn_binary().hint(model)
+    }
+
+    fn turn_binary(&self) -> TurnBinary {
+        TurnBinary {
+            command: self.command.clone(),
+            profile_home: self.profile_home.clone(),
         }
     }
 
@@ -490,11 +686,18 @@ impl ClaudeCodeProvider {
         // the OpenAI-family low/high pair — `coding_agent::effort` owns the table
         // and the reasoning.
         //
-        // Always emitted, including for the default: `Normal` (which arrives as
-        // `None`) maps to `high`, so a turn from a user who never touched
-        // `/effort` asks for more reasoning than the model would have chosen.
-        args.push("--effort".into());
-        args.push(effort::claude_effort(model_config.reasoning_effort).to_string());
+        // Emitted for the default too: `Normal` (which arrives as `None`) maps
+        // to `high`, so a turn from a user who never touched `/effort` asks
+        // for more reasoning than the model would have chosen.
+        //
+        // Clamped to the model's row (`effort_for`): a row that takes no
+        // effort gets no flag, and a level the row does not list is moved to
+        // one it does, because the CLI accepts an unknown level with only a
+        // warning and falls back silently.
+        if let Some(level) = self.effort_for(model_config) {
+            args.push("--effort".into());
+            args.push(level);
+        }
 
         args
     }
@@ -532,11 +735,7 @@ impl ClaudeCodeProvider {
         // directory first (an npm global install puts `node` beside it), then
         // the version managers a GUI child never inherits, because it does not
         // run a shell profile.
-        let mut search = SearchPaths::builder().with_npm().with_node_runtimes();
-        if let Some(dir) = self.command.parent() {
-            search = search.with_leading_dir(dir);
-        }
-        if let Ok(path) = search.path() {
+        if let Some(path) = child_search_path(&self.command) {
             cmd.env("PATH", path);
         }
 
@@ -787,7 +986,7 @@ impl ClaudeCodeProvider {
                 .or_else(|| Some(stderr.trim().to_string()))
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "`claude` reported an error".into());
-            let detail = format!("{detail}{}", unknown_model_hint(model));
+            let detail = format!("{detail}{}", self.failure_hint(model));
             let category = result
                 .get("subtype")
                 .and_then(Value::as_str)
@@ -803,7 +1002,7 @@ impl ClaudeCodeProvider {
         if text.trim().is_empty() {
             return Err(ProviderError::RequestFailed(format!(
                 "`claude` returned an empty response{}",
-                unknown_model_hint(model)
+                self.failure_hint(model)
             )));
         }
 
@@ -1033,6 +1232,29 @@ fn emit_tool_event(
     }
 }
 
+/// The binary and profile a turn ran on.
+#[derive(Clone, Debug)]
+struct TurnBinary {
+    command: PathBuf,
+    profile_home: Option<PathBuf>,
+}
+
+impl TurnBinary {
+    /// The failure hint for `model`; see [`hint_for`].
+    fn hint(&self, model: &str) -> String {
+        hint_for(&self.command, self.profile_home.as_deref(), model)
+    }
+
+    /// A turn that failed on its account marks this binary's model list stale,
+    /// so the next read asks the CLI again rather than serve a list from
+    /// before a sign-out or a plan change.
+    fn after_turn(&self, outcome: Result<(), &ProviderError>) {
+        if matches!(outcome, Err(ProviderError::Authentication(_))) {
+            catalog::invalidate_for(KIND, self.profile_home.as_deref());
+        }
+    }
+}
+
 /// Everything the stdout pump owns for the length of one turn.
 ///
 /// A struct rather than six positional arguments because every one of these
@@ -1054,6 +1276,10 @@ struct PumpInputs {
     initial_prompt: transcript::Prompt,
     steering: Option<ProviderSteerReceiver>,
     model_name: String,
+    /// Which binary and profile ran the turn, for a failure's model hint and
+    /// for marking that binary's model list stale when the turn fails on its
+    /// account or its model.
+    turn_binary: TurnBinary,
     /// Captured when the stream is built: the task-local is gone by the time
     /// this task reads frames.
     bridge_url: Option<String>,
@@ -1371,6 +1597,7 @@ async fn pump_claude_stdout(inputs: PumpInputs) {
         initial_prompt,
         mut steering,
         model_name,
+        turn_binary,
         bridge_url,
         out_tx,
     } = inputs;
@@ -1471,7 +1698,8 @@ async fn pump_claude_stdout(inputs: PumpInputs) {
 
     // The authoritative usage (and any failure) goes last, so it is the
     // snapshot the agent keeps.
-    let terminal = resolve_terminal(terminal, stderr_task, &model_name).await;
+    let terminal = resolve_terminal(terminal, stderr_task, &turn_binary, &model_name).await;
+    turn_binary.after_turn(terminal.as_ref().map(|_| ()));
     let _ = out_tx.send(terminal.map(|usage| (None, Some(usage), None)));
 }
 
@@ -1483,6 +1711,7 @@ async fn pump_claude_stdout(inputs: PumpInputs) {
 async fn resolve_terminal(
     terminal: Option<Result<ProviderUsage, ProviderError>>,
     stderr_task: tokio::task::JoinHandle<String>,
+    turn_binary: &TurnBinary,
     model: &str,
 ) -> Result<ProviderUsage, ProviderError> {
     match terminal {
@@ -1502,7 +1731,7 @@ async fn resolve_terminal(
             // nothing at all — so it is the one that most needs the model named.
             Err(ProviderError::RequestFailed(format!(
                 "{base}{}",
-                unknown_model_hint(model)
+                turn_binary.hint(model)
             )))
         }
     }
@@ -1695,6 +1924,7 @@ impl ClaudeCodeProvider {
             initial_prompt: prompt,
             steering,
             model_name,
+            turn_binary: self.turn_binary(),
             bridge_url,
             out_tx,
         }));
@@ -1732,6 +1962,9 @@ impl Provider for ClaudeCodeProvider {
             )],
         )
         .with_unlisted_models()
+        // The picker is the CLI's own list (`model_list`), read through the
+        // shared catalog; the list above is the bundled fallback.
+        .with_live_model_catalogue()
         // Public, and NOT `runs_locally`. The subprocess is local; the inference
         // is Anthropic's. Getting this wrong would forge a private badge and let
         // the bind gate attach this provider to a session holding clinical data —
@@ -1752,7 +1985,7 @@ impl Provider for ClaudeCodeProvider {
     }
 
     fn get_model_config(&self) -> ModelConfig {
-        self.model.clone()
+        self.with_claude_window(self.model.clone())
     }
 
     async fn complete_with_model(
@@ -1784,7 +2017,9 @@ impl Provider for ClaudeCodeProvider {
             &prompt,
         );
         let (lines, stderr, status) = self.run(cmd, &prompt).await?;
-        self.parse_result_object(&model_config.model_name, &lines, &stderr, status)
+        let result = self.parse_result_object(&model_config.model_name, &lines, &stderr, status);
+        self.turn_binary().after_turn(result.as_ref().map(|_| ()));
+        result
     }
 
     fn supports_streaming(&self) -> bool {
@@ -1843,11 +2078,31 @@ impl Provider for ClaudeCodeProvider {
         self.stream_inner(system, messages, Some(steering)).await
     }
 
-    /// Ask the CLI's credential store whether this provider can run at all.
+    /// The CLI's own list through the shared catalog: live, cached, the
+    /// previous sign-in's, or the bundled list, in picker order. Nothing is
+    /// sent to a model here. Signed out is not an error (the picker shows the
+    /// last signed-in or bundled list with a note); an account Biorouter
+    /// refuses to bill (an API key) is.
     ///
-    /// Spawns, so it must never be called from `from_env` — see
+    /// Spawns, so it must never be called from `from_env`; see
     /// [`discovery`]'s module header.
     async fn fetch_supported_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
+        let read = self.read_catalog().await;
+        if let Some(refusal) = read.refused() {
+            return Err(ProviderError::Authentication(refusal.to_string()));
+        }
+        Ok(Some(read.ids()))
+    }
+
+    async fn model_catalogue(&self) -> Result<Option<CatalogRead>, ProviderError> {
+        Ok(Some(self.read_catalog().await))
+    }
+
+    /// Ask the CLI's credential store whether this provider can run at all,
+    /// uncached: `/config/check_provider` and `biorouter configure` must answer
+    /// from the CLI as it is now, not from a list the catalog kept. This is
+    /// what `fetch_supported_models` did before the list came from the CLI.
+    async fn check_credentials(&self) -> Result<(), ProviderError> {
         let availability = match &self.profile_home {
             Some(home) => {
                 discovery::probe_resolved(KIND, Some(self.command.clone()), Some(home)).await
@@ -1857,7 +2112,14 @@ impl Provider for ClaudeCodeProvider {
         if !availability.auth.is_subscription() {
             return Err(coding_agent::unavailable_error(KIND, &availability));
         }
-        Ok(Some(known_models().into_iter().map(|m| m.name).collect()))
+        Ok(())
+    }
+
+    /// The CLI's list, unfiltered. The trait's default keeps only ids the
+    /// canonical registry knows, which would drop a model the CLI offers
+    /// before Biorouter has heard of it.
+    async fn fetch_recommended_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
+        self.fetch_supported_models().await
     }
 }
 
@@ -2023,6 +2285,7 @@ mod tests {
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+            list_bound: None,
         }
     }
 
@@ -2605,7 +2868,7 @@ mod tests {
     /// the stack that knows which names it believes Claude Code offers.
     #[test]
     fn a_failed_turn_names_an_unknown_model_and_the_ones_that_exist() {
-        let hint = unknown_model_hint("claude-opus-99");
+        let hint = unknown_model_hint("claude-opus-99", &bundled_catalog());
         assert!(
             hint.contains("claude-opus-99"),
             "the hint must name the model that was asked for: {hint}"
@@ -2625,6 +2888,33 @@ mod tests {
                 "the fix has to be in the message: {expected} is missing from {hint}"
             );
         }
+        assert!(
+            hint.contains("claude update"),
+            "a model the CLI does not list may be newer than it: {hint}"
+        );
+    }
+
+    /// The hint names what the CLI listed for this binary, not the bundled
+    /// list, and a name the CLI listed (or one of its own names for it) is not
+    /// second-guessed even though Biorouter has never heard of it.
+    #[test]
+    fn the_hint_follows_the_clis_own_list() {
+        let mut listed = bundled_catalog();
+        listed.push(CatalogModel {
+            id: "claude-opus-5-6".into(),
+            display_name: Some("Opus".into()),
+            aliases: vec!["opus-next".into()],
+            cli_default: false,
+            upgrade: None,
+            default_effort: None,
+            efforts: Vec::new(),
+        });
+        assert_eq!(unknown_model_hint("claude-opus-5-6", &listed), "");
+        assert_eq!(unknown_model_hint("opus-next", &listed), "");
+        assert_eq!(unknown_model_hint("opus", &listed), "");
+        assert_eq!(unknown_model_hint("claude-fable-5-2[1m]", &listed), "");
+        let hint = unknown_model_hint("claude-opus-99", &listed);
+        assert!(hint.contains("claude-opus-5-6"), "{hint}");
     }
 
     /// ⚠ And it must stay SILENT for a model that is known, or every unrelated
@@ -2634,7 +2924,7 @@ mod tests {
     fn a_known_model_adds_nothing_to_a_failure() {
         for m in known_models() {
             assert_eq!(
-                unknown_model_hint(&m.name),
+                unknown_model_hint(&m.name, &bundled_catalog()),
                 "",
                 "{} is a declared model and must not be second-guessed",
                 m.name
@@ -2655,7 +2945,7 @@ mod tests {
                 "{legacy} is advertised, so it does not belong on the legacy list"
             );
             assert_eq!(
-                unknown_model_hint(legacy),
+                unknown_model_hint(legacy, &bundled_catalog()),
                 "",
                 "{legacy} is a legacy id Anthropic still serves, not a typo"
             );
@@ -2663,7 +2953,7 @@ mod tests {
 
         for nonsense in ["claude-opus-99", "claude-sonet-5", "claude-opus-5-"] {
             assert!(
-                unknown_model_hint(nonsense).contains("only a warning"),
+                unknown_model_hint(nonsense, &bundled_catalog()).contains("only a warning"),
                 "{nonsense} is not a model and must still get the hint"
             );
         }
@@ -2803,111 +3093,165 @@ mod tests {
     }
 
     #[test]
-    fn model_refresh_claude_code_prioritizes_daily_tiers_before_optional_fable() {
+    fn the_provider_reads_the_clis_own_list() {
         let metadata = ClaudeCodeProvider::metadata();
-        let leading: Vec<&str> = metadata
-            .known_models
-            .iter()
-            .take(4)
-            .map(|model| model.name.as_str())
-            .collect();
-        assert_eq!(metadata.default_model, "claude-opus-5-5");
-        assert_eq!(
-            leading,
-            [
-                "claude-opus-5-5",
-                "claude-sonnet-5-5",
-                "claude-haiku-5-5",
-                "claude-fable-5-2",
-            ]
+        assert!(
+            metadata.live_model_catalogue,
+            "the flag is what puts Claude Code on the shared catalog's picker path"
         );
-        let fable = metadata
-            .known_models
-            .iter()
-            .find(|model| model.name == "claude-fable-5-2")
-            .expect("the current optional Fable tier is offered");
-        assert_eq!(fable.context_limit, 1_000_000);
-        assert_eq!(fable.supports_vision, Some(true));
         assert!(metadata.allows_unlisted_models);
-        assert!(metadata
-            .known_models
-            .iter()
-            .any(|model| model.name == "claude-fable-5-1"));
     }
 
-    /// The advertised catalog is Anthropic's *current* lineup and nothing else.
-    ///
-    /// Pinned as an exact list rather than as "contains X", because the failure
-    /// this guards against is an id staying behind after it stops being
-    /// current: a legacy model in the picker is not neutral, and one of the
+    /// The bundled list is the CLI's own answer, in the CLI's order, with
+    /// Biorouter's default first. Pinned as an exact list, because the failure
+    /// this guards against is an id staying behind after the CLI stops
+    /// offering it: a legacy model in the picker is not neutral, and one of the
     /// ids removed earlier (`claude-sonnet-4-6`) was showing a 1,000,000
     /// window for a model the CLI runs at 200,000 on this plan.
     #[test]
-    fn the_catalog_is_anthropics_current_lineup_and_defaults_to_opus_5_5() {
+    fn the_bundled_list_is_the_clis_list_and_defaults_to_opus_5_5() {
         let m = ClaudeCodeProvider::metadata();
         let advertised: Vec<&str> = m.known_models.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(
             advertised,
             [
                 "claude-opus-5-5",
+                "claude-fable-5-2",
                 "claude-sonnet-5-5",
                 "claude-haiku-5-5",
-                "claude-fable-5-2",
-                "claude-fable-5-1",
-                "claude-sonnet-5",
-                "claude-haiku-4-5",
             ],
-            "Anthropic's current lineup per its model overview and Claude Code \
-             model configuration, re-read 2026-11-17"
+            "the CLI's own list on 2.1.323 and 2.1.337 (2026-12-05), merged by resolved id"
         );
-        assert_eq!(
-            m.default_model, CLAUDE_CODE_DEFAULT_MODEL,
-            "the picker's default is the constant, not a second opinion"
-        );
-        assert_eq!(
-            m.default_model, "claude-opus-5-5",
-            "Claude Code's own default for Pro/Max/Team/Enterprise and the API \
-             from 2.1.280; Fable is no plan's default and can bill usage credits"
-        );
-        assert_eq!(
-            advertised.first(),
-            Some(&CLAUDE_CODE_DEFAULT_MODEL),
-            "the default leads the list, so the picker opens on it"
-        );
+        assert_eq!(m.default_model, CLAUDE_CODE_DEFAULT_MODEL);
+        assert_eq!(m.default_model, "claude-opus-5-5");
+        assert_eq!(advertised.first(), Some(&CLAUDE_CODE_DEFAULT_MODEL));
 
-        // Legacy ids a user may still type by hand, and which must not be
-        // advertised. `with_unlisted_models` is what keeps them reachable.
-        // `claude-opus-5` joined them on 2026-09-25, when Opus 5.5 superseded
-        // it at the same tier and the CLI's `opus` alias moved to Opus 5.5.
-        for &legacy in CLAUDE_CODE_LEGACY_MODELS {
-            assert!(
-                !advertised.contains(&legacy),
-                "{legacy} is a legacy model and must not be in the picker"
-            );
-        }
-        assert!(
-            m.allows_unlisted_models,
-            "…which is only acceptable because an unlisted id can still be typed"
-        );
-
-        // The window each entry declares is the one the CLI itself reported
-        // (Opus 5.5's is its baked catalog's, since no signed-in completion
-        // was possible when it was added). Haiku 4.5 differing from the rest is
-        // the point: a blanket 1M would be a 5x overstatement for it.
-        let window = |id: &str| {
-            m.known_models
+        let bundled = bundled_catalog();
+        assert_eq!(
+            bundled
                 .iter()
-                .find(|i| i.name == id)
-                .unwrap_or_else(|| panic!("{id} is advertised"))
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            advertised
+        );
+        assert!(bundled[0].cli_default);
+        assert!(bundled[1..].iter().all(|row| !row.cli_default));
+        assert!(bundled[0].answers_to("opus") && bundled[0].answers_to("default"));
+        assert!(bundled[1].answers_to("claude-fable-5-2[1m]") && bundled[1].answers_to("fable"));
+
+        for model in &m.known_models {
+            assert_eq!(model.context_limit, 1_000_000, "{}", model.name);
+            assert_eq!(model.supports_vision, Some(true), "{}", model.name);
+        }
+    }
+
+    /// Held against the fixtures, so the bundled list cannot drift from what
+    /// the CLI answered: the same ids, in the same order, with the same
+    /// aliases, signed in and signed out, on both measured versions.
+    #[test]
+    fn the_bundled_list_is_the_fixtures_resolved_rows() {
+        let bundled = bundled_catalog();
+        let mut aliases: Vec<Vec<String>> = vec![Vec::new(); bundled.len()];
+        for fixture in [
+            include_str!(
+                "../../tests/fixtures/coding_agent/claude/initialize-2.1.337-signed-in.json"
+            ),
+            include_str!(
+                "../../tests/fixtures/coding_agent/claude/initialize-2.1.337-signed-out.json"
+            ),
+            include_str!("../../tests/fixtures/coding_agent/claude/list-models-2.1.323.json"),
+        ] {
+            let body: Value = serde_json::from_str(fixture).unwrap();
+            let rows = model_list::catalog_rows(body["models"].as_array().unwrap());
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                bundled
+                    .iter()
+                    .map(|row| row.id.as_str())
+                    .collect::<Vec<_>>()
+            );
+            for (index, row) in rows.iter().enumerate() {
+                assert_eq!(row.display_name, bundled[index].display_name);
+                assert_eq!(row.cli_default, bundled[index].cli_default);
+                assert_eq!(row.efforts, bundled[index].efforts);
+                for alias in &row.aliases {
+                    if !aliases[index].contains(alias) {
+                        aliases[index].push(alias.clone());
+                    }
+                }
+            }
+        }
+        for (index, row) in bundled.iter().enumerate() {
+            assert_eq!(row.aliases, aliases[index], "{}", row.id);
+        }
+    }
+
+    /// The three ids the CLI stopped offering keep running: they are legacy
+    /// (no hint), they keep their registry windows, and they are Public with
+    /// no affiliation like every other id this provider runs.
+    #[test]
+    fn the_ids_the_cli_dropped_are_legacy_and_keep_their_windows() {
+        let p = provider();
+        for (id, window) in [
+            ("claude-fable-5-1", 1_000_000),
+            ("claude-sonnet-5", 1_000_000),
+            ("claude-haiku-4-5", 200_000),
+        ] {
+            assert!(CLAUDE_CODE_LEGACY_MODELS.contains(&id));
+            assert_eq!(unknown_model_hint(id, &bundled_catalog()), "", "{id}");
+            let config = p.with_claude_window(ModelConfig::new(id).unwrap());
+            assert_eq!(config.context_limit, Some(window), "{id}");
+        }
+        let m = ClaudeCodeProvider::metadata();
+        assert_eq!(m.tier, crate::privacy::ProviderTier::Public);
+        assert!(p.affiliation().is_none());
+    }
+
+    /// The window a turn's model gets: an alias finds its row's id, a known id
+    /// keeps its registry row, an id the registry lacks gets 200,000 (not a
+    /// family pattern's 1,000,000 or the global 128,000), and a pinned limit
+    /// is kept.
+    #[test]
+    fn the_window_follows_the_row_then_the_registry_then_200k() {
+        let p = provider();
+        let window = |name: &str| {
+            p.with_claude_window(ModelConfig::new(name).unwrap())
                 .context_limit
         };
-        assert_eq!(window("claude-opus-5-5"), 1_000_000);
-        assert_eq!(window("claude-fable-5-2"), 1_000_000);
-        assert_eq!(window("claude-fable-5-1"), 1_000_000);
-        assert_eq!(window("claude-sonnet-5-5"), 1_000_000);
-        assert_eq!(window("claude-haiku-5-5"), 1_000_000);
-        assert_eq!(window("claude-sonnet-5"), 1_000_000);
-        assert_eq!(window("claude-haiku-4-5"), 200_000);
+        assert_eq!(window("claude-opus-5-5"), Some(1_000_000));
+        assert_eq!(window("opus"), Some(1_000_000));
+        assert_eq!(window("claude-fable-5-2[1m]"), Some(1_000_000));
+        assert_eq!(window("claude-opus-5-6"), Some(UNLISTED_CONTEXT_WINDOW));
+        assert_eq!(window("not-a-model"), Some(UNLISTED_CONTEXT_WINDOW));
+        let pinned = ModelConfig::new("claude-opus-5-5")
+            .unwrap()
+            .with_context_limit(Some(300_000));
+        assert_eq!(p.with_claude_window(pinned).context_limit, Some(300_000));
+    }
+
+    #[test]
+    fn effort_is_clamped_to_the_rows_levels() {
+        let all: Vec<String> = model_list::CLI_EFFORTS
+            .iter()
+            .map(|l| l.to_string())
+            .collect();
+        let levels = |list: &[&str]| list.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(clamp_effort("high", &all).as_deref(), Some("high"));
+        assert_eq!(clamp_effort("max", &all).as_deref(), Some("max"));
+        assert_eq!(clamp_effort("low", &all).as_deref(), Some("low"));
+        assert_eq!(
+            clamp_effort("max", &[]),
+            None,
+            "no effort for a row that takes none"
+        );
+        let short = levels(&["low", "medium", "high"]);
+        assert_eq!(clamp_effort("max", &short).as_deref(), Some("high"));
+        let upper = levels(&["xhigh", "max"]);
+        assert_eq!(clamp_effort("low", &upper).as_deref(), Some("xhigh"));
+        assert_eq!(clamp_effort("high", &upper).as_deref(), Some("xhigh"));
+        let gap = levels(&["low", "max"]);
+        assert_eq!(clamp_effort("high", &gap).as_deref(), Some("low"));
+        assert_eq!(clamp_effort("high", &levels(&["turbo"])), None);
     }
 
     #[test]
@@ -3287,6 +3631,7 @@ sys.stdin.readline()
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+            list_bound: None,
         }
     }
 
@@ -3686,6 +4031,7 @@ mod cancellation_tests {
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+            list_bound: None,
         };
         let messages = vec![Message::user().with_text("hello")];
 
@@ -3750,6 +4096,7 @@ mod cancellation_tests {
             model: ModelConfig::new("claude-sonnet-4-6").unwrap(),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+            list_bound: None,
         };
         let messages = vec![Message::user().with_text("hello")];
 

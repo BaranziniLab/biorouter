@@ -21,11 +21,15 @@ The four current tiers take text and image input, return text, support tools, ha
 | Claude Haiku 5.5 | `claude-haiku-5-5` | 2.1.293 |
 | Claude Fable 5.2 | `claude-fable-5-2` | 2.1.321 |
 
+Claude Code's picker is the list the installed `claude` CLI offers, read without sending a prompt, so a model appears once the CLI is new enough to run it. Biorouter sends a model's full identifier, never the CLI's `[1m]` variant. When the CLI cannot be asked, the picker shows these four, read from Claude Code 2.1.323 and 2.1.337 on 2026-12-05. [The live model list](coding-agents/how-it-works.md#the-live-model-list).
+
 Fable can bill separately to usage credits depending on the plan and seat. Claude Code's noninteractive mode does not show a consent prompt for those credits, so Fable remains an explicit selection. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
 
 ## Keeping an existing selection
 
 Older served models remain available through a saved or manually entered identifier. Sonnet 4.5 is no longer advertised for new Anthropic API selections because Anthropic schedules its retirement for November 30, 2026, with Sonnet 5.5 as the replacement. Partner-operated clouds can use different retirement schedules. [Model lifecycle](https://platform.claude.com/docs/en/about-claude/model-deprecations).
+
+Claude Code no longer lists Claude Fable 5.1, Claude Sonnet 5 or Claude Haiku 4.5, so they left its picker on 2026-12-05. A chat that uses one keeps it, a typed identifier still runs, and each keeps its context window.
 
 ## Preserving thinking history
 

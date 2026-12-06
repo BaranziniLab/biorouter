@@ -10,7 +10,7 @@ Biorouter connects to a wide range of LLM providers: commercial cloud APIs, inst
 
 > **Note.** These representative bundled lists change between releases. The authoritative definitions are the provider constants in `crates/biorouter/src/providers/` and the JSON files in `crates/biorouter/src/providers/declarative/`. The picker uses those definitions or the provider's own discovery path. A listed model still needs to be available to your account or endpoint.
 
-For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. GitHub Copilot's live list uses the account's reported priority instead. Codex's live list puts Biorouter's default first when the account lists it, else Codex's own default, then the account's order. A saved selection remains selected, including a model no longer suggested for new chats.
+For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. GitHub Copilot's live list uses the account's reported priority instead. Codex's and Claude Code's live lists put Biorouter's default first when the CLI lists it, else the CLI's own default, then the CLI's order. A saved selection remains selected, including a model no longer suggested for new chats.
 
 ## Provider configuration panel
 
@@ -474,7 +474,7 @@ Provider id `claude_code`.
 
 Default model: `claude-opus-5-5`, which needs `claude` 2.1.280 or newer.
 
-The bundled list starts with `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`, then the optional `claude-fable-5-2` tier. Sonnet 5.5 needs Claude Code 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321. See [Anthropic and Claude Code models](../providers/anthropic-models.md) for access and usage-credit boundaries.
+The model picker is the list the `claude` CLI itself offers, read from its answer to the `initialize` control request without sending a prompt, and shared by every picker. When Claude Code does not list `claude-opus-5-5`, its own default comes first. Saved explicit choices stay selected. When the CLI is signed out, signed in with an API key, or does not answer, the picker shows the list from the last sign-in, else the built-in list read from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5` and `claude-haiku-5-5`. Sonnet 5.5 needs Claude Code 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321; the **Update** button on the Claude Code row runs `claude update` for you. Fable 5.1, Sonnet 5 and Haiku 4.5 left the picker when the CLI stopped listing them and still run when a chat already uses one. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list), and [Anthropic and Claude Code models](../providers/anthropic-models.md) for access and usage-credit boundaries.
 
 #### Codex
 
