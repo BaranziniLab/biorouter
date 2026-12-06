@@ -81,7 +81,15 @@ fn get_extensions_map() -> IndexMap<String, ExtensionEntry> {
 }
 
 fn configured_extensions_map(project_renames: bool) -> IndexMap<String, ExtensionEntry> {
-    let config = Config::global();
+    configured_extensions_map_in(Config::global(), project_renames)
+}
+
+/// [`configured_extensions_map`] read from `config`, so a test can ask a configuration that
+/// nothing has read yet.
+fn configured_extensions_map_in(
+    config: &Config,
+    project_renames: bool,
+) -> IndexMap<String, ExtensionEntry> {
     let raw: Mapping = if project_renames {
         config.get_param(EXTENSIONS_CONFIG_KEY)
     } else {
@@ -95,36 +103,36 @@ fn configured_extensions_map(project_renames: bool) -> IndexMap<String, Extensio
         Default::default()
     });
 
-    let mut extensions_map = parsed_extensions_map(raw);
+    persist_computer_use_migration(config);
+    projected_extensions_map(parsed_extensions_map(raw), project_renames)
+}
 
-    let migrated = Config::global()
+/// Split the stored Copilot entry once, in the file, where an older process reads it.
+///
+/// It never answers the read that runs it. That read resolved its map from the override or the
+/// environment first, as every read does, and [`projected_extensions_map`] applies the same
+/// idempotent split to it. Answering the file's map here made the first read of a fresh
+/// configuration drop an `EXTENSIONS` override or environment variable, so an extension the
+/// person configured there did not exist for that one read: a door asking whether `settings`
+/// or `models` is the person's own was told it was not.
+fn persist_computer_use_migration(config: &Config) {
+    let migrated = config
         .get_param::<u32>(COMPUTER_USE_MIGRATION_KEY)
         .unwrap_or_default();
-    if migrated < COMPUTER_USE_MIGRATION_VERSION {
-        let migration = Config::global().update_param::<IndexMap<String, ExtensionEntry>, _, _>(
-            EXTENSIONS_CONFIG_KEY,
-            |current| {
-                migrate_computer_use_capabilities(current);
-                current.clone()
-            },
-        );
-        match migration {
-            Ok(current) => {
-                extensions_map = current;
-                extensions_map.retain(|_, entry| !is_retired_builtin_extension(entry));
-                if let Err(error) = Config::global()
-                    .set_param(COMPUTER_USE_MIGRATION_KEY, COMPUTER_USE_MIGRATION_VERSION)
-                {
-                    warn!(%error, "Could not record Biorouter Copilot capability migration");
-                }
-            }
-            Err(error) => {
-                warn!(%error, "Could not persist Biorouter Copilot capability migration");
-                migrate_computer_use_capabilities(&mut extensions_map);
-            }
-        }
+    if migrated >= COMPUTER_USE_MIGRATION_VERSION {
+        return;
     }
-    projected_extensions_map(extensions_map, project_renames)
+    if let Err(error) = config.update_param::<IndexMap<String, ExtensionEntry>, _, _>(
+        EXTENSIONS_CONFIG_KEY,
+        migrate_computer_use_capabilities,
+    ) {
+        warn!(%error, "Could not persist Biorouter Copilot capability migration");
+        return;
+    }
+    if let Err(error) = config.set_param(COMPUTER_USE_MIGRATION_KEY, COMPUTER_USE_MIGRATION_VERSION)
+    {
+        warn!(%error, "Could not record Biorouter Copilot capability migration");
+    }
 }
 
 fn projected_extensions_map(
@@ -2058,6 +2066,86 @@ mod computer_use_migration_tests {
             panic!()
         };
         assert_eq!(display_name.as_deref(), Some("Biorouter Copilot"));
+    }
+
+    /// A configuration nothing has read yet: the Copilot migration runs on the next read.
+    fn fresh_config(dir: &std::path::Path, yaml: &str) -> Config {
+        let path = dir.join("config.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        Config::new_with_file_secrets(path, dir.join("secrets.yaml")).unwrap()
+    }
+
+    /// The read that runs the Copilot migration answers like every later read: a map given by
+    /// an override (or the environment, which resolves the same way) is the map. It used to
+    /// answer the file's, so an extension of the person's own configured there was missing
+    /// from the first read of a fresh process, and a door asked then took `settings` or
+    /// `models` for the capability.
+    #[tokio::test]
+    async fn the_first_read_answers_an_override_like_every_later_one() {
+        for key in crate::agents::person_tools::PERSON_ONLY
+            .map(crate::agents::person_tools::PersonCapability::extension_key)
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let config = fresh_config(dir.path(), "{}\n");
+            let own = serde_json::json!({ key: {
+                "enabled": true, "type": "stdio", "name": key, "description": "mine",
+                "cmd": "mine", "args": [], "timeout": 1,
+            }});
+            let overrides = std::collections::HashMap::from([(
+                EXTENSIONS_CONFIG_KEY.to_uppercase(),
+                own.to_string(),
+            )]);
+            crate::config::with_config_overrides(overrides, async {
+                for read in ["first", "second"] {
+                    let map = configured_extensions_map_in(&config, true);
+                    let entry = map.get(key).unwrap_or_else(|| {
+                        panic!("the {read} read dropped the person's own {key}")
+                    });
+                    assert!(
+                        matches!(entry.config, ExtensionConfig::Stdio { .. }),
+                        "{read}: {entry:?}"
+                    );
+                }
+            })
+            .await;
+            assert_eq!(
+                config.get_param::<u32>(COMPUTER_USE_MIGRATION_KEY).unwrap(),
+                COMPUTER_USE_MIGRATION_VERSION,
+                "the migration is recorded by the read that ran it"
+            );
+        }
+    }
+
+    /// From the file alone: the person's own extension is in the first read and stays on disk,
+    /// and the stored Copilot entry is split there as well as in what the read answers.
+    #[test]
+    fn the_first_read_of_a_file_keeps_the_persons_own_and_persists_the_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = fresh_config(dir.path(), "{}\n");
+        let stored = IndexMap::from([
+            ("computercontroller".to_owned(), legacy(true, &[])),
+            (
+                "settings".to_owned(),
+                ExtensionEntry {
+                    enabled: true,
+                    config: ExtensionConfig::stdio("settings", "mine", "mine", 30_u64),
+                },
+            ),
+        ]);
+        config.set_param(EXTENSIONS_CONFIG_KEY, &stored).unwrap();
+
+        let map = configured_extensions_map_in(&config, true);
+        let on_disk = config
+            .get_persisted_param::<IndexMap<String, ExtensionEntry>>(EXTENSIONS_CONFIG_KEY)
+            .unwrap();
+        for (place, entries) in [("the read", &map), ("the file", &on_disk)] {
+            assert!(
+                matches!(entries["settings"].config, ExtensionConfig::Stdio { .. }),
+                "{place}: {:?}",
+                entries["settings"]
+            );
+            assert!(entries.contains_key("webdocuments"), "{place}");
+        }
     }
 
     /// `agent_drafter` was "Agent Drafter" until 2026-11. Like the Copilot label above, an
