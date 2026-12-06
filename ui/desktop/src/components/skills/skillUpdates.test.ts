@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BackupEntry, HistoryLine, SkillUpdateStatus } from '../../api';
-import { SKILL_UPDATES_COPY } from './copy';
+import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
 import { updateMenuItems, type RowUpdateHandlers, type RowUpdates } from './SkillUpdateControls';
 import {
   backupText,
+  editedCopies,
   historyLineText,
   leftoverCopies,
   needsPerson,
@@ -203,5 +204,18 @@ describe('saved copies of removed skills', () => {
       'alpha',
       'zeta',
     ]);
+  });
+
+  it('counts only the copies of your edits as kept by a removal', () => {
+    const routine = backup('demo/1', '2026-11-01T00:00:00Z');
+    const edited = {
+      ...backup('demo/2', '2026-11-02T00:00:00Z'),
+      meta: { ...routine.meta, reason: 'changed', routine: false },
+    } as BackupEntry;
+    expect(editedCopies([routine, edited]).map((b) => b.name)).toEqual(['demo/2']);
+    expect(editedCopies(null)).toEqual([]);
+    expect(SKILLS_COPY.confirmDeleteKeepsEditedCopies(1)).toBe(
+      '1 saved copy of your edits is kept; delete it in Settings > Skills.'
+    );
   });
 });

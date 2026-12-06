@@ -67,7 +67,7 @@ For each folder in Biorouter's own skills root with a valid receipt:
 6. Superseded: [the switch](#superseded-and-retired-skills).
 7. Otherwise an update exists. Unchanged files are updated; changed files are `changedLocally`.
 
-Component receipts sharing a bundle share one download. A component gone from the new release is left installed (`notInRelease`); a component the release added is installed only when every receipt of that selection chose `all`.
+Component receipts sharing a bundle share one download. A component gone from the new release is left installed (`notInRelease`); a component the release added is installed only when every receipt of that selection chose `all`. A component whose new release is a redirect stub, because its bundle was superseded or the bundle moved it, takes [the switch](#superseded-and-retired-skills) as a whole skill does, and one the release retires is left installed and working.
 
 A run downloads only archives it is about to apply or compare, one at a time and at most 40 per run.
 
@@ -87,7 +87,9 @@ The new tree is staged beside the root and verified by reading it back, the old 
 
 Two pools per install id, three each: **routine** backups (an unedited release, which can be downloaded again) and **a person's copies** (an edited copy, a copy that had no receipt, anything that differed from its receipt). A run of routine updates can never push out a copy the person changed. Each pool prunes itself, with no age limit.
 
-**Deleting saved copies.** A person deletes one backup or all of a skill's: **Delete saved copies** in the row menu (after a confirmation), `biorouter skill update --delete-backups <id> [--backup <name>]`, or `POST /skills/updates/backups/delete`, each through `install::delete_backups_in` under the skill's lease. Removing a skill deletes its saved copies with it, under the same lease, and the delete confirmation says how many go. Copies a skill left behind before this, or after being removed outside Biorouter, are listed at the foot of Settings > Skills under **Saved copies of removed skills**, each with **Put back** (the newest copy) and **Delete**.
+**Deleting saved copies.** A person deletes one backup or all of a skill's: **Delete saved copies** in the row menu (after a confirmation), `biorouter skill update --delete-backups <id> [--backup <name>]`, or `POST /skills/updates/backups/delete`, each through `install::delete_backups_in` under the skill's lease.
+
+**Removing a skill** deletes its routine copies with it, under the same lease, because BAAM can serve each of them again. It keeps the copies of the person's own edits (`routine: false`), still at most three. The remove confirmation in Settings > Skills (on the desktop and in a `biorouter serve` browser) says in one line how many are kept and that they can be deleted there, and `biorouter skill remove` prints the same line. The kept copies, and any that an older build's removal or a removal outside Biorouter left, are listed at the foot of Settings > Skills under **Saved copies of removed skills**, each with **Put back** (the newest copy) and **Delete**, and in `biorouter skill update`'s output under the same heading, with the commands that put one back or delete them.
 
 **Restore** copies the chosen backup back whole (symbolic links and modes kept) through `install_in`, checks the copy reads back the same, keeps the current folder as a `restore` backup, and leaves a receipt with `updates: off`, so the person's choice sticks until **Resume automatic updates**. The backup is deleted only after the copy has taken the folder's place: staging sits in a `.br-import-*` folder that the start repair deletes, so a restore that a crash or a failed swap cut short leaves the backup where it was.
 
@@ -127,6 +129,8 @@ A folder named and shaped like a published skill with neither piece of evidence 
 3. The replacement is used where Biorouter already manages it, or installed from BAAM. If any skill root holds some other skill under the replacement's name, the switch waits (`switchWaiting`) and nothing is pinned onto it.
 4. Every choice saved under the old name is pinned onto the replacement (`skill_redirects::keep_choices_through_switch`, the same rule the stub's redirect applies at read time), in every chat and in `skills-config.json`. A chat that saved no choice about the old name is not written.
 5. Only then the stub is installed over the old folder, with a `switch` backup.
+
+A component installed as a skill of its own switches the same way, one component at a time: the stub names a part of the replacement (`<bundle>/<component>`), which is used where the whole bundle is installed, or installed from BAAM as a component of its own with the same selection, and the component's choices are pinned onto the name the replacement answers to there. Until a switch lands, the component keeps working. A component whose bundle retires it is kept working, never replaced by the retired notice.
 
 If the stub cannot be written after step 4 (another process holds the folder's lease, or the person edited the folder while the stub downloaded), the pins stay, and they are harmless: they name only the replacement, which is installed by then, so the old skill keeps working with every choice it had. The switch is tried again on the next run (or waits for the person, for an edited folder) and finds nothing more to pin.
 

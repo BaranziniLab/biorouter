@@ -58,6 +58,7 @@ import {
   applyWaitingSkillUpdates,
   checkForSkillUpdates,
   deleteSavedCopies,
+  editedCopies,
   errorText,
   leftoverCopies,
   newestFirst,
@@ -388,10 +389,11 @@ export default function SkillsView() {
   const pendingSavedCount = pendingDeleteSaved
     ? (updates.byId.get(pendingDeleteSaved)?.backups?.length ?? 0)
     : 0;
-  // A row's saved copies are deleted with it; the confirmation says so.
+  // A row's routine copies go with it; the saved copies of the person's edits stay, listed
+  // under the copies of removed skills, and the confirmation says so.
   const pendingDeleteId = pendingDelete ? biorouterInstallIdOf(pendingDelete) : null;
   const pendingDeleteCopies = pendingDeleteId
-    ? (updates.byId.get(pendingDeleteId)?.backups?.length ?? 0)
+    ? editedCopies(updates.byId.get(pendingDeleteId)?.backups).length
     : 0;
 
   /** Saved copies of skills no row shows any more, so they can be put back or deleted. */
@@ -678,7 +680,9 @@ export default function SkillsView() {
           pendingDelete?.kind === 'bundle'
             ? SKILLS_COPY.confirmDeletePackageMessage(pendingDelete.bundle.skills.length)
             : SKILLS_COPY.confirmDeleteSkillMessage,
-          pendingDeleteCopies > 0 ? SKILLS_COPY.confirmDeleteSavedCopies(pendingDeleteCopies) : '',
+          pendingDeleteCopies > 0
+            ? SKILLS_COPY.confirmDeleteKeepsEditedCopies(pendingDeleteCopies)
+            : '',
         ]
           .filter(Boolean)
           .join(' ')}

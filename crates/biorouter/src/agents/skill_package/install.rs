@@ -1158,10 +1158,12 @@ pub(super) fn remove_in(
         .with_context(|| format!("removing {}", directory.display()))?;
     std::fs::remove_dir_all(&condemned)
         .with_context(|| format!("removing {}", condemned.display()))?;
-    // A removed skill's saved copies go with it, still under the lease
-    // (docs/extensions/skill-updates.md, "Backups"): nothing would ever show
-    // or delete them again.
-    delete_backup_folders(&backup::backup_root(root), &sanitized, None);
+    // A removed skill's routine copies go with it, still under the lease
+    // (docs/extensions/skill-updates.md, "Backups"): each is an unedited
+    // release BAAM can serve again. Copies of the person's own edits stay,
+    // listed under the copies of removed skills, until the person deletes
+    // them.
+    delete_routine_backups(&backup::backup_root(root), &sanitized);
 
     skill_catalog::refresh();
     Ok(summary)
@@ -1211,6 +1213,28 @@ pub(super) fn delete_backups_in(
         bail!("`{sanitized}` has no saved copies");
     }
     Ok(deleted)
+}
+
+/// Delete the routine backups of `id` (unedited releases an update replaced),
+/// keeping every copy of the person's own edits. When nothing is left, the
+/// id's folder in the backup root goes too, with any half-written backup.
+/// The caller holds the lease. Returns the names deleted.
+fn delete_routine_backups(backups: &Path, id: &str) -> Vec<String> {
+    let mut deleted = Vec::new();
+    for entry in backup::list(backups, id) {
+        if !entry.meta.routine {
+            continue;
+        }
+        if let Ok(folder) = backup::folder_of(backups, &entry.name) {
+            if std::fs::remove_dir_all(&folder).is_ok() {
+                deleted.push(entry.name);
+            }
+        }
+    }
+    if backup::list(backups, id).is_empty() {
+        let _ = std::fs::remove_dir_all(backups.join(id));
+    }
+    deleted
 }
 
 /// Delete one backup of `id`, or all of them and the id's folder in the

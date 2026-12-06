@@ -1139,7 +1139,91 @@ pub async fn handle_remove(slug: String) -> Result<()> {
     if let Some(line) = kept_choices_line(&kept) {
         println!("  {} {line}", style("·").dim());
     }
+    let env = biorouter::agents::skill_package::update::UpdateEnv::biorouter();
+    let folder = biorouter::agents::skill_package::sanitize_package_id(&slug).unwrap_or(slug);
+    if let Some(line) = kept_copies_line(&env, &folder) {
+        println!("  {} {line}", style("·").dim());
+    }
     Ok(())
+}
+
+/// What `remove` says when saved copies of the person's edits outlive the
+/// removal (routine copies go with the skill), or nothing.
+fn kept_copies_line(
+    env: &biorouter::agents::skill_package::update::UpdateEnv,
+    id: &str,
+) -> Option<String> {
+    let kept = biorouter::agents::skill_package::backup::list(&env.backup_root(), id).len();
+    (kept > 0).then(|| {
+        format!(
+            "{kept} saved {} of your edits {} kept; delete {} in Settings > Skills or with \
+             `biorouter skill update --delete-backups {id}`",
+            if kept == 1 { "copy" } else { "copies" },
+            if kept == 1 { "is" } else { "are" },
+            if kept == 1 { "it" } else { "them" },
+        )
+    })
+}
+
+/// The saved copies of skills no longer installed in Biorouter's own skills
+/// folder: copies of the person's edits a removal kept, and anything an older
+/// build's removal left. Sorted by id, newest copy first.
+fn removed_skill_copies(
+    env: &biorouter::agents::skill_package::update::UpdateEnv,
+) -> Vec<(
+    String,
+    Vec<biorouter::agents::skill_package::backup::BackupEntry>,
+)> {
+    use biorouter::agents::skill_package::backup;
+    let root = env.backup_root();
+    backup::ids(&root)
+        .into_iter()
+        .filter(|id| std::fs::symlink_metadata(env.root.join(id)).is_err())
+        .map(|id| {
+            let list = backup::list(&root, &id);
+            (id, list)
+        })
+        .filter(|(_, list)| !list.is_empty())
+        .collect()
+}
+
+/// `skill update`'s section for [`removed_skill_copies`], printed only when
+/// there are some.
+fn print_removed_skill_copies(env: &biorouter::agents::skill_package::update::UpdateEnv) {
+    let removed = removed_skill_copies(env);
+    if removed.is_empty() {
+        return;
+    }
+    println!();
+    println!(
+        "  {} {}",
+        style("▌").fg(ACCENT),
+        style("Saved copies of removed skills").bold()
+    );
+    for (id, list) in &removed {
+        println!("    {} {}", style("·").dim(), style(id).bold());
+        for entry in list {
+            let from = entry.meta.from.version.as_deref().unwrap_or("unknown");
+            println!(
+                "      {}  {}",
+                entry.name,
+                style(format!(
+                    "{} · {from} · {} KB",
+                    backup_reason_words(entry.meta.reason),
+                    entry.size.div_ceil(1024)
+                ))
+                .dim()
+            );
+        }
+    }
+    println!(
+        "    {}",
+        style("Put one back with `biorouter skill update --restore <id> --backup <name>`.").dim()
+    );
+    println!(
+        "    {}",
+        style("Delete them with `biorouter skill update --delete-backups <id>` (add --backup <name> for one).").dim()
+    );
 }
 
 /// What `remove` says when it pinned choices a removed stub was carrying.
@@ -1439,6 +1523,9 @@ pub async fn handle_update(args: UpdateArgs) -> Result<()> {
             style(format!("{id} is not a skill Biorouter tracks from BAAM")).dim()
         );
     }
+    if args.ids.is_empty() {
+        print_removed_skill_copies(&env);
+    }
     if args.check {
         return failed_exit(
             shown
@@ -1645,6 +1732,80 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tempfile::TempDir;
+
+    /// A saved copy of `id` in `env`'s backup root, routine or the person's.
+    fn plant_copy(
+        env: &biorouter::agents::skill_package::update::UpdateEnv,
+        id: &str,
+        stamp: &str,
+        routine: bool,
+    ) {
+        use biorouter::agents::skill_package::backup;
+        let name = format!(
+            "{id}/{stamp}-{}",
+            if routine { "update" } else { "changed" }
+        );
+        let folder = backup::folder_of(&env.backup_root(), &name).unwrap();
+        fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+        fs::write(folder.join(backup::TREE).join("SKILL.md"), "copy\n").unwrap();
+        backup::write_meta(
+            &folder,
+            &backup::BackupMeta {
+                reason: if routine {
+                    backup::BackupReason::Update
+                } else {
+                    backup::BackupReason::Changed
+                },
+                from: Default::default(),
+                to: Default::default(),
+                registry_id: Some(id.to_owned()),
+                routine,
+                time: stamp.to_owned(),
+            },
+        )
+        .unwrap();
+    }
+
+    /// `remove` says when copies of the person's edits outlive the removal,
+    /// and `skill update` lists the copies of skills no longer installed,
+    /// never those of one still installed.
+    #[test]
+    fn copies_of_removed_skills_are_said_and_listed() {
+        let tmp = TempDir::new().unwrap();
+        let env = biorouter::agents::skill_package::update::UpdateEnv {
+            root: tmp.path().join("skills"),
+            seeded_root: tmp.path().join("seeded"),
+            state_dir: tmp.path().join("state"),
+            legacy: Default::default(),
+        };
+        fs::create_dir_all(env.root.join("installed")).unwrap();
+        assert_eq!(kept_copies_line(&env, "gone"), None);
+        assert!(removed_skill_copies(&env).is_empty());
+
+        plant_copy(&env, "gone", "20261101T000000Z", false);
+        plant_copy(&env, "installed", "20261101T000000Z", true);
+        let line = kept_copies_line(&env, "gone").unwrap();
+        assert!(
+            line.starts_with("1 saved copy of your edits is kept"),
+            "{line}"
+        );
+        assert!(line.contains("Settings > Skills"), "{line}");
+        assert!(line.contains("--delete-backups gone"), "{line}");
+        plant_copy(&env, "gone", "20261102T000000Z", false);
+        assert!(kept_copies_line(&env, "gone")
+            .unwrap()
+            .starts_with("2 saved copies of your edits are kept"));
+
+        let removed = removed_skill_copies(&env);
+        assert_eq!(
+            removed
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["gone"]
+        );
+        assert_eq!(removed[0].1.len(), 2);
+    }
 
     fn write_skill(root: &Path, rel: &str, name: &str, desc: &str) {
         let dir = root.join(rel);

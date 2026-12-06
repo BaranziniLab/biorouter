@@ -108,8 +108,12 @@ export const SKILLS_COPY = {
   confirmDeletePackageMessage: (count: number) =>
     `This removes all ${count} skills in this package from disk and cannot be undone.`,
   confirmDeleteSkillMessage: 'This removes the skill folder from disk and cannot be undone.',
-  confirmDeleteSavedCopies: (count: number) =>
-    `Its ${count} saved ${count === 1 ? 'copy is' : 'copies are'} deleted too.`,
+  /**
+   * One line: a removal deletes the routine copies with the skill and keeps the saved copies of
+   * the person's own edits, which stay listed here to put back or delete.
+   */
+  confirmDeleteKeepsEditedCopies: (count: number) =>
+    `${count} saved ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} in Settings > Skills.`,
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',
@@ -212,7 +216,7 @@ export const SKILL_UPDATES_COPY = {
   /** Saved copies of skills that are no longer installed. */
   leftoverTitle: 'Saved copies of removed skills',
   leftoverInfo:
-    'Copies Biorouter kept before replacing these skills. The skills are gone; put a copy back or delete it.',
+    'Copies of your edits Biorouter kept when it replaced these skills. Removing a skill keeps them; put one back or delete it.',
   leftoverRestore: 'Put back',
   leftoverRestoreNamed: (name: string) => `Put back ${name}`,
   leftoverDeleteNamed: (name: string) => `Delete saved copies of ${name}`,

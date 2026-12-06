@@ -150,8 +150,17 @@ export async function deleteSavedCopies(
 }
 
 /**
- * The saved copies no row shows: those of skills removed before removing a skill deleted its
- * copies, or removed outside Biorouter. Listed so they can be put back or deleted.
+ * The copies of the person's own edits among a skill's saved copies: the ones removing the skill
+ * keeps (its routine copies go with it).
+ */
+export function editedCopies(backups: BackupEntry[] | null | undefined): BackupEntry[] {
+  return (backups ?? []).filter((entry) => !entry.meta.routine);
+}
+
+/**
+ * The saved copies no row shows: the copies of the person's edits a removal kept, those an older
+ * build's removal left, and those of skills removed outside Biorouter. Listed so they can be put
+ * back or deleted.
  */
 export function leftoverCopies(
   byId: Map<string, SkillUpdateStatus>,
