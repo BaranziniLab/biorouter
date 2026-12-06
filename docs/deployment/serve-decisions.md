@@ -1853,6 +1853,7 @@ request, the signals SD-18 to SD-20 read) may:
 - keep their own version, and stop or resume a skill's automatic updates
   (`POST /skills/updates/settings`);
 - restore a backup (`POST /skills/updates/restore`);
+- delete a skill's saved copies, one or all (`POST /skills/updates/backups/delete`);
 - mark a skill notice shown for the `served` surface (`POST /skills/updates/notices/claim`);
 - skip the running-chat deferral of a check (`POST /skills/updates/check`).
 
@@ -1884,7 +1885,7 @@ would be used up by the first secret holder that asked, so the person would neve
 - As for SD-18 to SD-20, the cookie and the Fetch Metadata are not a proof of a person against
   something that reads the daemon's environment; the owner's ruling of 2026-09-29 applies.
 - Every browser that opens the printed address is the person (SD-9, SD-10): a colleague given the
-  address can apply or restore the host's skills.
+  address can apply or restore the host's skills, or delete their saved copies.
 - The agent's `updateSkills` tool needs an approval carrying proof of a person, which a `serve`
   daemon can never grant, so the roster withholds it there with the other proof-backed skill
   mutations (SD-8); the person in the page uses Settings.

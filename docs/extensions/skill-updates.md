@@ -69,6 +69,8 @@ Component receipts sharing a bundle share one download. A component gone from th
 
 A run downloads only archives it is about to apply or compare, one at a time and at most 40 per run.
 
+**What a run reads.** Every folder with a valid receipt is walked, because the walk is what tells an edit apart. A folder without a receipt is walked only when BAAM publishes a skill of its name; any other folder is a person's own, and the run never opens its files. Files are hashed in 64 KiB pieces, so a large data file is never held in memory whole.
+
 **Offline, lag and failures.** Offline is silent. A downloaded archive whose digest does not match the published one installs nothing: it is the window before BAAM's listing is redeployed (`waitingForBaam`, quiet), and after 7 days with the same digest it becomes a failure. A transient failure (a download, a file Windows holds open, a full disk) is reported only after three runs spanning 48 hours; a lasting one (an archive the importer refuses, a plan that does not match the receipt) is reported once per published digest.
 
 ## Applying an update
@@ -81,9 +83,11 @@ The new tree is staged beside the root and verified by reading it back, the old 
 
 `<backup root>/<install id>/<UTC timestamp>-<reason>/`, where the backup root is `skill-backups` beside the skills root's real location, so keeping one is a rename on the same file system. Each holds the replaced tree and a `backup.json` (reason, from and to versions and digests, registry id, whether it is routine, time). Reasons are `update`, `adopted`, `switch`, `changed`, `restore` and `replaced`.
 
-Two pools per install id, three each: **routine** backups (an unedited release, which can be downloaded again) and **a person's copies** (an edited copy, a copy that had no receipt, anything that differed from its receipt). A run of routine updates can never push out a copy the person changed. There is no delete control; each pool prunes itself.
+Two pools per install id, three each: **routine** backups (an unedited release, which can be downloaded again) and **a person's copies** (an edited copy, a copy that had no receipt, anything that differed from its receipt). A run of routine updates can never push out a copy the person changed. Each pool prunes itself, with no age limit.
 
-**Restore** renames the chosen backup back whole (symbolic links and modes kept) through `install_in`, keeps the current folder as a `restore` backup, and leaves a receipt with `updates: off`, so the person's choice sticks until **Resume automatic updates**.
+**Deleting saved copies.** A person deletes one backup or all of a skill's: **Delete saved copies** in the row menu (after a confirmation), `biorouter skill update --delete-backups <id> [--backup <name>]`, or `POST /skills/updates/backups/delete`, each through `install::delete_backups_in` under the skill's lease. Removing a skill deletes its saved copies with it, under the same lease, and the delete confirmation says how many go. Copies a skill left behind before this, or after being removed outside Biorouter, are listed at the foot of Settings > Skills under **Saved copies of removed skills**, each with **Put back** (the newest copy) and **Delete**.
+
+**Restore** copies the chosen backup back whole (symbolic links and modes kept) through `install_in`, checks the copy reads back the same, keeps the current folder as a `restore` backup, and leaves a receipt with `updates: off`, so the person's choice sticks until **Resume automatic updates**. The backup is deleted only after the copy has taken the folder's place: staging sits in a `.br-import-*` folder that the start repair deletes, so a restore that a crash or a failed swap cut short leaves the backup where it was.
 
 ## The history
 
@@ -91,17 +95,22 @@ Two pools per install id, three each: **routine** backups (an unedited release, 
 
 ## A skill the person changed
 
-An edit is a listed file whose digest differs or that is missing, a file not listed (except files tools make on their own: `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `__pycache__/`, `.ipynb_checkpoints/`, `*.pyc`), or a symbolic link. The walk runs only for an item with an update or a switch due.
+An edit is a listed file whose digest differs or that is missing, a file not listed (except files tools make on their own: `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini`, `__pycache__/`, `.ipynb_checkpoints/`, `*.pyc`), or a symbolic link.
 
 The automatic path never touches an edited skill. It becomes `changedLocally`, the person is told once per published release, and every surface offers **Update** (the edited copy is kept as a `changed` backup) and **Keep my version** (`updates: off`, history `kept`).
 
+⚠ **Asking for a check is not approving an overwrite.** A person's **Check for updates** (Settings, the desktop menu, `biorouter skill update`, resuming a skill) runs as `RunMode::PERSON`, which only waits for leases instead of skipping them. It holds an edited copy exactly as the schedule does, superseded or not, with a receipt or without one. Only an approval of the item itself replaces a copy that may hold the person's edits: **Update** or **Switch** in the row, a yes to `biorouter skill update`'s question (or `--yes`), and `POST /skills/updates/apply`, all of which reach `Engine::apply_waiting` (`RunCtx::approved`).
+
 ## Skills installed before receipts
 
-A folder without a receipt is adopted only when all of these hold: it sits directly in Biorouter's root as a real folder with no symbolic link; its name is not shipped; its name is a published id of the folder's shape (a single skill's `name` equals the id and is no bundle's component name; a bundle's `biorouter-package.json` `id` equals it); it carries the BAAM marker ([Provenance](provenance.md): in every `SKILL.md` a plain `metadata.version` and a known `metadata.origin`, with `metadata.curated_by`, when present, exactly the generated curator line, all one version, and a generated `PROVENANCE.md` when one is present); and its latest history line is not `restored`, `stopped` or `kept`.
+A folder without a receipt is adopted only when all of these hold: it sits directly in Biorouter's root as a real folder with no symbolic link; its name is not shipped; its name is a published id of the folder's shape (a single skill's `name` equals the id and is no bundle's component name; a bundle's `biorouter-package.json` `id` equals it); its latest history line is not `restored`, `stopped` or `kept`; and it carries evidence that it came from BAAM, one of:
 
-The engine then downloads the current release and compares. The same files: a receipt is written (`adopted`). Different, an older marker version and the same shape: it is updated, with an `adopted` backup. The same version with different files, or a component added or removed: held as `changedLocally`. A newer marker version: held quietly.
+- **the BAAM marker** ([Provenance](provenance.md): in every `SKILL.md` a plain `metadata.version` and a known `metadata.origin`, with `metadata.curated_by`, when present, exactly the generated curator line, all one version, and a generated `PROVENANCE.md` when one is present);
+- **a whole tree BAAM released before the marker.** Releases before 2026-11-22 carried no marker. `skill_package/legacy_trees.json` lists the tree digest of every committed unmarked state of every BAAM skill folder in the biorouter-skills history (129 skills, 333 trees), as `receipt::tree_digest` computes it from a folder on disk: SHA-256 over `<path>\t<sha256>\n` for each file in path order, without the receipt, the package record and files tools make. `scripts/write-skill-legacy-trees.py` wrote it once; the set is closed, because every later release carries the marker. A folder whose digest is listed is byte for byte a BAAM release, so it counts as unchanged and older than the current release.
 
-Copies of the 1.0.0 releases carry no marker and are never adopted. Settings offers, in that row's menu only, **Replace with the BAAM version**, the ordinary install by registry id, keeping the folder as a backup.
+The engine then downloads the current release and compares. The same files: a receipt is written (`adopted`). Different, an older marker version (or a legacy tree) and the same shape: it is updated, with an `adopted` backup. The same version with different files, or a component added or removed: held as `changedLocally`. A newer marker version: held quietly.
+
+A folder named and shaped like a published skill with neither piece of evidence (an edited copy of a release from before the marker, or a person's own skill of the same name) is never touched and costs no download. Its state is `notTracked`: the row's InfoTip says nothing ties it to BAAM, so it is not updated, and the row menu offers **Replace with the BAAM version**, the ordinary install by registry id, keeping the folder as a backup.
 
 ## Superseded and retired skills
 
@@ -117,7 +126,7 @@ Copies of the 1.0.0 releases carry no marker and are never adopted. Settings off
 
 ## What is never touched
 
-- A folder in Biorouter's root with neither a valid receipt nor the adoption evidence.
+- A folder in Biorouter's root with neither a valid receipt nor the adoption evidence (`notTracked` when it is named like a published skill). A folder without a receipt whose name BAAM does not publish is not even read.
 - Every other skill root: `~/.claude/skills`, `~/.config/agents/skills`, project roots and every extension's `skills/` folder. Skills inside an extension update with their extension.
 - Biorouter's shipped skills and the knowledge bundle (`is_shipped_entry_name`, then `refuse_shipped` inside `install_in`).
 - A receipt the reader does not understand, a skill whose updates a person stopped, and a skill BAAM no longer lists.
@@ -126,10 +135,10 @@ Copies of the 1.0.0 releases carry no marker and are never adopted. Settings off
 
 Every state reaches every surface. None shows a success toast.
 
-- **Settings > Skills** (`components/skills/SkillsView.tsx`, `SkillItem.tsx`, `SkillUpdateControls.tsx`). A BAAM item shows its version in quiet text and an InfoTip holding its state's one line and the latest history line. A waiting item shows one line, its action (**Update** or **Switch**) and **Keep my version**, and the page shows one strip, "2 skills need you.", whose **Review** narrows the list to them. The row menu holds **Check for updates**, **Stop** or **Resume automatic updates**, **Restore previous version** (each backup, newest first) and, for an unmanaged folder named like a BAAM id, **Replace with the BAAM version**. The page's `⋯` menu holds **Check for skill updates** and **Update history**. The served page renders the same components against the same routes.
+- **Settings > Skills** (`components/skills/SkillsView.tsx`, `SkillItem.tsx`, `SkillUpdateControls.tsx`). A BAAM item shows its version in quiet text and an InfoTip holding its state's one line and the latest history line. A waiting item shows one line, its action (**Update** or **Switch**) and **Keep my version**, and the page shows one strip, "2 skills need you.", whose **Review** narrows the list to them. The row menu holds **Check for updates**, **Stop** or **Resume automatic updates**, **Restore previous version** (each backup, newest first) with **Delete saved copies**, and, for an unmanaged folder named like a BAAM id, **Replace with the BAAM version**. A `notTracked` row shows only its InfoTip and Replace. The page's `⋯` menu holds **Check for skill updates** and **Update history**. The served page renders the same components against the same routes.
 - **BAAM Browse skills** (`components/baam/BrowseSkillsModal.tsx`) matches installed rows by the registry id the catalog reports (`CatalogSkill.baam`, `CatalogBundle.baam`), falling back to names for folders without a receipt, and shows **Update** on a row whose update waits.
 - **Notices, said once per surface.** `ExtensionUpdateReporter.tsx` claims this surface's notices (`desktop`, or `served` from a served page) through `POST /skills/updates/notices/claim` with the person's proof, on mount and whenever a catalog change carries an `updateAvailable` or `updateFailed` skill row, and shows only what comes back: a warning with **Review** for an edited skill, an error with **Debug with Biorouter** naming `biorouter skill update <id>` for a failure. The daemon records claims per surface in `<state>/skill-updates/state.json`, so a notice is shown at most once on the desktop, once in served browsers and once in the terminal. A caller with only the secret cannot claim, so it cannot use a notice up.
-- **Command line.** `biorouter skill update [ids...]` checks, applies clean updates at once, then asks per waiting item, defaulting to no. `--check` reports only and exits non-zero when an update failed; `--yes` answers yes; `--stop`, `--resume`, `--restore [--backup <name>]` and `--history [id]` mirror Settings. `biorouter skill list` shows each BAAM version and state; `--backups` lists backups. An interactive `biorouter session` prints at most one dim line before the first prompt about what the terminal has not been told.
+- **Command line.** `biorouter skill update [ids...]` checks, applies clean updates at once, then asks per waiting item, defaulting to no. `--check` reports only and exits non-zero when an update failed; `--yes` answers yes; `--stop`, `--resume`, `--restore [--backup <name>]`, `--delete-backups <id> [--backup <name>]` and `--history [id]` mirror Settings. `biorouter skill list` shows each BAAM version and state; `--backups` lists backups. An interactive `biorouter session` prints at most one dim line before the first prompt about what the terminal has not been told.
 - **Agent.** `checkSkillUpdates` (read only) lists each skill's state and latest history line; `refresh: true` reads BAAM's listing again without applying anything. `updateSkills` (approval with proof of a person) takes `action` `update`, `switch`, `stop`, `resume` or `restore`, `ids`, and `includeChangedLocally`, which must be set to overwrite a person's changes. On `biorouter serve` the roster withholds `updateSkills` with the other proof-backed skill mutations (SD-8).
 
 ## The HTTP routes
@@ -146,6 +155,7 @@ All under the daemon secret, in `crates/biorouter-server/src/routes/skills.rs`, 
 | `POST /skills/updates/apply` | Apply named waiting items, keeping backups. | a person |
 | `POST /skills/updates/settings` | Stop or resume one skill's automatic updates, or keep a person's copy. | a person |
 | `POST /skills/updates/restore` | Restore a backup (the newest by default) with updates off. | a person |
+| `POST /skills/updates/backups/delete` | Delete one saved copy, or all of a skill's, installed or removed. | a person |
 | `POST /skills/packages/install` | Accepts `registryId`, exclusive with `url`, `filePath` and `planId`. | unchanged |
 
 "A person" is `routes::shell::package_removal_allowed`, the admission package removal already makes: the user-action proof on a daemon that holds a key, or the person in the served page on a keyless `biorouter serve` daemon ([SD-21](../deployment/serve-decisions.md)). A caller with only the secret, which is what a chat's shell that recovered it has, gets a refusal.
