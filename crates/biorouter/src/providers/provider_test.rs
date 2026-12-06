@@ -36,7 +36,7 @@ pub async fn test_provider_configuration(
     Ok(())
 }
 
-fn create_sample_weather_tool() -> Tool {
+pub(crate) fn create_sample_weather_tool() -> Tool {
     Tool::new(
         "get_weather".to_string(),
         "Get current temperature for a given location.".to_string(),

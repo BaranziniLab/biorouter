@@ -7,7 +7,8 @@
 > retired, how long the launch token stays good for, which chats the deprecated
 > `biorouter web` may still open, when a decision model may make a chat public there, what app
 > pages on the served origin may do with a microphone grant, how the person on the page
-> updates it, and who in the page reads the dictation history. Each record states the ruling, the alternatives it
+> updates it, who in the page reads the dictation history, and who may check the host's models
+> (SD-22). Each record states the ruling, the alternatives it
 > displaced, and the consequence a future change would have to accept.
 > **Status:** Current.
 > **Audience:** developers working on the daemon, the CLI, or release packaging; agents making
@@ -1569,9 +1570,9 @@ custom-provider routes, and `POST /privacy/disclosure/ack`. The page asks
 `GET /config/provider_setup` first, which answers the same predicate for its own request and,
 when the answer is no, gives one sentence saying why. Every other control that needs a person
 (approvals, declassify, reset, the privacy master switch, usage limits, steering) still asks the
-desktop's proof, so SD-8 and SD-11 stand as they were. SD-19 (updating `serve`) and SD-20 (the
-dictation history) are the later records that admit the same person somewhere else; each names
-exactly what it admits.
+desktop's proof, so SD-8 and SD-11 stand as they were. SD-19 (updating `serve`), SD-20 (the
+dictation history) and SD-22 (model checks) are the later records that admit the same person
+somewhere else; each names exactly what it admits.
 
 **What follows the person's choice.**
 
@@ -1835,8 +1836,76 @@ binary because the user action digest and the served operator are process-global
 
 ---
 
+## SD-21: Reserved
+
+**Reserved (2026-12-05)** for the record of the skill auto-update, which that change writes. The
+number is held so the records after it keep their places.
+
+---
+
+## SD-22: The person in the served page checks the host's public models, and private ones only with private standing
+
+**Proposed (2026-12-05), awaiting the owner's ratification**, with the Models page it serves
+([model setup](../providers/model-setup.md)). A model check sends a saved key to its provider with
+a short request, so `POST /models/checks` asks the proof a live `/config/check_provider` asks.
+SD-18 says the served person is admitted on no other route without a new record, so this is that
+record for the checks.
+
+**What it admits, and nothing more.**
+
+- *Public targets on proof alone.* On a daemon that holds no user action key and whose launcher
+  never meant to hand it one, the person in the served page (`auth::provider_choice_proof`: the
+  served document's `HttpOnly` cookie and Fetch Metadata saying the page's own script sent the
+  request, as in SD-18) may start a check of a public model (`POST /models/checks`), read it
+  (`GET /models/checks/{id}`, which any holder of the secret may read) and stop it
+  (`POST /models/checks/{id}/cancel`).
+- *Private targets only with private standing.* A private target also needs the caller's private
+  standing (`HttpCaller::model_details_standing`), which on a keyless daemon is SD-10's operator
+  tier: the person at a page whose configured model is Private may check private models, and the
+  person at a page whose model is Public may not. The refusal names where the check can run: "Check
+  it from the Biorouter app, or run `biorouter models check <id>` on the server." Check all leaves
+  those rows out and says so, rather than refusing the whole request.
+- *Details follow the same standing.* `GET /models/status` and `GET /models/checks/{id}` show a
+  private row's address, model, step sentences and fix line only to a caller with private standing,
+  and reduce them for anyone else (`model_setup::reduce_for`, `reduce_job`). No response carries a
+  key's value.
+
+So SD-22 grants nothing SD-10 does not already grant for listings. A caller holding only the daemon
+secret starts and stops nothing, reads private details reduced, and does not see a job the page
+started in `GET /active_work`: such a job names no chat, and work that names no chat is answered as
+a private chat's.
+
+**Why.** Without it, the Models page on a `serve` host would show every row as Not checked and give
+the person who set up the providers there no way to learn whether they work, short of starting a
+chat on each one.
+
+**Displaced alternatives.**
+
+- *Admit the served person to every check.* Rejected: a page whose host model is Public would then
+  send a private provider's key on a click from a page that may not even list that provider's chats.
+- *Refuse every check on `serve`.* Rejected: the person who chose the providers in the page (SD-18)
+  could not see whether the key they typed works.
+- *Let any holder of the secret start a check.* Rejected: a chat's model holds `developer__shell` and
+  recovers the secret with `ps eww`, and a check spends the person's key.
+
+**Consequences to accept.**
+
+- As for SD-18 to SD-20, the cookie and the Fetch Metadata are not a proof of a person against
+  something that reads the daemon's environment; the owner's ruling of 2026-09-29 applies.
+- A `--no-token` daemon cannot tell its page from any other local caller, so nobody there starts a
+  check from the browser; `biorouter models check` on the server still works.
+- Every browser that opens the printed address is the person (SD-9 and SD-10).
+
+Implemented in `crates/biorouter-server/src/routes/models.rs` and
+`HttpCaller::model_details_standing` in `routes/session_reach.rs`. Pinned by
+`crates/biorouter-server/tests/models_checks_no_user_key.rs`, its own binary because the user
+action digest and the served operator are process-global `OnceLock`s.
+
+---
+
 ## Related documentation
 
+- [Model setup](../providers/model-setup.md): the Models page and the checks SD-22 serves.
 - [Architecture of the serving path](serve-architecture.md) — how the decisions above are built.
 - [Browser access](browser-access.md) — the user-facing guide to `biorouter serve`.
 - [Privacy tiers](../security/privacy-tiers.md) — the classification system SD-1 protects.

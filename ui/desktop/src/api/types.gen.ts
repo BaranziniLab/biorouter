@@ -172,8 +172,8 @@ export type ActiveWorkItemDto = {
      */
     id: string;
     /**
-     * `background_job`, `subagent`, `foreground_command`, `detached_turn`,
-     * `job_watch`, or `scheduled_run`.
+     * `background_job`, `background_tool`, `subagent`, `foreground_command`,
+     * `detached_turn`, `job_watch`, `model_check`, or `scheduled_run`.
      */
     kind: string;
     /**
@@ -679,6 +679,14 @@ export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' 
 
 export type CatalogChanged = {
     extensions?: Array<CatalogExtensionChange>;
+    /**
+     * Model setup changed: a provider, decision or speech model setting was
+     * written, or a local model was downloaded, installed or deleted. The
+     * Models page, the composer's model menu and Settings re-read
+     * `GET /models/status` on it. Published by `model_setup` (the Config write
+     * observer and `model_setup::changed`), never with a key's value.
+     */
+    models?: boolean;
     reason: CatalogChangeReason;
     /**
      * Monotonic per-daemon-process counter. A consumer that has applied a
@@ -977,6 +985,20 @@ export type ChatUsageLimitOverride = {
     mode: UsageLimitMode;
 };
 
+/**
+ * A job, as a caller sees it.
+ */
+export type CheckJobView = {
+    /**
+     * Every target ended, or the job was stopped.
+     */
+    done: boolean;
+    id: string;
+    started_at: string;
+    stopped: boolean;
+    targets: Array<TargetProgress>;
+};
+
 export type CheckModelBody = {
     model: ModelRef;
 };
@@ -1004,6 +1026,43 @@ export type CheckProviderRequest = {
      * secret, or with no live model listing, is checked as before.
      */
     live?: boolean;
+    provider: string;
+};
+
+/**
+ * What [`check_provider`] answers with a 200.
+ */
+export type CheckProviderResponse = {
+    /**
+     * The error class when `unreachable` is set: a `ProviderErrorKind` wire
+     * code (`network`, `server` or `rate_limit`).
+     */
+    class?: string | null;
+    /**
+     * With `live` set: the provider could not be reached, did not answer in
+     * time, failed on its own side or is limiting requests, so the check says
+     * nothing about the credentials. The app offers to save anyway or try
+     * again. `false` when the credentials were not rejected, and always without
+     * `live`.
+     */
+    unreachable: boolean;
+};
+
+/**
+ * One thing a check can run against.
+ */
+export type CheckTarget = {
+    kind: TargetKind;
+    /**
+     * The model, when the target names one: always for a decision or speech
+     * model; for a chat provider only when a caller asked for a model other
+     * than the one a check would use now.
+     */
+    model?: string | null;
+    /**
+     * The provider id (`versa_azure`, `claude_code`, `baseten_decision`), or
+     * `dictation` for a speech model.
+     */
     provider: string;
 };
 
@@ -2571,6 +2630,42 @@ export type DeleteWorkspaceRequest = {
      * The workspace to delete: the connection's own, or nothing is sent.
      */
     workspace_id: string;
+};
+
+/**
+ * Where a target's key would go now. Never a key's value: `key_names` are
+ * names only, and `host` is an address the configuration names.
+ */
+export type Destination = {
+    default: DestinationDefault;
+    /**
+     * The address requests go to, without a scheme (`api.openai.com`), or
+     * `None` for a target that sends nowhere a person names (a coding agent's
+     * own CLI, a speech model).
+     */
+    host?: string | null;
+    /**
+     * The secrets the target sends, by name.
+     */
+    key_names: Array<string>;
+    /**
+     * One plain line, or none: "Sends your key to X, not Y." for an address
+     * that is not the default, or "Sends the key saved for Anthropic." for a
+     * custom provider whose key belongs to another provider.
+     */
+    note?: string | null;
+};
+
+/**
+ * Whether the address a target resolves to is the one its provider declares.
+ */
+export type DestinationDefault = {
+    kind: 'default';
+} | {
+    default_host?: string | null;
+    kind: 'not_default';
+} | {
+    kind: 'no_declared_default';
 };
 
 export type DetectProviderRequest = {
@@ -4906,6 +5001,14 @@ export type KillJobResponse = {
     message: string;
 };
 
+/**
+ * A row Check all left out, and why.
+ */
+export type LeftOut = {
+    id: string;
+    reason: string;
+};
+
 export type LintBody = {
     autofix?: boolean | null;
     model: ModelRef;
@@ -5605,6 +5708,27 @@ export type MessageProvenance = {
 
 export type ModelCacheStatus = 'downloaded' | 'partial' | 'not_downloaded';
 
+/**
+ * One check's result: the record every kind shares.
+ */
+export type ModelCheck = {
+    checked_at: string;
+    /**
+     * One sentence naming the setting or command that fixes the first failed
+     * or warned step.
+     */
+    fix?: string | null;
+    /**
+     * The model the check used. A row whose model now differs reads Not
+     * checked.
+     */
+    model?: string | null;
+    outcome: Outcome;
+    started_at: string;
+    steps: Array<StepResult>;
+    target: CheckTarget;
+};
+
 export type ModelConfig = {
     context_limit?: number | null;
     fast_model?: string | null;
@@ -5663,6 +5787,56 @@ export type ModelInfo = {
 export type ModelRef = {
     model: string;
     provider: string;
+};
+
+/**
+ * One row.
+ */
+export type ModelRow = {
+    destination?: Destination | null;
+    display_name: string;
+    /**
+     * The target's id ([`CheckTarget::id`]), which `POST /models/checks` takes.
+     */
+    id: string;
+    institutions?: Array<AffiliationInstitution>;
+    last_check?: ModelCheck | null;
+    /**
+     * Why Check all leaves this row out, when it does.
+     */
+    left_out_of_check_all?: string | null;
+    /**
+     * It runs on this computer.
+     */
+    local: boolean;
+    /**
+     * The model a check would use now. Withheld from a reduced row.
+     */
+    model?: string | null;
+    /**
+     * The names of the required keys that are not saved, for Not set up.
+     */
+    needs_keys?: Array<string>;
+    /**
+     * Private details were withheld from this caller ([`super::reduce_for`]).
+     */
+    reduced?: boolean;
+    state: RowState;
+    target: CheckTarget;
+    tier: ProviderTier;
+    /**
+     * Why a row that was set up still cannot run (a coding agent's CLI that
+     * does not resolve).
+     */
+    unavailable?: string | null;
+};
+
+/**
+ * Every row, in the page's section order: chat providers and coding agents,
+ * then decision models, then speech models.
+ */
+export type ModelStatus = {
+    rows: Array<ModelRow>;
 };
 
 /**
@@ -6091,6 +6265,11 @@ export type OrchestrationSnapshot = {
     revision: number;
     title: string;
 };
+
+/**
+ * How a check, or one step of it, came out.
+ */
+export type Outcome = 'passed' | 'warning' | 'failed' | 'skipped';
 
 /**
  * The part of an installed package's record the interface needs. The full
@@ -7340,6 +7519,11 @@ export type RevokeFolderAccessRequest = {
 };
 
 export type Role = string;
+
+/**
+ * A row's status chip.
+ */
+export type RowState = 'not_set_up' | 'not_checked' | 'checking' | 'works' | 'limited' | 'needs_attention' | 'signed_out';
 
 export type RunNowResponse = {
     session_id: string;
@@ -8851,6 +9035,35 @@ export type StartAgentRequest = {
 };
 
 /**
+ * What `POST /models/checks` takes.
+ */
+export type StartChecksRequest = {
+    /**
+     * Check every row Check all offers: every set-up row it does not leave
+     * out. Without private standing, private rows are left out and named in
+     * `left_out`.
+     */
+    all?: boolean;
+    /**
+     * Target ids from `GET /models/status` (`chat/openai`, `agent/claude_code`,
+     * `decision/<provider>/<model>`, `speech/<model>`). A bare provider name
+     * is read as that chat provider.
+     */
+    targets?: Array<string>;
+};
+
+/**
+ * What `POST /models/checks` answers.
+ */
+export type StartChecksResponse = {
+    job: CheckJobView;
+    /**
+     * Rows Check all left out for this caller.
+     */
+    left_out?: Array<LeftOut>;
+};
+
+/**
  * What the output says, read as the dialog reads a paste.
  */
 export type StartOutput = {
@@ -8909,6 +9122,24 @@ export type SteerOutcome = 'unanswered';
  * What an accepted steer is waiting behind. See [`AgentEvent::SteerWaiting`].
  */
 export type SteerWaitReason = 'tool' | 'approval' | 'delegation';
+
+/**
+ * One step of a check.
+ */
+export type StepResult = {
+    /**
+     * The error class, a [`ProviderErrorKind`] wire code, when the step failed
+     * for a reason that has one.
+     */
+    class?: string | null;
+    elapsed_ms: number;
+    name: string;
+    outcome: Outcome;
+    /**
+     * One line, Biorouter's own words.
+     */
+    sentence: string;
+};
 
 export type StopAgentRequest = {
     session_id: string;
@@ -9084,6 +9315,38 @@ export type SystemNotificationContent = {
 };
 
 export type SystemNotificationType = 'thinkingMessage' | 'inlineMessage';
+
+/**
+ * What kind of model a target is, which decides the steps its check runs.
+ */
+export type TargetKind = 'chat' | 'coding_agent' | 'decision' | 'speech';
+
+/**
+ * Where one target stands within a job.
+ */
+export type TargetPhase = 'queued' | 'waiting' | 'running' | 'done' | 'stopped';
+
+/**
+ * One target of a job, as a caller sees it.
+ */
+export type TargetProgress = {
+    /**
+     * A line about the wait, or about the result: [`WAITING_FOR_CHAT`] or
+     * [`SETTINGS_CHANGED`].
+     */
+    note?: string | null;
+    phase: TargetPhase;
+    result?: ModelCheck | null;
+    /**
+     * The step running now.
+     */
+    step?: string | null;
+    /**
+     * The steps finished so far.
+     */
+    steps?: Array<StepResult>;
+    target: CheckTarget;
+};
 
 export type TextContent = {
     _meta?: {
@@ -11210,10 +11473,12 @@ export type CheckProviderErrors = {
 
 export type CheckProviderResponses = {
     /**
-     * The provider could be built, and with `live` set its credentials were not rejected
+     * The provider could be built, and with `live` set its credentials were not rejected. `unreachable` says the provider gave no usable answer
      */
-    200: unknown;
+    200: CheckProviderResponse;
 };
+
+export type CheckProviderResponse2 = CheckProviderResponses[keyof CheckProviderResponses];
 
 export type CreateCustomProviderData = {
     body: UpdateCustomProviderRequest;
@@ -16893,6 +17158,109 @@ export type MemoryInventoryResponses = {
 };
 
 export type MemoryInventoryResponse2 = MemoryInventoryResponses[keyof MemoryInventoryResponses];
+
+export type StartChecksData = {
+    body: StartChecksRequest;
+    path?: never;
+    query?: never;
+    url: '/models/checks';
+};
+
+export type StartChecksErrors = {
+    /**
+     * No target named, or an id that names no kind of target. Plain text
+     */
+    400: unknown;
+    /**
+     * The request carried neither the user-action proof nor the served person's (SD-22), or it named a private target and the caller has no private standing. Plain text naming where the check can run. Nothing was started
+     */
+    403: unknown;
+};
+
+export type StartChecksResponses = {
+    /**
+     * The check started; poll `GET /models/checks/{id}`
+     */
+    200: StartChecksResponse;
+};
+
+export type StartChecksResponse2 = StartChecksResponses[keyof StartChecksResponses];
+
+export type CheckJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job id from POST /models/checks
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/models/checks/{id}';
+};
+
+export type CheckJobErrors = {
+    /**
+     * No such job
+     */
+    404: unknown;
+};
+
+export type CheckJobResponses = {
+    /**
+     * The job's progress and results, private targets reduced for a caller without private standing
+     */
+    200: CheckJobView;
+};
+
+export type CheckJobResponse = CheckJobResponses[keyof CheckJobResponses];
+
+export type CancelCheckJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job id from POST /models/checks
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/models/checks/{id}/cancel';
+};
+
+export type CancelCheckJobErrors = {
+    /**
+     * The same refusal starting this check would get. Plain text. Nothing was stopped
+     */
+    403: unknown;
+    /**
+     * No such job
+     */
+    404: unknown;
+};
+
+export type CancelCheckJobResponses = {
+    /**
+     * This job stopped waiting; a target no other job waits on was stopped, and nothing it found is kept
+     */
+    200: CheckJobView;
+};
+
+export type CancelCheckJobResponse = CancelCheckJobResponses[keyof CancelCheckJobResponses];
+
+export type ModelsStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/models/status';
+};
+
+export type ModelsStatusResponses = {
+    /**
+     * Every chat provider, coding agent, decision model and speech model: whether it is set up, where its key goes and its last check. Never a value. A private row is reduced (address, model, step sentences and fix withheld) for a caller without private standing
+     */
+    200: ModelStatus;
+};
+
+export type ModelsStatusResponse = ModelsStatusResponses[keyof ModelsStatusResponses];
 
 export type OllamaContextWindowData = {
     body?: never;

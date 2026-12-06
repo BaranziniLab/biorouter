@@ -1210,6 +1210,12 @@ async fn download(
             for outcome in &outcomes {
                 println!("{}", msg_installed(outcome.id, &outcome.path));
             }
+            if entry.is_speech() {
+                biorouter::model_setup::changed(
+                    &biorouter::model_setup::CheckTarget::speech(entry.id),
+                    "a speech model was installed",
+                );
+            }
             tracing::info!(
                 model = entry.id,
                 elapsed_ms = started.elapsed().as_millis() as u64,
@@ -1464,6 +1470,10 @@ pub async fn handle_remove(id: &str, system: bool, yes: bool) -> Result<()> {
         }
     }
     for id in removed {
+        biorouter::model_setup::changed(
+            &biorouter::model_setup::CheckTarget::speech(id),
+            "a speech model was removed",
+        );
         println!("{}", msg_removed(id, &target));
     }
     Ok(())

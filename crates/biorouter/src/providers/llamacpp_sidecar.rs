@@ -2786,6 +2786,14 @@ impl LlamaSidecar {
         Ok(true)
     }
 
+    /// Whether every request slot is taken now, so a new request would wait
+    /// behind one already being answered (a chat's reply). Advisory, for the
+    /// Models page: a row's check says it is waiting, and Check all leaves the
+    /// model out rather than queue behind a chat.
+    pub async fn is_answering(&self) -> bool {
+        self.inner.lock().await.request_slots.available_permits() == 0
+    }
+
     /// Non-blocking-ish status snapshot for UIs.
     pub async fn status(&self) -> SidecarStatus {
         let binary = find_binary();

@@ -41,6 +41,12 @@ pub enum ActiveWorkKind {
     /// is being waited on and cancel it; it lives in memory only, so a daemon
     /// restart drops it.
     JobWatch,
+    /// A model check (`model_setup::checks`): a short request to each provider,
+    /// decision or speech model a person asked to check. Started from a chat it
+    /// carries that chat's id; started from the Models page it carries none,
+    /// and so is listed and cancelled here only for a caller that may reach a
+    /// private chat (the page stops it through `POST /models/checks/{id}/cancel`).
+    ModelCheck,
 }
 
 impl ActiveWorkKind {
@@ -53,6 +59,7 @@ impl ActiveWorkKind {
             ActiveWorkKind::ForegroundCommand => "foreground_command",
             ActiveWorkKind::DetachedTurn => "detached_turn",
             ActiveWorkKind::JobWatch => "job_watch",
+            ActiveWorkKind::ModelCheck => "model_check",
         }
     }
 
@@ -74,6 +81,7 @@ impl ActiveWorkKind {
             ActiveWorkKind::DetachedTurn => "dturn",
             // The watch's own id, which the model also uses to cancel it.
             ActiveWorkKind::JobWatch => "watch",
+            ActiveWorkKind::ModelCheck => "check",
         }
     }
 }

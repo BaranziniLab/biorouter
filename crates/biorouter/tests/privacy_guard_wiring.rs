@@ -694,6 +694,14 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Unrelated,
                 what: "Imports the module and calls `http_caller` for the human Add route.",
             },
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::{http_caller, HttpCaller}`: the \
+                       MODULE's name. The Models routes name no chat; they resolve the caller \
+                       with `http_caller` and ask `model_details_standing`, each its own row",
+            },
         ],
     },
     Guard {
@@ -931,6 +939,16 @@ const REGISTRY: &[Guard] = &[
                 what: "`GET /active_work`, every running shell command and subagent prompt on \
                        the machine, each row shown by the chat it belongs to — resolved once for \
                        the whole list",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(4, 0, 1),
+                kind: SiteKind::Guard,
+                what: "The four Models routes (`GET /models/status`, `POST /models/checks`, \
+                       `GET /models/checks/{id}` and its cancel), each resolving the caller \
+                       once to ask `model_details_standing`: private rows and job details are \
+                       reduced, and a private target refused, for a caller without it. The \
+                       import names the function once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/knowledge.rs",
@@ -1413,6 +1431,23 @@ const REGISTRY: &[Guard] = &[
                 what: "Private standing controls the usage information in the Add response.",
             },
         ],
+    },
+    Guard {
+        ident: "model_details_standing",
+        defined_in: SESSION_REACH,
+        decides: "whether a caller may see a private model's details on the Models routes \
+                  and start or stop a check of a private model (SD-22): the user action \
+                  proof, a private provider stated in `X-Caller-Provider`, or a `serve` \
+                  daemon's Private operator tier (SD-10)",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/models.rs",
+            counts: c(1, 0, 0),
+            kind: SiteKind::Guard,
+            what: "`standing`, which every Models route asks once: reduced rows and job views \
+                   (`reduce_for`, `reduce_job`), Check all leaving private rows out, and the \
+                   refusal of a private target to start or cancel",
+        }],
     },
     Guard {
         ident: "lists_dictionary_entry",
@@ -3937,5 +3972,88 @@ fn private_standing_is_built_in_two_files() {
          before handing out private standing (file, enclosing fn). A new door must ask \
          `HttpCaller::dictation_standing` or the terminal rule instead of building a \
          `Standing` of its own."
+    );
+}
+
+/// Gate H for model checks: a check builds a provider of the target it names,
+/// outside any chat, so it binds no session and folds into no tier. That holds
+/// only while every provider a check builds comes from ONE function,
+/// `model_setup::checks::build_for_check`, which builds what the Models page
+/// row names and nothing a model chose. This census counts its call sites and
+/// refuses a provider constructor anywhere else under `model_setup/`, so a
+/// second construction path (one that could build a provider for a chat, or
+/// from a name the model wrote) cannot appear unseen. It adds no
+/// `CallCapability::sample` site: a check is not a tool call.
+#[test]
+fn model_checks_build_providers_in_one_place() {
+    const CHECKS: &str = "crates/biorouter/src/model_setup/checks.rs";
+    const SIGNATURE: &str = "pub async fn build_for_check(";
+    let tree = scan_tree();
+
+    // The definition plus its four callers: the API chat path, Ollama, Llama
+    // Server and the coding agents.
+    let measured: BTreeMap<String, usize> = tree
+        .production
+        .iter()
+        .filter_map(|(rel, lines)| {
+            let hits: usize = lines
+                .iter()
+                .map(|(_, t)| t.matches("build_for_check(").count())
+                .sum();
+            (hits > 0).then(|| (rel.clone(), hits))
+        })
+        .collect();
+    assert_eq!(
+        measured,
+        BTreeMap::from([(CHECKS.to_string(), 5)]),
+        "the places a model check builds a provider changed. A new caller of \
+         `build_for_check` needs a reason here; a caller outside model_setup/ is a second \
+         door for checks, which the routes and the CLI must not grow"
+    );
+
+    let body = function_text(&tree, CHECKS, SIGNATURE);
+    let constructors = [
+        "create_with_default_model(",
+        "create_with_named_model(",
+        "providers::create(",
+        "::from_env(",
+    ];
+    // The control: the body holds the constructors this census looks for, so
+    // a scan that read nothing cannot pass.
+    for needle in [
+        "create_with_default_model(",
+        "providers::create(",
+        "::from_env(",
+    ] {
+        assert!(
+            body.contains(needle),
+            "`build_for_check` no longer contains `{needle}`; this census would be scanning \
+             for spellings nothing uses"
+        );
+    }
+    let mut offenders = Vec::new();
+    for (rel, lines) in &tree.production {
+        if !rel.starts_with("crates/biorouter/src/model_setup/") {
+            continue;
+        }
+        let text: String = lines
+            .iter()
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let outside = if rel == CHECKS {
+            text.replacen(&body, "", 1)
+        } else {
+            text
+        };
+        for needle in constructors {
+            if outside.contains(needle) {
+                offenders.push(format!("{rel}: {needle}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a provider is constructed under model_setup/ outside `build_for_check`: {offenders:?}"
     );
 }
