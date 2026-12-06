@@ -915,6 +915,10 @@ fn print_backups(env: &biorouter::agents::skill_package::update::UpdateEnv) {
         "    {}",
         style("Put one back with `biorouter skill update --restore <id> --backup <name>`.").dim()
     );
+    println!(
+        "    {}",
+        style("Delete them with `biorouter skill update --delete-backups <id>` (add --backup <name> for one).").dim()
+    );
 }
 
 fn backup_reason_words(
@@ -1179,6 +1183,7 @@ pub struct UpdateArgs {
     pub stop: Option<String>,
     pub resume: Option<String>,
     pub restore: Option<String>,
+    pub delete_backups: Option<String>,
     pub backup: Option<String>,
     pub history: bool,
 }
@@ -1206,6 +1211,7 @@ fn state_words(
         S::Retired => "retired from BAAM".into(),
         S::NotListed => "not listed in BAAM".into(),
         S::NotInRelease => "no longer in its bundle".into(),
+        S::NotTracked => "not tracked: nothing shows it came from BAAM".into(),
         S::Stopped => "updates stopped".into(),
     }
 }
@@ -1364,6 +1370,17 @@ pub async fn handle_update(args: UpdateArgs) -> Result<()> {
             style("✓").green(),
             style(id).bold(),
             style(format!("({restored}); its automatic updates are stopped")).dim()
+        );
+        return Ok(());
+    }
+    if let Some(id) = args.delete_backups.as_deref() {
+        let deleted = engine.delete_backups(id, args.backup.as_deref()).await?;
+        println!(
+            "  {} deleted {} kept {} of {}",
+            style("✓").green(),
+            deleted.len(),
+            if deleted.len() == 1 { "copy" } else { "copies" },
+            style(id).bold()
         );
         return Ok(());
     }
@@ -2441,6 +2458,7 @@ mod tests {
             S::Retired,
             S::NotListed,
             S::NotInRelease,
+            S::NotTracked,
             S::Stopped,
         ] {
             let words = state_words(state, Some("1.2.0"));

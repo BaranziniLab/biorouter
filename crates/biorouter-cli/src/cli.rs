@@ -2076,7 +2076,8 @@ enum SkillCommand {
         long_about = "Check BAAM for skill updates and apply clean ones at once. A skill you \
                       changed, or one whose update failed, is listed and asked about, defaulting \
                       to no; a copy of your version is kept when it is replaced. Skills you \
-                      installed from anywhere else are never touched."
+                      installed from anywhere else are never touched.",
+        group(clap::ArgGroup::new("restore_or_delete").multiple(false).args(["restore", "delete_backups"]))
     )]
     Update {
         #[arg(help = "Skill folder names to review; omit for every BAAM skill")]
@@ -2093,34 +2094,41 @@ enum SkillCommand {
             long = "stop",
             value_name = "ID",
             help = "Stop automatic updates for this skill",
-            conflicts_with_all = ["resume", "restore", "history", "check"]
+            conflicts_with_all = ["resume", "restore", "delete_backups", "history", "check"]
         )]
         stop: Option<String>,
         #[arg(
             long = "resume",
             value_name = "ID",
             help = "Resume automatic updates for this skill",
-            conflicts_with_all = ["stop", "restore", "history", "check"]
+            conflicts_with_all = ["stop", "restore", "delete_backups", "history", "check"]
         )]
         resume: Option<String>,
         #[arg(
             long = "restore",
             value_name = "ID",
             help = "Put back a kept copy of this skill (the newest unless --backup names one); its automatic updates stop",
-            conflicts_with_all = ["stop", "resume", "history", "check"]
+            conflicts_with_all = ["stop", "resume", "delete_backups", "history", "check"]
         )]
         restore: Option<String>,
         #[arg(
+            long = "delete-backups",
+            value_name = "ID",
+            help = "Delete the kept copies of this skill (only the one --backup names, if given); the skill itself is not touched",
+            conflicts_with_all = ["stop", "resume", "restore", "history", "check"]
+        )]
+        delete_backups: Option<String>,
+        #[arg(
             long = "backup",
             value_name = "NAME",
-            requires = "restore",
-            help = "Which kept copy --restore puts back, as `skill list --backups` names it"
+            requires = "restore_or_delete",
+            help = "Which kept copy --restore puts back or --delete-backups deletes, as `skill list --backups` names it"
         )]
         backup: Option<String>,
         #[arg(
             long = "history",
             help = "Print the update history, newest first (for the named skills, if any)",
-            conflicts_with_all = ["stop", "resume", "restore", "check", "yes"]
+            conflicts_with_all = ["stop", "resume", "restore", "delete_backups", "check", "yes"]
         )]
         history: bool,
     },
@@ -4394,6 +4402,7 @@ async fn handle_skill_subcommand(command: SkillCommand) -> Result<()> {
             stop,
             resume,
             restore,
+            delete_backups,
             backup,
             history,
         } => {
@@ -4404,6 +4413,7 @@ async fn handle_skill_subcommand(command: SkillCommand) -> Result<()> {
                 stop,
                 resume,
                 restore,
+                delete_backups,
                 backup,
                 history,
             })
