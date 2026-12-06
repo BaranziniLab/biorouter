@@ -332,14 +332,16 @@ pub(crate) fn current_tool_call_id() -> Option<String> {
 }
 
 /// The agent loop's tool-call future, with `request_id` as its tool-call id when `name` is a
-/// person tool, so the host knows which call it serves. Any other tool's future is returned
+/// person tool, so the host knows which call it serves. A person tool is any person
+/// capability's read or change tool (`person_tools::is_person_tool`: Crew's, Model setup's and
+/// Settings'), whose hosts all key a change on this id. Any other tool's future is returned
 /// unchanged.
 pub(crate) fn scope_tool_call_id<T: Send + 'static>(
     name: &str,
     request_id: &str,
     future: Box<dyn Future<Output = T> + Send + Unpin>,
 ) -> Box<dyn Future<Output = T> + Send + Unpin> {
-    if PersonTool::from_name(name).is_none() {
+    if !crate::agents::person_tools::is_person_tool(name) {
         return future;
     }
     Box::new(Box::pin(with_tool_call_id(request_id.to_owned(), future)))
@@ -479,7 +481,17 @@ mod tests {
             let scoped = scope_tool_call_id(tool.name(), "call_7", probe());
             assert_eq!(scoped.await.as_deref(), Some("call_7"), "{tool:?}");
         }
-        for other in ["crew__request", "developer__shell"] {
+        // Model setup's and Settings' read and change tools carry the agent loop's id too.
+        for tool in [
+            "models__read",
+            "models__change",
+            "settings__read",
+            "settings__change",
+        ] {
+            let scoped = scope_tool_call_id(tool, "call_8", probe());
+            assert_eq!(scoped.await.as_deref(), Some("call_8"), "{tool}");
+        }
+        for other in ["crew__request", "developer__shell", "settings__other"] {
             assert_eq!(scope_tool_call_id(other, "call_7", probe()).await, None);
         }
     }

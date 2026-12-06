@@ -8694,6 +8694,28 @@ impl Agent {
             .insert(skill.to_string());
     }
 
+    /// Why a `/ext:` marker must not attach the bundled extension `canonical`, which is
+    /// not on in this chat yet, as the note the model is shown; `None` when it may.
+    async fn ext_marker_attach_refusal(&self, canonical: &str) -> Option<String> {
+        // Model setup and Settings come to a chat only from its own switch, which
+        // carries the person's proof. A turn cannot tell the person's composer from
+        // a caller holding only the daemon secret, so a marker is an agent door
+        // here and refuses both by name (`person_tools::attach_refusal`).
+        if let Some(refusal) = crate::agents::person_tools::attach_refusal(canonical) {
+            return Some(format!(
+                "`{canonical}` was not enabled: {refusal} Tell the user to switch it on from this chat's own controls."
+            ));
+        }
+        self.extension_manager
+            .is_extension_enabled(canonical)
+            .await
+            .then(|| {
+                format!(
+                    "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
+                )
+            })
+    }
+
     async fn extension_resource_context(&self, session_id: &str, extensions: &[String]) -> String {
         let mut selected = Vec::new();
         let mut notes = Vec::new();
@@ -8738,14 +8760,8 @@ impl Agent {
 
             if !target_is_enabled {
                 if let Some(target) = target {
-                    if self
-                        .extension_manager
-                        .is_extension_enabled(&canonical)
-                        .await
-                    {
-                        notes.push(format!(
-                            "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
-                        ));
+                    if let Some(note) = self.ext_marker_attach_refusal(&canonical).await {
+                        notes.push(note);
                         continue;
                     }
                     let config = target.clone().into_config(format!(
@@ -11911,7 +11927,8 @@ impl Agent {
             working_dir: session.working_dir.clone(),
             tool_name: tool_call.name.to_string(),
         };
-        // AO-12: a Crew person tool's host learns which tool call it serves.
+        // AO-12: a person tool's host (Crew's, Model setup's, Settings') learns which tool
+        // call it serves.
         let mut inner = crate::crew::tool_host::scope_tool_call_id(
             tool_call.name.as_ref(),
             &request_id,
@@ -23648,6 +23665,35 @@ mod tests {
                 .all(|tool| !tool.name.starts_with("decisions__")),
             "a chat with Decisions off must not be offered its tools"
         );
+    }
+
+    /// An `/ext:` marker in a message never attaches Model setup or Settings, in either
+    /// spelling: the turn cannot tell the person's composer from a caller holding only the
+    /// daemon secret, so a marker follows the agent doors' rule, and the chat's own switch is
+    /// the way on. Nothing is attached, and the note names the refusal.
+    #[tokio::test]
+    async fn an_ext_marker_never_attaches_model_setup_or_settings() {
+        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let agent = Agent::new();
+        let context = agent
+            .extension_resource_context(
+                "ext-marker",
+                &["settings".to_string(), "Model setup".to_string()],
+            )
+            .await;
+        for (key, sentence) in [
+            ("settings", SETTINGS_ATTACH_REFUSAL),
+            ("models", MODELS_ATTACH_REFUSAL),
+        ] {
+            assert!(
+                context.contains(&format!("`{key}` was not enabled: {sentence}")),
+                "{context}"
+            );
+            assert!(
+                !agent.extension_manager.is_extension_enabled(key).await,
+                "{key} was attached"
+            );
+        }
     }
 
     /// Decisions went missing from Claude Code and Codex chats because a

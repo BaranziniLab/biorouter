@@ -235,7 +235,9 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
 /// extension write saves them as `enabled: false`, which would outlive the day each turns on
 /// by default, and neither the desktop's Extensions page nor a composer lists a row that does
 /// nothing. Each pull request that installs a host and turns its capability on deletes its
-/// line here.
+/// line here and adds the capability's row to the desktop's `capabilities.ts` in the same
+/// change: `capabilities.test.ts` reads this list, and requires a row for every registered
+/// capability not on it and none for one that is.
 pub const NOT_YET_OFFERED: &[&str] = &[
     models_extension::EXTENSION_NAME,
     settings_extension::EXTENSION_NAME,

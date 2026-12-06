@@ -1097,7 +1097,7 @@ pub struct RestartAgentResponse {
         (status = 200, description = "Agent started successfully. A workflow that declares `decision_settings` or an `orchestration_plan` has had them applied to the new chat before anything was sent in it, and so have the request's own `decision_settings`. `tierEffect` says when they made the chat public (DR-33).", body = StartedSession),
         (status = 400, description = "Bad request. For a workflow that declares monitors or a phase plan, also: those blocks are malformed, and the message reads \"The workflow was not started: <sentence>\". No chat is left behind.", body = ErrorResponse),
         (status = 401, description = "Unauthorized - invalid secret key"),
-        (status = 403, description = "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.", body = ErrorResponse),
+        (status = 403, description = "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.", body = ErrorResponse),
         (status = 422, description = "The request's own `decision_settings` cannot run for this chat (the save check's sentence), or the workflow's monitors or phase gates are valid but cannot run for this chat: a decision model it may not use (its privacy tier, an institution, a Crew grant), one that is not there, or one that cannot take the question. The message reads \"The workflow was not started: <sentence>\", and the chat was discarded.", body = ErrorResponse),
         (status = 409, description = "The workflow's or the request's decision models would make this chat, which runs on a private model, public, and the request did not say `accept_public_decision_models: true` (DR-33): the body is a `PublicDecisionConfirmation` (`code` = `needsPublicDecisionConfirmation`, `message` = the question) and the chat was discarded. Or: the workflow declares a phase plan, which runs only in the Autonomous approval mode, and Biorouter is in another (the message reads \"The workflow was not started: <sentence>\" and the chat was discarded). Or: the configured provider is private and this daemon will not bind it to a new chat as things stand (SD-12). Either the daemon holds a user-action key and the request carried no proof it came from the user; or it holds none but its launcher declared it would send one, so the missing key is a fault rather than a deployment where no proof can exist; or it holds none and a capability-deciding configuration key has changed since it started, in which case the message names the key and asks for a restart. A daemon with no user-action key, launched without that declaration, binds the provider it was launched with and needs no proof.", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse)
@@ -1285,6 +1285,27 @@ async fn start_new_chat(
         crate::routes::dictionary::admit_dictionary_attach(&headers)
             .await
             .map_err(|(status, message)| ErrorResponse { status, message })?;
+    }
+
+    // Model setup and Settings at the new-chat door: a start that names either, in the
+    // overrides or in a workflow's own extension list, is the person's act exactly as
+    // `POST /agent/add_extension` is, asked before any chat exists. Without it a caller
+    // holding only the daemon secret, which an agent's shell can read, would start a person's
+    // own chat that carries the capability. One the person has on for new chats is not asked
+    // again: a start that names nothing gets it then, and the desktop's Home names every
+    // enabled extension, which a keyless `serve` page cannot prove.
+    if let Some(refusal) = unproven_person_capability_start(
+        extension_overrides.iter().flatten().chain(
+            original_workflow
+                .as_ref()
+                .and_then(|workflow| workflow.extensions.as_deref())
+                .into_iter()
+                .flatten(),
+        ),
+        &headers,
+        biorouter::agents::person_tools::PersonCapability::on_for_new_chats,
+    ) {
+        return Err(refusal);
     }
 
     // Always create new sessions with the same human-friendly placeholder.
@@ -2499,6 +2520,26 @@ fn unproven_person_capability_attach(
     })
 }
 
+/// `/agent/start`'s refusal of a new chat that names Model setup or Settings, in its overrides
+/// or in a workflow's own extension list, without the person's proof: the first such name's
+/// [`unproven_person_capability_attach`] refusal. A capability `on_for_new_chats` answers true
+/// for passes, because a start that names nothing gets it then
+/// (`PersonCapability::on_for_new_chats`, never true while it is not yet offered).
+fn unproven_person_capability_start<'a>(
+    named: impl IntoIterator<Item = &'a ExtensionConfig>,
+    headers: &axum::http::HeaderMap,
+    on_for_new_chats: impl Fn(biorouter::agents::person_tools::PersonCapability) -> bool,
+) -> Option<ErrorResponse> {
+    named.into_iter().find_map(|config| {
+        let name = config.name();
+        let capability = biorouter::agents::person_tools::attach_refused_capability(&name)?;
+        if on_for_new_chats(capability) {
+            return None;
+        }
+        unproven_person_capability_attach(&name, headers)
+    })
+}
+
 #[utoipa::path(
     post,
     path = "/agent/add_extension",
@@ -2515,7 +2556,9 @@ fn unproven_person_capability_attach(
         (status = 403, description = "Refused by a privacy or subagent-control boundary: the named \
                                       chat is private/absent, or is a subagent, and the request \
                                       carried no proof it came from the user; or the extension is \
-                                      the Dictionary and the person did not ask (DD-56)"),
+                                      the Dictionary and the person did not ask (DD-56); or the \
+                                      extension is Model setup or Settings and the request \
+                                      carried no proof it came from the user"),
         (status = 409, description = "Refused by a privacy boundary (issue #56, DR-16): a \
                                       private extension cannot be attached to a chat running on \
                                       a public model"),
@@ -7792,6 +7835,86 @@ mod person_capability_attach_tests {
                 "{other} keeps its own rules"
             );
         }
+    }
+
+    fn platform(name: &str) -> biorouter::agents::ExtensionConfig {
+        biorouter::agents::ExtensionConfig::Platform {
+            name: name.to_string(),
+            description: String::new(),
+            bundled: None,
+            available_tools: Vec::new(),
+        }
+    }
+
+    /// `/agent/start` asks the same proof of a new chat that names Model setup or Settings, in
+    /// any spelling and among other names, before any chat exists; a forged proof is no proof.
+    /// A capability the person has on for new chats passes, as a start naming nothing gets it,
+    /// and a start that names neither is never asked.
+    #[test]
+    fn a_new_chat_names_model_setup_or_settings_only_on_the_persons_proof() {
+        use super::unproven_person_capability_start;
+        install_test_user_action_key();
+        let secret_only = HeaderMap::new();
+        let mut forged = HeaderMap::new();
+        forged.insert("X-User-Action", "not-the-key".parse().unwrap());
+        let mut proven = HeaderMap::new();
+        proven.insert("X-User-Action", TEST_USER_ACTION_KEY.parse().unwrap());
+        let off = |_| false;
+
+        for (name, sentence) in [
+            ("models", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("Model setup", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+            (" Settings ", SETTINGS_UNPROVEN_ADD_REFUSAL),
+        ] {
+            let named = [platform("developer"), platform(name), platform("todo")];
+            for headers in [&secret_only, &forged] {
+                let refused =
+                    unproven_person_capability_start(&named, headers, off).expect("refused");
+                assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
+                assert_eq!(refused.message, sentence, "{name}");
+            }
+            assert!(
+                unproven_person_capability_start(&named, &proven, off).is_none(),
+                "{name}: the person's own start attaches it"
+            );
+            assert!(
+                unproven_person_capability_start(&named, &secret_only, |_| true).is_none(),
+                "{name}: on for new chats, a start naming nothing gets it anyway"
+            );
+        }
+        let others = [
+            platform("developer"),
+            platform("crew"),
+            platform("dictionary"),
+            platform("todo"),
+        ];
+        assert!(unproven_person_capability_start(&others, &secret_only, off).is_none());
+        assert!(unproven_person_capability_start(std::iter::empty(), &secret_only, off).is_none());
+    }
+
+    /// The new-chat check reads both lists a start attaches (the overrides and a workflow's
+    /// own extensions) and runs before the chat is created, so a refused start leaves no chat
+    /// behind; the machine-wide answer it is given is the capability's own.
+    #[test]
+    fn the_new_chat_check_runs_before_a_chat_exists() {
+        let handler = crate::routes::body_of(include_str!("agent.rs"), "async fn start_new_chat");
+        let check = handler
+            .find("unproven_person_capability_start(")
+            .expect("the person capability check at the new-chat door");
+        let create = handler
+            .find(".create_session(")
+            .expect("the chat is created");
+        assert!(check < create);
+        let call = handler
+            .get(check..create)
+            .expect("the check precedes the chat");
+        assert!(call.contains("extension_overrides"), "{call}");
+        assert!(call.contains("workflow.extensions"), "{call}");
+        assert!(
+            call.contains("PersonCapability::on_for_new_chats"),
+            "{call}"
+        );
     }
 
     /// The check runs after the caller may address the chat and before an agent is fetched

@@ -404,8 +404,12 @@ impl PermissionInspector {
         // AO-12: Crew's two person tools ask the person themselves. Every `crew__change`
         // parks its own proof-backed card, and a `crew__read` that returns workspace content
         // parks the read consent, so a second, generic card here would make one change ask
-        // twice. A user's own `NeverAllow` still stands.
-        if crate::crew::tool_host::PersonTool::from_name(tool_name).is_some() {
+        // twice. Model setup's and Settings' read and change tools are the same kind
+        // (`person_tools`): each change that needs asking parks its own proof-backed card, and
+        // a Settings change the person's instruction is enough for (decision O-3) applies
+        // without one. A user's own `NeverAllow` still stands.
+        if let Some(capability) = crate::agents::person_tools::PersonCapability::of_tool(tool_name)
+        {
             if self.permission_manager.get_user_permission(tool_name)
                 == Some(PermissionLevel::NeverAllow)
             {
@@ -416,7 +420,7 @@ impl PermissionInspector {
             }
             return Verdict::Decided(
                 InspectionAction::Allow,
-                "Crew asks the person for each change itself, with its own approval".into(),
+                capability.asks_the_person_itself().into(),
             );
         }
 
@@ -692,7 +696,14 @@ mod person_tool_tests {
             BioRouterMode::SmartApprove,
             BioRouterMode::Auto,
         ] {
-            for tool in ["crew__change", "crew__read"] {
+            for tool in [
+                "crew__change",
+                "crew__read",
+                "models__change",
+                "models__read",
+                "settings__change",
+                "settings__read",
+            ] {
                 assert_eq!(
                     verdict(&inspector, tool, mode),
                     InspectionAction::Allow,
@@ -700,10 +711,15 @@ mod person_tool_tests {
                 );
             }
         }
-        assert!(matches!(
-            verdict(&inspector, "crew__request", BioRouterMode::Approve),
-            InspectionAction::RequireApproval(_)
-        ));
+        for other in ["crew__request", "models__other", "settingsx__change"] {
+            assert!(
+                matches!(
+                    verdict(&inspector, other, BioRouterMode::Approve),
+                    InspectionAction::RequireApproval(_)
+                ),
+                "{other} is asked about as any tool is"
+            );
+        }
     }
 
     /// The person's own "never allow" still stands for a person tool.
@@ -711,13 +727,16 @@ mod person_tool_tests {
     fn a_user_s_never_allow_still_denies_a_person_tool() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        inspector
-            .permission_manager
-            .update_user_permission("crew__change", PermissionLevel::NeverAllow);
-        assert_eq!(
-            verdict(&inspector, "crew__change", BioRouterMode::Approve),
-            InspectionAction::Deny
-        );
+        for tool in ["crew__change", "models__change", "settings__change"] {
+            inspector
+                .permission_manager
+                .update_user_permission(tool, PermissionLevel::NeverAllow);
+            assert_eq!(
+                verdict(&inspector, tool, BioRouterMode::Approve),
+                InspectionAction::Deny,
+                "{tool}"
+            );
+        }
     }
 }
 

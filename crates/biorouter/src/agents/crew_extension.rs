@@ -236,8 +236,10 @@ pub(crate) fn is_crew_tool(name: &str) -> bool {
 /// Run `future`, a coding agent's bridged call of the tool `name` (prefixed), with the child's
 /// own id for that call, `child_call_id`, as the tool-call id a person tool's host keys each
 /// change on (owner ruling D3). The child sends the same id when it retries the call, so a
-/// retried bridged change is applied at most once, as a retried agent-loop call is. Any other
-/// tool, or a call the child named no id for, runs as it is.
+/// retried bridged change is applied at most once, as a retried agent-loop call is. A person
+/// tool is any person capability's read or change tool (`person_tools::is_person_tool`: Crew's,
+/// Model setup's and Settings'). Any other tool, or a call the child named no id for, runs as
+/// it is.
 ///
 /// For the bridge's `BridgeGrant::call_for_child`, the one place the child's id is known
 /// (`bridge::child_call_id`): it wraps its `self.call(call)` in this.
@@ -247,7 +249,7 @@ pub fn with_bridged_call_id<F: std::future::Future>(
     future: F,
 ) -> impl std::future::Future<Output = F::Output> {
     let id = child_call_id
-        .filter(|_| PersonTool::from_name(name).is_some())
+        .filter(|_| crate::agents::person_tools::is_person_tool(name))
         .map(str::to_owned);
     // Keep the scope small before other task locals wrap it. Boxing inside an async fn
     // would still leave the large dispatch future in that fn's captured inputs.

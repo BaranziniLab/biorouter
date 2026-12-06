@@ -11,8 +11,12 @@
 //! Model setup and Settings are registered before their hosts exist: in this build their clients
 //! list no tools. What is here already holds for them is everything that keeps them out of a
 //! chat that is not the person's: the refusal at every door that attaches extensions
-//! ([`attach_refusal`]), the drop from a subagent's inherited roster, the bridge registry and
-//! the Code Execution catalogue ([`is_person_tool`], [`comes_only_from_the_chats_roster`]).
+//! ([`attach_refusal`], and the proof `/agent/add_extension` and `/agent/start` ask), ACP's
+//! WebSocket server, the drop from a subagent's inherited roster, the bridge registry and the
+//! Code Execution catalogue and its script backstop ([`is_person_tool`],
+//! [`comes_only_from_the_chats_roster`]). So is everything a host keys a change on or relies
+//! on: the tool-call id from the agent loop and from the bridge, and the permission inspector
+//! leaving the asking to the capability's own card ([`PersonCapability::asks_the_person_itself`]).
 
 use crate::agents::{models_extension, settings_extension};
 use crate::crew::tool_host::PersonTool;
@@ -132,6 +136,26 @@ impl PersonCapability {
         offer(persons_chat, host, proof, self.direct_only_ok())
     }
 
+    /// The capability whose `PLATFORM_EXTENSIONS` key is exactly `key`, if any: a Code
+    /// Execution module path's first part (`models` in `models/change`).
+    pub fn of_extension_key(key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|capability| capability.extension_key() == key)
+    }
+
+    /// Whether `leaf`, unprefixed as a script names it (`change` in `models/change`), is this
+    /// capability's read or change tool.
+    pub fn names_tool_leaf(self, leaf: &str) -> bool {
+        [self.read_tool(), self.change_tool()]
+            .into_iter()
+            .any(|tool| {
+                tool.strip_prefix(self.extension_key())
+                    .and_then(|rest| rest.strip_prefix("__"))
+                    == Some(leaf)
+            })
+    }
+
     /// The capability whose read or change tool `tool_name` (prefixed) is, if any.
     pub fn of_tool(tool_name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|capability| {
@@ -174,13 +198,62 @@ impl PersonCapability {
         }
     }
 
-    /// What `/agent/add_extension` answers a request that names it without the person's proof.
+    /// What `/agent/add_extension` and `/agent/start` answer a request that names it without
+    /// the person's proof.
     pub const fn unproven_add_refusal(self) -> Option<&'static str> {
         match self {
             PersonCapability::Crew => None,
             PersonCapability::Models => Some(MODELS_UNPROVEN_ADD_REFUSAL),
             PersonCapability::Settings => Some(SETTINGS_UNPROVEN_ADD_REFUSAL),
         }
+    }
+
+    /// What ACP's WebSocket server answers a `--with-builtin` that names it. Its peer is
+    /// artifact content, never the person, so the capability is not served there at all, as
+    /// the Dictionary is not. Crew has its own rules.
+    pub const fn acp_websocket_refusal(self) -> Option<&'static str> {
+        match self {
+            PersonCapability::Crew => None,
+            PersonCapability::Models => Some(MODELS_ACP_WEBSOCKET_REFUSAL),
+            PersonCapability::Settings => Some(SETTINGS_ACP_WEBSOCKET_REFUSAL),
+        }
+    }
+
+    /// Why the generic permission inspector asks nothing more about this capability's tools:
+    /// the capability asks the person itself, on its own proof-backed card, for every change
+    /// that needs asking, so a generic card would make one change ask twice.
+    pub const fn asks_the_person_itself(self) -> &'static str {
+        match self {
+            PersonCapability::Crew => {
+                "Crew asks the person for each change itself, with its own approval"
+            }
+            PersonCapability::Models => {
+                "Model setup asks the person for each change itself, with its own approval"
+            }
+            PersonCapability::Settings => {
+                "Settings asks the person itself for each change that needs approval, with its own card"
+            }
+        }
+    }
+
+    /// Whether the person has this capability on for new chats: its own platform entry in the
+    /// configuration, enabled. A start that names nothing gets it then, so `/agent/start`
+    /// does not ask the proof again for a start that names it. Never while it is
+    /// [`crate::agents::extension::NOT_YET_OFFERED`], which keeps it out of the configuration;
+    /// an extension of the person's that only holds the key does not count.
+    pub fn on_for_new_chats(self) -> bool {
+        let key = self.extension_key();
+        !crate::agents::extension::is_not_yet_offered(key)
+            && crate::config::extensions::get_all_extensions()
+                .into_iter()
+                .any(|entry| {
+                    entry.enabled
+                        && matches!(
+                            entry.config,
+                            crate::agents::ExtensionConfig::Platform { .. }
+                        )
+                        && entry.config.key() == key
+                })
     }
 }
 
@@ -198,6 +271,12 @@ pub const SETTINGS_DIRECT_CALL_REFUSAL: &str = "settings__read and settings__cha
 pub const MODELS_UNPROVEN_ADD_REFUSAL: &str = "Model setup is switched on for a chat only by you, from the chat's own controls. This request did not come from them.";
 /// What `/agent/add_extension` answers Settings without the person's proof.
 pub const SETTINGS_UNPROVEN_ADD_REFUSAL: &str = "The Settings capability is switched on for a chat only by you, from the chat's own controls. This request did not come from them.";
+/// What ACP's WebSocket server answers `--with-builtin models`.
+pub const MODELS_ACP_WEBSOCKET_REFUSAL: &str =
+    "The Model setup capability is unavailable over ACP WebSocket.";
+/// What ACP's WebSocket server answers `--with-builtin settings`.
+pub const SETTINGS_ACP_WEBSOCKET_REFUSAL: &str =
+    "The Settings capability is unavailable over ACP WebSocket.";
 
 /// The capability among Model setup and Settings that an extension reference names, by key or
 /// by the label a person reads, in any case and with any punctuation (`models`, `Model setup`,
@@ -342,6 +421,73 @@ mod tests {
         ] {
             assert!(!is_person_tool(other), "{other}");
         }
+    }
+
+    /// A Code Execution module path names a person capability by its exact key and its tools
+    /// by their leaf (`models/change`); nothing else does, so the import explanation can never
+    /// shadow a module that exists.
+    #[test]
+    fn module_paths_name_the_capability_and_its_two_tools() {
+        for capability in PersonCapability::ALL {
+            assert_eq!(
+                PersonCapability::of_extension_key(capability.extension_key()),
+                Some(capability)
+            );
+            assert!(capability.names_tool_leaf("read"), "{capability:?}");
+            assert!(capability.names_tool_leaf("change"), "{capability:?}");
+            for other in ["", "request", "connections", "write", "readx", "__read"] {
+                assert!(!capability.names_tool_leaf(other), "{capability:?} {other}");
+            }
+        }
+        for other in [
+            "Models",
+            "settingsx",
+            "model_setup",
+            "Model setup",
+            "developer",
+            "",
+        ] {
+            assert_eq!(PersonCapability::of_extension_key(other), None, "{other}");
+        }
+    }
+
+    /// Model setup and Settings are not offered yet, so neither is on for new chats whatever
+    /// the configuration holds: `/agent/start` asks the proof of every start that names one.
+    #[test]
+    fn a_capability_not_yet_offered_is_never_on_for_new_chats() {
+        for capability in [PersonCapability::Models, PersonCapability::Settings] {
+            assert!(crate::agents::extension::is_not_yet_offered(
+                capability.extension_key()
+            ));
+            assert!(!capability.on_for_new_chats(), "{capability:?}");
+        }
+    }
+
+    /// Each capability that asks the person itself says so, by name, to the permission
+    /// inspector; Crew's sentence is the one it always had.
+    #[test]
+    fn each_capability_says_it_asks_the_person_itself() {
+        assert_eq!(
+            PersonCapability::Crew.asks_the_person_itself(),
+            "Crew asks the person for each change itself, with its own approval"
+        );
+        for capability in PersonCapability::ALL {
+            assert!(
+                capability
+                    .asks_the_person_itself()
+                    .starts_with(capability.label()),
+                "{capability:?}"
+            );
+        }
+        assert_eq!(PersonCapability::Crew.acp_websocket_refusal(), None);
+        assert_eq!(
+            PersonCapability::Models.acp_websocket_refusal(),
+            Some(MODELS_ACP_WEBSOCKET_REFUSAL)
+        );
+        assert_eq!(
+            PersonCapability::Settings.acp_websocket_refusal(),
+            Some(SETTINGS_ACP_WEBSOCKET_REFUSAL)
+        );
     }
 
     /// The doors refuse Model setup and Settings in every spelling a model might send, and
