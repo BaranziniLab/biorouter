@@ -64844,6 +64844,456 @@
           "role": "wrote it and adapted outside material into it for Biorouter"
         }
       ]
+    },
+    {
+      "summary": "Read-only checks of Word, Excel, PowerPoint and PDF files before they are opened, edited or shared: macros, ActiveX, embedded objects, external links and templates, fields and formulas that call out, tracked changes, comments, hidden content, properties and package damage. The redline check compares tracked changes and supported Word content. The PDF check lists JavaScript, actions, embedded files, forms, encryption and unapplied redactions. Starts no program and contacts no network.",
+      "keywords": [
+        "office-toolkit",
+        "docx",
+        "xlsx",
+        "pptx",
+        "pdf",
+        "macros",
+        "external-links",
+        "tracked-changes",
+        "redline",
+        "hidden-content",
+        "document-safety"
+      ],
+      "invocation": "auto",
+      "aliases": [],
+      "distinct_from": [
+        {
+          "id": "spreadsheet-audit",
+          "boundary": "spreadsheet-audit checks workbook calculations and cleans tables. Office Toolkit inventories active and hidden document content and compares Word redlines."
+        },
+        {
+          "id": "pdf-pii-redaction",
+          "boundary": "pdf-pii-redaction removes personal data from a PDF; office-toolkit only reports what a PDF carries, including redaction marks that were never applied"
+        },
+        {
+          "id": "pdf-accessibility",
+          "boundary": "pdf-accessibility checks and fixes a PDF for readers who use assistive technology; office-toolkit reports active content, encryption and hidden versions"
+        },
+        {
+          "id": "scientific-artifacts",
+          "boundary": "scientific-artifacts plans and builds documents, slides and posters; office-toolkit checks a finished Word, Excel, PowerPoint or PDF file for active, outward-reaching and hidden content before it is opened or shared"
+        }
+      ],
+      "notice_file": "LICENSE-UPSTREAM",
+      "components": null,
+      "release": {
+        "tag": "skill-office-toolkit",
+        "asset": "office-toolkit.zip",
+        "sha256": "5bda00176db8e2af1edb965ed3c6c803284460c92249c38ac25fdaf3d811d10d"
+      },
+      "id": "office-toolkit",
+      "display_name": "Office Toolkit",
+      "kind": "skill",
+      "category": "core",
+      "path": "office-toolkit",
+      "version": "1.0.0",
+      "status": "active",
+      "job": "office.document-checks",
+      "source": {
+        "origin": "adapted",
+        "upstreams": [
+          {
+            "kind": "repository",
+            "repo": "anthropics/skills",
+            "display": "Anthropic Agent Skills (docx and xlsx validators)",
+            "url": "https://github.com/anthropics/skills",
+            "path": "skills/docx/scripts/office/validators/base.py, skills/docx/scripts/office/validators/docx.py, skills/docx/scripts/office/validators/pptx.py, skills/docx/scripts/office/validators/redlining.py, skills/xlsx/scripts/recalc.py",
+            "ref": "main",
+            "commit": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "these skills carry the Apache License from commit 2c5958ecac on, and nothing is taken from an earlier commit; the licence file leaves its appendix copyright line as the template and names no holder, and there is no NOTICE file; the holder is taken to be the repository owner, Anthropic, PBC",
+            "credit": "Anthropic, PBC",
+            "people": [
+              "Peter Lai",
+              "Keith Lazuka"
+            ],
+            "people_basis": [
+              {
+                "name": "Peter Lai",
+                "basis": "file-author",
+                "commit": "1780c5e5a552fd4d1c9d6a7b0cab26b0c2bef064",
+                "file": "skills/docx/scripts/office/validators/base.py"
+              },
+              {
+                "name": "Keith Lazuka",
+                "basis": "file-author",
+                "commit": "4e6907a33c3c0c9ce7c1836980546aaba78a34b5",
+                "file": "skills/docx/scripts/office/validators/base.py"
+              }
+            ],
+            "use": [
+              "code"
+            ],
+            "what": "the package, Word and PowerPoint checks of the validators, the redline comparison of redlining.py and the cached error scan of recalc.py, rewritten for the Python standard library on an in-memory package in scripts/_ooxml.py, scripts/office_check.py and scripts/redline_check.py",
+            "files": [
+              "scripts/_ooxml.py",
+              "scripts/office_check.py",
+              "scripts/redline_check.py"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-03",
+            "cite": null
+          },
+          {
+            "kind": "repository",
+            "repo": "aipoch/open-science",
+            "display": "AIPOCH Open Science (pptx-generation)",
+            "url": "https://github.com/aipoch/open-science",
+            "path": "resources/skills/pptx-generation/kernel.py",
+            "ref": "main",
+            "commit": "d50562b5b9611b5a324f653d7e4063cb3ab102f2",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": "Copyright 2026 AIPOCH",
+            "copyright_note": null,
+            "credit": "AIPOCH",
+            "people": [
+              "cyj1116"
+            ],
+            "people_basis": [
+              {
+                "name": "cyj1116",
+                "basis": "file-author",
+                "commit": "81039080607ea22dbdab8565c3ac42df874a5839",
+                "file": "resources/skills/pptx-generation/kernel.py"
+              }
+            ],
+            "use": [
+              "code"
+            ],
+            "what": "the off-slide shape, small font and placeholder text checks of lint_pptx, rewritten for the Python standard library on the slide XML in scripts/office_check.py",
+            "files": [
+              "scripts/office_check.py"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-03",
+            "cite": null
+          }
+        ],
+        "ideas_from": [
+          {
+            "kind": "repository",
+            "name": "OpenWork workbook reader (different-ai/openwork)",
+            "url": "https://github.com/different-ai/openwork",
+            "cite": null,
+            "licence": "MIT",
+            "credit": "Different AI, Inc.",
+            "people": [
+              "ben",
+              "Pooja Gosika",
+              "Suvrakamal Das",
+              "Jalil"
+            ],
+            "people_basis": [
+              {
+                "name": "ben",
+                "basis": "file-author",
+                "commit": "d8c864edb8fcfe6acf91f3dba14cdabb827b7784",
+                "file": "packages/workbook/src/xlsx-workbook.ts"
+              },
+              {
+                "name": "Pooja Gosika",
+                "basis": "file-author",
+                "commit": "e9e2bf9a579fba58f8d786eb6ee9c9aeec38b5c5",
+                "file": "packages/workbook/src/xlsx-workbook.ts"
+              },
+              {
+                "name": "Suvrakamal Das",
+                "basis": "file-author",
+                "commit": "d1c7db84bf17f57cdcf0894bfd750642822b6069",
+                "file": "packages/workbook/src/xlsx-workbook.ts"
+              },
+              {
+                "name": "Jalil",
+                "basis": "file-author",
+                "commit": "926784773f51733ae59487b29ed8233620902644",
+                "file": "packages/workbook/src/xlsx-workbook.ts"
+              }
+            ],
+            "what": "the idea of hard caps on sheets, cells and output while a workbook is read, the report of hidden sheets and the 31-character sheet name limit, behind the limits and sheet checks of scripts/office_check.py",
+            "evidence": "the TypeScript reader shares no code with the Python commands, which were written from the file format; read at de0f88b5 on 2026-12-03",
+            "version_read": "de0f88b56ee7f26d0093c80c08d0a9934bb06efe",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "PDF skill of anthropics/skills",
+            "url": "https://github.com/anthropics/skills",
+            "cite": null,
+            "licence": "Apache-2.0",
+            "credit": "Anthropic, PBC",
+            "people": [
+              "Keith Lazuka",
+              "ant-andi"
+            ],
+            "people_basis": [
+              {
+                "name": "Keith Lazuka",
+                "basis": "file-author",
+                "commit": "4e6907a33c3c0c9ce7c1836980546aaba78a34b5",
+                "file": "skills/pdf/scripts/extract_form_field_info.py"
+              },
+              {
+                "name": "ant-andi",
+                "basis": "file-author",
+                "commit": "ef740771ac901e03fbca3ce4e1c453a96010f30a",
+                "file": "skills/pdf/scripts/extract_form_field_info.py"
+              }
+            ],
+            "what": "the idea of listing a PDF's form fields before it is filled, behind the form field count of scripts/pdf_check.py",
+            "evidence": "the source calls third-party PDF libraries and pdf_check.py uses none, so no code is shared; read at e4bb5d96 on 2026-12-03",
+            "version_read": "e4bb5d960d87126ff3b3a8af1a104b7db67560ba",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "inspect_pdf of aipoch/open-science (pdf-generation)",
+            "url": "https://github.com/aipoch/open-science",
+            "cite": null,
+            "licence": "Apache-2.0",
+            "credit": "AIPOCH",
+            "people": [
+              "cyj1116"
+            ],
+            "people_basis": [
+              {
+                "name": "cyj1116",
+                "basis": "file-author",
+                "commit": "81039080607ea22dbdab8565c3ac42df874a5839",
+                "file": "resources/skills/pdf-generation/kernel.py"
+              }
+            ],
+            "what": "the idea of reporting encryption, the form field count and fonts without an embedded program, behind those checks of scripts/pdf_check.py",
+            "evidence": "the source calls a third-party PDF library and pdf_check.py reads the file structure itself, so no code is shared; read at d50562b5 on 2026-12-03",
+            "version_read": "d50562b5b9611b5a324f653d7e4063cb3ab102f2",
+            "applies_to": "current"
+          }
+        ],
+        "data_and_services": [],
+        "references": [],
+        "refused_sources": [
+          {
+            "repo": "anthropics/skills",
+            "url": "https://github.com/anthropics/skills",
+            "path": "skills/docx/scripts/accept_changes.py",
+            "reason": "it accepts tracked changes by driving LibreOffice through a macro; this skill starts no program"
+          },
+          {
+            "repo": "anthropics/skills",
+            "url": "https://github.com/anthropics/skills",
+            "path": "skills/docx/scripts/office/soffice.py",
+            "reason": "it builds a library and preloads it into LibreOffice, which injects code into another process; this skill starts no program"
+          }
+        ],
+        "changes": "Rewritten for the Python standard library. The commands read files under hard limits and refuse XML document type declarations in the parser. The ZIP member reader checks sizes, headers and checksums. The Office risk inventory includes macros, ActiveX, embedded objects, external targets, Word fields and mail merge, Excel functions in cells, names, rules and table formulas, PowerPoint actions, hidden content and properties. The redline comparison adds author and settings checks. The PDF check frames objects and scans raw and inflated bytes for active names. Output omits document text by default. Tests use invented files. Made by the Baranzini Lab (Wanjun Gu, UCSF). This applies to the PDF check, SKILL.md, tests and test builder, ZIP limits and member reader, and Office risk inventory.",
+        "maintained_here": false,
+        "format": 2
+      },
+      "licence": "Apache-2.0",
+      "history": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-05",
+          "note": "first release: read-only checks for Office and PDF files, with a Word redline comparison"
+        }
+      ],
+      "contributors": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "adapted it for Biorouter and wrote its PDF check, tests and SKILL.md"
+        }
+      ]
+    },
+    {
+      "summary": "Answer questions about local Parquet, CSV, TSV, JSON and Excel files with DuckDB SQL: read a file's shape first, run one read-only query at a time inside a locked sandbox, send large results to a file, and read the query plan when it is slow. Includes portable SQL patterns and notes for T-SQL users working with OMOP and CDW exports.",
+      "keywords": [
+        "sql-duckdb-analytics",
+        "duckdb",
+        "sql",
+        "parquet",
+        "csv",
+        "excel",
+        "query-plan",
+        "file-conversion",
+        "t-sql",
+        "omop",
+        "cdw",
+        "read-only"
+      ],
+      "invocation": "user",
+      "aliases": [],
+      "distinct_from": [
+        {
+          "id": "high-performance-python",
+          "boundary": "sql-duckdb-analytics answers questions over local Parquet, CSV and Excel files with DuckDB SQL; high-performance-python makes Python code faster and lighter on memory"
+        },
+        {
+          "id": "scientific-data-engineering",
+          "boundary": "sql-duckdb-analytics queries files that already exist; scientific-data-engineering chooses formats, chunking, engines and versioning for data that outgrows memory"
+        },
+        {
+          "id": "high-performance-r",
+          "boundary": "sql-duckdb-analytics runs SQL over files from any chat; high-performance-r speeds up R sessions with data.table, arrow and collapse"
+        },
+        {
+          "id": "datasql",
+          "boundary": "sql-duckdb-analytics is the routine for a person's own files in a chat; the built-in datasql extension serves the data store of a Biorouter application and is not a skill"
+        },
+        {
+          "id": "exploratory-data-analysis",
+          "boundary": "sql-duckdb-analytics answers questions in SQL over files; exploratory-data-analysis profiles a new dataset with bounded, redacting scripts before any question is asked"
+        }
+      ],
+      "notice_file": "LICENSE-UPSTREAM",
+      "components": null,
+      "release": {
+        "tag": "skill-sql-duckdb-analytics",
+        "asset": "sql-duckdb-analytics.zip",
+        "sha256": "165142efab4f5c402b3a2ca5d25dbfe9a2d0cc2851a4d619b23d73c4af803e10"
+      },
+      "id": "sql-duckdb-analytics",
+      "display_name": "SQL and DuckDB Analytics",
+      "kind": "skill",
+      "category": "core",
+      "path": "sql-duckdb-analytics",
+      "version": "1.0.1",
+      "status": "active",
+      "job": "python.sql-duckdb-analytics",
+      "source": {
+        "origin": "adapted",
+        "upstreams": [
+          {
+            "kind": "repository",
+            "repo": "duckdb/duckdb-skills",
+            "display": "duckdb-skills (read-file, query, convert-file)",
+            "url": "https://github.com/duckdb/duckdb-skills",
+            "path": "skills/read-file, skills/query, skills/convert-file",
+            "ref": "main",
+            "commit": "7feda8e01e22bc0886c86123f3884947e36d8c69",
+            "version": null,
+            "licence": "MIT",
+            "copyright": "Copyright 2018-2025 Stichting DuckDB Foundation",
+            "copyright_note": null,
+            "credit": "Stichting DuckDB Foundation",
+            "people": [
+              "Carlo Piovesan",
+              "guillesd"
+            ],
+            "people_basis": [
+              {
+                "name": "Carlo Piovesan",
+                "basis": "file-author",
+                "commit": "2bf9f47e342b500fcaaffda041cc21db6fd6051f",
+                "file": "skills/convert-file/SKILL.md"
+              },
+              {
+                "name": "Carlo Piovesan",
+                "basis": "file-author",
+                "commit": "23a6eab5a6457efac5738ae8ab3c5d56ab570d09",
+                "file": "skills/read-file/SKILL.md"
+              },
+              {
+                "name": "guillesd",
+                "basis": "file-author",
+                "commit": "3a6a09b8b7a81a8c4eb4afa7fe261639c8ca1975",
+                "file": "skills/query/SKILL.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "skills/read-file, skills/query and skills/convert-file at 7feda8e: the read-the-shape-first routine, the size check before printing, the Friendly SQL shortcut list, the allowed-folder and locked-configuration settings and the format conversion table, rewritten in new wording for local files only as this item's SKILL.md and references, with no upstream SKILL.md copied",
+            "files": [
+              "SKILL.md",
+              "references/reading-and-converting.md",
+              "references/sandbox-and-run.md",
+              "references/sql-patterns.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          },
+          {
+            "kind": "repository",
+            "repo": "anthropics/knowledge-work-plugins",
+            "display": "sql-queries and write-query",
+            "url": "https://github.com/anthropics/knowledge-work-plugins",
+            "path": "data/skills/sql-queries, data/skills/write-query",
+            "ref": "main",
+            "commit": "5e504ae11498f2b8daa30d86b7dab97b2ecd8092",
+            "version": null,
+            "licence": "Apache-2.0",
+            "copyright": null,
+            "copyright_note": "the licence file (data/LICENSE) keeps the unfilled Apache template line and names no copyright holder, so no copyright line exists to carry; the plugin names Anthropic as its author and credit goes to Anthropic PBC; Matt Piccolella wrote the commits that added both skill files, as the history publishes the name",
+            "credit": "Anthropic PBC",
+            "people": [
+              "Matt Piccolella"
+            ],
+            "people_basis": [
+              {
+                "name": "Matt Piccolella",
+                "basis": "file-author",
+                "commit": "2d6f7e22dd25593f0f748010430ef86f19659735",
+                "file": "data/skills/sql-queries/SKILL.md"
+              }
+            ],
+            "use": [
+              "text"
+            ],
+            "what": "data/skills/sql-queries and data/skills/write-query at 5e504ae: the request breakdown, one CTE per step, filter early, the window-function and conditional-count patterns and the dialect difference list, rewritten in new wording for DuckDB over local files and for T-SQL users as references/sql-patterns.md and references/tsql-notes-omop-cdw.md",
+            "files": [
+              "SKILL.md",
+              "references/sql-patterns.md",
+              "references/tsql-notes-omop-cdw.md"
+            ],
+            "via": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02"
+          }
+        ],
+        "ideas_from": [],
+        "data_and_services": [],
+        "references": [],
+        "refused_sources": [],
+        "changes": "The upstream DuckDB and SQL-writing skills rewritten in new wording for local files only: remote files, cloud secrets, extension installs at run time, the saved state file, the file-type macro, shell-string SQL and the plugin's own commands were not taken, and no upstream SKILL.md is copied. Added: SQL passed by file and never by command line, a sandbox prelude writer that allows named folders, switches spilling off unless a separate spill folder is named, turns external access off, locks the configuration and switches off the command-line tool's dot commands (scripts/make_prelude.py), an operating-system write lock that keeps every folder except the output folder read-only (scripts/run_locked.py, Landlock on Linux and sandbox-exec on macOS), a self-test that checks each protection on the installed DuckDB (scripts/sandbox_selftest.py), a read-only statement guard that refuses relative paths and has an export mode limited to one output folder (scripts/sql_guard.py), a results rule for files with patient rows, and original T-SQL notes for OMOP and CDW exports. Made by the Baranzini Lab (Wanjun Gu, UCSF): the four scripts and references/tsql-notes-omop-cdw.md.",
+        "maintained_here": false,
+        "format": 2
+      },
+      "licence": "Apache-2.0 AND MIT",
+      "history": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-04",
+          "note": "initial Biorouter skill: read-only SQL over local Parquet, CSV and Excel files with DuckDB inside a locked sandbox, with portable SQL patterns and T-SQL notes for OMOP and CDW exports"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-05",
+          "note": "Limit inspection to approved input paths, file readers and checked queries. Refuse INTO, recursive CTEs and CTE column lists. Check function calls in documented examples and cite the merged sandbox run."
+        }
+      ],
+      "contributors": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "adapted it for Biorouter"
+        }
+      ]
     }
   ]
 }

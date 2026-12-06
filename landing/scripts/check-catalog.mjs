@@ -10,7 +10,7 @@
 //
 // The catalogs are the tracking system of docs/extensions/baam-catalog.md:
 // extensions.json (every BAAM extension, active or not), skills.json (a mirror
-// of biorouter-skills catalog.json at source_commit, with app holds and any pinned addition)
+// of biorouter-skills catalog.json at source_commit, with app holds and any pinned additions)
 // and jobs.json (the job vocabulary, Biorouter's own jobs and the gap list).
 // extensions.json and skills.json are in provenance format 2 ("format": 2);
 // jobs.json stays format 1. This check reads them, the committed
@@ -105,7 +105,7 @@
 // makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds } from './lib/app-holds.mjs';
-import { pinnedSkillRow, projectSkillsCatalog, readSkillsCatalog } from './lib/app-skill-addition.mjs';
+import { additionCommits, pinnedSkillRow, projectSkillsCatalog, readSkillsCatalog } from './lib/app-skill-addition.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -760,11 +760,11 @@ export function checkCatalogs({
       JSON.stringify(jobs.generic_words) !== JSON.stringify([...DEFAULT_GENERIC_WORDS]))) {
     raw.push(failure('jobs', 'rules-drift', 'jobs.json similarity_threshold, component_similarity_threshold or generic_words differ from landing/scripts/lib/catalog-rules.mjs; change both together'));
   }
-  if (skillCat?.appAddition) {
+  for (const addition of skillCat?.appAdditions ?? []) {
     try {
-      pinnedSkillRow(skillCat, skillCat.appAddition);
+      pinnedSkillRow(skillCat, addition);
     } catch (e) {
-      raw.push(failure('mirror', `addition:${skillCat.appAddition.id}`, e.message));
+      raw.push(failure('mirror', `addition:${addition.id}`, e.message));
     }
   }
   const extRows = extCat?.items ?? [];
@@ -1019,18 +1019,19 @@ export function mirroredBytes(skillsJsonText) {
 
 /**
  * skills.json against catalog.json at source_commit with app holds and any
- * pinned addition applied. A held id upstream does not list is its own failure, subject
+ * pinned additions applied. A held id upstream does not list is its own failure, subject
  * `hold:<id>`, because a hold on nothing leaves the mirror equal to upstream
- * and so passes the comparison while holding nothing back.
+ * and so passes the comparison while holding nothing back. `supplementals` maps
+ * each addition commit to catalog.json at that commit.
  */
-export function compareMirror(label, upstream, local, held = [], addition = null, supplemental = null) {
+export function compareMirror(label, upstream, local, held = [], additions = [], supplementals = new Map()) {
   const out = heldIdsMissingUpstream(upstream, held).map((id) =>
     failure('mirror', `hold:${id}`, `landing/catalog/app-holds.json holds "${id}", which ${label} does not list; correct the id or delete the hold`));
   let expected;
   try {
-    expected = projectSkillsCatalog(upstream, held, addition, supplemental);
+    expected = projectSkillsCatalog(upstream, held, additions, supplementals);
   } catch (e) {
-    out.push(failure('mirror', `addition:${addition?.id ?? 'invalid'}`, e.message));
+    out.push(failure('mirror', `addition:${e.additionId ?? 'invalid'}`, e.message));
     return out;
   }
   if (expected !== mirroredBytes(local)) {
@@ -1615,22 +1616,36 @@ async function main(argv) {
   }
   const skillsText = readFileSync(join(dir, 'skills.json'), 'utf8');
   const rulesText = readFileSync(join(REPO_ROOT, RULES_PATH), 'utf8');
-  const { source_commit: commit, appAddition: addition } = catalogs.skills;
+  const { source_commit: commit, appAdditions: additions = [] } = catalogs.skills;
+  // catalog.json at each addition commit that `read` returns; one it cannot read
+  // (it throws) fails every addition pinned to that commit.
+  const readSupplementals = async (read) => {
+    const supplementals = new Map();
+    for (const sha of additionCommits(additions)) {
+      try {
+        supplementals.set(sha, await read(sha));
+      } catch (e) {
+        for (const a of additions.filter((x) => x.commit === sha)) {
+          res.errors.push(failure('mirror', `addition:${a.id}`, e.message));
+        }
+      }
+    }
+    return supplementals;
+  };
   const repo = opt('--skills-repo');
   if (repo) {
     if (!existsSync(join(repo, '.git'))) throw new Error(`${repo} is not a git checkout`);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
     const upstream = git('show', `${commit}:catalog.json`);
-    let supplemental = null;
-    if (addition) {
+    const supplementals = await readSupplementals(async (sha) => {
       try {
-        supplemental = git('show', `${addition.commit}:catalog.json`);
+        return git('show', `${sha}:catalog.json`);
       } catch {
-        res.errors.push(failure('mirror', `addition:${addition.id}`, `${repo} has no catalog.json at ${addition.commit}`));
+        throw new Error(`${repo} has no catalog.json at ${sha}`);
       }
-    }
-    if (!addition || supplemental !== null) {
-      res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held, addition, supplemental));
+    });
+    if (supplementals.size === additionCommits(additions).length) {
+      res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held, additions, supplementals));
     }
     let upstreamRules = null;
     try {
@@ -1654,9 +1669,13 @@ async function main(argv) {
       return null;
     };
     const upstream = await fetchCatalog(commit, 'remote');
-    const supplemental = addition ? await fetchCatalog(addition.commit, `addition:${addition.id}`) : null;
-    if (upstream !== null && (!addition || supplemental !== null)) {
-      res.errors.push(...compareMirror(catalogUrl(commit), upstream, skillsText, held, addition, supplemental));
+    const supplementals = await readSupplementals(async (sha) => {
+      const resp = await fetch(catalogUrl(sha));
+      if (!resp.ok) throw new Error(`could not fetch ${catalogUrl(sha)}: HTTP ${resp.status}`);
+      return resp.text();
+    });
+    if (upstream !== null && supplementals.size === additionCommits(additions).length) {
+      res.errors.push(...compareMirror(catalogUrl(commit), upstream, skillsText, held, additions, supplementals));
     }
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
     const rulesResp = await fetch(rulesUrl);

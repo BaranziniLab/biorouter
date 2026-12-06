@@ -91,7 +91,7 @@
       </label>
       <div class="baam-tabs" role="tablist" aria-label="Marketplace shelves">
         <button class="baam-tab active" type="button" id="tab-extensions" data-shelf="extensions" role="tab" aria-selected="true" aria-controls="extensions-section">Extensions <span class="tab-count" id="tab-count-extensions">28</span></button>
-        <button class="baam-tab" type="button" id="tab-skills" data-shelf="skills" role="tab" aria-selected="false" aria-controls="skills-section" tabindex="-1">Skills <span class="tab-count" id="tab-count-skills">184</span></button>
+        <button class="baam-tab" type="button" id="tab-skills" data-shelf="skills" role="tab" aria-selected="false" aria-controls="skills-section" tabindex="-1">Skills <span class="tab-count" id="tab-count-skills">186</span></button>
         <button class="baam-tab" type="button" id="tab-workflows" data-shelf="workflows" role="tab" aria-selected="false" aria-controls="workflows-section" tabindex="-1">Workflows <span class="tab-count" id="tab-count-workflows">1</span></button>
       </div>
       <noscript><p class="noscript-note">Skills and workflows need JavaScript. Browse them on GitHub: <a href="https://github.com/BaranziniLab/biorouter-skills">skills</a> and <a href="https://github.com/BaranziniLab/biorouter-workflows">workflows</a>.</p></noscript>
@@ -932,7 +932,7 @@
 
     <!-- Core Biorouter skills subsection -->
     <div class="subsection-title">
-      <h2>Core skills</h2> <span class="sub-count" id="count-core">103 skills</span>
+      <h2>Core skills</h2> <span class="sub-count" id="count-core">105 skills</span>
       <a class="sub-link" href="https://github.com/BaranziniLab/biorouter-skills" target="_blank" rel="noopener">All on GitHub</a>
     </div>
 
@@ -1086,6 +1086,23 @@
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Data</span><span class="tag">Pipelines</span><span class="tag">Apache-2.0 AND MIT AND BSD-3-Clause</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-scientific-data-engineering/scientific-data-engineering.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="sql-duckdb-analytics duckdb sql parquet csv excel query-plan file-conversion t-sql omop cdw read-only" data-license="Apache-2.0 AND MIT" data-version="1.0.1">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
+          </div>
+          <div class="skill-meta"><h3>SQL and DuckDB Analytics</h3><div class="skill-type">User-invocable · /sql-duckdb-analytics</div></div>
+        </div>
+        <p class="skill-desc">Answer questions about local Parquet, CSV, TSV, JSON and Excel files with DuckDB SQL: read a file's shape first, run one read-only query at a time inside a locked sandbox, send large results to a file, and read the query plan when it is slow. Includes portable SQL patterns and notes for T-SQL users working with OMOP and CDW exports.</p>
+        <p class="item-credit">Adapted from duckdb-skills (read-file, query, convert-file) by Stichting DuckDB Foundation (MIT) and 1 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">SQL</span><span class="tag">DuckDB</span><span class="tag">Parquet</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-sql-duckdb-analytics/sql-duckdb-analytics.zip" class="skill-dl-btn">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
           </a>
         </div>
@@ -2416,6 +2433,23 @@
         <div class="skill-footer">
           <div class="skill-tags"><span class="tag">Spreadsheet</span><span class="tag">Workbook</span><span class="tag">Excel</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spreadsheet-audit/spreadsheet-audit.zip" class="skill-dl-btn">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
+          </a>
+        </div>
+      </div>
+
+      <div class="skill-card" data-tags="office-toolkit docx xlsx pptx pdf macros external-links tracked-changes redline hidden-content document-safety" data-license="Apache-2.0" data-version="1.0.0">
+        <div class="skill-card-header">
+          <div class="icon-tile icon-tile-sm">
+            <svg class="icon" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 14l2 2 4-4"/></svg>
+          </div>
+          <div class="skill-meta"><h3>Office Toolkit</h3><div class="skill-type">Auto-applied</div></div>
+        </div>
+        <p class="skill-desc">Read-only checks of Word, Excel, PowerPoint and PDF files before they are opened, edited or shared: macros, ActiveX, embedded objects, external links and templates, fields and formulas that call out, tracked changes, comments, hidden content, properties and package damage. The redline check compares tracked changes and supported Word content. The PDF check lists JavaScript, actions, embedded files, forms, encryption and unapplied redactions. Starts no program and contacts no network.</p>
+        <p class="item-credit">Adapted from Anthropic Agent Skills (docx and xlsx validators) by Anthropic, PBC (Apache-2.0) and 1 more.</p>
+        <div class="skill-footer">
+          <div class="skill-tags"><span class="tag">Office</span><span class="tag">PDF</span><span class="tag">Document Safety</span></div>
+          <a href="https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-office-toolkit/office-toolkit.zip" class="skill-dl-btn">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> .zip
           </a>
         </div>

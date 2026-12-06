@@ -49,17 +49,19 @@ globalThis.fetch = async (input, init) => {
       const { source_commit: baseCommit } = JSON.parse(text);
       const mirrored = text.replace(/^ {2}"source_commit": "[0-9a-f]{40}",\n/m, '');
       const additionPath = join(LANDING, 'catalog', 'app-skill-addition.json');
-      const addition = existsSync(additionPath) ? JSON.parse(readFileSync(additionPath, 'utf8')) : null;
-      // Upstream still lists held skills and only the supplemental commit has the addition.
+      const additions = existsSync(additionPath) ? JSON.parse(readFileSync(additionPath, 'utf8')).additions : [];
+      const addedIds = new Set(additions.map((a) => a.id));
+      // Upstream still lists held skills, and each addition commit has only the rows pinned to it.
       const holds = join(LANDING, 'catalog', 'app-holds.json');
       const held = existsSync(holds) ? JSON.parse(readFileSync(holds, 'utf8')).held.map((h) => h.id) : [];
-      if (catalogCommit === baseCommit && held.length === 0 && !addition) return new Response(mirrored);
+      if (catalogCommit === baseCommit && held.length === 0 && additions.length === 0) return new Response(mirrored);
       const doc = JSON.parse(mirrored);
+      const pinnedHere = new Set(additions.filter((a) => a.commit === catalogCommit).map((a) => a.id));
       if (catalogCommit === baseCommit) {
-        doc.items = doc.items.filter((row) => row.id !== addition?.id);
+        doc.items = doc.items.filter((row) => !addedIds.has(row.id));
         for (const id of held) doc.items.push({ id });
-      } else if (catalogCommit === addition?.commit) {
-        doc.items = doc.items.filter((row) => row.id === addition.id);
+      } else if (pinnedHere.size) {
+        doc.items = doc.items.filter((row) => pinnedHere.has(row.id));
       } else {
         return new Response(null, { status: 404 });
       }

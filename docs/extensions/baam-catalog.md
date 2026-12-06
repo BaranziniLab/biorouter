@@ -1,7 +1,7 @@
 # The BAAM catalog
 
 > **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the catalog files in `landing/catalog/`, the files generated from them (the declarations channel among them), the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
-> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04. 66 extension rows (28 active) and 186 skill rows (174 active), both catalogs in format 2.
+> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04; several pinned skill additions added 2026-12-05. 67 extension rows (28 active) and 199 skill rows (186 active), both catalogs in format 2.
 > **Audience:** anyone who changes a BAAM card, releases an extension or a skill, or reviews such a change.
 
 ## Why there is a catalog
@@ -13,7 +13,7 @@
 | File | What it holds |
 | --- | --- |
 | `landing/catalog/extensions.json` | One row per BAAM extension, active or not: id, display name, repository, group (`ucsf`, `tools` or `adapters`), version, status, aliases, job, licence, privacy and affiliation, the release (tag, asset, SHA-256), bundled skills, a provenance record (`source` and `contributors`), boundaries with look-alikes and a history. Retired rows say why and what to use instead. A row whose id Biorouter renamed locally records the new id in `renamed_locally_to`. An optional `min_biorouter` (a plain `MAJOR.MINOR.PATCH`) names the oldest Biorouter the item needs; it must be a published stable Biorouter release at or below the latest one, and it is published only in `declarations.json`. |
-| `landing/catalog/skills.json` | A mirror of `catalog.json` in BaranziniLab/biorouter-skills at `source_commit`, with app holds and any approved addition applied. Each row carries the same provenance record. Skills are tracked where their content lives, so a pull request there changes a skill and its row together. |
+| `landing/catalog/skills.json` | A mirror of `catalog.json` in BaranziniLab/biorouter-skills at `source_commit`, with app holds and any approved additions applied. Each row carries the same provenance record. Skills are tracked where their content lives, so a pull request there changes a skill and its row together. |
 | `landing/catalog/credentials.json` | The credential rows of `declarations.json`: each names a credential store or token command a command line tool keeps, and the catalog items that use it. See [Declarations](#declarations). |
 | `landing/catalog/credentials-sources.json` | Where each credential row comes from: per row id, the upstream project, the commit read, the files or pages, the date, what they show (naming, after "Not in the row", any place or command a source shows that the row does not list yet), and an `unverified` list for anything no source shows. No script reads it; a reviewer checks a row against it. |
 | `landing/catalog/jobs.json` | The job vocabulary, the jobs Biorouter itself owns (built-in extensions and skills), the required jobs with their owner or the round that plans one (the gap list), and the look-alike screen settings. |
@@ -174,7 +174,18 @@ A new private row is a reviewed landing change, and its `EXPECTED_PRIVATE_EXTENS
 - `registry_private.rs` stays the compiled floor for every row a release already shipped.
 - Apps older than that first release fail open for a private row they did not compile once the pin advances. This is an accepted risk; see [Privacy tiers, accepted risks](../security/privacy-tiers.md#104-accepted-risks-stated-plainly).
 
-An app listing can be approved separately from a full skills catalog update. In that case, `landing/catalog/app-skill-addition.json` pins one active row by ID, upstream commit, version and release SHA-256. Run sync with `--commit` set to the existing base `source_commit`. The mirror keeps its base pin and appends the approved row with credit links at its own commit. Remove the addition when deliberately advancing to a base that already includes that row.
+An app listing can be approved separately from a full skills catalog update. In that case, `landing/catalog/app-skill-addition.json` pins each approved active row by id, upstream commit, version and release SHA-256:
+
+```json
+{
+  "format": 2,
+  "additions": [
+    { "id": "example-skill", "commit": "<40 hex>", "version": "1.0.0", "sha256": "<64 hex>" }
+  ]
+}
+```
+
+Run sync with `--commit` set to the existing base `source_commit`. The mirror keeps its base pin and appends the approved rows in the order the file lists them, each copied from `catalog.json` at its own commit, and each row's credit links point at that commit. `check-catalog.mjs --skills-repo` and `--remote` read `catalog.json` once at every pinned commit. The file is refused when it lists no addition, pins an id twice or carries any other key. The check compares a pin with its row, not with the release asset, so pin only a row whose published asset has that SHA-256. Remove an addition when deliberately advancing to a base that already includes its row.
 
 ### Merge or retire an item
 
