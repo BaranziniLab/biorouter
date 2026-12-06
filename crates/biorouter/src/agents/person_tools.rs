@@ -4,13 +4,13 @@
 //!
 //! Each capability has two tools, `<key>__read` and `<key>__change`, offered only in a person's
 //! own chat ([`crate::agents::person_chat::is_persons_chat`]) and only where a host is installed.
-//! [`offer`] is the one place the three-way rule is written; Crew calls it with
-//! `direct_only_ok: false`, which is what Crew always did, and Models will too. Settings calls it
-//! with `true`, so a chat where no card can be approved keeps the changes that need none.
+//! [`offer`] is the one place the three-way rule is written; Crew and Model setup call it with
+//! `direct_only_ok: false`, and Settings with `true`, so a chat where no card can be approved
+//! keeps the changes that need none.
 //!
-//! Model setup and Settings are registered before their hosts exist: in this build their clients
-//! list no tools. What is here already holds for them is everything that keeps them out of a
-//! chat that is not the person's: the refusal at every door that attaches extensions
+//! Settings is registered before its host exists: in this build its client lists no tools.
+//! What is here already holds for it, as for Model setup, is everything that keeps them out of
+//! a chat that is not the person's: the refusal at every door that attaches extensions
 //! ([`attach_refusal`], and the proof `/agent/add_extension` and `/agent/start` ask), ACP's
 //! WebSocket server, the drop from a subagent's inherited roster, the bridge registry
 //! ([`comes_only_from_the_chats_roster`]), and the Code Execution catalogue, its script backstop
@@ -30,9 +30,9 @@
 //! permission inspector, the Code Execution catalogue and roster, the script backstop, the
 //! background option, `/agent/call_tool` and the coding-agent bridge. A door that is handed an
 //! EXTENSION name refuses it only while no extension of the person's answers to the name
-//! ([`attach_refused_capability`]). Once a capability is offered, the person's own extension
-//! and the platform entry would want the same configuration key: the pull request that turns
-//! it on decides how they coexist.
+//! ([`attach_refused_capability`]). In the configuration, where an offered capability's entry
+//! and the person's own extension want the same key, the person's keeps it and the capability
+//! is not offered (`config::extensions::inject_platform_extensions`).
 
 use crate::agents::ExtensionConfig;
 use crate::agents::{models_extension, settings_extension};
@@ -268,7 +268,8 @@ impl PersonCapability {
     /// configuration, enabled. A start that names nothing gets it then, so `/agent/start`
     /// does not ask the proof again for a start that names it. Never while it is
     /// [`crate::agents::extension::NOT_YET_OFFERED`], which keeps it out of the configuration;
-    /// an extension of the person's that only holds the key does not count.
+    /// an extension of the person's that only holds the key does not count, and keeps the
+    /// capability's own entry out.
     pub fn on_for_new_chats(self) -> bool {
         let key = self.extension_key();
         !crate::agents::extension::is_not_yet_offered(key)

@@ -52,7 +52,7 @@ pub mod loop_phase;
 pub mod mcp_client;
 pub mod mcp_pool;
 pub mod mistakes;
-// The `models` capability (Model setup): registered with no tools until its host lands.
+// The `models` capability (Model setup).
 pub mod models_extension;
 pub mod moim;
 pub mod operation_outcome;

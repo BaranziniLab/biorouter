@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** People who set up providers and choose models, and maintainers of the capability.
 
-Model setup is on for new chats. Its switch is in **Settings > Chat > Capabilities**, and existing chats keep the tools they started with. It gives a chat two tools:
+Model setup is on for new chats. Its switch is in **Settings > Chat > Capabilities**, and existing chats keep the tools they started with. If you already have an extension of your own named `models`, it keeps working as it did and Model setup is not offered. It gives a chat two tools:
 
 - `models__read` reads what is set up, and never sends a request to a provider.
 - `models__change` makes a change, and every change except `describe` waits for you on a card in the chat.

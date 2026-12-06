@@ -1388,8 +1388,8 @@ const CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS: &[&str] = &[
 // Model setup and Settings, as Crew's person tools: the list says only what may cross; the
 // chat's own roster decides what does (`person_tools::offer`), and both tools come only from
 // that roster, never from the registry (`person_tools::comes_only_from_the_chats_roster`).
-// Every change runs on Biorouter's side behind its own card. Neither capability lists a tool
-// until its host lands (Models pull request 4, agent-settings S5).
+// Every change runs on Biorouter's side behind its own card. Settings lists no tool until its
+// host lands (agent-settings S5).
 //
 // By identity, like every policy here: a row takes effect only while the chat holds the trusted
 // built-in client itself (`ExtensionManager::is_bundled_target_enabled`). A person's own

@@ -1,6 +1,7 @@
 use super::base::Config;
 use super::extension_renames::{current_key, project_config, project_config_in, rename_of};
 use crate::agents::extension::PLATFORM_EXTENSIONS;
+use crate::agents::person_tools::PERSON_ONLY;
 use crate::agents::ExtensionConfig;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,36 @@ fn configured_extensions_map_in(
     });
 
     persist_computer_use_migration(config);
-    projected_extensions_map(parsed_extensions_map(raw), project_renames)
+    extensions_map_of(raw, project_renames)
+}
+
+/// The map a stored `extensions` mapping reads as, for every read and every write.
+///
+/// Model setup and Settings give way to a row this build cannot read (hand-written, or a newer
+/// Biorouter's) that holds their key, as they give way to one it can
+/// ([`inject_platform_extensions`]): the row is the person's, a write carries it over as it
+/// stands, and their own entry in its place would make every extension write fail
+/// ([`try_save_extensions_map_in`]).
+fn extensions_map_of(raw: Mapping, project_renames: bool) -> IndexMap<String, ExtensionEntry> {
+    let unreadable: Vec<&'static str> = PERSON_ONLY
+        .iter()
+        .map(|capability| capability.extension_key())
+        .filter(|key| {
+            raw.get(*key)
+                .is_some_and(|row| serde_yaml::from_value::<ExtensionEntry>(row.clone()).is_err())
+        })
+        .collect();
+    let mut extensions = projected_extensions_map(parsed_extensions_map(raw), project_renames);
+    for key in unreadable {
+        if extensions
+            .get(key)
+            .is_some_and(|entry| platform_entry_matches_key(entry, key))
+        {
+            extensions.shift_remove(key);
+            log_key_left_to_the_person(key);
+        }
+    }
+    extensions
 }
 
 /// Split the stored Copilot entry once, in the file, where an older process reads it.
@@ -388,7 +418,7 @@ pub fn bundled_extension_display_name(name: &str) -> Option<&'static str> {
         "decisions" => return Some("Decisions"),
         // BB-09: the side panel browser the agent drives.
         "Browser" | "browser" => return Some("Biorouter Browser"),
-        // The person's own capabilities, registered before their hosts (pull request W).
+        // The capabilities that act as the person, named as their rows name them.
         crate::agents::models_extension::EXTENSION_NAME => {
             return Some(crate::agents::models_extension::LABEL)
         }
@@ -425,6 +455,21 @@ fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>)
         // Registered, but not offered until its host lands: no entry, so nothing saves it as
         // off, and an extension of the person's that happens to hold the key is left alone.
         if crate::agents::extension::is_not_yet_offered(key) {
+            continue;
+        }
+        // Model setup and Settings give way to an extension of the person's own under their
+        // key. It may be older than the capability, so it keeps its entry, its name and its
+        // switch, and the capability is not offered in this configuration. Every other
+        // platform key is reserved, below.
+        if PERSON_ONLY
+            .iter()
+            .any(|capability| capability.extension_key() == *key)
+            && extensions
+                .iter()
+                .any(|(stored_key, entry)| persons_own_holds(stored_key, entry, key))
+        {
+            extensions.retain(|_, entry| !platform_entry_matches_key(entry, key));
+            log_key_left_to_the_person(key);
             continue;
         }
         let configured_platform = extensions
@@ -472,6 +517,30 @@ fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>)
     }
 }
 
+/// Whether `entry` is an extension of the person's own (of any kind but a platform client)
+/// that holds `key`, under that map key or by its own name.
+fn persons_own_holds(stored_key: &str, entry: &ExtensionEntry, key: &str) -> bool {
+    !matches!(entry.config, ExtensionConfig::Platform { .. })
+        && (stored_key == key || entry.config.key() == key)
+}
+
+/// Say once per process that a person capability is not offered because the person's own
+/// extension holds its key. The map is built on every read.
+fn log_key_left_to_the_person(key: &'static str) {
+    static SAID: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if said.contains(&key) {
+        return;
+    }
+    said.push(key);
+    tracing::info!(
+        key,
+        "An extension of your own holds this key, so Biorouter's own capability is not offered"
+    );
+}
+
 fn platform_entry_matches_key(entry: &ExtensionEntry, key: &str) -> bool {
     matches!(
         &entry.config,
@@ -481,12 +550,19 @@ fn platform_entry_matches_key(entry: &ExtensionEntry, key: &str) -> bool {
 
 fn extensions_for_write() -> Result<(IndexMap<String, ExtensionEntry>, Mapping), super::ConfigError>
 {
-    let original: Mapping = match Config::global().get_persisted_param(EXTENSIONS_CONFIG_KEY) {
+    extensions_for_write_in(Config::global())
+}
+
+/// [`extensions_for_write`] from `config`, so a test can write a configuration of its own.
+fn extensions_for_write_in(
+    config: &Config,
+) -> Result<(IndexMap<String, ExtensionEntry>, Mapping), super::ConfigError> {
+    let original: Mapping = match config.get_persisted_param(EXTENSIONS_CONFIG_KEY) {
         Ok(rows) => rows,
         Err(super::ConfigError::NotFound(_)) => Mapping::new(),
         Err(error) => return Err(error),
     };
-    let entries = projected_extensions_map(parsed_extensions_map(original.clone()), true);
+    let entries = extensions_map_of(original.clone(), true);
     Ok((entries, original))
 }
 
@@ -500,7 +576,16 @@ fn try_save_extensions_map(
     extensions: IndexMap<String, ExtensionEntry>,
     original: &Mapping,
 ) -> Result<(), super::ConfigError> {
-    Config::global().update_values(|values| {
+    try_save_extensions_map_in(Config::global(), extensions, original)
+}
+
+/// [`try_save_extensions_map`] to `config`.
+fn try_save_extensions_map_in(
+    config: &Config,
+    extensions: IndexMap<String, ExtensionEntry>,
+    original: &Mapping,
+) -> Result<(), super::ConfigError> {
+    config.update_values(|values| {
         let changed = match values.get(EXTENSIONS_CONFIG_KEY) {
             Some(value) => value.as_mapping() != Some(original),
             None => !original.is_empty(),
@@ -1925,9 +2010,9 @@ mod platform_extension_tests {
         assert_eq!(saved.len(), fresh.len());
     }
 
-    /// Model setup and Settings are registered but not yet offered: a fresh configuration
-    /// gains no entry for either, so an extension write never saves one as off, and an
-    /// extension of the person's that already holds the key is kept as it is.
+    /// A capability registered but not yet offered: a fresh configuration gains no entry for
+    /// it, so an extension write never saves one as off, and an extension of the person's that
+    /// already holds the key is kept as it is.
     #[test]
     fn capabilities_not_yet_offered_never_enter_the_configuration() {
         let mut fresh = IndexMap::new();
@@ -1962,6 +2047,215 @@ mod platform_extension_tests {
                 "the person's own {key} was replaced"
             );
         }
+    }
+
+    /// The person capabilities this build offers: Model setup since Models pull request 4.
+    fn offered_person_keys() -> Vec<&'static str> {
+        let offered: Vec<_> = PERSON_ONLY
+            .iter()
+            .map(|capability| capability.extension_key())
+            .filter(|key| !crate::agents::extension::is_not_yet_offered(key))
+            .collect();
+        assert!(offered.contains(&"models"), "Model setup is offered");
+        offered
+    }
+
+    fn platform(key: &str) -> ExtensionEntry {
+        ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::Platform {
+                name: key.to_string(),
+                description: "Biorouter's own".to_string(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            },
+        }
+    }
+
+    /// Whether `extensions` holds Biorouter's own client for `key`, under any map key.
+    fn holds_platform(extensions: &IndexMap<String, ExtensionEntry>, key: &str) -> bool {
+        extensions
+            .values()
+            .any(|entry| platform_entry_matches_key(entry, key))
+    }
+
+    /// With no extension of the person's in the way, an offered person capability has its
+    /// entry, on by default, and a saved off stays off.
+    #[test]
+    fn an_offered_person_capability_has_its_entry_where_nothing_else_holds_its_key() {
+        for key in offered_person_keys() {
+            let mut fresh = IndexMap::new();
+            inject_platform_extensions(&mut fresh);
+            assert!(fresh[key].enabled, "{key}");
+            assert!(holds_platform(&fresh, key), "{key}");
+
+            let mut off = IndexMap::from([(key.to_string(), platform(key))]);
+            off[key].enabled = false;
+            inject_platform_extensions(&mut off);
+            assert!(!off[key].enabled, "a saved off was turned on: {key}");
+        }
+    }
+
+    /// A person's own extension keyed `models` (or named so under a map key of its own) is
+    /// never overwritten, renamed, removed or disabled: the capability is not offered instead,
+    /// and a saved entry of its own goes, so it cannot be loaded beside theirs either.
+    #[test]
+    fn a_person_capability_gives_way_to_the_persons_own_extension() {
+        for key in offered_person_keys() {
+            let own = |enabled| ExtensionEntry {
+                enabled,
+                config: ExtensionConfig::stdio(key, "mine", "the person's own", 30_u64),
+            };
+            let streamable = ExtensionEntry {
+                enabled: true,
+                config: ExtensionConfig::StreamableHttp {
+                    name: key.to_string(),
+                    description: "the person's own".to_string(),
+                    uri: "http://localhost:1/mcp".to_string(),
+                    envs: Default::default(),
+                    env_keys: Vec::new(),
+                    headers: Default::default(),
+                    timeout: None,
+                    bundled: None,
+                    available_tools: Vec::new(),
+                },
+            };
+            // A hand-written map key whose entry has another name still holds the key.
+            let other_name = ExtensionEntry {
+                enabled: true,
+                config: ExtensionConfig::stdio("lab", "mine", "the person's own", 30_u64),
+            };
+            for (stored_key, entry) in [
+                (key, own(true)),
+                (key, own(false)),
+                (key, streamable),
+                ("their-key", own(true)),
+                (key, other_name),
+            ] {
+                for saved_platform in [None, Some("biorouters-own")] {
+                    let what = format!("{key} as {stored_key}, {saved_platform:?}: {entry:?}");
+                    let mut extensions = IndexMap::from([(stored_key.to_string(), entry.clone())]);
+                    if let Some(saved) = saved_platform {
+                        extensions.insert(saved.to_string(), platform(key));
+                    }
+                    inject_platform_extensions(&mut extensions);
+                    assert_eq!(extensions.get(stored_key), Some(&entry), "{what}");
+                    assert!(!holds_platform(&extensions, key), "{what}");
+                    assert!(
+                        extensions.contains_key("skills"),
+                        "the other capabilities are there: {what}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same rule through the file, with a real colliding entry: what a read answers, and
+    /// what stays on disk after an unrelated extension write and the migrations the first read
+    /// runs. `lab-models` sorts the person's own entry by its name under a map key of its own.
+    #[test]
+    fn a_persons_own_models_entry_survives_every_read_and_write_of_the_configuration() {
+        for (stored_key, enabled) in [("models", true), ("models", false), ("lab-models", true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.yaml");
+            std::fs::write(
+                &path,
+                format!(
+                    "extensions:\n  {stored_key}:\n    enabled: {enabled}\n    type: stdio\n    \
+                     name: models\n    description: the lab's model zoo\n    cmd: lab-models\n    \
+                     args: [--serve]\n    timeout: 45\n    bundled: false\n"
+                ),
+            )
+            .unwrap();
+            let config =
+                Config::new_with_file_secrets(path.clone(), dir.path().join("secrets.yaml"))
+                    .unwrap();
+            let stored = || {
+                config
+                    .get_persisted_param::<IndexMap<String, ExtensionEntry>>(EXTENSIONS_CONFIG_KEY)
+                    .unwrap()
+            };
+            let theirs = stored()[stored_key].clone();
+            assert!(matches!(theirs.config, ExtensionConfig::Stdio { .. }));
+
+            for read in ["the first read", "a later read"] {
+                let map = configured_extensions_map_in(&config, true);
+                assert_eq!(map.get(stored_key), Some(&theirs), "{read}");
+                assert!(!holds_platform(&map, "models"), "{read}");
+            }
+
+            let (mut map, original) = extensions_for_write_in(&config).unwrap();
+            map.get_mut("developer").expect("a bundled entry").enabled = false;
+            try_save_extensions_map_in(&config, map, &original).unwrap();
+
+            let on_disk = stored();
+            assert!(!on_disk["developer"].enabled, "the write happened");
+            assert_eq!(on_disk.get(stored_key), Some(&theirs), "the write kept it");
+            assert!(!holds_platform(&on_disk, "models"));
+            assert!(on_disk.contains_key("skills"), "the write saved the rest");
+        }
+    }
+
+    /// A `models` row this build cannot read (a newer Biorouter's, or hand-written) is the
+    /// person's too: a read offers no Model setup in its place, and an unrelated extension
+    /// write carries the row over as it stands instead of failing.
+    #[test]
+    fn an_unreadable_models_row_is_left_alone_and_never_blocks_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "extensions:\n  models:\n    enabled: true\n    type: a_kind_of_the_future\n    \
+             name: models\n",
+        )
+        .unwrap();
+        let config = Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+        let row = || -> serde_yaml::Value {
+            config
+                .get_persisted_param::<Mapping>(EXTENSIONS_CONFIG_KEY)
+                .unwrap()["models"]
+                .clone()
+        };
+        let theirs = row();
+
+        let map = configured_extensions_map_in(&config, true);
+        assert!(!map.contains_key("models"), "{:?}", map["models"]);
+        assert!(map.contains_key("skills"));
+
+        let (mut map, original) = extensions_for_write_in(&config).unwrap();
+        map.get_mut("developer").expect("a bundled entry").enabled = false;
+        try_save_extensions_map_in(&config, map, &original).unwrap();
+        assert_eq!(row(), theirs);
+        assert!(!configured_extensions_map_in(&config, true)["developer"].enabled);
+    }
+
+    /// What the readers make of it, against a person's own `models`: the name is that
+    /// extension's at every door, it loads into new chats, and Model setup is not on for them.
+    #[tokio::test]
+    async fn the_doors_and_new_chats_read_a_persons_own_models_as_theirs() {
+        use crate::agents::person_tools::{attach_refusal, test_clients, PersonCapability};
+        const MODELS: PersonCapability = PersonCapability::Models;
+        let bundled = crate::agents::extension_manager::resolve_bundled_extension;
+
+        crate::config::with_config_overrides(test_clients::configured([]), async {
+            assert!(MODELS.on_for_new_chats());
+            assert!(bundled("models").is_some());
+            assert!(attach_refusal("models").is_some());
+        })
+        .await;
+
+        let theirs = test_clients::persons_own(MODELS);
+        crate::config::with_config_overrides(test_clients::configured([theirs.clone()]), async {
+            assert!(!MODELS.on_for_new_chats());
+            assert!(bundled("models").is_none());
+            assert!(attach_refusal("models").is_none());
+            let held: Vec<ExtensionConfig> = get_enabled_extensions()
+                .into_iter()
+                .filter(|config| config.key() == "models")
+                .collect();
+            assert_eq!(held, [theirs], "new chats load theirs, once");
+        })
+        .await;
     }
 }
 
