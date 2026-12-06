@@ -666,3 +666,56 @@ describe('BrowseSkillsModal — what another window installed', () => {
     });
   });
 });
+
+/// BAAM skill updates (docs/extensions/skill-updates.md): a row is installed when an installed
+/// folder's receipt names its registry id, whatever the folder or display name; and a row whose
+/// update waits for the person offers Update in place of the disabled checkbox's install.
+describe('BrowseSkillsModal — receipts and waiting updates', () => {
+  const renamed = { ...skill, id: 'r-scripting', name: 'R scripting' };
+
+  async function openWith(props: {
+    installedRegistryIds?: Set<string>;
+    waitingByRegistryId?: Map<string, string>;
+    onUpdate?: (installId: string) => void;
+  }) {
+    mocks.loadRegistry.mockResolvedValue({
+      registry: { version: 1, skills: [renamed] },
+      live: true,
+      fetchedAt: '2026-12-05T00:00:00Z',
+    });
+    const user = userEvent.setup();
+    render(
+      <BrowseSkillsModal
+        onClose={vi.fn()}
+        onInstalled={vi.fn()}
+        installedIds={new Set(['my-r-copy'])}
+        {...props}
+      />
+    );
+    await screen.findByText('R scripting', { selector: 'span' });
+    return { user };
+  }
+
+  it('matches an install by the registry id its receipt names', async () => {
+    await openWith({ installedRegistryIds: new Set(['r-scripting']) });
+    expect(rowCheckbox('R scripting')).toBeDisabled();
+  });
+
+  it('leaves a row installable when no receipt or name matches it', async () => {
+    await openWith({ installedRegistryIds: new Set(['another-skill']) });
+    expect(rowCheckbox('R scripting')).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Update R scripting' })).toBeNull();
+  });
+
+  it('offers Update on an installed row whose update waits, by its install id', async () => {
+    const onUpdate = vi.fn();
+    const { user } = await openWith({
+      installedRegistryIds: new Set(['r-scripting']),
+      waitingByRegistryId: new Map([['r-scripting', 'r-scripting-2']]),
+      onUpdate,
+    });
+    await user.click(screen.getByRole('button', { name: 'Update R scripting' }));
+    expect(onUpdate).toHaveBeenCalledWith('r-scripting-2');
+    expect(installRegistrySkill).not.toHaveBeenCalled();
+  });
+});

@@ -347,6 +347,7 @@ test('only the four crates are scanned, and the allowed paths are not reported',
     'ui/desktop/src/g.ts': line,
     'crates/biorouter/src/privacy/registry_private.rs': line,
     'crates/biorouter/src/config/extension_renames.json': line,
+    'crates/biorouter/src/agents/skill_package/legacy_trees.json': line,
     'crates/biorouter/src/agents/builtin_skills/example/SKILL.md': line,
     'crates/biorouter/src/agents/builtin_skills/mod.rs': line,
   });

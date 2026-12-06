@@ -65,6 +65,7 @@ use serde::{Deserialize, Serialize};
 
 use super::session_skills::{OverrideMatch, SessionSkillOverride};
 use super::skill_credits::SkillCredit;
+use super::skill_package::update::BaamSummary;
 use super::skill_redirects::{CarriedChoice, Expanded, Redirects};
 use super::skills_extension::{self, Skill};
 use crate::config::paths::Paths;
@@ -321,6 +322,11 @@ pub struct CatalogSkill {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub credits_file: Option<PathBuf>,
+    /// Where this skill came from in BAAM and where its updates stand, when
+    /// its own folder carries a BAAM receipt (a single skill, or a component
+    /// installed on its own). A bundle member's summary is on its bundle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baam: Option<BaamSummary>,
 }
 
 /// A directory of skills installed and removed as one unit.
@@ -379,6 +385,10 @@ pub struct CatalogBundle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub credits_file: Option<PathBuf>,
+    /// Where this bundle came from in BAAM and where its updates stand, when
+    /// its folder carries a BAAM receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baam: Option<BaamSummary>,
 }
 
 /// The part of an installed package's record the interface needs. The full
@@ -517,6 +527,9 @@ pub struct SkillCatalog {
     credits_files: HashMap<String, PathBuf>,
     /// (path, mtime) pairs whose change means this snapshot is stale.
     watched: Vec<(PathBuf, Option<SystemTime>)>,
+    /// The BAAM summary of each receipt-bearing folder in Biorouter's own
+    /// root, by folder path, read once per scan.
+    baam: HashMap<PathBuf, BaamSummary>,
 }
 
 #[derive(Debug, Clone)]
@@ -657,6 +670,12 @@ impl SkillCatalog {
             })
             .collect();
 
+        let update_env = crate::agents::skill_package::update::UpdateEnv::biorouter();
+        let baam = crate::agents::skill_package::update::summaries(&update_env)
+            .into_iter()
+            .map(|(id, summary)| (update_env.root.join(id), summary))
+            .collect();
+
         Self {
             generation,
             roots,
@@ -665,6 +684,7 @@ impl SkillCatalog {
             root_sources,
             credits_files,
             watched,
+            baam,
         }
     }
 
@@ -739,6 +759,7 @@ impl SkillCatalog {
                     credit: credit.credit,
                     curated_by: credit.curated_by,
                     credits_file,
+                    baam: self.baam.get(&skill.directory).cloned(),
                 }
             })
             .collect();
@@ -786,6 +807,7 @@ impl SkillCatalog {
                     credit: credit.credit,
                     curated_by: credit.curated_by,
                     credits_file: record.credits_file.clone(),
+                    baam: self.baam.get(&record.directory).cloned(),
                 }
             })
             .collect();

@@ -186,8 +186,12 @@ function LimitRow({
   const progressLines = limits ? monthProgressLines(limits, progress, showCosts) : [];
 
   return (
-    <div data-testid={`usage-limit-row-${which}`}>
+    <div
+      data-testid={`usage-limit-row-${which}`}
+      data-setting-id={which === 'monthly' ? 'usage.monthly_limit' : 'usage.chat_default_limit'}
+    >
       <SettingRow
+        data-setting-id={which === 'monthly' ? 'usage.monthly_limit' : 'usage.chat_default_limit'}
         label={label}
         help={help}
         value={limits ? configuredLimitReading(limits, which) : copy.pending}

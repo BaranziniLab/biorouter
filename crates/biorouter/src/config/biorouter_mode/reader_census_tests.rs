@@ -177,6 +177,20 @@ const READERS: &[Reader] = &[
         effect: "Only the label (\"Mode\") Configuration > Edit shows beside the key; it \
                  reads no value.",
     },
+    Reader {
+        file: "ui/desktop/src/settings/registry.generated.ts",
+        function: "SETTINGS_REGISTRY",
+        reads: Reads::Display,
+        effect: "The generated settings registry names the key as where the Approval mode \
+                 setting is stored; it reads no value.",
+    },
+    Reader {
+        file: "ui/desktop/src/settings/registry.generated.ts",
+        function: "CONFIG_KEY_SETTINGS",
+        reads: Reads::Display,
+        effect: "Maps the key to its settings registry id, which a Settings row carries as \
+                 `data-setting-id`; it reads no value.",
+    },
 ];
 
 /// Files that may never read the configuration's mode, with the reason. The
@@ -287,6 +301,8 @@ fn readers_in_other_source(root: &Path) -> BTreeMap<(String, String), Vec<usize>
                     "node_modules" | ".venv" | "venv" | "__pycache__" | "dist" | "build" | "tests"
                 ) && rel != "ui/desktop/src/web"
                     && rel != "ui/desktop/src/bin"
+                    // Support code only the test suites load.
+                    && rel != "ui/desktop/src/test"
             });
         for entry in walk {
             let entry = entry.expect("the census must not silently skip an unreadable directory");

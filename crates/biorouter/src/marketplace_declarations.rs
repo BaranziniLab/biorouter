@@ -25,6 +25,15 @@
 //!   catalog keeps applying until the process ends (the next process starts
 //!   from the copies on disk), and a row that shipped in a release is never
 //!   lost before the next release.
+//! - `skills`, the release of every BAAM skill: its version, the SHA-256 of
+//!   its one release asset, its kind, its status and, for a superseded skill,
+//!   what replaces it ([`skill_release`]). The address is never read from the
+//!   document: it is derived from the id ([`skill_release_address`]), and a
+//!   row naming any other address is dropped. The skill update engine
+//!   (`agents::skill_package::update`) acts only on a live copy it fetched in
+//!   the last 25 hours ([`current_load`]); a last good or embedded copy is shown
+//!   but never acted on. A malformed `skills` value drops the skill rows and
+//!   nothing else, so the credential rows never depend on it.
 //!
 //! The reader is tolerant where the registry is strict. Unknown fields are
 //! ignored; a row whose known fields fail the floors is dropped alone and
@@ -42,6 +51,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, RwLock};
+use std::time::SystemTime;
 
 use biorouter_mcp::secret_guard::declared::{self, CredentialRow, DocumentRefusal};
 use serde_json::{Map, Value};
@@ -59,6 +69,12 @@ pub const DECLARATIONS_URL: &str = "https://biorouter.ucsf.edu/declarations.json
 pub const MAX_TOOLS_PER_ROW: usize = 512;
 pub const MAX_TOOL_NAME_CHARS: usize = 128;
 pub const MAX_EXACT_VERSION_CHARS: usize = 64;
+pub const MAX_SKILL_ROWS: usize = 4096;
+pub const MAX_COMPONENTS_PER_BUNDLE: usize = 512;
+/// Where every BAAM skill release lives. The tag is `skill-<id>` and the asset
+/// `<id>.zip`; nothing else is ever downloaded as a BAAM skill update.
+pub const SKILL_RELEASES: &str =
+    "https://github.com/BaranziniLab/biorouter-skills/releases/download";
 
 /// What a tool does, as a tool kinds row declares it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +93,75 @@ pub struct ToolKindRow {
     pub tools: BTreeMap<String, ToolKind>,
 }
 
+/// Whether a BAAM skill release is one skill or a bundle of several.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillReleaseKind {
+    Skill,
+    Bundle,
+}
+
+/// Where a BAAM skill stands in the catalog.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillReleaseStatus {
+    Active,
+    Superseded,
+    Retired,
+}
+
+/// What replaces a superseded skill: another BAAM skill, or a skill Biorouter
+/// ships (`builtin:<name>`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillReplacement {
+    Catalog(String),
+    Builtin(String),
+}
+
+impl SkillReplacement {
+    /// The form the document writes it in.
+    pub fn as_declared(&self) -> String {
+        match self {
+            Self::Catalog(id) => id.clone(),
+            Self::Builtin(name) => format!("builtin:{name}"),
+        }
+    }
+}
+
+/// One BAAM skill release, as the declarations document states it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillRelease {
+    pub id: String,
+    pub version: semver::Version,
+    /// The SHA-256 of the asset at [`skill_release_address`], lowercase hex.
+    pub sha256: String,
+    pub kind: SkillReleaseKind,
+    pub status: SkillReleaseStatus,
+    /// Set only while `status` is [`SkillReleaseStatus::Superseded`].
+    pub replacement: Option<SkillReplacement>,
+    /// A bundle's component names, sorted; empty for a skill.
+    pub components: Vec<String>,
+}
+
+impl SkillRelease {
+    /// The one address this release is downloaded from.
+    pub fn address(&self) -> String {
+        skill_release_address(&self.id)
+    }
+}
+
+/// A BAAM skill id: the catalog id rule.
+pub fn is_skill_release_id(id: &str) -> bool {
+    declared::is_catalog_id(id)
+}
+
+/// The one address a BAAM skill's release asset is downloaded from, built from
+/// the id alone. `landing/scripts/lib/declarations.mjs` builds the same string
+/// and the shared case table holds the two together.
+pub fn skill_release_address(id: &str) -> String {
+    format!("{SKILL_RELEASES}/skill-{id}/{id}.zip")
+}
+
 /// What the catalog declares about one extension id.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ExtensionDeclaration {
@@ -89,6 +174,7 @@ pub struct Declarations {
     pub extensions: BTreeMap<String, ExtensionDeclaration>,
     pub tool_kinds: Vec<ToolKindRow>,
     pub credentials: Vec<CredentialRow>,
+    pub skills: BTreeMap<String, SkillRelease>,
 }
 
 impl Declarations {
@@ -101,6 +187,7 @@ impl Declarations {
             extensions: extension_entries(&document),
             tool_kinds: tool_kind_rows_of(&document),
             credentials: declared::credential_rows(&document),
+            skills: skill_rows_of(&document),
         })
     }
 
@@ -108,6 +195,138 @@ impl Declarations {
     pub fn min_biorouter(&self, id: &str) -> Option<&semver::Version> {
         self.extensions.get(id)?.min_biorouter.as_ref()
     }
+
+    /// The release declared for a BAAM skill id.
+    pub fn skill_release(&self, id: &str) -> Option<&SkillRelease> {
+        self.skills.get(id)
+    }
+}
+
+fn skill_rows_of(document: &Map<String, Value>) -> BTreeMap<String, SkillRelease> {
+    let Some(value) = document.get("skills") else {
+        return BTreeMap::new();
+    };
+    let Value::Object(rows) = value else {
+        declared::log_dropped_once("skills", "*", "skills");
+        return BTreeMap::new();
+    };
+    if rows.len() > MAX_SKILL_ROWS {
+        declared::log_dropped_once("skills", "*", "skill_rows");
+        return BTreeMap::new();
+    }
+    let mut kept: BTreeMap<String, SkillRelease> = rows
+        .iter()
+        .filter_map(|(id, row)| match skill_row(id, row) {
+            Ok(release) => Some((id.clone(), release)),
+            Err(reason) => {
+                declared::log_dropped_once("skills", id, reason);
+                None
+            }
+        })
+        .collect();
+    // A replacement must be something a person can switch to: an active row of
+    // this same document, or a skill Biorouter ships. Anything else reads as
+    // retired, so the skill stays installed and nothing is switched.
+    let active: std::collections::BTreeSet<String> = kept
+        .values()
+        .filter(|release| release.status == SkillReleaseStatus::Active)
+        .map(|release| release.id.clone())
+        .collect();
+    for release in kept.values_mut() {
+        if let Some(SkillReplacement::Catalog(target)) = &release.replacement {
+            if !active.contains(target) {
+                declared::log_dropped_once("skills", &release.id, "replacement-target");
+                release.status = SkillReleaseStatus::Retired;
+                release.replacement = None;
+            }
+        }
+    }
+    kept
+}
+
+fn skill_replacement(value: &str) -> Option<SkillReplacement> {
+    match value.strip_prefix("builtin:") {
+        Some(name) if declared::is_catalog_id(name) => {
+            Some(SkillReplacement::Builtin(name.to_owned()))
+        }
+        Some(_) => None,
+        None if declared::is_catalog_id(value) => Some(SkillReplacement::Catalog(value.to_owned())),
+        None => None,
+    }
+}
+
+/// One `skills` row, judged in the case table's order: id, entry, version,
+/// sha256, kind, status, replacement, components, download. Unknown fields are
+/// ignored.
+pub fn skill_row(id: &str, value: &Value) -> Result<SkillRelease, &'static str> {
+    if !declared::is_catalog_id(id) {
+        return Err("id");
+    }
+    let Value::Object(row) = value else {
+        return Err("entry");
+    };
+    let version = match row.get("version") {
+        Some(Value::String(version)) if is_plain_version(version) => {
+            semver::Version::parse(version).map_err(|_| "version")?
+        }
+        _ => return Err("version"),
+    };
+    let sha256 = match row.get("sha256") {
+        Some(Value::String(digest)) if is_sha256(digest) => digest.clone(),
+        _ => return Err("sha256"),
+    };
+    let kind = match row.get("kind").and_then(Value::as_str) {
+        Some("skill") => SkillReleaseKind::Skill,
+        Some("bundle") => SkillReleaseKind::Bundle,
+        _ => return Err("kind"),
+    };
+    let status = match row.get("status").and_then(Value::as_str) {
+        Some("active") => SkillReleaseStatus::Active,
+        Some("superseded") => SkillReleaseStatus::Superseded,
+        Some("retired") => SkillReleaseStatus::Retired,
+        _ => return Err("status"),
+    };
+    let replacement = match (status, row.get("replacement")) {
+        (SkillReleaseStatus::Superseded, Some(Value::String(target))) if target != id => {
+            Some(skill_replacement(target).ok_or("replacement")?)
+        }
+        (SkillReleaseStatus::Superseded, _) => return Err("replacement"),
+        (_, None) => None,
+        (_, Some(_)) => return Err("replacement"),
+    };
+    let components = match (kind, row.get("components")) {
+        (SkillReleaseKind::Bundle, Some(Value::Array(names)))
+            if names.len() <= MAX_COMPONENTS_PER_BUNDLE =>
+        {
+            let mut out = Vec::with_capacity(names.len());
+            for name in names {
+                match name.as_str() {
+                    Some(name) if declared::is_catalog_id(name) => out.push(name.to_owned()),
+                    _ => return Err("components"),
+                }
+            }
+            out.sort();
+            out.dedup();
+            out
+        }
+        (SkillReleaseKind::Bundle, _) => return Err("components"),
+        (SkillReleaseKind::Skill, None) => Vec::new(),
+        (SkillReleaseKind::Skill, Some(_)) => return Err("components"),
+    };
+    match row.get("download") {
+        None => {}
+        Some(Value::String(address)) if *address == skill_release_address(id) => {}
+        Some(_) => return Err("download"),
+    }
+    Ok(SkillRelease {
+        id: id.to_owned(),
+        version,
+        sha256,
+        kind,
+        status,
+        replacement,
+        components,
+    })
 }
 
 fn extension_entries(document: &Map<String, Value>) -> BTreeMap<String, ExtensionDeclaration> {
@@ -293,6 +512,24 @@ pub fn is_exact_version(value: &str) -> bool {
 pub struct DeclarationsLoad {
     pub declarations: Arc<Declarations>,
     pub source: MarketplaceCatalogSource,
+    /// When a live copy was fetched; `None` for a last good or embedded copy.
+    pub fetched_at: Option<SystemTime>,
+}
+
+impl DeclarationsLoad {
+    /// A live copy fetched no longer than `within` ago: the only copy the skill
+    /// update engine acts on.
+    pub fn is_live_within(&self, within: std::time::Duration) -> bool {
+        self.source == MarketplaceCatalogSource::Live
+            && self.fetched_at.is_some_and(|at| {
+                SystemTime::now()
+                    .duration_since(at)
+                    .map(|age| age <= within)
+                    // A fetch time in the future means the clock moved back;
+                    // the copy is still the one just fetched.
+                    .unwrap_or(true)
+            })
+    }
 }
 
 /// The copy this release embeds, parsed once.
@@ -315,10 +552,12 @@ fn first_use_from(cache_path: &Path, embedded: &Arc<Declarations>) -> Declaratio
         Some(declarations) => DeclarationsLoad {
             declarations: Arc::new(declarations),
             source: MarketplaceCatalogSource::LastGood,
+            fetched_at: None,
         },
         None => DeclarationsLoad {
             declarations: Arc::clone(embedded),
             source: MarketplaceCatalogSource::Embedded,
+            fetched_at: None,
         },
     }
 }
@@ -340,6 +579,7 @@ async fn load_with(
     {
         Ok((declarations, source)) => DeclarationsLoad {
             declarations: Arc::new(declarations),
+            fetched_at: (source == MarketplaceCatalogSource::Live).then(SystemTime::now),
             source,
         },
         Err(refusal) => {
@@ -347,6 +587,7 @@ async fn load_with(
             DeclarationsLoad {
                 declarations: Arc::new(Declarations::default()),
                 source: MarketplaceCatalogSource::Embedded,
+                fetched_at: None,
             }
         }
     }
@@ -371,19 +612,37 @@ fn install(load: DeclarationsLoad) -> DeclarationsLoad {
 
 /// The loaded document, reading the last good copy once at first use.
 fn loaded() -> Arc<Declarations> {
+    current_load().declarations
+}
+
+/// The loaded document with where it came from and when a live copy was
+/// fetched, reading the last good copy once at first use.
+pub fn current_load() -> DeclarationsLoad {
     if let Some(current) = LOADED
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .as_ref()
     {
-        return Arc::clone(&current.declarations);
+        return current.clone();
     }
     let first = first_use_from(&Paths::in_state_dir(LAST_GOOD_SUBPATH), &EMBEDDED);
     let mut slot = LOADED
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     // Another thread may have installed a document meanwhile; it stands.
-    Arc::clone(&slot.get_or_insert(first).declarations)
+    slot.get_or_insert(first).clone()
+}
+
+/// Set once the first [`refresh`] of this process has finished, whatever it
+/// found, so a caller started beside the daemon can reuse that fetch.
+static FIRST_REFRESH: LazyLock<tokio::sync::watch::Sender<bool>> =
+    LazyLock::new(|| tokio::sync::watch::channel(false).0);
+
+/// Wait until the first [`refresh`] of this process has finished.
+pub async fn first_refresh_done() {
+    let mut seen = FIRST_REFRESH.subscribe();
+    // An error means the sender is gone, which a static never is.
+    let _ = seen.wait_for(|done| *done).await;
 }
 
 /// Fetch the published document once, make it the loaded one, and declare
@@ -398,6 +657,7 @@ pub async fn refresh() -> MarketplaceCatalogSource {
     };
     let standing = install(load);
     declare_loaded(&standing);
+    FIRST_REFRESH.send_replace(true);
     standing.source
 }
 
@@ -423,6 +683,11 @@ pub fn spawn_refresh() {
 /// document. Used only to refuse before download.
 pub fn min_biorouter(id: &str) -> Option<semver::Version> {
     loaded().min_biorouter(id).cloned()
+}
+
+/// The release declared for a BAAM skill id, from the loaded document.
+pub fn skill_release(id: &str) -> Option<SkillRelease> {
+    loaded().skill_release(id).cloned()
 }
 
 /// The tool kinds rows of the embedded copy and of the loaded document, kept

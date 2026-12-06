@@ -1769,6 +1769,22 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
             decision_reason,
         );
     }
+    // BAAM skills follow their releases for a person who only uses the
+    // terminal too (docs/extensions/skill-updates.md): one dim line about any
+    // skill that waits for them, then the daemon's run, in process and silent,
+    // at the daemon's cadence and between this session's turns.
+    // Not for `--no-session`, whose private store must stay the only one it
+    // writes, and not for scripted runs.
+    if session_config.interactive
+        && !session_config.no_session
+        && !session_config.quiet
+        && session_config.output_format == "text"
+    {
+        crate::commands::skill::start_session_skill_updates(
+            session_manager.clone(),
+            session.agent.clone(),
+        );
+    }
     session
 }
 

@@ -62,7 +62,11 @@ export function NeverOpenTabsRow() {
   };
 
   return (
-    <SettingRow label={generalCopy.announceOnly} help={generalCopy.announceOnlyHelp}>
+    <SettingRow
+      data-setting-id="general.never_open_tabs"
+      label={generalCopy.announceOnly}
+      help={generalCopy.announceOnlyHelp}
+    >
       <StoredSwitch
         checked={announceOnly ?? null}
         onCheckedChange={(next) => void onToggle(next)}
@@ -103,7 +107,11 @@ export function OpenSubagentTabsRow() {
   };
 
   return (
-    <SettingRow label={generalCopy.openSubagentTabs} help={generalCopy.openSubagentTabsHelp}>
+    <SettingRow
+      data-setting-id="general.open_subagent_tabs"
+      label={generalCopy.openSubagentTabs}
+      help={generalCopy.openSubagentTabsHelp}
+    >
       <StoredSwitch checked={openTabs ?? null} onCheckedChange={(next) => void onToggle(next)} />
     </SettingRow>
   );

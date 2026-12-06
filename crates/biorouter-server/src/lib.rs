@@ -13,6 +13,7 @@ pub mod launch;
 pub mod native_client;
 pub mod openapi;
 pub mod routes;
+pub mod skill_updates;
 pub mod state;
 pub mod tunnel;
 pub mod turn_stream;

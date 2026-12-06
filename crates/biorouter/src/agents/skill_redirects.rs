@@ -717,7 +717,11 @@ fn carried_level<'r>(
 /// content, and resolving to it would switch, load and inline it under the old
 /// name with a notice that looks right. So a target whose bundle is missing,
 /// or older than the move, resolves to nothing and says which.
-fn bundle_member(bundle: &str, part: &str, skills: &HashMap<String, Skill>) -> Option<String> {
+pub(crate) fn bundle_member(
+    bundle: &str,
+    part: &str,
+    skills: &HashMap<String, Skill>,
+) -> Option<String> {
     let in_bundle = |skill: &Skill| skill.bundle_name.as_deref() == Some(bundle);
     if skills.get(part).is_some_and(in_bundle) {
         return Some(part.to_string());
@@ -1080,6 +1084,38 @@ pub async fn keep_choices_through_removal(
         }
     }
     kept
+}
+
+/// Before a superseded skill's folder becomes its redirect stub (the BAAM
+/// switch, `skill_package::update`), pin every choice saved under its names
+/// onto the replacement, machine-wide and in every chat, by the rule the stub
+/// will then apply at read time.
+///
+/// `targets` maps each skill name the stub release carries to the
+/// `superseded_by` target its `SKILL.md` names. The stub the folder will hold
+/// is built here from `current` (the catalog with the replacement already
+/// installed) and run through [`keep_choices_through_removal`], so the rule
+/// and its one sweep are written once: a choice already naming the
+/// replacement wins, and a removal wins over an add. The pins agree with what
+/// the stub then carries, and outlast it if it is later deleted by hand.
+pub async fn keep_choices_through_switch(
+    session_manager: &crate::session::SessionManager,
+    current: &HashMap<String, Skill>,
+    directory: &Path,
+    targets: &BTreeMap<String, String>,
+) -> KeptChoices {
+    let mut before = current.clone();
+    for skill in before.values_mut() {
+        if !skill.directory.starts_with(directory) {
+            continue;
+        }
+        if let Some(target) = targets.get(&skill.metadata.name) {
+            skill.metadata.superseded_by = Some(target.clone());
+            skill.metadata.retired = false;
+        }
+    }
+    let after = without_directory(&before, directory);
+    keep_choices_through_removal(session_manager, &before, &after).await
 }
 
 /// The skills of `skills` that would remain once `directory` is gone.

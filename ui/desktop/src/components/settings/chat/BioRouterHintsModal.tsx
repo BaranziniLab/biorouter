@@ -78,6 +78,7 @@ export const BioRouterHintsModal = ({
 
   return (
     <ModalShell
+      data-setting-id="elsewhere.project_hints"
       open
       onOpenChange={(open) => setIsBioRouterHintsModalOpen(open)}
       size="lg"

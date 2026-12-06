@@ -57,6 +57,7 @@ export function AutoCompactionRow() {
 
   return (
     <SettingRow
+      data-setting-id="contexts.auto_compaction"
       label="Default auto-compaction (%)"
       help="Chats inherit this percentage of the model’s context window unless they set their own. Set it to 0 to turn automatic compaction off by default."
       status={error}

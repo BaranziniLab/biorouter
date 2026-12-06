@@ -142,6 +142,7 @@ export function ProviderProfileDialog({
     : 'This removes the settings and credentials saved for this profile.';
   return (
     <ModalShell
+      data-setting-id="elsewhere.providers"
       open
       onOpenChange={(open) => {
         if (!open && !busyRef.current) onClose();

@@ -10,6 +10,9 @@ vi.mock('../toasts', () => ({
   toastWarning: (...a: unknown[]) => toastWarning(...a),
   toastService: { success: (...a: unknown[]) => success(...a) },
 }));
+// The BAAM skill notices are their own source over HTTP, pinned in
+// skills/skillUpdateNotices.test.tsx; these tests cover the extension channel.
+vi.mock('./skills/skillUpdateNotices', () => ({ useSkillUpdateNotices: () => {} }));
 
 const acceptUnpinned = vi.fn();
 

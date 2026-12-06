@@ -1344,6 +1344,8 @@ const CODING_AGENT_BRIDGE_ALLOWED_SKILLS_TOOLS: &[&str] = &[
     "skills__importSkillPackage",
     "skills__removeSkillPackage",
     "skills__setSkillEnabled",
+    "skills__checkSkillUpdates",
+    "skills__updateSkills",
 ];
 
 const CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS: &[&str] = &[
@@ -20055,6 +20057,7 @@ mod tests {
             "skills__installMarketplaceSkill",
             "skills__importSkillPackage",
             "skills__removeSkillPackage",
+            "skills__updateSkills",
             "skills__hotLoadSkill",
             "skills__hotUnloadSkill",
         ] {

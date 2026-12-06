@@ -11,7 +11,11 @@ vi.mock('../../api', () => ({
   installSkillPackage: (...args: unknown[]) => mocks.installSkillPackage(...args),
 }));
 
-const skill = { name: 'single-cell', download: 'https://example/x.zip' } as RegistrySkill;
+const skill = {
+  id: 'single-cell',
+  name: 'single-cell',
+  download: 'https://example/x.zip',
+} as RegistrySkill;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -26,6 +30,11 @@ describe('installRegistrySkill', () => {
    * repository URL, a local ZIP and the CLI do. It used to be extracted by the
    * renderer and written file by file, so a multi-skill asset got the same
    * flattening a pasted URL did.
+   */
+  /**
+   * The daemon fetches the release from its pinned address and checks the
+   * digest BAAM publishes; the renderer only names the id. A download in the
+   * main process gave the daemon a bare file and no way to tell it was BAAM's.
    */
   it('installs through the shared importer rather than unzipping in the renderer', async () => {
     mocks.installSkillPackage.mockResolvedValue({
@@ -44,8 +53,9 @@ describe('installRegistrySkill', () => {
       ],
     });
     expect(mocks.installSkillPackage.mock.calls[0][0].body).toEqual({
-      filePath: '/tmp/single-cell.zip',
+      registryId: 'single-cell',
     });
+    expect(mocks.downloadRegistryAsset).not.toHaveBeenCalled();
   });
 
   /// A marketplace package is ONE installed unit holding several skills. The
@@ -63,13 +73,6 @@ describe('installRegistrySkill', () => {
     expect(result.installed).toEqual([
       { name: 'single-cell', kind: 'bundle', skills: components, replaced: false },
     ]);
-  });
-
-  it('reports a download failure without calling the importer', async () => {
-    mocks.downloadRegistryAsset.mockResolvedValue({ error: 'network down' });
-    const result = await installRegistrySkill(skill);
-    expect(result).toEqual({ ok: false, name: 'single-cell', error: 'network down' });
-    expect(mocks.installSkillPackage).not.toHaveBeenCalled();
   });
 
   it('surfaces an ambiguous asset as a question rather than resolving it', async () => {
@@ -96,40 +99,6 @@ describe('installRegistrySkill', () => {
     mocks.installSkillPackage.mockRejectedValue(new Error('disk full'));
     const result = await installRegistrySkill(skill);
     expect(result).toEqual({ ok: false, name: 'single-cell', error: 'disk full' });
-  });
-
-  /// `biorouter serve` answers the download with BOTH keys, one of them null.
-  /// `'error' in dl` read that as a failure, so in a browser no Browse install
-  /// ever reached the importer: "Alignment: failed", and nothing installed.
-  it("installs when the download answers with a path and a null error (serve's shape)", async () => {
-    mocks.downloadRegistryAsset.mockResolvedValue({
-      path: '/tmp/biorouter-registry/ab12/single-cell.zip',
-      error: null,
-    });
-    mocks.installSkillPackage.mockResolvedValue({
-      data: { status: 'installed', preview: {}, installed: [] },
-    });
-    const result = await installRegistrySkill(skill);
-    expect(result.ok).toBe(true);
-    expect(mocks.installSkillPackage.mock.calls[0][0].body).toEqual({
-      filePath: '/tmp/biorouter-registry/ab12/single-cell.zip',
-    });
-  });
-
-  it('reports a failed download in either shape, with a sentence', async () => {
-    mocks.downloadRegistryAsset.mockResolvedValue({
-      path: null,
-      error: 'Download failed: HTTP 404',
-    });
-    expect(await installRegistrySkill(skill)).toEqual({
-      ok: false,
-      name: 'single-cell',
-      error: 'Download failed: HTTP 404',
-    });
-    // An unreachable daemon: the browser shim has no body at all.
-    mocks.downloadRegistryAsset.mockResolvedValue(null);
-    expect((await installRegistrySkill(skill)).error).toBe('Could not download single-cell');
-    expect(mocks.installSkillPackage).not.toHaveBeenCalled();
   });
 
   /// The generated client throws the response BODY, and this route answers a

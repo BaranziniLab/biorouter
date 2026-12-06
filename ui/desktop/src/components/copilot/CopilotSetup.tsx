@@ -409,7 +409,12 @@ export function CopilotSetupPanel({ setup }: { setup: CopilotSetupState }) {
   return (
     <>
       {expanded && runtime && (
-        <Note id={COPILOT_SETUP_PANEL_ID} unclamped className="br-enter mx-3 mb-2 mt-1">
+        <Note
+          id={COPILOT_SETUP_PANEL_ID}
+          data-setting-id="elsewhere.copilot_setup"
+          unclamped
+          className="br-enter mx-3 mb-2 mt-1"
+        >
           <div className="space-y-2">
             <CopilotRuntimeDetails runtime={runtime} onRuntime={adopt} />
             <PermissionCheckButton

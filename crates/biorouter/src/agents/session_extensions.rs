@@ -32,6 +32,7 @@ pub fn tool_catalog_mutation(tool_name: &str) -> Option<ToolCatalogMutation> {
         "skills__installMarketplaceSkill"
         | "skills__importSkillPackage"
         | "skills__removeSkillPackage"
+        | "skills__updateSkills"
         | "skills__setSkillEnabled"
         // The retired pair still dispatches, so it still mutates the catalog.
         | "skills__hotLoadSkill"

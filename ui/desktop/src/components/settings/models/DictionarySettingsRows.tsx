@@ -63,6 +63,7 @@ export default function DictionarySettingsRows({
       data-testid="settings-dictionary"
     >
       <SettingRow
+        data-setting-exempt="opens the Dictionary page"
         label={DICTIONARY_LABELS.title}
         help={dictionaryMessage('MSG-DICTIONARY-HELP')}
         data-testid="speech-dictionary"
@@ -126,6 +127,7 @@ function AgentTermsRow({ settings }: { settings: DictionarySettings }) {
   );
   return (
     <SettingRow
+      data-setting-id="dictionary.agent_terms"
       label={labels.title}
       help={dictionaryMessage('MSG-AGENT-WRITES-HELP')}
       disabled={!authority}
@@ -153,6 +155,7 @@ function SuggestFromChatsRow({ settings }: { settings: DictionarySettings }) {
   const canRaise = settings.authority?.raise_settings.allowed === true;
   return (
     <SettingRow
+      data-setting-id="capabilities.dictionary"
       label={DICTATION_ACTIONS.suggestFromChats}
       help={suggestFromChatsHelp(settings.agent_writes)}
       status={gate.reason ?? undefined}
@@ -176,6 +179,7 @@ function LearnFromChatsRow({ settings }: { settings: DictionarySettings }) {
   const canRaise = settings.authority?.raise_settings.allowed === true;
   return (
     <SettingRow
+      data-setting-id="dictionary.learn_from_chats"
       label={DICTIONARY_LABELS.agentSettings.learnFromChats}
       help={dictionaryMessage('MSG-LEARN-FROM-CHATS-HELP')}
       status={gate.reason ?? undefined}
@@ -206,6 +210,7 @@ function RecentChatsRow() {
   const labels = DICTIONARY_LABELS.scan;
   return (
     <SettingRow
+      data-setting-exempt="runs Find words once"
       label={labels.row}
       help={dictionaryMessage('MSG-SCAN-HELP')}
       status={

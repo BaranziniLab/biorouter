@@ -1995,6 +1995,30 @@ test('a min_biorouter floor names a published stable app release at or below the
   }
 });
 
+test('every skill sits at its one release address, and a superseded skill points at something to switch to', () => {
+  assert.equal(fails(check({}), 'skill-release'), false);
+  const moved = clone(CATALOGS);
+  const row = moved.skills.items.find((r) => r.status === 'active' && r.kind === 'skill');
+  row.release.tag = `v${row.version}`;
+  row.release.asset = 'other.zip';
+  let res = check({ catalogs: moved });
+  assert.ok(failsAt(res, 'skill-release', `tag:${row.id}`));
+  assert.ok(failsAt(res, 'skill-release', `asset:${row.id}`));
+  const dead = clone(CATALOGS);
+  const old = dead.skills.items.find((r) => r.status.startsWith('superseded_by:') && !r.status.startsWith('superseded_by:builtin:'));
+  const target = dead.skills.items.find((r) => r.id === old.status.slice('superseded_by:'.length));
+  target.status = 'retired';
+  res = check({ catalogs: dead });
+  assert.ok(failsAt(res, 'skill-release', `replacement:${old.id}`));
+  const shipped = clone(CATALOGS);
+  const toBuiltin = shipped.skills.items.find((r) => r.status.startsWith('superseded_by:builtin:'));
+  toBuiltin.status = 'superseded_by:builtin:not-a-shipped-skill';
+  assert.ok(failsAt(check({ catalogs: shipped }), 'skill-release', `replacement:${toBuiltin.id}`));
+  const unreleased = clone(CATALOGS);
+  delete unreleased.skills.items[0].release;
+  assert.ok(failsAt(check({ catalogs: unreleased }), 'skill-release', `missing:${unreleased.skills.items[0].id}`));
+});
+
 test('--remote and --released-private check each floor against the app releases; a plain run makes no request', { skip: !!process.env.LANDING_ROOT }, () => {
   const root = mkdtempSync(join(tmpdir(), 'check-catalog-floor-'));
   try {
@@ -2005,7 +2029,7 @@ test('--remote and --released-private check each floor against the app releases;
     row.min_biorouter = '1.2.3';
     writeFileSync(join(dir, 'extensions.json'), `${JSON.stringify(catalogs.extensions, null, 2)}\n`);
     const declarations = join(root, 'declarations.json');
-    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials, skills: catalogs.skills })));
     const args = ['--catalog', dir, '--declarations', declarations];
     const floorFailure = new RegExp(`FAIL \\[released-floor\\] extension ${row.id.replace(/[.]/g, '\\.')}: `);
 
@@ -2058,7 +2082,7 @@ test('the released floor check sends the GitHub token with its API reads only', 
       catalogs.extensions.items.find((r) => r.status === 'active').min_biorouter = '1.2.3';
       writeFileSync(join(dir, 'extensions.json'), `${JSON.stringify(catalogs.extensions, null, 2)}\n`);
       const declarations = join(root, 'declarations.json');
-      writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+      writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials, skills: catalogs.skills })));
       const args = ['--catalog', dir, '--declarations', declarations, '--remote'];
       const isApi = (line) => line.startsWith('https://api.github.com/');
       for (const [env, mark] of [[{ GITHUB_TOKEN: FAKE_TOKEN, GH_TOKEN: undefined }, 'authorization'], [{ GITHUB_TOKEN: undefined, GH_TOKEN: undefined }, 'none']]) {
@@ -2126,7 +2150,7 @@ test('min_biorouter on an extension row is a plain version, and reaches only dec
   const res = check({ catalogs });
   assert.equal(fails(res, 'row', `min_biorouter:${row.id}`), false);
   assert.equal(fails(res, 'registry-keys'), false);
-  const built = buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials });
+  const built = buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials, skills: catalogs.skills });
   assert.deepEqual(built.extensions[row.id], { min_biorouter: '1.95.0' });
   for (const bad of ['v1.95.0', '1.95', '1.95.0-beta', '01.95.0', 1.95]) {
     row.min_biorouter = bad;
@@ -2161,7 +2185,7 @@ test('the committed declarations.json is what the catalogs build, and passes the
   assert.equal(fails(check({ declarationsText: DECLARATIONS }), 'declarations'), false);
   assert.equal(
     DECLARATIONS,
-    serializeDeclarations(buildDeclarations({ extensions: CATALOGS.extensions, credentials: CATALOGS.credentials }))
+    serializeDeclarations(buildDeclarations({ extensions: CATALOGS.extensions, credentials: CATALOGS.credentials, skills: CATALOGS.skills }))
   );
   assert.ok(failsAt(check({ declarationsText: null }), 'declarations', 'missing'));
   assert.ok(failsAt(check({ declarationsText: DECLARATIONS.replace('"format": 1', '"format": 2') }), 'declarations', 'parse'));
@@ -2374,7 +2398,7 @@ test('credentials-approved: the plain command line run checks it and makes no re
     writeFileSync(join(dir, 'credentials.json'), `${JSON.stringify(catalogs.credentials, null, 2)}\n`);
     // A current declarations.json, so the approval is the one thing that fails.
     const declarations = join(root, 'declarations.json');
-    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials, skills: catalogs.skills })));
     const run = cliWithFakeFetch('refuse', '--catalog', dir, '--declarations', declarations);
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.deepEqual(run.urls, [], 'a plain run makes no request');

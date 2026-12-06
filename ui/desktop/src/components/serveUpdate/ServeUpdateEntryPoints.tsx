@@ -101,6 +101,7 @@ export function ServeUpdateSection({ store: given }: { store?: ServeUpdateStore 
     // `serve`, or a daemon started by hand): it updates with its installation.
     return (
       <SettingRow
+        data-setting-id="elsewhere.updates"
         label="Version"
         help={copy.settings.unavailableHelp}
         value={view.status.version ?? undefined}
@@ -118,6 +119,7 @@ export function ServeUpdateSection({ store: given }: { store?: ServeUpdateStore 
         : copy.settings.checkForUpdates;
   return (
     <SettingRow
+      data-setting-id="elsewhere.updates"
       label="Version"
       help={copy.settings.versionHelp}
       value={view.status?.current ?? view.status?.version ?? undefined}
