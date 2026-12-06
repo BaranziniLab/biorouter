@@ -4,15 +4,19 @@ must, on a synthetic tree of fake cargo targets in a temporary folder.
 
 It never touches real caches: the guard runs with --skip-download-caches, its own lock and log,
 and roots limited to the temporary folder. Helper processes (a lock holder, an open-file holder,
-a "running test", a "docker build") are started here and stopped here by pid.
+a "running test") are started here and stopped here by pid.
 
 The --docker checks run the guard against a fake `docker` on PATH that keeps build cache records
 in a JSON file, prints them the way Docker 29.5.3 does (`docker system df -v --format '{{json .}}'`,
 measured 2026-12-06) and records every argv. PATH never holds a real docker during those runs.
+A fake `ps` comes first on PATH too: the guard's process list (`ps -axww -o command=`) is the one
+each check writes, so a real docker build on the machine cannot change the result. Every other ps
+call goes to the real ps.
 
 usage: python3 -I test-resource-guard.py [--keep]    (--keep leaves the temp folder for a look)
 """
 import fcntl
+import importlib.util
 import json
 import os
 import shlex
@@ -99,8 +103,84 @@ else:
 '''
 
 
+# The fake ps. `ps -axww -o command=` (the guard's command_lines) prints the file named by
+# FAKE_PS_COMMANDS, or fails when that file does not exist; any other call runs the real ps.
+FAKE_PS = '''#!/bin/sh
+if [ "$*" = "-axww -o command=" ]; then
+    [ -f "$FAKE_PS_COMMANDS" ] || {{ echo "fake ps: no process list" >&2; exit 1; }}
+    exec {cat} "$FAKE_PS_COMMANDS"
+fi
+exec {ps} "$@"
+'''
+
+# The process list every docker check sees unless it says otherwise. None of these runs a docker
+# build, though each names "build" or "bake" somewhere: a word handed to a container, a path, a
+# flag of another program. The old any-word match counted four of them as builds.
+PROCESSES = [
+    "/sbin/launchd",
+    "/usr/local/bin/docker run --rm img make build",
+    "docker exec web make build",
+    "/usr/local/bin/docker logs -f build",
+    "/usr/local/bin/docker compose exec web npm run build",
+    "/opt/build/bin/tool --docker bake",
+    "/usr/bin/python3 -I resource-guard.py --once --purge --docker",
+]
+
+# docker_build_running, line by line: (command line, runs a build).
+BUILD_LINES = [
+    ("docker build -t img .", True),
+    ("/usr/local/bin/docker buildx build --platform linux/amd64 .", True),
+    ("docker buildx bake", True),
+    ("docker --context remote build .", True),
+    ("docker -H tcp://h:2375 --log-level=debug buildx --builder b bake all", True),
+    ("docker -D build .", True),
+    ("docker compose -f a.yml -p proj build web", True),
+    ("docker image build .", True),
+    ("docker builder build .", True),
+    ("/usr/local/lib/docker/cli-plugins/docker-buildx buildx build .", True),
+    ("docker-compose -f a.yml build", True),
+    ("/usr/bin/buildctl build --frontend dockerfile.v0", True),
+    ("docker run --rm img make build", False),
+    ("docker exec web make build", False),
+    ("docker logs -f build", False),
+    ("docker -D run x build", False),
+    ("docker compose exec web npm run build", False),
+    ("docker compose run --rm web bake", False),
+    ("docker builder prune -f", False),
+    ("docker image ls build", False),
+    ("/opt/build/bin/tool --docker build", False),
+    ("python3 -I resource-guard.py --docker", False),
+    ("", False),
+]
+
+
 def rec(rid, gb, age_h, in_use=False, shared=False):
     return {"id": rid, "bytes": int(gb * GB), "age_h": age_h, "in_use": in_use, "shared": shared}
+
+
+def fake_ps(root):
+    """A temp folder holding the fake `ps`; returns the folder."""
+    real_ps, cat = shutil.which("ps", path=SYSTEM_PATH), shutil.which("cat", path=SYSTEM_PATH)
+    assert real_ps and cat, f"no ps or cat on {SYSTEM_PATH}"
+    bin_dir = os.path.join(root, "fakeps")
+    os.makedirs(bin_dir)
+    wrapper = os.path.join(bin_dir, "ps")
+    with open(wrapper, "w") as f:
+        f.write(FAKE_PS.format(cat=shlex.quote(cat), ps=shlex.quote(real_ps)))
+    os.chmod(wrapper, 0o755)
+    return bin_dir
+
+
+def load_guard():
+    """resource-guard.py as a module, without writing a __pycache__ beside it."""
+    spec = importlib.util.spec_from_file_location("resource_guard", GUARD)
+    module = importlib.util.module_from_spec(spec)
+    saved, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = saved
+    return module
 
 
 def fake_docker(root):
@@ -215,20 +295,27 @@ FILTERED = ["builder", "prune", "-a", "-f", "--filter", "until=168h"]
 PLAIN = ["builder", "prune", "-f"]
 
 
-def docker_case(root, name, state, extra=(), docker_on_path=True):
-    """Run one --docker purge pass against the fake docker. Returns (rc, calls, records, ids left)."""
+def docker_case(root, name, state, extra=(), docker_on_path=True, processes=PROCESSES):
+    """Run one --docker purge pass against the fake docker, with `processes` as the process list
+    the guard reads (None: that ps call fails). Returns (rc, calls, records, ids left)."""
     d = os.path.join(root, "docker-" + name)
     os.makedirs(os.path.join(d, "root"))
-    bin_dir = fake_docker(d)
+    bin_dir, ps_dir = fake_docker(d), fake_ps(d)
     state_path, calls_path = os.path.join(d, "state.json"), os.path.join(d, "calls.jsonl")
+    ps_path = os.path.join(d, "ps.txt")
     with open(state_path, "w") as f:
         json.dump(state, f)
     open(calls_path, "w").close()
-    path = f"{bin_dir}:{SYSTEM_PATH}" if docker_on_path else SYSTEM_PATH
+    if processes is not None:
+        with open(ps_path, "w") as f:
+            f.write("".join(line + "\n" for line in processes))
+    path = f"{ps_dir}:{bin_dir}:{SYSTEM_PATH}" if docker_on_path else f"{ps_dir}:{SYSTEM_PATH}"
     found = shutil.which("docker", path=path)
     assert found == (os.path.join(bin_dir, "docker") if docker_on_path else None), \
         f"PATH {path} reaches a docker that is not the fake: {found}"
-    env = dict(os.environ, PATH=path, FAKE_DOCKER_STATE=state_path, FAKE_DOCKER_CALLS=calls_path)
+    assert shutil.which("ps", path=path) == os.path.join(ps_dir, "ps"), f"PATH {path} reaches a real ps first"
+    env = dict(os.environ, PATH=path, FAKE_DOCKER_STATE=state_path, FAKE_DOCKER_CALLS=calls_path,
+               FAKE_PS_COMMANDS=ps_path)
     rc, _, log = guard(os.path.join(d, "root"), ["--purge", "--docker"] + list(extra), env=env)
     calls = [json.loads(l) for l in open(calls_path)]
     records = [json.loads(l) for l in open(log)]
@@ -242,7 +329,14 @@ def one(records, rule):
     return found[0] if len(found) == 1 else {}
 
 
-def docker_checks(root, check, helpers):
+def docker_checks(root, check):
+    # The build check on its own: subcommand position, not any word on the line.
+    rg = load_guard()
+    wrong = [line for line, builds in BUILD_LINES if rg.docker_build_running(line + "\n") is not builds]
+    check("docker build check: subcommand position, not any word" + (f" (wrong: {wrong})" if wrong else ""),
+          not wrong and rg.docker_build_running(None) is None
+          and rg.docker_build_running("\n".join(PROCESSES)) is False)
+
     old, ten_days, recent, month = 30 * 24, 10 * 24, 16, 30 * 24
     containerd = lambda: {"daemon": "up", "filter_works": False, "records": [
         rec("old1", 3, old), rec("old2", 0.9997, ten_days),  # 0.9997 GB prints as "1e+03MB"
@@ -283,23 +377,19 @@ def docker_checks(root, check, helpers):
           and "under the 1 GiB floor" in r7.get("fallback", ""))
 
     # A docker build runs: the fallback, which also takes recent cache, waits for another pass.
-    hb = os.path.join(root, "docker-build-helper")
-    os.makedirs(hb)
-    # The real tail blocked on `tail -f build`, started with argv[0] "<dir>/docker", so ps shows
-    # "<dir>/docker -f build". (A copy of a system binary is killed on arm64e Macs.)
-    open(os.path.join(hb, "build"), "w").close()
-    helpers.append(subprocess.Popen([os.path.join(hb, "docker"), "-f", "build"], executable="/usr/bin/tail",
-                                    cwd=hb, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    time.sleep(0.5)
-    ps = subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True).stdout
-    assert f"{hb}/docker -f build" in ps, "the docker-build stand-in does not show as one to ps"
-    rc, calls, recs, left = docker_case(root, "build-running", containerd())
-    helpers[-1].kill()
-    helpers[-1].wait()
+    rc, calls, recs, left = docker_case(root, "build-running", containerd(),
+                                        processes=PROCESSES + ["/usr/local/bin/docker buildx build -t img ."])
     r7 = one(recs, "docker-build-cache-7d")
     check("docker, a build is running: no fallback",
           FILTERED in calls and PLAIN not in calls and "new1" in left
           and r7.get("fallback") == "skipped: a docker build is running")
+
+    # ps fails: a build may be running, so the fallback waits too.
+    rc, calls, recs, left = docker_case(root, "ps-fails", containerd(), processes=None)
+    r7 = one(recs, "docker-build-cache-7d")
+    check("docker, ps fails: no fallback",
+          FILTERED in calls and PLAIN not in calls and "new1" in left
+          and r7.get("fallback") == "skipped: ps failed, so a docker build may be running")
 
     # Nothing reclaimable: every record is shared with an image. No builder prune at all.
     rc, calls, recs, left = docker_case(root, "nothing", {"daemon": "up", "records": [
@@ -436,7 +526,7 @@ def main():
         check("no lsof: the skip is logged", any(r.get("event") == "skip" and "lsof" in r.get("why", "") for r in recs))
 
         # 6. --docker against a fake docker: classic and containerd image stores.
-        docker_checks(root, check, helpers)
+        docker_checks(root, check)
     finally:
         for h in helpers:
             if h.poll() is None:

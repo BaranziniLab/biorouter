@@ -81,6 +81,10 @@ DOCKER_NOTHING_FREED = 10 * 1000 ** 2
 DOCKER_SIZE = re.compile(r"\s*([0-9.]+(?:e[+-]?[0-9]+)?)\s*([kKMGTPE]?)(i?)B\b")
 DOCKER_SINCE_UNITS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 7 * 86400,
                       "month": 30 * 86400, "year": 365 * 86400}
+# A docker command line runs a build when its subcommand is one of these words, directly or under
+# one of the groups ("docker buildx bake", "docker compose build").
+DOCKER_BUILD_WORDS = ("build", "bake")
+DOCKER_BUILD_GROUPS = ("buildx", "builder", "image", "compose")
 
 STOP = False
 
@@ -339,10 +343,30 @@ def docker_prune(cmd, timeout):
     return rc, (out.strip().splitlines() or [err.strip() or "no output"])[-1][:200]
 
 
+def docker_args_build(args, nested=False):
+    """True when docker's arguments (argv without argv[0]) run a build: the subcommand is build or
+    bake, or it is buildx, builder, image or compose and its own subcommand is build or bake.
+    The subcommand is the first word that is not a flag. A word right after a flag may be that
+    flag's value ("--context ci", "-f a.yml"), so it is passed over unless it is build or bake.
+    So "docker run img make build" and "docker compose exec web make build" are no build."""
+    after_flag = False
+    for i, t in enumerate(args):
+        if t.startswith("-"):
+            after_flag = "=" not in t
+        elif t in DOCKER_BUILD_WORDS:
+            return True
+        elif after_flag:
+            after_flag = False
+        else:
+            return not nested and t in DOCKER_BUILD_GROUPS and docker_args_build(args[i + 1:], True)
+    return False
+
+
 def docker_build_running(commands):
     """True when a docker build seems to run (docker build, buildx build or bake, compose build,
-    buildctl), None when ps failed. Matched on argv[0] and whole words, so a path containing
-    "build" or another program's "--docker" flag does not count."""
+    image or builder build, buildctl), None when ps failed. Matched on argv[0] and the subcommand
+    position, so a path containing "build", another program's "--docker" flag, or a "build" word
+    handed to a container (docker run, exec, logs) does not count."""
     if commands is None:
         return None
     for line in commands.splitlines():
@@ -352,7 +376,7 @@ def docker_build_running(commands):
         name = os.path.basename(tokens[0])
         if name == "buildctl":
             return True
-        if name in ("docker", "docker-buildx", "docker-compose") and any(t in ("build", "bake") for t in tokens[1:]):
+        if name in ("docker", "docker-buildx", "docker-compose") and docker_args_build(tokens[1:]):
             return True
     return False
 
