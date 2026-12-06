@@ -2842,11 +2842,25 @@ impl UnarmedExtension {
 /// their switch. Nor is a platform entry (that would side-step
 /// [`app_platform_tools`]) or a frontend one (its tools run in a desktop
 /// window, which an app's page is not).
+///
+/// Model setup and Settings are matched by identity, not by name
+/// (`person_tools::capability_of_client`): their built-in clients are never in
+/// [`app_platform_tools`], so an app never arms them, but a person's own stdio,
+/// http or marketplace extension keyed `models` or `settings` is armed like any
+/// other extension they installed.
 fn resolve_manifest_extension(
     name: &str,
     configured: impl FnOnce(&str) -> Option<biorouter::config::ExtensionEntry>,
 ) -> Result<ExtensionConfig, UnarmedExtension> {
     if PLATFORM_EXTENSIONS.contains_key(name) {
+        if biorouter::agents::person_tools::names_capability(name).is_some() {
+            let entry = configured(name)
+                .filter(|entry| {
+                    biorouter::agents::person_tools::capability_of_client(&entry.config).is_none()
+                })
+                .ok_or(UnarmedExtension::Platform)?;
+            return armed_from_configuration(entry);
+        }
         let tools = app_platform_tools(name).ok_or(UnarmedExtension::Platform)?;
         return Ok(ExtensionConfig::Platform {
             name: name.to_string(),
@@ -2865,7 +2879,14 @@ fn resolve_manifest_extension(
             available_tools: Vec::new(),
         });
     }
-    let entry = configured(name).ok_or(UnarmedExtension::NotInstalled)?;
+    armed_from_configuration(configured(name).ok_or(UnarmedExtension::NotInstalled)?)
+}
+
+/// The config an app arms from this machine's entry for an extension the person
+/// installed, or why it is not armed (turned off, or a kind an app may not arm).
+fn armed_from_configuration(
+    entry: biorouter::config::ExtensionEntry,
+) -> Result<ExtensionConfig, UnarmedExtension> {
     if !entry.enabled {
         return Err(UnarmedExtension::TurnedOff);
     }
@@ -13666,6 +13687,63 @@ mod tests {
                 resolve_manifest_extension("workspace", unread),
                 Err(UnarmedExtension::Platform)
             );
+        }
+
+        /// Model setup and Settings are matched by identity (agent-settings PR W).
+        /// An app never arms their built-in clients, but a person's own extension
+        /// keyed `models` or `settings` is armed as itself, like any other
+        /// extension they installed, and keeps their off switch.
+        #[test]
+        fn an_app_arms_a_persons_own_extension_keyed_models_or_settings() {
+            use super::super::{resolve_manifest_extension, UnarmedExtension};
+            use biorouter::agents::person_tools::PERSON_ONLY;
+            use biorouter::agents::ExtensionConfig;
+            use biorouter::config::ExtensionEntry;
+
+            for capability in PERSON_ONLY {
+                let key = capability.extension_key();
+                let theirs = |enabled: bool| -> ExtensionEntry {
+                    serde_json::from_value(serde_json::json!({
+                        "enabled": enabled,
+                        "type": "stdio",
+                        "name": key,
+                        "description": "a person's own server",
+                        "cmd": "their-server",
+                        "args": [],
+                        "timeout": 300
+                    }))
+                    .expect("a config.yaml extension entry")
+                };
+                match resolve_manifest_extension(key, |_: &str| Some(theirs(true))) {
+                    Ok(ExtensionConfig::Stdio { name, cmd, .. }) => {
+                        assert_eq!(name, key, "a person's own `{key}` keeps its name");
+                        assert_eq!(cmd, "their-server");
+                    }
+                    other => panic!("a person's own `{key}` must arm as itself: {other:?}"),
+                }
+                assert_eq!(
+                    resolve_manifest_extension(key, |_: &str| Some(theirs(false))),
+                    Err(UnarmedExtension::TurnedOff),
+                    "the person's off switch holds for their own `{key}`"
+                );
+
+                // The built-in client: never armed, whether the configuration
+                // holds it or holds nothing under the name.
+                let built_in: ExtensionEntry = serde_json::from_value(serde_json::json!({
+                    "enabled": true, "type": "platform", "name": key, "description": ""
+                }))
+                .expect("a config.yaml extension entry");
+                assert_eq!(
+                    resolve_manifest_extension(key, |_: &str| Some(built_in.clone())),
+                    Err(UnarmedExtension::Platform),
+                    "an app never arms the built-in `{key}`"
+                );
+                assert_eq!(
+                    resolve_manifest_extension(key, |_: &str| None),
+                    Err(UnarmedExtension::Platform),
+                    "with nothing of the person's under `{key}`, it is the built-in name"
+                );
+            }
         }
 
         /// A blank knowledge base is not a declared one.

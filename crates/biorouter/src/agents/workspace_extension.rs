@@ -4920,6 +4920,10 @@ impl WorkspaceClient {
             if crate::dictation::activation::is_dictionary_name(name) {
                 return Err(crate::dictation::activation::ENABLE_REFUSAL.to_string());
             }
+            // Model setup and Settings come only to the person's own chat, never from an agent.
+            if let Some(refusal) = crate::agents::person_tools::attach_refusal(name) {
+                return Err(refusal.to_string());
+            }
             // ⚠ **BEFORE the lookup, and that ordering is the point.** A
             // private extension the machine has not installed would otherwise
             // come back "unknown extension 'ucsfomopagent'" while an installed
@@ -4969,6 +4973,9 @@ impl WorkspaceClient {
         for name in extensions.into_iter().flatten() {
             if crate::dictation::activation::is_dictionary_name(name) {
                 return Err(crate::dictation::activation::ENABLE_REFUSAL.to_string());
+            }
+            if let Some(refusal) = crate::agents::person_tools::attach_refusal(name) {
+                return Err(refusal.to_string());
             }
             let entry = crate::config::get_extension_entry_by_name(name);
             Self::refuse_gated_extension_enable(cap, name, entry.as_ref())?;
@@ -19102,6 +19109,219 @@ pub(crate) mod tests {
         assert_eq!(recorder.sessions_started().len(), 1);
 
         crate::workspace_services::clear_test_override();
+    }
+
+    /// Model setup and Settings come only to the person's own chat. Every agent door that
+    /// attaches extensions refuses both by name, in each spelling, for a public and a private
+    /// caller alike, and leaves nothing behind: `workspace_set_tools {add_extensions}` and
+    /// `workspace_open {new:{extensions}}` answer the capability's sentence and start no
+    /// conversation, and `manage_extensions {enable}` refuses a built-in capability and
+    /// attaches nothing. `WorkspaceServices::start_session`'s own refusal lives in
+    /// `biorouter-server` and is tested there; the spawn's in `subagent_tool`.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn an_agent_cannot_attach_model_setup_or_settings_to_any_chat() {
+        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let recorder = FakeServices::with_gui(true).install();
+        let c = client();
+        let target = seeded_target(&c, "person-capability-attach").await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let em = std::sync::Arc::new(
+            crate::agents::extension_manager::ExtensionManager::new_without_provider(
+                dir.path().to_path_buf(),
+            ),
+        );
+        let manager_chat = em
+            .get_context()
+            .session_manager
+            .create_session(
+                dir.path().to_path_buf(),
+                "person capability fixture".to_owned(),
+                crate::session::session_manager::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let extension_manager =
+            crate::agents::extension_manager_extension::ExtensionManagerClient::new(
+                PlatformExtensionContext {
+                    extension_manager: Some(std::sync::Arc::downgrade(&em)),
+                    session_manager: em.get_context().session_manager.clone(),
+                },
+            )
+            .unwrap();
+
+        for caller in [public_caller(), private_caller()] {
+            let tier = caller.capability.tier();
+            for (key, name, refusal) in [
+                ("models", "models", MODELS_ATTACH_REFUSAL),
+                ("models", "Model setup", MODELS_ATTACH_REFUSAL),
+                ("models", " MODELS ", MODELS_ATTACH_REFUSAL),
+                ("settings", "settings", SETTINGS_ATTACH_REFUSAL),
+                ("settings", "Settings", SETTINGS_ATTACH_REFUSAL),
+            ] {
+                let set_tools = call_as(
+                    &c,
+                    "workspace_set_tools",
+                    serde_json::json!({ "session_id": target, "add_extensions": [name] }),
+                    caller.clone(),
+                )
+                .await;
+                assert_eq!(set_tools.is_error, Some(true), "{tier:?} {name:?}");
+                assert!(
+                    text_of(&set_tools).contains(refusal),
+                    "workspace_set_tools, {tier:?}, {name:?}: {}",
+                    text_of(&set_tools)
+                );
+
+                let open = call_as(
+                    &c,
+                    "workspace_open",
+                    serde_json::json!({ "new": {
+                        "kind": "user",
+                        "working_dir": std::env::temp_dir().to_string_lossy(),
+                        "extensions": [name],
+                    }}),
+                    caller.clone(),
+                )
+                .await;
+                assert_eq!(open.is_error, Some(true), "{tier:?} {name:?}");
+                assert!(
+                    text_of(&open).contains(refusal),
+                    "workspace_open, {tier:?}, {name:?}: {}",
+                    text_of(&open)
+                );
+                assert!(
+                    recorder.sessions_started().is_empty(),
+                    "a conversation was started holding {key}"
+                );
+
+                let enable = extension_manager
+                    .call_tool(
+                        crate::agents::extension_manager_extension::MANAGE_EXTENSIONS_TOOL_NAME,
+                        Some(
+                            serde_json::json!({ "action": "enable", "extension_name": name })
+                                .as_object()
+                                .unwrap()
+                                .clone(),
+                        ),
+                        crate::agents::mcp_client::McpMeta::new(
+                            &manager_chat.id,
+                            caller.capability,
+                        ),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let enable_text = text_of(&enable);
+                assert_eq!(
+                    enable.is_error,
+                    Some(true),
+                    "{tier:?} {name:?}: {enable_text}"
+                );
+                assert!(
+                    enable_text.contains("built-in Biorouter capability"),
+                    "manage_extensions, {tier:?}, {name:?}: {enable_text}"
+                );
+                assert!(
+                    !em.is_extension_enabled(key).await,
+                    "manage_extensions attached {key}"
+                );
+            }
+        }
+
+        crate::workspace_services::clear_test_override();
+    }
+
+    /// By identity, not by name: where the person's configuration holds an extension of their
+    /// own keyed `settings` or `models`, the agent doors resolve the name to it as they resolve
+    /// any installed extension. `workspace_set_tools` resolves their config, `workspace_open`
+    /// lets the name through to `start_session`, and `manage_extensions {enable}` does not
+    /// answer that it is a built-in capability.
+    ///
+    /// For each capability not yet offered. These doors read the person's configuration, where
+    /// an offered capability's own entry takes its key
+    /// (`config::extensions::inject_platform_extensions`): the pull request that offers one
+    /// decides how the two coexist there. The rule itself, whatever is offered, is
+    /// `person_tools`' `a_name_is_refused_only_while_no_extension_of_the_persons_answers_to_it`.
+    #[tokio::test]
+    async fn a_persons_own_extension_keyed_settings_or_models_is_not_refused_at_the_doors() {
+        for capability in crate::agents::person_tools::PERSON_ONLY {
+            let key = capability.extension_key();
+            if !crate::agents::extension::is_not_yet_offered(key) {
+                continue;
+            }
+            let refusal = capability.attach_refusal().expect("refused at every door");
+            crate::config::with_config_overrides(extensions_override(key, key, true), async {
+                for caller in [public_caller(), private_caller()] {
+                    let cap = caller.capability;
+                    let added = WorkspaceClient::resolve_added_extensions(cap, &[key.to_string()])
+                        .unwrap_or_else(|error| panic!("{key} was refused: {error}"));
+                    assert_eq!(added.len(), 1);
+                    assert!(
+                        matches!(added[0], crate::agents::ExtensionConfig::Stdio { .. }),
+                        "{key} resolved to {:?}",
+                        added[0]
+                    );
+                    assert_eq!(added[0].key(), key);
+                    WorkspaceClient::refuse_gated_new_session_extensions(
+                        cap,
+                        Some(&vec![key.to_string()]),
+                    )
+                    .unwrap_or_else(|error| panic!("{key} was refused at open: {error}"));
+                }
+                assert!(crate::agents::person_tools::attach_refusal(key).is_none());
+                assert!(
+                    crate::agents::extension_manager::resolve_bundled_extension(key).is_none(),
+                    "{key} resolved to the bundled capability over the person's own"
+                );
+
+                let dir = tempfile::tempdir().unwrap();
+                let em = std::sync::Arc::new(
+                    crate::agents::extension_manager::ExtensionManager::new_without_provider(
+                        dir.path().to_path_buf(),
+                    ),
+                );
+                let chat = em
+                    .get_context()
+                    .session_manager
+                    .create_session(
+                        dir.path().to_path_buf(),
+                        "person's own fixture".to_owned(),
+                        crate::session::session_manager::SessionType::User,
+                    )
+                    .await
+                    .unwrap();
+                let manager = crate::agents::extension_manager_extension::ExtensionManagerClient::new(
+                    PlatformExtensionContext {
+                        extension_manager: Some(std::sync::Arc::downgrade(&em)),
+                        session_manager: em.get_context().session_manager.clone(),
+                    },
+                )
+                .unwrap();
+                let enable = manager
+                    .call_tool(
+                        crate::agents::extension_manager_extension::MANAGE_EXTENSIONS_TOOL_NAME,
+                        Some(
+                            serde_json::json!({ "action": "enable", "extension_name": key })
+                                .as_object()
+                                .unwrap()
+                                .clone(),
+                        ),
+                        crate::agents::mcp_client::McpMeta::new(&chat.id, private_caller().capability),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let enable_text = text_of(&enable);
+                assert!(
+                    !enable_text.contains("built-in Biorouter capability")
+                        && !enable_text.contains(refusal),
+                    "manage_extensions took the person's own {key} for the capability: {enable_text}"
+                );
+            })
+            .await;
+        }
     }
 
     /// D-14 / E-1 (live QA 2026-11-10): the same "Do not tell the user ..."

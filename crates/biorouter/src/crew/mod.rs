@@ -11939,6 +11939,11 @@ done
             "crew__request_more",
             "developer__shell",
             "todo",
+            // Model setup and Settings act for the person in their own chat only.
+            "models__read",
+            "models__change",
+            "settings__read",
+            "settings__change",
         ] {
             assert!(!scoped_tool_allowed(refused), "{refused}");
         }

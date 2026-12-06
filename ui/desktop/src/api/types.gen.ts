@@ -10441,7 +10441,7 @@ export type AgentAddExtensionErrors = {
      */
     401: unknown;
     /**
-     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56)
+     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56); or the extension is Model setup or Settings and the request carried no proof it came from the user
      */
     403: unknown;
     /**
@@ -11038,7 +11038,7 @@ export type StartAgentErrors = {
      */
     401: unknown;
     /**
-     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.
+     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.
      */
     403: ErrorResponse;
     /**

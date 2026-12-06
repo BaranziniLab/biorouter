@@ -211,6 +211,52 @@ async fn a_grant_another_process_makes_restricts_the_chat_here_at_once() {
     assert!(terminal.is_scoped_session(&crew_chat).await);
 }
 
+/// A Crew-scoped chat is a `User` chat, so the shared person's-chat rule
+/// (`agents::person_chat::is_persons_chat`) answers yes for it on its own; the Crew scope is
+/// asked beside it by every reader, and refuses Model setup's and Settings' read and change
+/// tools there, as it refuses Crew's own person tools. Pinned so S5 and Models pull request 4
+/// keep the scope beside the rule when they decide what such a chat lists and dispatches.
+#[tokio::test]
+async fn a_crew_scoped_chat_is_a_persons_chat_whose_scope_refuses_the_person_capabilities() {
+    let profile = Profile::new();
+    let (chat, incarnation) = profile.chat().await;
+    let daemon = profile.open();
+    daemon
+        .update_registry(|r| {
+            r.connections.push(connection());
+            r.scopes.insert(chat.clone(), grant(incarnation, None));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(daemon.is_scoped_session(&chat).await);
+
+    let extensions = crate::agents::extension_manager::ExtensionManager::new_without_provider(
+        profile.data.path().to_path_buf(),
+    );
+    assert!(
+        crate::agents::person_chat::is_persons_chat(&profile.store, Some(&extensions), &chat).await,
+        "the rule alone does not read the Crew scope"
+    );
+    for tool in [
+        "models__read",
+        "models__change",
+        "settings__read",
+        "settings__change",
+        "crew__read",
+        "crew__change",
+    ] {
+        assert!(
+            daemon.authorize_session_tool(&chat, tool).await.is_err(),
+            "{tool} was allowed in a Crew-scoped chat"
+        );
+    }
+    daemon
+        .authorize_session_tool(&chat, "crew__request")
+        .await
+        .unwrap();
+}
+
 /// A file read again carries this process's own state in, as a save does: a stop this process
 /// made and could not save is never brought back to life by another process's copy.
 #[tokio::test]

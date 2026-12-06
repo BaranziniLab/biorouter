@@ -1046,9 +1046,15 @@ async fn authorize_poll(
     }
     let arguments = observation.arguments();
     let encoded = canonical(&arguments);
-    if CodeExecutionClient::boundary_check(capability, &session.id, tool, &encoded)
-        .await
-        .is_err()
+    if CodeExecutionClient::boundary_check(
+        capability,
+        &session.id,
+        tool,
+        &encoded,
+        Some(&Arc::downgrade(manager)),
+    )
+    .await
+    .is_err()
     {
         return Err(Poll::Reauthorize);
     }

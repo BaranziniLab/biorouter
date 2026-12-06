@@ -50,6 +50,7 @@ async fn check_session(
 async fn admission_risks(agent: &Agent, session: &Session, name: &str) -> Result<ToolRiskRegistry> {
     let manager = &agent.extension_manager;
     if !can_request_background(name)
+        || manager.person_tool(name).await.is_some()
         || agent.is_frontend_tool(name).await
         || !background_control_available(manager).await
         || manager
