@@ -6218,7 +6218,6 @@ br.run("hello", "#missing");
     #[cfg(unix)]
     mod smoke_child_env {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         /// Child half. `#[ignore]` keeps it out of a normal run.
         #[test]
@@ -6261,10 +6260,11 @@ br.run("hello", "#missing");
             // in this binary swap those two process-wide (`env_lock`), so a shim
             // that resolved `printenv` through the ambient `PATH` failed only in
             // a full parallel run.
-            std::fs::write(&node, format!("#!/bin/sh\nexec {}\n", printenv_bin()))
-                .expect("write node shim");
-            std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod node shim");
+            crate::test_sandbox::write_executable(
+                &node,
+                format!("#!/bin/sh\nexec {}\n", printenv_bin()),
+                0o755,
+            );
             let path = format!("{}:/usr/bin:/bin", shim.path().display());
 
             let m = module_path!();

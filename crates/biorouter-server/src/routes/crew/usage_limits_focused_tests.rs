@@ -542,7 +542,6 @@ mod signed_bridge {
     }
 
     pub(super) fn prepare(root: &Path) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         assert!(root.is_absolute(), "owned fixture root must be absolute");
         let bin = root.join("bin");
         std::fs::create_dir_all(&bin).expect("owned fixture bin directory");
@@ -553,9 +552,9 @@ mod signed_bridge {
             shell_quote(executable.to_str().expect("UTF-8 test executable")),
         );
         let ssh = bin.join("ssh");
-        std::fs::write(&ssh, script).expect("owned fake ssh script");
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700))
-            .expect("owned fake ssh executable");
+        // Written by a child process even though this runs first in a process of its
+        // own, so that a later move of this write cannot bring back the ETXTBSY race.
+        crate::test_sandbox::write_executable(&ssh, script, 0o700).expect("owned fake ssh script");
         bin
     }
 

@@ -38,6 +38,7 @@ import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'n
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildCredits, cardCreditSites, creditPageProblems, curatorSites, writeCreditsHtml } from './lib/credits.mjs';
+import { readSkillsCatalog } from './lib/app-skill-addition.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const PAGE = join(LANDING, 'baam.html');
@@ -48,7 +49,7 @@ export const CHECK_LIST_MAX = 10;
 /** The two catalogs the credits are built from, parsed. */
 export function loadCatalogs(dir = CATALOG_DIR) {
   const read = (name) => JSON.parse(readFileSync(join(dir, name), 'utf8'));
-  return { extensions: read('extensions.json'), skills: read('skills.json') };
+  return { extensions: read('extensions.json'), skills: readSkillsCatalog(dir) };
 }
 
 /** An attribute value as HTML: & " < > escaped. */

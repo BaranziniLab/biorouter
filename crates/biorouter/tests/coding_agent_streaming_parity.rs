@@ -22,6 +22,8 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+mod executable_support;
+
 use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::providers::base::Provider;
 use biorouter::providers::coding_agent::mirror::{self, Execution};
@@ -133,27 +135,23 @@ fn api_provider_turn(tool: &str, failed: bool) -> Vec<Message> {
 /// mirror is exercised.
 #[cfg(unix)]
 async fn mirrored_turn_from_fixture(cell: &str) -> Vec<Message> {
-    use std::os::unix::fs::PermissionsExt;
-
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/coding_agent/claude")
         .join(format!("{cell}.ndjson"));
     assert!(fixture.exists(), "missing fixture: {}", fixture.display());
 
-    // ⚠ `fs::write` into a directory, never a `NamedTempFile`: the latter keeps
-    // the file open read-write, and Linux refuses to `exec` a file open for
-    // writing (`ETXTBSY` / "Text file busy"). macOS allows it, so this fails
-    // only on the Linux CI job.
+    // ⚠ Written by a child process into a directory, never a `NamedTempFile` nor
+    // an `fs::write` from this process: Linux refuses to `exec` a file that any
+    // process holds open for writing (`ETXTBSY` / "Text file busy"), and a test on
+    // another thread that forks while this process holds the write descriptor
+    // hands its child a copy. macOS allows it, so this fails only on Linux CI.
     let dir = tempfile::tempdir().expect("temp dir");
     let script = dir.path().join("fake-claude");
-    std::fs::write(
+    executable_support::write_executable(
         &script,
         format!("#!/bin/sh\ncat {}\ncat > /dev/null\n", fixture.display()),
-    )
-    .expect("write the fake CLI");
-    let mut perms = std::fs::metadata(&script).unwrap().permissions();
-    perms.set_mode(0o755);
-    std::fs::set_permissions(&script, perms).unwrap();
+        0o755,
+    );
 
     let provider = biorouter::providers::claude_code::ClaudeCodeProvider::for_tests(
         script.clone(),

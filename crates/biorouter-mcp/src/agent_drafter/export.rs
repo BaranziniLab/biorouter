@@ -1838,7 +1838,7 @@ fn verify_esbuild_version(compiler: &Path, timeout: std::time::Duration) -> io::
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::null());
     super::prepare_agent_drafter_child(&mut command);
-    let mut child = command.spawn()?;
+    let mut child = spawn_unless_busy(|| command.spawn(), std::thread::sleep)?;
     let started = Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -1870,6 +1870,48 @@ fn verify_esbuild_version(compiler: &Path, timeout: std::time::Duration) -> io::
         ));
     }
     Ok(())
+}
+
+/// How many more times [`spawn_unless_busy`] starts a compiler the kernel reported busy.
+///
+/// [`stage_daemon_bundle_with_probe`] copies the compiler in this process and the probe runs
+/// it right after. On Linux, a child another thread of this (multi-threaded) process forks
+/// while the copy is open for writing inherits the write descriptor until its own exec, and
+/// starting the file in that window fails with ETXTBSY ("Text file busy"). It clears within
+/// milliseconds, so a few short retries tell it from a compiler that cannot run. The daemon's
+/// own update check does the same (`serve_update::apply::binary_version` in `biorouter`).
+const BUSY_RETRIES: u32 = 5;
+
+/// Run `spawn`, and again after a short `sleep` while it fails only because the file it
+/// starts is still open for writing somewhere, up to [`BUSY_RETRIES`] more times (300 ms of
+/// waiting in all). Any other error, or a busy file past the last retry, is returned as is.
+fn spawn_unless_busy<T>(
+    mut spawn: impl FnMut() -> io::Result<T>,
+    mut sleep: impl FnMut(std::time::Duration),
+) -> io::Result<T> {
+    let mut busy = 0;
+    loop {
+        match spawn() {
+            Err(error) if is_text_file_busy(&error) && busy < BUSY_RETRIES => {
+                busy += 1;
+                sleep(std::time::Duration::from_millis(20 * u64::from(busy)));
+            }
+            result => return result,
+        }
+    }
+}
+
+/// Whether starting a program failed only because its file is still open for writing.
+fn is_text_file_busy(error: &io::Error) -> bool {
+    #[cfg(unix)]
+    {
+        error.raw_os_error() == Some(libc::ETXTBSY)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = error;
+        false
+    }
 }
 
 fn stage_daemon_bundle_with_probe(
@@ -2084,36 +2126,37 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn fat_export_compiler_probe_requires_the_pin_and_has_a_deadline() {
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_sandbox::write_executable;
         use std::time::{Duration, Instant};
         let dir = TempDir::new().unwrap();
         let compiler = dir.path().join("compiler-probe");
-        std::fs::write(
+        // Each rewrite goes through the child writer too: the probe runs the file
+        // right after it.
+        write_executable(
             &compiler,
             format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", bundle::ESBUILD_VERSION),
-        )
-        .unwrap();
-        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
         verify_esbuild_version(&compiler, Duration::from_secs(5)).unwrap();
-        std::fs::write(&compiler, "#!/bin/sh\nprintf '%s\\n' '0.0.0'\n").unwrap();
+        write_executable(&compiler, "#!/bin/sh\nprintf '%s\\n' '0.0.0'\n", 0o755);
         assert!(verify_esbuild_version(&compiler, Duration::from_secs(5))
             .unwrap_err()
             .to_string()
             .contains("pinned release"));
-        std::fs::write(
+        write_executable(
             &compiler,
             format!(
                 "#!/bin/sh\nprintf '%s' '{}{}unexpected'\n",
                 bundle::ESBUILD_VERSION,
                 " ".repeat(64)
             ),
-        )
-        .unwrap();
+            0o755,
+        );
         assert!(verify_esbuild_version(&compiler, Duration::from_secs(5))
             .unwrap_err()
             .to_string()
             .contains("pinned release"));
-        std::fs::write(&compiler, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
+        write_executable(&compiler, "#!/bin/sh\nwhile :; do :; done\n", 0o755);
         let started = Instant::now();
         let error = verify_esbuild_version(&compiler, Duration::from_millis(100)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
@@ -2123,7 +2166,6 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn fat_export_compiler_probe_does_not_wait_for_descendant_stdout() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::mpsc;
         use std::time::Duration;
 
@@ -2133,7 +2175,7 @@ mod tests {
         let pid_file = dir.path().join("child-pid");
         let pipe_name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
         assert_eq!(unsafe { libc::mkfifo(pipe_name.as_ptr(), 0o600) }, 0);
-        std::fs::write(
+        crate::test_sandbox::write_executable(
             &compiler,
             format!(
                 "#!/bin/sh\ncat < '{}' &\nprintf '%s' \"$!\" > '{}'\nprintf '%s\\n' '{}'\n",
@@ -2141,9 +2183,8 @@ mod tests {
                 pid_file.display(),
                 bundle::ESBUILD_VERSION
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
 
         let (completed, completion) = mpsc::channel();
         let probe = std::thread::spawn(move || {
@@ -2159,6 +2200,92 @@ mod tests {
             returned,
             "a descendant's stdout cannot outlive the probe deadline"
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn fat_export_compiler_probe_starts_a_busy_compiler_again_and_gives_up_in_time() {
+        use std::time::Duration;
+        let busy = || io::Error::from_raw_os_error(libc::ETXTBSY);
+
+        // Busy twice, then started: three starts, after 20 and 40 ms.
+        let mut starts = 0;
+        let mut waits = Vec::new();
+        let started = spawn_unless_busy(
+            || {
+                starts += 1;
+                if starts < 3 {
+                    Err(busy())
+                } else {
+                    Ok(starts)
+                }
+            },
+            |wait| waits.push(wait),
+        )
+        .unwrap();
+        assert_eq!(started, 3);
+        assert_eq!(
+            waits,
+            [Duration::from_millis(20), Duration::from_millis(40)]
+        );
+
+        // Busy every time: given up after BUSY_RETRIES more starts and 300 ms, with the
+        // busy error itself.
+        let mut starts = 0;
+        let mut waited = Duration::ZERO;
+        let error = spawn_unless_busy(
+            || -> io::Result<()> {
+                starts += 1;
+                Err(busy())
+            },
+            |wait| waited += wait,
+        )
+        .unwrap_err();
+        assert!(is_text_file_busy(&error), "{error}");
+        assert_eq!(starts, 1 + BUSY_RETRIES);
+        assert_eq!(waited, Duration::from_millis(300));
+
+        // Any other failure is returned at once.
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::PermissionDenied] {
+            let mut starts = 0;
+            let error = spawn_unless_busy(
+                || -> io::Result<()> {
+                    starts += 1;
+                    Err(io::Error::from(kind))
+                },
+                |_| panic!("waited after {kind:?}"),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), kind);
+            assert_eq!(starts, 1);
+        }
+    }
+
+    /// The kernel's own refusal, end to end: Linux will not start a file that is open for
+    /// writing, which is what a child forked during the staging copy leaves behind. The probe
+    /// retries that refusal for its whole budget, reports it if it never clears, and starts
+    /// the compiler once nothing holds it open.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn fat_export_compiler_probe_waits_out_a_compiler_open_for_writing() {
+        use std::time::{Duration, Instant};
+        let dir = TempDir::new().unwrap();
+        let compiler = dir.path().join("compiler-probe");
+        crate::test_sandbox::write_executable(
+            &compiler,
+            format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", bundle::ESBUILD_VERSION),
+            0o755,
+        );
+        let held = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&compiler)
+            .unwrap();
+        let started = Instant::now();
+        let error = verify_esbuild_version(&compiler, Duration::from_secs(5)).unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ETXTBSY), "{error}");
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        drop(held);
+        verify_esbuild_version(&compiler, Duration::from_secs(5)).unwrap();
     }
 
     #[test]

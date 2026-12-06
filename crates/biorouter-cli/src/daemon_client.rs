@@ -3488,12 +3488,16 @@ mod tests {
         );
     }
 
-    /// An executable shell script standing in for `biorouterd`: `body` runs as it.
+    /// An executable shell script standing in for `biorouterd`: `body` runs as it. A child
+    /// process writes it, because Linux refuses to run a file this process may still hold
+    /// open for writing ("Text file busy"); see `crate::test_sandbox::write_executable`.
     fn fake_daemon(directory: &Path, body: &str) -> PathBuf {
         let binary = directory.join("biorouterd");
-        fs::write(&binary, format!("#!/bin/sh\n{body}\n")).expect("the fake daemon writes");
-        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))
-            .expect("the fake daemon is executable");
+        crate::test_sandbox::write_executable(
+            &binary,
+            format!("#!/bin/sh\n{body}\n").as_bytes(),
+            0o755,
+        );
         binary
     }
 

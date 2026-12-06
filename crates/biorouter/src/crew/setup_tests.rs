@@ -463,12 +463,12 @@ impl Server {
     fn flag(&self, name: &str) {
         fs::write(self.path(name), "").unwrap();
     }
-    /// Put `bytes` in the account as its Crew program.
+    /// Put `bytes` in the account as its Crew program, written by a child process
+    /// ([`crate::test_sandbox::write_executable`]) because the scripted `ssh` runs it.
     fn install(&self, bytes: &[u8]) {
         let path = self.installed();
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, bytes).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::test_sandbox::write_executable(&path, bytes, 0o755);
     }
     /// Every remote argument the scripted `ssh` ran, in order.
     fn remotes(&self) -> Vec<String> {
@@ -639,10 +639,11 @@ fn answering_bridge(root: &Path, hello: &Value, full: &Value, folder: &Value) ->
     )
 }
 
+/// Write a program the fake server runs, from a child process: a write from this process
+/// can leave a forked task holding the file open, and Linux then refuses to run it (`ETXTBSY`).
 fn write_executable(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    crate::test_sandbox::write_executable(path, text, 0o755);
 }
 
 /// A scripted `ssh` (see the module documentation). `-G` answers settings the preflight
