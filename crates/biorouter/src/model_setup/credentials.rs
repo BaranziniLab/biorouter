@@ -723,7 +723,7 @@ mod tests {
         for destination in [
             ExtensionDestination::Keyring,
             ExtensionDestination::ExtensionEnv {
-                extension_name: "spoke".to_string(),
+                extension_name: "card-test-extension".to_string(),
             },
         ] {
             let published: SecretDestination = destination.into();
