@@ -217,7 +217,7 @@ Everything in the tier table needs no message beforehand; report it in your next
 | `scripts/test-resource-guard.py` | negative control for every purge rule, on fake targets |
 | `scripts/stall-watch.py` | read-only watch for workflow agents whose transcripts went quiet |
 | `scripts/cold-store.py` | verified tar archives on the external disk, with a manifest |
-| `scripts/test-cold-store.py` | self-test for cold-store: names starting with `-`, a name tar lists that is not UTF-8 |
+| `scripts/test-cold-store.py` | self-test for cold-store: names starting with `-`, a name tar lists that is not UTF-8, and a failed verify keeping its source |
 | `reference/disk.md` | what fills the disk, what may go, Docker, cold storage, traps |
 | `reference/processes.md` | memory, CPU, heat, orphans and safe killing |
 | `reference/stalls-and-false-greens.md` | stalled agents and checks that report false success |

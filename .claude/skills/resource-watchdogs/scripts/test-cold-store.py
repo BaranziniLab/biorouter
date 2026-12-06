@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Self-test for cold-store.py: two source shapes that once broke it must archive, verify, lose
-their source and restore, all inside a temporary folder.
+their source and restore, and an archive that fails verification must leave its source alone, all
+inside a temporary folder.
 
 1. Sources whose names start with "-" (a folder "-x" and a file "-y.txt"): tar read the name as
    its own flags ("tar: Invalid replacement flag -").
@@ -8,6 +9,9 @@ their source and restore, all inside a temporary folder.
    refuses such names, and both bsdtar and GNU tar escape them in a C locale, so a tar shim on
    PATH writes one into the `tar -tf` output. Where the filesystem accepts a real non-UTF-8 name
    (Linux), the source holds one too.
+3. Negative controls for the verify step: a tar shim drops one line from the `tar -tf` listing,
+   and another lists everything but exits non-zero. Each source must survive unchanged, the exit
+   code must be 1, and no .partial file, archive or manifest line may be left.
 
 Archives go to the temporary folder (--allow-any-dest); nothing outside it is touched.
 
@@ -27,15 +31,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MARK = b"NOT-UTF8"
 BAD = b"NOT-\xff-UTF8"
 
-# Runs the real tar; for a listing, rewrites MARK in each name to bytes that are not UTF-8.
+# Runs the real tar, and changes only a listing (`tar -tf`), by MODE:
+#   nonutf8  rewrites MARK in each name to bytes that are not UTF-8
+#   drop     leaves out the last line, so the archive seems to hold one entry fewer
+#   fail     writes the whole listing but exits 2, as a tar that hit a read error would
 SHIM = """import os, subprocess, sys
 REAL = {real!r}
+MODE = {mode!r}
 args = sys.argv[1:]
 if args[:1] == ["-tf"]:
     r = subprocess.run([REAL] + args, capture_output=True)
-    sys.stdout.buffer.write(r.stdout.replace({mark!r}, {bad!r}))
+    out, rc = r.stdout, r.returncode
+    if MODE == "nonutf8":
+        out = out.replace({mark!r}, {bad!r})
+    elif MODE == "drop":
+        lines = out.splitlines(keepends=True)
+        out = b"".join(lines[:-1])
+    elif MODE == "fail":
+        rc = 2
+    sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(r.stderr)
-    sys.exit(r.returncode)
+    sys.exit(rc)
 os.execv(REAL, [REAL] + args)
 """
 
@@ -80,6 +96,24 @@ def records(manifest):
 def sha256(path):
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
+
+
+def tar_shim(bin_dir, real_tar, mode):
+    """A folder whose `tar` is the shim in MODE, and an environment that puts it first on PATH."""
+    os.makedirs(bin_dir)
+    shim = os.path.join(bin_dir, "tar-shim.py")
+    write(shim, SHIM.format(real=real_tar, mode=mode, mark=MARK, bad=BAD).encode())
+    wrapper = os.path.join(bin_dir, "tar")
+    write(wrapper, f'#!/bin/sh\nexec "{sys.executable}" -I "{shim}" "$@"\n'.encode())
+    os.chmod(wrapper, 0o755)
+    return wrapper, dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+
+
+def read_bytes(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        return f.read()
 
 
 def main(argv):
@@ -128,14 +162,7 @@ def main(argv):
         archived_and_restores("file named -y.txt", single, before_single, rc, manifest, 1)
 
         # 2. A listing with a file name that is not UTF-8.
-        bin_dir = os.path.join(root, "bin")
-        os.makedirs(bin_dir)
-        shim = os.path.join(bin_dir, "tar-shim.py")
-        write(shim, SHIM.format(real=real_tar, mark=MARK, bad=BAD).encode())
-        wrapper = os.path.join(bin_dir, "tar")
-        write(wrapper, f'#!/bin/sh\nexec "{sys.executable}" -I "{shim}" "$@"\n'.encode())
-        os.chmod(wrapper, 0o755)
-        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""))
+        wrapper, env = tar_shim(os.path.join(root, "bin-nonutf8"), real_tar, "nonutf8")
 
         names = os.path.join(root, "src2", "names")
         write(os.path.join(names, MARK.decode() + ".txt"), b"delta\n")
@@ -165,6 +192,42 @@ def main(argv):
         archived_and_restores("non-UTF-8 name in the listing", names, before_names, rc, manifest, entries)
         check("no .partial archive left behind",
               not [n for n in os.listdir(dest) if n.endswith(".partial")])
+
+        # 3. Negative controls: verification fails, so every source must stay where it was.
+        for mode, what in (("drop", "the listing misses one entry"), ("fail", "tar -tf exits non-zero")):
+            wrapper, env = tar_shim(os.path.join(root, "bin-" + mode), real_tar, mode)
+            base = os.path.join(root, "src3-" + mode)
+            folder = os.path.join(base, "dir")
+            write(os.path.join(folder, "a.txt"), b"eta\n")
+            write(os.path.join(folder, "sub", "b.txt"), b"theta\n")
+            single = os.path.join(base, "file.txt")
+            write(single, b"iota\n")
+
+            # The shim must really spoil the verify step, or this case tests nothing.
+            probe = os.path.join(root, "probe.tar")
+            subprocess.run([real_tar, "-cf", probe, "-C", base, "dir"], check=True)
+            real = subprocess.run([real_tar, "-tf", probe], capture_output=True, check=True).stdout
+            shimmed = subprocess.run([wrapper, "-tf", probe], capture_output=True)
+            os.remove(probe)
+            spoiled = (len(shimmed.stdout.splitlines()) == len(real.splitlines()) - 1 if mode == "drop"
+                       else shimmed.returncode != 0 and shimmed.stdout == real)
+            check(f"tar shim ({mode}): {what}", spoiled)
+
+            sources = {folder: tree(folder), single: tree(single)}
+            dest_before = sorted(os.listdir(dest))
+            manifest_before = read_bytes(manifest)
+            rc, out = cold_store(script, list(sources), dest, env=env)
+            print(out.rstrip())
+            label = f"verify fails ({what})"
+            check(f"{label}: cold-store exits 1", rc == 1)
+            for src, before in sources.items():
+                name = os.path.basename(src)
+                check(f"{label}: {name} kept unchanged",
+                      os.path.lexists(src) and tree(src) == before)
+                check(f"{label}: {name} has no manifest line", src not in records(manifest))
+            check(f"{label}: manifest unchanged", read_bytes(manifest) == manifest_before)
+            check(f"{label}: no archive or .partial file left",
+                  sorted(os.listdir(dest)) == dest_before)
     finally:
         if keep:
             print(f"left {root}")
