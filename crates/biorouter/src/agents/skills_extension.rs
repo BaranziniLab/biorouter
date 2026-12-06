@@ -62,6 +62,14 @@ const SKILL_OPERATION_GUIDANCE: &[(&str, &str)] = &[
         "setSkillEnabled",
         "setSkillEnabled enables or disables an installed skill or bundle for only this conversation",
     ),
+    (
+        "checkSkillUpdates",
+        "checkSkillUpdates lists where each skill installed from BAAM stands (up to date, updated, waiting for the person, failed) with its latest update history line",
+    ),
+    (
+        "updateSkills",
+        "updateSkills applies, switches, stops, resumes or restores BAAM skill updates the person asked for",
+    ),
 ];
 
 /// The operations the desktop approval sentence is about. Naming a click a
@@ -71,6 +79,7 @@ const SKILL_APPROVAL_GATED_OPERATIONS: &[&str] = &[
     "installMarketplaceSkill",
     "importSkillPackage",
     "removeSkillPackage",
+    "updateSkills",
 ];
 
 const SKILL_APPROVAL_SENTENCE: &str = "Every non-dry-run install, import, or removal waits for a trusted desktop approval click; a chat reply cannot approve it.";
@@ -1122,6 +1131,35 @@ struct InstallMarketplaceSkillParams {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct CheckSkillUpdatesParams {
+    /// Read BAAM's listing again before answering. Nothing is downloaded or
+    /// applied; the answer then reflects the newest published releases.
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+struct UpdateSkillsParams {
+    /// `update` (install the newest BAAM release), `switch` (move a skill BAAM
+    /// replaced to its replacement), `stop` or `resume` (automatic updates for
+    /// a skill), or `restore` (put back a saved copy, which stops automatic
+    /// updates for it).
+    action: String,
+    /// Install folder names, as checkSkillUpdates lists them. For `update`
+    /// and `switch`, empty means every skill waiting for the person. `stop`,
+    /// `resume` and `restore` need at least one.
+    #[serde(default)]
+    ids: Vec<String>,
+    /// Must be true to update or switch a skill the person changed. Their
+    /// version is kept as a backup they can restore.
+    #[serde(default)]
+    include_changed_locally: bool,
+    /// For `restore`: the backup to put back, as checkSkillUpdates names it.
+    /// The newest when omitted.
+    backup: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct SessionSkillParams {
     /// Installed skill name or bundle name.
     name: String,
@@ -1735,16 +1773,25 @@ impl SkillsClient {
     fn find_supporting_files(directory: &Path, skill_file: &Path) -> Result<Vec<PathBuf>> {
         let mut files = Vec::new();
 
+        // A BAAM receipt (in any spelling) is Biorouter's record of the
+        // install, never something the model reads.
+        let is_receipt = |path: &Path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(crate::agents::skill_package::receipt::is_receipt_name)
+        };
         if let Ok(entries) = std::fs::read_dir(directory) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_file() && path != skill_file {
-                    files.push(path);
+                    if !is_receipt(&path) {
+                        files.push(path);
+                    }
                 } else if path.is_dir() {
                     if let Ok(sub_entries) = std::fs::read_dir(&path) {
                         for sub_entry in sub_entries.flatten() {
                             let sub_path = sub_entry.path();
-                            if sub_path.is_file() {
+                            if sub_path.is_file() && !is_receipt(&sub_path) {
                                 files.push(sub_path);
                             }
                         }
@@ -2366,15 +2413,23 @@ impl SkillsClient {
         (blocked.is_empty(), blocked)
     }
 
-    fn install_plans(
+    /// Install each plan on a blocking thread: `install_in` may wait up to ten
+    /// seconds for the package lease (an update holding it), and hashes,
+    /// stages and swaps files, none of which may hold an async worker.
+    async fn install_plans(
         plans: &[crate::agents::skill_package::ImportPlan],
         session_id: &str,
     ) -> Result<Vec<crate::agents::skill_package::InstalledPackage>, String> {
         let root = crate::agents::skill_package::install::install_root();
         let mut installed = Vec::new();
         for plan in plans {
-            let package = crate::agents::skill_package::install(plan, &root)
-                .map_err(|error| format!("{error:#}"))?;
+            let (plan, root) = (plan.clone(), root.clone());
+            let package = tokio::task::spawn_blocking(move || {
+                crate::agents::skill_package::install(&plan, &root)
+            })
+            .await
+            .map_err(|error| format!("the install task stopped: {error}"))?
+            .map_err(|error| format!("{error:#}"))?;
             Self::publish_installed_package(&package, session_id);
             installed.push(package);
         }
@@ -2531,7 +2586,7 @@ impl SkillsClient {
         session_id: &str,
         cancellation_token: &CancellationToken,
     ) -> Result<crate::agents::skill_package::ImportPlan, String> {
-        use crate::agents::skill_package::{self, ImportSource};
+        use crate::agents::skill_package;
 
         let registry_id = params.registry_id.trim();
         let loaded = crate::marketplace::load_marketplace_catalog()
@@ -2568,17 +2623,18 @@ impl SkillsClient {
             .await?;
         }
 
-        let fetched = skill_package::fetch(&ImportSource::Url {
-            url: descriptor.download_url.to_string(),
-            reference: None,
-        })
+        // The pinned release address only, checked against the digest BAAM
+        // publishes, so the install carries a receipt and is kept up to date
+        // (docs/extensions/skill-updates.md).
+        skill_package::baam::plan_for_registry_row(
+            registry_id,
+            descriptor.download_url.as_str(),
+            &skill_package::baam::HttpAssetFetcher,
+            &crate::marketplace_declarations::current_load().declarations,
+            skill_package::receipt::Door::Agent,
+        )
         .await
-        .map_err(|error| format!("{error:#}"))?;
-        let mut plan =
-            skill_package::plan_from_entries(fetched.entries, &fetched.id_hints, fetched.source)
-                .map_err(|error| format!("{error:#}"))?;
-        plan.source.installer = Some("marketplace".to_string());
-        Ok(plan)
+        .map_err(|error| format!("{error:#}"))
     }
 
     async fn handle_install_marketplace_skill(
@@ -2635,7 +2691,7 @@ impl SkillsClient {
         }
 
         Self::preclude_partial_install(&plans)?;
-        let installed = Self::install_plans(&plans, session_id)?;
+        let installed = Self::install_plans(&plans, session_id).await?;
         let (usable, blocked) =
             Self::installed_usability(&installed, &skill_catalog::current().view(over));
         Ok(vec![Content::text(
@@ -2977,9 +3033,18 @@ impl SkillsClient {
         let fetched = skill_package::fetch(&source)
             .await
             .map_err(|error| format!("{error:#}"))?;
+        let archive_sha256 = fetched.archive_sha256.clone();
         let mut plan =
             skill_package::plan_from_entries(fetched.entries, &fetched.id_hints, fetched.source)
                 .map_err(|error| format!("{error:#}"))?;
+        // A BAAM release recognised by its published digest gets a receipt
+        // and is kept up to date; anything else is never updated.
+        skill_package::baam::recognise_by_digest(
+            &mut plan,
+            &archive_sha256,
+            &crate::marketplace_declarations::current_load().declarations,
+            skill_package::receipt::Door::Agent,
+        );
         // Carry the card's own rendering of the source onto the plan, so a
         // second approval for the same operation — the `needsChoice` →
         // `plan_id` path — names what the first one named. Without this the
@@ -3083,7 +3148,7 @@ impl SkillsClient {
             Self::approve_continuing_import(&params, &plans, session_id, cancellation_token)
                 .await?;
         }
-        let installed = Self::install_plans(&plans, session_id)?;
+        let installed = Self::install_plans(&plans, session_id).await?;
         // The catalog was refreshed by the install, so the skills are callable
         // in THIS conversation — the model does not need a new chat, and should
         // not tell the user it does (#113 / #115). But "refreshed" is not
@@ -3234,8 +3299,10 @@ impl SkillsClient {
         session_id: &str,
         cancellation_token: &CancellationToken,
     ) -> Result<Vec<Content>, String> {
+        use crate::agents::skill_package::install;
+
         let params: RemoveSkillPackageParams = Self::parse_tool_args(arguments)?;
-        let root = crate::agents::skill_package::install::install_root();
+        let root = install::install_root();
         let targets = Self::preflight_removal_targets(params, &root, &root)?;
         let planned: Vec<_> = targets
             .into_iter()
@@ -3253,14 +3320,25 @@ impl SkillsClient {
                 "components": skills,
             })).collect::<Vec<_>>(),
         }));
+        // What the person is agreeing to: the packages go, and any saved copy
+        // of their own edits does not.
+        let mut question = format!(
+            "Permanently remove {} installed skill package(s)?",
+            planned.len()
+        );
+        let kept: usize = planned
+            .iter()
+            .map(|(target, _)| install::edited_copies(target, &root))
+            .sum();
+        if let Some(notice) = install::kept_copies_notice(kept) {
+            question.push(' ');
+            question.push_str(&notice);
+        }
         Self::require_skill_mutation_approval(
             "removeSkillPackage",
             session_id,
             approval,
-            format!(
-                "Permanently remove {} installed skill package(s)?",
-                planned.len()
-            ),
+            question,
             crate::permission::tool_risk::ToolRisk::High,
             cancellation_token,
         )
@@ -3304,6 +3382,11 @@ impl SkillsClient {
                     let seen = kept.seen_from_chat(session_id);
                     if seen != Default::default() {
                         result["keptChoices"] = serde_json::json!(seen);
+                    }
+                    let copies = install::edited_copies(&target, &root);
+                    if let Some(notice) = install::kept_copies_notice(copies) {
+                        result["keptSavedCopies"] = serde_json::json!(copies);
+                        result["notice"] = serde_json::json!(notice);
                     }
                     results.push(result);
                 }
@@ -3669,6 +3752,66 @@ impl SkillsClient {
         ]
     }
 
+    /// `checkSkillUpdates` reads only and is always offered. `updateSkills`
+    /// parks an approval with `requires_user_proof: true`, so a daemon that
+    /// can never obtain that proof (`biorouter serve`, SD-8) does not offer it;
+    /// the person in the page uses Settings > Skills (SD-21).
+    fn update_management_tools(can_ask_a_person: bool) -> Vec<Tool> {
+        let mut tools = vec![Tool::new(
+            "checkSkillUpdates".to_string(),
+            indoc! {r#"
+                List where each skill installed from BAAM stands: up to date, updated,
+                waiting for the person (they changed their copy), failed, retired, or
+                stopped, with the installed and available version, the saved backups and
+                the latest update history line.
+
+                Biorouter checks for updates on its own and applies clean ones without
+                asking. Use this when the user asks about skill versions or updates. Pass
+                refresh: true to read BAAM's listing again; nothing is applied.
+            "#}
+            .to_string(),
+            Self::tool_input_schema::<CheckSkillUpdatesParams>(),
+        )
+        .annotate(ToolAnnotations {
+            title: Some("Check skill updates".to_string()),
+            read_only_hint: Some(true),
+            destructive_hint: Some(false),
+            idempotent_hint: Some(true),
+            open_world_hint: Some(true),
+        })];
+        if can_ask_a_person {
+            tools.push(
+                Tool::new(
+                    "updateSkills".to_string(),
+                    indoc! {r#"
+                        Act on BAAM skill updates the user asked for: update, switch, stop,
+                        resume or restore.
+
+                        `update` installs the newest BAAM release of the named skills (or every
+                        waiting one), `switch` moves a skill BAAM replaced to its replacement,
+                        `stop` and `resume` turn automatic updates off or on for a skill, and
+                        `restore` puts back a saved copy and stops its automatic updates.
+                        Updating or switching a skill the user changed needs
+                        include_changed_locally: true; their version is kept as a backup.
+
+                        Every call waits for the trusted desktop approval card. A chat response
+                        cannot approve it.
+                    "#}
+                    .to_string(),
+                    Self::tool_input_schema::<UpdateSkillsParams>(),
+                )
+                .annotate(ToolAnnotations {
+                    title: Some("Update skills".to_string()),
+                    read_only_hint: Some(false),
+                    destructive_hint: Some(false),
+                    idempotent_hint: Some(false),
+                    open_world_hint: Some(true),
+                }),
+            );
+        }
+        tools
+    }
+
     fn session_management_tools() -> Vec<Tool> {
         vec![Tool::new(
             "setSkillEnabled".to_string(),
@@ -3700,7 +3843,232 @@ impl SkillsClient {
         let mut tools = Self::marketplace_management_tools(can_ask_a_person);
         tools.extend(Self::package_management_tools(can_ask_a_person));
         tools.extend(Self::session_management_tools());
+        tools.extend(Self::update_management_tools(can_ask_a_person));
         tools
+    }
+
+    async fn handle_check_skill_updates(
+        &self,
+        arguments: Option<JsonObject>,
+    ) -> Result<Vec<Content>, String> {
+        use crate::agents::skill_package::update;
+
+        let params: CheckSkillUpdatesParams = Self::parse_tool_args(arguments)?;
+        let env = update::UpdateEnv::biorouter();
+        if params.refresh {
+            let load = update::fresh_load().await;
+            update::check_now(
+                &env,
+                &load,
+                update::RunMode::DISPLAY,
+                Some(Duration::from_secs(30)),
+                None,
+            )
+            .await
+            .map_err(|error| format!("{error:#}"))?;
+        }
+        let overview = tokio::task::spawn_blocking(move || update::overview(&env))
+            .await
+            .map_err(|error| format!("the update check stopped: {error}"))?;
+        Ok(vec![Content::text(
+            serde_json::json!({
+                "skills": overview.items,
+                "needYou": overview.needs_you,
+                "lastCheck": overview.last_run,
+                "listing": overview.source,
+            })
+            .to_string(),
+        )])
+    }
+
+    async fn handle_update_skills(
+        &self,
+        arguments: Option<JsonObject>,
+        session_id: &str,
+        over: &crate::agents::session_skills::SessionSkillOverride,
+        cancellation_token: &CancellationToken,
+    ) -> Result<Vec<Content>, String> {
+        use crate::agents::skill_package::receipt::UpdatesMode;
+        use crate::agents::skill_package::update::{self, UpdateState};
+
+        let params: UpdateSkillsParams = Self::parse_tool_args(arguments)?;
+        let action = params.action.trim().to_ascii_lowercase();
+        let ids: Vec<String> = params
+            .ids
+            .iter()
+            .map(|id| id.trim().to_string())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let env = update::UpdateEnv::biorouter();
+        let overview = {
+            let env = env.clone();
+            tokio::task::spawn_blocking(move || update::overview(&env))
+                .await
+                .map_err(|error| format!("the update check stopped: {error}"))?
+        };
+        let known = |id: &str| overview.items.iter().any(|s| s.item.install_id == id);
+        let unknown: Vec<&String> = ids.iter().filter(|id| !known(id)).collect();
+        if !unknown.is_empty() {
+            return Err(format!(
+                "Not a skill Biorouter tracks from BAAM: {}. Call checkSkillUpdates for the names.",
+                unknown
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        let prompt = match action.as_str() {
+            "update" | "switch" => {
+                let targets: Vec<&update::SkillUpdateStatus> = overview
+                    .items
+                    .iter()
+                    .filter(|s| ids.is_empty() || ids.contains(&s.item.install_id))
+                    .filter(|s| {
+                        matches!(
+                            s.item.state,
+                            UpdateState::ChangedLocally
+                                | UpdateState::Failed
+                                | UpdateState::UpdateListed
+                                | UpdateState::WaitingForBaam
+                                | UpdateState::SwitchWaiting
+                        )
+                    })
+                    .collect();
+                if targets.is_empty() {
+                    return Ok(vec![Content::text(
+                        serde_json::json!({
+                            "status": "nothingWaiting",
+                            "message": "No skill is waiting for an update. Biorouter applies clean updates on its own.",
+                        })
+                        .to_string(),
+                    )]);
+                }
+                let changed: Vec<&str> = targets
+                    .iter()
+                    .filter(|s| s.item.state == UpdateState::ChangedLocally)
+                    .map(|s| s.item.install_id.as_str())
+                    .collect();
+                if !changed.is_empty() && !params.include_changed_locally {
+                    return Err(format!(
+                        "The user changed {}. Ask them first; to replace their version (it is kept as a backup), call again with include_changed_locally: true.",
+                        changed.join(", ")
+                    ));
+                }
+                let names: Vec<&str> = targets.iter().map(|s| s.item.install_id.as_str()).collect();
+                if changed.is_empty() {
+                    format!("Update {} from BAAM?", names.join(", "))
+                } else {
+                    format!(
+                        "Update {} from BAAM? A copy of your version of {} is kept.",
+                        names.join(", "),
+                        changed.join(", ")
+                    )
+                }
+            }
+            "stop" | "resume" | "restore" if ids.is_empty() => {
+                return Err(format!("`{action}` needs at least one skill in ids"));
+            }
+            "stop" => format!("Stop automatic updates for {}?", ids.join(", ")),
+            "resume" => format!("Resume automatic updates for {}?", ids.join(", ")),
+            "restore" => format!(
+                "Restore the saved copy of {}? Its automatic updates stop.",
+                ids.join(", ")
+            ),
+            other => {
+                return Err(format!(
+                    "Unknown action `{other}`: use update, switch, stop, resume or restore"
+                ))
+            }
+        };
+        let approval = Self::approval_arguments(serde_json::json!({
+            "operation": "updateSkills",
+            "source": { "kind": "installedSkills" },
+            "action": &action,
+            "packageNames": &ids,
+            "includeChangedLocally": params.include_changed_locally,
+            "backup": &params.backup,
+        }));
+        Self::require_skill_mutation_approval(
+            "updateSkills",
+            session_id,
+            approval,
+            prompt,
+            crate::permission::tool_risk::ToolRisk::Medium,
+            cancellation_token,
+        )
+        .await?;
+
+        let engine_fetcher = crate::agents::skill_package::baam::HttpAssetFetcher;
+        let engine = update::Engine {
+            env: env.clone(),
+            fetcher: &engine_fetcher,
+            sessions: Some(&*self.context.session_manager),
+            turns: None,
+        };
+        match action.as_str() {
+            "update" | "switch" => {
+                let load = update::fresh_load().await;
+                let report =
+                    update::apply_now(&env, &load, &ids, Some(&*self.context.session_manager))
+                        .await
+                        .map_err(|error| format!("{error:#}"))?;
+                let package = crate::agents::skill_package::InstalledPackage {
+                    id: String::new(),
+                    display_name: String::new(),
+                    kind: crate::agents::skill_package::ImportKind::Single,
+                    skills: report.changed_skills.clone(),
+                    entry_point: None,
+                    directory: env.root.clone(),
+                    replaced: true,
+                    catalog_generation: 0,
+                };
+                let (usable, blocked) = Self::installed_usability(
+                    std::slice::from_ref(&package),
+                    &skill_catalog::current().view(over),
+                );
+                Ok(vec![Content::text(
+                    serde_json::json!({
+                        "status": if report.failed { "partlyFailed" } else { "done" },
+                        "skills": report.items,
+                        "changed": report.changed,
+                        "usableInThisConversation": usable,
+                        "notUsable": blocked,
+                    })
+                    .to_string(),
+                )])
+            }
+            "stop" | "resume" => {
+                let mode = if action == "stop" {
+                    UpdatesMode::Off
+                } else {
+                    UpdatesMode::Auto
+                };
+                for id in &ids {
+                    engine
+                        .set_updates(id, mode, false)
+                        .await
+                        .map_err(|error| format!("{id}: {error:#}"))?;
+                }
+                Ok(vec![Content::text(
+                    serde_json::json!({ "status": "done", "action": action, "skills": ids })
+                        .to_string(),
+                )])
+            }
+            _ => {
+                let mut restored = Vec::new();
+                for id in &ids {
+                    let name = engine
+                        .restore(id, params.backup.as_deref())
+                        .await
+                        .map_err(|error| format!("{id}: {error:#}"))?;
+                    restored.push(serde_json::json!({ "skill": id, "backup": name }));
+                }
+                Ok(vec![Content::text(
+                    serde_json::json!({ "status": "restored", "restored": restored }).to_string(),
+                )])
+            }
+        }
     }
 }
 
@@ -3788,6 +4156,11 @@ impl McpClientTrait for SkillsClient {
             }
             "setSkillEnabled" => {
                 self.handle_session_skill_toggle(arguments, &meta.session_id, &over, None)
+                    .await
+            }
+            "checkSkillUpdates" => self.handle_check_skill_updates(arguments).await,
+            "updateSkills" => {
+                self.handle_update_skills(arguments, &meta.session_id, &over, &cancellation_token)
                     .await
             }
             // The retired pair, kept dispatching with the verb their NAME
@@ -4550,6 +4923,8 @@ Content from dir3
             "importSkillPackage",
             "removeSkillPackage",
             "setSkillEnabled",
+            "checkSkillUpdates",
+            "updateSkills",
         ] {
             assert!(instructions.contains(tool), "instructions omit {tool}");
         }
@@ -4623,6 +4998,8 @@ Content from dir3
                 "importSkillPackage",
                 "removeSkillPackage",
                 "setSkillEnabled",
+                "checkSkillUpdates",
+                "updateSkills",
             ],
             "an empty machine must still expose discovery, install, and session lifecycle tools"
         );
@@ -4692,6 +5069,8 @@ Content
                 "importSkillPackage",
                 "removeSkillPackage",
                 "setSkillEnabled",
+                "checkSkillUpdates",
+                "updateSkills",
             ]
         );
     }
@@ -6132,6 +6511,161 @@ Working dir biorouter content
         assert_eq!(payload["results"].as_array().unwrap().len(), 2);
         assert!(!skills_root.join("alpha").exists());
         assert!(!skills_root.join("beta").exists());
+        skill_catalog::invalidate();
+    }
+
+    /// Removing a skill keeps the saved copies of the person's edits, so the
+    /// card asks about exactly that, and the result says it to the model. A
+    /// skill with only routine copies, which go with it, says nothing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn removing_a_skill_says_which_saved_copies_are_kept() {
+        use crate::agents::skill_package::backup::{self, BackupMeta, BackupReason, VersionDigest};
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let temp = TempDir::new().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+        let skills_root = crate::agents::skill_package::install::install_root();
+        for name in ["edited", "plain", "other"] {
+            let directory = skills_root.join(name);
+            fs::create_dir_all(&directory).unwrap();
+            fs::write(
+                directory.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: fixture\n---\nBody\n"),
+            )
+            .unwrap();
+        }
+        let copies = backup::backup_root(&skills_root);
+        for (id, name, reason) in [
+            ("edited", "20261101T000000Z-changed", BackupReason::Changed),
+            ("edited", "20261102T000000Z-changed", BackupReason::Changed),
+            ("edited", "20261103T000000Z-update", BackupReason::Update),
+            ("plain", "20261103T000000Z-update", BackupReason::Update),
+        ] {
+            let folder = copies.join(id).join(name);
+            fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+            fs::write(folder.join(backup::TREE).join("SKILL.md"), "a copy\n").unwrap();
+            backup::write_meta(
+                &folder,
+                &BackupMeta {
+                    reason,
+                    from: VersionDigest::default(),
+                    to: VersionDigest::default(),
+                    registry_id: Some(id.to_string()),
+                    routine: reason == BackupReason::Update,
+                    time: "2026-11-01T00:00:00Z".to_string(),
+                },
+            )
+            .unwrap();
+        }
+        skill_catalog::refresh();
+
+        let session_manager = Arc::new(SessionManager::new(temp.path().join("sessions")));
+        let session = session_manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "removal".to_string(),
+                crate::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let client = Arc::new(
+            SkillsClient::new(PlatformExtensionContext {
+                extension_manager: None,
+                session_manager,
+            })
+            .unwrap(),
+        );
+        // Ask to remove `names`, answer the card, and return what the card
+        // asked with the tool's result.
+        let remove = |names: serde_json::Value| {
+            let (client, session_id) = (client.clone(), session.id.clone());
+            async move {
+                let meta = McpMeta::new(
+                    session_id.clone(),
+                    crate::privacy::CallCapability::for_test_restricted(),
+                );
+                let arguments = serde_json::json!({ "names": names })
+                    .as_object()
+                    .unwrap()
+                    .clone();
+                let call = tokio::spawn(async move {
+                    client
+                        .call_tool(
+                            "removeSkillPackage",
+                            Some(arguments),
+                            meta,
+                            CancellationToken::new(),
+                        )
+                        .await
+                });
+                crate::action_required_manager::ActionRequiredManager::global()
+                    .request_arrived(&session_id)
+                    .await;
+                let (id, prompt) = crate::action_required_manager::ActionRequiredManager::global()
+                    .drain_requests(&session_id)
+                    .iter()
+                    .flat_map(|message| &message.content)
+                    .find_map(|content| {
+                        match content {
+                        crate::conversation::message::MessageContent::ActionRequired(action) => {
+                            match &action.data {
+                                crate::conversation::message::ActionRequiredData::ToolConfirmation {
+                                    id,
+                                    prompt,
+                                    ..
+                                } => Some((id.clone(), prompt.clone().unwrap_or_default())),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                    })
+                    .expect("removal must publish an approval card");
+                assert_eq!(
+                    crate::pending_user_action::PendingUserActions::global().resolve_in_session(
+                        &session_id,
+                        &id,
+                        crate::pending_user_action::UserActionOutcome::Approved {
+                            permission: crate::permission::Permission::AllowOnce,
+                        },
+                        crate::pending_user_action::DecisionAuthority::for_test_proven(),
+                    ),
+                    crate::pending_user_action::ResolveOutcome::Delivered
+                );
+                let removed = call.await.unwrap().unwrap();
+                let text = tool_text(&removed);
+                assert_ne!(removed.is_error, Some(true), "{text}");
+                let payload: serde_json::Value = serde_json::from_str(&text).unwrap();
+                (prompt, payload)
+            }
+        };
+
+        // The negative control first: a batch that keeps nothing.
+        let (question, payload) = remove(serde_json::json!(["plain", "other"])).await;
+        assert_eq!(question, "Permanently remove 2 installed skill package(s)?");
+        for result in payload["results"].as_array().unwrap() {
+            assert!(result.get("keptSavedCopies").is_none(), "{payload}");
+            assert!(result.get("notice").is_none(), "{payload}");
+        }
+        assert!(
+            backup::list(&copies, "plain").is_empty(),
+            "a routine copy outlived its skill"
+        );
+
+        let notice = "2 saved copies of your edits are kept; delete them in Settings > Skills.";
+        let (question, payload) = remove(serde_json::json!(["edited"])).await;
+        assert_eq!(
+            question,
+            format!("Permanently remove 1 installed skill package(s)? {notice}")
+        );
+        let result = &payload["results"][0];
+        assert_eq!(result["status"], "removed", "{payload}");
+        assert_eq!(result["keptSavedCopies"], 2, "{payload}");
+        assert_eq!(result["notice"], notice, "{payload}");
+        assert!(!skills_root.join("edited").exists());
+        assert_eq!(backup::list(&copies, "edited").len(), 2);
         skill_catalog::invalidate();
     }
 
@@ -9044,6 +9578,7 @@ mod continued_import_origin_tests {
     fn a_parked_plan(origin: serde_json::Value) -> String {
         pending::park(ImportPlan {
             origin: Some(origin),
+            baam: None,
             kind: ImportKind::Bundle,
             id: "hyperframes".to_string(),
             display_name: "HyperFrames".to_string(),
@@ -9223,6 +9758,7 @@ mod installed_usability_tests {
             credit: None,
             curated_by: None,
             credits_file: None,
+            baam: None,
         }
     }
 
@@ -9364,6 +9900,7 @@ mod installed_usability_tests {
             credit: None,
             curated_by: None,
             credits_file: None,
+            baam: None,
         };
         let (usable, blocked) = SkillsClient::installed_usability(
             &[package(
@@ -9570,5 +10107,42 @@ mod session_skill_switch_moim_tests {
         assert!(next.contains("\"knowledge-choose-a-format\""), "{next}");
         assert!(!next.contains("\"knowledge-bases\""), "{next}");
         skill_catalog::invalidate();
+    }
+}
+
+#[cfg(test)]
+mod receipt_is_not_a_supporting_file_tests {
+    use super::SkillsClient;
+
+    /// A BAAM receipt is Biorouter's record of an install, so neither its own
+    /// spelling nor a variant one is listed to the model as a supporting file,
+    /// at the skill's root or one level down; every other file still is.
+    #[test]
+    fn the_receipt_is_not_offered_to_the_model_as_a_supporting_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let skill = temp.path().join("demo");
+        std::fs::create_dir_all(skill.join("references")).unwrap();
+        let skill_file = skill.join("SKILL.md");
+        std::fs::write(&skill_file, "---\nname: demo\ndescription: d\n---\n").unwrap();
+        std::fs::write(skill.join(".biorouter-receipt.json"), "{}").unwrap();
+        std::fs::write(skill.join("references/.Biorouter-Receipt.json"), "{}").unwrap();
+        std::fs::write(skill.join("references/notes.md"), "notes").unwrap();
+        std::fs::write(skill.join("helper.py"), "print(1)").unwrap();
+
+        let mut listed: Vec<String> = SkillsClient::find_supporting_files(&skill, &skill_file)
+            .unwrap()
+            .into_iter()
+            .map(|p| {
+                p.strip_prefix(&skill)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect();
+        listed.sort();
+        assert_eq!(
+            listed,
+            vec!["helper.py".to_owned(), "references/notes.md".to_owned()]
+        );
     }
 }

@@ -158,6 +158,7 @@ import {
   isPlainVersion,
   parseDeclarations,
   serializeDeclarations,
+  skillReleaseAddress,
 } from './lib/declarations.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -344,7 +345,7 @@ export function declarationFailures(catalogs, declarationsText) {
   }
   let built = null;
   try {
-    built = serializeDeclarations(buildDeclarations({ extensions: extCat, credentials }));
+    built = serializeDeclarations(buildDeclarations({ extensions: extCat, credentials, skills: skillCat }));
   } catch {
     // The row and credentials rules above already name what the build refuses.
   }
@@ -822,6 +823,37 @@ export function checkCatalogs({
     if (e.download !== want) f('download', `the card downloads ${e.download}, the catalog names ${want}`);
     if ((r.summary ?? '') !== e.description) f('summary', 'summary differs from the card description (run the catalog sync in docs/extensions/baam-catalog.md)');
     if (!sameList(r.keywords, e.tags)) f('keywords', 'keywords differ from the card tags');
+  }
+
+  // Skill releases: the update channel (docs/extensions/skill-updates.md).
+  // The app downloads a BAAM skill only from skillReleaseAddress(id) and only
+  // when the asset's SHA-256 is the declarations row's, so every row with a
+  // release must sit at that address, and a superseded row must point at
+  // something a person can switch to: an active row, or a skill Biorouter ships.
+  const builtinSkills = new Set(builtins?.skills ?? []);
+  for (const r of skillRows) {
+    const f = (sub, msg) => raw.push(failure('skill-release', `${sub}:${r.id}`, `skill ${r.id}: ${msg}`, [`skill:${r.id}`]));
+    const rel = r.release;
+    if (!rel) {
+      f('missing', 'has no release; every BAAM skill is updated from its release');
+      continue;
+    }
+    if (rel.tag !== `skill-${r.id}`) f('tag', `release.tag is "${rel.tag}", it must be "skill-${r.id}"`);
+    if (rel.asset !== `${r.id}.zip`) f('asset', `release.asset is "${rel.asset}", it must be "${r.id}.zip"`);
+    if (!SHA256.test(rel.sha256 ?? '')) f('sha', 'release.sha256 is not a lowercase SHA-256');
+    if (!isPlainVersion(r.version)) f('version', `version "${r.version}" is not a plain MAJOR.MINOR.PATCH version`);
+    const target = statusTarget(String(r.status ?? ''));
+    if (target.startsWith('builtin:')) {
+      if (!builtinSkills.has(target.slice('builtin:'.length))) f('replacement', `is superseded by ${target}, which Biorouter does not ship`);
+    } else if (target) {
+      const next = skillRows.find((x) => x.id === target);
+      if (!next || next.status !== 'active') f('replacement', `is superseded by ${target}, which is not an active skill, so the app could not switch to it`);
+    }
+  }
+  for (const s of registry?.skills ?? []) {
+    if (s.download !== skillReleaseAddress(s.id)) {
+      raw.push(failure('skill-release', `download:${s.id}`, `the registry downloads ${s.id} from ${s.download}, not ${skillReleaseAddress(s.id)}`, [`skill:${s.id}`]));
+    }
   }
 
   // Registry ↔ catalog: skills.

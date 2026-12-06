@@ -30,6 +30,9 @@ pub const ALLOWED_HOSTS: &[&str] = &[
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The `.brxt` installers' entry limit, which `check_entry_names` enforces.
+const MAX_LISTED_ENTRIES: usize = 8192;
+
 /// What the caller wants imported.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportSource {
@@ -51,6 +54,10 @@ pub struct FetchedArchive {
     /// Candidate package names in preference order.
     pub id_hints: Vec<String>,
     pub source: SourceProvenance,
+    /// The lowercase hex SHA-256 of the archive bytes, so any door can tell a
+    /// copy of a BAAM release from anything else
+    /// (`baam::recognise_by_digest`).
+    pub archive_sha256: String,
 }
 
 /// A GitHub repository URL, decomposed.
@@ -189,6 +196,7 @@ pub async fn fetch(source: &ImportSource) -> Result<FetchedArchive> {
             // No hint about the wrapper: a local zip carries no record of how
             // it was made, so the reader falls back to its reveal test.
             let (entries, wrapper) = archive::read_package(&bytes, WrapperHint::Infer)?;
+            let archive_sha256 = super::receipt::sha256_hex(&bytes);
             let mut id_hints = Vec::new();
             if let Some(stem) = archive_stem(path) {
                 id_hints.push(stem);
@@ -203,6 +211,7 @@ pub async fn fetch(source: &ImportSource) -> Result<FetchedArchive> {
                     installer: Some("archive".to_string()),
                     ..Default::default()
                 },
+                archive_sha256,
             })
         }
         ImportSource::Url { url, reference } => {
@@ -252,6 +261,7 @@ pub async fn fetch(source: &ImportSource) -> Result<FetchedArchive> {
             };
 
             let (entries, wrapper) = archive::read_package(&bytes, hint)?;
+            let archive_sha256 = super::receipt::sha256_hex(&bytes);
             let mut id_hints = Vec::new();
             if let Some(hint) = id_hint {
                 id_hints.push(hint);
@@ -275,9 +285,76 @@ pub async fn fetch(source: &ImportSource) -> Result<FetchedArchive> {
                         .to_string(),
                     ),
                 },
+                archive_sha256,
             })
         }
     }
+}
+
+/// The bytes at an allowed https address, within [`MAX_ARCHIVE_BYTES`],
+/// counted while they arrive.
+pub async fn download_bytes(url: &str) -> Result<Vec<u8>> {
+    let parsed = reqwest::Url::parse(url).with_context(|| format!("`{url}` is not a URL"))?;
+    check_host(&parsed)?;
+    Ok(download(url).await?.0)
+}
+
+/// Pass every entry name the archive lists through the `.brxt` installers'
+/// name rule (`extension_install::archive::check_entry_names`: at most 8,192
+/// entries and 16,384 paths, plain relative ASCII names, no case-folded
+/// duplicates), reading only the central directory. Nothing is inflated.
+pub fn check_listed_names(bytes: &[u8]) -> Result<()> {
+    use crate::extension_install::archive::{check_entry_names, EntryName};
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))
+        .map_err(|e| anyhow::anyhow!("this does not look like a .zip archive: {e}"))?;
+    // `check_entry_names` refuses more than 8,192 entries itself; asking the
+    // end record first only saves building a list that long.
+    if zip.len() > MAX_LISTED_ENTRIES {
+        bail!(
+            "the archive lists {} entries, more than the {MAX_LISTED_ENTRIES} a skill release may \
+             hold",
+            zip.len()
+        );
+    }
+    let mut listed: Vec<(Vec<u8>, Option<u32>)> = Vec::with_capacity(zip.len());
+    for index in 0..zip.len() {
+        let file = zip
+            .by_index_raw(index)
+            .map_err(|e| anyhow::anyhow!("could not read the archive: {e}"))?;
+        listed.push((
+            file.name_raw().to_vec(),
+            file.unix_mode()
+                .map(|mode| mode & 0o170000)
+                .filter(|kind| *kind != 0),
+        ));
+    }
+    let views: Vec<EntryName<'_>> = listed
+        .iter()
+        .map(|(raw, unix_type)| EntryName {
+            raw,
+            unix_type: *unix_type,
+        })
+        .collect();
+    check_entry_names(&views).map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+    Ok(())
+}
+
+/// Read a release asset whose bytes were not checked against a published
+/// digest: the entry names first ([`check_listed_names`]), then the importer's
+/// reader with the hint the BAAM file door uses.
+pub fn read_checked(bytes: &[u8]) -> Result<(Vec<Entry>, Option<String>)> {
+    check_listed_names(bytes)?;
+    archive::read_package(bytes, WrapperHint::Infer)
+}
+
+/// Read a release asset only when its SHA-256 is `sha256`: the digest first,
+/// then the entry names, then the contents.
+pub fn read_verified(bytes: &[u8], sha256: &str) -> Result<(Vec<Entry>, Option<String>)> {
+    let found = super::receipt::sha256_hex(bytes);
+    if found != sha256 {
+        bail!("the archive's SHA-256 is {found}, not the published {sha256}");
+    }
+    read_checked(bytes)
 }
 
 fn archive_stem(path: &Path) -> Option<String> {

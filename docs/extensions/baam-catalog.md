@@ -119,6 +119,7 @@ Format 1, with invented names:
 | --- | --- | --- |
 | `extensions.<id>.min_biorouter` | The optional `min_biorouter` of a row in `extensions.json`. | From the loaded document only, to refuse an install before the download. The manifest check stays authoritative. |
 | `tool_kinds` | Nothing yet; the build writes an empty list. | The embedded rows and the loaded rows, kept apart for the rules that read them. |
+| `skills.<id>` | Every row of `skills.json` that has a `release`: its `version`, the release asset's `sha256`, `kind` (`skill` or `bundle`), `status` (`active`, `retired`, or `superseded` with `replacement`, translated from `superseded_by:<target>`) and, for a bundle, its `components` in that release. | The update engine's published side ([Automatic updates for BAAM skills](skill-updates.md)): a folder whose receipt names the published digest is up to date, any other digest is an update unless the version is older. Read row by row (`marketplace_declarations::skill_release`), so a bad row drops that skill and never a credential row. |
 | `credentials` | The rows of `credentials.json`. | The secret guard's set: the compiled floor, plus the rows of the copy the release embeds, plus the rows of the last good copy when the process first uses the guard, plus every row a live load declares while the process runs. Declared rows only add: a row added live and later removed from the catalog keeps applying until the process ends, and the next process, which starts from the newer last good copy, no longer holds it. A row a release shipped stays until the next release. Nothing is kept as a union across processes. |
 
 **How the app reads it.** `crates/biorouter-mcp/src/secret_guard/declared.rs` embeds the file at build time (`EMBEDDED_DECLARATIONS`) and parses its credential rows, with those of the last good copy, at the guard's first use, so they apply in every process with no call. `crates/biorouter/src/marketplace_declarations.rs` parses the other fields and reads credential rows through the same parser, so the two cannot disagree, and after each live load it hands the loaded rows to the guard with `declare_credentials`. [The secret guard](../security/secret-guard.md#declared-credential-rows-op-p0-03) describes how a row is enforced. The reader is tolerant where registry v2 is strict:
@@ -138,6 +139,7 @@ The loaded document is the live one when it parses, else the last good copy (`st
 - A token command has 1 to 16 programs, each a bare name of `[A-Za-z0-9._+-]` (at most 64 characters) or a `**/` glob with a literal folder segment and a bare last segment; a `path` of up to 4 levels of 1 to 8 words, at least one level unless a `flag` is given; and an optional `flag` of 1 to 8 names and a `boolean`. A row holds at most 16 commands.
 - A credential row names 1 to 64 items in `used_by` and has at least one store or token command.
 - A tool kinds row has an exact semantic version (at most 64 characters), 1 to 512 tools, each named in at most 128 characters with no `__` and kinded `read` or `consequential`, and a `bundle_sha256` of 64 lowercase hex, required when any tool is `read`.
+- A skills row has a catalog id, a plain version, a `sha256` of 64 lowercase hex, `kind` `skill` or `bundle`, and one of the three statuses; `replacement` appears exactly when the row is superseded, names a plain id or `builtin:<name>` and never the row itself, and must name an `active` row of the same document or a skill Biorouter ships, so no chain or loop can be published; `components` appears exactly for a bundle, with at most 512 names. A row names no address. The one address a skill release may have, `https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-<id>/<id>.zip`, is derived from the id by `skillReleaseAddress` in `declarations.mjs` and `skill_release_address` in `marketplace_declarations.rs`, which the case table holds together; a row carrying any other `download` is refused, and `check-catalog.mjs` fails when a catalog row's `release.tag` or `release.asset` is not `skill-<id>` or `<id>.zip`. At most 4,096 rows.
 - `min_biorouter` is a plain `MAJOR.MINOR.PATCH`, with no prefix, pre-release or build. The plain check reads only that shape; `--remote` and `--released-private` also refuse a floor that is not a published stable Biorouter release at or below the latest one (rule `released-floor`), so a data push cannot refuse an install on the latest release.
 
 `build-registry.mjs` refuses to build a row the floors refuse, and writes nothing; `check-catalog.mjs` is stricter still about the source, refusing a key in `credentials.json` the app would ignore, so a typo cannot silently weaken a row. The one key a row may carry that the build never copies is `"id_is_ordinary_word": true` (no other value), which says the row's id is an ordinary English word the harness also uses for its own features: the harness decoupling census (`scripts/check-harness-decoupling.mjs`) reads it so that it does not report the harness's own use of that word, and the census itself spells no such word.
@@ -164,6 +166,8 @@ node landing/scripts/sync-skill-catalog.mjs --skills-repo <checkout> --commit <s
 ```
 
 It copies `catalog.json` and `scripts/lib/catalog-rules.mjs` at that commit (the checkout's `origin/main` when `--commit` is left out; the commit must already be on GitHub, or the deploy cannot check the mirror), then runs `write-credits.mjs` and `build-registry.mjs`, so the card lines, each skill card's `data-version` and `data-license`, the registry and the credits files all follow, and it stops at the first failure. Change the card's description by hand if it changed, then run the checks.
+
+The registry build also writes the release's version and SHA-256 into the `skills` map of `declarations.json`. Once the landing deploy publishes it, every running Biorouter that installed the skill from BAAM updates it at its next check, at most a day later, unless the person changed their copy or stopped its updates ([Automatic updates for BAAM skills](skill-updates.md)). Never re-tag or replace a published asset in place: a digest that stops matching is held as waiting, and after seven days it is reported to every person who has the skill as a failure.
 
 ### Add an extension or a skill
 
@@ -196,6 +200,8 @@ When no addition is pinned the file is absent, because an empty list is refused.
    A merged **bundle component** carries no `aliases` and its row is never removed: it keeps `superseded_by:<bundle>/<component name>` (or a whole item), and its folder keeps the generated redirect stub rather than being deleted. The stub is what the app reads to carry a choice saved under the old name to its replacement ([the skill catalog](skill-catalog.md#superseded-and-retired-names)).
 3. Remove its card and its `baam-details.js` entry, and add one `<li data-moved-id data-moved-kind data-moved-to data-moved-name data-moved-to-name>` line to the Moved and retired list. A search for the old id or name then shows where it went.
 4. Never delete its releases: installed copies and older app builds still resolve them.
+
+For a skill, the `skills` map then carries the new status. A running Biorouter keeps a retired skill installed and working and stops updating it; it switches a superseded skill once to its replacement, carrying every choice saved under the old name, and only after checking that the published stub release names that replacement ([Superseded and retired skills](skill-updates.md#superseded-and-retired-skills)).
 
 ### Hold a skill back from the app marketplace
 
@@ -231,5 +237,6 @@ An extension's id is the prefix of its tools, its config key and its install fol
 - [Extension id renames](extension-renames.md)
 - [Skill packages](skill-packages.md)
 - [The skill catalog](skill-catalog.md)
+- [Automatic updates for BAAM skills](skill-updates.md)
 - `landing/README.md` and `landing/scripts/build-registry.mjs`
 - `README.md` of BaranziniLab/biorouter-skills, sections "The catalog" and "Provenance and credits"

@@ -79,6 +79,12 @@ pub enum CatalogEntryChange {
     Updated,
     Enabled,
     Disabled,
+    /// A BAAM skill's update waits for a person, because they changed their
+    /// copy (docs/extensions/skill-updates.md). The row's id is the install
+    /// folder's name.
+    UpdateAvailable,
+    /// A BAAM skill's update failed in a way the person should know about.
+    UpdateFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -344,6 +350,16 @@ impl CatalogEvents {
             (CatalogChangeReason::Install, CatalogEntryChange::Added)
         };
         self.publish(reason, Vec::new(), skill_rows(skills, change), session_id)
+    }
+
+    /// A skill update run made notices for a person: `changed` names install
+    /// folders held because the person changed them, `failed` those whose
+    /// update failed. A surface that sees these rows claims its notices
+    /// (`POST /skills/updates/notices/claim`), so each is shown once there.
+    pub fn publish_skill_updates_waiting(&self, changed: &[String], failed: &[String]) -> u64 {
+        let mut rows = skill_rows(changed, CatalogEntryChange::UpdateAvailable);
+        rows.extend(skill_rows(failed, CatalogEntryChange::UpdateFailed));
+        self.publish(CatalogChangeReason::Update, Vec::new(), rows, None)
     }
 
     /// A skill package left the disk. `skills` names what went with it — its

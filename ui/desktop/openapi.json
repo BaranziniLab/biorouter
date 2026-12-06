@@ -13681,6 +13681,7 @@
           "skills"
         ],
         "summary": "Remove an installed package or single skill, and every component with it.",
+        "description": "The saved copies of the person's own edits are kept.",
         "operationId": "remove_skill_package",
         "requestBody": {
           "content": {
@@ -13698,7 +13699,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PackageSummary"
+                  "$ref": "#/components/schemas/RemovedPackage"
                 }
               }
             }
@@ -13811,6 +13812,412 @@
           },
           "500": {
             "description": "The override could not be persisted"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Every BAAM skill Biorouter tracks, as the last run left it. No network.",
+        "operationId": "skill_updates_status",
+        "responses": {
+          "200": {
+            "description": "Where each BAAM skill's updates stand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdatesOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/apply": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Apply waiting items: an update over a changed copy or a switch over an",
+        "description": "edited one (the copy is kept as a backup), a failed update again, or one\nlisted while offline.",
+        "operationId": "apply_skill_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplySkillUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAAM's listing could not be reached, or the update failed"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/backups/delete": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Delete saved copies of a skill: one backup, or all of them. The skill",
+        "description": "itself is not touched. Copies a removed skill left behind are listed by\n`GET /skills/updates` and deleted the same way.",
+        "operationId": "delete_skill_backups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteSkillBackupsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such saved copy"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/check": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Check BAAM now and apply clean updates and switches. Without a person,",
+        "description": "applying waits for the turns running in this daemon; with one, it applies\nat once. Joins a run in progress for up to 30 seconds, and reuses a result\nunder a minute old.",
+        "operationId": "check_skill_updates",
+        "responses": {
+          "200": {
+            "description": "Checked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateCheckResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/history": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The update history, newest first.",
+        "operationId": "skill_update_history",
+        "parameters": [
+          {
+            "name": "skill",
+            "in": "query",
+            "description": "One skill's install folder name; omit for every skill.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryLine"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/notices": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The notices not yet shown on a surface, without marking them shown.",
+        "operationId": "skill_update_notices",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "description": "`desktop`, `served` or `terminal`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NoticeSurface"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notices not yet shown there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillNotice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/notices/claim": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The notices not yet shown on the caller's surface, marked shown there, so",
+        "description": "each is shown once per surface across windows and launches.",
+        "operationId": "claim_skill_update_notices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimSkillNoticesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The notices to show now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillNotice"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a surface this route claims for"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/restore": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Put a backup back (the newest by default). The current folder is kept as",
+        "description": "a backup itself, and the restored copy's automatic updates are off.",
+        "operationId": "restore_skill_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreSkillBackupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such backup"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/settings": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Stop or resume one skill's automatic updates, or keep a person's edited",
+        "description": "copy (for a folder without a receipt, `off` writes one that says so).",
+        "operationId": "set_skill_update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillUpdateSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to stop or resume"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
           }
         },
         "security": [
@@ -15294,6 +15701,18 @@
           "propertyName": "type"
         }
       },
+      "ApplySkillUpdatesRequest": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Install folder names; empty applies every waiting item."
+          }
+        }
+      },
       "AuthState": {
         "oneOf": [
           {
@@ -15463,6 +15882,114 @@
             "nullable": true
           }
         }
+      },
+      "BaamSummary": {
+        "type": "object",
+        "description": "The baam summary the catalog shows for a skill or bundle folder, from its\nreceipt and the last run's state.",
+        "required": [
+          "installId",
+          "registryId",
+          "shape",
+          "updates"
+        ],
+        "properties": {
+          "availableVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "installId": {
+            "type": "string"
+          },
+          "registryId": {
+            "type": "string"
+          },
+          "shape": {
+            "$ref": "#/components/schemas/ReceiptShape"
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UpdateState"
+              }
+            ],
+            "nullable": true
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdatesMode"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "BackupEntry": {
+        "type": "object",
+        "description": "One backup, as Settings and the CLI list it.",
+        "required": [
+          "name",
+          "meta",
+          "size"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/BackupMeta"
+          },
+          "name": {
+            "type": "string",
+            "description": "Relative to the backup root: `<install id>/<timestamp>-<reason>`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk, symbolic links counted as their own size.",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupMeta": {
+        "type": "object",
+        "description": "`backup.json`.",
+        "required": [
+          "reason",
+          "routine",
+          "time"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/VersionDigest"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReason"
+          },
+          "registryId": {
+            "type": "string",
+            "description": "From the replaced tree's valid receipt, or the adoption evidence.",
+            "nullable": true
+          },
+          "routine": {
+            "type": "boolean",
+            "description": "The tree matched its receipt's files when it was kept."
+          },
+          "time": {
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/VersionDigest"
+          }
+        }
+      },
+      "BackupReason": {
+        "type": "string",
+        "description": "Why a tree was kept.",
+        "enum": [
+          "update",
+          "adopted",
+          "switch",
+          "changed",
+          "restore",
+          "replaced"
+        ]
       },
       "BrowserGrant": {
         "type": "string",
@@ -15835,6 +16362,14 @@
           "state"
         ],
         "properties": {
+          "baam": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BaamSummary"
+              }
+            ],
+            "nullable": true
+          },
           "builtin": {
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it.\n\n⚠ **The bundle needs its own answer**, because `CatalogSkill.builtin`\ngates the Delete on a *skill* row and a bundle row is a different\ncontrol over a different directory.\n\n⚠ **This is defence in depth, not the live fix, and saying otherwise\ninvites someone to delete the real one.** Today the only shipped bundle\nis a Context, and `pickerBundles` strips Contexts before `SkillsView`\nrenders a row at all, so this flag cannot fire on it. What actually\nclosed the \"delete succeeds, toast confirms, next startup rewrites it\"\nregression on every surface is `skill_package::refuse_shipped`, which\n`biorouter skill remove` bypassed entirely while the interface gate held.\nThis field earns its place for the case the filter does not cover: a\nbundle that is seeded but not a Context, should one ever ship."
@@ -15988,7 +16523,9 @@
           "removed",
           "updated",
           "enabled",
-          "disabled"
+          "disabled",
+          "updateAvailable",
+          "updateFailed"
         ]
       },
       "CatalogExtensionChange": {
@@ -16156,6 +16693,14 @@
           "state"
         ],
         "properties": {
+          "baam": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BaamSummary"
+              }
+            ],
+            "nullable": true
+          },
           "builtin": {
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it."
@@ -16575,6 +17120,17 @@
           "error": {
             "type": "string",
             "nullable": true
+          }
+        }
+      },
+      "ClaimSkillNoticesRequest": {
+        "type": "object",
+        "required": [
+          "surface"
+        ],
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/NoticeSurface"
           }
         }
       },
@@ -19523,6 +20079,23 @@
         "properties": {
           "workflow": {
             "$ref": "#/components/schemas/Workflow"
+          }
+        }
+      },
+      "DeleteSkillBackupsRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "One backup's name as `GET /skills/updates` lists it; omit to delete\nevery saved copy of the skill.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The install folder name, installed or removed."
           }
         }
       },
@@ -23020,6 +23593,54 @@
           }
         }
       },
+      "HistoryLine": {
+        "type": "object",
+        "description": "One line of `history.jsonl`.",
+        "required": [
+          "skill",
+          "time",
+          "result"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "The backup this change kept, relative to the backup root.",
+            "nullable": true
+          },
+          "digest": {
+            "type": "string",
+            "description": "The published digest the run compared against.",
+            "nullable": true
+          },
+          "door": {
+            "type": "string",
+            "nullable": true
+          },
+          "from": {
+            "$ref": "#/components/schemas/VersionDigest"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "result": {
+            "$ref": "#/components/schemas/HistoryResult"
+          },
+          "skill": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/VersionDigest"
+          }
+        }
+      },
       "HistoryQuery": {
         "type": "object",
         "properties": {
@@ -23028,6 +23649,25 @@
             "minimum": 0
           }
         }
+      },
+      "HistoryResult": {
+        "type": "string",
+        "description": "What the history records about one change.",
+        "enum": [
+          "updated",
+          "adopted",
+          "adoptedUpdated",
+          "switched",
+          "restored",
+          "kept",
+          "heldChanged",
+          "heldNewer",
+          "waitingForBaam",
+          "failed",
+          "retired",
+          "stopped",
+          "resumed"
+        ]
       },
       "HostKeyRead": {
         "type": "object",
@@ -23486,6 +24126,11 @@
           "reference": {
             "type": "string",
             "description": "Branch, tag or commit. Overrides a ref in the URL.",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "description": "A BAAM skill's registry id: its release is fetched from the pinned\naddress, checked against the digest BAAM publishes, and installed with\na receipt so it is kept up to date. Not combined with `url`,\n`filePath` or `planId`.",
             "nullable": true
           },
           "url": {
@@ -26336,6 +26981,38 @@
           }
         }
       },
+      "NoticeKind": {
+        "type": "string",
+        "description": "What a notice is about.",
+        "enum": [
+          "changed",
+          "failed"
+        ]
+      },
+      "NoticeShown": {
+        "type": "object",
+        "description": "Which surfaces have shown a notice.",
+        "properties": {
+          "desktop": {
+            "type": "boolean"
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "terminal": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NoticeSurface": {
+        "type": "string",
+        "description": "Which surface shows a notice.",
+        "enum": [
+          "desktop",
+          "served",
+          "terminal"
+        ]
+      },
       "ObserveEvent": {
         "oneOf": [
           {
@@ -27011,6 +27688,14 @@
             "description": "Whether this row is HIDDEN from the transcript. It is not a rendering\ninstruction, and reading it as one double-draws.\n\n`false` is the model-only plumbing a turn stores but deliberately\nkeeps out of the transcript (the BR-47 post-edit diagnostics, the\nloop-guard / stall / budget nudges, hook context). Publishing it\n*with* the flag is what separates \"you are deliberately not being\nshown this row\" from \"you were never told it exists\" — the client can\nname the id without drawing anything for it. That direction is exact:\n`false` means the row must not appear in the transcript.\n\n`true` means only \"not hidden\" — NOT \"draw this\". The content may\nalready have been delivered inside a `Message` frame, and on a\ntool-bearing turn it has been: one streamed reply is stored as a\nrebuilt thinking row plus one `tool_use` row per request, each built\nfrom `Message::assistant()` / `Message::new` and so carrying the\ndefault `user_visible: true`, while the client was shown that same\ncontent once already as the reply itself. A client that drew every\n`true` row would render the same tool request twice.\n\nThis frame is for ACCOUNTING — naming rows so `expectedMessageIds`\ncan be complete. The transcript still comes from `Message` frames\nalone."
           }
         }
+      },
+      "PersonAction": {
+        "type": "string",
+        "description": "What a person can do about a waiting item.",
+        "enum": [
+          "update",
+          "switch"
+        ]
       },
       "PersonGateAction": {
         "type": "string",
@@ -28487,6 +29172,15 @@
           }
         }
       },
+      "ReceiptShape": {
+        "type": "string",
+        "description": "How the install folder relates to its release.",
+        "enum": [
+          "bundle",
+          "single",
+          "component"
+        ]
+      },
       "RecoverContinuationAction": {
         "type": "string",
         "enum": [
@@ -28589,6 +29283,32 @@
             "nullable": true
           }
         }
+      },
+      "RemovedPackage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PackageSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "keptSavedCopies"
+            ],
+            "properties": {
+              "keptSavedCopies": {
+                "type": "integer",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "minimum": 0
+              },
+              "notice": {
+                "type": "string",
+                "description": "The same in one line for a person, when there are any.",
+                "nullable": true
+              }
+            }
+          }
+        ],
+        "description": "A package that was removed, and what its removal kept."
       },
       "Rename": {
         "type": "object",
@@ -29152,6 +29872,23 @@
           }
         }
       },
+      "RestoreSkillBackupRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "A backup's name as `GET /skills/updates` lists it; omit for the newest.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The install folder name."
+          }
+        }
+      },
       "Resume": {
         "type": "object",
         "description": "A new file selection for a transfer (`POST /crew/transfers/{id}/resume`), or the cleanup\napproval for a download's partial file (`DELETE /crew/transfers/{id}`).",
@@ -29337,6 +30074,63 @@
         "properties": {
           "session_id": {
             "type": "string"
+          }
+        }
+      },
+      "RunReport": {
+        "type": "object",
+        "description": "What a run did.",
+        "required": [
+          "source",
+          "acted",
+          "items",
+          "changed",
+          "changedSkills",
+          "failed"
+        ],
+        "properties": {
+          "acted": {
+            "type": "boolean",
+            "description": "The run could act (a live copy, applying allowed)."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Install ids changed by this run."
+          },
+          "changedSkills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Skill names whose files changed, for the catalog event."
+          },
+          "deferred": {
+            "type": "boolean",
+            "description": "A chat turn was running, so from there on the run changed nothing: what\nit left waits until the turn ends."
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "Any skill failed to update in this run."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillUpdateItem"
+            }
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillNotice"
+            },
+            "description": "The notices this run made that no earlier run had made."
+          },
+          "source": {
+            "type": "string",
+            "description": "`live`, `lastGood` or `embedded`."
           }
         }
       },
@@ -31789,6 +32583,38 @@
           }
         }
       },
+      "SkillNotice": {
+        "type": "object",
+        "description": "Something said once per surface.",
+        "required": [
+          "key",
+          "installId",
+          "kind",
+          "text",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "installId": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "`<kind>:<install id>:<published digest>`, so each is said once per\nrelease."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoticeKind"
+          },
+          "shown": {
+            "$ref": "#/components/schemas/NoticeShown"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "SkillRoot": {
         "type": "object",
         "description": "One directory skills are discovered under, with its provenance.",
@@ -31867,6 +32693,217 @@
           "sessionViaBundle": {
             "type": "boolean",
             "description": "The deviation was written against the BUNDLE's name, not this skill's.\nLets the interface explain a member's switch instead of leaving it\nlooking arbitrary."
+          }
+        }
+      },
+      "SkillUpdateChangeResponse": {
+        "type": "object",
+        "description": "What a person's change answers.",
+        "required": [
+          "overview"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The saved copies deleted, for `backups/delete`.",
+            "nullable": true
+          },
+          "overview": {
+            "$ref": "#/components/schemas/SkillUpdatesOverview"
+          },
+          "report": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunReport"
+              }
+            ],
+            "nullable": true
+          },
+          "restored": {
+            "type": "string",
+            "description": "The backup put back, for `restore`.",
+            "nullable": true
+          }
+        }
+      },
+      "SkillUpdateCheckResponse": {
+        "type": "object",
+        "description": "The answer to a check.",
+        "required": [
+          "overview",
+          "report",
+          "deferred",
+          "reused"
+        ],
+        "properties": {
+          "deferred": {
+            "type": "boolean",
+            "description": "A turn is running in this daemon and no person asked, so clean updates\napply once it finishes, as the schedule would."
+          },
+          "overview": {
+            "$ref": "#/components/schemas/SkillUpdatesOverview"
+          },
+          "report": {
+            "$ref": "#/components/schemas/RunReport"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "A result under a minute old answered this check."
+          }
+        }
+      },
+      "SkillUpdateItem": {
+        "type": "object",
+        "description": "One folder's state after the last run.",
+        "required": [
+          "installId",
+          "state",
+          "managed",
+          "checkedAt"
+        ],
+        "properties": {
+          "action": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonAction"
+              }
+            ],
+            "nullable": true
+          },
+          "availableVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "checkedAt": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string",
+            "description": "The published digest the state was decided against.",
+            "nullable": true
+          },
+          "installId": {
+            "type": "string",
+            "description": "The folder name in Biorouter's skills root."
+          },
+          "installedVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "The folder has a valid receipt."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One sentence for the person, when there is something to say.",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "shape": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptShape"
+              }
+            ],
+            "nullable": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateState"
+          },
+          "updates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UpdatesMode"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "SkillUpdateSettingsRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "updates"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The install folder name."
+          },
+          "keep": {
+            "type": "boolean",
+            "description": "The person chose to keep their own version of an edited skill. With\n`off`, the history records it as kept rather than stopped."
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdatesMode"
+          }
+        }
+      },
+      "SkillUpdateStatus": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SkillUpdateItem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "backups"
+            ],
+            "properties": {
+              "backups": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BackupEntry"
+                }
+              },
+              "latest": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/HistoryLine"
+                  }
+                ],
+                "nullable": true
+              }
+            }
+          }
+        ],
+        "description": "Every managed or recognised folder's last state, with its backups and\nlatest history line."
+      },
+      "SkillUpdatesOverview": {
+        "type": "object",
+        "description": "The status every surface reads. No network.",
+        "required": [
+          "items",
+          "needsYou"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillUpdateStatus"
+            }
+          },
+          "lastRun": {
+            "type": "string",
+            "nullable": true
+          },
+          "needsYou": {
+            "type": "integer",
+            "description": "How many items wait for a person.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the last run's declarations came from: `live`, `lastGood` or\n`embedded`.",
+            "nullable": true
           }
         }
       },
@@ -33638,6 +34675,29 @@
           }
         }
       },
+      "UpdateState": {
+        "type": "string",
+        "description": "Where a skill stands, as every surface shows it.",
+        "enum": [
+          "upToDate",
+          "updated",
+          "adopted",
+          "adoptedUpdated",
+          "switched",
+          "updateListed",
+          "superseded",
+          "changedLocally",
+          "switchWaiting",
+          "newerThanBaam",
+          "waitingForBaam",
+          "failed",
+          "retired",
+          "notListed",
+          "notInRelease",
+          "notTracked",
+          "stopped"
+        ]
+      },
       "UpdateUsageLimitsRequest": {
         "type": "object",
         "description": "Body of `PUT /usage/limits`. A field left out keeps what is stored, `null`\nmakes that limit unlimited, and a value above 0 sets it.",
@@ -33683,6 +34743,14 @@
             "type": "string"
           }
         }
+      },
+      "UpdatesMode": {
+        "type": "string",
+        "description": "Whether the engine may update this folder on its own.",
+        "enum": [
+          "auto",
+          "off"
+        ]
       },
       "UpsertConfigQuery": {
         "type": "object",
@@ -34223,6 +35291,20 @@
           "turns": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "VersionDigest": {
+        "type": "object",
+        "description": "A version and archive digest, either side of a replacement.",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

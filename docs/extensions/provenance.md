@@ -115,6 +115,8 @@ A copyright line for the lab's own work reads `Copyright <year> Baranzini Lab, U
 | Biorouter's own licence | The archive builder adds the repository's `LICENSE` as `<id>/LICENSE`, from each item's next release | `LICENSE` in the repository |
 | Machine-readable copy | `metadata.origin`, `metadata.credit` and `metadata.curated_by` in every `SKILL.md`, written by `render-readme.mjs` from each item's next release; Biorouter's own built-in skills carry them already | `credits` in `manifest.json` (`origin`, `line`, `curated_by`), written by the BRXT adapter kit from 1.1.0; optional elsewhere, and PV16 compares it when present |
 
+**The machine-readable copy is also the BAAM marker.** Biorouter's skill update engine adopts a BAAM copy installed before receipts existed only when every `SKILL.md` in it carries a plain `metadata.version` and an `in-house`, `ideas-derived`, `adapted` or `third-party` `metadata.origin`, with `metadata.curated_by`, when present, exactly the generated curator line, all agreeing on one version, and its `PROVENANCE.md`, when present, is the generated one (its first line `# Provenance and credits: <id>`, and the generator's note). So these lines are load-bearing for updates as well as credits: a release whose generator stops writing them, or writes a different curator line, leaves its earlier installs without a receipt unadopted rather than updated. A folder a person wrote carries none of them and is never touched. See [Automatic updates for BAAM skills](skill-updates.md#skills-installed-before-receipts).
+
 `landing/registry.json` does not change: every daemon since v1.90.0 parses registry v2 with `deny_unknown_fields` (`crates/biorouter/src/marketplace.rs`), so a new field would make it fall back to a stale copy. Credits travel beside it.
 
 ### The credits file
@@ -319,6 +321,7 @@ People read "Provenance and credits". Code, routes and the published file say `c
 
 ## Related documentation
 
+- [Automatic updates for BAAM skills](skill-updates.md): the update engine that reads the marker lines above
 - [The BAAM catalog](baam-catalog.md): the catalog files, every check that compares them with the page, and the release, add, merge and retire steps.
 - [The BRXT adapter kit](brxt-adapter-kit.md): how an adapter's record relates to the kit it is built with.
 - [Installing an extension, and where its credentials go](installing-an-extension.md): how a `.brxt` install works on each surface.

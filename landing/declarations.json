@@ -33,5 +33,2147 @@
       ],
       "token_commands": []
     }
-  ]
+  ],
+  "skills": {
+    "alignment": {
+      "version": "1.2.0",
+      "sha256": "fb2a8bac76c258722ed559506fca9397053b25d40051a1b716a348291d316aaa",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "alignment-io",
+        "alignment-trimming",
+        "msa-parsing",
+        "msa-statistics",
+        "multiple-alignment",
+        "pairwise-alignment",
+        "structural-alignment"
+      ]
+    },
+    "alignment-files": {
+      "version": "1.1.1",
+      "sha256": "dd6f03ec8854e611806d6c58eb00976737fce8deb4f11cb343d71fd180850b13",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "alignment-amplicon-clipping",
+        "alignment-filtering",
+        "alignment-indexing",
+        "alignment-sorting",
+        "alignment-validation",
+        "bam-statistics",
+        "duplicate-handling",
+        "pileup-generation",
+        "reference-operations",
+        "sam-bam-basics"
+      ]
+    },
+    "alternative-splicing": {
+      "version": "1.2.1",
+      "sha256": "e10d4e57efbedcf728ffad3ece595eed5ffd9faf928c3c2c4f210eddd5851258",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "alternative-splicing-pipeline",
+        "differential-splicing",
+        "isoform-switching",
+        "long-read-splicing",
+        "outlier-splicing-detection",
+        "sashimi-plots",
+        "single-cell-splicing",
+        "splice-variant-prediction",
+        "splicing-qc",
+        "splicing-quantification"
+      ]
+    },
+    "animal-research-protocols": {
+      "version": "1.0.0",
+      "sha256": "3a0f149eafef8d5e7d13eea8d252df2beda02b60121c6c09d2e9b920ee1afafb",
+      "kind": "skill",
+      "status": "active"
+    },
+    "anti-ai-writing": {
+      "version": "1.2.0",
+      "sha256": "7899b8b0626a629e13787bc4916e76e9af922b5047b092c0e11585ff8756a5e2",
+      "kind": "skill",
+      "status": "active"
+    },
+    "arbor-optimization": {
+      "version": "1.2.0",
+      "sha256": "3a0a6a8b5840ddab711b9d65ee211625ecd2647043eca8252e03bbaf9c6b519d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "atac-seq": {
+      "version": "1.2.1",
+      "sha256": "7111f260b8b8d1d5aaa245907ec38741c1c23fdf5e235a2b325d0e8fee20c456",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "allele-specific-accessibility",
+        "atac-peak-calling",
+        "atac-qc",
+        "atac-seq-pipeline",
+        "co-accessibility",
+        "consensus-peakset",
+        "deep-learning-atac",
+        "differential-accessibility",
+        "enhancer-gene-linking",
+        "footprinting",
+        "motif-deviation",
+        "nucleosome-positioning",
+        "single-cell-atac"
+      ]
+    },
+    "audio-transcription": {
+      "version": "1.0.0",
+      "sha256": "a449f79b135f97f2b2e1ba1cdc511a0f45b6f1bbcd9f613f17f9ecffa2577761",
+      "kind": "skill",
+      "status": "active"
+    },
+    "autoskill-workflow-discovery": {
+      "version": "1.2.0",
+      "sha256": "4dc9d3177de6a0822d4ab1c08d8747453ae71b28bb2cf64048a3e6a7b3ab2d4b",
+      "kind": "skill",
+      "status": "active"
+    },
+    "bench-assay-analysis": {
+      "version": "1.0.0",
+      "sha256": "e038aa02c1ea430cc7698544ab29dc055ddb20f0afbb1d9e7397bbe89546e61a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "bibliometric-science-mapping": {
+      "version": "1.0.0",
+      "sha256": "ae9633d8003bc60657b6976846d9caf4774016dd7074427fe6dfcb2d5131177a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "bids-neuroimaging": {
+      "version": "1.2.0",
+      "sha256": "26b5d4840d680d8dd0b7cb2a43bacbcfa6e46da1fc3d5d51cd1a244320183307",
+      "kind": "skill",
+      "status": "active"
+    },
+    "biomedical-ai-evaluation": {
+      "version": "1.0.3",
+      "sha256": "4a4bd778d74e61b1779601f1ed787c628b82b08241a0182099b6f9dd8410aa9d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "biomedical-imaging-pathology": {
+      "version": "1.1.1",
+      "sha256": "2cdece21f2fb905357951d208f85387ef0be3018e139887bb60c4ead04531483",
+      "kind": "skill",
+      "status": "active"
+    },
+    "biosecurity-dual-use-screening": {
+      "version": "1.0.0",
+      "sha256": "fe6280f61356de7b6e8a242429ac1e2806757531b0f47f6eb6e152d28eb07149",
+      "kind": "skill",
+      "status": "active"
+    },
+    "cancer-genomics": {
+      "version": "1.0.0",
+      "sha256": "882b46d873ec516fae61beb6db3e4b92d3b08625ff516778679354768c0fb6e0",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "clonal-architecture",
+        "driver-gene-detection",
+        "gene-fusion-detection",
+        "msi-detection",
+        "somatic-signatures",
+        "tumor-mutational-burden"
+      ]
+    },
+    "causal-genomics": {
+      "version": "1.3.0",
+      "sha256": "21e7fd4cb58fc40d6bd85da9b2891039a21c8b63c205002e3fb94b458cc0b9ea",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "causal-genomics-pipeline",
+        "colocalization-analysis",
+        "effector-gene-prioritization",
+        "fine-mapping",
+        "genetic-correlation",
+        "genomic-sem",
+        "heritability-partitioning",
+        "mediation-analysis",
+        "mendelian-randomization",
+        "pleiotropy-detection",
+        "proteome-mr-drug-target",
+        "qtl-mapping",
+        "sumstats-harmonisation-and-meta-analysis",
+        "transcriptome-wide-association"
+      ]
+    },
+    "causal-heterogeneity-policy-learning": {
+      "version": "1.2.0",
+      "sha256": "ed078aefb03221786eb04fadcf5b3c97a3496d2ec70dd5256fc087914be9af1e",
+      "kind": "skill",
+      "status": "active"
+    },
+    "causal-identification-gates": {
+      "version": "1.2.0",
+      "sha256": "5c3cfa4035aa65acc6bb14686693a788fb99c2ffa0f0bdb7f4881ed9b6693f3f",
+      "kind": "skill",
+      "status": "active"
+    },
+    "chemoinformatics": {
+      "version": "1.2.0",
+      "sha256": "4e5f5c9ff2cd804bff192ca6f0d690fc47745f50db58e77f6e536a4ca2b01802",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "admet-prediction",
+        "bioactivity-data-curation",
+        "compound-screen-analysis",
+        "conformer-generation",
+        "covalent-design",
+        "datamol-medchem",
+        "deepchem-drug-discovery",
+        "drug-drug-interaction",
+        "drug-landscape-report",
+        "drug-target-assessment",
+        "free-energy-calculations",
+        "generative-design",
+        "ligand-docking-poses",
+        "ml-docking-rescoring",
+        "molecular-descriptors",
+        "molecular-io",
+        "molecular-standardization",
+        "pharmacophore-modeling",
+        "pose-validation",
+        "protac-degraders",
+        "qsar-modeling",
+        "reaction-enumeration",
+        "reaction-step-review",
+        "retrosynthesis",
+        "scaffold-analysis",
+        "shape-similarity",
+        "similarity-searching",
+        "substructure-search",
+        "virtual-screening"
+      ]
+    },
+    "chip-seq": {
+      "version": "1.2.1",
+      "sha256": "56b65ca94950af4e4fafb18d598b6793d06fba7da7bd13b6500e5760b102198e",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "allele-specific-binding",
+        "chip-deep-learning",
+        "chip-seq-pipeline",
+        "chipseq-qc",
+        "chipseq-visualization",
+        "chromatin-state-segmentation",
+        "cut-and-run-tag",
+        "differential-binding",
+        "motif-analysis",
+        "peak-annotation",
+        "peak-calling",
+        "spike-in-normalization",
+        "super-enhancers"
+      ]
+    },
+    "citation-library-management": {
+      "version": "1.2.1",
+      "sha256": "ae98946ab735e548e105f6b0221f143798df52be8cc19c81ecc9c2b1b0ccca37",
+      "kind": "skill",
+      "status": "active"
+    },
+    "citation-temporal-integrity": {
+      "version": "1.1.0",
+      "sha256": "96b42a214e9dbd320b793b009941fc22af6a2c6582ff248ee4de0f33ca52ca84",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "claim-evidence-integrity"
+    },
+    "claim-evidence-integrity": {
+      "version": "1.3.1",
+      "sha256": "31c511e810c29d3b1a4a89c2aacb22f5d3b37fc50d27ee7fa60bb2277c706ffa",
+      "kind": "skill",
+      "status": "active"
+    },
+    "clinical-ai-modeling": {
+      "version": "1.2.0",
+      "sha256": "6923373a7e398ce09b11650a476fb4763e24867ffa38129c143a54dd4ea07f3b",
+      "kind": "skill",
+      "status": "active"
+    },
+    "clinical-biostatistics": {
+      "version": "1.2.0",
+      "sha256": "cdcd43eafe3ce416f3fe7a26434550ec6e1206c1a6ddb62589be10e881ac81b4",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "adaptive-designs",
+        "analyze-stats",
+        "bayesian-trials",
+        "calc-sample-size",
+        "categorical-tests",
+        "cdisc-data-handling",
+        "clinical-biostatistics-pipeline",
+        "effect-measures",
+        "logistic-regression",
+        "make-figures",
+        "missing-data-sensitivity",
+        "multiplicity-graphical",
+        "power-and-sample-size",
+        "subgroup-analysis",
+        "survival-analysis",
+        "trial-reporting"
+      ]
+    },
+    "clinical-databases": {
+      "version": "1.2.1",
+      "sha256": "19eda05f8d4a7237e7096b4c930cd0a6e8d2a406a61a120dd8198db7115fa32a",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "acmg-classification",
+        "clinvar-lookup",
+        "dbsnp-queries",
+        "gnomad-frequencies",
+        "hla-typing",
+        "msi-detection",
+        "myvariant-queries",
+        "pharmacogenomics",
+        "polygenic-risk",
+        "somatic-signatures",
+        "tumor-mutational-burden",
+        "variant-prioritization"
+      ]
+    },
+    "clinical-decision-support-review": {
+      "version": "1.2.0",
+      "sha256": "9a7e1d5d2a94c84bbd1695c7f403101d6c786125d0084d02a7bd5999ce7865f3",
+      "kind": "skill",
+      "status": "active"
+    },
+    "clinical-text-deidentification": {
+      "version": "1.0.2",
+      "sha256": "a94331434f9f6d6daf3093d6e2768e42aadcf65f1253c750429af6ed27852c47",
+      "kind": "skill",
+      "status": "retired"
+    },
+    "clinical-trial-protocol-drafting": {
+      "version": "1.0.0",
+      "sha256": "30a118ee3a75093b54fa9eff019033567722500fb58fb8fde93b0b123d61ea67",
+      "kind": "skill",
+      "status": "active"
+    },
+    "clip-seq": {
+      "version": "1.2.0",
+      "sha256": "312d77eb018a87bb27a310fd87ac72ba91951b2adc952aacd6b91eb64921fff0",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "ago-clip-mirna-targets",
+        "binding-site-annotation",
+        "clip-alignment",
+        "clip-deep-learning",
+        "clip-motif-analysis",
+        "clip-peak-calling",
+        "clip-preprocessing",
+        "clip-qc",
+        "clip-seq-pipeline",
+        "crosslink-site-detection",
+        "differential-clip",
+        "m6a-clip",
+        "stamp-antibody-free"
+      ]
+    },
+    "cloning-construct-planning": {
+      "version": "1.0.0",
+      "sha256": "3627176b02fc727cdf194e64c7797bba658b26ed5b15f6fba7f79068465d9521",
+      "kind": "skill",
+      "status": "active"
+    },
+    "cloud-account-hygiene": {
+      "version": "1.0.0",
+      "sha256": "09bae9639d8722c1ea3f7c41549e00bfef4591dcd1f73a50edab164c4d831646",
+      "kind": "skill",
+      "status": "active"
+    },
+    "code-modernization": {
+      "version": "1.2.0",
+      "sha256": "b690459b740fe139c6a44403f1c7d71fb46ffb95254fef20fd6c2f312c36c9e9",
+      "kind": "skill",
+      "status": "active"
+    },
+    "code-review": {
+      "version": "1.2.0",
+      "sha256": "f3ef30d450ce9dbfddc3faa8acd3c5c8b53220094a66b081b2a6e419d3bc1bb7",
+      "kind": "skill",
+      "status": "active"
+    },
+    "code-simplifier": {
+      "version": "1.2.0",
+      "sha256": "4d939218e6b38b3912dc315403b30abc48f4ca979356176d388a6a02c479fd2a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "commit-commands": {
+      "version": "1.3.1",
+      "sha256": "fadf2f9e4219d3670e2b8d1b7ef2f24034038d5c6abcc062d1ed099fe9495eb5",
+      "kind": "skill",
+      "status": "active"
+    },
+    "comparative-genomics": {
+      "version": "1.1.1",
+      "sha256": "c1911aa3c3e50a1a1bf7eff947aacc63ae058fb17a3334768cc61a1887fa7601",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "ancestral-reconstruction",
+        "comparative-annotation-projection",
+        "gene-family-evolution",
+        "gene-tree-species-tree-reconciliation",
+        "genome-distance-and-species-delineation",
+        "hgt-detection",
+        "introgression-detection",
+        "ortholog-inference",
+        "pangenome-analysis",
+        "positive-selection",
+        "synteny-analysis",
+        "whole-genome-alignment",
+        "whole-genome-duplication"
+      ]
+    },
+    "computational-fluid-dynamics": {
+      "version": "1.2.0",
+      "sha256": "cd7eb673ea912596e9691c053a99b09e993772bd0c057d0620fb5b6b20b44a38",
+      "kind": "skill",
+      "status": "active"
+    },
+    "copy-number": {
+      "version": "1.2.0",
+      "sha256": "f2ed2e29692f3bd4e02149b5987af95a372e64818ebc49ccf294300ae9082e14",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "allele-specific-copy-number",
+        "cnv-annotation",
+        "cnv-visualization",
+        "cnvkit-analysis",
+        "copy-number-pipeline",
+        "copy-ratio-segmentation",
+        "focal-amplification-ecdna",
+        "gatk-cnv",
+        "germline-cnv-interpretation",
+        "hrd-scoring",
+        "recurrent-cnv",
+        "subclonal-copy-number"
+      ]
+    },
+    "crispr-screens": {
+      "version": "1.2.0",
+      "sha256": "51889f5532a6b3e51eb2757a03da7e47e83de77d62b7e963163f2f8f094538fa",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "bagel-essentiality",
+        "base-editing-analysis",
+        "batch-correction",
+        "combinatorial-screens",
+        "copy-number-correction",
+        "crispr-screens-pipeline",
+        "crispresso-editing",
+        "drugz-chemogenomic",
+        "hit-calling",
+        "in-vivo-screens",
+        "jacks-analysis",
+        "library-design",
+        "mageck-analysis",
+        "perturb-seq-analysis",
+        "prime-editing-screens",
+        "screen-qc"
+      ]
+    },
+    "data-management-sharing-plan": {
+      "version": "1.0.0",
+      "sha256": "07d63139d51925164e4c186acec2a8cc2352984b0af045f267c59336ca1d658a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "data-visualization": {
+      "version": "1.1.2",
+      "sha256": "5a118d112794a928a36aab15b5bb02dca95a21af5f3c829998f61eac3c66415d",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "circos-plots",
+        "color-palettes",
+        "dimensionality-reduction-plots",
+        "distribution-plots",
+        "flow-and-transition-plots",
+        "forest-funnel-plots",
+        "genome-browser-tracks",
+        "genome-tracks",
+        "ggplot2-fundamentals",
+        "heatmaps-clustering",
+        "interactive-visualization",
+        "lollipop-protein-maps",
+        "manhattan-qq-locuszoom",
+        "matplotlib-fundamentals",
+        "multipanel-figures",
+        "network-visualization",
+        "oncoprint-mutation-matrices",
+        "scientific-python-visualization",
+        "sequence-logos",
+        "specialized-omics-plots",
+        "statistical-annotation",
+        "upset-plots",
+        "volcano-and-ma-plots",
+        "volcano-customization"
+      ]
+    },
+    "database-access": {
+      "version": "1.3.0",
+      "sha256": "d1591e1f1e0d4656ff302828566184b0f2a0fc65a299f0c7158fdc086f5c4536",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "archive-samplesheets",
+        "batch-downloads",
+        "biomart-queries",
+        "blast-searches",
+        "ensembl-rest",
+        "entrez-fetch",
+        "entrez-link",
+        "entrez-search",
+        "geo-data",
+        "go-annotations",
+        "interaction-databases",
+        "local-blast",
+        "ncbi-datasets-cli",
+        "ontology-term-resolution",
+        "open-literature-discovery",
+        "ortholog-inference",
+        "protein-domain-lookup",
+        "regulatory-element-databases",
+        "remote-homology",
+        "sequence-similarity",
+        "sra-data",
+        "tcga-gdc-xena",
+        "tissue-expression-atlases",
+        "ucsc-genome-browser-api",
+        "uniprot-access"
+      ]
+    },
+    "develop-biorouter-extension": {
+      "version": "1.1.0",
+      "sha256": "3dec9bc114d4afd3b41c64b5ab2bddf304c0685ebb58a2c5496043b1225b63ae",
+      "kind": "skill",
+      "status": "retired"
+    },
+    "differential-expression": {
+      "version": "1.3.0",
+      "sha256": "14839e3e050adf506c721eb868efd57c8d95c28dd63cf1a2cdbf33fada302bdb",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "batch-correction",
+        "de-results",
+        "de-visualization",
+        "deseq2-basics",
+        "differential-expression-pipeline",
+        "edger-basics",
+        "expression-meta-analysis",
+        "processed-matrix-limma",
+        "pydeseq2",
+        "timeseries-de"
+      ]
+    },
+    "drug-discovery-benchmarks": {
+      "version": "1.1.0",
+      "sha256": "a3ed749103139ffdcff525ee5bfbdee901d40a6d02949cbd52abc02ca83bd109",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "chemoinformatics"
+    },
+    "drug-safety-pharmacovigilance": {
+      "version": "1.0.0",
+      "sha256": "50d210dc80e2b61d01726b327c316d6c502b344823e0c5f32bb9d6314d9d8ddb",
+      "kind": "skill",
+      "status": "active"
+    },
+    "ecological-genomics": {
+      "version": "1.2.0",
+      "sha256": "142745f903fc627b51b9f32efeabeed1c7165c7764a4734f60e4a16082be26d5",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "biodiversity-metrics",
+        "community-ecology",
+        "conservation-genetics",
+        "ecological-genomics-pipeline",
+        "edna-metabarcoding",
+        "landscape-genomics",
+        "species-delimitation"
+      ]
+    },
+    "econ-finance-data-sources": {
+      "version": "1.1.0",
+      "sha256": "7bb7d6ba5ba8ac717f42905bf1c05d266b58af5ed9f89ab5fe9bc218fef6a659",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "econometrics-toolkit"
+    },
+    "econometrics-toolkit": {
+      "version": "1.2.0",
+      "sha256": "7e050e9b646b0687432438fe31806ffef39bec1f6a8e021d8917f9b6d90e3168",
+      "kind": "skill",
+      "status": "active"
+    },
+    "email-inbox-triage": {
+      "version": "1.0.0",
+      "sha256": "c9a6232c1a0ac7efde3dfc194f1ed76197de993ddd2180e344e3a4869d909f3a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "empirical-benchmark-harness": {
+      "version": "1.2.0",
+      "sha256": "af68cdfcad3abd6c8655a2e3127822151af6966b1922e03e07040491c7121a87",
+      "kind": "skill",
+      "status": "active"
+    },
+    "empirical-paper-submission-rr": {
+      "version": "1.2.0",
+      "sha256": "b3957730548a74e85d9cb16192cf5fd5e1fa2d010b1a7e81f6183b3f470ea65f",
+      "kind": "skill",
+      "status": "active"
+    },
+    "empirical-research-router": {
+      "version": "1.2.0",
+      "sha256": "6863424b23fb62dc82593a194dcef776b356f9bf043054ac282b46ac219a2ebf",
+      "kind": "skill",
+      "status": "active"
+    },
+    "epidemiological-genomics": {
+      "version": "1.2.0",
+      "sha256": "4cb28a7bfeb4db087ebfcdd138a0fceabebc88eae05e3c3d668258607e954b8b",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "amr-surveillance",
+        "epidemiological-genomics-pipeline",
+        "pathogen-typing",
+        "phylodynamics",
+        "transmission-inference",
+        "variant-surveillance"
+      ]
+    },
+    "epitranscriptomics": {
+      "version": "1.3.0",
+      "sha256": "146923d42d91c1095c060025d2e59fb8f4a7e3e23cd048e23d834f9fbb58de73",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "epitranscriptomics-pipeline",
+        "m6a-clip",
+        "m6a-differential",
+        "m6a-peak-calling",
+        "m6anet-analysis",
+        "merip-preprocessing",
+        "modification-visualization",
+        "rna-editing-and-nanopore-modifications"
+      ]
+    },
+    "evidence-argument-map": {
+      "version": "1.0.0",
+      "sha256": "a8ae24f3caa40114e69824f5cabdec4e8deabcb17ca61627618e7b82307086a6",
+      "kind": "skill",
+      "status": "active"
+    },
+    "experimental-design": {
+      "version": "1.3.0",
+      "sha256": "a84e01099e5620ee45cd81dfa1612573ee712b42c00292be9bcaa16d3d036720",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "ablation-sensitivity-register",
+        "batch-design",
+        "doe-designs",
+        "multiple-testing",
+        "planning-next-experiments",
+        "power-analysis",
+        "prospective-experiment-plan",
+        "randomization-blocking",
+        "sample-size"
+      ]
+    },
+    "exploratory-data-analysis": {
+      "version": "1.1.0",
+      "sha256": "5e769d5acb822b048175bf1c8bafa84dfb610d3715380fcdb33b378e9e0fa1ff",
+      "kind": "skill",
+      "status": "active"
+    },
+    "expression-matrix": {
+      "version": "1.3.0",
+      "sha256": "8c8289abbfa0c1d0d0cb605b9a4fdee8122f610866a1463654d9f64c8a2da233",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "characteristics-to-covariates",
+        "counts-ingest",
+        "feasibility-gates",
+        "gene-id-mapping",
+        "immune-deconvolution",
+        "metadata-joins",
+        "normalization",
+        "probe-collapse",
+        "sparse-handling"
+      ]
+    },
+    "figure-qa": {
+      "version": "1.1.0",
+      "sha256": "b277e96595f2de8a86ea31f8bc85f4c8a410e557159f0427e66f3c10f71a8a3c",
+      "kind": "skill",
+      "status": "active"
+    },
+    "financial-accounting-econometrics": {
+      "version": "1.1.0",
+      "sha256": "0adfe5d09484f8d2261d33f6559c7d4aaf6e45409b6444cd8eaf8c20d8e8d269",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "econometrics-toolkit"
+    },
+    "flow-cytometry": {
+      "version": "1.2.0",
+      "sha256": "0968781e91c83c2e0a356b86d1b4616b24c14613ecd974f0047f1d3065a5bd9a",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "bead-normalization",
+        "clustering-phenotyping",
+        "compensation-transformation",
+        "cytometry-qc",
+        "differential-analysis",
+        "doublet-detection",
+        "fcs-handling",
+        "flow-cytometry-pipeline",
+        "gating-analysis"
+      ]
+    },
+    "frontend-design": {
+      "version": "1.1.1",
+      "sha256": "087de20c5e85c8d939680751027d60cee3c74aa0553643720038ee8266031101",
+      "kind": "skill",
+      "status": "active"
+    },
+    "gene-regulatory-networks": {
+      "version": "1.1.0",
+      "sha256": "76d86aeedd877acb4edfa43ca2d0d17f95ef1557ea90fccc478b1486c3eb3fff",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "coexpression-networks",
+        "differential-networks",
+        "grn-inference",
+        "multiomics-grn",
+        "perturbation-simulation",
+        "scenic-regulons"
+      ]
+    },
+    "general-time-series-forecasting": {
+      "version": "1.2.0",
+      "sha256": "a9c81a1387d7290695ed9d0b49294becb296b8a70ccfed058d974633d2d2a012",
+      "kind": "skill",
+      "status": "active"
+    },
+    "genome-annotation": {
+      "version": "1.2.0",
+      "sha256": "bedebd3944f957e91d6162484da63084fb24396d6b47dd700e9f39fdc06c33a0",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "annotation-qc",
+        "annotation-transfer",
+        "bgc-and-defence-systems",
+        "eukaryotic-gene-prediction",
+        "functional-annotation",
+        "ncrna-annotation",
+        "prokaryotic-annotation",
+        "repeat-annotation"
+      ]
+    },
+    "genome-assembly": {
+      "version": "1.2.0",
+      "sha256": "cf51e175acc75959107943a4e69b4a9e53f7ac087f4f80b0031baac87a54f8ce",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "assembly-polishing",
+        "assembly-qc",
+        "contamination-detection",
+        "genome-profiling",
+        "hifi-assembly",
+        "long-read-assembly",
+        "metagenome-assembly",
+        "organelle-assembly",
+        "scaffolding",
+        "short-read-assembly"
+      ]
+    },
+    "genome-engineering": {
+      "version": "1.2.0",
+      "sha256": "2f2030527e884c37d96343537f190730e9c74e4b39c20654d6cb5f4e83f097dd",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "base-editing-design",
+        "crispresso-editing",
+        "genome-engineering-pipeline",
+        "grna-design",
+        "hdr-template-design",
+        "off-target-prediction",
+        "prime-editing-design"
+      ]
+    },
+    "genome-intervals": {
+      "version": "1.2.0",
+      "sha256": "3115a00b3214725346e98f867061b832cc0350eeb47996c99e6c35e5349b5a56",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "bed-file-basics",
+        "bedgraph-handling",
+        "bigwig-tracks",
+        "coverage-analysis",
+        "genome-intervals-bedgraph-handling",
+        "gtf-gff-handling",
+        "interval-arithmetic",
+        "overlap-significance",
+        "proximity-operations"
+      ]
+    },
+    "geospatial-science": {
+      "version": "1.1.2",
+      "sha256": "5e6a1fd387f05cdb0220e9f1a3f720e1ab4c38aade0428806bf588a8000ba4ba",
+      "kind": "skill",
+      "status": "active"
+    },
+    "ggplot-visualization": {
+      "version": "1.1.2",
+      "sha256": "f0264bd86dfae4af3db2dc775fa9bf6f7ede97d15cd77be9d578b40561aba6e1",
+      "kind": "skill",
+      "status": "active"
+    },
+    "gpu-compute-optimization": {
+      "version": "1.1.1",
+      "sha256": "ac22a79b026d6acf423a15aa0fa4fb71571da168000d703dd06395a00f4fa0da",
+      "kind": "skill",
+      "status": "active"
+    },
+    "grant-funding-strategy": {
+      "version": "1.2.0",
+      "sha256": "744c4ec4e236d1802d4aaf55865a36034f5108729efee7a99b26c313c7ca447a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "health-economic-evaluation": {
+      "version": "1.0.0",
+      "sha256": "95ef23b0035fbdab9a519656e097684bf930730d6c294be782941fa98513a125",
+      "kind": "skill",
+      "status": "active"
+    },
+    "health-equity-analysis": {
+      "version": "1.0.0",
+      "sha256": "a71e535914383930f05d07ad5cb18341adbf6a650e20e98ab3cc28457c39be13",
+      "kind": "skill",
+      "status": "active"
+    },
+    "hi-c-analysis": {
+      "version": "1.2.0",
+      "sha256": "56c61c9d1006728603da9ac3354d493f470227f1e972939bb5cdf7c91b06fc77",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "compartment-analysis",
+        "contact-pairs",
+        "hi-c-analysis-pipeline",
+        "hic-data-io",
+        "hic-differential",
+        "hic-visualization",
+        "hichip-plac-loops",
+        "loop-calling",
+        "matrix-operations",
+        "tad-detection"
+      ]
+    },
+    "high-performance-python": {
+      "version": "1.0.0",
+      "sha256": "ce5772800ba9988cdf4bcefa0f2987766ad78ef715759734bda2e7a5b5c6b23a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "high-performance-r": {
+      "version": "1.1.0",
+      "sha256": "0ba4c5dbc464b04a1230a5b5ef107cdae331fdcdc7571518dbd2eb4128b7b46a",
+      "kind": "skill",
+      "status": "active"
+    },
+    "hookify": {
+      "version": "1.2.0",
+      "sha256": "732c52cbefec2341ab3897da63c233ba00368e505593a4c5addb3766f50582c4",
+      "kind": "skill",
+      "status": "active"
+    },
+    "hugging-science-resource-discovery": {
+      "version": "1.2.0",
+      "sha256": "f9319d6e459de374c0997b2b60484d5d7cc7b00a4ea060fe87afcebe117541e7",
+      "kind": "skill",
+      "status": "active"
+    },
+    "human-subjects-research-protocols": {
+      "version": "1.0.0",
+      "sha256": "dab13d4aacc4166a8be03dbc06f7750e04bc5333df910d016b68d1ee1144c7f5",
+      "kind": "skill",
+      "status": "active"
+    },
+    "imaging-mass-cytometry": {
+      "version": "1.2.1",
+      "sha256": "a74e4e35dca13fdc24cbf136f2aa88c4a0d821f272981a4c386bb964ac83ddf7",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "cell-segmentation",
+        "data-preprocessing",
+        "differential-analysis",
+        "imaging-mass-cytometry-pipeline",
+        "interactive-annotation",
+        "phenotyping",
+        "quality-metrics",
+        "spatial-analysis",
+        "spatial-proteomics"
+      ]
+    },
+    "immunoinformatics": {
+      "version": "1.3.0",
+      "sha256": "eb0671dc317f8344d8aabedf3d6fe6cd90862bc33e77e384f3204d00eccd17f1",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "antibody-informatics",
+        "epitope-prediction",
+        "hla-typing",
+        "immunogenicity-scoring",
+        "mhc-binding-prediction",
+        "mhc-class-ii-prediction",
+        "neoantigen-prediction",
+        "tcr-epitope-binding"
+      ]
+    },
+    "independent-review-loop": {
+      "version": "1.0.0",
+      "sha256": "4f5f80948d5e168c15f04d2ab739fe96cb264f37bbfc85ce8b4a4aeda561ec04",
+      "kind": "skill",
+      "status": "active"
+    },
+    "interactive-dashboards": {
+      "version": "1.0.0",
+      "sha256": "738be20a44f01709b8c6f9e2e072607b9fdc66fc3bf1872d6369dd02b367b54e",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "brand-yml",
+        "developing-with-streamlit",
+        "shiny-bslib",
+        "shiny-bslib-theming",
+        "shiny-for-r"
+      ]
+    },
+    "julia-development": {
+      "version": "1.1.2",
+      "sha256": "986fab2d38f568e9c3afbf01ce95ec1cd4d38ee458b8f89674ef4b4b61faeacc",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "julia-docs",
+        "julia-freshen-aqua",
+        "julia-freshen-coverage",
+        "julia-freshen-docs",
+        "julia-freshen-docstrings",
+        "julia-freshen-explicit-imports",
+        "julia-freshen-generic-axes",
+        "julia-freshen-gitignore",
+        "julia-freshen-package",
+        "julia-profile-performance",
+        "julia-review-api",
+        "julia-review-design",
+        "julia-review-implement",
+        "julia-review-integration"
+      ]
+    },
+    "lab-protocol-sop-writing": {
+      "version": "1.0.0",
+      "sha256": "34acdf2a50b70a20223b8c17b9d9bea2df63bc689c1ccbc48e7278223f7e641d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "laboratory-automation-planning": {
+      "version": "1.1.1",
+      "sha256": "099fc0931ef97fcdd7837c3cd73545674c97bbec8ce3f1ab4bf1e5f2dc60b14f",
+      "kind": "skill",
+      "status": "active"
+    },
+    "latex-manuscript-workbench": {
+      "version": "1.0.0",
+      "sha256": "02b5e029efff5f899a24a674faf4508223d25cb2b15672bb622f9c3460f9c92e",
+      "kind": "skill",
+      "status": "active"
+    },
+    "liquid-biopsy": {
+      "version": "1.2.0",
+      "sha256": "1f979a4576b253a77346416a08b669b99cdf6b6027aa0886bb15352ce829a72f",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "analytical-validation",
+        "cfdna-preprocessing",
+        "ctdna-mutation-detection",
+        "fragment-analysis",
+        "liquid-biopsy-analytical-validation",
+        "liquid-biopsy-cfdna-pipeline",
+        "liquid-biopsy-cfdna-preprocessing",
+        "liquid-biopsy-ctdna-mutation-detection",
+        "liquid-biopsy-fragment-analysis",
+        "liquid-biopsy-longitudinal-monitoring",
+        "liquid-biopsy-methylation-based-detection",
+        "liquid-biopsy-tumor-fraction-estimation",
+        "longitudinal-monitoring",
+        "methylation-based-detection",
+        "tumor-fraction-estimation"
+      ]
+    },
+    "literature-landscape-review": {
+      "version": "1.0.1",
+      "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244",
+      "kind": "skill",
+      "status": "active"
+    },
+    "long-read-sequencing": {
+      "version": "1.2.0",
+      "sha256": "9b578f7f1dc9c0ca8766d8d4317a9b24aa0f851e0cac4a384941d786ac7f7d8f",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "basecalling",
+        "clair3-variants",
+        "haplotype-phasing",
+        "isoseq-analysis",
+        "long-read-alignment",
+        "long-read-qc",
+        "long-read-sequencing-basecalling",
+        "long-read-sequencing-pipeline",
+        "medaka-polishing",
+        "nanopore-methylation",
+        "structural-variants"
+      ]
+    },
+    "machine-learning": {
+      "version": "1.2.0",
+      "sha256": "b2518306db0d2b1ba8dbc9331865682826d8b059d69a5e978282c1b31ad696c2",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "atlas-mapping",
+        "biomarker-discovery",
+        "causal-ml-dml",
+        "machine-learning-pipeline",
+        "model-explainability-shap",
+        "model-validation",
+        "omics-classifiers",
+        "prediction-explanation",
+        "survival-analysis"
+      ]
+    },
+    "manuscript-docx-typesetting": {
+      "version": "1.0.1",
+      "sha256": "d94ff3c9f181ee64a53050c08d35d55bc1c8ac674fb8aa9fd9d6a515110109f8",
+      "kind": "skill",
+      "status": "active"
+    },
+    "manuscript-peer-review": {
+      "version": "1.2.0",
+      "sha256": "2da22a912dd2fe691b8f7cd1fe3f942b450781ec2052ed00825372af0418e879",
+      "kind": "skill",
+      "status": "active"
+    },
+    "materials-informatics": {
+      "version": "1.1.1",
+      "sha256": "8fcd137147154b932ec85c6dc666841471daaa0c23bef63b0ba822fcc319a540",
+      "kind": "skill",
+      "status": "active"
+    },
+    "mathematical-derivation-and-proof": {
+      "version": "1.0.0",
+      "sha256": "fe7cde41c18a054cb87b54d6889ecf1e0b0a3770f05b01c4a945c327b7d9cc7d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "mechanistic-dynamic-modeling": {
+      "version": "1.0.0",
+      "sha256": "c7f9c66373c5700eafdfc2a1909a462517160665f3467604a450e3b7450ba6df",
+      "kind": "skill",
+      "status": "active"
+    },
+    "metabolic-modeling-cobrapy": {
+      "version": "1.1.0",
+      "sha256": "51e12345deaff706d49deae367e410ef49be44caa12ca725dbad87315868bd8b",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "systems-biology"
+    },
+    "metabolomics": {
+      "version": "1.3.0",
+      "sha256": "ecbd35af756d15663882bb089a78d04127ba1136c7cb69dc1e078553c6a0594a",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "13c-metabolic-flux",
+        "isotope-tracing",
+        "lipidomics",
+        "metabolite-annotation",
+        "metabolomics-pipeline",
+        "msdial-preprocessing",
+        "nmr-metabolomics",
+        "normalization-qc",
+        "pathway-mapping",
+        "statistical-analysis",
+        "targeted-analysis",
+        "xcms-preprocessing"
+      ]
+    },
+    "metagenomics": {
+      "version": "1.3.1",
+      "sha256": "40c4052a87972736ba7c5f317a77e241ad22d537ece76d5081b71f53291d0de9",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "abundance-estimation",
+        "amr-detection",
+        "clinical-pathogen-detection",
+        "contamination-controls",
+        "epidemiological-typing",
+        "functional-profiling",
+        "kraken-classification",
+        "metagenome-visualization",
+        "metagenomics-pipeline",
+        "metaphlan-profiling",
+        "strain-tracking",
+        "virome-analysis"
+      ]
+    },
+    "methylation-analysis": {
+      "version": "1.2.0",
+      "sha256": "a67c2a97493249236459088bc81252ec557c1d951583b8669463dcb8b76c75c3",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "array-preprocessing",
+        "array-qc-filtering",
+        "bismark-alignment",
+        "cell-type-deconvolution",
+        "differential-cpg-testing",
+        "dmr-detection",
+        "epigenetic-clocks",
+        "ewas-design",
+        "methylation-analysis-pipeline",
+        "methylation-calling",
+        "methylkit-analysis"
+      ]
+    },
+    "microbiome": {
+      "version": "1.3.0",
+      "sha256": "ec035ac7036cc7a78f0b3f8f053f506612b2c2058b88b086f7f8c1044928e23a",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "amplicon-processing",
+        "co-occurrence-networks",
+        "differential-abundance",
+        "diversity-analysis",
+        "functional-prediction",
+        "microbiome-pipeline",
+        "qiime2-workflow",
+        "taxonomy-assignment"
+      ]
+    },
+    "microscopy-image-analysis": {
+      "version": "1.1.0",
+      "sha256": "6758621f80d6518e20a7db1806e7e00a89fb653a1bd78ce84eeed5830ab09b2b",
+      "kind": "skill",
+      "status": "active"
+    },
+    "ml-experiment-campaign": {
+      "version": "1.0.0",
+      "sha256": "684b40265c057e6f337a0fb7ac6d31e656f29345b793f2f68c79ad90bb30215d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "molecular-dynamics": {
+      "version": "1.2.0",
+      "sha256": "9929c2d30a141181727f659ad6ec437c31b9294fb8a01b9fbdb1d6ce933ec854",
+      "kind": "skill",
+      "status": "active"
+    },
+    "multi-omics-integration": {
+      "version": "1.2.0",
+      "sha256": "cdb0220adbb0dac1ecca7e08195a8a93b88b28c2252c63f2bf0a0e254a226ad7",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "data-harmonization",
+        "integration-design",
+        "mixomics-analysis",
+        "mofa-integration",
+        "multi-omics-integration-pipeline",
+        "similarity-network"
+      ]
+    },
+    "network-analysis": {
+      "version": "1.0.0",
+      "sha256": "40662fe99c104ab1643514169352daa645243b927f5a1d129adb46a536ba3582",
+      "kind": "skill",
+      "status": "active"
+    },
+    "neuroimaging-analysis": {
+      "version": "1.0.0",
+      "sha256": "df45574f9cd068681c9420217dc44922e5535b00459457cf6d2484a822cd6422",
+      "kind": "skill",
+      "status": "active"
+    },
+    "neurophysiology-analysis": {
+      "version": "1.2.0",
+      "sha256": "b48ad8e871ae4645b1a564a403ffa8972500cdb6fca1b5f6dfd190464379f13c",
+      "kind": "skill",
+      "status": "active"
+    },
+    "neuropsychological-assessment": {
+      "version": "1.0.0",
+      "sha256": "74cce82409dd1dbf953513903b5eb560d4992188ab00727de752cb742380c205",
+      "kind": "skill",
+      "status": "active"
+    },
+    "office-toolkit": {
+      "version": "1.0.0",
+      "sha256": "5bda00176db8e2af1edb965ed3c6c803284460c92249c38ac25fdaf3d811d10d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "open-science-review": {
+      "version": "1.1.0",
+      "sha256": "42e71c6ff62da861b7714c5045e181f6ce8a2da29c0b01b026a413b3ccb71467",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "replication-package-audit"
+    },
+    "paper-reading-and-appraisal": {
+      "version": "1.0.1",
+      "sha256": "3140a09e3934049d90445e35433e7ed5b89867511ddb0e3e37beb40df05f7aec",
+      "kind": "skill",
+      "status": "active"
+    },
+    "patent-drafting": {
+      "version": "1.0.0",
+      "sha256": "4971b5807b385fe8f832e94cd897a337e579976c08a9e6c99e5b12a6326778c7",
+      "kind": "skill",
+      "status": "active"
+    },
+    "pathway-analysis": {
+      "version": "1.3.0",
+      "sha256": "2c1b798b3bc0d7fe33e1f64b51e7c8900b16ce4418a08590df4ab5fa74bb828d",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "activity-inference",
+        "enrichment-visualization",
+        "gene-set-interpretation",
+        "gene-set-retrieval",
+        "go-enrichment",
+        "gsea",
+        "kegg-pathways",
+        "pathway-analysis-pipeline",
+        "python-enrichment",
+        "reactome-pathways",
+        "wikipathways"
+      ]
+    },
+    "pdf-accessibility": {
+      "version": "1.0.1",
+      "sha256": "ecfe606d2edc3b5461c78e98aa8ef8b90e5da33a483fa7d86506cba92d2dac7e",
+      "kind": "skill",
+      "status": "active"
+    },
+    "pdf-pii-redaction": {
+      "version": "1.0.1",
+      "sha256": "a4d8a80c59dc0bbadce9ff748ad38e7b93d0dabf8dbae6e998b6495e0f9d9a4c",
+      "kind": "skill",
+      "status": "active"
+    },
+    "pharmacometrics-pkpd": {
+      "version": "1.0.0",
+      "sha256": "b94f471dc1b0f883ddbc4c194847ddb4e1c8871788caa4b49fe230c9bf79fb5e",
+      "kind": "skill",
+      "status": "active"
+    },
+    "phasing-imputation": {
+      "version": "1.1.1",
+      "sha256": "613fcc3fe977cf8ff5e75882ea97d22a766216067f374f769df735b927c979b7",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "genotype-imputation",
+        "haplotype-phasing",
+        "imputation-qc",
+        "reference-panels"
+      ]
+    },
+    "phi-deidentification": {
+      "version": "1.0.2",
+      "sha256": "5b4bed48c33913088493fb982acd995deec03117332559027fac93da8765912e",
+      "kind": "skill",
+      "status": "active"
+    },
+    "phylogenetics": {
+      "version": "1.2.0",
+      "sha256": "0293781fb95ce4d3a6e820446c09398b5eceb491c6b90f5bdc7b7ff73f10abe8",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "bayesian-inference",
+        "comparative-methods-and-placement",
+        "distance-calculations",
+        "divergence-dating",
+        "modern-tree-inference",
+        "species-trees",
+        "tree-io",
+        "tree-manipulation",
+        "tree-visualization"
+      ]
+    },
+    "physical-science-computing": {
+      "version": "1.2.0",
+      "sha256": "ff5e5d763491371c50c0088bfe4f930dcf3d16d858d7f485fb016528835fceb8",
+      "kind": "skill",
+      "status": "active"
+    },
+    "plain-language-science-communication": {
+      "version": "1.0.0",
+      "sha256": "43351c0b61125fdb070f1d4c8ce2e90659fccb9c901f5622c62e9ef99e0e6d0d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "playground": {
+      "version": "1.2.0",
+      "sha256": "03fee3498469800cac1c43b984e6058a989f9314a633b73ec20661d662d9bbe0",
+      "kind": "skill",
+      "status": "active"
+    },
+    "population-genetics": {
+      "version": "1.3.0",
+      "sha256": "9f911b0ecc53a562c78014f798d76197d6a7792cb9dc7db2dc0081dc3b8a21a2",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "association-testing",
+        "demographic-inference",
+        "linkage-disequilibrium",
+        "local-ancestry-and-ibd",
+        "plink-basics",
+        "polygenic-risk",
+        "population-structure",
+        "prs-reporting-gate",
+        "rare-variant-association",
+        "scikit-allel-analysis",
+        "selection-statistics",
+        "sequence-polymorphism",
+        "variant-phewas"
+      ]
+    },
+    "primer-design": {
+      "version": "1.2.1",
+      "sha256": "794786923dec5e50dbcea36933cb3d19714a00b335e1eb698c2acde36b2112d8",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "multiplex-amplicon-panels",
+        "overlap-assembly-design",
+        "primer-basics",
+        "primer-specificity",
+        "primer-validation",
+        "qpcr-primers"
+      ]
+    },
+    "protein-design": {
+      "version": "1.0.0",
+      "sha256": "8f1662f4eb314fc4e54df65595836b76c593b1b4a88ee48e062c5d6b7f5e01be",
+      "kind": "skill",
+      "status": "active"
+    },
+    "proteomics": {
+      "version": "1.3.0",
+      "sha256": "905340df4794539472d48d6c5e1e22d40be70e5e191e8b9763ec9bf40553a5cc",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "affinity-proteomics",
+        "data-import",
+        "dia-analysis",
+        "differential-abundance",
+        "peptide-identification",
+        "protein-inference",
+        "proteomics-pipeline",
+        "proteomics-qc",
+        "ptm-analysis",
+        "quantification",
+        "spectral-libraries"
+      ]
+    },
+    "psychometrics-sem-measurement": {
+      "version": "1.2.0",
+      "sha256": "ab35d5ecbf5277f5d520c969f920c2b8e7028bfcf6615265d9b56932a9ede0fb",
+      "kind": "skill",
+      "status": "active"
+    },
+    "python-scripting": {
+      "version": "1.2.0",
+      "sha256": "2cc0d4888455fb15ce238095666d3403155c100d06971a2bb440d2a8549cf4c1",
+      "kind": "skill",
+      "status": "active"
+    },
+    "python-visualization": {
+      "version": "1.1.0",
+      "sha256": "8f73b055f5651082fce58e93c798ce0f29e644c311114cb0126b458837a5fbf5",
+      "kind": "skill",
+      "status": "active"
+    },
+    "qualitative-thematic-analysis": {
+      "version": "1.2.1",
+      "sha256": "e8e7e63d2a3b650909e17683fe49239d7aaf5e59135a214ed27c0bfd80bf5fa6",
+      "kind": "skill",
+      "status": "active"
+    },
+    "quantum-scientific-computing": {
+      "version": "1.1.1",
+      "sha256": "6e658e377d2638c46adae14a158870fe92dc37ef913c6ee33d50b167348c99c5",
+      "kind": "skill",
+      "status": "active"
+    },
+    "r-package-development": {
+      "version": "1.2.1",
+      "sha256": "44f4339b01d4c7cdec983f1b812d94b9da7b37bf7ceb22546f474528c2d6cbc1",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "r-bioconductor-package",
+        "r-cli",
+        "r-cran-extrachecks",
+        "r-cran-status",
+        "r-lifecycle",
+        "r-mirai",
+        "r-package-workflow",
+        "r-release-checklist",
+        "r-testthat",
+        "rlang-conditions",
+        "tidy-evaluation"
+      ]
+    },
+    "r-scripting": {
+      "version": "1.2.0",
+      "sha256": "2a221fc69c3490d12f57325176737a0e48df9e8921d28a47daf5e7df4aa3cc9c",
+      "kind": "skill",
+      "status": "active"
+    },
+    "ralph": {
+      "version": "1.2.0",
+      "sha256": "0a5501dbf1eb4cbf344155de844134c984743dd33ab03f550739f58985c53baf",
+      "kind": "skill",
+      "status": "active"
+    },
+    "read-alignment": {
+      "version": "1.1.1",
+      "sha256": "0d2cbd87112551ad056a5874204b3632f728a0a565658dbcddc6529bf6d321e6",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "bowtie2-alignment",
+        "bwa-alignment",
+        "hisat2-alignment",
+        "star-alignment"
+      ]
+    },
+    "read-qc": {
+      "version": "1.1.1",
+      "sha256": "a28ce9df3d950e4e4325960db965f50bd0a3394522bc76e2c1ed111ef5f11e80",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "adapter-trimming",
+        "contamination-screening",
+        "fastp-workflow",
+        "quality-filtering",
+        "quality-reports",
+        "rnaseq-qc",
+        "umi-processing"
+      ]
+    },
+    "regulatory-quality-systems": {
+      "version": "1.2.0",
+      "sha256": "b1cb557a2c8ac7bdf5aaa5515438ea114278fe26dfd367f94cbf9a3de95efb3f",
+      "kind": "skill",
+      "status": "active"
+    },
+    "remote-compute-runs": {
+      "version": "1.0.0",
+      "sha256": "959ae369187a0ac4ccf1aa3a7eaf6d34e95d0ea5e396c5ce0a3cb2d2c7554535",
+      "kind": "skill",
+      "status": "active"
+    },
+    "replication-package-audit": {
+      "version": "1.2.0",
+      "sha256": "9fc5be51dd5b1343b0f06551a84661863257d8308efb50e850677bf4678f42b6",
+      "kind": "skill",
+      "status": "active"
+    },
+    "repo-sensitive-data-hygiene": {
+      "version": "1.0.0",
+      "sha256": "884aef62b3cfe7f78bf94b80c1c3aac25cb063c693a2b534df83dc00b8b74c81",
+      "kind": "skill",
+      "status": "active"
+    },
+    "reporting": {
+      "version": "1.2.0",
+      "sha256": "3a64096c9cad2137e8d4f1d7a149dd65e4fb0ac3db1422da6ea78fa72d64057f",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "automated-qc-reports",
+        "figure-export",
+        "jupyter-batch-reports",
+        "jupyter-notebook",
+        "jupyter-reports",
+        "jupyter-to-marimo",
+        "marimo-notebook",
+        "publication-tables",
+        "quarto-authoring",
+        "quarto-reports",
+        "rmarkdown-reports"
+      ]
+    },
+    "research-code-hardening": {
+      "version": "1.1.0",
+      "sha256": "e7369b8a5a4e7b8b0459ff56496ae98fd6a64922da8f4130e607da65262a0c74",
+      "kind": "skill",
+      "status": "active"
+    },
+    "research-data-cleaning": {
+      "version": "1.0.0",
+      "sha256": "db37bf8fc857086c23cc169cf4774eaf1573577d426643ffe74d128e9bf045e2",
+      "kind": "skill",
+      "status": "active"
+    },
+    "research-environments-and-ci": {
+      "version": "1.0.1",
+      "sha256": "703ae60976dc927d7228b49eb7aaa36221882a4c81c583bc3758df70313fe071",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "research-ci",
+        "research-containers",
+        "research-environment-decision"
+      ]
+    },
+    "research-evaluation-venues": {
+      "version": "1.2.1",
+      "sha256": "0f417cc333fcb17b2f7fa6306ac273f3efacf6148d6c6dbe23fb948e213d3598",
+      "kind": "skill",
+      "status": "active"
+    },
+    "research-integrity-forensics": {
+      "version": "1.0.0",
+      "sha256": "64763188221cb59538c4e2496386c5ddd15cf2db837fddd054b2821c5ec1b38f",
+      "kind": "skill",
+      "status": "active"
+    },
+    "research-meeting-notes": {
+      "version": "1.0.0",
+      "sha256": "e3bdf5fe8b0506d3bf47352cd6493c0f7268bc4c7383749a8b7430c143017130",
+      "kind": "skill",
+      "status": "active"
+    },
+    "researcher-profile-management": {
+      "version": "1.0.0",
+      "sha256": "a7117991eea6e96e7a9be4e5b9ce80a061e6a239eb0257c659ea186da418bdd9",
+      "kind": "skill",
+      "status": "active"
+    },
+    "restriction-analysis": {
+      "version": "1.1.1",
+      "sha256": "ce8c4011c34badc2bea9b6ef8ddcbcaa357fbb8b465ac933613e10b62e71cff2",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "enzyme-selection",
+        "fragment-analysis",
+        "golden-gate-assembly",
+        "restriction-mapping",
+        "restriction-sites"
+      ]
+    },
+    "ribo-seq": {
+      "version": "1.2.0",
+      "sha256": "d06da92b7f9f1c001d777da597e82ff2ccadcec528d6d0f15941a29e49933c66",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "initiation-site-mapping",
+        "orf-detection",
+        "ribo-seq-pipeline",
+        "riboseq-preprocessing",
+        "ribosome-periodicity",
+        "ribosome-stalling",
+        "translation-efficiency"
+      ]
+    },
+    "rna-quantification": {
+      "version": "1.2.0",
+      "sha256": "6b6d092b72e04278879cef868503fc05fa5f9f9e6ad5cee4338b25ccd743cce0",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "alignment-free-quant",
+        "count-matrix-qc",
+        "featurecounts-counting",
+        "tximport-workflow"
+      ]
+    },
+    "rna-structure": {
+      "version": "1.1.1",
+      "sha256": "efa1036f662cc4e8328a61b4966ef8e41f904888b23b5e33765be2fcb75c380d",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "covariation-analysis",
+        "ncrna-search",
+        "secondary-structure-prediction",
+        "structure-probing"
+      ]
+    },
+    "robustness-and-sensitivity-analysis": {
+      "version": "1.0.0",
+      "sha256": "f3428249aff15f8e27ea1350fa88ea1e421a0d7e09a16e31768a09b6eeb9bbe8",
+      "kind": "skill",
+      "status": "active"
+    },
+    "science-superpowers": {
+      "version": "1.1.2",
+      "sha256": "42eccaa4162b650646fc275f24f1bfe6a3fa865c52fef64cf36e74f1d4a67c5a",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "declaring-implementation-assumptions",
+        "designing-the-analysis",
+        "establishing-feasibility-first",
+        "executing-analysis",
+        "framing-research-questions",
+        "investigating-anomalous-results",
+        "preregistering-analysis",
+        "receiving-critical-review",
+        "reporting-and-archiving-findings",
+        "requesting-red-team-review",
+        "setting-up-reproducible-analysis",
+        "surveying-prior-work",
+        "verifying-results-before-claiming"
+      ]
+    },
+    "scientific-artifacts": {
+      "version": "1.3.2",
+      "sha256": "cf1eeaf1502e8484aceff70a9a799a321e0bc6cd19190d191e11e3af0ee03183",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-data-engineering": {
+      "version": "1.1.1",
+      "sha256": "4b6833ce4d537ca9c40b999aaf45bbc43b92421c2a4a2e2d7c4526fced51c087",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-machine-learning": {
+      "version": "1.2.0",
+      "sha256": "9607c586a7a4ea8f0c9c79cbd78984467de480d060aee1f0bf1bbad9e7c5360b",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-manuscript-writing": {
+      "version": "1.1.1",
+      "sha256": "65d487030ddc1a201b15ba8a35da348c21bb9b8a2c94053255bbe620d3687866",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-problem-selection": {
+      "version": "1.1.0",
+      "sha256": "6561a689d06f3c48741523ef0e035280538cfbc9940aacc0368aaf585fc9a1a1",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-prose-review": {
+      "version": "1.1.0",
+      "sha256": "70c40a226f88237f46a918b9583ed4dcd2e3607261972a1cd47ad4490cf40dec",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-python-development": {
+      "version": "1.2.2",
+      "sha256": "7d4488a4d305e0e8a7b5d3eb7ddc2b45b0c46f1adfcfee892b3849cfa7afeb39",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "pixi-package-manager",
+        "python-agent-cli",
+        "python-code-quality-tools",
+        "python-packaging",
+        "python-release",
+        "python-scientific-documentation",
+        "python-testing"
+      ]
+    },
+    "scientific-research": {
+      "version": "1.2.1",
+      "sha256": "61c4056264cfc40e2bb42b4f11baca1dc8b91d2f3b5ea727ad24e61cdf97c3f2",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-translation": {
+      "version": "1.0.0",
+      "sha256": "b3e2d933a9765e94d9dce7700a2bc9e99d71837eebeffd45fa0618181a65a811",
+      "kind": "skill",
+      "status": "active"
+    },
+    "scientific-visual-communication": {
+      "version": "1.1.0",
+      "sha256": "16929ab3ed6e6b98eaa2430ecd152d3c6b076bc19beb89e7c4843351439b69e1",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "scientific-artifacts"
+    },
+    "security-threat-model": {
+      "version": "1.0.0",
+      "sha256": "8b62e9fe31df085c830e3beb6bd15c44333b02edb2b76986ad416dc9cc64f6ad",
+      "kind": "skill",
+      "status": "active"
+    },
+    "sequence-io": {
+      "version": "1.2.0",
+      "sha256": "af9e24e3102a5f05c7e8033389ed1a3f4b8a0204e061c6065045e7421ebc1a0d",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "batch-processing",
+        "compressed-files",
+        "fastq-quality",
+        "filter-sequences",
+        "format-conversion",
+        "paired-end-fastq",
+        "read-sequences",
+        "sequence-io-batch-processing",
+        "sequence-io-compressed-files",
+        "sequence-io-fastq-quality",
+        "sequence-io-filter-sequences",
+        "sequence-io-format-conversion",
+        "sequence-io-paired-end-fastq",
+        "sequence-io-read-sequences",
+        "sequence-io-sequence-statistics",
+        "sequence-io-write-sequences",
+        "sequence-statistics",
+        "write-sequences"
+      ]
+    },
+    "sequence-manipulation": {
+      "version": "1.2.0",
+      "sha256": "c774c40adad9ac959d6c7729b267d7e06757553ef71267d8c634d5ee06cdc37e",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "codon-usage",
+        "motif-search",
+        "reverse-complement",
+        "seq-objects",
+        "sequence-manipulation-codon-usage",
+        "sequence-manipulation-motif-search",
+        "sequence-manipulation-reverse-complement",
+        "sequence-manipulation-seq-objects",
+        "sequence-manipulation-sequence-properties",
+        "sequence-manipulation-sequence-slicing",
+        "sequence-manipulation-transcription-translation",
+        "sequence-properties",
+        "sequence-slicing",
+        "transcription-translation"
+      ]
+    },
+    "simulation-optimization": {
+      "version": "1.2.0",
+      "sha256": "85e63e93e9f4d15e9bb669b36f58d0ade3a926ebaec195d3292d62f43afba69d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "single-cell": {
+      "version": "1.3.2",
+      "sha256": "b02a43a937aabd4415879be1c46e448f9c83ac3d593052028f9e9675c25316e7",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "batch-integration",
+        "cell-annotation",
+        "cell-communication",
+        "clustering",
+        "cnv-inference",
+        "data-io",
+        "differential-abundance",
+        "doublet-detection",
+        "genotype-demultiplexing",
+        "hashing-demultiplexing",
+        "lineage-tracing",
+        "markers-annotation",
+        "metabolite-communication",
+        "multimodal-integration",
+        "perturb-seq",
+        "preprocessing",
+        "pseudobulk-differential-state",
+        "raw-to-counts",
+        "reference-mapping",
+        "scatac-analysis",
+        "single-cell-pipeline",
+        "trajectory-inference"
+      ]
+    },
+    "skill-creator": {
+      "version": "1.1.1",
+      "sha256": "4eb67bf05f3146e65c156c2d90a7122ec87a413719d2d2927e27b3b1b523f543",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "builtin:develop-biorouter-skill"
+    },
+    "skill-package-security-audit": {
+      "version": "1.0.0",
+      "sha256": "fc16c6472af1941b0d3931d229a4f161eb6bfd9355a58bb8a75c4a476dd1d1a8",
+      "kind": "skill",
+      "status": "active"
+    },
+    "small-rna-seq": {
+      "version": "1.2.0",
+      "sha256": "06d94eceff97f19182b9944723c1add1db88f5b1b902b5d27d56e5538968edb2",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "differential-mirna",
+        "mirdeep2-analysis",
+        "mirge3-analysis",
+        "small-rna-seq-pipeline",
+        "smrna-preprocessing",
+        "target-prediction",
+        "trf-pirna-profiling"
+      ]
+    },
+    "social-presence-manager": {
+      "version": "1.0.0",
+      "sha256": "ca4b458bcb215fe275338ebdafeaef60c91f95c00905b101b0dde4e2698a3154",
+      "kind": "skill",
+      "status": "active"
+    },
+    "social-science-text-as-data": {
+      "version": "1.2.0",
+      "sha256": "34ce698900a00915de07151b7b640d2d92d7a13edaa346a4943babc4ebc34aa1",
+      "kind": "skill",
+      "status": "active"
+    },
+    "spatial-transcriptomics": {
+      "version": "1.3.0",
+      "sha256": "156cacf6afc0e8c04b84c7ef2837cbb9f248caed6c1da70759db2cc70fb952ec",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "high-resolution-binning",
+        "image-analysis",
+        "panel-design",
+        "reference-mapping-imputation",
+        "spatial-communication",
+        "spatial-data-io",
+        "spatial-deconvolution",
+        "spatial-domains",
+        "spatial-multiomics",
+        "spatial-neighbors",
+        "spatial-preprocessing",
+        "spatial-proteomics",
+        "spatial-statistics",
+        "spatial-transcriptomics-pipeline",
+        "spatial-visualization"
+      ]
+    },
+    "spreadsheet-audit": {
+      "version": "1.0.1",
+      "sha256": "96a74a64f25372a5bfb507213a4ac3d9c0a1d3accae10d56d3a712600995afa3",
+      "kind": "skill",
+      "status": "active"
+    },
+    "sql-duckdb-analytics": {
+      "version": "1.0.1",
+      "sha256": "165142efab4f5c402b3a2ca5d25dbfe9a2d0cc2851a4d619b23d73c4af803e10",
+      "kind": "skill",
+      "status": "active"
+    },
+    "stata-research-workbench": {
+      "version": "1.1.0",
+      "sha256": "4cdfa082183f53f8c9b357bb6d4285198e7b9838ee1d0591ab563b4da29fb28e",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "econometrics-toolkit"
+    },
+    "statistical-modeling-bayes": {
+      "version": "1.2.0",
+      "sha256": "cfe644299ec68e29509a5d7cfbd5913503c5643d516dfaf557072a6dbd60867b",
+      "kind": "skill",
+      "status": "active"
+    },
+    "structural-biology": {
+      "version": "1.3.0",
+      "sha256": "54ebfa047df31f2ae10860fec0e23940efc94362732393955bf2629fcb436f5f",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "alphafold-predictions",
+        "binding-site-detection",
+        "geometric-analysis",
+        "interface-analysis",
+        "modern-structure-prediction",
+        "molecular-docking-diffdock",
+        "protein-language-models",
+        "structure-analysis-rules",
+        "structure-io",
+        "structure-modification",
+        "structure-navigation",
+        "structure-preparation",
+        "structure-rendering",
+        "structure-validation"
+      ]
+    },
+    "structural-economics-theory": {
+      "version": "1.1.1",
+      "sha256": "d52afe861e2195340309c7f333da3347f5e1d4eb862c62b8c86397a54536f967",
+      "kind": "skill",
+      "status": "retired"
+    },
+    "superpowers": {
+      "version": "1.2.0",
+      "sha256": "ab47522c298dfea469d2980467e787d2bcd83b100bf347f8dcba1522021e043c",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "brainstorming",
+        "dispatching-parallel-agents",
+        "executing-plans",
+        "finishing-a-development-branch",
+        "receiving-code-review",
+        "requesting-code-review",
+        "subagent-driven-development",
+        "systematic-debugging",
+        "test-driven-development",
+        "using-git-worktrees",
+        "verification-before-completion",
+        "writing-plans",
+        "writing-skills"
+      ]
+    },
+    "survey-weights-complex-samples": {
+      "version": "1.2.0",
+      "sha256": "72062c466ef371c599e93e343d339f813d750aca4dae818a521ae1c11deb31e7",
+      "kind": "skill",
+      "status": "active"
+    },
+    "systematic-review-prisma": {
+      "version": "1.2.1",
+      "sha256": "971ba7a1c0a18fd2b2e738f212562316984fa8bc11172778b273814df311f34d",
+      "kind": "skill",
+      "status": "active"
+    },
+    "systems-biology": {
+      "version": "1.2.0",
+      "sha256": "15449d1cc1320342c2f841ff5b5d152024eae4b2818bf458db191fd47a260b74",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "community-metabolic-modeling",
+        "context-specific-models",
+        "flux-balance-analysis",
+        "gene-essentiality",
+        "metabolic-reconstruction",
+        "model-curation",
+        "strain-design",
+        "systems-biology-pipeline"
+      ]
+    },
+    "target-and-indication-dossier": {
+      "version": "1.0.0",
+      "sha256": "01d8d30b63d38ab2ef4afbb6b1c87882e7fac6626a9c910b143cf3a0aaf01b24",
+      "kind": "skill",
+      "status": "active"
+    },
+    "target-trial-emulation": {
+      "version": "1.0.0",
+      "sha256": "763d029536b619f00c3aaa72433a541264d42f2d7c169f349757799a2b9d8679",
+      "kind": "skill",
+      "status": "active"
+    },
+    "taste-skill": {
+      "version": "1.1.0",
+      "sha256": "7c20fef8a49f7d138b9daa05c9be1f52292a20af7d135612e70bf995ca9ca827",
+      "kind": "skill",
+      "status": "superseded",
+      "replacement": "frontend-design"
+    },
+    "tcr-bcr-analysis": {
+      "version": "1.2.0",
+      "sha256": "78339f7f7fdc7daf29ed63c4d034e00949394f2a6161f0a9ebc7d28ca23adb17",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "immcantation-analysis",
+        "mixcr-analysis",
+        "repertoire-visualization",
+        "scirpy-analysis",
+        "specificity-annotation",
+        "tcr-bcr-analysis-pipeline",
+        "vdjtools-analysis"
+      ]
+    },
+    "temporal-genomics": {
+      "version": "1.2.1",
+      "sha256": "2961330c80d36cac4e4a49ac300bd0a5803c7c6afac343d9a34f9f104c2295c4",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "circadian-rhythms",
+        "differential-rhythmicity",
+        "periodicity-detection",
+        "temporal-clustering",
+        "temporal-grn",
+        "trajectory-modeling"
+      ]
+    },
+    "ucsf-hpc": {
+      "version": "1.2.0",
+      "sha256": "d1f840d00517a1185548faeddc5c04fc41ff0de2acf6b0015921639680e45ccc",
+      "kind": "skill",
+      "status": "active"
+    },
+    "untrusted-content-reading": {
+      "version": "1.0.0",
+      "sha256": "3bfaa15725d1147ab7b84e15d83ef436a4af9429d31df505aca70ee17f1d2e25",
+      "kind": "skill",
+      "status": "active"
+    },
+    "variant-calling": {
+      "version": "1.3.0",
+      "sha256": "364999c999be4e8c35bd79b6e26109955f38497a0f4077e90f16500b9a77bae4",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "clinical-interpretation",
+        "consensus-sequences",
+        "deepvariant",
+        "filtering-best-practices",
+        "gatk-variant-calling",
+        "joint-calling",
+        "regulatory-variant-effect",
+        "repeat-expansions",
+        "somatic-variant-calling",
+        "structural-variant-calling",
+        "variant-annotation",
+        "variant-calling",
+        "variant-calling-annotation",
+        "variant-calling-consensus-sequences",
+        "variant-calling-gatk-workflow",
+        "variant-calling-germline-calling",
+        "variant-calling-normalization",
+        "variant-calling-pipeline",
+        "variant-calling-vcf-basics",
+        "variant-calling-vcf-manipulation",
+        "variant-calling-vcf-statistics",
+        "variant-normalization",
+        "vcf-basics",
+        "vcf-manipulation",
+        "vcf-statistics"
+      ]
+    },
+    "workflow-management": {
+      "version": "1.2.0",
+      "sha256": "a4e4ccb4ef11fb7d41185473f0f2e7a4f88cc20dcb0970113077a8d488a9cb47",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "cwl-workflows",
+        "nextflow-nfcore",
+        "nextflow-pipelines",
+        "nf-core-pipelines",
+        "snakemake-workflows",
+        "targets-pipelines",
+        "wdl-workflows"
+      ]
+    },
+    "workflows": {
+      "version": "1.2.1",
+      "sha256": "2775a3d8c9bf52f3384247389b8964aa3d4273a50859a8bc0c3aa1f70c38bf13",
+      "kind": "bundle",
+      "status": "active",
+      "components": [
+        "atacseq-pipeline",
+        "biomarker-pipeline",
+        "causal-genomics-pipeline",
+        "chipseq-pipeline",
+        "clinical-trial-pipeline",
+        "clip-pipeline",
+        "cnv-pipeline",
+        "crispr-editing-pipeline",
+        "crispr-screen-pipeline",
+        "cytometry-pipeline",
+        "edna-pipeline",
+        "expression-to-pathways",
+        "fastq-to-variants",
+        "genome-annotation-pipeline",
+        "genome-assembly-pipeline",
+        "grn-pipeline",
+        "gwas-pipeline",
+        "hic-pipeline",
+        "imc-pipeline",
+        "liquid-biopsy-pipeline",
+        "longread-sv-pipeline",
+        "merip-pipeline",
+        "metabolic-modeling-pipeline",
+        "metabolomics-pipeline",
+        "metagenomics-pipeline",
+        "methylation-pipeline",
+        "microbiome-pipeline",
+        "multi-omics-pipeline",
+        "multiome-pipeline",
+        "neoantigen-pipeline",
+        "outbreak-pipeline",
+        "proteomics-pipeline",
+        "riboseq-pipeline",
+        "rnaseq-to-de",
+        "scrnaseq-pipeline",
+        "smrna-pipeline",
+        "somatic-variant-pipeline",
+        "spatial-pipeline",
+        "splicing-pipeline",
+        "tcr-pipeline",
+        "timecourse-pipeline"
+      ]
+    }
+  }
 }

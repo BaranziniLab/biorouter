@@ -425,6 +425,18 @@ nothing the machine-wide catalog did not already hold, and requiring the proof
 would break browser access outright, since `biorouter serve` installs no digest
 (see [serve decisions](../deployment/serve-decisions.md), SD-1).
 
+**A skill row says where it stands with BAAM.** `CatalogSkill.baam` and
+`CatalogBundle.baam` carry a summary for a folder in Biorouter's own root that
+holds a BAAM receipt: its registry id, shape, installed version, whether
+automatic updates are on, and the last update run's state and available version
+(`skill_package::update::summaries`, read during the scan). Browse skills
+matches installed rows by that registry id, and Settings shows the version and
+state from it. A bundle member's summary is on its bundle. The update routes
+themselves (`/skills/updates/*`) and the person gate some of them carry are in
+[Automatic updates for BAAM skills](skill-updates.md#the-http-routes). An update
+run invalidates the catalog and publishes a skill change, so every window reads
+the new files at once.
+
 ## The rule the interface is held to
 
 **A switch shows confirmed backend state, never local intent.** The composer's
@@ -455,6 +467,11 @@ re-seeds on every start, and one an installed extension supplies. In both cases
 the delete would succeed, toast, and be silently undone. That is the lesson
 `BUILTIN_SKILL_NAMES` was originally written for, applied to a second case the
 list never covered.
+
+A BAAM item also shows its version, its update state in an InfoTip, and, when
+an update waits for the person, the row's action and **Keep my version**; its
+menu holds Check for updates, Stop or Resume automatic updates and Restore
+previous version. See [Automatic updates for BAAM skills](skill-updates.md#surfaces).
 
 Deleting goes through the importer's remover
 (`POST /skills/packages/remove`), which renames the directory aside before
@@ -662,6 +679,7 @@ and is asked for by `skills/SkillsView.tsx` alone.
 
 ## Related documentation
 
+- [Automatic updates for BAAM skills](skill-updates.md): the receipt, the update engine and the `baam` summary a catalog row carries
 - [Skills capability](built-in/skills.md) — the user-facing guide to what a skill is and where to get one
 - [Extensions, skills, and MCP agents](extensions-and-skills-guide.md) — installing and authoring
 - [Skill packages](skill-packages.md) — how a skill or package gets onto disk in the first place

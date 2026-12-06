@@ -1191,6 +1191,29 @@ const summarizeSkillsCall = (toolName: string, args: Record<string, unknown>): s
     const label = source ? `skill package ${basename(source)}` : 'a skill package';
     return args.dry_run === true ? `Previewing installation of ${label}` : `Installing ${label}`;
   }
+  // BAAM skill updates (docs/extensions/skill-updates.md).
+  if (toolName === 'checkSkillUpdates') {
+    return args.refresh === true
+      ? 'Checking BAAM for skill updates'
+      : 'Reading skill update status';
+  }
+  if (toolName === 'updateSkills') {
+    const count = countNamedArguments(args, 'ids');
+    const only = count === 1 && Array.isArray(args.ids) ? lineValue(args.ids[0]) : null;
+    const target = only ? `skill ${only}` : count > 1 ? `${count} skills` : 'waiting skills';
+    switch (args.action) {
+      case 'switch':
+        return `Switching ${target} to ${only ? 'its replacement' : 'their replacements'}`;
+      case 'stop':
+        return `Stopping automatic updates for ${target}`;
+      case 'resume':
+        return `Resuming automatic updates for ${target}`;
+      case 'restore':
+        return `Restoring the previous version of ${target}`;
+      default:
+        return `Updating ${target}`;
+    }
+  }
   if (toolName === 'removeSkillPackage') {
     // `preflight_removal_targets` merges `name` into `names` the same way
     // `delete_extension_package` merges its pair, so the count leads here too.

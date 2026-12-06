@@ -45,6 +45,18 @@
 //! spawns the daemon with `Stdio::null()`, so no digest is ever installed
 //! (`docs/deployment/serve-decisions.md`, SD-1). The secret-key middleware
 //! guards these routes exactly as it guards `/config` and `/sessions`.
+//!
+//! # The skill update routes are the exception
+//!
+//! `/skills/updates/*` (`docs/extensions/skill-updates.md`) reads state and
+//! runs checks under the secret alone, because a check without a person does
+//! nothing the daemon's own schedule would not, under the same deferral for a
+//! running turn. Applying over a person's edited copy, switching it, stopping
+//! or resuming updates, restoring a backup and marking a notice shown overwrite
+//! or pin a person's content, so they ask what package removal asks
+//! (`shell::package_removal_allowed`): the user-action proof on a daemon that
+//! holds a key, or the person in the served page on a keyless `biorouter
+//! serve` daemon (SD-21).
 
 use std::sync::Arc;
 
@@ -56,6 +68,11 @@ use axum::{
 };
 use biorouter::agents::session_skills::{self, SessionSkillOverride};
 use biorouter::agents::skill_catalog::{self, CatalogView, PackageSummary};
+use biorouter::agents::skill_package::receipt::{Door, UpdatesMode};
+use biorouter::agents::skill_package::update::{
+    self as skill_update, HistoryLine, NoticeSurface, RunMode, RunReport, SkillNotice,
+    SkillUpdatesOverview, UpdateEnv,
+};
 use biorouter::agents::skill_package::{
     self, pending, ImportPlan, ImportPreview, ImportSource, InstalledPackage,
 };
@@ -64,6 +81,7 @@ use biorouter::session::SessionManager;
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::routes::shell::TokenlessServedPackageRemoval;
 use crate::state::AppState;
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -270,6 +288,18 @@ pub fn routes(state: Arc<AppState>) -> Router {
         .route("/skills/packages/preview", post(preview_skill_package))
         .route("/skills/packages/install", post(install_skill_package))
         .route("/skills/packages/remove", post(remove_skill_package))
+        .route("/skills/updates", get(skill_updates_status))
+        .route("/skills/updates/history", get(skill_update_history))
+        .route("/skills/updates/check", post(check_skill_updates))
+        .route("/skills/updates/notices", get(skill_update_notices))
+        .route(
+            "/skills/updates/notices/claim",
+            post(claim_skill_update_notices),
+        )
+        .route("/skills/updates/apply", post(apply_skill_updates))
+        .route("/skills/updates/settings", post(set_skill_update_settings))
+        .route("/skills/updates/restore", post(restore_skill_backup))
+        .route("/skills/updates/backups/delete", post(delete_skill_backups))
         .with_state(state)
 }
 
@@ -377,6 +407,7 @@ mod tests {
             writer.finish().unwrap();
         }
         let request = || super::ImportRequest {
+            registry_id: None,
             url: None,
             file_path: Some(archive.to_string_lossy().into_owned()),
             reference: None,
@@ -435,11 +466,85 @@ mod tests {
         )
         .await
         .expect("the removal lands");
-        assert_eq!(removed.id, name);
+        assert_eq!(removed.package.id, name);
+        // The reinstall kept the copy it replaced, which has no receipt to say
+        // it was not edited.
+        assert_eq!(removed.kept_saved_copies, 1);
         assert_eq!(
             published_since(before),
             vec![(CatalogChangeReason::Uninstall, CatalogEntryChange::Removed)]
         );
+    }
+
+    /// The removal reply says which saved copies of the person's edits it kept,
+    /// in the words the desktop, the terminal and the agent's card use.
+    #[tokio::test]
+    async fn the_removal_reply_says_which_saved_copies_are_kept() {
+        use biorouter::agents::skill_package::backup::{
+            self, BackupMeta, BackupReason, VersionDigest,
+        };
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let sandbox = tempfile::tempdir().unwrap();
+        let _env = crate::test_sandbox::relocate_path_root(sandbox.path());
+        let root = biorouter::agents::skill_package::install::install_root();
+        std::fs::create_dir_all(root.join("edited")).unwrap();
+        std::fs::write(
+            root.join("edited/SKILL.md"),
+            "---\nname: edited\ndescription: a skill\n---\n\nbody\n",
+        )
+        .unwrap();
+        for (name, routine) in [
+            ("20261101T000000Z-changed", false),
+            ("20261102T000000Z-update", true),
+        ] {
+            let folder = backup::backup_root(&root).join("edited").join(name);
+            std::fs::create_dir_all(folder.join(backup::TREE)).unwrap();
+            std::fs::write(folder.join(backup::TREE).join("SKILL.md"), "a copy\n").unwrap();
+            let reason = if routine {
+                BackupReason::Update
+            } else {
+                BackupReason::Changed
+            };
+            backup::write_meta(
+                &folder,
+                &BackupMeta {
+                    reason,
+                    from: VersionDigest::default(),
+                    to: VersionDigest::default(),
+                    registry_id: Some("edited".to_string()),
+                    routine,
+                    time: "2026-11-01T00:00:00Z".to_string(),
+                },
+            )
+            .unwrap();
+        }
+        biorouter::agents::skill_catalog::invalidate();
+
+        let axum::Json(removed) = super::remove_skill_package(
+            axum::extract::State(crate::state::AppState::new().await.unwrap()),
+            axum::Json(super::RemovePackageRequest {
+                id: "edited".to_string(),
+                source_root: None,
+            }),
+        )
+        .await
+        .expect("the removal lands");
+        let reply = serde_json::to_value(&removed).unwrap();
+        assert_eq!(reply["id"], "edited", "{reply}");
+        assert_eq!(reply["keptSavedCopies"], 1, "{reply}");
+        assert_eq!(
+            reply["notice"], "1 saved copy of your edits is kept; delete it in Settings > Skills.",
+            "{reply}"
+        );
+        assert_eq!(
+            backup::list(&backup::backup_root(&root), "edited").len(),
+            1,
+            "the reply counted a copy that was not kept"
+        );
+        biorouter::agents::skill_catalog::invalidate();
     }
 
     /// J-P06 at the HTTP doors: a per-chat switch naming an old skill name is
@@ -557,7 +662,10 @@ mod tests {
         )
         .await
         .expect("the removal lands");
-        assert_eq!(removed.id, "taste-skill");
+        assert_eq!(removed.package.id, "taste-skill");
+        // Nothing was kept, so nothing is said about it.
+        assert_eq!(removed.kept_saved_copies, 0);
+        assert_eq!(removed.notice, None);
         let over =
             biorouter::agents::session_skills::for_session(state.session_manager(), &session.id)
                 .await
@@ -581,6 +689,162 @@ mod tests {
         assert!(refresh.contains("skill_catalog::refresh()"));
         assert!(!refresh.contains("skill_catalog::current()"));
     }
+
+    /// A registry id names what to install on its own: combined with a URL, a
+    /// file or a preview's id it is refused before anything is fetched, so the
+    /// receipt can never describe an archive other than the one installed.
+    #[tokio::test]
+    async fn a_registry_id_is_named_on_its_own() {
+        for (url, file_path, plan_id) in [
+            (
+                Some("https://github.com/BaranziniLab/biorouter-skills"),
+                None,
+                None,
+            ),
+            (None, Some("/tmp/not-read.zip"), None),
+            (None, None, Some("plan-not-read")),
+        ] {
+            let error = super::install_skill_package(axum::Json(super::ImportRequest {
+                registry_id: Some("r-scripting".to_string()),
+                url: url.map(str::to_string),
+                file_path: file_path.map(str::to_string),
+                reference: None,
+                plan_id: plan_id.map(str::to_string),
+                choice: None,
+                components: Vec::new(),
+            }))
+            .await
+            .expect_err("a registry id with another source is refused");
+            assert_eq!(error.0, axum::http::StatusCode::BAD_REQUEST);
+            assert!(
+                error.1.contains("name a registryId on its own"),
+                "{}",
+                error.1
+            );
+        }
+    }
+
+    /// An install waits up to ten seconds for an update of the same folder to
+    /// release its lease, so it runs on a blocking thread and never holds an
+    /// async worker while it waits.
+    #[test]
+    fn an_install_waits_for_a_lease_off_the_async_workers() {
+        let src = include_str!("skills.rs");
+        let body = crate::routes::body_of(
+            src,
+            "pub async fn install_skill_package(\n    Json(request): Json<ImportRequest>,",
+        );
+        let blocking = body
+            .find("tokio::task::spawn_blocking(")
+            .expect("the install runs on a blocking thread");
+        let install = body
+            .find("skill_package::install(&unit, &root)")
+            .expect("the one install function is called");
+        assert!(
+            blocking < install,
+            "the install is inside the blocking task"
+        );
+        // Negative control: the extractor stopped inside this handler.
+        assert!(!body.contains("fn remove_skill_package"));
+    }
+
+    /// A check without a person never applies while a turn is running in this
+    /// daemon (it computes states and leaves applying to the schedule's
+    /// deferral, as the schedule would); a person's check applies at once.
+    #[test]
+    fn a_check_without_a_person_waits_for_running_turns_and_a_persons_does_not() {
+        let src = include_str!("skills.rs");
+        let body = crate::routes::body_of(
+            src,
+            "pub async fn check_skill_updates(\n    State(state): State<Arc<AppState>>,",
+        );
+        assert!(
+            body.contains("let deferred = !person\n")
+                && body.contains("&& state.has_active_turns();"),
+            "only a check without a person is deferred, and only while a turn runs"
+        );
+        let arm = |from: &str, to: &str| {
+            let after = body.split_once(from).unwrap_or_else(|| panic!("{from}")).1;
+            after.split_once(to).unwrap_or_else(|| panic!("{to}")).0
+        };
+        assert!(arm("(true, _) =>", "(false, true) =>").contains("RunMode::DISPLAY"));
+        assert!(arm("(false, true) =>", "(false, false) =>").contains("RunMode::PERSON"));
+        let scheduled = arm("(false, false) =>", ".map_err(");
+        assert!(
+            scheduled.contains("skill_update::check_between_turns(")
+                && scheduled.contains("crate::skill_updates::turns(&state)"),
+            "a check without a person looks at the turns before each folder too: {scheduled}"
+        );
+        assert!(body.contains("let deferred = deferred || report.deferred;"));
+        assert!(body.contains("crate::skill_updates::defer_apply(state.clone(), load);"));
+    }
+
+    /// SD-21's tokenless arm: on `biorouter serve --no-token` (the daemon
+    /// carries `TokenlessServedPackageRemoval`), a request with a same-origin
+    /// page script's Fetch Metadata is the person; the same request naming a
+    /// provider, or a cross-site one, is not. The keyed and cookie arms are in
+    /// `tests/skill_updates_no_user_key.rs`.
+    #[tokio::test]
+    async fn a_tokenless_serve_page_is_admitted_and_an_agent_naming_its_provider_is_not() {
+        use axum::http::{HeaderMap, HeaderValue, StatusCode};
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        assert_eq!(
+            crate::auth::user_action_proof(&HeaderMap::new()),
+            crate::auth::UserActionProof::NoKeyInstalled,
+            "this process holds no user-action key, as `biorouter serve` does not"
+        );
+        let state = crate::state::AppState::new().await.unwrap();
+        let tokenless = || Some(axum::Extension(super::TokenlessServedPackageRemoval));
+        let mut page = HeaderMap::new();
+        page.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
+        page.insert("sec-fetch-mode", HeaderValue::from_static("cors"));
+        page.insert("sec-fetch-dest", HeaderValue::from_static("empty"));
+        let mut cross_site = page.clone();
+        cross_site.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        let mut naming_a_provider = page.clone();
+        naming_a_provider.insert("x-caller-provider", HeaderValue::from_static("versa_azure"));
+
+        let apply = |headers: HeaderMap, tokenless| {
+            super::apply_skill_updates(
+                axum::extract::State(state.clone()),
+                tokenless,
+                headers,
+                axum::Json(super::ApplySkillUpdatesRequest {
+                    ids: vec!["not-a-tracked-skill".to_string()],
+                }),
+            )
+        };
+        // Admitted: the route's own answer for an id it does not track.
+        let error = apply(page.clone(), tokenless()).await.unwrap_err();
+        assert_eq!(error.0, StatusCode::NOT_FOUND, "{}", error.1);
+        let claimed = super::claim_skill_update_notices(
+            tokenless(),
+            page.clone(),
+            axum::Json(super::ClaimSkillNoticesRequest {
+                surface: biorouter::agents::skill_package::update::NoticeSurface::Served,
+            }),
+        )
+        .await
+        .expect("the page claims its notices");
+        assert!(claimed.0.is_empty());
+
+        for (named, headers, tokenless) in [
+            ("a cross-site request", cross_site, tokenless()),
+            (
+                "a request naming a provider",
+                naming_a_provider,
+                tokenless(),
+            ),
+            ("the page on a daemon that serves with a token", page, None),
+        ] {
+            let error = apply(headers, tokenless).await.unwrap_err();
+            assert_eq!(error.0, StatusCode::FORBIDDEN, "{named}: {}", error.1);
+            assert_eq!(error.1, super::SKILL_UPDATE_PERSON_REFUSAL, "{named}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +859,12 @@ mod tests {
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportRequest {
+    /// A BAAM skill's registry id: its release is fetched from the pinned
+    /// address, checked against the digest BAAM publishes, and installed with
+    /// a receipt so it is kept up to date. Not combined with `url`,
+    /// `filePath` or `planId`.
+    #[serde(default)]
+    pub registry_id: Option<String>,
     /// `https://github.com/owner/repo`, a `/tree/<ref>` URL, or a direct
     /// archive URL on an allowed host.
     pub url: Option<String>,
@@ -667,6 +937,16 @@ fn bad_request(message: impl std::fmt::Display) -> (StatusCode, String) {
 /// Resolve a request into a plan, either by fetching or by taking the parked
 /// one it answers.
 async fn resolve_plan(request: &ImportRequest) -> Result<ImportPlan, (StatusCode, String)> {
+    if let Some(registry_id) = request.registry_id.as_deref() {
+        if request.url.is_some() || request.file_path.is_some() || request.plan_id.is_some() {
+            return Err(bad_request(
+                "name a registryId on its own, without a url, a filePath or a planId",
+            ));
+        }
+        return skill_package::baam::plan_for_registry_id(registry_id, Door::Settings)
+            .await
+            .map_err(|e| bad_request(format!("{e:#}")));
+    }
     if let Some(plan_id) = request.plan_id.as_deref() {
         return pending::take(plan_id).ok_or_else(|| {
             // Expired or already answered. Never fall through to a fresh fetch:
@@ -700,8 +980,19 @@ async fn resolve_plan(request: &ImportRequest) -> Result<ImportPlan, (StatusCode
     let fetched = skill_package::fetch(&source)
         .await
         .map_err(|e| bad_request(format!("{e:#}")))?;
-    skill_package::plan_from_entries(fetched.entries, &fetched.id_hints, fetched.source)
-        .map_err(|e| bad_request(format!("{e:#}")))
+    let digest = fetched.archive_sha256.clone();
+    let mut plan =
+        skill_package::plan_from_entries(fetched.entries, &fetched.id_hints, fetched.source)
+            .map_err(|e| bad_request(format!("{e:#}")))?;
+    // A copy of a BAAM release, however it arrived, is installed with a
+    // receipt and kept up to date like one installed from Browse.
+    skill_package::baam::recognise_by_digest(
+        &mut plan,
+        &digest,
+        &biorouter::marketplace_declarations::current_load().declarations,
+        Door::Settings,
+    );
+    Ok(plan)
 }
 
 /// Look at a source without installing anything.
@@ -782,8 +1073,18 @@ pub async fn install_skill_package(
     let root = skill_package::install::install_root();
     let mut installed = Vec::new();
     for plan in &plans {
-        let package =
-            skill_package::install(plan, &root).map_err(|e| bad_request(format!("{e:#}")))?;
+        // On a blocking thread: an install waits up to 10 seconds for an update
+        // of the same folder in flight, which must not hold an async worker.
+        let (unit, root) = (plan.clone(), root.clone());
+        let package = tokio::task::spawn_blocking(move || skill_package::install(&unit, &root))
+            .await
+            .map_err(|e| {
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("the install stopped: {e}"),
+                )
+            })?
+            .map_err(|e| bad_request(format!("{e:#}")))?;
         // Every window's catalog, not just this caller's: without the event a
         // Browse skills dialog open in another window kept offering the package
         // and installed it again over this one. See
@@ -801,13 +1102,28 @@ pub async fn install_skill_package(
     }))
 }
 
+/// A package that was removed, and what its removal kept.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedPackage {
+    #[serde(flatten)]
+    pub package: PackageSummary,
+    /// The saved copies of the person's own edits, which outlive the skill.
+    /// Settings > Skills restores or deletes them.
+    pub kept_saved_copies: usize,
+    /// The same in one line for a person, when there are any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+}
+
 /// Remove an installed package or single skill, and every component with it.
+/// The saved copies of the person's own edits are kept.
 #[utoipa::path(
     post,
     path = "/skills/packages/remove",
     request_body = RemovePackageRequest,
     responses(
-        (status = 200, description = "Removed", body = PackageSummary),
+        (status = 200, description = "Removed", body = RemovedPackage),
         (status = 401, description = "Unauthorized - invalid or missing secret key"),
         (status = 404, description = "No such package"),
     ),
@@ -817,7 +1133,7 @@ pub async fn install_skill_package(
 pub async fn remove_skill_package(
     State(state): State<Arc<AppState>>,
     Json(request): Json<RemovePackageRequest>,
-) -> Result<Json<PackageSummary>, (StatusCode, String)> {
+) -> Result<Json<RemovedPackage>, (StatusCode, String)> {
     let root = match request.source_root.as_deref() {
         None => skill_package::install::install_root(),
         Some(requested) => skill_catalog::roots()
@@ -841,5 +1157,543 @@ pub async fn remove_skill_package(
     // The package id stands in for its components: consumers refetch on the
     // revision and read nothing else from the event.
     CatalogEvents::global().publish_skill_package_removed(std::slice::from_ref(&removed.id), None);
-    Ok(Json(removed))
+    let kept = skill_package::install::edited_copies(&request.id, &root);
+    Ok(Json(RemovedPackage {
+        package: removed,
+        kept_saved_copies: kept,
+        notice: skill_package::install::kept_copies_notice(kept),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Skill updates (docs/extensions/skill-updates.md).
+// ---------------------------------------------------------------------------
+
+/// What a person-only route answers to a caller who is not one.
+pub const SKILL_UPDATE_PERSON_REFUSAL: &str =
+    "This changes a person's skills, so it needs the person at Biorouter: use Settings > Skills, \
+     or run `biorouter skill update` in a terminal.";
+
+/// The same admission package removal makes: the user-action proof on a daemon
+/// that holds a key, or the person in the served page on a keyless `biorouter
+/// serve` daemon (SD-21). A caller with only the secret is not a person.
+fn a_person_asked(headers: &axum::http::HeaderMap, tokenless_serve: bool) -> bool {
+    crate::routes::shell::package_removal_allowed(
+        crate::auth::user_action_proof(headers),
+        crate::launch::expected_a_user_action_key(),
+        crate::auth::served_person_present(headers),
+        tokenless_serve,
+        headers,
+    )
+}
+
+fn refuse_without_a_person(
+    headers: &axum::http::HeaderMap,
+    tokenless_serve: bool,
+) -> Result<(), (StatusCode, String)> {
+    if a_person_asked(headers, tokenless_serve) {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            SKILL_UPDATE_PERSON_REFUSAL.to_string(),
+        ))
+    }
+}
+
+async fn on_a_blocking_thread<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    tokio::task::spawn_blocking(work).await.map_err(|e| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("the skill update task stopped: {e}"),
+        )
+    })
+}
+
+fn update_error(error: anyhow::Error) -> (StatusCode, String) {
+    let busy = error.downcast_ref::<skill_update::RunBusy>().is_some()
+        || error
+            .downcast_ref::<skill_package::install::InstallRefusal>()
+            .is_some()
+        || error
+            .downcast_ref::<skill_package::lease::LeaseBusy>()
+            .is_some();
+    let status = if busy {
+        StatusCode::CONFLICT
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, format!("{error:#}"))
+}
+
+async fn overview_now() -> Result<SkillUpdatesOverview, (StatusCode, String)> {
+    let env = UpdateEnv::biorouter();
+    on_a_blocking_thread(move || skill_update::overview(&env)).await
+}
+
+/// Refuse ids the update state does not know, before anything changes.
+fn refuse_unknown(
+    overview: &SkillUpdatesOverview,
+    ids: &[String],
+) -> Result<(), (StatusCode, String)> {
+    let unknown: Vec<&str> = ids
+        .iter()
+        .filter(|id| !overview.items.iter().any(|s| &s.item.install_id == *id))
+        .map(String::as_str)
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::NOT_FOUND,
+            format!(
+                "Biorouter does not track these as BAAM skills: {}",
+                unknown.join(", ")
+            ),
+        ))
+    }
+}
+
+/// Every BAAM skill Biorouter tracks, as the last run left it. No network.
+#[utoipa::path(
+    get,
+    path = "/skills/updates",
+    responses(
+        (status = 200, description = "Where each BAAM skill's updates stand", body = SkillUpdatesOverview),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn skill_updates_status() -> Result<Json<SkillUpdatesOverview>, (StatusCode, String)> {
+    Ok(Json(overview_now().await?))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SkillUpdateHistoryQuery {
+    /// One skill's install folder name; omit for every skill.
+    pub skill: Option<String>,
+}
+
+/// The update history, newest first.
+#[utoipa::path(
+    get,
+    path = "/skills/updates/history",
+    params(SkillUpdateHistoryQuery),
+    responses(
+        (status = 200, description = "The history, newest first", body = [HistoryLine]),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn skill_update_history(
+    Query(query): Query<SkillUpdateHistoryQuery>,
+) -> Result<Json<Vec<HistoryLine>>, (StatusCode, String)> {
+    let env = UpdateEnv::biorouter();
+    Ok(Json(
+        on_a_blocking_thread(move || skill_update::history(&env, query.skill.as_deref())).await?,
+    ))
+}
+
+/// The answer to a check.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdateCheckResponse {
+    pub overview: SkillUpdatesOverview,
+    pub report: RunReport,
+    /// A turn is running in this daemon and no person asked, so clean updates
+    /// apply once it finishes, as the schedule would.
+    pub deferred: bool,
+    /// A result under a minute old answered this check.
+    pub reused: bool,
+}
+
+/// Check BAAM now and apply clean updates and switches. Without a person,
+/// applying waits for the turns running in this daemon; with one, it applies
+/// at once. Joins a run in progress for up to 30 seconds, and reuses a result
+/// under a minute old.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/check",
+    responses(
+        (status = 200, description = "Checked", body = SkillUpdateCheckResponse),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 409, description = "Another Biorouter is updating skills"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn check_skill_updates(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<SkillUpdateCheckResponse>, (StatusCode, String)> {
+    let person = a_person_asked(&headers, tokenless_serve.is_some());
+    let (report, deferred, reused) = match crate::skill_updates::recent_report(person) {
+        Some(report) => (report, false, true),
+        None => {
+            let load = skill_update::fresh_load().await;
+            let deferred = !person
+                && load.is_live_within(skill_update::LIVE_WITHIN)
+                && state.has_active_turns();
+            let env = UpdateEnv::biorouter();
+            let wait = Some(std::time::Duration::from_secs(30));
+            let sessions = Some(state.session_manager());
+            let report = match (deferred, person) {
+                (true, _) => {
+                    skill_update::check_now(&env, &load, RunMode::DISPLAY, wait, sessions).await
+                }
+                (false, true) => {
+                    skill_update::check_now(&env, &load, RunMode::PERSON, wait, sessions).await
+                }
+                (false, false) => {
+                    let turns = crate::skill_updates::turns(&state);
+                    skill_update::check_between_turns(&env, &load, wait, sessions, &turns).await
+                }
+            }
+            .map_err(update_error)?;
+            // A turn that started during the run leaves the rest for later.
+            let deferred = deferred || report.deferred;
+            crate::skill_updates::remember(&report);
+            if deferred {
+                crate::skill_updates::defer_apply(state.clone(), load);
+            }
+            (report, deferred, false)
+        }
+    };
+    Ok(Json(SkillUpdateCheckResponse {
+        overview: overview_now().await?,
+        report,
+        deferred,
+        reused,
+    }))
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct SkillNoticesQuery {
+    /// `desktop`, `served` or `terminal`.
+    pub surface: NoticeSurface,
+}
+
+/// The notices not yet shown on a surface, without marking them shown.
+#[utoipa::path(
+    get,
+    path = "/skills/updates/notices",
+    params(SkillNoticesQuery),
+    responses(
+        (status = 200, description = "Notices not yet shown there", body = [SkillNotice]),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn skill_update_notices(
+    Query(query): Query<SkillNoticesQuery>,
+) -> Result<Json<Vec<SkillNotice>>, (StatusCode, String)> {
+    let env = UpdateEnv::biorouter();
+    Ok(Json(
+        on_a_blocking_thread(move || skill_update::pending_notices(&env, query.surface)).await?,
+    ))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ClaimSkillNoticesRequest {
+    /// `desktop` or `served`. The terminal claims its own notices.
+    pub surface: NoticeSurface,
+}
+
+/// The notices not yet shown on the caller's surface, marked shown there, so
+/// each is shown once per surface across windows and launches.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/notices/claim",
+    request_body = ClaimSkillNoticesRequest,
+    responses(
+        (status = 200, description = "The notices to show now", body = [SkillNotice]),
+        (status = 400, description = "Not a surface this route claims for"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn claim_skill_update_notices(
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<ClaimSkillNoticesRequest>,
+) -> Result<Json<Vec<SkillNotice>>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    if request.surface == NoticeSurface::Terminal {
+        return Err(bad_request(
+            "the terminal claims its own notices; claim for `desktop` or `served`",
+        ));
+    }
+    let env = UpdateEnv::biorouter();
+    let claimed = on_a_blocking_thread(move || skill_update::claim_notices(&env, request.surface))
+        .await?
+        .map_err(update_error)?;
+    Ok(Json(claimed))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplySkillUpdatesRequest {
+    /// Install folder names; empty applies every waiting item.
+    #[serde(default)]
+    pub ids: Vec<String>,
+}
+
+/// What a person's change answers.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdateChangeResponse {
+    pub overview: SkillUpdatesOverview,
+    /// The run, for `apply`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<RunReport>,
+    /// The backup put back, for `restore`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored: Option<String>,
+    /// The saved copies deleted, for `backups/delete`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Vec<String>>,
+}
+
+/// Apply waiting items: an update over a changed copy or a switch over an
+/// edited one (the copy is kept as a backup), a failed update again, or one
+/// listed while offline.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/apply",
+    request_body = ApplySkillUpdatesRequest,
+    responses(
+        (status = 200, description = "Applied", body = SkillUpdateChangeResponse),
+        (status = 400, description = "BAAM's listing could not be reached, or the update failed"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "Another Biorouter is updating skills"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn apply_skill_updates(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<ApplySkillUpdatesRequest>,
+) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    refuse_unknown(&overview_now().await?, &request.ids)?;
+    let load = skill_update::fresh_load().await;
+    let report = skill_update::apply_now(
+        &UpdateEnv::biorouter(),
+        &load,
+        &request.ids,
+        Some(state.session_manager()),
+    )
+    .await
+    .map_err(update_error)?;
+    Ok(Json(SkillUpdateChangeResponse {
+        overview: overview_now().await?,
+        report: Some(report),
+        restored: None,
+        deleted: None,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillUpdateSettingsRequest {
+    /// The install folder name.
+    pub id: String,
+    /// `auto` resumes automatic updates; `off` stops them.
+    pub updates: UpdatesMode,
+    /// The person chose to keep their own version of an edited skill. With
+    /// `off`, the history records it as kept rather than stopped.
+    #[serde(default)]
+    pub keep: bool,
+}
+
+/// Stop or resume one skill's automatic updates, or keep a person's edited
+/// copy (for a folder without a receipt, `off` writes one that says so).
+#[utoipa::path(
+    post,
+    path = "/skills/updates/settings",
+    request_body = SkillUpdateSettingsRequest,
+    responses(
+        (status = 200, description = "Saved", body = SkillUpdateChangeResponse),
+        (status = 400, description = "Nothing to stop or resume"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "The skill is being updated right now"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn set_skill_update_settings(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<SkillUpdateSettingsRequest>,
+) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
+    let fetcher = skill_package::baam::HttpAssetFetcher;
+    let engine = skill_update::Engine {
+        env: UpdateEnv::biorouter(),
+        fetcher: &fetcher,
+        sessions: Some(state.session_manager()),
+        turns: None,
+    };
+    engine
+        .set_updates(
+            &request.id,
+            request.updates,
+            request.keep && request.updates == UpdatesMode::Off,
+        )
+        .await
+        .map_err(update_error)?;
+    if request.updates == UpdatesMode::Auto {
+        // A person resumed: bring the skill current now rather than at the
+        // next scheduled run, in the background so the answer is immediate.
+        let state = state.clone();
+        tokio::spawn(async move {
+            let load = skill_update::fresh_load().await;
+            if let Err(error) = skill_update::check_now(
+                &UpdateEnv::biorouter(),
+                &load,
+                RunMode::PERSON,
+                Some(std::time::Duration::from_secs(30)),
+                Some(state.session_manager()),
+            )
+            .await
+            {
+                tracing::warn!(error = %format!("{error:#}"), "the check after resuming skill updates failed");
+            }
+        });
+    }
+    Ok(Json(SkillUpdateChangeResponse {
+        overview: overview_now().await?,
+        report: None,
+        restored: None,
+        deleted: None,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreSkillBackupRequest {
+    /// The install folder name.
+    pub id: String,
+    /// A backup's name as `GET /skills/updates` lists it; omit for the newest.
+    #[serde(default)]
+    pub backup: Option<String>,
+}
+
+/// Put a backup back (the newest by default). The current folder is kept as
+/// a backup itself, and the restored copy's automatic updates are off.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/restore",
+    request_body = RestoreSkillBackupRequest,
+    responses(
+        (status = 200, description = "Restored", body = SkillUpdateChangeResponse),
+        (status = 400, description = "No such backup"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "The skill is being updated right now"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn restore_skill_backup(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<RestoreSkillBackupRequest>,
+) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
+    let fetcher = skill_package::baam::HttpAssetFetcher;
+    let engine = skill_update::Engine {
+        env: UpdateEnv::biorouter(),
+        fetcher: &fetcher,
+        sessions: Some(state.session_manager()),
+        turns: None,
+    };
+    let restored = engine
+        .restore(&request.id, request.backup.as_deref())
+        .await
+        .map_err(update_error)?;
+    Ok(Json(SkillUpdateChangeResponse {
+        overview: overview_now().await?,
+        report: None,
+        restored: Some(restored),
+        deleted: None,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteSkillBackupsRequest {
+    /// The install folder name, installed or removed.
+    pub id: String,
+    /// One backup's name as `GET /skills/updates` lists it; omit to delete
+    /// every saved copy of the skill.
+    #[serde(default)]
+    pub backup: Option<String>,
+}
+
+/// Delete saved copies of a skill: one backup, or all of them. The skill
+/// itself is not touched. Copies a removed skill left behind are listed by
+/// `GET /skills/updates` and deleted the same way.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/backups/delete",
+    request_body = DeleteSkillBackupsRequest,
+    responses(
+        (status = 200, description = "Deleted", body = SkillUpdateChangeResponse),
+        (status = 400, description = "No such saved copy"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "The skill is being updated right now"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn delete_skill_backups(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<DeleteSkillBackupsRequest>,
+) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
+    let fetcher = skill_package::baam::HttpAssetFetcher;
+    let engine = skill_update::Engine {
+        env: UpdateEnv::biorouter(),
+        fetcher: &fetcher,
+        sessions: Some(state.session_manager()),
+        turns: None,
+    };
+    let deleted = engine
+        .delete_backups(&request.id, request.backup.as_deref())
+        .await
+        .map_err(update_error)?;
+    Ok(Json(SkillUpdateChangeResponse {
+        overview: overview_now().await?,
+        report: None,
+        restored: None,
+        deleted: Some(deleted),
+    }))
 }

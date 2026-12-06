@@ -354,6 +354,13 @@ export type Answer = {
     type: 'score';
 };
 
+export type ApplySkillUpdatesRequest = {
+    /**
+     * Install folder names; empty applies every waiting item.
+     */
+    ids?: Array<string>;
+};
+
 /**
  * What the vendor CLI's credential store says right now.
  *
@@ -410,6 +417,58 @@ export type AuthorRequest = {
     contact?: string | null;
     metadata?: string | null;
 };
+
+/**
+ * The baam summary the catalog shows for a skill or bundle folder, from its
+ * receipt and the last run's state.
+ */
+export type BaamSummary = {
+    availableVersion?: string | null;
+    installId: string;
+    registryId: string;
+    shape: ReceiptShape;
+    state?: UpdateState | null;
+    updates: UpdatesMode;
+    version?: string | null;
+};
+
+/**
+ * One backup, as Settings and the CLI list it.
+ */
+export type BackupEntry = {
+    meta: BackupMeta;
+    /**
+     * Relative to the backup root: `<install id>/<timestamp>-<reason>`.
+     */
+    name: string;
+    /**
+     * Bytes on disk, symbolic links counted as their own size.
+     */
+    size: number;
+};
+
+/**
+ * `backup.json`.
+ */
+export type BackupMeta = {
+    from?: VersionDigest;
+    reason: BackupReason;
+    /**
+     * From the replaced tree's valid receipt, or the adoption evidence.
+     */
+    registryId?: string | null;
+    /**
+     * The tree matched its receipt's files when it was kept.
+     */
+    routine: boolean;
+    time: string;
+    to?: VersionDigest;
+};
+
+/**
+ * Why a tree was kept.
+ */
+export type BackupReason = 'update' | 'adopted' | 'switch' | 'changed' | 'restore' | 'replaced';
 
 /**
  * Which grant a browser operation needs.
@@ -615,6 +674,7 @@ export type CarriedPage = {
  * A directory of skills installed and removed as one unit.
  */
 export type CatalogBundle = {
+    baam?: BaamSummary | null;
     /**
      * Shipped with Biorouter, so the interface offers no Delete for it.
      *
@@ -721,7 +781,7 @@ export type CatalogDelta = {
     truncated?: boolean;
 };
 
-export type CatalogEntryChange = 'added' | 'removed' | 'updated' | 'enabled' | 'disabled';
+export type CatalogEntryChange = 'added' | 'removed' | 'updated' | 'enabled' | 'disabled' | 'updateAvailable' | 'updateFailed';
 
 export type CatalogExtensionChange = {
     /**
@@ -808,6 +868,7 @@ export type CatalogReason = 'refreshing' | 'did_not_answer' | 'signed_out' | 'ow
  * One skill, as the interface and the model both see it.
  */
 export type CatalogSkill = {
+    baam?: BaamSummary | null;
     /**
      * Shipped with Biorouter, so the interface offers no Delete for it.
      */
@@ -1075,6 +1136,10 @@ export type ChunkOutcome = {
     chunkId: string;
     decisions?: Array<Decision> | null;
     error?: string | null;
+};
+
+export type ClaimSkillNoticesRequest = {
+    surface: NoticeSurface;
 };
 
 export type ClusterMode = 'public' | 'private';
@@ -2603,6 +2668,18 @@ export type DecodeWorkflowRequest = {
 
 export type DecodeWorkflowResponse = {
     workflow: Workflow;
+};
+
+export type DeleteSkillBackupsRequest = {
+    /**
+     * One backup's name as `GET /skills/updates` lists it; omit to delete
+     * every saved copy of the skill.
+     */
+    backup?: string | null;
+    /**
+     * The install folder name, installed or removed.
+     */
+    id: string;
 };
 
 export type DeleteWorkflowRequest = {
@@ -4322,9 +4399,36 @@ export type HistoryEntry = {
     timestamp: string;
 };
 
+/**
+ * One line of `history.jsonl`.
+ */
+export type HistoryLine = {
+    /**
+     * The backup this change kept, relative to the backup root.
+     */
+    backup?: string | null;
+    /**
+     * The published digest the run compared against.
+     */
+    digest?: string | null;
+    door?: string | null;
+    from?: VersionDigest;
+    reason?: string | null;
+    registryId?: string | null;
+    result: HistoryResult;
+    skill: string;
+    time: string;
+    to?: VersionDigest;
+};
+
 export type HistoryQuery = {
     limit?: number;
 };
+
+/**
+ * What the history records about one change.
+ */
+export type HistoryResult = 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'restored' | 'kept' | 'heldChanged' | 'heldNewer' | 'waitingForBaam' | 'failed' | 'retired' | 'stopped' | 'resumed';
 
 /**
  * A key this computer read from a server.
@@ -4534,6 +4638,13 @@ export type ImportRequest = {
      * Branch, tag or commit. Overrides a ref in the URL.
      */
     reference?: string | null;
+    /**
+     * A BAAM skill's registry id: its release is fetched from the pinned
+     * address, checked against the digest BAAM publishes, and installed with
+     * a receipt so it is kept up to date. Not combined with `url`,
+     * `filePath` or `planId`.
+     */
+    registryId?: string | null;
     /**
      * `https://github.com/owner/repo`, a `/tree/<ref>` URL, or a direct
      * archive URL on an allowed host.
@@ -6030,6 +6141,25 @@ export type NewDevice = {
     fingerprint: string;
 };
 
+/**
+ * What a notice is about.
+ */
+export type NoticeKind = 'changed' | 'failed';
+
+/**
+ * Which surfaces have shown a notice.
+ */
+export type NoticeShown = {
+    desktop?: boolean;
+    served?: boolean;
+    terminal?: boolean;
+};
+
+/**
+ * Which surface shows a notice.
+ */
+export type NoticeSurface = 'desktop' | 'served' | 'terminal';
+
 export type ObserveEvent = {
     /**
      * What the connected broker's last verified `hello` said it supports (for example
@@ -6377,6 +6507,11 @@ export type PersistedMessage = {
      */
     userVisible: boolean;
 };
+
+/**
+ * What a person can do about a waiting item.
+ */
+export type PersonAction = 'update' | 'switch';
 
 /**
  * A person's decision on a gate that stands (or closed the phase).
@@ -7191,6 +7326,11 @@ export type Receipt = {
     state: string;
 };
 
+/**
+ * How the install folder relates to its release.
+ */
+export type ReceiptShape = 'bundle' | 'single' | 'component';
+
 export type RecoverContinuationAction = 'take_over' | 'abandon';
 
 export type RecoverContinuationRequest = {
@@ -7249,6 +7389,21 @@ export type RemovePackageRequest = {
      * two the Skills pane has always offered a Delete for.
      */
     sourceRoot?: string | null;
+};
+
+/**
+ * A package that was removed, and what its removal kept.
+ */
+export type RemovedPackage = PackageSummary & {
+    /**
+     * The saved copies of the person's own edits, which outlive the skill.
+     * Settings > Skills restores or deletes them.
+     */
+    keptSavedCopies: number;
+    /**
+     * The same in one line for a person, when there are any.
+     */
+    notice?: string | null;
 };
 
 export type Rename = {
@@ -7445,6 +7600,17 @@ export type RestoreResponse = {
     new_commit_sha: string;
 };
 
+export type RestoreSkillBackupRequest = {
+    /**
+     * A backup's name as `GET /skills/updates` lists it; omit for the newest.
+     */
+    backup?: string | null;
+    /**
+     * The install folder name.
+     */
+    id: string;
+};
+
 /**
  * A new file selection for a transfer (`POST /crew/transfers/{id}/resume`), or the cleanup
  * approval for a download's partial file (`DELETE /crew/transfers/{id}`).
@@ -7527,6 +7693,42 @@ export type RowState = 'not_set_up' | 'not_checked' | 'checking' | 'works' | 'li
 
 export type RunNowResponse = {
     session_id: string;
+};
+
+/**
+ * What a run did.
+ */
+export type RunReport = {
+    /**
+     * The run could act (a live copy, applying allowed).
+     */
+    acted: boolean;
+    /**
+     * Install ids changed by this run.
+     */
+    changed: Array<string>;
+    /**
+     * Skill names whose files changed, for the catalog event.
+     */
+    changedSkills: Array<string>;
+    /**
+     * A chat turn was running, so from there on the run changed nothing: what
+     * it left waits until the turn ends.
+     */
+    deferred?: boolean;
+    /**
+     * Any skill failed to update in this run.
+     */
+    failed: boolean;
+    items: Array<SkillUpdateItem>;
+    /**
+     * The notices this run made that no earlier run had made.
+     */
+    notices?: Array<SkillNotice>;
+    /**
+     * `live`, `lastGood` or `embedded`.
+     */
+    source: string;
 };
 
 /**
@@ -8908,6 +9110,22 @@ export type SidecarStatus = {
 };
 
 /**
+ * Something said once per surface.
+ */
+export type SkillNotice = {
+    createdAt: string;
+    installId: string;
+    /**
+     * `<kind>:<install id>:<published digest>`, so each is said once per
+     * release.
+     */
+    key: string;
+    kind: NoticeKind;
+    shown?: NoticeShown;
+    text: string;
+};
+
+/**
  * One directory skills are discovered under, with its provenance.
  */
 export type SkillRoot = {
@@ -8973,6 +9191,108 @@ export type SkillState = {
      * looking arbitrary.
      */
     sessionViaBundle: boolean;
+};
+
+/**
+ * What a person's change answers.
+ */
+export type SkillUpdateChangeResponse = {
+    /**
+     * The saved copies deleted, for `backups/delete`.
+     */
+    deleted?: Array<string> | null;
+    overview: SkillUpdatesOverview;
+    report?: RunReport | null;
+    /**
+     * The backup put back, for `restore`.
+     */
+    restored?: string | null;
+};
+
+/**
+ * The answer to a check.
+ */
+export type SkillUpdateCheckResponse = {
+    /**
+     * A turn is running in this daemon and no person asked, so clean updates
+     * apply once it finishes, as the schedule would.
+     */
+    deferred: boolean;
+    overview: SkillUpdatesOverview;
+    report: RunReport;
+    /**
+     * A result under a minute old answered this check.
+     */
+    reused: boolean;
+};
+
+/**
+ * One folder's state after the last run.
+ */
+export type SkillUpdateItem = {
+    action?: PersonAction | null;
+    availableVersion?: string | null;
+    checkedAt: string;
+    /**
+     * The published digest the state was decided against.
+     */
+    digest?: string | null;
+    /**
+     * The folder name in Biorouter's skills root.
+     */
+    installId: string;
+    installedVersion?: string | null;
+    /**
+     * The folder has a valid receipt.
+     */
+    managed: boolean;
+    /**
+     * One sentence for the person, when there is something to say.
+     */
+    reason?: string | null;
+    registryId?: string | null;
+    shape?: ReceiptShape | null;
+    state: UpdateState;
+    updates?: UpdatesMode | null;
+};
+
+export type SkillUpdateSettingsRequest = {
+    /**
+     * The install folder name.
+     */
+    id: string;
+    /**
+     * The person chose to keep their own version of an edited skill. With
+     * `off`, the history records it as kept rather than stopped.
+     */
+    keep?: boolean;
+    updates: UpdatesMode;
+};
+
+/**
+ * Every managed or recognised folder's last state, with its backups and
+ * latest history line.
+ */
+export type SkillUpdateStatus = SkillUpdateItem & {
+    backups: Array<BackupEntry>;
+    latest?: HistoryLine | null;
+};
+
+/**
+ * The status every surface reads. No network.
+ */
+export type SkillUpdatesOverview = {
+    items: Array<SkillUpdateStatus>;
+    lastRun?: string | null;
+    /**
+     * How many items wait for a person.
+     */
+    needsYou: number;
+    /**
+     * Where the last run's declarations came from: `live`, `lastGood` or
+     * `embedded`.
+     */
+    source?: string | null;
 };
 
 export type SlashCommand = {
@@ -9671,6 +9991,11 @@ export type UpdateSessionUserWorkflowValuesResponse = {
 };
 
 /**
+ * Where a skill stands, as every surface shows it.
+ */
+export type UpdateState = 'upToDate' | 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'updateListed' | 'superseded' | 'changedLocally' | 'switchWaiting' | 'newerThanBaam' | 'waitingForBaam' | 'failed' | 'retired' | 'notListed' | 'notInRelease' | 'notTracked' | 'stopped';
+
+/**
  * Body of `PUT /usage/limits`. A field left out keeps what is stored, `null`
  * makes that limit unlimited, and a value above 0 sets it.
  */
@@ -9697,6 +10022,11 @@ export type UpdateWorkingDirRequest = {
     session_id: string;
     working_dir: string;
 };
+
+/**
+ * Whether the engine may update this folder on its own.
+ */
+export type UpdatesMode = 'auto' | 'off';
 
 export type UpsertConfigQuery = {
     /**
@@ -10047,6 +10377,14 @@ export type UsageTotals = {
      */
     totalTokens?: number | null;
     turns: number;
+};
+
+/**
+ * A version and archive digest, either side of a replacement.
+ */
+export type VersionDigest = {
+    sha256?: string | null;
+    version?: string | null;
 };
 
 export type Workflow = {
@@ -19444,7 +19782,7 @@ export type RemoveSkillPackageResponses = {
     /**
      * Removed
      */
-    200: PackageSummary;
+    200: RemovedPackage;
 };
 
 export type RemoveSkillPackageResponse = RemoveSkillPackageResponses[keyof RemoveSkillPackageResponses];
@@ -19524,6 +19862,299 @@ export type SetSessionSkillsResponses = {
 };
 
 export type SetSessionSkillsResponse = SetSessionSkillsResponses[keyof SetSessionSkillsResponses];
+
+export type SkillUpdatesStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/skills/updates';
+};
+
+export type SkillUpdatesStatusErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdatesStatusResponses = {
+    /**
+     * Where each BAAM skill's updates stand
+     */
+    200: SkillUpdatesOverview;
+};
+
+export type SkillUpdatesStatusResponse = SkillUpdatesStatusResponses[keyof SkillUpdatesStatusResponses];
+
+export type ApplySkillUpdatesData = {
+    body: ApplySkillUpdatesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/apply';
+};
+
+export type ApplySkillUpdatesErrors = {
+    /**
+     * BAAM's listing could not be reached, or the update failed
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type ApplySkillUpdatesResponses = {
+    /**
+     * Applied
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type ApplySkillUpdatesResponse = ApplySkillUpdatesResponses[keyof ApplySkillUpdatesResponses];
+
+export type DeleteSkillBackupsData = {
+    body: DeleteSkillBackupsRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/backups/delete';
+};
+
+export type DeleteSkillBackupsErrors = {
+    /**
+     * No such saved copy
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type DeleteSkillBackupsResponses = {
+    /**
+     * Deleted
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type DeleteSkillBackupsResponse = DeleteSkillBackupsResponses[keyof DeleteSkillBackupsResponses];
+
+export type CheckSkillUpdatesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/check';
+};
+
+export type CheckSkillUpdatesErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type CheckSkillUpdatesResponses = {
+    /**
+     * Checked
+     */
+    200: SkillUpdateCheckResponse;
+};
+
+export type CheckSkillUpdatesResponse = CheckSkillUpdatesResponses[keyof CheckSkillUpdatesResponses];
+
+export type SkillUpdateHistoryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * One skill's install folder name; omit for every skill.
+         */
+        skill?: string | null;
+    };
+    url: '/skills/updates/history';
+};
+
+export type SkillUpdateHistoryErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdateHistoryResponses = {
+    /**
+     * The history, newest first
+     */
+    200: Array<HistoryLine>;
+};
+
+export type SkillUpdateHistoryResponse = SkillUpdateHistoryResponses[keyof SkillUpdateHistoryResponses];
+
+export type SkillUpdateNoticesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * `desktop`, `served` or `terminal`.
+         */
+        surface: NoticeSurface;
+    };
+    url: '/skills/updates/notices';
+};
+
+export type SkillUpdateNoticesErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdateNoticesResponses = {
+    /**
+     * Notices not yet shown there
+     */
+    200: Array<SkillNotice>;
+};
+
+export type SkillUpdateNoticesResponse = SkillUpdateNoticesResponses[keyof SkillUpdateNoticesResponses];
+
+export type ClaimSkillUpdateNoticesData = {
+    body: ClaimSkillNoticesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/notices/claim';
+};
+
+export type ClaimSkillUpdateNoticesErrors = {
+    /**
+     * Not a surface this route claims for
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+};
+
+export type ClaimSkillUpdateNoticesResponses = {
+    /**
+     * The notices to show now
+     */
+    200: Array<SkillNotice>;
+};
+
+export type ClaimSkillUpdateNoticesResponse = ClaimSkillUpdateNoticesResponses[keyof ClaimSkillUpdateNoticesResponses];
+
+export type RestoreSkillBackupData = {
+    body: RestoreSkillBackupRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/restore';
+};
+
+export type RestoreSkillBackupErrors = {
+    /**
+     * No such backup
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type RestoreSkillBackupResponses = {
+    /**
+     * Restored
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type RestoreSkillBackupResponse = RestoreSkillBackupResponses[keyof RestoreSkillBackupResponses];
+
+export type SetSkillUpdateSettingsData = {
+    body: SkillUpdateSettingsRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/settings';
+};
+
+export type SetSkillUpdateSettingsErrors = {
+    /**
+     * Nothing to stop or resume
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type SetSkillUpdateSettingsResponses = {
+    /**
+     * Saved
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type SetSkillUpdateSettingsResponse = SetSkillUpdateSettingsResponses[keyof SetSkillUpdateSettingsResponses];
 
 export type StatusData = {
     body?: never;
