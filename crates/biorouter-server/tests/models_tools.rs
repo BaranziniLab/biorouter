@@ -1310,7 +1310,7 @@ fn a_card_set_default_leaves_the_launch_pin_alone() {
         assert_eq!(
             biorouter_server::launch::capability_config_moved_since_launch().as_deref(),
             Some("BIOROUTER_PROVIDER"),
-            "the new default does not read as a change since launch"
+            "a default a card wrote must read as a change since launch, so SD-12's exemption ends"
         );
         assert_eq!(
             biorouter_server::auth::served_operator_capability(&page),

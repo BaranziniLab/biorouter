@@ -168,9 +168,10 @@ the same list:
 - **It is open without a click** for a `check` or a `set_up_provider`, because the person asked
   for it on a card, and the header closes it. A read of earlier checks (`models__read` `checks`)
   starts closed.
-- **A public chat's result of a private model** says where to look ("Open Models > Chat models for
-  details") once, in place of each step. A check still running when the call answered says so and
-  shows no spinner; the agent follows it with `models__read` `checks`.
+- **A public chat's result of a private model** is one line, without its steps. A model that passed
+  reads "Works"; one with a warning or a failure says where to look ("Open Models > Chat models for
+  details"). A check still running when the call answered says so and shows no spinner; the agent
+  follows it with `models__read` `checks`.
 
 The list is `ModelCheckList`, so the page and the chat never differ, and `ModelCheckToolSummary.tsx`
 reads a result or a progress line into it. A result it cannot read is drawn as any other tool
