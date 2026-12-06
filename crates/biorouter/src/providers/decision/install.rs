@@ -363,7 +363,26 @@ pub async fn pull(
     pull_with_idle(base, name, PULL_IDLE_TIMEOUT, on_progress).await
 }
 
+/// [`pull_unmarked`], and on success the Models page's change mark: an
+/// installed decision model's stored check no longer holds. Both the route's
+/// installer and `biorouter models decision pull` come through here.
 async fn pull_with_idle(
+    base: &Url,
+    name: &str,
+    idle: Duration,
+    on_progress: impl FnMut(PullProgress),
+) -> DecisionResult<DecisionModelEntry> {
+    let pulled = pull_unmarked(base, name, idle, on_progress).await;
+    if let Ok(entry) = &pulled {
+        crate::model_setup::changed(
+            &crate::model_setup::CheckTarget::decision(&entry.provider, &entry.model),
+            "a decision model was installed",
+        );
+    }
+    pulled
+}
+
+async fn pull_unmarked(
     base: &Url,
     name: &str,
     idle: Duration,

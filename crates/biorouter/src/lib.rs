@@ -44,6 +44,7 @@ pub mod marketplace_credits;
 pub mod marketplace_declarations;
 pub mod mcp_utils;
 pub mod model;
+pub mod model_setup;
 pub mod native_client;
 pub mod net;
 pub mod oauth;
