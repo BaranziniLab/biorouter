@@ -50,17 +50,20 @@
 //                  or skill rows (retired rows included)
 //   credentials-approved
 //                  every credentials row is one the owner approved: its digest
-//                  (credentialRowDigest, a SHA-256 over the row as
-//                  declarations.json publishes it, so a source-only key or the
-//                  source's key order does not move it) is in
-//                  APPROVED_CREDENTIAL_ROWS, and every approved digest matches
-//                  a row. Each row is a refusal in the secret guard of released
-//                  apps, so a new row adds a refusal and a removed one lowers a
-//                  refusal the guard already had; a changed row does both and
-//                  reports both. Each is an owner decision, after which the
-//                  digest the failure prints is added to (or removed from)
-//                  APPROVED_CREDENTIAL_ROWS. Digests rather than ids, so the
-//                  rule names no item
+//                  (credentialRowDigest, a SHA-256 over the row's stores and
+//                  token_commands as declarations.json publishes them, so its
+//                  id, its used_by, a source-only key or the source's key order
+//                  does not move it) is in APPROVED_CREDENTIAL_ROWS, and every
+//                  approved digest matches a row. Each row is a refusal in the
+//                  secret guard of released apps, so a new row adds a refusal
+//                  and a removed one lowers a refusal the guard already had; a
+//                  changed store or token command does both and reports both.
+//                  Each is an owner decision, after which the digest the
+//                  failure prints is added to (or removed from)
+//                  APPROVED_CREDENTIAL_ROWS. Renaming a row or changing its
+//                  used_by, which only says which items need it, refuses
+//                  nothing and needs no decision. Digests rather than ids, so
+//                  the rule names no item
 //   declarations   from the CLI, the committed landing/declarations.json loads
 //                  in the app with no row dropped, and is byte-equal to what
 //                  the catalogs build
@@ -252,27 +255,31 @@ export function registryKeyFailures(registry) {
 
 /**
  * credentials-approved: the credentials rows the owner approved, one digest
- * each (credentialRowDigest in lib/declarations.mjs, a SHA-256 over the row as
- * declarations.json publishes it). Each row makes the secret guard of released
- * apps refuse a read of every store it lists, so credentials.json carries only
- * the rows whose stores the guard's compiled floor already refused before they
- * moved to data (docs/extensions/baam-catalog.md#declarations). Adding a row
- * adds a refusal and removing or weakening one lowers a refusal: both are the
- * owner's decision, and after it the digest the check prints is added here or
- * taken out. Digests rather than ids, so this list names no item.
+ * each (credentialRowDigest in lib/declarations.mjs, a SHA-256 over the row's
+ * stores and token_commands as declarations.json publishes them). Each row
+ * makes the secret guard of released apps refuse a read of every store it
+ * lists, and the app keeps its token commands for refusals to come, so
+ * credentials.json carries only the rows whose stores the guard's compiled
+ * floor already refused before they moved to data
+ * (docs/extensions/baam-catalog.md#declarations). Adding a row adds a refusal
+ * and removing or weakening one lowers a refusal: both are the owner's
+ * decision, and after it the digest the check prints is added here or taken
+ * out. A row's id and used_by refuse nothing, so they are not in the digest:
+ * used_by changes whenever an item that needs the row is added or removed, and
+ * that needs no decision. Digests rather than ids, so this list names no item.
  */
 export const APPROVED_CREDENTIAL_ROWS = Object.freeze([
-  '93f5da3d100a61c4ab43861df0859f1322bf583ba3a6be2a6dfe494b8c001211',
-  'fcd653f5afe0f32c32b1ca4fa6626e17d445f46dad8fd2ed40cdd267de08fc17',
-  '8105e46424b9cf0aac9f9f1b07cae902da7214014dad779b70b84bf86579b335',
+  '9c4989b83e0321d1c12433709c31e302a9c13253800a8af4e297cdf39893b206',
+  '13e0f8a677b9738ac52d6d20edcc6bcea768529e907783f555cd0f50931ed94c',
+  'a51bfc26bd5bd00f714f277b1b5b1961a8ac566c621d81a689ea4cd2ca5c8027',
 ]);
 
 /**
  * credentials-approved: every credentials row's digest is in `approved`, and
- * every approved digest matches a row, so a changed row reports both. A row
- * the floors refuse is left to the credentials rule: the build never publishes
- * it, so it has no published form to digest. Subjects: unapproved:<id> and
- * unmatched:<digest>.
+ * every approved digest matches a row, so a changed store or token command
+ * reports both. A row the floors refuse is left to the credentials rule: the
+ * build never publishes it, so it has no published form to digest. Subjects:
+ * unapproved:<id>, the id as the data gives it, and unmatched:<digest>.
  */
 export function credentialsApprovalFailures(credentials, approved = APPROVED_CREDENTIAL_ROWS) {
   const out = [];

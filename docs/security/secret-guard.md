@@ -116,7 +116,9 @@ them. Each row makes the guard refuse a read of every store it lists, so the fil
 rows whose stores the compiled floor already refused, and a row for any other store is a new
 refusal that only the owner may decide to add. The catalog check's `credentials-approved` rule
 (`landing/scripts/check-catalog.mjs`) holds the file to the rows the owner approved, by a digest of
-each, and refuses an added, changed or removed row until the owner decides. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
+each row's `stores` and `token_commands`, and refuses an added or removed row, or a changed store or
+token command, until the owner decides. A row's `id` and `used_by` refuse nothing, so renaming a row
+or changing which items need it needs no decision. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
 every process, before any scan and with no call: the rows of the `declarations.json` embedded in the
 build, and the rows of the last good copy the daemon saved,
 `<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a

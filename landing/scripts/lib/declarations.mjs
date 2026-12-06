@@ -27,8 +27,8 @@
 //
 // Shared by build-registry.mjs (writes declarations.json and compares it in
 // --check) and check-catalog.mjs (validates the sources and the committed
-// copy, and holds each credentials row to a digest the owner approved, rule
-// credentials-approved). No network.
+// copy, and holds each credentials row's stores and token commands to a digest
+// the owner approved, rule credentials-approved). No network.
 
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -425,9 +425,10 @@ export function credentialsSourceFailures(source, itemIds) {
  * One credentials row as declarations.json publishes it: the fields of
  * CREDENTIAL_ROW_KEYS and nothing else, each written in one key order, so a
  * source-only key (CREDENTIAL_SOURCE_ONLY_KEYS) or the key order of the source
- * never reaches it. buildDeclarations writes exactly this for every row and
- * credentialRowDigest digests exactly this, so the two cannot drift. For a row
- * the floors pass; buildDeclarations checks them first.
+ * never reaches it. buildDeclarations writes exactly this for every row, and
+ * credentialRowDigest takes the row's stores and token_commands from exactly
+ * this, so the two cannot drift. For a row the floors pass; buildDeclarations
+ * checks them first.
  */
 export function publishedCredentialRow(row) {
   return {
@@ -455,16 +456,30 @@ function canonicalJson(value) {
 }
 
 /**
- * The SHA-256, as 64 lowercase hex digits, of a credentials row's published
- * form (publishedCredentialRow) written as JSON with every object's keys sorted
- * and no whitespace. Only what declarations.json carries moves it: a
- * source-only key or the source's key order does not, and a change to the id,
- * used_by, a store or a token command does. check-catalog.mjs's
- * credentials-approved rule holds each row to the digests the owner approved.
- * For a row the floors pass.
+ * The fields of a credentials row that the owner approves, as declarations.json
+ * publishes them (publishedCredentialRow): `stores`, whose every glob the
+ * secret guard of released apps refuses to read, and `token_commands`, which
+ * the app parses with the row and keeps for refusals to come. The row's `id`
+ * and `used_by` refuse nothing: used_by only says which catalog items need the
+ * row, and changes whenever one is added or removed, so neither is here.
+ */
+function approvedCredentialFields(row) {
+  const { stores, token_commands } = publishedCredentialRow(row);
+  return { stores, token_commands };
+}
+
+/**
+ * The SHA-256, as 64 lowercase hex digits, of a credentials row's stores and
+ * token commands as declarations.json publishes them (approvedCredentialFields),
+ * written as JSON with every object's keys sorted and no whitespace. A change to
+ * a store or a token command moves it; the row's id, its used_by, a source-only
+ * key and the source's key order do not, so two rows that list the same stores
+ * and token commands share a digest. check-catalog.mjs's credentials-approved
+ * rule holds each row to the digests the owner approved. For a row the floors
+ * pass.
  */
 export function credentialRowDigest(row) {
-  return createHash('sha256').update(canonicalJson(publishedCredentialRow(row)), 'utf8').digest('hex');
+  return createHash('sha256').update(canonicalJson(approvedCredentialFields(row)), 'utf8').digest('hex');
 }
 
 /**
