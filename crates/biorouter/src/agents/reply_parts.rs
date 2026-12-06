@@ -2875,8 +2875,34 @@ mod tests {
     /// the chat holds, so the inspector leaves that capability's tools to its own card, and
     /// records nothing for the person's own extension, which the inspector asks about. The
     /// record follows the chat: a turn after the client is gone clears it.
+    ///
+    /// Model setup's host stands in here, one that makes changes: without it a chat is not offered
+    /// its tools at all (`models_extension::offered_models_tools`).
     #[tokio::test]
     async fn turn_preparation_tells_a_capability_from_a_persons_own_extension() {
+        use crate::model_setup::tool_host::{with_host_for_tests, ModelSetupHost, ModelsToolCall};
+
+        struct ChangesHost;
+
+        #[async_trait::async_trait]
+        impl ModelSetupHost for ChangesHost {
+            fn changes(&self) -> bool {
+                true
+            }
+
+            async fn call(&self, _call: ModelsToolCall) -> anyhow::Result<serde_json::Value> {
+                anyhow::bail!("this test calls no tool")
+            }
+        }
+
+        with_host_for_tests(
+            Some(Arc::new(ChangesHost)),
+            Box::pin(tells_a_capability_from_a_persons_own_extension()),
+        )
+        .await;
+    }
+
+    async fn tells_a_capability_from_a_persons_own_extension() {
         use crate::agents::extension::ExtensionConfig;
         use crate::agents::person_tools::{test_clients, PERSON_ONLY};
 
@@ -2921,8 +2947,8 @@ mod tests {
                 );
             }
 
-            // The real client, spawned the way the chat's own switch spawns it: what S5 and
-            // Models pull request 4 turn on.
+            // The real client, spawned the way the chat's own switch spawns it: what Models pull
+            // request 4 turned on, and S5 will.
             let dir = tempfile::tempdir().unwrap();
             let (agent, session) = chat_with_code_execution(dir.path()).await;
             let real: ExtensionConfig = test_clients::own_client(capability);
