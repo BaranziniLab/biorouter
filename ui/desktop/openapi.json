@@ -207,7 +207,7 @@
         },
         "responses": {
           "200": {
-            "description": "Names of the keys configured, or which required ones are still missing",
+            "description": "Names of the keys configured, which required ones are still missing, or, for a provider card, that the provider refused the key (`rejected`) or could not be reached (`unreachable`)",
             "content": {
               "application/json": {
                 "schema": {}
@@ -27613,6 +27613,40 @@
           "unstated"
         ]
       },
+      "ProviderCardLine": {
+        "type": "object",
+        "description": "The provider line on a provider's credential card: who the key is for and where it goes,\nwritten by the daemon from the provider's registry entry and its configuration, never by\na model.",
+        "required": [
+          "displayName",
+          "tier"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "The address the key goes to now, without a scheme.",
+            "nullable": true
+          },
+          "institutions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The institutions whose agreements cover it, by display name."
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain line when the address is not the provider's default.",
+            "nullable": true
+          },
+          "tier": {
+            "type": "string",
+            "description": "`private` or `public`."
+          }
+        }
+      },
       "ProviderDetails": {
         "type": "object",
         "required": [
@@ -29510,12 +29544,66 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A chat provider's settings: its keys in the credential store and its address and\nother settings in the configuration (Models design, \"The provider credential card\").\n\n⚠ Constructed in exactly one function,\n`model_setup::credentials::park_provider_card`, which records the card in a registry\nbound to the chat and the provider it was drawn for; the submit route refuses a\nprovider card that registry does not hold. An extension install's spec cannot carry it\n(`extension_install::ExtensionDestination` has no such arm).",
+            "required": [
+              "provider",
+              "line",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "provider"
+                ]
+              },
+              "line": {
+                "$ref": "#/components/schemas/ProviderCardLine"
+              },
+              "provider": {
+                "type": "string"
+              }
+            }
           }
         ],
         "description": "Where the trusted surface must put the values it collects.",
         "discriminator": {
           "propertyName": "kind"
         }
+      },
+      "SecretFieldHint": {
+        "type": "object",
+        "description": "A provider card field's display hint ([`SecretKeyRequest::hint`]).",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "defaultValue": {
+            "type": "string",
+            "description": "The default the provider declares, for an address: a surface shows a warning line\nwhile the field names anything else.",
+            "nullable": true
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretFieldKind"
+          },
+          "value": {
+            "type": "string",
+            "description": "The value the field starts with: the configured setting, else the provider's default.\nNever set on a [`SecretFieldKind::Secret`] field.",
+            "nullable": true
+          }
+        }
+      },
+      "SecretFieldKind": {
+        "type": "string",
+        "description": "What kind of field a provider card shows.",
+        "enum": [
+          "secret",
+          "setting",
+          "address"
+        ]
       },
       "SecretKeyRequest": {
         "type": "object",
@@ -29528,6 +29616,14 @@
           "description": {
             "type": "string",
             "description": "Optional help text: where to get the value, what format it takes.",
+            "nullable": true
+          },
+          "hint": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SecretFieldHint"
+              }
+            ],
             "nullable": true
           },
           "key": {
@@ -32245,6 +32341,10 @@
           "id": {
             "type": "string",
             "description": "The card id, as published on the `secretRequest` message."
+          },
+          "saveAnyway": {
+            "type": "boolean",
+            "description": "A provider card only: the person pressed **Save anyway** after the provider's\naddress could not be reached, so the values are saved without the candidate check.\nA provider that answered and refused the key is never saved anyway."
           },
           "values": {
             "type": "object",

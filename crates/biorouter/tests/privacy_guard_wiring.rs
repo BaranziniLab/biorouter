@@ -1679,9 +1679,12 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/extension_manager.rs",
-                counts: c(4, 0, 0),
+                counts: c(5, 0, 0),
                 kind: SiteKind::Guard,
-                what: "add / list / dispatch / tool-listing paths of the extension manager",
+                what: "add / list / dispatch / tool-listing paths of the extension manager, \
+                       and `cross_affiliation_preview` (Models PR 4), which resolves each \
+                       enabled extension to say what a switch to a model nobody bound yet \
+                       would warn about",
             },
             Site {
                 file: "crates/biorouter/src/agents/subagent_tool.rs",
@@ -2216,7 +2219,7 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/extension_manager.rs",
-                counts: c(2, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
                 what: "Gate E's two filters (the tool list and the extension listing), which \
                        only ask whether to hide and compose no sentence. It was FOUR until the \
@@ -2227,7 +2230,10 @@ const REGISTRY: &[Guard] = &[
                        `private_or_absent_refusal`, tracked in its own row. Moving it back \
                        would put the false claim back. It was THREE until DR-33: Gate C's \
                        dispatch refusal moved onto `privacy_refusal_explained`, so a chat made \
-                       public by a decision model is told why instead of to switch models",
+                       public by a decision model is told why instead of to switch models. It \
+                       is THREE again since Models PR 4: `cross_affiliation_preview` asks it, \
+                       as Gate E does, only to leave out the extensions a model of the \
+                       previewed tier would not see, and composes no sentence",
             },
             Site {
                 file: "crates/biorouter/src/agents/subagent_tool.rs",
@@ -4167,8 +4173,64 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
         .collect();
     assert_eq!(
         makers,
-        vec!["from_headers".to_string()],
-        "`impl BindStanding` returns a standing from something other than `from_headers`"
+        vec!["from_headers".to_string(), "from_approved_card".to_string()],
+        "`impl BindStanding` returns a standing from something other than `from_headers` and \
+         `from_approved_card`"
+    );
+    // 4. The second constructor (Models PR 4): built only from a `ProvenApproval`, which
+    //    `resolve_matching` alone mints, and only by `bind_chat_from_approved_card`, which
+    //    only the Model setup host calls.
+    let mut approved_callers: Vec<String> = Vec::new();
+    for (index, (_, line)) in lines.iter().enumerate() {
+        if line.contains("BindStanding::from_approved_card(") {
+            approved_callers.push(
+                lines[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|(_, l)| opened_fn(l))
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    assert_eq!(
+        approved_callers,
+        vec!["bind_chat_from_approved_card".to_string()],
+        "`BindStanding::from_approved_card` is called outside `bind_chat_from_approved_card`"
+    );
+    let card_signature: String = function_text(&tree, AGENT_ROUTES, "fn from_approved_card(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        card_signature.contains("fnfrom_approved_card(approval:ProvenApproval)->Self"),
+        "`from_approved_card` no longer takes exactly one `ProvenApproval`"
+    );
+    let mut bind_callers: Vec<String> = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (_, line)) in lines.iter().enumerate() {
+            if line.contains("bind_chat_from_approved_card(")
+                && !defines(line, "bind_chat_from_approved_card")
+            {
+                bind_callers.push(format!(
+                    "{rel}::{}",
+                    lines[..=index]
+                        .iter()
+                        .rev()
+                        .find_map(|(_, l)| opened_fn(l))
+                        .unwrap_or_default()
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        bind_callers.len(),
+        1,
+        "`bind_chat_from_approved_card` has callers other than the Model setup host: \
+         {bind_callers:?}"
+    );
+    assert!(
+        bind_callers[0].starts_with("crates/biorouter-server/src/routes/models_tools/"),
+        "`bind_chat_from_approved_card` is called outside the Model setup host: {bind_callers:?}"
     );
     let literals = text.matches("BindStanding {").count()
         - text.matches("struct BindStanding {").count()
@@ -4178,10 +4240,11 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
         "a `BindStanding {{ .. }}` literal is written outside its constructor"
     );
     let from_headers = function_text(&tree, AGENT_ROUTES, "fn from_headers(");
+    let from_approved_card = function_text(&tree, AGENT_ROUTES, "fn from_approved_card(");
     assert_eq!(
         impl_text.matches("Self {").count(),
-        from_headers.matches("Self {").count(),
-        "`impl BindStanding` writes a `Self {{ .. }}` literal outside `from_headers`"
+        from_headers.matches("Self {").count() + from_approved_card.matches("Self {").count(),
+        "`impl BindStanding` writes a `Self {{ .. }}` literal outside its two constructors"
     );
     let at = text
         .find("struct BindStanding {")
@@ -4226,10 +4289,12 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
 /// the three routes that wrote the keys: upsert, remove and set_provider.
 ///
 /// `write_default_provider`, the write half of `set_config_provider`, adopts
-/// nothing (PR 4's `set_default` runs it and must move neither the pin nor the
-/// standing), and is called only by that route for now.
+/// nothing, and has two callers: that route and PR 4's `set_default`, the
+/// models capability's card answered in a chat, which must move neither the
+/// pin nor the standing.
 #[test]
 fn only_the_provider_routes_adopt() {
+    const MODELS_TOOLS: &str = "crates/biorouter-server/src/routes/models_tools/mod.rs";
     let tree = scan_tree();
     let routes = |names: &[&str]| -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = names
@@ -4282,11 +4347,20 @@ fn only_the_provider_routes_adopt() {
         defined,
         "the scan did not see `write_default_provider` defined in {CONFIG_ROUTES}"
     );
+    let mut expected = routes(&["set_config_provider"]);
+    expected.push((MODELS_TOOLS.to_string(), "set_default".to_string()));
+    expected.sort();
     assert_eq!(
-        found,
-        routes(&["set_config_provider"]),
-        "`write_default_provider` has a caller other than `/config/set_provider`. Declare it \
-         here, and keep it from adopting: only the three routes above move the pin."
+        found, expected,
+        "`write_default_provider` has a caller other than `/config/set_provider` and the \
+         models capability's `set_default`. Declare it here, and keep it from adopting: only \
+         the three routes above move the pin."
+    );
+    let set_default = function_text(&tree, MODELS_TOOLS, "fn set_default(");
+    assert!(
+        set_default.contains("write_default_provider") && !set_default.contains("adopt_"),
+        "the models capability's `set_default` must write through `write_default_provider` \
+         and adopt nothing: a card answered in a chat is not a provider route"
     );
     let write = function_text(&tree, CONFIG_ROUTES, "fn write_default_provider(");
     assert!(
@@ -4310,8 +4384,10 @@ fn model_checks_build_providers_in_one_place() {
     const SIGNATURE: &str = "pub async fn build_for_check(";
     let tree = scan_tree();
 
-    // The definition plus its four callers: the API chat path, Ollama, Llama
-    // Server and the coding agents.
+    // The definition plus its four callers in checks.rs (the API chat path,
+    // Ollama, Llama Server and the coding agents), and the provider credential
+    // card's candidate check in credentials.rs, which builds the provider with
+    // the typed values overlaid before anything is saved (Models PR 4).
     let measured: BTreeMap<String, usize> = tree
         .production
         .iter()
@@ -4325,7 +4401,13 @@ fn model_checks_build_providers_in_one_place() {
         .collect();
     assert_eq!(
         measured,
-        BTreeMap::from([(CHECKS.to_string(), 5)]),
+        BTreeMap::from([
+            (CHECKS.to_string(), 5),
+            (
+                "crates/biorouter/src/model_setup/credentials.rs".to_string(),
+                1
+            ),
+        ]),
         "the places a model check builds a provider changed. A new caller of \
          `build_for_check` needs a reason here; a caller outside model_setup/ is a second \
          door for checks, which the routes and the CLI must not grow"
