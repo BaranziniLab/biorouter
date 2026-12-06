@@ -1,7 +1,8 @@
 //! SD-21: on a `biorouter serve` daemon, which holds no proof-of-user key
 //! (SD-7), the person in the served page acts on skill updates (apply over an
-//! edited copy, stop, resume, keep, restore, and claiming a notice), and a
-//! caller holding only the daemon secret still cannot.
+//! edited copy, stop, resume, keep, restore, deleting saved copies, and
+//! claiming a notice), and a caller holding only the daemon secret still
+//! cannot.
 //!
 //! The person routes ask what package removal asks
 //! (`routes::shell::package_removal_allowed`): the served document's cookie
@@ -147,7 +148,7 @@ async fn send(
     )
 }
 
-/// The four person routes, each with a body naming a skill this daemon does
+/// The person routes, each with a body naming a skill this daemon does
 /// not track, so an admitted request gets the route's own answer.
 fn person_routes() -> Vec<(&'static str, Value, StatusCode)> {
     vec![
@@ -163,6 +164,11 @@ fn person_routes() -> Vec<(&'static str, Value, StatusCode)> {
         ),
         (
             "/skills/updates/restore",
+            json!({ "id": "not-a-tracked-skill" }),
+            StatusCode::NOT_FOUND,
+        ),
+        (
+            "/skills/updates/backups/delete",
             json!({ "id": "not-a-tracked-skill" }),
             StatusCode::NOT_FOUND,
         ),

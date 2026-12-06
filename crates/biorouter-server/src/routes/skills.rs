@@ -299,6 +299,7 @@ pub fn routes(state: Arc<AppState>) -> Router {
         .route("/skills/updates/apply", post(apply_skill_updates))
         .route("/skills/updates/settings", post(set_skill_update_settings))
         .route("/skills/updates/restore", post(restore_skill_backup))
+        .route("/skills/updates/backups/delete", post(delete_skill_backups))
         .with_state(state)
 }
 
@@ -1348,6 +1349,9 @@ pub struct SkillUpdateChangeResponse {
     /// The backup put back, for `restore`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restored: Option<String>,
+    /// The saved copies deleted, for `backups/delete`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<Vec<String>>,
 }
 
 /// Apply waiting items: an update over a changed copy or a switch over an
@@ -1389,6 +1393,7 @@ pub async fn apply_skill_updates(
         overview: overview_now().await?,
         report: Some(report),
         restored: None,
+        deleted: None,
     }))
 }
 
@@ -1467,6 +1472,7 @@ pub async fn set_skill_update_settings(
         overview: overview_now().await?,
         report: None,
         restored: None,
+        deleted: None,
     }))
 }
 
@@ -1519,5 +1525,61 @@ pub async fn restore_skill_backup(
         overview: overview_now().await?,
         report: None,
         restored: Some(restored),
+        deleted: None,
+    }))
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteSkillBackupsRequest {
+    /// The install folder name, installed or removed.
+    pub id: String,
+    /// One backup's name as `GET /skills/updates` lists it; omit to delete
+    /// every saved copy of the skill.
+    #[serde(default)]
+    pub backup: Option<String>,
+}
+
+/// Delete saved copies of a skill: one backup, or all of them. The skill
+/// itself is not touched. Copies a removed skill left behind are listed by
+/// `GET /skills/updates` and deleted the same way.
+#[utoipa::path(
+    post,
+    path = "/skills/updates/backups/delete",
+    request_body = DeleteSkillBackupsRequest,
+    responses(
+        (status = 200, description = "Deleted", body = SkillUpdateChangeResponse),
+        (status = 400, description = "No such saved copy"),
+        (status = 401, description = "Unauthorized - invalid or missing secret key"),
+        (status = 403, description = "Needs the person at Biorouter (body = plain text)"),
+        (status = 404, description = "Not a skill Biorouter tracks from BAAM"),
+        (status = 409, description = "The skill is being updated right now"),
+    ),
+    security(("api_key" = [])),
+    tag = "skills",
+)]
+pub async fn delete_skill_backups(
+    State(state): State<Arc<AppState>>,
+    tokenless_serve: Option<axum::Extension<TokenlessServedPackageRemoval>>,
+    headers: axum::http::HeaderMap,
+    Json(request): Json<DeleteSkillBackupsRequest>,
+) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
+    refuse_without_a_person(&headers, tokenless_serve.is_some())?;
+    refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
+    let fetcher = skill_package::baam::HttpAssetFetcher;
+    let engine = skill_update::Engine {
+        env: UpdateEnv::biorouter(),
+        fetcher: &fetcher,
+        sessions: Some(state.session_manager()),
+    };
+    let deleted = engine
+        .delete_backups(&request.id, request.backup.as_deref())
+        .await
+        .map_err(update_error)?;
+    Ok(Json(SkillUpdateChangeResponse {
+        overview: overview_now().await?,
+        report: None,
+        restored: None,
+        deleted: Some(deleted),
     }))
 }

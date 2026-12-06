@@ -662,6 +662,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::skills::apply_skill_updates,
         super::routes::skills::set_skill_update_settings,
         super::routes::skills::restore_skill_backup,
+        super::routes::skills::delete_skill_backups,
     ),
     components(schemas(
         // Every `/crew` answer and refusal is a named schema (CROSSCUT-6); the contract test
@@ -1188,6 +1189,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::skills::SkillUpdateChangeResponse,
         super::routes::skills::SkillUpdateSettingsRequest,
         super::routes::skills::RestoreSkillBackupRequest,
+        super::routes::skills::DeleteSkillBackupsRequest,
         biorouter::agents::skill_catalog::PackageSummary,
         biorouter::agents::skill_catalog::SkillRoot,
         biorouter::agents::skill_catalog::SkillSource,
