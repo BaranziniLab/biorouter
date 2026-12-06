@@ -144,7 +144,11 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     if (sessionId) {
       void readSessionCompaction(sessionId, request.signal)
         .then((reading) => {
-          if (!request.signal.aborted && readSequence === writeSequence.current && !draggingRef.current) {
+          if (
+            !request.signal.aborted &&
+            readSequence === writeSequence.current &&
+            !draggingRef.current
+          ) {
             showPreference(reading);
           }
         })
@@ -245,22 +249,12 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     return Math.max(1, Math.min(AUTO_COMPACT_MAX_PCT, Math.round(ratio * 100)));
   }, []);
 
-  const handleDragMove = useCallback(
-    (e: MouseEvent) => {
-      if (!draggingRef.current) return;
-      updateThresholdLive(computePctFromClientX(e.clientX));
-    },
-    [computePctFromClientX]
-  );
-
-  const handleDragEnd = useCallback(() => {
-    draggingRef.current = false;
-    window.removeEventListener('mousemove', handleDragMove);
-    window.removeEventListener('mouseup', handleDragEnd);
-    if (pendingPctRef.current !== null) {
-      persistThreshold(pendingPctRef.current);
-    }
-  }, [handleDragMove, persistThreshold]);
+  // Each drag owns its listeners, and only its release, the next press or the
+  // unmount takes them off. An effect that removed them whenever a handler's
+  // identity changed ran its cleanup late (React yields to a paint first), so a
+  // press right after the reply that makes the marker movable lost its moves.
+  const stopDragRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDragRef.current?.(), []);
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
@@ -276,13 +270,25 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       // default also stopped, a text selection dragged out of the bar, is
       // `user-select: none` on `.br-context-gauge` (pickers.css).
       e.stopPropagation();
+      stopDragRef.current?.();
+      const move = (event: MouseEvent) => updateThresholdLive(computePctFromClientX(event.clientX));
+      const release = () => {
+        stopDragRef.current?.();
+        if (pendingPctRef.current !== null) persistThreshold(pendingPctRef.current);
+      };
+      stopDragRef.current = () => {
+        draggingRef.current = false;
+        window.removeEventListener('mousemove', move);
+        window.removeEventListener('mouseup', release);
+        stopDragRef.current = null;
+      };
       draggingRef.current = true;
       // Snap to where the user clicked; persist on release.
-      updateThresholdLive(computePctFromClientX(e.clientX));
-      window.addEventListener('mousemove', handleDragMove);
-      window.addEventListener('mouseup', handleDragEnd);
+      move(e.nativeEvent);
+      window.addEventListener('mousemove', move);
+      window.addEventListener('mouseup', release);
     },
-    [computePctFromClientX, editable, handleDragMove, handleDragEnd]
+    [computePctFromClientX, editable, persistThreshold]
   );
 
   const maxThresholdPct = Math.max(AUTO_COMPACT_MAX_PCT, thresholdPct);
@@ -311,13 +317,6 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
     e.preventDefault();
     if (next !== thresholdPct) handleSliderChange(next);
   };
-
-  useEffect(() => {
-    return () => {
-      window.removeEventListener('mousemove', handleDragMove);
-      window.removeEventListener('mouseup', handleDragEnd);
-    };
-  }, [handleDragMove, handleDragEnd]);
 
   // A window that has not loaded is the composer's 128k fallback, not the
   // model's: a reading against it is wrong (V2-R4-1), so the gauge draws none.
@@ -408,7 +407,11 @@ const SessionContextWindowGauge: React.FC<ContextWindowGaugeProps> = ({
       </div>
       <FooterCardNote>
         {compactsAt === null ? (
-          editable ? CONTEXT_CARD_COPY.autoCompactOff : 'Automatic compaction is off.'
+          editable ? (
+            CONTEXT_CARD_COPY.autoCompactOff
+          ) : (
+            'Automatic compaction is off.'
+          )
         ) : ceilingTrigger ? (
           <>
             {CEILING_NOTE(fmt(ceilingTrigger.tokens), effectivePct)}

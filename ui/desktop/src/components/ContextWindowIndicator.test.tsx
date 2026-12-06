@@ -118,7 +118,9 @@ describe('the context card’s body', () => {
 
   it('reads what is left, then what is used, then the bar, the note and Compact, in that order', async () => {
     const { container } = render(gauge());
-    await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-disabled', 'false'));
+    await waitFor(() =>
+      expect(screen.getByRole('slider')).toHaveAttribute('aria-disabled', 'false')
+    );
     const section = container.querySelector('section.br-footer-card__section')!;
     expect(section).not.toBeNull();
     const lines = [...section.querySelectorAll(':scope > p')].map((p) => [
@@ -259,7 +261,9 @@ describe('the context card’s body', () => {
       pct === 0 ? CONTEXT_CARD_COPY.thresholdOff : `Auto-compact at ${pct}%`
     );
     expect(
-      screen.getByText(pct === 0 ? CONTEXT_CARD_COPY.autoCompactOff : CONTEXT_CARD_COPY.autoCompactNote(pct))
+      screen.getByText(
+        pct === 0 ? CONTEXT_CARD_COPY.autoCompactOff : CONTEXT_CARD_COPY.autoCompactNote(pct)
+      )
     ).toBeInTheDocument();
   });
 
@@ -296,6 +300,39 @@ describe('the context card’s body', () => {
       fireEvent.mouseUp(window, { clientX: 400 });
       expect(mocks.write).toHaveBeenCalledTimes(1);
       expect(mocks.write).toHaveBeenCalledWith('chat-a', '111', 0.99);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  // A press can land right after the reply that makes the marker movable, before React has run
+  // that update's effects (it yields to a paint first). Their cleanup once took the window
+  // listener the press had just added, and the marker stayed where the press put it.
+  it('follows a drag begun before the reply’s effects have run', async () => {
+    const rect = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ left: 0, top: 0, width: 200, height: 8 } as DOMRect);
+    try {
+      render(gauge());
+      const bar = screen.getByRole('progressbar');
+      const slider = screen.getByRole('slider');
+      expect(slider).toHaveAttribute('aria-disabled', 'true');
+      // A mutation observer runs between the commit and its effects. `waitFor` resumes the test
+      // only after a timer, by which time they have nearly always run.
+      const values: (string | null)[] = [];
+      const observer = new MutationObserver(() => {
+        if (slider.getAttribute('aria-disabled') !== 'false') return;
+        observer.disconnect();
+        fireEvent.mouseDown(bar, { clientX: 100 });
+        values.push(slider.getAttribute('aria-valuenow'));
+        fireEvent.mouseMove(window, { clientX: 120 });
+        values.push(slider.getAttribute('aria-valuenow'));
+      });
+      observer.observe(slider, { attributes: true, attributeFilter: ['aria-disabled'] });
+      await waitFor(() => expect(values).toHaveLength(2));
+      expect(values).toEqual(['50', '60']);
+      fireEvent.mouseUp(window, { clientX: 120 });
+      expect(mocks.write).toHaveBeenCalledExactlyOnceWith('chat-a', '111', 0.6);
     } finally {
       rect.mockRestore();
     }
@@ -1061,7 +1098,6 @@ describe('contextWindowModelKey', () => {
  * An explicit ceiling moves the same marker to the earlier trigger.
  */
 describe('the context card shows where the token ceiling makes Biorouter compact', () => {
-
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -1099,7 +1135,10 @@ describe('the context card shows where the token ceiling makes Biorouter compact
       screen.getByRole('button', { name: `About ${CEILING_HELP_LABEL}` })
     ).toHaveAccessibleDescription(`Threshold 80%. ${CEILING_HELP}`);
     const slider = screen.getByRole('slider', { name: CONTEXT_CARD_COPY.thresholdLabel });
-    expect(slider).toHaveAttribute('aria-valuetext', 'Threshold 80%. Compacts at 19% (200k tokens).');
+    expect(slider).toHaveAttribute(
+      'aria-valuetext',
+      'Threshold 80%. Compacts at 19% (200k tokens).'
+    );
     expect(parseFloat(slider.style.left)).toBeCloseTo(19.05, 1);
     expect(screen.queryByTestId('context-gauge-ceiling')).toBeNull();
   });
