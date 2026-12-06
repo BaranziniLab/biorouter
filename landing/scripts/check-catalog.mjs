@@ -48,6 +48,19 @@
 //   credentials    landing/catalog/credentials.json passes the floors, names
 //                  no key the app would ignore, and its used_by names extension
 //                  or skill rows (retired rows included)
+//   credentials-approved
+//                  every credentials row is one the owner approved: its digest
+//                  (credentialRowDigest, a SHA-256 over the row as
+//                  declarations.json publishes it, so a source-only key or the
+//                  source's key order does not move it) is in
+//                  APPROVED_CREDENTIAL_ROWS, and every approved digest matches
+//                  a row. Each row is a refusal in the secret guard of released
+//                  apps, so a new row adds a refusal and a removed one lowers a
+//                  refusal the guard already had; a changed row does both and
+//                  reports both. Each is an owner decision, after which the
+//                  digest the failure prints is added to (or removed from)
+//                  APPROVED_CREDENTIAL_ROWS. Digests rather than ids, so the
+//                  rule names no item
 //   declarations   from the CLI, the committed landing/declarations.json loads
 //                  in the app with no row dropped, and is byte-equal to what
 //                  the catalogs build
@@ -136,6 +149,8 @@ import {
   CREDENTIALS_FILE,
   DECLARATIONS_PATH,
   buildDeclarations,
+  credentialRowDigest,
+  credentialRowRefusal,
   credentialsSourceFailures,
   isPlainVersion,
   parseDeclarations,
@@ -236,9 +251,66 @@ export function registryKeyFailures(registry) {
 }
 
 /**
- * credentials and declarations. declarationsText: undefined skips the
- * committed-copy half (build-registry.mjs compares it itself); null means the
- * file is absent.
+ * credentials-approved: the credentials rows the owner approved, one digest
+ * each (credentialRowDigest in lib/declarations.mjs, a SHA-256 over the row as
+ * declarations.json publishes it). Each row makes the secret guard of released
+ * apps refuse a read of every store it lists, so credentials.json carries only
+ * the rows whose stores the guard's compiled floor already refused before they
+ * moved to data (docs/extensions/baam-catalog.md#declarations). Adding a row
+ * adds a refusal and removing or weakening one lowers a refusal: both are the
+ * owner's decision, and after it the digest the check prints is added here or
+ * taken out. Digests rather than ids, so this list names no item.
+ */
+export const APPROVED_CREDENTIAL_ROWS = Object.freeze([
+  '93f5da3d100a61c4ab43861df0859f1322bf583ba3a6be2a6dfe494b8c001211',
+  'fcd653f5afe0f32c32b1ca4fa6626e17d445f46dad8fd2ed40cdd267de08fc17',
+  '8105e46424b9cf0aac9f9f1b07cae902da7214014dad779b70b84bf86579b335',
+]);
+
+/**
+ * credentials-approved: every credentials row's digest is in `approved`, and
+ * every approved digest matches a row, so a changed row reports both. A row
+ * the floors refuse is left to the credentials rule: the build never publishes
+ * it, so it has no published form to digest. Subjects: unapproved:<id> and
+ * unmatched:<digest>.
+ */
+export function credentialsApprovalFailures(credentials, approved = APPROVED_CREDENTIAL_ROWS) {
+  const out = [];
+  const want = new Set(approved);
+  const found = new Set();
+  const rows = Array.isArray(credentials?.rows) ? credentials.rows : [];
+  for (const row of rows) {
+    if (credentialRowRefusal(row) !== null) continue;
+    const digest = credentialRowDigest(row);
+    found.add(digest);
+    if (want.has(digest)) continue;
+    out.push(
+      failure(
+        'credentials-approved',
+        `unapproved:${row.id}`,
+        `credentials row ${row.id} (digest ${digest}) is not an approved row. Each credentials row is a refusal in released apps: their secret guard refuses a read of every store it lists, so a new or changed row needs an owner decision. After the decision, add ${digest} to APPROVED_CREDENTIAL_ROWS in landing/scripts/check-catalog.mjs (docs/extensions/baam-catalog.md#declarations)`
+      )
+    );
+  }
+  for (const digest of want) {
+    if (found.has(digest)) continue;
+    out.push(
+      failure(
+        'credentials-approved',
+        `unmatched:${digest}`,
+        `the approved credentials row digest ${digest} matches no row of ${CREDENTIALS_FILE}. A removed or changed row lowers a refusal the secret guard of released apps already had, which needs an owner decision. After the decision, take ${digest} out of APPROVED_CREDENTIAL_ROWS in landing/scripts/check-catalog.mjs; a changed row also reports its new digest`
+      )
+    );
+  }
+  return out;
+}
+
+/**
+ * credentials, credentials-approved and declarations. declarationsText:
+ * undefined skips the committed-copy half (build-registry.mjs compares it
+ * itself); null means the file is absent. The approval runs either way, so
+ * build-registry.mjs, which passes no declarationsText, refuses an unapproved
+ * row before it writes anything.
  */
 export function declarationFailures(catalogs, declarationsText) {
   const out = [];
@@ -249,6 +321,7 @@ export function declarationFailures(catalogs, declarationsText) {
     const ids = new Set([...(extCat?.items ?? []), ...(skillCat?.items ?? [])].map((r) => r.id));
     for (const f of credentialsSourceFailures(credentials, ids)) out.push(failure('credentials', f.subject, f.message));
   }
+  out.push(...credentialsApprovalFailures(credentials));
   if (declarationsText === undefined) return out;
   if (declarationsText === null) {
     out.push(failure('declarations', 'missing', `${DECLARATIONS_PATH} is missing; run node landing/scripts/build-registry.mjs`));

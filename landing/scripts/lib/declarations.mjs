@@ -27,8 +27,10 @@
 //
 // Shared by build-registry.mjs (writes declarations.json and compares it in
 // --check) and check-catalog.mjs (validates the sources and the committed
-// copy). No network.
+// copy, and holds each credentials row to a digest the owner approved, rule
+// credentials-approved). No network.
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 /** The table both implementations read. */
@@ -420,6 +422,52 @@ export function credentialsSourceFailures(source, itemIds) {
 }
 
 /**
+ * One credentials row as declarations.json publishes it: the fields of
+ * CREDENTIAL_ROW_KEYS and nothing else, each written in one key order, so a
+ * source-only key (CREDENTIAL_SOURCE_ONLY_KEYS) or the key order of the source
+ * never reaches it. buildDeclarations writes exactly this for every row and
+ * credentialRowDigest digests exactly this, so the two cannot drift. For a row
+ * the floors pass; buildDeclarations checks them first.
+ */
+export function publishedCredentialRow(row) {
+  return {
+    id: row.id,
+    used_by: [...row.used_by],
+    stores: [...(row.stores ?? [])],
+    token_commands: (row.token_commands ?? []).map((c) => {
+      const cmd = { programs: [...c.programs], path: (c.path ?? []).map((level) => [...level]) };
+      if (own(c, 'flag')) cmd.flag = { names: [...c.flag.names], boolean: c.flag.boolean };
+      return cmd;
+    }),
+  };
+}
+
+/** JSON with every object's keys sorted and no whitespace. */
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (isObject(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * The SHA-256, as 64 lowercase hex digits, of a credentials row's published
+ * form (publishedCredentialRow) written as JSON with every object's keys sorted
+ * and no whitespace. Only what declarations.json carries moves it: a
+ * source-only key or the source's key order does not, and a change to the id,
+ * used_by, a store or a token command does. check-catalog.mjs's
+ * credentials-approved rule holds each row to the digests the owner approved.
+ * For a row the floors pass.
+ */
+export function credentialRowDigest(row) {
+  return createHash('sha256').update(canonicalJson(publishedCredentialRow(row)), 'utf8').digest('hex');
+}
+
+/**
  * declarations.json from the extensions catalog and the credentials source.
  * Deterministic: extension ids and credential rows are sorted by id, every
  * object is written in one key order, and nothing but the fields below is
@@ -452,16 +500,7 @@ export function buildDeclarations({ extensions, credentials, toolKinds = [] }) {
     if (reason) throw new Error(`credentials row ${row?.id}: fails the declarations floors (${reason})`);
     if (seen.has(row.id)) throw new Error(`two credentials rows have the id ${row.id}`);
     seen.add(row.id);
-    return {
-      id: row.id,
-      used_by: [...row.used_by],
-      stores: [...(row.stores ?? [])],
-      token_commands: (row.token_commands ?? []).map((c) => {
-        const cmd = { programs: [...c.programs], path: (c.path ?? []).map((level) => [...level]) };
-        if (own(c, 'flag')) cmd.flag = { names: [...c.flag.names], boolean: c.flag.boolean };
-        return cmd;
-      }),
-    };
+    return publishedCredentialRow(row);
   });
   return { format: DECLARATIONS_FORMAT, extensions: floors, tool_kinds: kinds, credentials: creds };
 }
