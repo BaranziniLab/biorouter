@@ -304,25 +304,31 @@ fn format_tool_name(tool_name: &str) -> String {
     }
 }
 
+/// The config a `--with-builtin` name is loaded from: the platform extension registered under
+/// exactly that key, else the bundled server of that name.
+fn builtin_config(builtin: &str) -> ExtensionConfig {
+    if PLATFORM_EXTENSIONS.contains_key(builtin) {
+        ExtensionConfig::Platform {
+            name: builtin.to_string(),
+            bundled: None,
+            description: builtin.to_string(),
+            available_tools: Vec::new(),
+        }
+    } else {
+        ExtensionConfig::Builtin {
+            name: builtin.to_string(),
+            display_name: None,
+            timeout: None,
+            bundled: None,
+            description: builtin.to_string(),
+            available_tools: Vec::new(),
+        }
+    }
+}
+
 async fn add_builtins(agent: &Agent, builtins: Vec<String>) {
     for builtin in builtins {
-        let config = if PLATFORM_EXTENSIONS.contains_key(builtin.as_str()) {
-            ExtensionConfig::Platform {
-                name: builtin.clone(),
-                bundled: None,
-                description: builtin.clone(),
-                available_tools: Vec::new(),
-            }
-        } else {
-            ExtensionConfig::Builtin {
-                name: builtin.clone(),
-                display_name: None,
-                timeout: None,
-                bundled: None,
-                description: builtin.clone(),
-                available_tools: Vec::new(),
-            }
-        };
+        let config = builtin_config(&builtin);
 
         match agent.add_extension(config).await {
             Ok(_) => info!(extension = %builtin, "extension loaded"),
@@ -1529,9 +1535,10 @@ pub async fn run_ws(builtins: Vec<String>, addr: String) -> Result<()> {
     }
     // Model setup and Settings act for the person in their own chat, and this transport's
     // peer is artifact content, never the person: neither is served here, as the Dictionary
-    // is not. Asked by name, before an agent is built (`person_tools::attach_refused_capability`).
+    // is not. Asked of the config each name would load, by identity
+    // (`person_tools::capability_of_client`), before an agent is built.
     if let Some(refusal) = builtins.iter().find_map(|name| {
-        biorouter::agents::person_tools::attach_refused_capability(name)
+        biorouter::agents::person_tools::capability_of_client(&builtin_config(name))
             .and_then(biorouter::agents::person_tools::PersonCapability::acp_websocket_refusal)
     }) {
         anyhow::bail!(refusal);
@@ -2023,19 +2030,19 @@ print(\"hello, world\")
         );
     }
 
-    /// `run_ws` refuses Model setup and Settings by name, in any spelling and among other
-    /// builtins, before it builds an agent, each with its own sentence. The control is the
-    /// Dictionary test's: without them the same call stops later, at provider resolution.
+    /// `run_ws` refuses Model setup and Settings among other builtins, before it builds an
+    /// agent, each with its own sentence. By identity: the names that load the capability's
+    /// own platform client are refused; any other spelling names no extension (it would load
+    /// as an unknown bundled server and fail), so it is not the capability. The control is
+    /// the Dictionary test's: without them the same call stops later, at provider resolution.
     #[tokio::test]
-    async fn acp_websocket_refuses_model_setup_and_settings_by_name() {
+    async fn acp_websocket_refuses_model_setup_and_settings_by_identity() {
         use biorouter::agents::person_tools::{
             MODELS_ACP_WEBSOCKET_REFUSAL, SETTINGS_ACP_WEBSOCKET_REFUSAL,
         };
         for (name, sentence) in [
             ("models", MODELS_ACP_WEBSOCKET_REFUSAL),
-            ("Model setup", MODELS_ACP_WEBSOCKET_REFUSAL),
             ("settings", SETTINGS_ACP_WEBSOCKET_REFUSAL),
-            (" Settings ", SETTINGS_ACP_WEBSOCKET_REFUSAL),
         ] {
             let err = run_entry_point_without_a_provider(Box::pin(run_ws(
                 vec!["developer".to_string(), name.to_string()],
@@ -2046,16 +2053,23 @@ print(\"hello, world\")
             assert_eq!(err.to_string(), sentence, "builtin {name:?}");
         }
 
-        let err = run_entry_point_without_a_provider(Box::pin(run_ws(
-            vec!["developer".to_string(), "crew".to_string()],
-            "127.0.0.1:0".to_string(),
-        )))
-        .await
-        .expect_err("the unreadable provider stops run_ws before it serves");
-        assert!(
-            err.to_string().starts_with("No provider configured"),
-            "a builtin list without either was refused for another reason: {err}"
-        );
+        for other in ["crew", "Model setup", " Settings "] {
+            assert!(
+                biorouter::agents::person_tools::capability_of_client(&builtin_config(other))
+                    .is_none(),
+                "{other:?} loads the capability"
+            );
+            let err = run_entry_point_without_a_provider(Box::pin(run_ws(
+                vec!["developer".to_string(), other.to_string()],
+                "127.0.0.1:0".to_string(),
+            )))
+            .await
+            .expect_err("the unreadable provider stops run_ws before it serves");
+            assert!(
+                err.to_string().starts_with("No provider configured"),
+                "a builtin list naming {other:?} was refused for another reason: {err}"
+            );
+        }
     }
 
     /// PR-23: a `--ws` agent (`deny_stdio_mcp`) has dictionary learning turned

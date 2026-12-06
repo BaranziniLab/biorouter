@@ -19232,6 +19232,90 @@ pub(crate) mod tests {
         crate::workspace_services::clear_test_override();
     }
 
+    /// By identity, not by name: where the person's configuration holds an extension of their
+    /// own keyed `settings` or `models`, the agent doors resolve the name to it as they resolve
+    /// any installed extension. `workspace_set_tools` resolves their config, `workspace_open`
+    /// lets the name through to `start_session`, and `manage_extensions {enable}` does not
+    /// answer that it is a built-in capability.
+    #[tokio::test]
+    async fn a_persons_own_extension_keyed_settings_or_models_is_not_refused_at_the_doors() {
+        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        for (key, refusal) in [
+            ("settings", SETTINGS_ATTACH_REFUSAL),
+            ("models", MODELS_ATTACH_REFUSAL),
+        ] {
+            crate::config::with_config_overrides(extensions_override(key, key, true), async {
+                for caller in [public_caller(), private_caller()] {
+                    let cap = caller.capability;
+                    let added = WorkspaceClient::resolve_added_extensions(cap, &[key.to_string()])
+                        .unwrap_or_else(|error| panic!("{key} was refused: {error}"));
+                    assert_eq!(added.len(), 1);
+                    assert!(
+                        matches!(added[0], crate::agents::ExtensionConfig::Stdio { .. }),
+                        "{key} resolved to {:?}",
+                        added[0]
+                    );
+                    assert_eq!(added[0].key(), key);
+                    WorkspaceClient::refuse_gated_new_session_extensions(
+                        cap,
+                        Some(&vec![key.to_string()]),
+                    )
+                    .unwrap_or_else(|error| panic!("{key} was refused at open: {error}"));
+                }
+                assert!(crate::agents::person_tools::attach_refusal(key).is_none());
+                assert!(
+                    crate::agents::extension_manager::resolve_bundled_extension(key).is_none(),
+                    "{key} resolved to the bundled capability over the person's own"
+                );
+
+                let dir = tempfile::tempdir().unwrap();
+                let em = std::sync::Arc::new(
+                    crate::agents::extension_manager::ExtensionManager::new_without_provider(
+                        dir.path().to_path_buf(),
+                    ),
+                );
+                let chat = em
+                    .get_context()
+                    .session_manager
+                    .create_session(
+                        dir.path().to_path_buf(),
+                        "person's own fixture".to_owned(),
+                        crate::session::session_manager::SessionType::User,
+                    )
+                    .await
+                    .unwrap();
+                let manager = crate::agents::extension_manager_extension::ExtensionManagerClient::new(
+                    PlatformExtensionContext {
+                        extension_manager: Some(std::sync::Arc::downgrade(&em)),
+                        session_manager: em.get_context().session_manager.clone(),
+                    },
+                )
+                .unwrap();
+                let enable = manager
+                    .call_tool(
+                        crate::agents::extension_manager_extension::MANAGE_EXTENSIONS_TOOL_NAME,
+                        Some(
+                            serde_json::json!({ "action": "enable", "extension_name": key })
+                                .as_object()
+                                .unwrap()
+                                .clone(),
+                        ),
+                        crate::agents::mcp_client::McpMeta::new(&chat.id, private_caller().capability),
+                        CancellationToken::new(),
+                    )
+                    .await
+                    .unwrap();
+                let enable_text = text_of(&enable);
+                assert!(
+                    !enable_text.contains("built-in Biorouter capability")
+                        && !enable_text.contains(refusal),
+                    "manage_extensions took the person's own {key} for the capability: {enable_text}"
+                );
+            })
+            .await;
+        }
+    }
+
     /// D-14 / E-1 (live QA 2026-11-10): the same "Do not tell the user ..."
     /// shape that made the spawn result trip the prompt-injection guard was in
     /// `workspace_open`'s announce-only answers. Every arm of the model-facing

@@ -94,7 +94,12 @@ pub(crate) fn manageability_refusal(
     admitted: crate::privacy::CallCapability,
 ) -> Option<ErrorData> {
     let normalized = normalize(name);
-    if resolve_bundled_extension(&normalized).is_some() {
+    // A person's own extension loaded under Model setup's or Settings' name is theirs to
+    // manage, whatever the configuration holds (it may be this chat's alone).
+    let persons_own_loaded = loaded.is_some_and(|config| {
+        crate::agents::person_tools::leaves_to_persons_own(name, std::iter::once(config))
+    });
+    if !persons_own_loaded && resolve_bundled_extension(&normalized).is_some() {
         return Some(capability_management_error(name));
     }
     if let Some(refusal) = loaded.and_then(capability_management_refusal) {
@@ -1616,6 +1621,12 @@ impl BundledExtensionTarget {
         normalize(&crate::config::extensions::name_to_key(&self.name))
     }
 
+    /// The person capability this target IS (Model setup or Settings), by identity: the
+    /// platform client its config spawns. `None` for every other bundled extension.
+    pub fn person_capability(&self) -> Option<crate::agents::person_tools::PersonCapability> {
+        crate::agents::person_tools::capability_of_client(&self.clone().into_config(String::new()))
+    }
+
     /// The config that enables this target, dispatched to the right variant.
     pub fn into_config(self, description: String) -> ExtensionConfig {
         match self.kind {
@@ -1713,7 +1724,16 @@ pub fn resolve_bundled_extension(requested: &str) -> Option<BundledExtensionTarg
         }
     }
 
-    (matches.len() == 1).then(|| matches.remove(0))
+    let target = (matches.len() == 1).then(|| matches.remove(0))?;
+    // Model setup and Settings by identity: where an extension of the person's own in their
+    // configuration answers to the name (`settings`, `models`), the name is theirs, so it is
+    // not the bundled capability's and every caller treats it as the person's extension.
+    if target.person_capability().is_some()
+        && crate::agents::person_tools::name_is_persons_own(requested)
+    {
+        return None;
+    }
+    Some(target)
 }
 
 pub(crate) fn exact_custom_reference_key(
@@ -2771,7 +2791,10 @@ impl ExtensionManager {
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone()
                 {
-                    return Ok(PooledEntry::new(client, None, None));
+                    // The stand-in's own server info, as a spawned server's handshake gives it,
+                    // so a test can load an extension that has no name of its own.
+                    let info = client.get_info().cloned();
+                    return Ok(PooledEntry::new(client, info, None));
                 }
                 let mut temp_dir = None;
                 let client: Box<dyn McpClientTrait> = match &config {
@@ -3082,6 +3105,23 @@ impl ExtensionManager {
             self.invalidate_tools_cache_and_bump_version().await;
         }
         removed
+    }
+
+    /// The person capabilities (Model setup, Settings) whose key this chat holds through the
+    /// capability's own platform client: the extension under `models` or `settings` IS that
+    /// client ([`crate::agents::person_tools::capability_of_client`]). A person's own extension
+    /// keyed `models` or `settings` is not among them, so the permission inspector asks about
+    /// its tools as it asks about any extension's (`ToolRiskRegistry::held_by_own_client`).
+    pub async fn own_person_clients(&self) -> Vec<crate::agents::person_tools::PersonCapability> {
+        self.extensions
+            .lock()
+            .await
+            .iter()
+            .filter_map(|(key, extension)| {
+                crate::agents::person_tools::capability_of_client(&extension.config)
+                    .filter(|capability| key == capability.extension_key())
+            })
+            .collect()
     }
 
     /// True when at least one loaded extension is NOT an auto-injection.

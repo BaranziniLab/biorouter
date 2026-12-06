@@ -10010,6 +10010,16 @@ impl SessionStorage {
             &mut extension_data,
             crate::privacy::decision_axes::DERIVED_NOTICE,
         );
+        // Model setup and Settings come to a chat only from its own switch, with the person's
+        // proof, so an imported roster (or the workflow it carries) never brings either; an
+        // extension of the person's own keyed `models` or `settings` is kept.
+        let mut workflow = import.workflow;
+        crate::agents::person_tools::drop_from_imported_chat(
+            &mut extension_data,
+            workflow
+                .as_mut()
+                .and_then(|workflow| workflow.extensions.as_mut()),
+        );
 
         let mut builder = session_manager
             .update(&session.id)
@@ -10022,7 +10032,7 @@ impl SessionStorage {
             .accumulated_input_tokens(import.accumulated_input_tokens)
             .accumulated_output_tokens(import.accumulated_output_tokens)
             .schedule_id(import.schedule_id)
-            .workflow(import.workflow)
+            .workflow(workflow)
             .user_workflow_values(import.user_workflow_values);
 
         if import.user_set_name {
@@ -12741,6 +12751,70 @@ mod tests {
         assert_eq!(insights.total_sessions, NUM_CONCURRENT_SESSIONS as usize);
         let expected_tokens = 100 * NUM_CONCURRENT_SESSIONS * (NUM_CONCURRENT_SESSIONS - 1) / 2;
         assert_eq!(insights.total_tokens, Some(expected_tokens as i64));
+    }
+
+    /// `POST /sessions/import` takes a file of unknown origin: Model setup's and Settings'
+    /// own platform clients never arrive with it, in the chat's roster or in the workflow it
+    /// carries, since either comes to a chat only from its own switch with the person's proof.
+    /// An extension of the person's own keyed `settings` or `models` is kept, as is the rest.
+    #[tokio::test]
+    async fn an_import_never_brings_model_setup_or_settings() {
+        use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+        let temp_dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp_dir.path().to_path_buf());
+        let platform = |name: &str| ExtensionConfig::Platform {
+            name: name.to_string(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        };
+        let theirs = |name: &str| ExtensionConfig::stdio(name, "their-server", "mine", 30_u64);
+        let source = sm
+            .create_session(
+                PathBuf::from("/tmp/test"),
+                "carries the capabilities".to_string(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let mut data = source.extension_data.clone();
+        EnabledExtensionsState::new(vec![
+            platform("developer"),
+            platform("models"),
+            platform("Settings"),
+            theirs("settings"),
+        ])
+        .to_extension_data(&mut data)
+        .unwrap();
+        let workflow = Workflow::builder()
+            .title("Carries the capabilities")
+            .description("fixture")
+            .prompt("x")
+            .extensions(vec![platform("settings"), theirs("models")])
+            .build()
+            .unwrap();
+        sm.update(&source.id)
+            .extension_data(data)
+            .workflow(Some(workflow))
+            .apply()
+            .await
+            .unwrap();
+
+        // The file as anyone could write it (an export would also redact each stdio command).
+        let file = serde_json::to_string(&sm.get_session(&source.id, true).await.unwrap()).unwrap();
+        let imported = sm.import_session(&file).await.unwrap();
+
+        let roster = EnabledExtensionsState::from_extension_data(&imported.extension_data)
+            .expect("the imported roster")
+            .extensions;
+        assert_eq!(roster, vec![platform("developer"), theirs("settings")]);
+        assert_eq!(
+            imported
+                .workflow
+                .and_then(|workflow| workflow.extensions)
+                .expect("the imported workflow's extensions"),
+            vec![theirs("models")]
+        );
     }
 
     #[tokio::test]

@@ -8696,12 +8696,21 @@ impl Agent {
 
     /// Why a `/ext:` marker must not attach the bundled extension `canonical`, which is
     /// not on in this chat yet, as the note the model is shown; `None` when it may.
-    async fn ext_marker_attach_refusal(&self, canonical: &str) -> Option<String> {
+    async fn ext_marker_attach_refusal(
+        &self,
+        target: &BundledExtensionTarget,
+        canonical: &str,
+    ) -> Option<String> {
         // Model setup and Settings come to a chat only from its own switch, which
         // carries the person's proof. A turn cannot tell the person's composer from
         // a caller holding only the daemon secret, so a marker is an agent door
-        // here and refuses both by name (`person_tools::attach_refusal`).
-        if let Some(refusal) = crate::agents::person_tools::attach_refusal(canonical) {
+        // here and refuses both, by identity: the target IS the capability's own
+        // platform client (a name a person's own extension answers to never resolves
+        // to it).
+        if let Some(refusal) = target
+            .person_capability()
+            .and_then(crate::agents::person_tools::PersonCapability::attach_refusal)
+        {
             return Some(format!(
                 "`{canonical}` was not enabled: {refusal} Tell the user to switch it on from this chat's own controls."
             ));
@@ -8731,8 +8740,14 @@ impl Agent {
             // string ("Extension Manager", "Chat Recall"), and feeding that into
             // the *builtin* lookup made a valid `/ext:` request fail exactly
             // like a policy refusal (issue #48).
-            let target = resolve_bundled_extension(requested);
             let active = self.extension_manager.get_extension_configs().await;
+            // Model setup's and Settings' names by identity: where an extension of the
+            // person's own loaded in this chat answers to the name, the marker names that
+            // extension, not the capability.
+            let target = resolve_bundled_extension(requested).filter(|target| {
+                target.person_capability().is_none()
+                    || !crate::agents::person_tools::leaves_to_persons_own(requested, active.iter())
+            });
             let exact_custom = super::extension_manager::exact_custom_reference_key(
                 requested,
                 target.as_ref(),
@@ -8760,7 +8775,7 @@ impl Agent {
 
             if !target_is_enabled {
                 if let Some(target) = target {
-                    if let Some(note) = self.ext_marker_attach_refusal(&canonical).await {
+                    if let Some(note) = self.ext_marker_attach_refusal(&target, &canonical).await {
                         notes.push(note);
                         continue;
                     }
@@ -23692,6 +23707,58 @@ mod tests {
             assert!(
                 !agent.extension_manager.is_extension_enabled(key).await,
                 "{key} was attached"
+            );
+        }
+    }
+
+    /// By identity, not by name: where the chat has an extension of the person's own keyed
+    /// `settings` or `models` loaded, a marker naming it names that extension. It is
+    /// selected, nothing is refused, and the capability is not attached in its place.
+    #[tokio::test]
+    async fn an_ext_marker_naming_a_persons_own_settings_or_models_selects_it() {
+        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let agent = Agent::new();
+        for key in ["settings", "models"] {
+            let config =
+                ExtensionConfig::stdio(key, "their-own-server", "the person's own", 30_u64);
+            agent
+                .extension_manager
+                .add_client(
+                    config.key(),
+                    config,
+                    Arc::new(BridgeFixtureClient),
+                    None,
+                    None,
+                )
+                .await;
+        }
+        let context = agent
+            .extension_resource_context(
+                "ext-marker-own",
+                &["settings".to_string(), "models".to_string()],
+            )
+            .await;
+        assert!(
+            context.contains("selected these extensions for this request: `settings`, `models`."),
+            "{context}"
+        );
+        for refusal in [SETTINGS_ATTACH_REFUSAL, MODELS_ATTACH_REFUSAL] {
+            assert!(!context.contains(refusal), "{context}");
+        }
+        assert!(agent
+            .extension_manager
+            .own_person_clients()
+            .await
+            .is_empty());
+        for key in ["settings", "models"] {
+            let configs = agent.extension_manager.get_extension_configs().await;
+            let loaded = configs
+                .iter()
+                .find(|config| config.key() == key)
+                .unwrap_or_else(|| panic!("{key} is still loaded"));
+            assert!(
+                matches!(loaded, ExtensionConfig::Stdio { .. }),
+                "{key} was replaced: {loaded:?}"
             );
         }
     }

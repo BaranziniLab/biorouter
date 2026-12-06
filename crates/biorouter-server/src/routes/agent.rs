@@ -2505,12 +2505,16 @@ fn add_extension_tier_refusal(
 }
 
 /// `/agent/add_extension`'s refusal of Model setup or Settings without the person's proof: the
-/// capability's sentence and a 403, or `None` for any other name, or with the proof.
+/// capability's sentence and a 403, or `None` for any other extension, or with the proof.
+///
+/// By identity: only `config` that IS the capability's own platform client is asked
+/// (`person_tools::capability_of_client`). A person's own stdio, http or marketplace extension
+/// keyed `models` or `settings` is theirs and keeps the rules any extension has.
 fn unproven_person_capability_attach(
-    extension_name: &str,
+    config: &ExtensionConfig,
     headers: &axum::http::HeaderMap,
 ) -> Option<ErrorResponse> {
-    let capability = biorouter::agents::person_tools::attach_refused_capability(extension_name)?;
+    let capability = biorouter::agents::person_tools::capability_of_client(config)?;
     if is_user_action(headers) {
         return None;
     }
@@ -2520,23 +2524,22 @@ fn unproven_person_capability_attach(
     })
 }
 
-/// `/agent/start`'s refusal of a new chat that names Model setup or Settings, in its overrides
-/// or in a workflow's own extension list, without the person's proof: the first such name's
-/// [`unproven_person_capability_attach`] refusal. A capability `on_for_new_chats` answers true
-/// for passes, because a start that names nothing gets it then
-/// (`PersonCapability::on_for_new_chats`, never true while it is not yet offered).
+/// `/agent/start`'s refusal of a new chat that attaches Model setup or Settings, in its
+/// overrides or in a workflow's own extension list, without the person's proof: the first
+/// such config's [`unproven_person_capability_attach`] refusal, by identity as that is. A
+/// capability `on_for_new_chats` answers true for passes, because a start that names nothing
+/// gets it then (`PersonCapability::on_for_new_chats`, never true while it is not yet offered).
 fn unproven_person_capability_start<'a>(
     named: impl IntoIterator<Item = &'a ExtensionConfig>,
     headers: &axum::http::HeaderMap,
     on_for_new_chats: impl Fn(biorouter::agents::person_tools::PersonCapability) -> bool,
 ) -> Option<ErrorResponse> {
     named.into_iter().find_map(|config| {
-        let name = config.name();
-        let capability = biorouter::agents::person_tools::attach_refused_capability(&name)?;
+        let capability = biorouter::agents::person_tools::capability_of_client(config)?;
         if on_for_new_chats(capability) {
             return None;
         }
-        unproven_person_capability_attach(&name, headers)
+        unproven_person_capability_attach(config, headers)
     })
 }
 
@@ -2606,9 +2609,10 @@ async fn agent_add_extension(
     }
     // Model setup and Settings act for the person in their own chat, so attaching either is
     // the person's act: the chat's own switch carries the proof, and a caller holding only the
-    // daemon secret, which an agent's shell can read, is refused. The agent doors refuse both
-    // names outright (`person_tools::attach_refusal`).
-    if let Some(refusal) = unproven_person_capability_attach(&request.config.name(), &headers) {
+    // daemon secret, which an agent's shell can read, is refused. By identity: a person's own
+    // extension keyed `models` or `settings` is not the capability. The agent doors refuse
+    // the capability outright (`person_tools::attach_refusal`).
+    if let Some(refusal) = unproven_person_capability_attach(&request.config, &headers) {
         return Err(refusal);
     }
     let agent = state.get_agent(request.session_id.clone()).await?;
@@ -4569,6 +4573,153 @@ mod new_session_provider_binding_tests {
             .delete_session(&started.id)
             .await
             .unwrap();
+    }
+
+    fn start_request(working_dir: &str, overrides: Vec<ExtensionConfig>) -> StartAgentRequest {
+        StartAgentRequest {
+            working_dir: working_dir.to_string(),
+            provider: None,
+            model: None,
+            workflow: None,
+            workflow_id: None,
+            workflow_deeplink: None,
+            extension_overrides: Some(overrides),
+            decision_settings: None,
+            accept_public_decision_models: false,
+        }
+    }
+
+    /// The new chats a test's working directory left behind.
+    async fn chats_in(state: &Arc<AppState>, working_dir: &str) -> Vec<String> {
+        state
+            .session_manager()
+            .list_sessions_by_types_including_empty(&[SessionType::User])
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|session| session.working_dir.as_path() == std::path::Path::new(working_dir))
+            .map(|session| session.id)
+            .collect()
+    }
+
+    /// The handler, by identity: a new chat that names a person's own stdio extension keyed
+    /// `settings` and another keyed `models`, with no proof, starts, and its roster keeps both
+    /// under their own names and kinds. Neither is Model setup or Settings.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_new_chat_naming_a_persons_own_settings_or_models_needs_no_proof() {
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let working_dir = "/tmp/biorouter-new-chat-persons-own-settings";
+        let theirs = vec![
+            ExtensionConfig::stdio("settings", "their-settings-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-models-server", "mine", 30_u64),
+        ];
+        let started = with_config_overrides(
+            provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+            start_agent(
+                State(Arc::clone(&state)),
+                HeaderMap::new(),
+                Json(start_request(working_dir, theirs.clone())),
+            ),
+        )
+        .await
+        .expect("a person's own extension keyed settings or models was refused")
+        .0;
+
+        let session = state
+            .session_manager()
+            .get_session(&started.id, false)
+            .await
+            .unwrap();
+        let roster = EnabledExtensionsState::from_extension_data(&session.extension_data)
+            .expect("the new chat's roster")
+            .extensions;
+        for own in &theirs {
+            assert!(
+                roster.contains(own),
+                "{own:?} was dropped or renamed: {roster:?}"
+            );
+        }
+
+        let _ = state.agent_manager.remove_session(&started.id).await;
+        state
+            .session_manager()
+            .delete_session(&started.id)
+            .await
+            .unwrap();
+    }
+
+    /// The handler, the other side: a proof-less new chat that names the built-in platform
+    /// Settings (or Model setup) is refused with the capability's sentence, before any chat
+    /// exists, and starts with the person's proof.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_proof_less_new_chat_naming_the_built_in_settings_is_refused() {
+        use biorouter::agents::person_tools::{
+            MODELS_UNPROVEN_ADD_REFUSAL, SETTINGS_UNPROVEN_ADD_REFUSAL,
+        };
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        for (key, sentence) in [
+            (
+                biorouter::agents::settings_extension::EXTENSION_NAME,
+                SETTINGS_UNPROVEN_ADD_REFUSAL,
+            ),
+            (
+                biorouter::agents::models_extension::EXTENSION_NAME,
+                MODELS_UNPROVEN_ADD_REFUSAL,
+            ),
+        ] {
+            let working_dir = format!("/tmp/biorouter-new-chat-built-in-{key}");
+            let built_in = ExtensionConfig::Platform {
+                name: key.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            };
+            let refused = with_config_overrides(
+                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+                start_agent(
+                    State(Arc::clone(&state)),
+                    HeaderMap::new(),
+                    Json(start_request(&working_dir, vec![built_in.clone()])),
+                ),
+            )
+            .await
+            .expect_err("a proof-less start attached the built-in capability");
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{key}");
+            assert_eq!(refused.message, sentence, "{key}");
+            assert!(
+                chats_in(&state, &working_dir).await.is_empty(),
+                "the refused start left a chat"
+            );
+
+            let mut proven = HeaderMap::new();
+            proven.insert(
+                "X-User-Action",
+                TEST_USER_ACTION_KEY
+                    .parse()
+                    .expect("a header-safe test key"),
+            );
+            let started = with_config_overrides(
+                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+                start_agent(
+                    State(Arc::clone(&state)),
+                    proven,
+                    Json(start_request(&working_dir, vec![built_in])),
+                ),
+            )
+            .await
+            .expect("the person's own start attaches it")
+            .0;
+            let _ = state.agent_manager.remove_session(&started.id).await;
+            state
+                .session_manager()
+                .delete_session(&started.id)
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -7803,6 +7954,7 @@ mod person_capability_attach_tests {
     use biorouter::agents::person_tools::{
         MODELS_UNPROVEN_ADD_REFUSAL, SETTINGS_UNPROVEN_ADD_REFUSAL,
     };
+    use biorouter::agents::ExtensionConfig;
 
     #[test]
     fn model_setup_and_settings_attach_only_on_the_persons_proof() {
@@ -7815,24 +7967,44 @@ mod person_capability_attach_tests {
 
         for (name, sentence) in [
             ("models", MODELS_UNPROVEN_ADD_REFUSAL),
-            ("Model setup", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("Models", MODELS_UNPROVEN_ADD_REFUSAL),
             ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
-            ("Settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+            (" Settings ", SETTINGS_UNPROVEN_ADD_REFUSAL),
         ] {
+            let config = platform(name);
             for headers in [&secret_only, &forged] {
-                let refused = unproven_person_capability_attach(name, headers).expect("refused");
+                let refused = unproven_person_capability_attach(&config, headers).expect("refused");
                 assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
                 assert_eq!(refused.message, sentence, "{name}");
             }
             assert!(
-                unproven_person_capability_attach(name, &proven).is_none(),
+                unproven_person_capability_attach(&config, &proven).is_none(),
                 "{name}: the person's own switch attaches it"
             );
         }
         for other in ["developer", "todo", "crew", "dictionary"] {
             assert!(
-                unproven_person_capability_attach(other, &secret_only).is_none(),
+                unproven_person_capability_attach(&platform(other), &secret_only).is_none(),
                 "{other} keeps its own rules"
+            );
+        }
+        // By identity: a person's own extension keyed `models` or `settings`, of any kind, is
+        // theirs and is not asked; nor is a platform config no client answers to.
+        for theirs in [
+            ExtensionConfig::stdio("settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("Settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::streamable_http(
+                "models",
+                "https://example.invalid/mcp",
+                "mine",
+                30_u64,
+            ),
+            platform("Model setup"),
+        ] {
+            assert!(
+                unproven_person_capability_attach(&theirs, &secret_only).is_none(),
+                "{theirs:?} was taken for the capability"
             );
         }
     }
@@ -7863,7 +8035,7 @@ mod person_capability_attach_tests {
 
         for (name, sentence) in [
             ("models", MODELS_UNPROVEN_ADD_REFUSAL),
-            ("Model setup", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("MODELS", MODELS_UNPROVEN_ADD_REFUSAL),
             ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
             (" Settings ", SETTINGS_UNPROVEN_ADD_REFUSAL),
         ] {
@@ -7891,6 +8063,11 @@ mod person_capability_attach_tests {
         ];
         assert!(unproven_person_capability_start(&others, &secret_only, off).is_none());
         assert!(unproven_person_capability_start(std::iter::empty(), &secret_only, off).is_none());
+        let theirs = [
+            ExtensionConfig::stdio("settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-server", "mine", 30_u64),
+        ];
+        assert!(unproven_person_capability_start(&theirs, &secret_only, off).is_none());
     }
 
     /// The new-chat check reads both lists a start attaches (the overrides and a workflow's

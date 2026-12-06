@@ -17,7 +17,20 @@
 //! [`comes_only_from_the_chats_roster`]). So is everything a host keys a change on or relies
 //! on: the tool-call id from the agent loop and from the bridge, and the permission inspector
 //! leaving the asking to the capability's own card ([`PersonCapability::asks_the_person_itself`]).
+//!
+//! **By identity, never by name.** A person may have an extension of their own keyed `models`
+//! or `settings` (stdio, http, a marketplace install). It is theirs: it keeps loading under its
+//! name, its tools are asked about as any extension's are, and no door refuses it. Only Model
+//! setup's and Settings' own platform client ([`capability_of_client`]: the
+//! `ExtensionConfig::Platform` the extension manager spawns that client from) is the
+//! capability. So the permission inspector leaves the asking to the capability only where the
+//! chat's key is held by that client (`ToolRiskRegistry::held_by_own_client`), and a door that
+//! is handed a NAME refuses it only while no extension of the person's answers to the name
+//! ([`attach_refused_capability`]). Once a capability is offered, the person's own extension
+//! and the platform entry would want the same configuration key: the pull request that turns
+//! it on decides how they coexist.
 
+use crate::agents::ExtensionConfig;
 use crate::agents::{models_extension, settings_extension};
 use crate::crew::tool_host::PersonTool;
 
@@ -170,6 +183,15 @@ impl PersonCapability {
             .is_some_and(|rest| rest.starts_with("__"))
     }
 
+    /// Whether `config` is this capability's own platform client: the
+    /// `ExtensionConfig::Platform` whose name the extension manager's spawn normalizes to this
+    /// capability's key, the one configuration that starts its client. Any other configuration
+    /// that only shares the name, of any kind, is an extension of the person's own.
+    pub fn is_own_client(self, config: &ExtensionConfig) -> bool {
+        matches!(config, ExtensionConfig::Platform { name, .. }
+            if crate::agents::extension_manager::normalize(name) == self.extension_key())
+    }
+
     /// Why an agent's door may not attach this capability to a chat. Crew has its own rules
     /// (a grant or a Crew task), so it has none here.
     pub const fn attach_refusal(self) -> Option<&'static str> {
@@ -246,14 +268,7 @@ impl PersonCapability {
         !crate::agents::extension::is_not_yet_offered(key)
             && crate::config::extensions::get_all_extensions()
                 .into_iter()
-                .any(|entry| {
-                    entry.enabled
-                        && matches!(
-                            entry.config,
-                            crate::agents::ExtensionConfig::Platform { .. }
-                        )
-                        && entry.config.key() == key
-                })
+                .any(|entry| entry.enabled && self.is_own_client(&entry.config))
     }
 }
 
@@ -278,20 +293,125 @@ pub const MODELS_ACP_WEBSOCKET_REFUSAL: &str =
 pub const SETTINGS_ACP_WEBSOCKET_REFUSAL: &str =
     "The Settings capability is unavailable over ACP WebSocket.";
 
+/// The capabilities an agent's door refuses to attach (`attach_refusal`), and whose tools the
+/// permission inspector leaves to the capability only by identity. Crew is not among them: its
+/// doors are its own.
+const PERSON_ONLY: [PersonCapability; 2] = [PersonCapability::Models, PersonCapability::Settings];
+
+/// The capability among Model setup and Settings that `config` IS, by identity: its own
+/// platform client ([`PersonCapability::is_own_client`]). `None` for an extension of the
+/// person's that only shares the name, whatever its kind.
+pub fn capability_of_client(config: &ExtensionConfig) -> Option<PersonCapability> {
+    PERSON_ONLY
+        .into_iter()
+        .find(|capability| capability.is_own_client(config))
+}
+
 /// The capability among Model setup and Settings that an extension reference names, by key or
 /// by the label a person reads, in any case and with any punctuation (`models`, `Model setup`,
-/// `model-setup`, `Settings`). Crew is not among them: its doors are its own.
-///
-/// Asked by NAME, before anything is looked up, so a door answers the same whether or not the
-/// capability is in this process's configuration.
-pub fn attach_refused_capability(name: &str) -> Option<PersonCapability> {
+/// `model-setup`, `Settings`), by name alone. A door that is handed a name asks
+/// [`attach_refused_capability`], which also asks whether the name is an extension of the
+/// person's own.
+pub fn names_capability(name: &str) -> Option<PersonCapability> {
     let reference = reference_key(name);
-    [PersonCapability::Models, PersonCapability::Settings]
-        .into_iter()
-        .find(|capability| {
-            reference == reference_key(capability.extension_key())
-                || reference == reference_key(capability.label())
+    PERSON_ONLY.into_iter().find(|capability| {
+        reference == reference_key(capability.extension_key())
+            || reference == reference_key(capability.label())
+    })
+}
+
+/// Whether an extension of the person's own among `configured` (anything but a capability's
+/// own platform client) answers to `name`: its name or its key, compared as
+/// [`names_capability`] compares.
+pub fn persons_own_answers<'a>(
+    name: &str,
+    configured: impl IntoIterator<Item = &'a ExtensionConfig>,
+) -> bool {
+    let reference = reference_key(name);
+    !reference.is_empty()
+        && configured.into_iter().any(|config| {
+            capability_of_client(config).is_none()
+                && (reference_key(&config.name()) == reference
+                    || reference_key(&config.key()) == reference)
         })
+}
+
+/// The capability a door that is handed `name` refuses to attach: one [`names_capability`]
+/// names, unless an extension of the person's own among `configured` answers to the name, in
+/// which case the name is theirs and the door goes on as it always did.
+pub fn attach_refused_capability_among<'a>(
+    name: &str,
+    configured: impl IntoIterator<Item = &'a ExtensionConfig>,
+) -> Option<PersonCapability> {
+    names_capability(name).filter(|_| !persons_own_answers(name, configured))
+}
+
+/// [`attach_refused_capability_among`] against the person's configuration, which is where the
+/// doors that take a name (the workspace doors, `start_session`) resolve it. Asked before the
+/// door's own lookup, so a name that only the capability answers to is refused with its
+/// sentence whether or not the capability is in this process's configuration.
+pub fn attach_refused_capability(name: &str) -> Option<PersonCapability> {
+    // By name first, so every other name is answered without reading the configuration.
+    names_capability(name)?;
+    let configured = crate::config::extensions::get_all_extensions();
+    attach_refused_capability_among(name, configured.iter().map(|entry| &entry.config))
+}
+
+/// Whether `name` names Model setup or Settings and an extension of the person's own among
+/// `configured` answers to it, so a door leaves the name to that extension: the `/ext:`
+/// marker against the chat's loaded extensions, `manage_extensions` against the one loaded
+/// under the name.
+pub fn leaves_to_persons_own<'a>(
+    name: &str,
+    configured: impl IntoIterator<Item = &'a ExtensionConfig>,
+) -> bool {
+    names_capability(name).is_some() && persons_own_answers(name, configured)
+}
+
+/// Whether `resolve_bundled_extension` should leave `requested` to an extension of the
+/// person's own: [`leaves_to_persons_own`] against their configuration. The configuration is
+/// read only for Model setup's and Settings' names.
+pub(crate) fn name_is_persons_own(requested: &str) -> bool {
+    names_capability(requested).is_some()
+        && leaves_to_persons_own(
+            requested,
+            crate::config::extensions::get_all_extensions()
+                .iter()
+                .map(|entry| &entry.config),
+        )
+}
+
+/// Drop Model setup's and Settings' own platform clients (by identity,
+/// [`capability_of_client`]) from a chat's roster in `extension_data`, and from the extension
+/// list of the workflow it carries, for a chat that arrives from outside: `POST
+/// /sessions/import` takes a file of unknown origin, and either capability comes to a chat only
+/// from that chat's own switch, with the person's proof. An extension of the person's own keyed
+/// `models` or `settings` is kept. Returns how many entries were dropped.
+pub fn drop_from_imported_chat(
+    extension_data: &mut crate::session::extension_data::ExtensionData,
+    workflow_extensions: Option<&mut Vec<ExtensionConfig>>,
+) -> usize {
+    use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+    let mut dropped = 0;
+    if let Some(mut roster) = EnabledExtensionsState::from_extension_data(extension_data) {
+        let before = roster.extensions.len();
+        roster
+            .extensions
+            .retain(|config| capability_of_client(config).is_none());
+        let removed = before - roster.extensions.len();
+        if removed > 0 {
+            if let Err(error) = roster.to_extension_data(extension_data) {
+                tracing::warn!("could not rewrite an imported chat's roster: {error}");
+            }
+            dropped += removed;
+        }
+    }
+    if let Some(extensions) = workflow_extensions {
+        let before = extensions.len();
+        extensions.retain(|config| capability_of_client(config).is_none());
+        dropped += before - extensions.len();
+    }
+    dropped
 }
 
 /// An extension reference reduced to letters and digits, lowercased: the comparison
@@ -303,8 +423,9 @@ fn reference_key(name: &str) -> String {
         .collect()
 }
 
-/// The sentence an agent's door refuses `name` with when it names Model setup or Settings
-/// (design "Doors that could attach it to another chat"). `None` for every other name.
+/// The sentence an agent's door refuses `name` with when it names Model setup or Settings and
+/// no extension of the person's own answers to it (design "Doors that could attach it to
+/// another chat"). `None` for every other name.
 pub fn attach_refusal(name: &str) -> Option<&'static str> {
     attach_refused_capability(name).and_then(PersonCapability::attach_refusal)
 }
@@ -451,14 +572,19 @@ mod tests {
         }
     }
 
-    /// Model setup and Settings are not offered yet, so neither is on for new chats whatever
-    /// the configuration holds: `/agent/start` asks the proof of every start that names one.
+    /// A capability not yet offered is never on for new chats, whatever the configuration
+    /// holds: `/agent/start` asks the proof of every start that names one. Read from
+    /// `NOT_YET_OFFERED`, so the pull request that offers one deletes only its own line there.
     #[test]
     fn a_capability_not_yet_offered_is_never_on_for_new_chats() {
-        for capability in [PersonCapability::Models, PersonCapability::Settings] {
-            assert!(crate::agents::extension::is_not_yet_offered(
-                capability.extension_key()
-            ));
+        let not_yet: Vec<PersonCapability> = crate::agents::extension::NOT_YET_OFFERED
+            .iter()
+            .map(|key| {
+                PersonCapability::of_extension_key(key)
+                    .unwrap_or_else(|| panic!("{key} is a person capability"))
+            })
+            .collect();
+        for capability in not_yet {
             assert!(!capability.on_for_new_chats(), "{capability:?}");
         }
     }

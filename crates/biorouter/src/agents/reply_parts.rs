@@ -1389,7 +1389,12 @@ impl Agent {
         // Only actual turn preparation may replace shared execution policy.
         // Read-only consumers such as the callable-count route must not change
         // how an already-running turn grades or approves a tool call.
-        self.tool_risks.refresh_from_tools(&tools);
+        // Which of Model setup's and Settings' keys this surface holds through the
+        // capability's own client, so the permission inspector leaves their tools to the
+        // capability by identity and asks about a person's own same-named extension.
+        let own_person_clients = self.extension_manager.own_person_clients().await;
+        self.tool_risks
+            .refresh_from_tools_held_by(&tools, &own_person_clients);
         let active_bridge_plan = if bridge_replaces_tool_surface {
             Some(
                 bridge_plan

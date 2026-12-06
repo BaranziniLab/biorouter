@@ -3716,7 +3716,7 @@ fn spawn_preset_refusal(
             let held = held_keys(inherited);
             for requested in named {
                 let requested = requested.trim();
-                if let Some(why) = self_managed_capability(requested) {
+                if let Some(why) = self_managed_capability(requested, inherited.iter()) {
                     return refuse(format!(
                         "extensions names '{requested}', which is not switched per subagent: \
                          {why}."
@@ -3820,8 +3820,17 @@ fn extension_labels<'a>(
 /// a Crew grant or a Crew task, and Model setup and Settings act for the person
 /// in their own chat only (a child's inherited roster drops them,
 /// [`drop_person_only_capabilities`]). Returns why, for the refusal.
-fn self_managed_capability(requested: &str) -> Option<&'static str> {
-    if let Some(capability) = crate::agents::person_tools::attach_refused_capability(requested) {
+///
+/// Model setup and Settings by identity: a name that an extension of the person's own among
+/// `among` (what the child inherits and what is installed here) answers to is theirs, and is
+/// switched per subagent as any extension is.
+fn self_managed_capability<'a>(
+    requested: &str,
+    among: impl IntoIterator<Item = &'a crate::agents::ExtensionConfig>,
+) -> Option<&'static str> {
+    if let Some(capability) =
+        crate::agents::person_tools::attach_refused_capability_among(requested, among)
+    {
         return Some(capability.subagent_refusal());
     }
     let key = crate::agents::extension_manager::resolve_bundled_extension(requested)
@@ -3839,11 +3848,13 @@ fn self_managed_capability(requested: &str) -> Option<&'static str> {
 /// spawn's `extensions` list says. A spawn that names either is refused before
 /// this ([`self_managed_capability`]); this covers the copy of the parent's
 /// roster every child starts from.
+///
+/// By identity: only the capabilities' own platform clients are dropped. A person's own
+/// extension keyed `models` or `settings` is inherited as any extension is.
 fn drop_person_only_capabilities(task_config: &mut TaskConfig) {
-    task_config.extensions.retain(|config| {
-        !(config.is_capability()
-            && crate::agents::person_tools::attach_refused_capability(&config.key()).is_some())
-    });
+    task_config
+        .extensions
+        .retain(|config| crate::agents::person_tools::capability_of_client(config).is_none());
 }
 
 /// [`resolve_child_extension_changes`] with what this machine has installed,
@@ -3915,9 +3926,14 @@ pub(crate) fn resolve_child_extension_changes(
     let installed_keys = held_keys(installed.iter().map(|entry| &entry.config));
     let mut changes = ChildExtensionChanges::default();
 
+    let configured = || {
+        inherited
+            .iter()
+            .chain(installed.iter().map(|entry| &entry.config))
+    };
     for requested in &params.remove_extensions {
         let name = requested.trim();
-        if let Some(why) = self_managed_capability(name) {
+        if let Some(why) = self_managed_capability(name, configured()) {
             return Err(self_managed("remove_extensions", name, why));
         }
         let held: Vec<_> = inherited
@@ -3944,7 +3960,7 @@ pub(crate) fn resolve_child_extension_changes(
 
     for requested in &params.add_extensions {
         let name = requested.trim();
-        if let Some(why) = self_managed_capability(name) {
+        if let Some(why) = self_managed_capability(name, configured()) {
             return Err(self_managed("add_extensions", name, why));
         }
         if let Some(config) = inherited
@@ -3977,7 +3993,7 @@ pub(crate) fn resolve_child_extension_changes(
         else {
             let addable = installed.iter().filter(|entry| {
                 let entry_name = entry.config.name();
-                self_managed_capability(&entry_name).is_none()
+                self_managed_capability(&entry_name, std::iter::once(&entry.config)).is_none()
                     && !crate::dictation::activation::is_dictionary_name(&entry_name)
                     && enable_refusal(capability, &entry_name, Some(*entry)).is_none()
             });
@@ -11641,6 +11657,80 @@ decision_settings:
                     .contains("Settings is never given to a subagent"),
                 "{}",
                 refused.message
+            );
+        }
+
+        /// By identity, not by name: an extension of the person's own keyed
+        /// `settings` or `models` (stdio here) is not Model setup or Settings. A
+        /// child inherits it, keeps it when the spawn's `extensions` list names
+        /// it, may have it removed, and may be given it when it is installed but
+        /// not held; `only_extensions` may name it.
+        #[tokio::test]
+        async fn a_persons_own_extension_keyed_settings_or_models_reaches_a_subagent() {
+            let own = |key: &str| {
+                crate::agents::ExtensionConfig::stdio(key, "their-server", "mine", 30_u64)
+            };
+            let inherited = vec![
+                builtin_extension("developer"),
+                own("settings"),
+                own("models"),
+            ];
+            for body in [
+                json!({ "instructions": "x" }),
+                json!({ "instructions": "x", "extensions": ["developer", "models", "settings"] }),
+            ] {
+                let child = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    body.clone(),
+                    private_call(),
+                    &[],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{body}: {error}"));
+                let mut kept = names(&child.extensions);
+                kept.sort();
+                assert_eq!(kept, ["developer", "models", "settings"], "{body}");
+                assert!(child
+                    .extensions
+                    .iter()
+                    .filter(|config| config.key() != "developer")
+                    .all(|config| matches!(config, crate::agents::ExtensionConfig::Stdio { .. })));
+            }
+
+            let removed = resolve_spawn(
+                ProviderTier::Private,
+                inherited.clone(),
+                json!({ "instructions": "x", "remove_extensions": ["models"] }),
+                private_call(),
+                &[],
+            )
+            .await
+            .expect("the person's own models is removable");
+            assert_eq!(removed.extension_changes.remove, ["models"]);
+
+            let added = resolve_spawn(
+                ProviderTier::Private,
+                vec![builtin_extension("developer")],
+                json!({ "instructions": "x", "add_extensions": ["settings"] }),
+                private_call(),
+                &[installed(own("settings"), true)],
+            )
+            .await
+            .expect("the person's own settings is addable");
+            assert_eq!(added.extension_changes.add, [own("settings")]);
+
+            assert!(
+                spawn_preset_refusal(
+                    &params(json!({
+                        "instructions": "x",
+                        "preset": "only_extensions",
+                        "extensions": ["settings"],
+                    })),
+                    &inherited,
+                )
+                .is_none(),
+                "only_extensions refused the person's own settings"
             );
         }
 

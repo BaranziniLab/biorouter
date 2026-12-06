@@ -177,10 +177,19 @@ fn requested_extensions(
                 return Err(biorouter::dictation::activation::ENABLE_REFUSAL.to_string());
             }
             // Model setup and Settings come only to the person's own chat, never from an agent.
-            if let Some(refusal) = biorouter::agents::person_tools::attach_refusal(name) {
+            // By identity: a name an extension of the person's own answers to (what this door
+            // resolves it to, or their configuration) is theirs and resolves as any name does.
+            let found = lookup(name);
+            if let Some(refusal) =
+                biorouter::agents::person_tools::attach_refused_capability_among(name, found.iter())
+                    .and(biorouter::agents::person_tools::attach_refused_capability(
+                        name,
+                    ))
+                    .and_then(biorouter::agents::person_tools::PersonCapability::attach_refusal)
+            {
                 return Err(refusal.to_string());
             }
-            lookup(name).ok_or_else(|| format!("unknown extension '{name}'"))
+            found.ok_or_else(|| format!("unknown extension '{name}'"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     biorouter::workflow::runtime::keep_machine_wide_capabilities(&mut configs, &machine_wide());
@@ -1044,8 +1053,8 @@ mod tests {
     }
 
     /// Model setup and Settings come only to the person's own chat: a new chat that names
-    /// either, in any spelling, is refused with the capability's sentence before anything is
-    /// looked up, and no chat is started. Compared whole, because without the refusal this
+    /// either, in any spelling, is refused with the capability's sentence before a chat is
+    /// made, and no chat is started. Compared whole, because without the refusal this
     /// configuration has no entry for either and the answer would be "unknown extension".
     #[tokio::test]
     async fn start_session_refuses_a_new_chat_that_names_model_setup_or_settings() {
@@ -1079,10 +1088,10 @@ mod tests {
         );
     }
 
-    /// The same refusal at the resolution step itself, with a lookup that would find both:
-    /// the refusal is the name, not a missing entry.
+    /// The same refusal at the resolution step itself, with a lookup that finds the built-in
+    /// clients: the refusal is their identity, not a missing entry.
     #[test]
-    fn requested_extensions_refuses_model_setup_and_settings_by_name() {
+    fn requested_extensions_refuses_model_setup_and_settings_by_identity() {
         let found = |name: &str| {
             Some(ExtensionConfig::Platform {
                 name: name.to_string(),
@@ -1107,6 +1116,18 @@ mod tests {
         }
         let kept = requested_extensions(Some(vec!["todo".to_string()]), found, Vec::new).unwrap();
         assert_eq!(kept.len(), 1);
+
+        // By identity: where the name resolves to an extension of the person's own (stdio,
+        // http), it is theirs, keeps its name and is not refused.
+        let theirs =
+            |name: &str| Some(ExtensionConfig::stdio(name, "their-server", "mine", 30_u64));
+        for name in ["models", "settings"] {
+            let kept = requested_extensions(Some(vec![name.to_string()]), theirs, Vec::new)
+                .unwrap_or_else(|error| panic!("{name} was refused: {error}"));
+            assert_eq!(kept.len(), 1, "{name}");
+            assert!(matches!(kept[0], ExtensionConfig::Stdio { .. }), "{name}");
+            assert_eq!(kept[0].key(), name);
+        }
     }
 
     /// `start_session` kicks off an EAGER extension load in a background task
