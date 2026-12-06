@@ -21325,6 +21325,254 @@
       "moved_to": null,
       "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/research-integrity-forensics/LICENSE-UPSTREAM",
       "record": "https://github.com/BaranziniLab/biorouter-skills/blob/93615da9b7c8d3d5851f0885edfaf7fb1dbe1ef4/README.md#provenance-and-credits"
+    },
+    "literature-landscape-review": {
+      "status": "active",
+      "origin": "adapted",
+      "line": "Adapted from ARIS (novelty-check) by wanshuiyin (MIT) and 4 more.",
+      "summary": "Includes text or code from the sources below, changed for Biorouter. Their licences and copyright lines ship with it.",
+      "licence": "Apache-2.0 AND MIT",
+      "sources": [
+        {
+          "name": "ARIS (novelty-check)",
+          "url": "https://github.com/wanshuiyin/Auto-claude-code-research-in-sleep",
+          "pin": "commit da5ccc2",
+          "licence": "MIT",
+          "credit": "wanshuiyin",
+          "people": [
+            "Yang Ruofeng"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "the novelty verdict limits and the layout of the novelty report in skills/novelty-check/SKILL.md at da5ccc2, reworded: review-model names, tool names, the numeric score and every dash removed, and the report fields reordered",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "OpenScience literature-review",
+          "url": "https://github.com/synthetic-sciences/openscience",
+          "pin": "commit fea7c5e",
+          "licence": "Apache-2.0",
+          "credit": "Synthetic Sciences",
+          "people": [
+            "Ishaan Gangwani"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "the retrieval loop's rules at fea7c5e (one window and priority fixed before the first query, a round budget by difficulty, a round per concrete gap, deduplication by identifier, ranking by topical fit, reading before claiming, discovery size for quick requests), rewritten for Biorouter's extensions and verifier",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "paper-lookup",
+          "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+          "pin": "commit c21d13b",
+          "licence": "MIT",
+          "credit": "K-Dense Inc.",
+          "people": [
+            "Timothy Kassis"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "the success-that-is-not-success failure list, the identifier table and the notes on CORE, Unpaywall (a real contact address), PubMed Central (a record with no body) and Europe PMC (error codes inside a success response) at c21d13b, condensed and rewritten as source notes that point at the extensions",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "BYOK literature workflows",
+          "url": "https://github.com/K-Dense-AI/k-dense-byok",
+          "pin": "commit 6a55f5c",
+          "licence": "MIT",
+          "credit": "K-Dense",
+          "people": [
+            "Timothy Kassis"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "the summarize-paper, compare-papers, methods-comparison and find-preprints workflow prompts at 6a55f5c (order of the extraction card, the comparison axes, benchmarks kept apart from author claims, the published-version check for preprints), rewritten as the extraction card and comparison rules",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "ai4s literature-survey",
+          "url": "https://github.com/ai4s-research/ai4s-skills",
+          "pin": "commit 2519e8d",
+          "licence": "MIT",
+          "credit": "The AI4S Skills Contributors",
+          "people": [
+            "ai-boost"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "the recency check script at 2519e8d (profiles, window share, current-year share) with the current date made an argument, and the search-posture table, rewritten as the recency section of references/search.md",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [
+        {
+          "name": "ToolUniverse literature-sweep and literature-deep-research",
+          "url": "https://github.com/mims-harvard/ToolUniverse",
+          "credit": "Shanghua Gao and the ToolUniverse team",
+          "people": [
+            "Shanghua Gao"
+          ],
+          "what": "the order for removing duplicates (DOI, then PMID, then a close title), retrying Europe PMC when PubMed returns nothing, collision-aware queries and the tiers for confirming details in open full text, behind the ledger script and the search and source notes",
+          "cite": "Shanghua Gao, Richard Zhu, Pengwei Sui, Zhenglun Kong, Sufian Aldogom, Yepeng Huang, Ayush Noori, Reza Shamji, Krishna Parvataneni, Theodoros Tsiligkaridis and Marinka Zitnik. Democratizing AI scientists using ToolUniverse. arXiv:2509.23426 (2025)."
+        },
+        {
+          "name": "research-superpower (searching, citation traversal, open-access papers)",
+          "url": "https://github.com/kthorn/research-superpower",
+          "credit": "Research Superpowers Contributors",
+          "people": [
+            "Kurt Thorn"
+          ],
+          "what": "following a citation only from a paper already judged relevant, scoring neighbours before queueing them and asking before a long queue, and checking for a legal open copy before giving up on the full text",
+          "cite": "Research Superpowers Contributors. research-superpower (searching, citation traversal, open-access papers)."
+        },
+        {
+          "name": "research-plugins (mesh-terms-guide, boolean-search-guide)",
+          "url": "https://github.com/wentorai/research-plugins",
+          "credit": "Wentor AI",
+          "people": [
+            "SylvanL"
+          ],
+          "what": "building a search from concept blocks that pair controlled terms with free text, explosion and major-topic choices and always adding title and abstract terms for records not yet indexed",
+          "cite": "Wentor AI. research-plugins (mesh-terms-guide, boolean-search-guide)."
+        },
+        {
+          "name": "openalex-skill",
+          "url": "https://github.com/shiquda/openalex-skill",
+          "credit": "shiquda",
+          "people": [
+            "shiquda"
+          ],
+          "what": "the kinds of OpenAlex record (works, authors, sources, institutions) and their identifier letters, and citing and cited-by lookups as the way to chain from a paper",
+          "cite": "shiquda. openalex-skill."
+        },
+        {
+          "name": "claude-skills weekly-digest",
+          "url": "https://github.com/glebis/claude-skills",
+          "credit": "Gleb Kalinin",
+          "people": [
+            "Gleb Kalinin"
+          ],
+          "what": "a scheduled digest that fixes its subjects and window up front, screens for primary sources and scores what is left, behind the digest steps and the rule that a digest is screened and not source-verified",
+          "cite": "Gleb Kalinin. claude-skills weekly-digest."
+        },
+        {
+          "name": "science-skills clinical_trials_database",
+          "url": "https://github.com/google-deepmind/science-skills",
+          "credit": "Google LLC",
+          "people": [
+            "Victoria Johnston",
+            "Artem Sobolev",
+            "Michael O'Neill"
+          ],
+          "what": "the idea of checking a trial record for its status, posted results and where its fields sit, behind the trial registry reference, whose wording and steps are written independently",
+          "cite": "Google LLC. science-skills clinical_trials_database."
+        }
+      ],
+      "data_and_services": [
+        {
+          "kind": "service",
+          "name": "PubMed (NCBI E-utilities)",
+          "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+          "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+          "credit": "National Center for Biotechnology Information",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "Crossref REST API",
+          "url": "https://api.crossref.org",
+          "terms": "No sign-up is needed, almost none of the metadata is subject to copyright and it may be used for any purpose, though some abstracts may be under their publishers' or authors' copyright; the polite pool asks for a mailto address (Crossref REST API page, https://www.crossref.org/documentation/retrieve-metadata/rest-api/, read 2026-11-27)",
+          "credit": "Crossref",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "OpenAlex API",
+          "url": "https://api.openalex.org",
+          "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
+          "credit": "OurResearch",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "Semantic Scholar Graph API",
+          "url": "https://api.semanticscholar.org/graph/v1",
+          "terms": "The Allen Institute for Artificial Intelligence (AI2) grants a limited, non-exclusive, terminable licence to use the API to reach and display the data Semantic Scholar serves, which stay under the licences that come with them (such as CC BY-NC or ODC-BY) and, for third-party content, its owners' terms; users may not redistribute or sublicense the API or exceed or get around its rate limits, are to credit Semantic Scholar in material that draws on it, and are to cite The Semantic Scholar Open Data Platform in scientific publications whose results used it (Semantic Scholar API License Agreement, last updated May 17, 2023, https://www.semanticscholar.org/product/api/license, read 2026-11-28)",
+          "credit": "Allen Institute for AI",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "arXiv API",
+          "url": "https://export.arxiv.org/api/query",
+          "terms": "Descriptive metadata is free to use under CC0 1.0; e-prints keep their authors' or publishers' copyright, and redistributing one needs the holder's permission unless its own licence allows it; the legacy API asks for at most one request every three seconds over one connection (arXiv API terms of use, https://info.arxiv.org/help/api/tou.html, read 2026-11-27)",
+          "credit": "arXiv (Cornell University)",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "bioRxiv and medRxiv API",
+          "url": "https://api.biorxiv.org",
+          "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
+          "credit": "Cold Spring Harbor Laboratory",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "Unpaywall API",
+          "url": "https://api.unpaywall.org/v2",
+          "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md)",
+          "credit": "OurResearch",
+          "cite": null,
+          "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+        },
+        {
+          "kind": "service",
+          "name": "ClinicalTrials.gov",
+          "url": "https://clinicaltrials.gov",
+          "terms": "Not read in full: ClinicalTrials.gov's terms and conditions (https://clinicaltrials.gov/about-site/terms-conditions) apply to records and to automated use",
+          "credit": "U.S. National Library of Medicine",
+          "cite": null,
+          "how": "reached only through the BioMCPAgent extension when this skill looks up a registered trial"
+        },
+        {
+          "kind": "service",
+          "name": "Europe PMC",
+          "url": "https://europepmc.org",
+          "terms": "Not read in full: Europe PMC's terms of use (https://europepmc.org/Copyright) apply, and the full text it holds keeps each article's own licence",
+          "credit": "EMBL-EBI and the Europe PMC funders group",
+          "cite": null,
+          "how": "reached only through the BioMCPAgent extension when this skill searches preprints or open full text"
+        }
+      ],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "wrote it and adapted outside material into it for Biorouter"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": null,
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/4e01ff2cbc95c6656038e2da5d2394197f0ddf9e/literature-landscape-review/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/4e01ff2cbc95c6656038e2da5d2394197f0ddf9e/README.md#provenance-and-credits"
     }
   }
 }

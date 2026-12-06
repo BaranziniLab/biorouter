@@ -1,0 +1,49 @@
+cff-version: 1.2.0
+message: >-
+  If you use Biorouter in your research, please cite the software as below.
+  A paper describing Biorouter is under review at Bioinformatics; once it is
+  published, this file will name it as the preferred citation.
+type: software
+title: "UCSF Biorouter: An AI-Powered Integrated Research Environment"
+authors:
+  - family-names: Gu
+    given-names: Wanjun
+    affiliation: "University of California, San Francisco"
+  - family-names: Bellucci
+    given-names: Gianmarco
+    affiliation: "University of California, San Francisco"
+  - family-names: Baranzini
+    given-names: Sergio E.
+    affiliation: "University of California, San Francisco"
+repository-code: "https://github.com/BaranziniLab/biorouter"
+url: "https://biorouter.ucsf.edu/"
+license: Apache-2.0
+abstract: >-
+  Biorouter is an open-source AI research environment for biomedical
+  science, built at UCSF and released under the Apache 2.0 license. It runs as
+  a desktop app for macOS, Windows and Linux, as a command line tool, and in a
+  browser through biorouter serve, and it works with local models on your own
+  computer, models your institution hosts, and commercial models, with tools
+  added as MCP extensions and skills from the BAAM marketplace.
+keywords:
+  - ai-agent
+  - model-context-protocol
+  - biomedical
+  - bioinformatics
+  - research-software
+references:
+  - type: article
+    status: submitted
+    title: "Biorouter: An Agentic-AI-powered Integrated Biomedical Research Environment"
+    authors:
+      - family-names: Gu
+        given-names: Wanjun
+        affiliation: "University of California, San Francisco"
+      - family-names: Bellucci
+        given-names: Gianmarco
+        affiliation: "University of California, San Francisco"
+      - family-names: Baranzini
+        given-names: Sergio E.
+        affiliation: "University of California, San Francisco"
+    journal: Bioinformatics
+    notes: "Under review."
