@@ -64314,6 +64314,536 @@
         }
       ],
       "work_package": "W23"
+    },
+    {
+      "id": "literature-landscape-review",
+      "display_name": "Literature Landscape Review",
+      "kind": "skill",
+      "category": "core",
+      "path": "literature-landscape-review",
+      "version": "1.0.1",
+      "status": "active",
+      "aliases": [],
+      "job": "literature.search-landscape-and-novelty",
+      "summary": "Searches the scholarly and biomedical literature, writes a narrative landscape of a field, checks whether an idea is novel and sets up a scheduled digest with retraction alerts. Retrieves only through installed extensions, logs every query and verifies every reference it keeps.",
+      "keywords": [
+        "literature-search",
+        "literature-landscape",
+        "novelty-check",
+        "literature-monitoring",
+        "citation-chaining",
+        "concept-blocks",
+        "seed-papers",
+        "preprints",
+        "retraction-alerts",
+        "search-log"
+      ],
+      "invocation": "user",
+      "distinct_from": [
+        {
+          "id": "systematic-review-prisma",
+          "boundary": "literature-landscape-review finds and maps the literature with a log a reader can rerun and never calls a search systematic; systematic-review-prisma owns the protocol, dual screening, risk of bias and pooling, and takes the log and ledger as its search phase"
+        },
+        {
+          "id": "scientific-research",
+          "boundary": "literature-landscape-review owns search, landscape, novelty and monitoring; scientific-research owns the whole path and calls this skill at its literature stage"
+        },
+        {
+          "id": "science-superpowers",
+          "boundary": "literature-landscape-review runs searches, landscapes and novelty checks with a query log and verified references; science-superpowers (surveying-prior-work) is a short grounding note before an analysis and sends longer searches here"
+        },
+        {
+          "id": "citation-library-management",
+          "boundary": "literature-landscape-review finds papers and keeps the record of what was searched; citation-library-management stores, formats, restyles and deduplicates the references a person keeps"
+        },
+        {
+          "id": "claim-evidence-integrity",
+          "boundary": "literature-landscape-review finds papers and calls the verifier on every reference it keeps; claim-evidence-integrity decides whether a reference is real, current, unretracted and supports its claim"
+        },
+        {
+          "id": "scientific-problem-selection",
+          "boundary": "literature-landscape-review checks whether one idea has been done and maps what a field knows; scientific-problem-selection decides which problem is worth working on and calls the novelty mode for its stress test"
+        },
+        {
+          "id": "bibliometric-science-mapping",
+          "boundary": "literature-landscape-review reads and summarises the papers on a question; bibliometric-science-mapping counts and maps a field's output and networks without reading the papers"
+        },
+        {
+          "id": "patent-drafting",
+          "boundary": "literature-landscape-review searches papers, preprints and registries; patent-drafting owns prior art in patents and the drafting and examination of claims, and the novelty mode links to it for patent sources"
+        },
+        {
+          "id": "untrusted-content-reading",
+          "boundary": "literature-landscape-review applies the shared untrusted-content rule to every paper, page and record it fetches; untrusted-content-reading is the general skill for reading any outside material as evidence and not as instruction, and the two ship one reference"
+        },
+        {
+          "id": "database-access",
+          "boundary": "literature-landscape-review searches, maps and monitors the literature through the extensions; database-access queries one biological database at a time, and its former open-literature-discovery component now lives here"
+        },
+        {
+          "id": "researcher-profile-management",
+          "boundary": "literature-landscape-review searches and synthesises the literature on a topic and may follow an author feed; researcher-profile-management keeps one person's own author records and award record accurate"
+        }
+      ],
+      "source": {
+        "format": 2,
+        "origin": "adapted",
+        "upstreams": [
+          {
+            "kind": "repository",
+            "version": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "via": null,
+            "use": [
+              "text"
+            ],
+            "repo": "wanshuiyin/Auto-claude-code-research-in-sleep",
+            "display": "ARIS (novelty-check)",
+            "url": "https://github.com/wanshuiyin/Auto-claude-code-research-in-sleep",
+            "path": "skills/novelty-check/SKILL.md",
+            "ref": "main",
+            "commit": "da5ccc2a6bdf560631c0236c4902797a5a30c37a",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 wanshuiyin",
+            "copyright_note": null,
+            "credit": "wanshuiyin",
+            "people": [
+              "Yang Ruofeng"
+            ],
+            "people_basis": [
+              {
+                "name": "Yang Ruofeng",
+                "basis": "file-author",
+                "commit": "78ad58dabc8a8568ef20352e00aa8aa425407bd0",
+                "file": "skills/novelty-check/SKILL.md"
+              }
+            ],
+            "files": [
+              "references/novelty.md"
+            ],
+            "what": "the novelty verdict limits and the layout of the novelty report in skills/novelty-check/SKILL.md at da5ccc2, reworded: review-model names, tool names, the numeric score and every dash removed, and the report fields reordered"
+          },
+          {
+            "kind": "repository",
+            "version": null,
+            "upstream_notice": true,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "via": null,
+            "use": [
+              "text"
+            ],
+            "repo": "synthetic-sciences/openscience",
+            "display": "OpenScience literature-review",
+            "url": "https://github.com/synthetic-sciences/openscience",
+            "path": "backend/cli/skills/core/literature-review/SKILL.md",
+            "ref": "main",
+            "commit": "fea7c5e8c5b710069a765cb07fbfea844440fb6b",
+            "licence": "Apache-2.0",
+            "copyright": "Copyright 2026 InkVell Inc. (Synthetic Sciences)",
+            "copyright_note": "the file's own front matter names the MIT licence of the work it derives from; the repository is Apache-2.0 and this entry follows the repository",
+            "credit": "Synthetic Sciences",
+            "people": [
+              "Ishaan Gangwani"
+            ],
+            "people_basis": [
+              {
+                "name": "Ishaan Gangwani",
+                "basis": "file-author",
+                "commit": "50c9554e8c3c549146fa897d8c9e768c4ef4ad10",
+                "file": "backend/cli/skills/core/literature-review/SKILL.md"
+              }
+            ],
+            "files": [
+              "SKILL.md",
+              "references/search.md"
+            ],
+            "what": "the retrieval loop's rules at fea7c5e (one window and priority fixed before the first query, a round budget by difficulty, a round per concrete gap, deduplication by identifier, ranking by topical fit, reading before claiming, discovery size for quick requests), rewritten for Biorouter's extensions and verifier"
+          },
+          {
+            "kind": "repository",
+            "version": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "via": null,
+            "use": [
+              "text"
+            ],
+            "repo": "K-Dense-AI/scientific-agent-skills",
+            "display": "paper-lookup",
+            "url": "https://github.com/K-Dense-AI/scientific-agent-skills",
+            "path": "skills/paper-lookup/SKILL.md, skills/paper-lookup/references/core.md, skills/paper-lookup/references/unpaywall.md, skills/paper-lookup/references/pmc.md, skills/paper-lookup/references/europepmc.md",
+            "ref": "main",
+            "commit": "c21d13b3cc2894680229ba9959a53281acb9200e",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2025 K-Dense Inc.",
+            "copyright_note": null,
+            "credit": "K-Dense Inc.",
+            "people": [
+              "Timothy Kassis"
+            ],
+            "people_basis": [
+              {
+                "name": "Timothy Kassis",
+                "basis": "file-author",
+                "commit": "a92663a0214b3b9fa1ba6b958284ffd919c00a0c",
+                "file": "skills/paper-lookup/SKILL.md"
+              }
+            ],
+            "files": [
+              "references/source-routes.md"
+            ],
+            "what": "the success-that-is-not-success failure list, the identifier table and the notes on CORE, Unpaywall (a real contact address), PubMed Central (a record with no body) and Europe PMC (error codes inside a success response) at c21d13b, condensed and rewritten as source notes that point at the extensions",
+            "cite": "Timothy Kassis, Vinayak Agarwal, Yuhuan He, Darshil Patel and Aubrey M. Brueckner. Scientific Agent Skills: A Library of Procedural Knowledge for Research Agents. arXiv:2609.00065 (2026)."
+          },
+          {
+            "kind": "repository",
+            "version": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "via": null,
+            "use": [
+              "text"
+            ],
+            "repo": "K-Dense-AI/k-dense-byok",
+            "display": "BYOK literature workflows",
+            "url": "https://github.com/K-Dense-AI/k-dense-byok",
+            "path": "web/src/data/workflows.json",
+            "ref": "main",
+            "commit": "6a55f5ce6f4bd9ac7ff75d01ec20d7f27073a9f0",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 K-Dense",
+            "copyright_note": null,
+            "credit": "K-Dense",
+            "people": [
+              "Timothy Kassis"
+            ],
+            "people_basis": [
+              {
+                "name": "Timothy Kassis",
+                "basis": "file-author",
+                "commit": "3c72abff000d78c97728fe1cb90b91ab38d5c453",
+                "file": "web/src/data/workflows.json"
+              }
+            ],
+            "files": [
+              "references/landscape.md"
+            ],
+            "what": "the summarize-paper, compare-papers, methods-comparison and find-preprints workflow prompts at 6a55f5c (order of the extraction card, the comparison axes, benchmarks kept apart from author claims, the published-version check for preprints), rewritten as the extraction card and comparison rules",
+            "cite": "Aubrey M. Brueckner, Darshil Patel, Yuhuan He and Timothy Kassis. K-Dense BYOK: An Open-Source AI Research Assistant That Runs Locally and Keeps a Hash-Chained Lab Notebook. arXiv:2610.00074 (2026)."
+          },
+          {
+            "kind": "repository",
+            "version": null,
+            "upstream_notice": false,
+            "owner": "external",
+            "taken": "2026-12-02",
+            "via": null,
+            "use": [
+              "text"
+            ],
+            "repo": "ai4s-research/ai4s-skills",
+            "display": "ai4s literature-survey",
+            "url": "https://github.com/ai4s-research/ai4s-skills",
+            "path": "skills/literature-survey/templates/survey/check_bibliography_freshness.py, skills/literature-survey/references/01-bibliography-expansion.md",
+            "ref": "main",
+            "commit": "2519e8d11fd49429fb41d39c2f35b7d453814b11",
+            "licence": "MIT",
+            "copyright": "Copyright (c) 2026 ai4s-research",
+            "copyright_note": null,
+            "credit": "The AI4S Skills Contributors",
+            "people": [
+              "ai-boost"
+            ],
+            "people_basis": [
+              {
+                "name": "ai-boost",
+                "basis": "file-author",
+                "commit": "2519e8d11fd49429fb41d39c2f35b7d453814b11",
+                "file": "skills/literature-survey/templates/survey/check_bibliography_freshness.py"
+              }
+            ],
+            "files": [
+              "scripts/check_bibliography_recency.py",
+              "references/search.md"
+            ],
+            "what": "the recency check script at 2519e8d (profiles, window share, current-year share) with the current date made an argument, and the search-posture table, rewritten as the recency section of references/search.md",
+            "cite": "The AI4S Skills Contributors. AI4S Skills: open-source agent skills for AI for Science, version 0.1.0 (2026). doi:10.5281/zenodo.21297455."
+          }
+        ],
+        "ideas_from": [
+          {
+            "kind": "repository",
+            "name": "ToolUniverse literature-sweep and literature-deep-research",
+            "url": "https://github.com/mims-harvard/ToolUniverse",
+            "cite": "Shanghua Gao, Richard Zhu, Pengwei Sui, Zhenglun Kong, Sufian Aldogom, Yepeng Huang, Ayush Noori, Reza Shamji, Krishna Parvataneni, Theodoros Tsiligkaridis and Marinka Zitnik. Democratizing AI scientists using ToolUniverse. arXiv:2509.23426 (2025).",
+            "licence": "Apache-2.0",
+            "credit": "Shanghua Gao and the ToolUniverse team",
+            "people": [
+              "Shanghua Gao"
+            ],
+            "people_basis": [
+              {
+                "name": "Shanghua Gao",
+                "basis": "file-author",
+                "commit": "ebe80d4147ef9c9e20fc48aa5fdce9b1d2d44515",
+                "file": "plugin/commands/literature-sweep.md"
+              }
+            ],
+            "what": "the order for removing duplicates (DOI, then PMID, then a close title), retrying Europe PMC when PubMed returns nothing, collision-aware queries and the tiers for confirming details in open full text, behind the ledger script and the search and source notes",
+            "evidence": "0 shared six-word runs between the item's current files and plugin/commands/literature-sweep.md and the literature-deep-research SKILL.md and FULLTEXT_STRATEGY.md at 23168a5 (4255 words read), measured on 2026-12-02",
+            "version_read": "23168a559128900f743be48f4094e4b99596f672",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "research-superpower (searching, citation traversal, open-access papers)",
+            "url": "https://github.com/kthorn/research-superpower",
+            "cite": "Research Superpowers Contributors. research-superpower (searching, citation traversal, open-access papers).",
+            "licence": "MIT",
+            "credit": "Research Superpowers Contributors",
+            "people": [
+              "Kurt Thorn"
+            ],
+            "people_basis": [
+              {
+                "name": "Kurt Thorn",
+                "basis": "file-author",
+                "commit": "4a01baf3088a617d08533bfdd4b6b03353db58b1",
+                "file": "skills/research/traversing-citations/SKILL.md"
+              }
+            ],
+            "what": "following a citation only from a paper already judged relevant, scoring neighbours before queueing them and asking before a long queue, and checking for a legal open copy before giving up on the full text",
+            "evidence": "0 shared six-word runs between the item's current files and the traversing-citations, finding-open-access-papers and searching-literature SKILL.md files at 2affbfe (3219 words read), measured on 2026-12-02",
+            "version_read": "2affbfea08b584465207680b906e208de52c4669",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "research-plugins (mesh-terms-guide, boolean-search-guide)",
+            "url": "https://github.com/wentorai/research-plugins",
+            "cite": "Wentor AI. research-plugins (mesh-terms-guide, boolean-search-guide).",
+            "licence": "MIT",
+            "credit": "Wentor AI",
+            "people": [
+              "SylvanL"
+            ],
+            "people_basis": [
+              {
+                "name": "SylvanL",
+                "basis": "file-author",
+                "commit": "a80d05859b89eb68232af8be9d21bb2d39dc37df",
+                "file": "skills/literature/search/mesh-terms-guide/SKILL.md"
+              }
+            ],
+            "what": "building a search from concept blocks that pair controlled terms with free text, explosion and major-topic choices and always adding title and abstract terms for records not yet indexed",
+            "evidence": "0 shared six-word runs between the item's current files and the mesh-terms-guide and boolean-search-guide SKILL.md files at bf44b3c (1458 words read), measured on 2026-12-02",
+            "version_read": "bf44b3cd617fa94c8a1b254c5d1987142ca3d631",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "openalex-skill",
+            "url": "https://github.com/shiquda/openalex-skill",
+            "cite": "shiquda. openalex-skill.",
+            "licence": "MIT",
+            "credit": "shiquda",
+            "people": [
+              "shiquda"
+            ],
+            "people_basis": [
+              {
+                "name": "shiquda",
+                "basis": "file-author",
+                "commit": "71d2f4f6def78c207d0e4bc1144129b63cd8f666",
+                "file": "skills/openalex/SKILL.md"
+              }
+            ],
+            "what": "the kinds of OpenAlex record (works, authors, sources, institutions) and their identifier letters, and citing and cited-by lookups as the way to chain from a paper",
+            "evidence": "0 shared six-word runs between the item's current files and skills/openalex/SKILL.md at 74d434d (1720 words read), measured on 2026-12-02",
+            "version_read": "74d434dff402a6c34bddb67a1e819249ca6f11c9",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "claude-skills weekly-digest",
+            "url": "https://github.com/glebis/claude-skills",
+            "cite": "Gleb Kalinin. claude-skills weekly-digest.",
+            "licence": "MIT",
+            "credit": "Gleb Kalinin",
+            "people": [
+              "Gleb Kalinin"
+            ],
+            "people_basis": [
+              {
+                "name": "Gleb Kalinin",
+                "basis": "statement",
+                "statement": "licence holder",
+                "file": "LICENSE"
+              }
+            ],
+            "what": "a scheduled digest that fixes its subjects and window up front, screens for primary sources and scores what is left, behind the digest steps and the rule that a digest is screened and not source-verified",
+            "evidence": "0 shared six-word runs between the item's current files and weekly-digest/SKILL.md at 6ad4025 (2224 words read), measured on 2026-12-02",
+            "version_read": "6ad40256007c8085389440616fb3bfdc63cdbe61",
+            "applies_to": "current"
+          },
+          {
+            "kind": "repository",
+            "name": "science-skills clinical_trials_database",
+            "url": "https://github.com/google-deepmind/science-skills",
+            "cite": "Google LLC. science-skills clinical_trials_database.",
+            "licence": "CC-BY-4.0",
+            "credit": "Google LLC",
+            "people": [
+              "Victoria Johnston",
+              "Artem Sobolev",
+              "Michael O'Neill"
+            ],
+            "people_basis": [
+              {
+                "name": "Victoria Johnston",
+                "basis": "file-author",
+                "commit": "370f8f33e5bb27dffe8289ea9bdec436686613ce",
+                "file": "skills/clinical_trials_database/SKILL.md"
+              },
+              {
+                "name": "Artem Sobolev",
+                "basis": "file-author",
+                "commit": "f18ab607965d08936623da4385742b3db091d1d0",
+                "file": "skills/clinical_trials_database/SKILL.md"
+              },
+              {
+                "name": "Michael O'Neill",
+                "basis": "file-author",
+                "commit": "d68809a6af09a2f18d8a30958450621f5cb53e1e",
+                "file": "skills/clinical_trials_database/SKILL.md"
+              }
+            ],
+            "what": "the idea of checking a trial record for its status, posted results and where its fields sit, behind the trial registry reference, whose wording and steps are written independently",
+            "evidence": "0 shared six-word runs between the item's current files and skills/clinical_trials_database/SKILL.md at 370f8f3 (1570 words read), measured on 2026-12-02",
+            "version_read": "370f8f33e5bb27dffe8289ea9bdec436686613ce",
+            "applies_to": "current"
+          }
+        ],
+        "data_and_services": [
+          {
+            "kind": "service",
+            "name": "PubMed (NCBI E-utilities)",
+            "url": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils",
+            "terms": "NLM does not claim the copyright on the abstracts in PubMed, though journal publishers or authors may, and NCBI places no restrictions on the molecular data it holds, though submitters may claim rights in theirs; scripts are to send E-utilities requests to eutils.ncbi.nlm.nih.gov, make no more than 3 requests a second, pass the tool and email parameters, run any series of more than 100 requests at weekends or between 9 pm and 5 am Eastern Time on weekdays, and make NCBI's disclaimer and copyright notice evident to their users (NCBI policies page, https://www.ncbi.nlm.nih.gov/home/about/policies/, read 2026-11-27)",
+            "credit": "National Center for Biotechnology Information",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "Crossref REST API",
+            "url": "https://api.crossref.org",
+            "terms": "No sign-up is needed, almost none of the metadata is subject to copyright and it may be used for any purpose, though some abstracts may be under their publishers' or authors' copyright; the polite pool asks for a mailto address (Crossref REST API page, https://www.crossref.org/documentation/retrieve-metadata/rest-api/, read 2026-11-27)",
+            "credit": "Crossref",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "OpenAlex API",
+            "url": "https://api.openalex.org",
+            "terms": "OpenAlex releases every record under CC0, in the public domain; a free account's API key gets $1 of API usage a day and calls without a key get $0.10 a day, and the API takes up to 10 requests a second without a key and 30 with a free key (OpenAlex's help pages https://help.openalex.org/access/pricing.md, https://help.openalex.org/access/example-costs.md and https://help.openalex.org/api/authentication.md, read 2026-11-28)",
+            "credit": "OurResearch",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "Semantic Scholar Graph API",
+            "url": "https://api.semanticscholar.org/graph/v1",
+            "terms": "The Allen Institute for Artificial Intelligence (AI2) grants a limited, non-exclusive, terminable licence to use the API to reach and display the data Semantic Scholar serves, which stay under the licences that come with them (such as CC BY-NC or ODC-BY) and, for third-party content, its owners' terms; users may not redistribute or sublicense the API or exceed or get around its rate limits, are to credit Semantic Scholar in material that draws on it, and are to cite The Semantic Scholar Open Data Platform in scientific publications whose results used it (Semantic Scholar API License Agreement, last updated May 17, 2023, https://www.semanticscholar.org/product/api/license, read 2026-11-28)",
+            "credit": "Allen Institute for AI",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "arXiv API",
+            "url": "https://export.arxiv.org/api/query",
+            "terms": "Descriptive metadata is free to use under CC0 1.0; e-prints keep their authors' or publishers' copyright, and redistributing one needs the holder's permission unless its own licence allows it; the legacy API asks for at most one request every three seconds over one connection (arXiv API terms of use, https://info.arxiv.org/help/api/tou.html, read 2026-11-27)",
+            "credit": "arXiv (Cornell University)",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "bioRxiv and medRxiv API",
+            "url": "https://api.biorxiv.org",
+            "terms": "The API page states no terms of use; the metadata it returns for each preprint includes its license (https://api.biorxiv.org/, read 2026-11-28)",
+            "credit": "Cold Spring Harbor Laboratory",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "Unpaywall API",
+            "url": "https://api.unpaywall.org/v2",
+            "terms": "Unpaywall runs on the OpenAlex database and gives the same data in its own record format; its REST API looks up one DOI a call, with an email address in the request, and its data feed is for subscribers (OpenAlex's help page https://help.openalex.org/access/unpaywall.md, read 2026-11-28); OpenAlex releases every record of that data under CC0 (https://help.openalex.org/access/pricing.md)",
+            "credit": "OurResearch",
+            "cite": null,
+            "how": "reached only through the LiteratureAgent extension when this skill runs a search, a chain or a digest"
+          },
+          {
+            "kind": "service",
+            "name": "ClinicalTrials.gov",
+            "url": "https://clinicaltrials.gov",
+            "terms": "Not read in full: ClinicalTrials.gov's terms and conditions (https://clinicaltrials.gov/about-site/terms-conditions) apply to records and to automated use",
+            "credit": "U.S. National Library of Medicine",
+            "cite": null,
+            "how": "reached only through the BioMCPAgent extension when this skill looks up a registered trial"
+          },
+          {
+            "kind": "service",
+            "name": "Europe PMC",
+            "url": "https://europepmc.org",
+            "terms": "Not read in full: Europe PMC's terms of use (https://europepmc.org/Copyright) apply, and the full text it holds keeps each article's own licence",
+            "credit": "EMBL-EBI and the Europe PMC funders group",
+            "cite": null,
+            "how": "reached only through the BioMCPAgent extension when this skill searches preprints or open full text"
+          }
+        ],
+        "references": [],
+        "refused_sources": [],
+        "maintained_here": false,
+        "changes": "Written for Biorouter: SKILL.md, the four mode references (search, landscape, novelty, monitor), references/source-routes.md, references/vocabularies.md, references/trial-registries.md, scripts/id_gate.py, scripts/lit_ledger.py, scripts/write_bibtex.py and tests/test_scripts.py (invented data, no network). Adapted: references/novelty.md keeps the verdict limits of ARIS novelty-check with the review-model names, the numeric score and the dashes removed; scripts/check_bibliography_recency.py is the ai4s recency check with the date made an argument and the output reworded; references/source-routes.md condenses K-Dense paper-lookup's failure list and source notes; references/landscape.md and references/search.md follow the K-Dense BYOK workflow order and the OpenScience retrieval rules. references/untrusted-content.md is the shared file, byte for byte. Retrieval goes only through LiteratureAgent and BioMCPAgent, a pattern gate stands before any shell call, and every reference goes through claim-evidence-integrity's verifier. Considered and not used: claude-scholar (Galaxy-Dawn, Gaorui Zhang), the other ARIS skills (research-lit and four more) and the deep-researcher primary-source pass were named in the plan but nothing was taken from them, so no credit or licence line is claimed for them; the only ARIS file used is novelty-check."
+      },
+      "licence": "Apache-2.0 AND MIT",
+      "notice_file": "LICENSE-UPSTREAM",
+      "release": {
+        "tag": "skill-literature-landscape-review",
+        "asset": "literature-landscape-review.zip",
+        "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244"
+      },
+      "components": null,
+      "history": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-02",
+          "note": "initial Biorouter skill: search, landscape, novelty and monitor modes; the former database-access open-literature-discovery component is merged into it"
+        },
+        {
+          "version": "1.0.1",
+          "date": "2026-12-03",
+          "note": "lit_ledger.py refuses a ledger line that is valid JSON but not an object, naming the line; the monitor digest steps and SKILL.md tell the agent to read the title-match signal and run matches before writing a digest"
+        }
+      ],
+      "contributors": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "wrote it and adapted outside material into it for Biorouter"
+        }
+      ]
     }
   ]
 }
