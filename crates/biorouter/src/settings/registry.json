@@ -4238,7 +4238,7 @@
       "class": "V",
       "rule": {"kind": "person"},
       "surfaces": ["desktop", "served", "terminal"],
-      "place": "Settings > Skills > Update history"
+      "place": "Skills > Update history"
     },
     {
       "id": "elsewhere.extensions",
