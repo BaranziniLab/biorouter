@@ -201,8 +201,19 @@ any more.
   CLI is still listing its models; the read finishes in the background (bounded at 15 seconds) and
   the next open shows it.
 - **Signed out.** The picker shows the list from the last sign-in, or the built-in list, with one
-  line saying which. A signed-out answer is never stored, so signing in again shows the account's
-  own list at once.
+  line saying which. This also holds when a stored list goes stale and the refresh behind it finds
+  the CLI signed out: from then on that list is shown as the last sign-in's, never as the
+  account's own. A signed-out answer is never stored as a list. After signing in, press **Check
+  again** on the agent's row: the check sees the sign-in and the next picker opens on the
+  account's own list.
+- **A refresh that does not list is not repeated at once.** When a refresh finds the CLI signed
+  out, finds an account Biorouter refuses, or fails (an older CLI with no `model/list`, or one that
+  stays silent for 15 seconds), Biorouter remembers that answer for that binary and version for one
+  minute, in memory only. Pickers inside that minute show it at once, without asking the CLI for
+  its list again or waiting for it, and the status check does not start another refresh. A stale
+  list whose refresh failed is still shown as the account's list. Asking again with
+  `?refresh=true`, a successful list, an update, a turn that fails on its account or model, or a
+  sign-in the status check sees ends the minute early.
 - **Rows.** Hidden rows stay hidden. A row with an `upgrade` pointer is shown and marked
   **Older**, and Codex's own default is marked when it is not first. Only the model rows are kept:
   nothing about the account is stored or served.
@@ -212,7 +223,8 @@ any more.
   showing it as the account's own.
 
 `GET /coding_agents/status` also starts a background refresh for each installed, signed-in CLI
-whose stored list is out of date, so the picker usually opens on a fresh list.
+whose stored list is out of date and whose last refresh did not just fail, so the picker usually
+opens on a fresh list.
 `GET /coding_agents/{provider}/catalog?refresh=true` asks the CLI again whatever is stored.
 
 ### Updating the CLI

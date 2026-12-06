@@ -32,6 +32,19 @@
 //! | no entry for this key or line | joins or starts the refresh and waits up to the caller's bound (3 s for pickers, 15 s otherwise); in time `live`, else `previous` or `bundled` with reason `refreshing` |
 //! | the refresh failed or came back empty | `previous`, else `bundled`, reason `did_not_answer` |
 //! | the refresh found the CLI signed out | `previous`, else `bundled`, reason `signed_out`; never stored |
+//! | a refresh for this key and line did not list, under [`NOT_LISTED_FOR`] ago | that same answer, at once, with no refresh started (the version request still runs) |
+//!
+//! **A refresh that did not list is remembered.** Signed out, refused or failed
+//! leaves no list to store, so without a memory every read and every status
+//! poll would start another child: a CLI with no `model/list`, or one that
+//! stays silent, is never current, and a stale entry whose account signed out
+//! would be refreshed on every read and still served as signed in. So the last
+//! such outcome is kept in memory (never on disk) per key and version line for
+//! [`NOT_LISTED_FOR`], and reads inside that window answer from it. Signed out
+//! and refused also mark the entry stale, so it is served as `previous` with
+//! the reason, never as `cached`. A forced refresh, a listing, a turn's own
+//! list, an update, a failed turn ([`invalidate_for`]) and a sign-in the status
+//! probe saw after it ([`observed_signed_in`]) each end it.
 //!
 //! **Single flight.** One version request and one refresh per key at a time,
 //! each in its own task, so eight concurrent pickers spawn one child and a
@@ -48,7 +61,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures::future::{BoxFuture, FutureExt, Shared};
 use serde::{Deserialize, Serialize};
@@ -63,6 +76,9 @@ pub const REFRESH_BOUND: Duration = Duration::from_secs(15);
 /// How long a validated entry is served without a refresh behind it. Covers
 /// account-side changes that need no CLI update.
 pub const FRESH_FOR: Duration = Duration::from_secs(15 * 60);
+/// How long a refresh that did not list (signed out, refused, failed) answers
+/// for its key and version line before the CLI is asked again.
+pub const NOT_LISTED_FOR: Duration = Duration::from_secs(60);
 /// The bound on one `--version` request (measured 0.01 to 0.12 s).
 #[cfg(not(test))]
 pub const VERSION_BOUND: Duration = Duration::from_secs(2);
@@ -339,9 +355,34 @@ pub struct CatalogQuery {
 #[derive(Clone)]
 enum RefreshResult {
     Listed(Arc<CatalogEntry>),
+    NotListed(NotListed),
+}
+
+/// A refresh that found no list to store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NotListed {
     SignedOut,
     Refused(String),
     Failed,
+}
+
+/// The last refresh that did not list, for one key and version line.
+#[derive(Clone, Debug)]
+struct Remembered {
+    key: CatalogKey,
+    /// Empty when the version request could not tell.
+    version_line: String,
+    outcome: NotListed,
+    at: Instant,
+}
+
+impl Remembered {
+    /// Does this still answer for `key` under `line`?
+    fn answers_for(&self, key: &CatalogKey, line: Option<&str>) -> bool {
+        self.at.elapsed() < NOT_LISTED_FOR
+            && self.key == *key
+            && line.is_none_or(|line| self.version_line.is_empty() || self.version_line == line)
+    }
 }
 
 type VersionFlight = Shared<BoxFuture<'static, Option<String>>>;
@@ -359,6 +400,8 @@ struct Slot {
     refresh: Option<(CatalogKey, RefreshFlight)>,
     /// The version line last validated for a key, for write-through.
     validated: Option<(CatalogKey, String)>,
+    /// The last refresh that did not list; see the module header.
+    not_listed: Option<Remembered>,
 }
 
 fn slots() -> &'static Mutex<HashMap<PathBuf, Slot>> {
@@ -531,6 +574,31 @@ fn fallback(
     }
 }
 
+/// What a read says for a refresh that did not list, whether it just ran or
+/// is remembered: the same answer either way.
+fn not_listed_read(
+    query: &CatalogQuery,
+    previous: Option<&CatalogEntry>,
+    outcome: &NotListed,
+    line: Option<String>,
+) -> CatalogRead {
+    let mut read = match outcome {
+        NotListed::SignedOut => {
+            let mut read = fallback(query, previous, CatalogReason::SignedOut);
+            read.signed_in = Some(false);
+            read
+        }
+        NotListed::Refused(detail) => {
+            let mut read = fallback(query, previous, CatalogReason::DidNotAnswer);
+            read.detail = Some(detail.clone());
+            read
+        }
+        NotListed::Failed => fallback(query, previous, CatalogReason::DidNotAnswer),
+    };
+    read.version_line = line;
+    read
+}
+
 fn is_fresh(entry: &CatalogEntry) -> bool {
     SystemTime::now()
         .duration_since(entry.fetched_at)
@@ -598,24 +666,25 @@ where
             Ok(outcome) => outcome,
             Err(_) => ReaderOutcome::Failed("timed out".into()),
         };
+        let version_line = version_line.unwrap_or_default();
         let result = match outcome {
             ReaderOutcome::Listed(models) if !models.is_empty() => {
                 RefreshResult::Listed(Arc::new(CatalogEntry {
                     key: key_owned.clone(),
-                    version_line: version_line.unwrap_or_default(),
+                    version_line: version_line.clone(),
                     fetched_at: SystemTime::now(),
                     models,
                 }))
             }
-            ReaderOutcome::Listed(_) => RefreshResult::Failed,
-            ReaderOutcome::SignedOut => RefreshResult::SignedOut,
-            ReaderOutcome::Refused(detail) => RefreshResult::Refused(detail),
+            ReaderOutcome::Listed(_) => RefreshResult::NotListed(NotListed::Failed),
+            ReaderOutcome::SignedOut => RefreshResult::NotListed(NotListed::SignedOut),
+            ReaderOutcome::Refused(detail) => RefreshResult::NotListed(NotListed::Refused(detail)),
             ReaderOutcome::Failed(detail) => {
                 tracing::debug!(
                     kind = ?key_owned.kind,
                     "the coding-agent CLI did not list its models: {detail}"
                 );
-                RefreshResult::Failed
+                RefreshResult::NotListed(NotListed::Failed)
             }
         };
         let store = {
@@ -630,12 +699,27 @@ where
             }
             match &result {
                 // An update that started while this ran owns the next answer.
-                RefreshResult::Listed(entry) if !is_updating(key_owned.kind) => {
+                _ if is_updating(key_owned.kind) => None,
+                RefreshResult::Listed(entry) => {
                     slot.entry = Some(entry.clone());
                     slot.invalidated = false;
+                    slot.not_listed = None;
                     Some(entry.clone())
                 }
-                _ => None,
+                RefreshResult::NotListed(outcome) => {
+                    // The stored list is no longer the signed-in account's:
+                    // it is `previous` from now on, never `cached`.
+                    if matches!(outcome, NotListed::SignedOut | NotListed::Refused(_)) {
+                        slot.invalidated = true;
+                    }
+                    slot.not_listed = Some(Remembered {
+                        key: key_owned.clone(),
+                        version_line,
+                        outcome: outcome.clone(),
+                        at: Instant::now(),
+                    });
+                    None
+                }
             }
         };
         if let Some(entry) = store {
@@ -693,12 +777,25 @@ where
     previous();
     let line = version_flight(&path, &key).await;
 
-    let (entry, invalidated) = {
+    let forced = forced_refresh();
+    let (entry, invalidated, remembered) = {
         let mut slots = lock(slots());
         let slot = slots.entry(path.clone()).or_default();
-        (slot.entry.clone(), slot.invalidated)
+        let remembered = slot
+            .not_listed
+            .clone()
+            .filter(|remembered| !forced && remembered.answers_for(&key, line.as_deref()));
+        (slot.entry.clone(), slot.invalidated, remembered)
     };
-    let forced = forced_refresh();
+
+    // A refresh for this key and line found the account signed out or
+    // refused, moments ago: say so again rather than ask again.
+    if let Some(remembered) = &remembered {
+        if remembered.outcome != NotListed::Failed {
+            return not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
+        }
+    }
+
     let hit = entry.as_deref().filter(|entry| {
         !forced
             && !invalidated
@@ -714,12 +811,20 @@ where
         read.version_line = line
             .clone()
             .or_else(|| Some(entry.version_line.clone()).filter(|line| !line.is_empty()));
-        if !is_fresh(entry) {
+        // A stale entry whose last refresh failed is served as it is until
+        // the failure is [`NOT_LISTED_FOR`] old; then it is asked again.
+        if !is_fresh(entry) && remembered.is_none() {
             // Driven by its own task: nothing here waits for it.
             let _behind = refresh_flight(&path, &key, line, reader);
             read.refreshing = true;
         }
         return read;
+    }
+
+    // The CLI failed for this key and line moments ago: no new child, and no
+    // wait for one.
+    if let Some(remembered) = &remembered {
+        return not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
     }
 
     let flight = refresh_flight(&path, &key, line.clone(), reader);
@@ -730,22 +835,8 @@ where
             read.version_line = line;
             read
         }
-        Ok(RefreshResult::SignedOut) => {
-            let mut read = fallback(query, entry.as_deref(), CatalogReason::SignedOut);
-            read.signed_in = Some(false);
-            read.version_line = line;
-            read
-        }
-        Ok(RefreshResult::Refused(detail)) => {
-            let mut read = fallback(query, entry.as_deref(), CatalogReason::DidNotAnswer);
-            read.detail = Some(detail);
-            read.version_line = line;
-            read
-        }
-        Ok(RefreshResult::Failed) => {
-            let mut read = fallback(query, entry.as_deref(), CatalogReason::DidNotAnswer);
-            read.version_line = line;
-            read
+        Ok(RefreshResult::NotListed(outcome)) => {
+            not_listed_read(query, entry.as_deref(), &outcome, line)
         }
         Err(_) => {
             let mut read = fallback(query, entry.as_deref(), CatalogReason::Refreshing);
@@ -793,12 +884,62 @@ pub fn is_current(
     let mut slots = lock(slots());
     let slot = slots.entry(path.clone()).or_default();
     ensure_loaded(slot, &path, kind);
+    entry_is_current(slot, &key, version_line)
+}
+
+fn entry_is_current(slot: &Slot, key: &CatalogKey, version_line: Option<&str>) -> bool {
     !slot.invalidated
         && slot.entry.as_ref().is_some_and(|entry| {
-            entry.key == key
+            entry.key == *key
                 && version_line
                     .is_none_or(|line| entry.version_line.is_empty() || entry.version_line == line)
         })
+}
+
+/// Should `GET /coding_agents/status` start a refresh behind its answer? Only
+/// when the entry is not current ([`is_current`]) AND no refresh for this key
+/// and version line failed, was refused or found the CLI signed out in the last
+/// [`NOT_LISTED_FOR`]: a CLI with no `model/list`, or a silent one, is never
+/// current, and without the second half every status request started another
+/// child. No spawn. `false` while an update runs or when the binary cannot be
+/// read, since a read would start nothing then either.
+pub fn needs_refresh(
+    kind: CodingAgentKind,
+    exe: &Path,
+    profile_home: Option<&Path>,
+    version_line: Option<&str>,
+) -> bool {
+    if is_updating(kind) {
+        return false;
+    }
+    let Ok(key) = CatalogKey::read(kind, exe, profile_home) else {
+        return false;
+    };
+    let path = disk_path(kind, profile_home);
+    let mut slots = lock(slots());
+    let slot = slots.entry(path.clone()).or_default();
+    ensure_loaded(slot, &path, kind);
+    let remembered = slot
+        .not_listed
+        .as_ref()
+        .is_some_and(|remembered| remembered.answers_for(&key, version_line));
+    !entry_is_current(slot, &key, version_line) && !remembered
+}
+
+/// A sign-in probe that started at `since` found this CLI signed in to a
+/// subscription. A signed-out answer remembered from before then is over, so
+/// the next read asks the CLI again. The status route calls it, which is how a
+/// person's "Check again" after signing in shows the account's list at once.
+pub fn observed_signed_in(kind: CodingAgentKind, profile_home: Option<&Path>, since: Instant) {
+    let path = disk_path(kind, profile_home);
+    let mut slots = lock(slots());
+    if let Some(slot) = slots.get_mut(&path) {
+        if slot.not_listed.as_ref().is_some_and(|remembered| {
+            remembered.outcome == NotListed::SignedOut && remembered.at < since
+        }) {
+            slot.not_listed = None;
+        }
+    }
 }
 
 /// A turn's own `model/list` answer, from an account check that passed, stored
@@ -834,6 +975,7 @@ pub fn write_through(
         });
         slot.entry = Some(entry.clone());
         slot.invalidated = false;
+        slot.not_listed = None;
         entry
     };
     write_disk(&path, &entry);
@@ -848,6 +990,7 @@ pub fn invalidate_for(kind: CodingAgentKind, profile_home: Option<&Path>) {
     // Loaded first, so a disk copy read later is not served as fresh.
     ensure_loaded(slot, &path, kind);
     slot.invalidated = true;
+    slot.not_listed = None;
 }
 
 /// Every entry of `kind`, every profile, refreshes on its next read.
@@ -869,6 +1012,7 @@ pub fn invalidate_kind(kind: CodingAgentKind) {
             .is_some_and(|entry| entry.key.kind == kind);
         if named || held {
             slot.invalidated = true;
+            slot.not_listed = None;
         }
     }
 }
@@ -897,10 +1041,12 @@ pub fn begin_update(kind: CodingAgentKind) -> Option<UpdateGuard> {
     claimed.then(|| UpdateGuard { kind })
 }
 
-/// Make every entry in memory look `by` older. A test seam for the stale path.
+/// Make the entry for this provider and profile look `by` older. A test seam
+/// for the stale path, scoped to one slot so tests running in parallel do not
+/// age each other's entries.
 #[doc(hidden)]
-pub fn age_entries_for_tests(by: Duration) {
-    for slot in lock(slots()).values_mut() {
+pub fn age_entries_for_tests(kind: CodingAgentKind, profile_home: Option<&Path>, by: Duration) {
+    if let Some(slot) = lock(slots()).get_mut(&disk_path(kind, profile_home)) {
         if let Some(entry) = &slot.entry {
             let mut aged = (**entry).clone();
             aged.fetched_at = aged
@@ -908,6 +1054,22 @@ pub fn age_entries_for_tests(by: Duration) {
                 .checked_sub(by)
                 .unwrap_or(SystemTime::UNIX_EPOCH);
             slot.entry = Some(Arc::new(aged));
+        }
+    }
+}
+
+/// Make the remembered refresh that did not list for this provider and
+/// profile look `by` older. A test seam for the end of [`NOT_LISTED_FOR`],
+/// scoped to one slot like [`age_entries_for_tests`].
+#[doc(hidden)]
+pub fn age_not_listed_for_tests(kind: CodingAgentKind, profile_home: Option<&Path>, by: Duration) {
+    if let Some(slot) = lock(slots()).get_mut(&disk_path(kind, profile_home)) {
+        if let Some(remembered) = slot.not_listed.take() {
+            // An instant that cannot go back that far is as good as expired.
+            slot.not_listed = remembered
+                .at
+                .checked_sub(by)
+                .map(|at| Remembered { at, ..remembered });
         }
     }
 }
@@ -1195,7 +1357,11 @@ mod tests {
                 listed(count.clone(), vec![model("sol", true)]),
             )
             .await;
-            age_entries_for_tests(FRESH_FOR + Duration::from_secs(1));
+            age_entries_for_tests(
+                CodingAgentKind::ClaudeCode,
+                Some(&fake.profile),
+                FRESH_FOR + Duration::from_secs(1),
+            );
             let stale = read(
                 &fake.query(),
                 listed(
@@ -1390,6 +1556,322 @@ mod tests {
                 Some("codex-cli 1.0.0")
             ));
             let _ = std::fs::remove_file(disk_path(kind, profile));
+        }
+
+        /// A reader that counts its runs and answers `outcome`.
+        fn answering(
+            count: Arc<AtomicUsize>,
+            outcome: ReaderOutcome,
+        ) -> impl FnOnce() -> BoxFuture<'static, ReaderOutcome> {
+            move || {
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    outcome
+                }
+                .boxed()
+            }
+        }
+
+        /// Review finding (a): a stale entry whose account has signed out. The
+        /// refresh behind the stale read finds the CLI signed out; every later
+        /// read inside the window must say so, from the last sign-in's list,
+        /// and start nothing. Before the fix the sign-out was dropped, the
+        /// entry stayed `cached` and signed in, and each read started another
+        /// refresh.
+        #[tokio::test]
+        async fn a_stale_entry_whose_account_signed_out_says_so_and_asks_once() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let kind = CodingAgentKind::ClaudeCode;
+            let profile = Some(fake.profile.as_path());
+            let count = Arc::new(AtomicUsize::new(0));
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("nova", true)]),
+            )
+            .await;
+            age_entries_for_tests(
+                CodingAgentKind::ClaudeCode,
+                Some(&fake.profile),
+                FRESH_FOR + Duration::from_secs(1),
+            );
+            let stale = read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::SignedOut),
+            )
+            .await;
+            assert_eq!(stale.source, CatalogSource::Cached);
+            assert!(stale.refreshing);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+
+            for _ in 0..3 {
+                let out = read(
+                    &fake.query(),
+                    answering(count.clone(), ReaderOutcome::SignedOut),
+                )
+                .await;
+                assert_eq!(out.source, CatalogSource::Previous);
+                assert_eq!(out.reason, Some(CatalogReason::SignedOut));
+                assert_eq!(out.signed_in, Some(false));
+                assert!(!out.refreshing);
+                assert_eq!(ids(&out.models), ["nova"]);
+            }
+            assert_eq!(
+                count.load(Ordering::SeqCst),
+                2,
+                "no refresh inside the window"
+            );
+            assert!(!needs_refresh(kind, &fake.exe, profile, None));
+
+            // Once the window is over the CLI is asked again.
+            age_not_listed_for_tests(kind, profile, NOT_LISTED_FOR + Duration::from_secs(1));
+            let again = read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::SignedOut),
+            )
+            .await;
+            assert_eq!(again.reason, Some(CatalogReason::SignedOut));
+            assert_eq!(count.load(Ordering::SeqCst), 3);
+            let _ = std::fs::remove_file(disk_path(kind, profile));
+        }
+
+        /// Review finding (a), the refused half: an account the provider
+        /// refuses is reported from the stale entry's next read, with the
+        /// provider's sentence, and `refused()` sees it.
+        #[tokio::test]
+        async fn a_stale_entry_whose_account_is_refused_says_why() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let count = Arc::new(AtomicUsize::new(0));
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("nova", true)]),
+            )
+            .await;
+            age_entries_for_tests(
+                CodingAgentKind::ClaudeCode,
+                Some(&fake.profile),
+                FRESH_FOR + Duration::from_secs(1),
+            );
+            read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Refused("an API key".into())),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let out = read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Refused("an API key".into())),
+            )
+            .await;
+            assert_eq!(out.source, CatalogSource::Previous);
+            assert_eq!(out.reason, Some(CatalogReason::DidNotAnswer));
+            assert_eq!(out.refused(), Some("an API key"));
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+            let _ =
+                std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
+        }
+
+        /// Review finding (b): a CLI that never lists (an old one with no
+        /// `model/list`, or a silent one) is never current. Inside the window
+        /// a read answers at once from the remembered failure without starting
+        /// or waiting for a child, and the status route's question says no.
+        #[tokio::test]
+        async fn a_cli_that_does_not_list_is_asked_once_per_window() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let kind = CodingAgentKind::ClaudeCode;
+            let profile = Some(fake.profile.as_path());
+            let count = Arc::new(AtomicUsize::new(0));
+            assert!(needs_refresh(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
+            let first = read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Failed("no model/list".into())),
+            )
+            .await;
+            assert_eq!(first.source, CatalogSource::Bundled);
+            assert_eq!(first.reason, Some(CatalogReason::DidNotAnswer));
+            assert!(!needs_refresh(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
+            assert!(!is_current(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
+
+            // A reader that would hang: a read that started it would wait the
+            // whole bound and count it.
+            let slow = Arc::new(AtomicUsize::new(0));
+            let reads = (0..3).map(|_| {
+                let slow = slow.clone();
+                let query = fake.query();
+                async move {
+                    with_wait(Duration::from_secs(30), async {
+                        read(&query, move || async move {
+                            slow.fetch_add(1, Ordering::SeqCst);
+                            tokio::time::sleep(Duration::from_secs(60)).await;
+                            ReaderOutcome::Failed("silent".into())
+                        })
+                        .await
+                    })
+                    .await
+                }
+            });
+            let started = std::time::Instant::now();
+            let results = futures::future::join_all(reads).await;
+            assert!(started.elapsed() < Duration::from_secs(25));
+            for out in results {
+                assert_eq!(out.source, CatalogSource::Bundled);
+                assert_eq!(out.reason, Some(CatalogReason::DidNotAnswer));
+                assert!(!out.refreshing);
+            }
+            assert_eq!(slow.load(Ordering::SeqCst), 0);
+
+            // Another version line is another question.
+            assert!(needs_refresh(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 2.0.0")
+            ));
+
+            age_not_listed_for_tests(kind, profile, NOT_LISTED_FOR + Duration::from_secs(1));
+            assert!(needs_refresh(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
+            let later = read(
+                &fake.query(),
+                answering(
+                    count.clone(),
+                    ReaderOutcome::Listed(vec![model("sol", true)]),
+                ),
+            )
+            .await;
+            assert_eq!(later.source, CatalogSource::Live);
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+            assert!(!needs_refresh(
+                kind,
+                &fake.exe,
+                profile,
+                Some("codex-cli 1.0.0")
+            ));
+            let _ = std::fs::remove_file(disk_path(kind, profile));
+        }
+
+        /// A stale entry whose refresh failed is still this binary's list: it
+        /// is served as `cached`, with no new refresh until the failure is a
+        /// window old.
+        #[tokio::test]
+        async fn a_stale_entry_whose_refresh_failed_is_served_without_a_new_child() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let count = Arc::new(AtomicUsize::new(0));
+            read(
+                &fake.query(),
+                listed(count.clone(), vec![model("nova", true)]),
+            )
+            .await;
+            age_entries_for_tests(
+                CodingAgentKind::ClaudeCode,
+                Some(&fake.profile),
+                FRESH_FOR + Duration::from_secs(1),
+            );
+            read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Failed("timed out".into())),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let out = read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Failed("timed out".into())),
+            )
+            .await;
+            assert_eq!(out.source, CatalogSource::Cached);
+            assert_eq!(out.signed_in, Some(true));
+            assert!(!out.refreshing);
+            assert_eq!(ids(&out.models), ["nova"]);
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+            let _ =
+                std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
+        }
+
+        /// A person who signs in and presses "Check again": the status probe
+        /// saw the sign-in after the remembered sign-out, so the sign-out ends
+        /// and the next read asks the CLI. A probe that started before the
+        /// sign-out was recorded ends nothing.
+        #[tokio::test]
+        async fn a_sign_in_the_status_probe_saw_ends_a_remembered_sign_out() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let kind = CodingAgentKind::ClaudeCode;
+            let profile = Some(fake.profile.as_path());
+            let count = Arc::new(AtomicUsize::new(0));
+            let before = Instant::now();
+            read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::SignedOut),
+            )
+            .await;
+            assert!(!needs_refresh(kind, &fake.exe, profile, None));
+            observed_signed_in(kind, profile, before);
+            assert!(!needs_refresh(kind, &fake.exe, profile, None));
+            observed_signed_in(kind, profile, Instant::now());
+            assert!(needs_refresh(kind, &fake.exe, profile, None));
+            let out = read(
+                &fake.query(),
+                answering(
+                    count.clone(),
+                    ReaderOutcome::Listed(vec![model("sol", true)]),
+                ),
+            )
+            .await;
+            assert_eq!(out.source, CatalogSource::Live);
+            assert_eq!(out.signed_in, Some(true));
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+            let _ = std::fs::remove_file(disk_path(kind, profile));
+        }
+
+        /// The person's explicit `?refresh=true` asks the CLI even inside the
+        /// window; a failed turn ([`invalidate_for`]) ends the window too.
+        #[tokio::test]
+        async fn a_forced_refresh_or_a_failed_turn_ends_a_remembered_failure() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let count = Arc::new(AtomicUsize::new(0));
+            read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Failed("silent".into())),
+            )
+            .await;
+            let forced = with_forced_refresh(read(
+                &fake.query(),
+                answering(count.clone(), ReaderOutcome::Failed("silent".into())),
+            ))
+            .await;
+            assert_eq!(forced.reason, Some(CatalogReason::DidNotAnswer));
+            assert_eq!(count.load(Ordering::SeqCst), 2);
+            invalidate_for(CodingAgentKind::ClaudeCode, Some(&fake.profile));
+            let out = read(
+                &fake.query(),
+                answering(
+                    count.clone(),
+                    ReaderOutcome::Listed(vec![model("sol", true)]),
+                ),
+            )
+            .await;
+            assert_eq!(out.source, CatalogSource::Live);
+            assert_eq!(count.load(Ordering::SeqCst), 3);
+            let _ =
+                std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
         }
     }
 }

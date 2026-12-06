@@ -11,7 +11,7 @@
 //!
 //! * `GET /coding_agents/status`: install and sign-in state. Starts a model-list
 //!   refresh (not awaited) for an installed, signed-in CLI whose list was read
-//!   under another version or never.
+//!   under another version or never, and whose last refresh did not just fail.
 //! * `GET /coding_agents/{provider}/catalog`: the model list with where it came
 //!   from and why (`?refresh=true` asks the CLI again). The desktop's pickers
 //!   read it for a coding agent whose provider declares a live list.
@@ -79,27 +79,36 @@ pub struct CodingAgentUpdateResponse {
     ),
 )]
 async fn coding_agents_status() -> Json<CodingAgentStatusResponse> {
+    let probed_at = std::time::Instant::now();
     let agents = discovery::probe_all().await;
-    refresh_stale_catalogs(&agents);
+    refresh_stale_catalogs(&agents, probed_at);
     Json(CodingAgentStatusResponse { agents })
 }
 
 /// Start a list refresh, not awaited, for every installed and signed-in CLI
-/// whose list was read under another binary or version, or never. The status
-/// answer does not wait, and the next picker opens on the new list.
-fn refresh_stale_catalogs(agents: &[AgentAvailability]) {
+/// whose list was read under another binary or version, or never, unless a
+/// refresh for that binary and version did not list in the last
+/// [`catalog::NOT_LISTED_FOR`] (`catalog::needs_refresh`): a CLI with no
+/// `model/list`, or a silent one, would otherwise start a child on every status
+/// request. The status answer does not wait, and the next picker opens on the
+/// new list. A probe that started at `probed_at` and saw a subscription sign-in
+/// first ends a sign-out the catalog remembered from before it, which is what
+/// makes "Check again" after signing in show the account's list at once.
+fn refresh_stale_catalogs(agents: &[AgentAvailability], probed_at: std::time::Instant) {
     for agent in agents {
         let Some(path) = agent.path.as_deref() else {
             continue;
         };
-        if !agent.auth.is_subscription()
-            || catalog::is_current(
-                agent.kind,
-                FsPath::new(path),
-                None,
-                agent.version.as_deref(),
-            )
-        {
+        if !agent.auth.is_subscription() {
+            continue;
+        }
+        catalog::observed_signed_in(agent.kind, None, probed_at);
+        if !catalog::needs_refresh(
+            agent.kind,
+            FsPath::new(path),
+            None,
+            agent.version.as_deref(),
+        ) {
             continue;
         }
         let provider_id = agent.provider_id.clone();
