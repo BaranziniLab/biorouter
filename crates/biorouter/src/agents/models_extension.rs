@@ -8,6 +8,10 @@
 //! chat, only where a host is installed, and `models__change` only where the host makes changes
 //! and a person's proof can be obtained, so its cards can be approved.
 //!
+//! By identity, never by name (`person_tools`): the rule speaks only for a chat that holds this
+//! capability's own client. A person may have an extension of their own keyed `models`; its
+//! `models__` tools are its own, listed and run in every chat as any extension's are.
+//!
 //! Every call goes to the installed [`ModelSetupHost`] (`model_setup::tool_host`): the daemon's
 //! answers both tools; an in-process CLI session's only reads.
 
@@ -42,8 +46,6 @@ pub const READ_TOOL: &str = "models__read";
 /// The change tool, as the model calls it. Every action waits for the person's card.
 pub const CHANGE_TOOL: &str = "models__change";
 
-const TOOL_PREFIX: &str = "models__";
-
 /// Said where the chat is not a person's own (a subagent, a scheduled run, an app's chat).
 pub(crate) const NOT_A_PERSONS_CHAT: &str =
     "Model setup is available only in your own chats. Use the Models page instead.";
@@ -64,7 +66,8 @@ Model setup lets you see and set up the person's models from this chat.
 - After switch_chat, finish your reply; the new model answers the next message.
 - If models__change is not offered, say where setup works: the Models page in the Biorouter app (or in this browser when Biorouter runs in one), or biorouter models setup <provider> in a terminal.";
 
-/// Which `models__` tools a chat is offered, sampled once by each reader.
+/// Which of Model setup's tools a chat that holds its own client is offered, sampled once by
+/// each reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ModelsToolStanding {
     /// A person's own chat ([`crate::agents::person_chat::is_persons_chat`]).
@@ -77,9 +80,9 @@ pub(crate) struct ModelsToolStanding {
 
 impl ModelsToolStanding {
     /// Whether the chat is offered `name` (prefixed). Tools of other extensions are not this
-    /// rule's.
+    /// rule's; in a chat that holds Model setup's own client, every `models__` tool is its.
     pub fn offers(&self, name: &str) -> bool {
-        if !name.starts_with(TOOL_PREFIX) {
+        if !PersonCapability::Models.owns_tool(name) {
             return true;
         }
         let offer = PersonCapability::Models.offer(self.persons_chat, self.host, self.changes);
@@ -135,21 +138,35 @@ pub(crate) async fn standing_for(
     .await
 }
 
-/// The roster's standing: `None` when `tools` holds no `models__` tool, so a chat without the
-/// capability pays nothing.
+/// Whether this chat's `models__` tools are Model setup's: it holds the capability's own client
+/// ([`ExtensionManager::own_person_clients`]). Where it does not, a tool of such a name is
+/// served by an extension of the person's own, and nothing here speaks for it.
+async fn holds_own_client(extensions: &ExtensionManager) -> bool {
+    extensions
+        .own_person_clients()
+        .await
+        .contains(&PersonCapability::Models)
+}
+
+/// The roster's standing: `None` when `tools` holds none of Model setup's tools, so a chat
+/// without the capability pays nothing, and a chat with an extension of the person's own keyed
+/// `models` keeps every tool of it.
 async fn roster_standing(
     extensions: &ExtensionManager,
     session_id: &str,
     tools: &[Tool],
 ) -> Option<ModelsToolStanding> {
-    if !tools.iter().any(|tool| tool.name.starts_with(TOOL_PREFIX)) {
+    let named = tools
+        .iter()
+        .any(|tool| PersonCapability::Models.owns_tool(&tool.name));
+    if !named || !holds_own_client(extensions).await {
         return None;
     }
     Some(standing_for(extensions, session_id).await)
 }
 
-/// `tools` without the `models__` tools the chat is not offered, for `GET /agent/tools`, by the
-/// rule the model's own list follows.
+/// `tools` without the tools of Model setup's the chat is not offered, for `GET /agent/tools`,
+/// by the rule the model's own list follows.
 pub async fn offered_models_tools(
     extensions: &ExtensionManager,
     session_id: &str,
@@ -164,14 +181,15 @@ pub async fn offered_models_tools(
         .collect()
 }
 
-/// The sentence a `models__` tool this chat is not offered is refused with at dispatch, or
-/// `None`. Any other tool costs nothing here.
+/// The sentence a tool of Model setup's this chat is not offered is refused with at dispatch,
+/// or `None`. Any other tool costs nothing here, and one an extension of the person's own keyed
+/// `models` serves is never refused.
 pub(crate) async fn dispatch_refusal(
     extensions: &ExtensionManager,
     session_id: &str,
     name: &str,
 ) -> Option<&'static str> {
-    if !name.starts_with(TOOL_PREFIX) {
+    if !PersonCapability::Models.owns_tool(name) || !holds_own_client(extensions).await {
         return None;
     }
     standing_for(extensions, session_id).await.refusal(name)
@@ -427,6 +445,100 @@ mod tests {
             Some(NO_CHANGES_HERE)
         );
         assert_eq!(standing(true, true, true).refusal(CHANGE_TOOL), None);
+    }
+
+    /// By identity, never by name. In a chat Model setup is not for (a subagent's, a scheduled
+    /// run's, and here any chat, since no host is installed) its own client's tools leave the
+    /// list and a call to one is refused. An extension of the person's own keyed `models`
+    /// serves tools of the very same names: the list keeps them, the one Model setup does not
+    /// have included, and dispatch runs them.
+    #[tokio::test]
+    async fn an_extension_of_the_persons_own_keyed_models_keeps_its_tools_everywhere() {
+        use crate::agents::person_tools::test_clients::{load, own_client, persons_own, RAN};
+        use crate::session::session_manager::SessionType;
+
+        const MODELS: PersonCapability = PersonCapability::Models;
+        let roster = || -> Vec<Tool> {
+            [READ_TOOL, CHANGE_TOOL, "models__other", "developer__shell"]
+                .map(|name| Tool::new(name, "a tool", JsonObject::new()))
+                .into()
+        };
+        for session_type in [
+            SessionType::User,
+            SessionType::SubAgent,
+            SessionType::Scheduled,
+        ] {
+            for theirs in [true, false] {
+                let what = format!("{session_type:?}, theirs: {theirs}");
+                let dir = tempfile::tempdir().unwrap();
+                let manager = Arc::new(ExtensionManager::new_without_provider(
+                    dir.path().to_path_buf(),
+                ));
+                let session = manager
+                    .get_context()
+                    .session_manager
+                    .create_session(dir.path().to_path_buf(), "a chat".into(), session_type)
+                    .await
+                    .unwrap();
+                let config = if theirs {
+                    persons_own(MODELS)
+                } else {
+                    own_client(MODELS)
+                };
+                load(&manager, MODELS, config).await;
+
+                let offered: Vec<String> = tool_host::with_host_for_tests(
+                    None,
+                    offered_models_tools(&manager, &session.id, roster()),
+                )
+                .await
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect();
+                let kept: Vec<String> = roster()
+                    .into_iter()
+                    .map(|tool| tool.name.to_string())
+                    .filter(|name| theirs || !name.starts_with("models__"))
+                    .collect();
+                assert_eq!(offered, kept, "{what}");
+
+                for tool in [READ_TOOL, CHANGE_TOOL] {
+                    let ran: anyhow::Result<CallToolResult> =
+                        tool_host::with_host_for_tests(None, async {
+                            let call = manager
+                                .dispatch_tool_call(
+                                    &session.id,
+                                    rmcp::model::CallToolRequestParams {
+                                        meta: None,
+                                        task: None,
+                                        name: tool.into(),
+                                        arguments: None,
+                                    },
+                                    crate::privacy::CallCapability::for_test(
+                                        crate::privacy::ProviderTier::Private,
+                                        true,
+                                    ),
+                                    CancellationToken::new(),
+                                )
+                                .await?;
+                            Ok(call.result.await?)
+                        })
+                        .await;
+                    match ran {
+                        Ok(result) if theirs => assert_eq!(
+                            result.content[0].as_text().map(|text| text.text.as_str()),
+                            Some(RAN),
+                            "{what} {tool}"
+                        ),
+                        Err(refusal) if !theirs => assert!(
+                            [NO_HOST, NOT_A_PERSONS_CHAT].contains(&refusal.to_string().as_str()),
+                            "{what} {tool}: {refusal}"
+                        ),
+                        other => panic!("{what} {tool}: {other:?}"),
+                    }
+                }
+            }
+        }
     }
 
     /// A runtime because the session store opens its pool on one.
