@@ -270,10 +270,7 @@ impl ValueType {
             }),
             ValueType::Shortcut => value.is_null() || value.as_str().is_some_and(is_shortcut),
             ValueType::List { max_items, item } => value.as_array().is_some_and(|items| {
-                items.len() <= *max_items
-                    && items
-                        .iter()
-                        .all(|entry| entry.as_str().is_some_and(|text| item.accepts(text)))
+                items.len() <= *max_items && items.iter().all(|entry| item.accepts_value(entry))
             }),
             ValueType::Limit { units } => {
                 value.is_null()
@@ -326,18 +323,35 @@ pub enum ListItem {
     Command,
     Path,
     FileName,
+    /// One done gate check, an object the done gate reads as
+    /// [`SuccessCheck`](crate::agents::types::SuccessCheck): `{"type": "shell", "command": …}`,
+    /// `output_contains` (`command`, `substring`), `file_exists` or `file_non_empty` (`path`),
+    /// or `json_schema` (`path`, `schema`).
+    SuccessCheck,
 }
 
 impl ListItem {
+    /// Whether one list item has this kind's shape. A command, path or file name is a string
+    /// ([`ListItem::accepts`]); a success check is an object that deserializes as the done gate
+    /// reads it, carries no field its kind does not have, and whose command, path and text are
+    /// each one line.
+    pub fn accepts_value(self, item: &Value) -> bool {
+        match self {
+            ListItem::SuccessCheck => accepts_success_check(item),
+            _ => item.as_str().is_some_and(|text| self.accepts(text)),
+        }
+    }
+
     /// Whether one item has this kind's shape, so a list cannot hold prose: a file name is one
     /// name with no folder, space or control character; a path or a command is one line. None
     /// may be blank. Paths and commands are `sensitive_value` (census), so the model never reads
-    /// one back.
+    /// one back. A success check is an object, never a string.
     pub fn accepts(self, text: &str) -> bool {
         if text.trim().is_empty() {
             return false;
         }
         match self {
+            ListItem::SuccessCheck => false,
             ListItem::FileName => {
                 text.len() <= 128
                     && text != "."
@@ -351,6 +365,41 @@ impl ListItem {
             ListItem::Path | ListItem::Command => {
                 text.len() <= 4096 && !text.chars().any(char::is_control)
             }
+        }
+    }
+}
+
+/// One done gate check as `done_gate.rs` reads `BIOROUTER_DONE_GATE_CHECKS`
+/// (`get_param::<Vec<SuccessCheck>>`): it must deserialize, name only its kind's fields (serde
+/// would ignore an extra one, so prose could ride along), and keep its command, path and
+/// substring to one line, as a command list's item is. A JSON schema is an object.
+fn accepts_success_check(item: &Value) -> bool {
+    use crate::agents::types::SuccessCheck;
+
+    let Some(object) = item.as_object() else {
+        return false;
+    };
+    let Ok(check) = serde_json::from_value::<SuccessCheck>(item.clone()) else {
+        return false;
+    };
+    let Ok(Value::Object(canonical)) = serde_json::to_value(&check) else {
+        return false;
+    };
+    let fields = |map: &serde_json::Map<String, Value>| -> BTreeSet<String> {
+        map.keys().filter(|key| *key != "type").cloned().collect()
+    };
+    if fields(object) != fields(&canonical) {
+        return false;
+    }
+    let line = |text: &str| ListItem::Command.accepts(text);
+    match &check {
+        SuccessCheck::Shell { command } => line(command),
+        SuccessCheck::OutputContains { command, substring } => line(command) && line(substring),
+        SuccessCheck::FileExists { path } | SuccessCheck::FileNonEmpty { path } => {
+            ListItem::Path.accepts(path)
+        }
+        SuccessCheck::JsonSchema { path, schema } => {
+            ListItem::Path.accepts(path) && schema.is_object()
         }
     }
 }

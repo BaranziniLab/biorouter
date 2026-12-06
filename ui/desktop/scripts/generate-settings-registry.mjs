@@ -194,6 +194,10 @@ function valuesText(entry) {
     case 'shortcut':
       return 'a keyboard shortcut';
     case 'list':
+      // A done gate check is an object the done gate reads as `SuccessCheck`, not a string.
+      if (type.item === 'success_check') {
+        return 'a list of checks, each `shell` or `output_contains` (a command), or `file_exists`, `file_non_empty` or `json_schema` (a path)';
+      }
       return `a list of ${type.item.replace('_', ' ')}s`;
     case 'limit':
       return `a limit in ${type.units.join(' or ')}`;

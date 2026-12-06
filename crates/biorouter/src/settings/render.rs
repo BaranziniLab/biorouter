@@ -139,6 +139,14 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             super::registry::ListItem::Command => "a list of commands".into(),
             super::registry::ListItem::Path => "a list of folders".into(),
             super::registry::ListItem::FileName => "a list of file names".into(),
+            super::registry::ListItem::SuccessCheck => concat!(
+                "a list of checks, each one of {\"type\": \"shell\", \"command\"}, ",
+                "{\"type\": \"output_contains\", \"command\", \"substring\"}, ",
+                "{\"type\": \"file_exists\", \"path\"}, ",
+                "{\"type\": \"file_non_empty\", \"path\"} or ",
+                "{\"type\": \"json_schema\", \"path\", \"schema\"}"
+            )
+            .into(),
         },
         ValueType::Limit { units } => format!(
             "{} or none",
@@ -423,6 +431,9 @@ pub fn example_payload(entry: &Entry) -> Option<String> {
             super::registry::ListItem::Command => json!(["cargo test"]),
             super::registry::ListItem::Path => json!(["/opt/tools/bin"]),
             super::registry::ListItem::FileName => json!([".biorouterhints", "AGENTS.md"]),
+            super::registry::ListItem::SuccessCheck => {
+                json!([{"type": "shell", "command": "cargo test"}])
+            }
         },
         ValueType::Limit { .. } => json!({"dollars": 50}),
     };

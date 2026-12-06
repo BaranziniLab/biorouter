@@ -747,6 +747,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_TOOL_OUTPUT_GUARDRAIL"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"order": ["mask", "annotate", "off"]}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -769,6 +770,7 @@
       "store": {"kind": "config", "key": "SECURITY_COMMAND_POLICY"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"order": ["on", "off"]}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -785,6 +787,7 @@
       "store": {"kind": "config", "key": "SMART_APPROVE_RISK_GRADING"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -808,6 +811,7 @@
       "store": {"kind": "config", "key": "SMART_APPROVE_RISK_THRESHOLD"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"order": ["low", "medium", "high"]}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -824,6 +828,7 @@
       "store": {"kind": "config", "key": "SMART_APPROVE_CONFIRM_UNKNOWN"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": false}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -840,6 +845,7 @@
       "store": {"kind": "config", "key": "SMART_APPROVE_JUDGE"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -856,6 +862,7 @@
       "store": {"kind": "config", "key": "PERMISSION_SCOPED_GRANTS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -872,6 +879,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_SEARCH_PATHS"},
       "scope": "machine",
       "effect": "next_session",
+      "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "any_change"},
       "surfaces": ["desktop", "served", "terminal"],
@@ -882,13 +890,14 @@
       "area": "safety",
       "group": "done_gate",
       "label": "Done gate",
-      "help": "Before a reply ends, run the check commands and keep working while they fail.",
+      "help": "Before a reply ends, run the done gate checks and keep working while they fail.",
       "words": ["done gate", "success checks", "run tests before finishing", "verify before done"],
       "type": {"kind": "bool", "on": "On", "off": "Off"},
       "default": false,
       "store": {"kind": "config", "key": "BIOROUTER_DONE_GATE"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"]
@@ -897,14 +906,15 @@
       "id": "safety.done_gate_checks",
       "area": "safety",
       "group": "done_gate",
-      "label": "Done gate check commands",
-      "help": "The commands the done gate runs.",
-      "words": ["check commands", "test command", "verification command"],
-      "type": {"kind": "list", "item": "command", "max_items": 16},
+      "label": "Done gate checks",
+      "help": "The checks the done gate runs: a command that must succeed or print some text, or a file that must exist, hold something or match a JSON schema.",
+      "words": ["check commands", "test command", "verification command", "required file", "success checks"],
+      "type": {"kind": "list", "item": "success_check", "max_items": 16},
       "default": [],
       "store": {"kind": "config", "key": "BIOROUTER_DONE_GATE_CHECKS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "any_change"},
       "surfaces": ["desktop", "served", "terminal"],
@@ -922,6 +932,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_DONE_GATE_MAX_ITERATIONS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -938,6 +949,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_DONE_GATE_TIMEOUT_SECS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -971,6 +983,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_LOOP_ARG_SIMILARITY"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1103,6 +1116,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_STALL_CHECK_AFTER"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1119,6 +1133,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_STALL_CHECK_EVERY"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1135,6 +1150,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_STALL_LIMIT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1151,6 +1167,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_STALL_MAX_FLAGS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1184,6 +1201,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_FAILURE_ERROR_SIMILARITY"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1315,6 +1333,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_PROVIDER_ERROR_RETRIES"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -1756,6 +1775,7 @@
       "store": {"kind": "extension_default", "key": "dictionary"},
       "scope": "machine",
       "effect": "new_chats",
+      "reaches": ["schedules"],
       "class": "P",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
       "surfaces": ["desktop", "served", "terminal"],
@@ -2288,6 +2308,7 @@
       "store": {"kind": "record", "record": "dictionary", "field": "agent_writes"},
       "scope": "machine",
       "effect": "now",
+      "reaches": ["schedules", "background"],
       "class": "P",
       "rule": {
         "kind": "by_direction",
@@ -2344,6 +2365,7 @@
       "store": {"kind": "record", "record": "usage", "field": "default_session", "key": "usage"},
       "scope": "machine",
       "effect": "now",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "card"},
       "surfaces": ["desktop", "served", "terminal"],
@@ -2845,6 +2867,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_POST_EDIT_DIAGNOSTICS_MAX_REFLECTIONS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2877,6 +2900,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_SUBAGENT_MAX_PENDING"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2900,6 +2924,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_DECISION_MAX_CONCURRENT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2923,6 +2948,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_DECISION_TIMEOUT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2955,6 +2981,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_SELF_CRITIQUE_MAX_PASSES"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2971,6 +2998,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_WORKFLOW_RETRY_TIMEOUT_SECONDS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -2987,6 +3015,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_WORKFLOW_ON_FAILURE_TIMEOUT_SECONDS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3003,6 +3032,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_CODING_AGENT_TURN_TIMEOUT_SECS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3019,6 +3049,7 @@
       "store": {"kind": "config", "key": "BIOROUTER_CODING_AGENT_TOOL_TIMEOUT_SECS"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3266,6 +3297,7 @@
       "store": {"kind": "config", "key": "CONTEXT_FILE_NAMES"},
       "scope": "machine",
       "effect": "new_chats",
+      "reaches": ["schedules"],
       "class": "X",
       "rule": {"kind": "any_change"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3570,6 +3602,7 @@
       "store": {"kind": "config", "key": "LLAMACPP_STARTUP_TIMEOUT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3586,6 +3619,7 @@
       "store": {"kind": "config", "key": "LLAMACPP_TIMEOUT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]
@@ -3650,6 +3684,7 @@
       "store": {"kind": "config", "key": "OLLAMA_TIMEOUT"},
       "scope": "machine",
       "effect": "next_turn",
+      "reaches": ["schedules", "background"],
       "class": "$",
       "rule": {"kind": "by_direction", "direction": "higher"},
       "surfaces": ["desktop", "served", "terminal"]

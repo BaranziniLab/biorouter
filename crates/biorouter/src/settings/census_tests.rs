@@ -2,7 +2,7 @@
 //! reads (directly or through a helper that forwards its key), it never offers a capability
 //! or destination key, sensitive entries are never plainly direct, no entry names a secret,
 //! and no built-in skill names a registry id. Beside them, every lock kind sits exactly on
-//! the entries whose door its policy narrows. Census 5 is `golden_tiers.rs`.
+//! the entries whose door its policy narrows. Census 5 is `golden_tiers_tests.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ use regex::Regex;
 use serde_json::Value;
 
 use super::registry::{
-    registry, Area, Class, ListItem, Lock, Rule, Store, Surface, Tier, ValueType,
+    registry, Area, Class, Effect, Entry, ListItem, Lock, Rule, Scope, Store, Surface, Tier,
+    ValueType,
 };
 use super::unregistered::{unregistered_reason, UNREGISTERED_CONFIG_KEYS};
 
@@ -590,7 +591,7 @@ fn item_end(source: &str, kinds: &[Lexeme], from: usize, inner: bool) -> usize {
 }
 
 /// A source file with its comments blanked and every test-only item removed, and the modules
-/// it declares test-only (`#[cfg(test)] mod golden_tiers;`), whose files are test code too.
+/// it declares test-only (`#[cfg(test)] mod golden_tiers_tests;`), whose files are test code too.
 fn without_test_code(source: &str) -> (String, Vec<String>) {
     let kinds = lex(source);
     let bytes = source.as_bytes();
@@ -1551,9 +1552,9 @@ fn the_scan_reads_rust_as_the_compiler_does() {
     }
 
     let (_, modules) = without_test_code(
-        "#[cfg(test)]\nmod golden_tiers;\n#[cfg(test)]\nmod tests { }\nmod kept;",
+        "#[cfg(test)]\nmod golden_tiers_tests;\n#[cfg(test)]\nmod tests { }\nmod kept;",
     );
-    assert_eq!(modules, vec!["golden_tiers".to_string()]);
+    assert_eq!(modules, vec!["golden_tiers_tests".to_string()]);
 }
 
 /// Across the workspace, what the scan keeps holds no test function: a test left behind is test
@@ -1862,7 +1863,7 @@ fn a_percent_round_trips_between_shown_and_stored() {
 
 /// A path or a command names the person's machine, so the model reads "set" or "not set" and
 /// never the value (DESIGN, the `sensitive_value` row of the entry table). S1's review found
-/// `safety.search_paths` without the flag.
+/// `safety.search_paths` without the flag. A done gate check holds a command or a path too.
 #[test]
 fn every_path_or_command_list_hides_its_value() {
     let shown: Vec<&str> = registry()
@@ -1872,7 +1873,7 @@ fn every_path_or_command_list_hides_its_value() {
             matches!(
                 entry.value_type,
                 Some(ValueType::List {
-                    item: ListItem::Path | ListItem::Command,
+                    item: ListItem::Path | ListItem::Command | ListItem::SuccessCheck,
                     ..
                 })
             ) && !entry.sensitive_value
@@ -1943,4 +1944,210 @@ fn no_setting_the_model_reads_back_holds_prose() {
     ])));
     assert!(!files.accepts(&serde_json::json!(["docs/AGENTS.md"])));
     assert!(!files.accepts(&serde_json::json!([".."])));
+}
+
+/// The done gate reads `BIOROUTER_DONE_GATE_CHECKS` as `Vec<SuccessCheck>`
+/// (`agents/done_gate.rs`), objects tagged by `type`. S1's round 3 review found the entry typed
+/// as a list of command strings, which the done gate fails to parse and ignores with a
+/// warning: a chat would have written checks that never run. The type, its example and every
+/// value it takes now go through `SuccessCheck`.
+#[test]
+fn the_done_gate_checks_take_what_the_done_gate_reads() {
+    use crate::agents::types::SuccessCheck;
+
+    let entry = registry()
+        .entry("safety.done_gate_checks")
+        .expect("the done gate checks entry");
+    assert!(
+        matches!(&entry.store, Store::Config { key } if key == "BIOROUTER_DONE_GATE_CHECKS"),
+        "the entry stores the key the done gate reads"
+    );
+    let value_type = entry.value_type.as_ref().expect("a settable type");
+
+    let payload: Value =
+        serde_json::from_str(&super::render::example_payload(entry).expect("an example payload"))
+            .expect("the example payload is JSON");
+    let example = payload["changes"][0]["value"].clone();
+    serde_json::from_value::<Vec<SuccessCheck>>(example.clone())
+        .unwrap_or_else(|error| panic!("the example {example} is not a list of checks: {error}"));
+    assert!(value_type.accepts(&example), "{example}");
+
+    // Every kind the done gate runs, as its own documentation writes it.
+    let kinds = serde_json::json!([
+        {"type": "shell", "command": "cargo build"},
+        {"type": "output_contains", "command": "pytest", "substring": "passed"},
+        {"type": "file_exists", "path": "out.csv"},
+        {"type": "file_non_empty", "path": "report.md"},
+        {"type": "json_schema", "path": "r.json", "schema": {"type": "object"}},
+    ]);
+    assert!(value_type.accepts(&kinds), "{kinds}");
+    let parsed: Vec<SuccessCheck> =
+        serde_json::from_value(kinds).expect("the kinds parse as the done gate reads them");
+    assert_eq!(parsed.len(), 5);
+
+    for refused in [
+        // The shape the entry had: a bare command is not a check.
+        serde_json::json!(["cargo test"]),
+        serde_json::json!([{"type": "rm", "command": "rm -rf /"}]),
+        serde_json::json!([{"command": "cargo test"}]),
+        serde_json::json!([{"type": "shell"}]),
+        serde_json::json!([{"type": "shell", "command": "  "}]),
+        serde_json::json!([{"type": "shell", "command": "cargo test\nrm -rf /"}]),
+        serde_json::json!([{"type": "file_exists", "path": "out.csv", "note": "a sentence"}]),
+        serde_json::json!([{"type": "json_schema", "path": "r.json", "schema": "object"}]),
+        serde_json::json!({"type": "shell", "command": "cargo test"}),
+    ] {
+        assert!(!value_type.accepts(&refused), "{refused}");
+    }
+    let too_many = Value::Array(vec![
+        serde_json::json!({"type": "shell", "command": "true"});
+        17
+    ]);
+    assert!(!value_type.accepts(&too_many), "seventeen checks");
+}
+
+/// The example `set` payload `describe` shows is a value its own entry takes, for every
+/// settable entry, so the model is never shown a change the type would refuse.
+#[test]
+fn every_example_payload_is_a_value_its_entry_takes() {
+    let mut wrong = Vec::new();
+    for entry in registry()
+        .settings
+        .iter()
+        .filter(|entry| entry.is_settable())
+    {
+        let Some(payload) = super::render::example_payload(entry) else {
+            wrong.push(format!("{}: no example payload", entry.id));
+            continue;
+        };
+        let payload: Value = serde_json::from_str(&payload).expect("a JSON payload");
+        let value = &payload["changes"][0]["value"];
+        let value_type = entry
+            .value_type
+            .as_ref()
+            .expect("a settable entry has a type");
+        if !value_type.accepts(value) {
+            wrong.push(format!("{}: {value}", entry.id));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "examples their own type refuses:\n{}",
+        wrong.join("\n")
+    );
+}
+
+// ------------------------------------------------------- what a loosening also reaches
+
+/// Applications read these at their own requests and nothing else does.
+const APPLICATIONS_ONLY: &str = "read only by applications, in `routes/apps.rs`, at each \
+     request an application's page makes; no chat, scheduled run or background watch reads it";
+/// Dictation starts from a person's recording.
+const A_PERSONS_RECORDING: &str = "a dictation is a recording a person makes on this \
+     computer; no scheduled run, background watch or subagent dictates";
+
+/// Entries whose rule asks before a loosening and that name no `reaches`, each with the reason
+/// no unattended work reads them. Every other such entry names what it reaches (DESIGN, the
+/// `reaches` row: "Unattended or other work the change also reaches. The card names each").
+const REACHES_NO_UNATTENDED_WORK: &[(&str, &str)] = &[
+    (
+        "approvals.max_active_agents",
+        "how many chats the server keeps loaded (`execution/manager.rs`); a scheduled run \
+         builds its own agent outside that cache, and a larger cache starts no work",
+    ),
+    ("app_sdk.pii_guardrail", APPLICATIONS_ONLY),
+    ("app_sdk.encrypted_vault", APPLICATIONS_ONLY),
+    ("app_sdk.output_retries", APPLICATIONS_ONLY),
+    ("dictation.anywhere", A_PERSONS_RECORDING),
+    ("dictation.fn_key", A_PERSONS_RECORDING),
+    ("dictation.fn_other_apps", A_PERSONS_RECORDING),
+    ("dictation.type_into_front_app", A_PERSONS_RECORDING),
+    ("dictation.history", A_PERSONS_RECORDING),
+    ("dictation.public_by_default", A_PERSONS_RECORDING),
+    (
+        "dictionary.learn_from_chats",
+        "the extractor learns only from a person's own message in a user chat \
+         (`dictation::extractor::chat_may_learn`), never from a scheduled run, a subagent or \
+         a Crew chat",
+    ),
+    (
+        "this_chat.usage_limit",
+        "the calling chat's own limit, approved in that chat; it changes no other chat, \
+         schedule or watch",
+    ),
+    (
+        "terminal.system_prompt_mode",
+        "read only when a terminal session starts (`biorouter-cli`'s `session/builder.rs`); \
+         the daemon's scheduled runs and background watches never read it",
+    ),
+];
+
+/// A rule that can ask the person before a change loosens something.
+fn asks_before_loosening(entry: &Entry) -> bool {
+    matches!(
+        entry.rule,
+        Rule::Card | Rule::AnyChange | Rule::ByDirection { .. } | Rule::CardAndOsAuth
+    )
+}
+
+/// S1's round 3 review found guardrails, Smart approval, the done gate, search paths and the
+/// App SDK asking before a loosening without saying that it also reaches scheduled runs and
+/// background work. Every entry whose rule asks before a loosening names its reach or sits in
+/// `REACHES_NO_UNATTENDED_WORK` with a reason. An exemption cannot be a machine configuration
+/// key read at the next turn or in new chats: scheduled runs and background watches start both
+/// in the daemon, so such a key always reaches them.
+#[test]
+fn every_loosening_names_the_unattended_work_it_reaches() {
+    let registry = registry();
+    let mut problems = Vec::new();
+    let mut exempt = BTreeSet::new();
+    for (id, reason) in REACHES_NO_UNATTENDED_WORK {
+        if !exempt.insert(*id) {
+            problems.push(format!("{id}: exempt twice"));
+        }
+        if reason.trim().is_empty() {
+            problems.push(format!("{id}: exempt with no reason"));
+        }
+        let Some(entry) = registry.entry(id) else {
+            problems.push(format!("{id}: exempt, and the registry has no such entry"));
+            continue;
+        };
+        if !asks_before_loosening(entry) {
+            problems.push(format!(
+                "{id}: exempt, but its rule never asks, so it needs no row"
+            ));
+        }
+        if !entry.reaches.is_empty() {
+            problems.push(format!("{id}: names its reach and is exempt too"));
+        }
+        if entry.scope == Scope::Machine
+            && matches!(entry.store, Store::Config { .. })
+            && matches!(
+                entry.effect,
+                Effect::NextTurn | Effect::NewChats | Effect::ThisChatAndNewChats
+            )
+        {
+            problems.push(format!(
+                "{id}: a machine configuration key read at the next turn or in new chats \
+                 reaches scheduled runs and background watches, which start both"
+            ));
+        }
+    }
+    for entry in &registry.settings {
+        if asks_before_loosening(entry)
+            && entry.reaches.is_empty()
+            && !exempt.contains(entry.id.as_str())
+        {
+            problems.push(format!(
+                "{}: asks before a loosening and names neither what else it reaches nor why it \
+                 reaches nothing",
+                entry.id
+            ));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "loosenings with no stated reach:\n{}",
+        problems.join("\n")
+    );
 }

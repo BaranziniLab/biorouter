@@ -13,7 +13,7 @@
 //! appliers and the journal) builds on it.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
-//! that does not read the JSON is `golden_tiers`, a test module.
+//! that does not read the JSON is `golden_tiers_tests`, a test module.
 
 pub mod effective;
 pub mod registry;
@@ -24,7 +24,7 @@ pub mod unregistered;
 #[cfg(test)]
 mod census_tests;
 #[cfg(test)]
-mod golden_tiers;
+mod golden_tiers_tests;
 #[cfg(test)]
 mod tests;
 

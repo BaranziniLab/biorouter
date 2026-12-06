@@ -143,13 +143,19 @@ fn golden_rows() -> Vec<Row> {
         row(
             "safety.done_gate_checks",
             json!([]),
-            json!(["cargo test"]),
+            json!([{"type": "shell", "command": "cargo test"}]),
             AtLeast(Card),
         ),
         row(
             "safety.done_gate_checks",
-            json!(["cargo test"]),
+            json!([{"type": "shell", "command": "cargo test"}]),
             json!([]),
+            AtLeast(Card),
+        ),
+        row(
+            "safety.done_gate_checks",
+            json!([{"type": "file_exists", "path": "out.csv"}]),
+            json!([{"type": "file_non_empty", "path": "out.csv"}]),
             AtLeast(Card),
         ),
         row(
@@ -476,6 +482,18 @@ fn the_golden_tiers_hold() {
             ));
             continue;
         };
+        // A row moves between values the entry really takes, so a type that does not match
+        // what the code reads (S1 round 3: the done gate's checks typed as plain commands)
+        // fails here rather than pinning a move nobody can make.
+        if !matches!(want, AtLeast(Refused) | Exact(Refused)) {
+            if let Some(value_type) = &entry.value_type {
+                for value in [&from, &to] {
+                    if !value_type.accepts(value) {
+                        failures.push(format!("{id}: {value} is not a value its type takes"));
+                    }
+                }
+            }
+        }
         let tier = entry.static_tier(&from, &to);
         let ok = match want {
             AtLeast(floor) => tier.at_least(floor),

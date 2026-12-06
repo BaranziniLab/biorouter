@@ -888,7 +888,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'safety.done_gate_checks': {
     area: 'safety',
-    label: 'Done gate check commands',
+    label: 'Done gate checks',
     class: 'X',
     store: {
       kind: 'config',
