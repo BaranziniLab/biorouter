@@ -15,10 +15,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use rmcp::model::{
-    NumberOrString, ProgressNotification, ProgressNotificationMethod, ProgressNotificationParam,
-    ProgressToken, ServerNotification,
+    Extensions, Meta, NumberOrString, ProgressNotification, ProgressNotificationMethod,
+    ProgressNotificationParam, ProgressToken, ServerNotification,
 };
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
@@ -26,6 +27,7 @@ use crate::pending_user_action::PendingUserActions;
 use crate::privacy::{CallCapability, ProviderTier, SessionClassification};
 use crate::session::SessionManager;
 
+use super::checks::{CheckJobView, Outcome, TargetPhase};
 use super::status::{ModelRow, RowState};
 use super::{CheckTarget, DetailStanding, KeyMap, TargetKind};
 
@@ -106,6 +108,23 @@ pub struct ModelsToolCall {
     pub progress: Option<ToolProgress>,
 }
 
+/// The `_meta` key a check's progress line carries its [`ModelProgress`] list under. The
+/// desktop's tool row draws it (`ModelCheckToolSummary.tsx`); every other client reads the line.
+pub const CHECK_PROGRESS_META: &str = "biorouter/model-check";
+
+/// How far a running check got with one model: its provider's display name, where it stands,
+/// what it is doing now ("reply") and how it came out. Never a model name, an address or a
+/// step's sentence, so it shows nothing a reduced result withholds.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ModelProgress {
+    pub name: String,
+    pub phase: TargetPhase,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+}
+
 /// Where one call's progress lines go: the live line of its tool row, as MCP progress
 /// notifications carrying the dispatch's token (`ModelsClient::register_dispatch`). A call
 /// with none (the terminal, a bridged coding agent's call, a test) shows nothing.
@@ -113,6 +132,9 @@ pub struct ModelsToolCall {
 /// Each line's `progress` is a counter that rises by one per line, with no total: the tool
 /// row shows the line with the highest count, so the newest line always wins, and the line
 /// itself says how far the check got ("Checking 2 of 4: OpenAI, reply").
+///
+/// A line may also carry its check's models ([`CHECK_PROGRESS_META`]), for a tool row that
+/// draws one line for each.
 #[derive(Clone, Debug)]
 pub struct ToolProgress {
     token: String,
@@ -129,10 +151,15 @@ impl ToolProgress {
         }
     }
 
-    /// Show `message` as the call's live line. Never waits: a full channel drops the line, and
-    /// the next one replaces it anyway.
-    pub fn say(&self, message: impl Into<String>) {
+    /// Show `message` as the call's live line, over `models`, how far its check got with each.
+    /// Never waits: a full channel drops the line, and the next one replaces it anyway.
+    pub fn say(&self, message: impl Into<String>, models: &[ModelProgress]) {
         let count = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
+        let mut extensions = Extensions::new();
+        extensions.insert(Meta(Map::from_iter([(
+            CHECK_PROGRESS_META.to_string(),
+            json!(models),
+        )])));
         let notification = ServerNotification::ProgressNotification(ProgressNotification {
             params: ProgressNotificationParam {
                 progress_token: ProgressToken(NumberOrString::String(self.token.clone().into())),
@@ -141,7 +168,7 @@ impl ToolProgress {
                 message: Some(message.into()),
             },
             method: ProgressNotificationMethod,
-            extensions: Default::default(),
+            extensions,
         });
         let _ = self.sender.try_send(notification);
     }
@@ -436,10 +463,7 @@ pub async fn checks(job_id: Option<&str>, standing: DetailStanding) -> anyhow::R
         let view = super::checks::jobs()
             .view(id)
             .ok_or_else(|| anyhow::anyhow!("No check job {id} is known."))?;
-        let map = KeyMap::load().await;
-        return Ok(serde_json::to_value(super::reduce_job(
-            view, standing, &map,
-        ))?);
+        return job_result(view, standing, &KeyMap::load().await);
     }
     let results: Vec<Value> = super::status::rows()
         .await
@@ -456,6 +480,37 @@ pub async fn checks(job_id: Option<&str>, standing: DetailStanding) -> anyhow::R
         })
         .collect();
     Ok(json!({ "results": results }))
+}
+
+/// A target's name as a chat says it: its provider's display name.
+pub fn display_name(map: &KeyMap, target: &CheckTarget) -> String {
+    map.providers()
+        .iter()
+        .find(|(metadata, _)| metadata.name == target.base_provider())
+        .map_or_else(
+            || target.base_provider().to_string(),
+            |(metadata, _)| metadata.display_name.clone(),
+        )
+}
+
+/// A check job as a tool result: reduced for `standing`, each target named by its display name
+/// beside its id, so the chat's list and the model call it what the Models page does.
+pub fn job_result(
+    view: CheckJobView,
+    standing: DetailStanding,
+    map: &KeyMap,
+) -> anyhow::Result<Value> {
+    let view = super::reduce_job(view, standing, map);
+    let mut result = serde_json::to_value(&view)?;
+    for (shown, progress) in result["targets"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(&view.targets)
+    {
+        shown["name"] = json!(display_name(map, &progress.target));
+    }
+    Ok(result)
 }
 
 /// The set-up chat targets a `check` with no targets covers.
@@ -531,8 +586,8 @@ mod tests {
     async fn each_progress_line_counts_higher_than_the_last() {
         let (sender, mut receiver) = mpsc::channel(8);
         let progress = ToolProgress::new("token-1", sender);
-        progress.say("Checking OpenAI");
-        progress.say("Checking OpenAI: reply");
+        progress.say("Checking OpenAI", &[]);
+        progress.say("Checking OpenAI: reply", &[]);
         let mut seen = Vec::new();
         while let Ok(ServerNotification::ProgressNotification(note)) = receiver.try_recv() {
             assert_eq!(

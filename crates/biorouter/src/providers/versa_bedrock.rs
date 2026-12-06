@@ -214,6 +214,17 @@ pub const VERSA_BEDROCK_KNOWN_MODELS: &[&str] = &[
 // UCSF MuleSoft Bedrock proxy. UCSF-issued access keys are signed against this
 // endpoint instead of public AWS, so this must be set for Versa Bedrock to work.
 pub const VERSA_BEDROCK_DEFAULT_ENDPOINT: &str = "https://unified-api.ucsf.edu/general/awsai";
+
+/// The endpoint `config` sends Versa's requests to: `VERSA_BEDROCK_ENDPOINT`, or UCSF's
+/// gateway. Asked by `from_env` and by a card's tier preview, as `versa_azure`'s is.
+pub(crate) fn configured_endpoint(config: &crate::config::Config) -> String {
+    config
+        .get_param::<String>("VERSA_BEDROCK_ENDPOINT")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| VERSA_BEDROCK_DEFAULT_ENDPOINT.to_string())
+}
+
 pub const VERSA_BEDROCK_DEFAULT_REGION: &str = "us-west-2";
 
 pub const VERSA_BEDROCK_DEFAULT_MAX_RETRIES: usize = 6;
@@ -282,11 +293,7 @@ impl VersaBedrockProvider {
         //
         // ⚠ Each key is a STRING LITERAL passed straight to `get_param`, as in
         // `versa_azure`, because `privacy::config_keys` scans this file for them.
-        let endpoint_url: String = config
-            .get_param::<String>("VERSA_BEDROCK_ENDPOINT")
-            .ok()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| VERSA_BEDROCK_DEFAULT_ENDPOINT.to_string());
+        let endpoint_url = configured_endpoint(config);
 
         let region: String = config
             .get_param::<String>("VERSA_BEDROCK_REGION")

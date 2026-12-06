@@ -516,7 +516,7 @@ mod tests {
             "a route is taken once"
         );
         assert!(client.take_progress(None).is_none());
-        progress.say("Checking OpenAI");
+        progress.say("Checking OpenAI", &[]);
         match first_row.try_recv() {
             Ok(ServerNotification::ProgressNotification(note)) => {
                 assert_eq!(note.params.message.as_deref(), Some("Checking OpenAI"));

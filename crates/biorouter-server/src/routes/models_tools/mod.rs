@@ -28,12 +28,14 @@ use anyhow::{anyhow, bail, Result};
 use biorouter::config::Config;
 use biorouter::conversation::message::ProviderCardLine;
 use biorouter::conversation::tool_preview::ToolPreview;
-use biorouter::model_setup::checks::{CheckJobView, TargetPhase};
+use biorouter::model_setup::checks::{CheckJobView, TargetPhase, TargetProgress};
 use biorouter::model_setup::credentials::{self, CardOutcome};
 use biorouter::model_setup::destinations::{self, Destination};
 use biorouter::model_setup::preview::PreviewAxes;
 use biorouter::model_setup::status::ModelRow;
-use biorouter::model_setup::tool_host::{self, ModelSetupHost, ModelsTool, ModelsToolCall};
+use biorouter::model_setup::tool_host::{
+    self, display_name, ModelProgress, ModelSetupHost, ModelsTool, ModelsToolCall,
+};
 use biorouter::model_setup::{self as setup, checks, CheckTarget, DetailStanding, KeyMap};
 use biorouter::pending_user_action::{
     user_proof_available, ProvenApproval, ToolApprovalRequest, UserActionOutcome, UserActionRequest,
@@ -76,6 +78,9 @@ pub(crate) const CODING_AGENT_HAS_NO_KEY: &str = "Claude Code and Codex sign in 
 /// reaches first.
 pub(crate) const OLLAMA_CLOUD_LINE: &str =
     "Ollama sends this model to ollama.com, so it is public.";
+/// Said on a card for a private provider sent to an address that is not its own.
+pub(crate) const MOVED_ADDRESS_LINE: &str =
+    "Its address is not the provider's own, so it is public.";
 
 /// The daemon's [`ModelSetupHost`].
 pub struct ChatModelsHost {
@@ -180,14 +185,11 @@ impl Known {
 
     /// The card for `model` on this provider. Its tier and institutions are the ones the
     /// model previews as ([`setup::preview::preview_axes`], metadata only), never the
-    /// provider's declared ones: an Ollama cloud tag and a moved address read Public. `until`
-    /// finishes the sentence that says when a moved address's tier is confirmed ("the chat
-    /// switches").
-    fn model_card(&self, model: &str, until: &str) -> ModelCard {
-        let destination = self.destination();
-        let axes =
-            setup::preview::preview_axes(&self.metadata, self.provider_type, model, &destination);
-        let mut line = self.line_from(destination);
+    /// provider's declared ones: an Ollama cloud tag and a moved address read Public, each with
+    /// the line that says why.
+    fn model_card(&self, model: &str) -> ModelCard {
+        let axes = setup::preview::preview_axes(&self.metadata, self.provider_type, model);
+        let mut line = self.line();
         line.tier = tier_word(axes.tier).to_string();
         if axes.tier == ProviderTier::Public {
             // A public model belongs to no institution, whatever its provider declares.
@@ -197,10 +199,8 @@ impl Known {
         if axes.cloud_model {
             lines.push(OLLAMA_CLOUD_LINE.to_string());
         }
-        if axes.confirmed_on_switch {
-            lines.push(format!(
-                "Its address is not the provider's own, so it is shown as public until {until} and Biorouter confirms its tier."
-            ));
+        if axes.moved_address {
+            lines.push(MOVED_ADDRESS_LINE.to_string());
         }
         ModelCard {
             named: lines[0].clone(),
@@ -462,13 +462,14 @@ impl ChatModelsHost {
         let deadline = tokio::time::Instant::now() + within_call(CHECK_WAIT);
         let finished = jobs.wait(&id);
         tokio::pin!(finished);
-        let mut shown: Option<String> = None;
+        let mut shown = None;
         let view = loop {
             if let (Some(progress), Some(view)) = (&call.progress, jobs.view(&id)) {
-                let line = progress_line(&view, |target| display_name(&map, target));
-                if shown.as_deref() != Some(line.as_str()) {
-                    progress.say(line.clone());
-                    shown = Some(line);
+                let name = |target: &CheckTarget| display_name(&map, target);
+                let now = (progress_line(&view, name), progress_models(&view, name));
+                if shown.as_ref() != Some(&now) {
+                    progress.say(now.0.clone(), &now.1);
+                    shown = Some(now);
                 }
             }
             tokio::select! {
@@ -479,9 +480,7 @@ impl ChatModelsHost {
             }
         };
         match view {
-            Some(view) => Ok(serde_json::to_value(setup::reduce_job(
-                view, standing, &map,
-            ))?),
+            Some(view) => tool_host::job_result(view, standing, &map),
             None => Ok(json!({
                 "job_id": id,
                 "running": true,
@@ -517,7 +516,7 @@ impl ChatModelsHost {
             // that model's tier: a cloud tag on a local provider reads Public here too.
             let model = checks::resolve_chat_model(target, Some(&known.metadata.default_model));
             lines.extend(match model {
-                Some(model) => known.model_card(&model, "a chat uses it").lines,
+                Some(model) => known.model_card(&model).lines,
                 None => provider_lines(&known.line(), None),
             });
             providers.push(known);
@@ -537,7 +536,7 @@ impl ChatModelsHost {
     async fn set_default(&self, call: &ModelsToolCall) -> Result<Value> {
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let card = known.model_card(&model, "a chat starts on it");
+        let card = known.model_card(&model);
         let summary = format!("New chats will start on {}.", card.named);
         self.approve(call, summary, card.lines).await?;
         crate::routes::config_management::write_default_provider(provider.clone(), model.clone())
@@ -564,7 +563,7 @@ impl ChatModelsHost {
         }
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let card = known.model_card(&model, "a subagent starts on it");
+        let card = known.model_card(&model);
         let summary = format!(
             "Subagents will run on {} unless a spawn names another model.",
             card.named
@@ -599,7 +598,7 @@ impl ChatModelsHost {
         }
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let card = known.model_card(&model, "a Crew task starts on it");
+        let card = known.model_card(&model);
         let summary = format!("Crew tasks will start on {}.", card.named);
         self.approve(call, summary, card.lines).await?;
         config
@@ -626,7 +625,7 @@ impl ChatModelsHost {
             named,
             mut lines,
             axes,
-        } = known.model_card(&model, "the chat switches");
+        } = known.model_card(&model);
         for (_, warning) in agent
             .extension_manager
             .cross_affiliation_preview(axes.tier, axes.affiliation)
@@ -718,17 +717,6 @@ impl ChatModelsHost {
     }
 }
 
-/// A target's name as the tool row says it: its provider's display name.
-fn display_name(map: &KeyMap, target: &CheckTarget) -> String {
-    map.providers()
-        .iter()
-        .find(|(metadata, _)| metadata.name == target.base_provider())
-        .map_or_else(
-            || target.base_provider().to_string(),
-            |(metadata, _)| metadata.display_name.clone(),
-        )
-}
-
 /// A step's name inside a sentence: "Tool call" reads "tool call".
 fn in_a_sentence(step: &str) -> String {
     let mut chars = step.chars();
@@ -736,6 +724,33 @@ fn in_a_sentence(step: &str) -> String {
         Some(first) => first.to_lowercase().chain(chars).collect(),
         None => String::new(),
     }
+}
+
+/// What a target under way is doing: its step, or what it waits for.
+fn doing(target: &TargetProgress) -> String {
+    match (target.phase, target.step.as_deref()) {
+        (TargetPhase::Waiting, _) => in_a_sentence(checks::WAITING_FOR_CHAT),
+        (_, Some(step)) => in_a_sentence(step),
+        (_, None) => "starting".to_string(),
+    }
+}
+
+/// How far a check job got with each of its targets, for the list in its tool row. It says of a
+/// target what [`progress_line`] does, and how the check of it came out.
+fn progress_models(
+    view: &CheckJobView,
+    name: impl Fn(&CheckTarget) -> String,
+) -> Vec<ModelProgress> {
+    view.targets
+        .iter()
+        .map(|target| ModelProgress {
+            name: name(&target.target),
+            phase: target.phase,
+            doing: matches!(target.phase, TargetPhase::Running | TargetPhase::Waiting)
+                .then(|| doing(target)),
+            outcome: target.result.as_ref().map(|check| check.outcome),
+        })
+        .collect()
 }
 
 /// The tool row's live line for a check job: "Checking OpenAI: reply", or "Checking 2 of 4:
@@ -759,11 +774,7 @@ fn progress_line(view: &CheckJobView, name: impl Fn(&CheckTarget) -> String) -> 
             _ => format!("Checking {total} models"),
         };
     };
-    let doing = match (current.phase, current.step.as_deref()) {
-        (TargetPhase::Waiting, _) => in_a_sentence(checks::WAITING_FOR_CHAT),
-        (_, Some(step)) => in_a_sentence(step),
-        (_, None) => "starting".to_string(),
-    };
+    let doing = doing(current);
     let who = name(&current.target);
     if total == 1 {
         format!("Checking {who}: {doing}")
@@ -865,7 +876,7 @@ mod tests {
     #[test]
     fn a_card_states_the_tier_of_the_model_it_names() {
         let ollama = known_private("ollama", "Ollama", &[]);
-        let cloud = ollama.model_card("gpt-oss:120b-cloud", "a chat starts on it");
+        let cloud = ollama.model_card("gpt-oss:120b-cloud");
         assert_eq!(cloud.named, "Ollama gpt-oss:120b-cloud (Public)");
         assert_eq!(cloud.axes.tier, ProviderTier::Public);
         assert!(cloud.lines.iter().any(|line| line == OLLAMA_CLOUD_LINE));
@@ -875,12 +886,12 @@ mod tests {
             cloud.lines
         );
 
-        let local = ollama.model_card("qwen3.8:27b", "a chat starts on it");
+        let local = ollama.model_card("qwen3.8:27b");
         assert_eq!(local.named, "Ollama qwen3.8:27b (Private)");
         assert!(!local.lines.iter().any(|line| line == OLLAMA_CLOUD_LINE));
 
         let versa = known_private("versa_azure", "Versa API Azure", &["ucsf"]);
-        let card = versa.model_card("gpt-5.5", "the chat switches");
+        let card = versa.model_card("gpt-5.5");
         assert_eq!(card.named, "Versa API Azure gpt-5.5 (Private, UCSF)");
     }
 
@@ -940,6 +951,21 @@ mod tests {
         let line = progress_line(&several, name);
         assert_eq!(line, "Checking 2 of 4: Versa API Azure, reply");
         assert!(!line.contains("a-model-name"));
+        // The same job as the tool row's list reads it, in the notification the row receives.
+        let (sender, mut lines) = tokio::sync::mpsc::channel(1);
+        tool_host::ToolProgress::new("call", sender).say(line, &progress_models(&several, name));
+        let sent = serde_json::to_value(lines.try_recv().expect("the line was sent")).unwrap();
+        assert_eq!(
+            sent["params"]["_meta"][tool_host::CHECK_PROGRESS_META],
+            json!([
+                {"name": "OpenAI", "phase": "done"},
+                {"name": "Versa API Azure", "phase": "running", "doing": "reply"},
+                {"name": "anthropic", "phase": "queued"},
+                {"name": "google", "phase": "queued"},
+            ]),
+            "{sent}"
+        );
+        assert!(!sent.to_string().contains("a-model-name"), "{sent}");
         assert_eq!(
             progress_line(
                 &view(vec![

@@ -18,8 +18,11 @@
 //!   approval card (`check`, `switch_chat`) and on a provider card;
 //! - a `check` card lists each target with its model's tier and address, and the warning line
 //!   for an address that is not the provider's own; a `set_default` card states the tier of the
-//!   model it names (an Ollama cloud tag is public);
+//!   model it names (an Ollama cloud tag is public, and so is a server on another machine);
+//! - a `switch_chat` card sends nothing to the model it offers before the person allows it;
 //! - an allowed `switch_chat` binds the chat through Gate A, which refuses a private chat;
+//! - an allowed `set_default` writes the default and moves neither the launch pin nor a served
+//!   page's standing;
 //! - Stop while a card is open changes nothing and releases the chat's one card;
 //! - a call admitted as Private reads a private target's check whole, and a Public one (a
 //!   bridged Claude Code or Codex chat's) reads it reduced;
@@ -41,6 +44,7 @@
 #[path = "../src/test_sandbox.rs"]
 mod test_sandbox;
 
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -518,6 +522,22 @@ async fn a_failing_server() -> MockServer {
     server
 }
 
+/// A loopback server that fails every request and counts them, so an [`Answer`] can read the
+/// count while its card is still open.
+async fn a_recording_server() -> (MockServer, Arc<AtomicUsize>) {
+    let server = MockServer::start().await;
+    let received = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&received);
+    Mock::given(any())
+        .respond_with(move |_: &wiremock::Request| {
+            count.fetch_add(1, SeqCst);
+            ResponseTemplate::new(500)
+        })
+        .mount(&server)
+        .await;
+    (server, received)
+}
+
 async fn requests_to(server: &MockServer) -> usize {
     server
         .received_requests()
@@ -805,6 +825,7 @@ fn an_accepted_key_is_saved_and_checked_and_the_live_line_names_the_check() {
         assert_eq!(check["done"], true, "{check}");
         let target = &check["targets"][0];
         assert_eq!(target["target"]["provider"], "openai", "{check}");
+        assert_eq!(target["name"], "OpenAI", "the list names it by id: {check}");
         assert_eq!(target["result"]["outcome"], "passed", "{check}");
         let text = answer.to_string();
         assert!(
@@ -1095,34 +1116,207 @@ fn a_setting_card_states_the_tier_of_the_model_it_names() {
         );
         assert!(!prompt.contains(cloud_line), "{prompt}");
 
-        // An address that is not Ollama's own: shown public until a chat confirms its tier.
-        let server = a_failing_server().await;
+        // Another server on this computer is still private; one on another machine is public,
+        // and its card says why. Drawing either sends nothing.
+        let (server, received) = a_recording_server().await;
+        let elsewhere = "http://198.51.100.7:11434".to_string();
+        let moved_line = "Its address is not the provider's own, so it is public.";
+        for (address, tier, says_moved) in [
+            (server.uri(), "Private", false),
+            (elsewhere, "Public", true),
+        ] {
+            config.set_param("OLLAMA_HOST", address).unwrap();
+            let (_, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                "set_default",
+                json!({"provider": "ollama", "model": "qwen3.8:27b"}),
+                vec![deny()],
+            )
+            .await;
+            let prompt = prompt_of(&cards[0]);
+            assert!(
+                prompt.starts_with(&format!(
+                    "New chats will start on Ollama qwen3.8:27b ({tier})."
+                )),
+                "{prompt}"
+            );
+            assert_eq!(prompt.contains(moved_line), says_moved, "{prompt}");
+        }
+        assert_eq!(received.load(SeqCst), 0, "drawing a card sent a request");
+        let _ = config.delete("OLLAMA_HOST");
+    });
+}
+
+/// Safety review 3: the card that offers to switch a chat is drawn from metadata alone. The
+/// model it names is at a recording server, which receives nothing while the card, its tier
+/// line and its DR-26 preview are drawn, while the card waits, or once the person declines.
+#[test]
+#[serial]
+fn switch_chat_card_sends_nothing_before_confirm() {
+    run(async {
+        let config = Config::global();
+        let (server, received) = a_recording_server().await;
+        for (address, key) in [
+            ("OPENAI_HOST", "OPENAI_API_KEY"),
+            ("VERSA_AZURE_ENDPOINT", "VERSA_AZURE_API_KEY"),
+        ] {
+            config.set_param(address, server.uri()).unwrap();
+            config
+                .set_secret(key, &"models-tools-seeded".to_string())
+                .unwrap();
+        }
         config.set_param("OLLAMA_HOST", server.uri()).unwrap();
-        let (_, cards, _) = call(
+
+        for (provider, model, headline) in [
+            (
+                "openai",
+                "gpt-4o",
+                "This chat will use OpenAI gpt-4o (Public) from your next message.",
+            ),
+            // A model whose facts this process never read from its server.
+            (
+                "ollama",
+                "models-tools-unread:1b",
+                "This chat will use Ollama models-tools-unread:1b (Private) from your next message.",
+            ),
+            (
+                "versa_azure",
+                "gpt-5.5",
+                "This chat will use Versa API Azure gpt-5.5 (Public) from your next message.",
+            ),
+        ] {
+            let session = chat(&format!("switch-sends-nothing-{provider}")).await;
+            let agent = state()
+                .await
+                .get_agent(session.clone())
+                .await
+                .expect("the chat's agent");
+            let while_open = Arc::new(AtomicUsize::new(usize::MAX));
+            let seen = Arc::clone(&while_open);
+            let server_received = Arc::clone(&received);
+            let look_then_deny: Answer = Box::new(move |_| {
+                // Long enough for a request sent while the card was drawn to arrive.
+                std::thread::sleep(Duration::from_millis(400));
+                seen.store(server_received.load(SeqCst), SeqCst);
+                json!({"action": "deny"})
+            });
+
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                "switch_chat",
+                json!({"provider": provider, "model": model}),
+                vec![look_then_deny],
+            )
+            .await;
+
+            assert_eq!(cards.len(), 1, "{provider}: {cards:?}");
+            let prompt = prompt_of(&cards[0]);
+            assert!(prompt.starts_with(headline), "{prompt}");
+            assert!(
+                prompt.contains(&host_of(&server.uri())),
+                "the card is not for the recording server: {prompt}"
+            );
+            assert_eq!(
+                while_open.load(SeqCst),
+                0,
+                "{provider}: a request was sent while the card was open"
+            );
+            assert_eq!(
+                answer.expect_err("a denied card"),
+                "The person declined. Nothing was changed."
+            );
+            assert!(
+                agent.provider().await.is_err(),
+                "{provider}: the chat was bound"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert_eq!(
+                received.load(SeqCst),
+                0,
+                "{provider}: a request was sent after the person declined"
+            );
+        }
+        for key in ["OLLAMA_HOST", "VERSA_AZURE_ENDPOINT"] {
+            let _ = config.delete(key);
+        }
+        let _ = config.delete_secret("VERSA_AZURE_API_KEY");
+    });
+}
+
+/// SD-12 and SD-10: a chat's `set_default` writes what new chats start on and nothing else.
+/// The configuration the daemon was launched with stays pinned as it was, and a served page
+/// keeps the standing it had. (Only a person's own provider choice in the served page moves
+/// those: `only_the_provider_routes_adopt` in `privacy_guard_wiring.rs`.)
+#[test]
+#[serial]
+fn a_card_set_default_leaves_the_launch_pin_alone() {
+    run(async {
+        let _server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        config
+            .set_biorouter_provider_and_model("ollama", "qwen3.8:27b")
+            .unwrap();
+        // As `biorouterd` records them at launch: the configuration, and a served page whose
+        // operator chose a private model.
+        biorouter_server::launch::record_launch_state(true);
+        let token = "models-tools-browser-token";
+        biorouter_server::auth::install_served_operator(token.to_string(), ProviderTier::Private);
+        let mut page = axum::http::HeaderMap::new();
+        page.insert(
+            axum::http::header::COOKIE,
+            format!("biorouter_session={token}").parse().unwrap(),
+        );
+        let pins = || -> Vec<(&str, Option<String>)> {
+            biorouter_server::launch::pinned_config_keys()
+                .map(|key| (key, biorouter_server::launch::pinned_value(key)))
+                .collect()
+        };
+        let pinned = pins();
+        for (key, value) in [
+            ("BIOROUTER_PROVIDER", "ollama"),
+            ("BIOROUTER_MODEL", "qwen3.8:27b"),
+        ] {
+            assert!(
+                pinned.contains(&(key, Some(value.to_string()))),
+                "the fixture did not pin {key}: {pinned:?}"
+            );
+        }
+        assert_eq!(
+            biorouter_server::auth::served_operator_capability(&page),
+            ProviderTier::Private,
+            "the fixture's served page has no standing to keep"
+        );
+        assert_eq!(
+            biorouter_server::launch::capability_config_moved_since_launch(),
+            None
+        );
+
+        let session = chat("launch-pin").await;
+        let (answer, _, _) = call(
             &session,
             ModelsTool::Change,
             "set_default",
-            json!({"provider": "ollama", "model": "qwen3.8:27b"}),
-            vec![deny()],
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![allow()],
         )
         .await;
-        let prompt = prompt_of(&cards[0]);
-        assert!(
-            prompt.starts_with("New chats will start on Ollama qwen3.8:27b (Public)."),
-            "{prompt}"
-        );
-        assert!(
-            prompt.contains(
-                "shown as public until a chat starts on it and Biorouter confirms its tier"
-            ),
-            "{prompt}"
+        answer.expect("an allowed default is written");
+        assert_eq!(config.get_biorouter_provider().unwrap(), "openai");
+        assert_eq!(config.get_biorouter_model().unwrap(), "gpt-4o");
+
+        assert_eq!(pins(), pinned, "the card moved the launch pin");
+        assert_eq!(
+            biorouter_server::launch::capability_config_moved_since_launch().as_deref(),
+            Some("BIOROUTER_PROVIDER"),
+            "the new default does not read as a change since launch"
         );
         assert_eq!(
-            requests_to(&server).await,
-            0,
-            "drawing a card sent a request"
+            biorouter_server::auth::served_operator_capability(&page),
+            ProviderTier::Private,
+            "the card moved the served page's standing"
         );
-        let _ = config.delete("OLLAMA_HOST");
     });
 }
 

@@ -264,6 +264,60 @@ fn aws_regional_host(provider: &str, config: &Config, keys: &[ResolvedKey]) -> O
     })
 }
 
+/// Where a Versa provider sends its requests.
+pub(crate) struct VersaAddress {
+    /// The setting that moves it. No Versa setup form declares it (the form asks for keys
+    /// alone), so it is not among the provider's declared keys.
+    pub key: &'static str,
+    /// UCSF's gateway, where it ships.
+    pub shipped: &'static str,
+    /// Where it goes now.
+    pub current: String,
+}
+
+/// Where the Versa provider `provider` sends its requests now, or `None` for any other
+/// provider. An account profile (`versa_azure@lab`) reads the address saved in it and no other.
+pub(crate) fn versa_address(provider: &str) -> Option<VersaAddress> {
+    use crate::providers::provider_profiles::{canonical_provider_name, get_profile};
+    let base = canonical_provider_name(provider);
+    let (key, shipped, configured): (_, _, fn(&Config) -> String) = match base {
+        "versa_azure" => {
+            use crate::providers::versa_azure::{configured_endpoint, VERSA_AZURE_ENDPOINT};
+            (
+                "VERSA_AZURE_ENDPOINT",
+                VERSA_AZURE_ENDPOINT,
+                configured_endpoint,
+            )
+        }
+        #[cfg(feature = "aws-providers")]
+        "versa_bedrock" => {
+            use crate::providers::versa_bedrock::{
+                configured_endpoint, VERSA_BEDROCK_DEFAULT_ENDPOINT,
+            };
+            (
+                "VERSA_BEDROCK_ENDPOINT",
+                VERSA_BEDROCK_DEFAULT_ENDPOINT,
+                configured_endpoint,
+            )
+        }
+        _ => return None,
+    };
+    let current = if base == provider {
+        configured(Config::global())
+    } else {
+        get_profile(provider)
+            .ok()
+            .and_then(|profile| profile.settings.get(key).cloned())
+            .filter(|address| !address.trim().is_empty())
+            .unwrap_or_else(|| shipped.to_string())
+    };
+    Some(VersaAddress {
+        key,
+        shipped,
+        current,
+    })
+}
+
 /// Where `metadata`'s key goes now, read from the configuration as the provider
 /// itself reads it. Sends nothing.
 ///
@@ -324,7 +378,7 @@ pub fn describe_among(
         }
     }
 
-    let keys: Vec<ResolvedKey> = metadata
+    let mut keys: Vec<ResolvedKey> = metadata
         .config_keys
         .iter()
         .filter(|declared| {
@@ -345,6 +399,14 @@ pub fn describe_among(
             current: current_value(config, &declared.name),
         })
         .collect();
+    if let Some(versa) = versa_address(&metadata.name) {
+        keys.retain(|key| key.name != versa.key);
+        keys.push(ResolvedKey {
+            name: versa.key.to_string(),
+            declared_default: Some(versa.shipped.to_string()),
+            current: Some(versa.current),
+        });
+    }
     let key_names: Vec<String> = metadata
         .config_keys
         .iter()
@@ -516,6 +578,37 @@ mod tests {
         assert!(destination
             .key_names
             .contains(&"OPENAI_API_KEY".to_string()));
+    }
+
+    /// Versa declares no address setting, and its address is shown all the same: UCSF's
+    /// gateway, or wherever `VERSA_AZURE_ENDPOINT` moved it, with the warning line.
+    #[tokio::test]
+    async fn a_versa_row_says_where_its_key_goes() {
+        let versa = crate::providers::builtin_provider_metadata()
+            .into_iter()
+            .find(|metadata| metadata.name == "versa_azure")
+            .expect("Versa is registered");
+        let at = |endpoint: &str| {
+            let settings = std::collections::HashMap::from([(
+                "VERSA_AZURE_ENDPOINT".to_string(),
+                endpoint.to_string(),
+            )]);
+            let versa = versa.clone();
+            crate::config::with_config_overrides(settings, async move {
+                describe_among(&versa, ProviderType::Builtin, &[])
+            })
+        };
+        let shipped = at("").await;
+        assert_eq!(shipped.host.as_deref(), Some("unified-api.ucsf.edu"));
+        assert_eq!(shipped.default, DestinationDefault::Default);
+        assert_eq!(shipped.note, None);
+
+        let moved = at("https://elsewhere.example.org/general").await;
+        assert_eq!(moved.host.as_deref(), Some("elsewhere.example.org"));
+        assert_eq!(
+            moved.note.as_deref(),
+            Some("Sends your key to elsewhere.example.org, not unified-api.ucsf.edu.")
+        );
     }
 
     /// The destination rule has one definition: the HTTP config routes call

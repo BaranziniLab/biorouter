@@ -203,6 +203,9 @@ pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> Des
             keys.insert(key.name.clone(), configured(config, &key.name));
         }
     }
+    if let Some(versa) = destinations::versa_address(&metadata.name) {
+        keys.insert(versa.key.to_string(), Some(versa.current));
+    }
     let aws = matches!(metadata.name.as_str(), "aws_bedrock" | "sagemaker_tgi");
     for name in ["AWS_PROFILE", "AWS_REGION"] {
         if aws || declares(name) {
