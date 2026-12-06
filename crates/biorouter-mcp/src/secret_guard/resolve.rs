@@ -6278,7 +6278,7 @@ fn backslash_code_path_readings(literal: &str) -> Vec<String> {
         .find_iter(literal)
         .filter(|m| m.start() > 0)
         .take(4)
-        .map(|m| &literal[m.start()..])
+        .filter_map(|m| literal.get(m.start()..))
         .collect();
     sources.push(literal);
     let mut out: Vec<String> = Vec::new();
@@ -6330,18 +6330,18 @@ fn backslash_path_spelling(candidate: &str) -> Option<String> {
     let mut after_backslash = false;
     loop {
         let end = rest.find(['/', '\\']).unwrap_or(rest.len());
-        parts.push((after_backslash, &rest[..end]));
-        spelling.push_str(&rest[..end]);
-        if end == rest.len() {
+        let part = rest.get(..end).unwrap_or_default();
+        parts.push((after_backslash, part));
+        spelling.push_str(part);
+        // What follows the part starts with a separator, or is empty at the end.
+        let Some(tail) = rest.get(end..).filter(|tail| !tail.is_empty()) else {
             break;
-        }
-        let separator_end = rest[end..]
-            .find(|c| c != '/' && c != '\\')
-            .map_or(rest.len(), |n| end + n);
-        let separator = &rest[end..separator_end];
+        };
+        let separator_len = tail.find(|c| c != '/' && c != '\\').unwrap_or(tail.len());
+        let separator = tail.get(..separator_len).unwrap_or_default();
         after_backslash = separator.contains('\\');
         spelling.push_str(if after_backslash { "/" } else { separator });
-        rest = &rest[separator_end..];
+        rest = tail.get(separator_len..).unwrap_or_default();
     }
     if ROOTED.is_match(candidate) {
         return Some(spelling);
