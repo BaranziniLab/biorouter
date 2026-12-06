@@ -639,11 +639,14 @@ pub(crate) fn survives_code_execution_filter(
 ///   script would get a fresh key and could act as the person twice (post one message twice).
 ///   Called directly, the change also draws its own row and card rather than an
 ///   `execute_code` row.
+/// * Model setup's and Settings' tools, `models__read`, `models__change`, `settings__read` and
+///   `settings__change`, for the same reason as Crew's: a card needs the agent loop's call id.
+///   The read tools join for simplicity, since scripting them gains nothing.
 ///
 /// [`ExtensionManager::get_prefixed_tools_excluding_for`]: crate::agents::ExtensionManager::get_prefixed_tools_excluding_for
 pub(crate) fn runs_only_from_the_agent_loop(tool_name: &str) -> bool {
     crate::security::knowledge_delete::is_knowledge_delete_tool(tool_name)
-        || crate::crew::tool_host::PersonTool::from_name(tool_name).is_some()
+        || crate::agents::person_tools::is_person_tool(tool_name)
 }
 
 fn code_execution_mode_is_active(loaded: bool, tools: &[Tool]) -> bool {
@@ -2777,6 +2780,29 @@ mod tests {
         // The knowledge base deletion keeps its place in the same predicate.
         assert!(runs_only_from_the_agent_loop("knowledge__kb_delete_base"));
         assert!(!runs_only_from_the_agent_loop("knowledge__kb_search"));
+    }
+
+    /// Model setup's and Settings' tools are never importable into a Code Execution script,
+    /// and so stay direct calls, by the same predicate as Crew's person tools.
+    #[test]
+    fn the_code_execution_filter_keeps_model_setup_and_settings_directly_callable() {
+        let prefix = format!("{CODE_EXECUTION_EXTENSION}__");
+        let no_frontend = HashSet::new();
+        for name in [
+            "models__read",
+            "models__change",
+            "settings__read",
+            "settings__change",
+        ] {
+            assert!(runs_only_from_the_agent_loop(name), "{name}");
+            assert!(
+                survives_code_execution_filter(name, &prefix, &no_frontend),
+                "{name} is never importable, so it must stay a direct call"
+            );
+        }
+        for name in ["models__other", "settings__other", "settingsx__read"] {
+            assert!(!runs_only_from_the_agent_loop(name), "{name}");
+        }
     }
 
     /// A Crew host that records, for each call, the base of the key the daemon's host applies

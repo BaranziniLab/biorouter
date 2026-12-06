@@ -3129,6 +3129,11 @@ impl ExtensionManager {
             // BB-09: the Biorouter Browser is on by default in every chat, so counting it would
             // enable delegation everywhere by itself.
             || name.eq_ignore_ascii_case(crate::security::browser_use::EXTENSION_KEY)
+            // Model setup and Settings act for the person and reach only their own chat, never
+            // a subagent, and each will be on by default once its host lands, so neither is a
+            // capability a delegated child could use.
+            || name.eq_ignore_ascii_case(crate::agents::models_extension::EXTENSION_NAME)
+            || name.eq_ignore_ascii_case(crate::agents::settings_extension::EXTENSION_NAME)
     }
 
     pub async fn add_client(
@@ -6235,6 +6240,40 @@ mod tests {
             !manager.has_non_injected_extensions().await,
             "the Dictionary alone must not count as a capability the user granted"
         );
+
+        manager.add_extension(platform("todo")).await.unwrap();
+        assert!(
+            manager.has_non_injected_extensions().await,
+            "an ordinary extension still counts"
+        );
+    }
+
+    /// Model setup and Settings act for the person and reach only their own chat, so neither
+    /// opens the delegation gate by itself, alone or together; an ordinary extension beside
+    /// them still does.
+    #[tokio::test]
+    async fn model_setup_and_settings_never_open_the_delegation_gate_by_themselves() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = Arc::new(ExtensionManager::new_without_provider(
+            root.path().to_path_buf(),
+        ));
+        let platform = |name: &str| ExtensionConfig::Platform {
+            name: name.to_string(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        };
+        for name in [
+            crate::agents::models_extension::EXTENSION_NAME,
+            crate::agents::settings_extension::EXTENSION_NAME,
+        ] {
+            manager.add_extension(platform(name)).await.unwrap();
+            assert!(manager.is_extension_enabled(name).await, "{name}");
+            assert!(
+                !manager.has_non_injected_extensions().await,
+                "{name} must not count as a capability the user granted"
+            );
+        }
 
         manager.add_extension(platform("todo")).await.unwrap();
         assert!(

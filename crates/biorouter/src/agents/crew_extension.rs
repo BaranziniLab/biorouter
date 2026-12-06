@@ -142,9 +142,16 @@ impl CrewToolStanding {
         if self.scoped {
             return crate::crew::SCOPED_CREW_TOOLS.contains(&name);
         }
+        // The rule the person capabilities share, with Crew's `direct_only_ok: false`: no
+        // change tool without a proof.
+        let offer = crate::agents::person_tools::PersonCapability::Crew.offer(
+            self.persons_chat,
+            self.host,
+            self.proof,
+        );
         match PersonTool::from_name(name) {
-            Some(PersonTool::Read) => self.persons_chat && self.host,
-            Some(PersonTool::Change) => self.persons_chat && self.host && self.proof,
+            Some(PersonTool::Read) => offer.read,
+            Some(PersonTool::Change) => offer.change.is_offered(),
             None => false,
         }
     }

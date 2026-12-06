@@ -66,6 +66,7 @@ pub(crate) mod platform_approval;
 pub mod platform_tools;
 // Whether a chat is a person's own, and the offer rule Crew, Model setup and Settings share.
 pub(crate) mod person_chat;
+pub mod person_tools;
 // BR-47: auto post-edit diagnostics — the config gate, write-detection, and
 // corrective-context formatting for the edit->check->fix reflection loop.
 pub mod post_edit_diagnostics;
