@@ -191,7 +191,7 @@ impl SmartApproveConfig {
 ///
 /// It also records which of Model setup's and Settings' configuration keys the chat's tool
 /// surface holds through that capability's own platform client
-/// ([`ToolRiskRegistry::held_by_own_client`]), so the permission inspector leaves a
+/// ([`ToolRiskRegistry::person_tool`]), so the permission inspector leaves a
 /// `settings__change` to the capability's own card only when the tool is the capability's and
 /// asks about a person's own extension keyed `settings` as it asks about any tool. Every
 /// refresh replaces both together, and a refresh that does not say who holds the keys
@@ -242,13 +242,17 @@ impl ToolRiskRegistry {
             .unwrap_or(ToolRisk::Unknown)
     }
 
-    /// Whether the last refresh recorded `capability`'s key as held by its own platform
-    /// client. `false` when no refresh said so, or the lock is poisoned: fail closed.
-    pub fn held_by_own_client(&self, capability: PersonCapability) -> bool {
-        self.table
+    /// The person capability whose read or change tool `tool_name` is on the surface the last
+    /// refresh graded (`person_tools::tool_in_chat`): Model setup's and Settings' only where
+    /// that refresh recorded the capability's own client, Crew's by name. No record, or a
+    /// poisoned lock, is nobody: fail closed.
+    pub fn person_tool(&self, tool_name: &str) -> Option<PersonCapability> {
+        let own = self
+            .table
             .read()
-            .map(|table| table.own_person_clients.contains(&capability))
-            .unwrap_or(false)
+            .map(|table| table.own_person_clients.clone())
+            .unwrap_or_default();
+        crate::agents::person_tools::tool_in_chat(tool_name, &own)
     }
 
     /// Test/diagnostic helper: number of graded tools.
@@ -375,21 +379,34 @@ mod tests {
     /// the bridge's tests) records nobody, so the inspector asks about those tools.
     #[test]
     fn the_own_client_record_is_replaced_by_every_refresh() {
+        use crate::agents::person_tools::PERSON_ONLY;
         let registry = ToolRiskRegistry::new();
-        for capability in [PersonCapability::Models, PersonCapability::Settings] {
-            assert!(!registry.held_by_own_client(capability), "{capability:?}");
+        let held = |capability: PersonCapability| {
+            registry.person_tool(capability.change_tool()) == Some(capability)
+        };
+        for capability in PERSON_ONLY {
+            let change = capability.change_tool();
+            assert!(!held(capability), "{capability:?} before any refresh");
+
+            registry.refresh_from_tools_held_by(&[], &[capability]);
+            for other in PERSON_ONLY {
+                assert_eq!(
+                    held(other),
+                    other == capability,
+                    "{other:?} beside {capability:?}"
+                );
+            }
+
+            registry.refresh_from_tools(&[tool(change, None)]);
+            assert!(!held(capability), "{capability:?} after a plain refresh");
+
+            registry.refresh_from_tools_held_by(&[], &[capability]);
+            registry.refresh_from_tools_held_by(&[], &[]);
+            assert!(
+                !held(capability),
+                "{capability:?} after one that names nobody"
+            );
         }
-
-        registry.refresh_from_tools_held_by(&[], &[PersonCapability::Settings]);
-        assert!(registry.held_by_own_client(PersonCapability::Settings));
-        assert!(!registry.held_by_own_client(PersonCapability::Models));
-
-        registry.refresh_from_tools(&[tool("settings__change", None)]);
-        assert!(!registry.held_by_own_client(PersonCapability::Settings));
-
-        registry.refresh_from_tools_held_by(&[], &[PersonCapability::Models]);
-        registry.refresh_from_tools_held_by(&[], &[]);
-        assert!(!registry.held_by_own_client(PersonCapability::Models));
     }
 
     #[test]

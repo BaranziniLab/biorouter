@@ -3110,8 +3110,9 @@ impl ExtensionManager {
     /// The person capabilities (Model setup, Settings) whose key this chat holds through the
     /// capability's own platform client: the extension under `models` or `settings` IS that
     /// client ([`crate::agents::person_tools::capability_of_client`]). A person's own extension
-    /// keyed `models` or `settings` is not among them, so the permission inspector asks about
-    /// its tools as it asks about any extension's (`ToolRiskRegistry::held_by_own_client`).
+    /// keyed `models` or `settings` is not among them, so nothing treats its tools as the
+    /// capability's (`person_tools::tool_in_chat`): the permission inspector asks about them as
+    /// it asks about any extension's, and scripts, the bridge and `/agent/call_tool` reach them.
     pub async fn own_person_clients(&self) -> Vec<crate::agents::person_tools::PersonCapability> {
         self.extensions
             .lock()
@@ -3122,6 +3123,19 @@ impl ExtensionManager {
                     .filter(|capability| key == capability.extension_key())
             })
             .collect()
+    }
+
+    /// The person capability whose read or change tool `tool_name` (prefixed) is in this chat
+    /// ([`crate::agents::person_tools::tool_in_chat`]): Model setup's or Settings' only while
+    /// this chat holds that capability's own client, Crew's by name.
+    pub async fn person_tool(
+        &self,
+        tool_name: &str,
+    ) -> Option<crate::agents::person_tools::PersonCapability> {
+        use crate::agents::person_tools::{tool_in_chat, PERSON_ONLY};
+        // By name first, so a call of any other tool is answered without the lock.
+        tool_in_chat(tool_name, &PERSON_ONLY)?;
+        tool_in_chat(tool_name, &self.own_person_clients().await)
     }
 
     /// True when at least one loaded extension is NOT an auto-injection.
@@ -3149,6 +3163,11 @@ impl ExtensionManager {
     /// name for the same reason: each is default-on and loads as `Explicit`, so
     /// counting it would open the gate in every chat whether or not the user
     /// enabled anything. The Dictionary's tools also never reach a subagent.
+    ///
+    /// Model setup and Settings are excluded too, by identity: they act for the person and reach
+    /// only their own chat, never a subagent, and each will be on by default once its host
+    /// lands, so neither is a capability a delegated child could use. An extension of the
+    /// person's own keyed `models` or `settings` is one, and counts as any extension does.
     pub async fn has_non_injected_extensions(&self) -> bool {
         self.extensions
             .lock()
@@ -3157,6 +3176,8 @@ impl ExtensionManager {
             .any(|(name, extension)| {
                 extension.origin != ExtensionOrigin::AutoInjected
                     && !Self::is_not_counted_by_the_delegation_gate(name)
+                    && crate::agents::person_tools::capability_of_client(&extension.config)
+                        .is_none()
             })
     }
 
@@ -3169,11 +3190,6 @@ impl ExtensionManager {
             // BB-09: the Biorouter Browser is on by default in every chat, so counting it would
             // enable delegation everywhere by itself.
             || name.eq_ignore_ascii_case(crate::security::browser_use::EXTENSION_KEY)
-            // Model setup and Settings act for the person and reach only their own chat, never
-            // a subagent, and each will be on by default once its host lands, so neither is a
-            // capability a delegated child could use.
-            || name.eq_ignore_ascii_case(crate::agents::models_extension::EXTENSION_NAME)
-            || name.eq_ignore_ascii_case(crate::agents::settings_extension::EXTENSION_NAME)
     }
 
     pub async fn add_client(
@@ -3844,9 +3860,12 @@ impl ExtensionManager {
         // the host keys each change on the agent loop's id for the tool call, and a script's
         // sub-call has none, so a retried script could act as the person twice. The one
         // predicate that strips them here keeps them on the model's roster
-        // (`reply_parts::runs_only_from_the_agent_loop`).
+        // (`reply_parts::runs_only_from_the_agent_loop`). Model setup's and Settings' likewise,
+        // where this chat holds the capability's own client; a tool of the same name from an
+        // extension of the person's own stays importable.
+        let own = self.own_person_clients().await;
         tools.retain(|tool| {
-            !crate::agents::reply_parts::runs_only_from_the_agent_loop(tool.name.as_ref())
+            !crate::agents::reply_parts::runs_only_from_the_agent_loop(tool.name.as_ref(), &own)
         });
         // Told which chat the catalogue is for, that chat's own standing decides the Crew tools
         // left, as its tool list's does (a grant's two worker tools; none for an app's or a
@@ -6293,21 +6312,17 @@ mod tests {
     /// them still does.
     #[tokio::test]
     async fn model_setup_and_settings_never_open_the_delegation_gate_by_themselves() {
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
         let root = tempfile::tempdir().unwrap();
         let manager = Arc::new(ExtensionManager::new_without_provider(
             root.path().to_path_buf(),
         ));
-        let platform = |name: &str| ExtensionConfig::Platform {
-            name: name.to_string(),
-            description: String::new(),
-            bundled: Some(true),
-            available_tools: Vec::new(),
-        };
-        for name in [
-            crate::agents::models_extension::EXTENSION_NAME,
-            crate::agents::settings_extension::EXTENSION_NAME,
-        ] {
-            manager.add_extension(platform(name)).await.unwrap();
+        for capability in PERSON_ONLY {
+            let name = capability.extension_key();
+            manager
+                .add_extension(test_clients::own_client(capability))
+                .await
+                .unwrap();
             assert!(manager.is_extension_enabled(name).await, "{name}");
             assert!(
                 !manager.has_non_injected_extensions().await,
@@ -6315,11 +6330,36 @@ mod tests {
             );
         }
 
-        manager.add_extension(platform("todo")).await.unwrap();
+        manager
+            .add_extension(ExtensionConfig::Platform {
+                name: "todo".to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            })
+            .await
+            .unwrap();
         assert!(
             manager.has_non_injected_extensions().await,
             "an ordinary extension still counts"
         );
+    }
+
+    /// By identity: an extension of the person's own keyed `models` or `settings` is an
+    /// ordinary extension, and opens the gate by itself as any other does.
+    #[tokio::test]
+    async fn a_persons_own_extension_keyed_models_or_settings_opens_the_delegation_gate() {
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+        for capability in PERSON_ONLY {
+            let root = tempfile::tempdir().unwrap();
+            let manager = ExtensionManager::new_without_provider(root.path().to_path_buf());
+            test_clients::load(&manager, capability, test_clients::persons_own(capability)).await;
+            assert!(
+                manager.has_non_injected_extensions().await,
+                "the person's own {} must count",
+                capability.extension_key()
+            );
+        }
     }
 
     /// BB-09: the Biorouter Browser is on by default in every chat, so it must not open the

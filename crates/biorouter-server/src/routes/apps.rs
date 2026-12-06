@@ -13696,11 +13696,11 @@ mod tests {
         #[test]
         fn an_app_arms_a_persons_own_extension_keyed_models_or_settings() {
             use super::super::{resolve_manifest_extension, UnarmedExtension};
-            use biorouter::agents::person_tools::PersonCapability;
+            use biorouter::agents::person_tools::PERSON_ONLY;
             use biorouter::agents::ExtensionConfig;
             use biorouter::config::ExtensionEntry;
 
-            for capability in [PersonCapability::Models, PersonCapability::Settings] {
+            for capability in PERSON_ONLY {
                 let key = capability.extension_key();
                 let theirs = |enabled: bool| -> ExtensionEntry {
                     serde_json::from_value(serde_json::json!({

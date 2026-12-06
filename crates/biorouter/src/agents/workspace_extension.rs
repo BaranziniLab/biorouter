@@ -19239,11 +19239,9 @@ pub(crate) mod tests {
     /// answer that it is a built-in capability.
     #[tokio::test]
     async fn a_persons_own_extension_keyed_settings_or_models_is_not_refused_at_the_doors() {
-        use crate::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
-        for (key, refusal) in [
-            ("settings", SETTINGS_ATTACH_REFUSAL),
-            ("models", MODELS_ATTACH_REFUSAL),
-        ] {
+        for capability in crate::agents::person_tools::PERSON_ONLY {
+            let key = capability.extension_key();
+            let refusal = capability.attach_refusal().expect("refused at every door");
             crate::config::with_config_overrides(extensions_override(key, key, true), async {
                 for caller in [public_caller(), private_caller()] {
                     let cap = caller.capability;

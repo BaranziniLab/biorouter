@@ -11574,59 +11574,39 @@ decision_settings:
         /// spawn's `extensions` list names everything the chat holds.
         #[tokio::test]
         async fn model_setup_and_settings_never_reach_a_subagent() {
-            for (field, name, why) in [
-                (
-                    "add_extensions",
-                    "models",
-                    "Model setup is never given to a subagent",
-                ),
-                (
-                    "add_extensions",
-                    "Model setup",
-                    "Model setup is never given to a subagent",
-                ),
-                (
-                    "remove_extensions",
-                    "models",
-                    "Model setup is never given to a subagent",
-                ),
-                (
-                    "add_extensions",
-                    "settings",
-                    "Settings is never given to a subagent",
-                ),
-                (
-                    "remove_extensions",
-                    "Settings",
-                    "Settings is never given to a subagent",
-                ),
-            ] {
-                for capability in [public_call(), private_call(), None] {
-                    let refused = resolve_spawn(
-                        ProviderTier::Private,
-                        vec![builtin_extension("developer")],
-                        json!({ "instructions": "x", field: [name] }),
-                        capability,
-                        &[installed(bundled(name), true)],
-                    )
-                    .await
-                    .unwrap_err();
-                    assert!(
-                        refused.contains("not switched per subagent") && refused.contains(why),
-                        "{field} {name}: {refused}"
-                    );
+            use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+            for person_only in PERSON_ONLY {
+                let why = person_only.subagent_refusal();
+                for (field, name) in [
+                    ("add_extensions", person_only.extension_key()),
+                    ("add_extensions", person_only.label()),
+                    ("remove_extensions", person_only.extension_key()),
+                    ("remove_extensions", person_only.label()),
+                ] {
+                    for capability in [public_call(), private_call(), None] {
+                        let refused = resolve_spawn(
+                            ProviderTier::Private,
+                            vec![builtin_extension("developer")],
+                            json!({ "instructions": "x", field: [name] }),
+                            capability,
+                            &[installed(test_clients::own_client(person_only), true)],
+                        )
+                        .await
+                        .unwrap_err();
+                        assert!(
+                            refused.contains("not switched per subagent") && refused.contains(why),
+                            "{field} {name}: {refused}"
+                        );
+                    }
                 }
             }
 
             // The inherited roster: dropped, with or without an `extensions` list.
-            let inherited = vec![
-                builtin_extension("developer"),
-                bundled("models"),
-                bundled("settings"),
-            ];
+            let mut inherited = vec![builtin_extension("developer")];
+            inherited.extend(PERSON_ONLY.map(test_clients::own_client));
             for body in [
                 json!({ "instructions": "x" }),
-                json!({ "instructions": "x", "extensions": ["developer", "models", "settings"] }),
+                json!({ "instructions": "x", "extensions": names(&inherited) }),
             ] {
                 let child = resolve_spawn(
                     ProviderTier::Private,
@@ -11642,22 +11622,22 @@ decision_settings:
 
             // `only_extensions` names from the chat's roster: refused at the tool entry, not
             // left to start an empty child.
-            let refused = spawn_preset_refusal(
-                &params(json!({
-                    "instructions": "x",
-                    "preset": "only_extensions",
-                    "extensions": ["settings"],
-                })),
-                &inherited,
-            )
-            .expect("refused");
-            assert!(
-                refused
-                    .message
-                    .contains("Settings is never given to a subagent"),
-                "{}",
-                refused.message
-            );
+            for person_only in PERSON_ONLY {
+                let refused = spawn_preset_refusal(
+                    &params(json!({
+                        "instructions": "x",
+                        "preset": "only_extensions",
+                        "extensions": [person_only.extension_key()],
+                    })),
+                    &inherited,
+                )
+                .expect("refused");
+                assert!(
+                    refused.message.contains(person_only.subagent_refusal()),
+                    "{}",
+                    refused.message
+                );
+            }
         }
 
         /// By identity, not by name: an extension of the person's own keyed
@@ -11667,17 +11647,14 @@ decision_settings:
         /// not held; `only_extensions` may name it.
         #[tokio::test]
         async fn a_persons_own_extension_keyed_settings_or_models_reaches_a_subagent() {
-            let own = |key: &str| {
-                crate::agents::ExtensionConfig::stdio(key, "their-server", "mine", 30_u64)
-            };
-            let inherited = vec![
-                builtin_extension("developer"),
-                own("settings"),
-                own("models"),
-            ];
+            use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+            let mut inherited = vec![builtin_extension("developer")];
+            inherited.extend(PERSON_ONLY.map(test_clients::persons_own));
+            let mut all = names(&inherited);
+            all.sort();
             for body in [
                 json!({ "instructions": "x" }),
-                json!({ "instructions": "x", "extensions": ["developer", "models", "settings"] }),
+                json!({ "instructions": "x", "extensions": all.clone() }),
             ] {
                 let child = resolve_spawn(
                     ProviderTier::Private,
@@ -11690,7 +11667,7 @@ decision_settings:
                 .unwrap_or_else(|error| panic!("{body}: {error}"));
                 let mut kept = names(&child.extensions);
                 kept.sort();
-                assert_eq!(kept, ["developer", "models", "settings"], "{body}");
+                assert_eq!(kept, all, "{body}");
                 assert!(child
                     .extensions
                     .iter()
@@ -11698,40 +11675,44 @@ decision_settings:
                     .all(|config| matches!(config, crate::agents::ExtensionConfig::Stdio { .. })));
             }
 
-            let removed = resolve_spawn(
-                ProviderTier::Private,
-                inherited.clone(),
-                json!({ "instructions": "x", "remove_extensions": ["models"] }),
-                private_call(),
-                &[],
-            )
-            .await
-            .expect("the person's own models is removable");
-            assert_eq!(removed.extension_changes.remove, ["models"]);
-
-            let added = resolve_spawn(
-                ProviderTier::Private,
-                vec![builtin_extension("developer")],
-                json!({ "instructions": "x", "add_extensions": ["settings"] }),
-                private_call(),
-                &[installed(own("settings"), true)],
-            )
-            .await
-            .expect("the person's own settings is addable");
-            assert_eq!(added.extension_changes.add, [own("settings")]);
-
-            assert!(
-                spawn_preset_refusal(
-                    &params(json!({
-                        "instructions": "x",
-                        "preset": "only_extensions",
-                        "extensions": ["settings"],
-                    })),
-                    &inherited,
+            for person_only in PERSON_ONLY {
+                let key = person_only.extension_key();
+                let own = test_clients::persons_own(person_only);
+                let removed = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    json!({ "instructions": "x", "remove_extensions": [key] }),
+                    private_call(),
+                    &[],
                 )
-                .is_none(),
-                "only_extensions refused the person's own settings"
-            );
+                .await
+                .unwrap_or_else(|error| panic!("the person's own {key} is removable: {error}"));
+                assert_eq!(removed.extension_changes.remove, [key]);
+
+                let added = resolve_spawn(
+                    ProviderTier::Private,
+                    vec![builtin_extension("developer")],
+                    json!({ "instructions": "x", "add_extensions": [key] }),
+                    private_call(),
+                    &[installed(own.clone(), true)],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("the person's own {key} is addable: {error}"));
+                assert_eq!(added.extension_changes.add, [own]);
+
+                assert!(
+                    spawn_preset_refusal(
+                        &params(json!({
+                            "instructions": "x",
+                            "preset": "only_extensions",
+                            "extensions": [key],
+                        })),
+                        &inherited,
+                    )
+                    .is_none(),
+                    "only_extensions refused the person's own {key}"
+                );
+            }
         }
 
         /// Issue #42: an extension turned off in Settings (a persisted

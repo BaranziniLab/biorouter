@@ -415,12 +415,7 @@ impl PermissionInspector {
         // offers tools under the same names and is asked about as any extension is; so is
         // every surface no refresh vouched for (a workflow's turn, a script's catalogue).
         // Crew keeps its exemption by name, as AO-12 shipped it.
-        if let Some(capability) = crate::agents::person_tools::PersonCapability::of_tool(tool_name)
-            .filter(|capability| {
-                *capability == crate::agents::person_tools::PersonCapability::Crew
-                    || risks.held_by_own_client(*capability)
-            })
-        {
+        if let Some(capability) = risks.person_tool(tool_name) {
             if self.permission_manager.get_user_permission(tool_name)
                 == Some(PermissionLevel::NeverAllow)
             {
@@ -654,7 +649,7 @@ impl ToolInspector for PermissionInspector {
 #[cfg(test)]
 mod person_tool_tests {
     use super::*;
-    use crate::agents::person_tools::PersonCapability;
+    use crate::agents::person_tools::{PersonCapability, PERSON_ONLY};
 
     fn inspector(dir: &Path) -> PermissionInspector {
         PermissionInspector::with_smart_config(
@@ -709,12 +704,13 @@ mod person_tool_tests {
         }
     }
 
-    const CAPABILITY_TOOLS: [&str; 4] = [
-        "models__change",
-        "models__read",
-        "settings__change",
-        "settings__read",
-    ];
+    /// The read and change tools of every capability left to its own card by identity.
+    fn capability_tools() -> Vec<&'static str> {
+        PERSON_ONLY
+            .into_iter()
+            .flat_map(|capability| [capability.read_tool(), capability.change_tool()])
+            .collect()
+    }
 
     /// AO-12: a `crew__change` parks its own proof-backed card, so the generic inspector asks
     /// nothing more in any mode that runs tools, and a change shows exactly one card. Model
@@ -725,10 +721,7 @@ mod person_tool_tests {
     fn the_person_tools_are_not_asked_about_twice() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        let own = surface(
-            &CAPABILITY_TOOLS,
-            &[PersonCapability::Models, PersonCapability::Settings],
-        );
+        let own = surface(&capability_tools(), &PERSON_ONLY);
         for mode in [
             BioRouterMode::Approve,
             BioRouterMode::SmartApprove,
@@ -741,7 +734,7 @@ mod person_tool_tests {
                     "{tool} in {mode:?}"
                 );
             }
-            for tool in CAPABILITY_TOOLS {
+            for tool in capability_tools() {
                 assert_eq!(
                     verdict_on(&inspector, tool, mode, &own),
                     InspectionAction::Allow,
@@ -769,10 +762,9 @@ mod person_tool_tests {
     fn a_persons_own_extension_keyed_models_or_settings_is_still_asked_about() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        let theirs = surface(&CAPABILITY_TOOLS, &[]);
-        let only_models_is_own = surface(&CAPABILITY_TOOLS, &[PersonCapability::Models]);
+        let theirs = surface(&capability_tools(), &[]);
         for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
-            for tool in CAPABILITY_TOOLS {
+            for tool in capability_tools() {
                 assert!(
                     matches!(
                         verdict_on(&inspector, tool, mode, &theirs),
@@ -781,17 +773,23 @@ mod person_tool_tests {
                     "the person's own {tool} was allowed in {mode:?}"
                 );
             }
-            for tool in ["settings__change", "settings__read"] {
-                assert!(
-                    matches!(
-                        verdict_on(&inspector, tool, mode, &only_models_is_own),
-                        InspectionAction::RequireApproval(_)
-                    ),
-                    "the person's own {tool} was allowed in {mode:?} beside Model setup"
-                );
+            // Beside another capability's own client: that one's tools alone are left to it.
+            for held in PERSON_ONLY {
+                let only_that_one = surface(&capability_tools(), &[held]);
+                for other in PERSON_ONLY.into_iter().filter(|other| *other != held) {
+                    for tool in [other.read_tool(), other.change_tool()] {
+                        assert!(
+                            matches!(
+                                verdict_on(&inspector, tool, mode, &only_that_one),
+                                InspectionAction::RequireApproval(_)
+                            ),
+                            "the person's own {tool} was allowed in {mode:?} beside {held:?}"
+                        );
+                    }
+                }
             }
             // A surface no refresh vouched for (a workflow's turn, a script's catalogue).
-            for tool in CAPABILITY_TOOLS {
+            for tool in capability_tools() {
                 assert!(
                     matches!(
                         verdict_on(&inspector, tool, mode, &ToolRiskRegistry::new()),
@@ -801,7 +799,7 @@ mod person_tool_tests {
                 );
             }
         }
-        for tool in CAPABILITY_TOOLS {
+        for tool in capability_tools() {
             assert_eq!(
                 verdict_on(&inspector, tool, BioRouterMode::Auto, &theirs),
                 InspectionAction::Allow,
@@ -816,7 +814,7 @@ mod person_tool_tests {
     fn a_near_miss_name_is_asked_about_as_any_tool() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        let own = surface(&[], &[PersonCapability::Models, PersonCapability::Settings]);
+        let own = surface(&[], &PERSON_ONLY);
         for near in [
             "settings___change",
             "settings__x__read",
@@ -843,12 +841,10 @@ mod person_tool_tests {
     fn a_user_s_never_allow_still_denies_a_person_tool() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        let own = surface(
-            &CAPABILITY_TOOLS,
-            &[PersonCapability::Models, PersonCapability::Settings],
-        );
-        let theirs = surface(&CAPABILITY_TOOLS, &[]);
-        for tool in ["crew__change", "models__change", "settings__change"] {
+        let own = surface(&capability_tools(), &PERSON_ONLY);
+        let theirs = surface(&capability_tools(), &[]);
+        for capability in PersonCapability::ALL {
+            let tool = capability.change_tool();
             inspector
                 .permission_manager
                 .update_user_permission(tool, PermissionLevel::NeverAllow);

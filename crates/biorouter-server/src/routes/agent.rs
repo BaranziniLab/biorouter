@@ -4159,10 +4159,17 @@ pub(crate) const DIRECT_PERSON_TOOL_REFUSAL: &str = "crew__read and crew__change
 ///
 /// Model setup's and Settings' tools (`models__read`, `models__change`, `settings__read`,
 /// `settings__change`) are refused for the same reasons, each with its own sentence: their
-/// cards need a turn, and their reads are shaped by the capability a turn admits.
-fn direct_person_tool_refusal(tool_name: &str) -> Option<CallToolResponse> {
-    use biorouter::agents::person_tools::PersonCapability;
-    let sentence = match PersonCapability::of_tool(tool_name)? {
+/// cards need a turn, and their reads are shaped by the capability a turn admits. Only theirs:
+/// `own` is the capabilities whose key the chat holds through their own client
+/// (`ExtensionManager::own_person_clients`), so an extension of the person's own that serves a
+/// `settings__change` is reached here as any extension is. With `own` empty this is Crew's rule,
+/// which needs no chat.
+fn direct_person_tool_refusal(
+    tool_name: &str,
+    own: &[biorouter::agents::person_tools::PersonCapability],
+) -> Option<CallToolResponse> {
+    use biorouter::agents::person_tools::{tool_in_chat, PersonCapability};
+    let sentence = match tool_in_chat(tool_name, own)? {
         PersonCapability::Crew => DIRECT_PERSON_TOOL_REFUSAL,
         capability => capability.direct_call_refusal()?,
     };
@@ -4278,7 +4285,7 @@ async fn call_tool(
     headers: HeaderMap,
     Json(payload): Json<CallToolRequest>,
 ) -> Result<Json<CallToolResponse>, StatusCode> {
-    if let Some(refusal) = direct_person_tool_refusal(&payload.name) {
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &[]) {
         return Ok(Json(refusal));
     }
     let job_session = if payload.background.is_some()
@@ -4337,6 +4344,12 @@ async fn call_tool(
                 .await?
         }
     };
+    // Model setup's and Settings' tools are told from a person's own extension keyed like one by
+    // the client this chat runs, so theirs waits for the agent.
+    let own = agent.extension_manager.own_person_clients().await;
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &own) {
+        return Ok(Json(refusal));
+    }
 
     // Captured before `payload.name` is moved: the classifier below needs it,
     // and this route is the one catalog-mutating door that never persisted.
@@ -7888,32 +7901,29 @@ mod gate_c_call_tool_tests {
     /// chat's standing or dispatches anything. The worker tools keep their own refusal.
     #[test]
     fn a_direct_person_tool_call_is_refused_for_every_chat() {
+        use biorouter::agents::person_tools::PERSON_ONLY;
         for tool in ["crew__read", "crew__change"] {
-            let refused = super::direct_person_tool_refusal(tool).expect("refused");
+            let refused = super::direct_person_tool_refusal(tool, &[]).expect("refused");
             assert!(refused.is_error);
             assert_eq!(text_of(&refused), super::DIRECT_PERSON_TOOL_REFUSAL);
         }
-        for (tool, sentence) in [
-            (
-                "models__read",
-                biorouter::agents::person_tools::MODELS_DIRECT_CALL_REFUSAL,
-            ),
-            (
-                "models__change",
-                biorouter::agents::person_tools::MODELS_DIRECT_CALL_REFUSAL,
-            ),
-            (
-                "settings__read",
-                biorouter::agents::person_tools::SETTINGS_DIRECT_CALL_REFUSAL,
-            ),
-            (
-                "settings__change",
-                biorouter::agents::person_tools::SETTINGS_DIRECT_CALL_REFUSAL,
-            ),
-        ] {
-            let refused = super::direct_person_tool_refusal(tool).expect("refused");
-            assert!(refused.is_error, "{tool}");
-            assert_eq!(text_of(&refused), sentence, "{tool}");
+        for capability in PERSON_ONLY {
+            for tool in [capability.read_tool(), capability.change_tool()] {
+                let refused =
+                    super::direct_person_tool_refusal(tool, &[capability]).expect("refused");
+                assert!(refused.is_error, "{tool}");
+                assert_eq!(
+                    Some(text_of(&refused).as_str()),
+                    capability.direct_call_refusal(),
+                    "{tool}"
+                );
+                // A chat that does not hold the capability's own client: the tool, if there is
+                // one, is an extension of the person's own.
+                assert!(
+                    super::direct_person_tool_refusal(tool, &[]).is_none(),
+                    "{tool}"
+                );
+            }
         }
         for other in [
             "crew__request",
@@ -7924,18 +7934,24 @@ mod gate_c_call_tool_tests {
             "settings__other",
         ] {
             assert!(
-                super::direct_person_tool_refusal(other).is_none(),
+                super::direct_person_tool_refusal(other, &PERSON_ONLY).is_none(),
                 "{other}"
             );
         }
         let source = include_str!("agent.rs");
         let handler = crate::routes::body_of(source, "async fn call_tool");
         let refusal = handler
-            .find("direct_person_tool_refusal(&payload.name)")
-            .expect("the person-tool refusal");
+            .find("direct_person_tool_refusal(&payload.name, &[])")
+            .expect("Crew's refusal, before anything is read of the chat");
         let standing = handler.find("is_scoped_session(").expect("standing");
+        let own = handler
+            .find("direct_person_tool_refusal(&payload.name, &own)")
+            .expect("Model setup's and Settings' refusal, by the chat's own clients");
+        let background = handler
+            .find("start_direct_background_tool(")
+            .expect("background");
         let dispatch = handler.find("dispatch_direct_tool(").expect("dispatch");
-        assert!(refusal < standing && standing < dispatch);
+        assert!(refusal < standing && standing < own && own < background && background < dispatch);
     }
 }
 
@@ -9186,6 +9202,168 @@ mod dictionary_script_route_tests {
         });
         let _ = state.agent_manager.remove_session(&session.id).await;
         let _ = state.session_manager().delete_session(&session.id).await;
+    }
+}
+
+#[cfg(test)]
+mod person_tool_route_tests {
+    //! `POST /agent/call_tool` and the tools of a capability that acts for the person. The
+    //! route has no turn to show a card in, so it refuses Model setup's and Settings' in a chat
+    //! that holds the capability's own client, and nothing reaches the client. An extension of
+    //! the person's own under the same key, whose tools carry the same names, is called as any
+    //! extension is.
+    //!
+    //! Driven through the real router and agent, with one client in place of both.
+
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use biorouter::agents::mcp_client::{Error, McpClientTrait, McpMeta};
+    use biorouter::agents::person_tools::{PersonCapability, PERSON_ONLY};
+    use biorouter::agents::ExtensionConfig;
+    use rmcp::model::{CallToolResult, InitializeResult, JsonObject, ListToolsResult, Tool};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio_util::sync::CancellationToken;
+    use tower::ServiceExt;
+
+    /// What a call that reaches the client answers.
+    const RAN: &str = "the extension ran";
+
+    /// Serves a `read` and a `change` tool and counts the calls that reach it.
+    #[derive(Default)]
+    struct ReadAndChange {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl McpClientTrait for ReadAndChange {
+        async fn list_tools(
+            &self,
+            _next_cursor: Option<String>,
+            _cancel_token: CancellationToken,
+        ) -> Result<ListToolsResult, Error> {
+            Ok(ListToolsResult {
+                tools: ["read", "change"]
+                    .map(|name| Tool::new(name, "test tool", rmcp::object!({"type": "object"})))
+                    .into(),
+                next_cursor: None,
+                meta: None,
+            })
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            _arguments: Option<JsonObject>,
+            _meta: McpMeta,
+            _cancel_token: CancellationToken,
+        ) -> Result<CallToolResult, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(CallToolResult::success(vec![Content::text(RAN)]))
+        }
+
+        fn get_info(&self) -> Option<&InitializeResult> {
+            None
+        }
+    }
+
+    fn own_client(capability: PersonCapability) -> ExtensionConfig {
+        ExtensionConfig::Platform {
+            name: capability.extension_key().to_string(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        }
+    }
+
+    fn persons_own(capability: PersonCapability) -> ExtensionConfig {
+        ExtensionConfig::stdio(capability.extension_key(), "their-server", "mine", 30_u64)
+    }
+
+    async fn call_tool(state: &Arc<AppState>, session_id: &str, name: &str) -> Value {
+        let body = serde_json::json!({
+            "session_id": session_id,
+            "name": name,
+            "arguments": {},
+        });
+        let response = routes(Arc::clone(state))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/agent/call_tool")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn call_tool_tells_a_capability_from_a_persons_own_extension() {
+        let state = AppState::new().await.unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        for capability in PERSON_ONLY {
+            for (config, runs) in [
+                (persons_own(capability), true),
+                (own_client(capability), false),
+            ] {
+                let session = state
+                    .session_manager()
+                    .create_session(
+                        temp.path().to_path_buf(),
+                        "person tool route".into(),
+                        SessionType::User,
+                    )
+                    .await
+                    .unwrap();
+                // Session ids are reissued: never inherit an agent an earlier test left.
+                let _ = state.agent_manager.remove_session(&session.id).await;
+                let agent = state.get_agent(session.id.clone()).await.unwrap();
+                let client = Arc::new(ReadAndChange::default());
+                agent
+                    .extension_manager
+                    .add_client(
+                        capability.extension_key().to_string(),
+                        config.clone(),
+                        client.clone(),
+                        None,
+                        None,
+                    )
+                    .await;
+
+                for tool in [capability.read_tool(), capability.change_tool()] {
+                    let body = call_tool(&state, &session.id, tool).await;
+                    let expected = if runs {
+                        RAN
+                    } else {
+                        capability.direct_call_refusal().unwrap()
+                    };
+                    assert_eq!(
+                        body["content"][0]["text"], expected,
+                        "{tool} under {config:?}: {body}"
+                    );
+                    assert_eq!(
+                        body["is_error"],
+                        serde_json::json!(!runs),
+                        "{tool} under {config:?}: {body}"
+                    );
+                }
+                assert_eq!(
+                    client.calls.load(Ordering::SeqCst),
+                    if runs { 2 } else { 0 },
+                    "{config:?}"
+                );
+
+                let _ = state.agent_manager.remove_session(&session.id).await;
+                let _ = state.session_manager().delete_session(&session.id).await;
+            }
+        }
     }
 }
 

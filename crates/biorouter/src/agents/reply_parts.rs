@@ -21,6 +21,7 @@ use crate::providers::toolshim::{
 
 use crate::agents::code_execution_extension::EXTENSION_NAME as CODE_EXECUTION_EXTENSION;
 use crate::agents::final_output_tool::FINAL_OUTPUT_TOOL_NAME;
+use crate::agents::person_tools::PersonCapability;
 use crate::agents::subagent_tool::{SUBAGENT_TOOL_NAME, SUBAGENT_TOOL_PREFIXED};
 use crate::session::SessionType;
 
@@ -611,8 +612,10 @@ pub(crate) fn survives_code_execution_filter(
         // and this keeps them directly callable, by the one predicate, so the
         // pair cannot drift into "dropped from the catalogue, dropped from the
         // roster" — the state that reaches nowhere, and the state
-        // `kb_delete_base` shipped in for exactly one live run.
-        || runs_only_from_the_agent_loop(tool_name)
+        // `kb_delete_base` shipped in for exactly one live run. What holds in
+        // every chat: the caller, which knows which capabilities' own clients
+        // this one holds, adds theirs by the same predicate.
+        || runs_only_from_the_agent_loop(tool_name, &[])
         // The checklist: exact names, never a `todo__` prefix — see
         // `TODO_TOOL_NAMES` for why the prefix is not the builtin's to claim.
         || crate::agents::todo_extension::is_todo_tool_name(tool_name)
@@ -641,12 +644,28 @@ pub(crate) fn survives_code_execution_filter(
 ///   `execute_code` row.
 /// * Model setup's and Settings' tools, `models__read`, `models__change`, `settings__read` and
 ///   `settings__change`, for the same reason as Crew's: a card needs the agent loop's call id.
-///   The read tools join for simplicity, since scripting them gains nothing.
+///   The read tools join for simplicity, since scripting them gains nothing. By identity: only
+///   where the capability is in `own`, the ones whose key the chat holds through their own
+///   client (`ExtensionManager::own_person_clients`). A tool of one of those names served by an
+///   extension of the person's own is importable into a script as any extension's is.
 ///
 /// [`ExtensionManager::get_prefixed_tools_excluding_for`]: crate::agents::ExtensionManager::get_prefixed_tools_excluding_for
-pub(crate) fn runs_only_from_the_agent_loop(tool_name: &str) -> bool {
+pub(crate) fn runs_only_from_the_agent_loop(tool_name: &str, own: &[PersonCapability]) -> bool {
     crate::security::knowledge_delete::is_knowledge_delete_tool(tool_name)
-        || crate::agents::person_tools::is_person_tool(tool_name)
+        || crate::agents::person_tools::tool_in_chat(tool_name, own).is_some()
+}
+
+/// The names among `tools` that only the agent loop may run in a chat holding the clients `own`,
+/// which the background option is therefore never put on.
+pub(crate) fn names_run_only_from_the_agent_loop(
+    tools: &[Tool],
+    own: &[PersonCapability],
+) -> HashSet<String> {
+    tools
+        .iter()
+        .filter(|tool| runs_only_from_the_agent_loop(&tool.name, own))
+        .map(|tool| tool.name.to_string())
+        .collect()
 }
 
 fn code_execution_mode_is_active(loaded: bool, tools: &[Tool]) -> bool {
@@ -746,10 +765,13 @@ pub(crate) async fn background_control_available(
             .await
 }
 
+/// Whether a call of `tool_name` may be started in the background, as far as its name says in
+/// every chat. Model setup's and Settings' own tools may not either, which depends on the chat
+/// (`ExtensionManager::person_tool`): every caller asks that as well.
 pub(crate) fn can_request_background(tool_name: &str) -> bool {
     if super::session_extensions::tool_catalog_mutation(tool_name).is_some()
         || super::subagent_presets::is_agent_owned_tool(tool_name)
-        || runs_only_from_the_agent_loop(tool_name)
+        || runs_only_from_the_agent_loop(tool_name, &[])
     {
         return false;
     }
@@ -770,16 +792,19 @@ pub(crate) fn can_request_background(tool_name: &str) -> bool {
     }
 }
 
+/// Put the background option on every tool that may run in the background, `excluded` aside:
+/// the interface's frontend tools, and the ones only this chat's agent loop may run
+/// ([`names_run_only_from_the_agent_loop`]).
 pub(crate) fn add_background_option(
     tools: &mut [Tool],
-    frontend_names: &HashSet<String>,
+    excluded: &HashSet<String>,
 ) -> HashSet<String> {
     if !tools.iter().any(|tool| tool.name == TOOL_JOB) {
         return HashSet::new();
     }
     let mut offered = HashSet::new();
     for tool in tools {
-        if frontend_names.contains(tool.name.as_ref()) || !can_request_background(&tool.name) {
+        if excluded.contains(tool.name.as_ref()) || !can_request_background(&tool.name) {
             continue;
         }
         let mut schema = (*tool.input_schema).clone();
@@ -911,6 +936,9 @@ struct PreparedModelToolSurface {
     code_execution_active: bool,
     /// [`add_todo_sidecar`] put the checklist field on at least one tool.
     todo_sidecar_offered: bool,
+    /// Which of Model setup's and Settings' keys this surface holds through the capability's
+    /// own client (`ExtensionManager::own_person_clients`).
+    own_person_clients: Vec<PersonCapability>,
 }
 
 /// What the toolshim has seen of one streamed reply.
@@ -1297,6 +1325,7 @@ impl Agent {
         let frontend_tool_names: HashSet<String> = frontend_tools.keys().cloned().collect();
         drop(frontend_tools);
 
+        let own_person_clients = self.extension_manager.own_person_clients().await;
         let code_execution_loaded = self
             .extension_manager
             .is_extension_enabled(CODE_EXECUTION_EXTENSION)
@@ -1319,6 +1348,7 @@ impl Agent {
             let code_exec_prefix = format!("{CODE_EXECUTION_EXTENSION}__");
             tools.retain(|tool| {
                 survives_code_execution_filter(&tool.name, &code_exec_prefix, &frontend_tool_names)
+                    || runs_only_from_the_agent_loop(&tool.name, &own_person_clients)
             });
         }
 
@@ -1331,7 +1361,9 @@ impl Agent {
             && tools.iter().any(|tool| tool.name == TOOL_JOB)
             && background_control_available(&self.extension_manager).await
         {
-            add_background_option(&mut tools, &frontend_tool_names);
+            let mut excluded = names_run_only_from_the_agent_loop(&tools, &own_person_clients);
+            excluded.extend(frontend_tool_names);
+            add_background_option(&mut tools, &excluded);
         }
 
         PreparedModelToolSurface {
@@ -1341,6 +1373,7 @@ impl Agent {
             bridge_replaces_tool_surface,
             code_execution_active,
             todo_sidecar_offered,
+            own_person_clients,
         }
     }
 
@@ -1392,9 +1425,8 @@ impl Agent {
         // Which of Model setup's and Settings' keys this surface holds through the
         // capability's own client, so the permission inspector leaves their tools to the
         // capability by identity and asks about a person's own same-named extension.
-        let own_person_clients = self.extension_manager.own_person_clients().await;
         self.tool_risks
-            .refresh_from_tools_held_by(&tools, &own_person_clients);
+            .refresh_from_tools_held_by(&tools, &surface.own_person_clients);
         let active_bridge_plan = if bridge_replaces_tool_surface {
             Some(
                 bridge_plan
@@ -2765,7 +2797,7 @@ mod tests {
         let no_frontend = HashSet::new();
         for tool in crate::crew::tool_host::PersonTool::ALL {
             assert!(
-                runs_only_from_the_agent_loop(tool.name()),
+                runs_only_from_the_agent_loop(tool.name(), &[]),
                 "{}",
                 tool.name()
             );
@@ -2776,38 +2808,169 @@ mod tests {
             );
         }
         for name in ["crew__connections", "crew__request", "crew__something_else"] {
-            assert!(!runs_only_from_the_agent_loop(name), "{name}");
+            assert!(!runs_only_from_the_agent_loop(name, &[]), "{name}");
             assert!(
                 !survives_code_execution_filter(name, &prefix, &no_frontend),
                 "{name}"
             );
         }
         // The knowledge base deletion keeps its place in the same predicate.
-        assert!(runs_only_from_the_agent_loop("knowledge__kb_delete_base"));
-        assert!(!runs_only_from_the_agent_loop("knowledge__kb_search"));
+        assert!(runs_only_from_the_agent_loop(
+            "knowledge__kb_delete_base",
+            &[]
+        ));
+        assert!(!runs_only_from_the_agent_loop("knowledge__kb_search", &[]));
     }
 
     /// Model setup's and Settings' tools are never importable into a Code Execution script,
-    /// and so stay direct calls, by the same predicate as Crew's person tools.
+    /// and so stay direct calls, by the same predicate as Crew's person tools; a call of one is
+    /// never started in the background either. By identity: where the chat does not hold the
+    /// capability's own client the names are an extension's of the person's own, and are
+    /// reached from a script and in the background as any extension's are.
     #[test]
-    fn the_code_execution_filter_keeps_model_setup_and_settings_directly_callable() {
-        let prefix = format!("{CODE_EXECUTION_EXTENSION}__");
-        let no_frontend = HashSet::new();
-        for name in [
-            "models__read",
-            "models__change",
-            "settings__read",
-            "settings__change",
-        ] {
-            assert!(runs_only_from_the_agent_loop(name), "{name}");
-            assert!(
-                survives_code_execution_filter(name, &prefix, &no_frontend),
-                "{name} is never importable, so it must stay a direct call"
+    fn only_a_capabilitys_own_tools_are_held_to_the_agent_loop() {
+        use crate::agents::person_tools::PERSON_ONLY;
+        for capability in PERSON_ONLY {
+            let names = [capability.read_tool(), capability.change_tool()];
+            let tools: Vec<Tool> = names
+                .iter()
+                .map(|name| Tool::new(name.to_string(), "test tool", serde_json::Map::new()))
+                .collect();
+            for name in names {
+                assert!(runs_only_from_the_agent_loop(name, &[capability]), "{name}");
+                assert!(!runs_only_from_the_agent_loop(name, &[]), "{name}");
+                assert!(can_request_background(name), "{name}: the chat decides");
+            }
+            assert_eq!(
+                names_run_only_from_the_agent_loop(&tools, &[capability]).len(),
+                tools.len()
             );
+            assert!(names_run_only_from_the_agent_loop(&tools, &[]).is_empty());
+
+            for (own, offered) in [(&[capability][..], 0), (&[][..], names.len())] {
+                let mut surface = tools.clone();
+                surface.push(Tool::new(TOOL_JOB, "job actions", serde_json::Map::new()));
+                let excluded = names_run_only_from_the_agent_loop(&surface, own);
+                assert_eq!(
+                    add_background_option(&mut surface, &excluded).len(),
+                    offered,
+                    "{capability:?} held: {own:?}"
+                );
+            }
         }
         for name in ["models__other", "settings__other", "settingsx__read"] {
-            assert!(!runs_only_from_the_agent_loop(name), "{name}");
+            assert!(!runs_only_from_the_agent_loop(name, &PERSON_ONLY), "{name}");
         }
+    }
+
+    /// The same at the model's own roster, through turn preparation, in a chat with Code
+    /// Execution on: a capability's tools stay direct calls, while a person's own extension
+    /// under the same key is reached from a script, as any extension's tools are there.
+    ///
+    /// And it feeds the permission inspector: the turn records the capability whose own client
+    /// the chat holds, so the inspector leaves that capability's tools to its own card, and
+    /// records nothing for the person's own extension, which the inspector asks about. The
+    /// record follows the chat: a turn after the client is gone clears it.
+    #[tokio::test]
+    async fn turn_preparation_tells_a_capability_from_a_persons_own_extension() {
+        use crate::agents::extension::ExtensionConfig;
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+
+        for capability in PERSON_ONLY {
+            for (config, own) in [
+                (test_clients::own_client(capability), true),
+                (test_clients::persons_own(capability), false),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let (agent, session) = chat_with_code_execution(dir.path()).await;
+                test_clients::load(&agent.extension_manager, capability, config).await;
+                let (tools, _, _) = agent
+                    .prepare_tools_and_prompt(&session.id, dir.path())
+                    .await
+                    .unwrap();
+                for tool in [capability.read_tool(), capability.change_tool()] {
+                    assert_eq!(
+                        tools.iter().any(|offered| offered.name == tool),
+                        own,
+                        "{tool} as a direct call"
+                    );
+                    assert_eq!(
+                        agent.tool_risks.person_tool(tool),
+                        own.then_some(capability),
+                        "{tool} as the inspector reads it"
+                    );
+                }
+
+                agent
+                    .extension_manager
+                    .remove_extension(capability.extension_key())
+                    .await
+                    .unwrap();
+                agent
+                    .prepare_tools_and_prompt(&session.id, dir.path())
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    agent.tool_risks.person_tool(capability.change_tool()),
+                    None,
+                    "{capability:?} is gone"
+                );
+            }
+
+            // The real client, spawned the way the chat's own switch spawns it: what S5 and
+            // Models pull request 4 turn on.
+            let dir = tempfile::tempdir().unwrap();
+            let (agent, session) = chat_with_code_execution(dir.path()).await;
+            let real: ExtensionConfig = test_clients::own_client(capability);
+            agent.extension_manager.add_extension(real).await.unwrap();
+            agent
+                .prepare_tools_and_prompt(&session.id, dir.path())
+                .await
+                .unwrap();
+            for tool in [capability.read_tool(), capability.change_tool()] {
+                assert_eq!(agent.tool_risks.person_tool(tool), Some(capability));
+            }
+        }
+    }
+
+    /// A person's own chat, in a store of its own, with a model bound and Code Execution on.
+    async fn chat_with_code_execution(
+        dir: &std::path::Path,
+    ) -> (crate::agents::Agent, crate::session::Session) {
+        let agent = crate::agents::Agent::with_config(crate::agents::AgentConfig::new(
+            Arc::new(crate::session::SessionManager::new(dir.to_path_buf())),
+            Arc::new(crate::config::permission::PermissionManager::new(
+                dir.to_path_buf(),
+            )),
+            None,
+            crate::config::BioRouterMode::Auto,
+        ));
+        let session = agent
+            .config
+            .session_manager
+            .create_session(dir.to_path_buf(), "person tools".into(), SessionType::User)
+            .await
+            .unwrap();
+        agent
+            .update_provider(
+                Arc::new(MockProvider {
+                    model_config: ModelConfig::new("test-model").unwrap(),
+                }),
+                &session.id,
+            )
+            .await
+            .unwrap();
+        agent
+            .extension_manager
+            .add_extension(crate::agents::extension::ExtensionConfig::Platform {
+                name: CODE_EXECUTION_EXTENSION.to_string(),
+                description: "Code Execution".to_string(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            })
+            .await
+            .unwrap();
+        (agent, session)
     }
 
     /// A Crew host that records, for each call, the base of the key the daemon's host applies

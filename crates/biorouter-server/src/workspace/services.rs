@@ -1100,16 +1100,10 @@ mod tests {
                 available_tools: Vec::new(),
             })
         };
-        for (name, refusal) in [
-            (
-                "models",
-                biorouter::agents::person_tools::MODELS_ATTACH_REFUSAL,
-            ),
-            (
-                "settings",
-                biorouter::agents::person_tools::SETTINGS_ATTACH_REFUSAL,
-            ),
-        ] {
+        use biorouter::agents::person_tools::PERSON_ONLY;
+        for capability in PERSON_ONLY {
+            let name = capability.extension_key();
+            let refusal = capability.attach_refusal().expect("refused at every door");
             let err =
                 requested_extensions(Some(vec![name.to_string()]), found, Vec::new).unwrap_err();
             assert_eq!(err, refusal, "{name}");
@@ -1121,7 +1115,8 @@ mod tests {
         // http), it is theirs, keeps its name and is not refused.
         let theirs =
             |name: &str| Some(ExtensionConfig::stdio(name, "their-server", "mine", 30_u64));
-        for name in ["models", "settings"] {
+        for capability in PERSON_ONLY {
+            let name = capability.extension_key();
             let kept = requested_extensions(Some(vec![name.to_string()]), theirs, Vec::new)
                 .unwrap_or_else(|error| panic!("{name} was refused: {error}"));
             assert_eq!(kept.len(), 1, "{name}");

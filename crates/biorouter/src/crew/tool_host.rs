@@ -332,16 +332,16 @@ pub(crate) fn current_tool_call_id() -> Option<String> {
 }
 
 /// The agent loop's tool-call future, with `request_id` as its tool-call id when `name` is a
-/// person tool, so the host knows which call it serves. A person tool is any person
-/// capability's read or change tool (`person_tools::is_person_tool`: Crew's, Model setup's and
-/// Settings'), whose hosts all key a change on this id. Any other tool's future is returned
-/// unchanged.
+/// person tool's, so the host knows which call it serves. A person tool is any person
+/// capability's read or change tool (Crew's, Model setup's and Settings'), whose hosts all key
+/// a change on this id; by name, which nothing else can notice
+/// (`person_tools::keys_on_a_call_id`). Any other tool's future is returned unchanged.
 pub(crate) fn scope_tool_call_id<T: Send + 'static>(
     name: &str,
     request_id: &str,
     future: Box<dyn Future<Output = T> + Send + Unpin>,
 ) -> Box<dyn Future<Output = T> + Send + Unpin> {
-    if !crate::agents::person_tools::is_person_tool(name) {
+    if !crate::agents::person_tools::keys_on_a_call_id(name) {
         return future;
     }
     Box::new(Box::pin(with_tool_call_id(request_id.to_owned(), future)))
