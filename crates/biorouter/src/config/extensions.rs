@@ -1939,19 +1939,21 @@ mod platform_extension_tests {
             PLATFORM_EXTENSIONS.len() - crate::agents::extension::NOT_YET_OFFERED.len()
         );
 
-        let mut own = IndexMap::from([(
-            "settings".to_string(),
-            ExtensionEntry {
-                enabled: true,
-                config: ExtensionConfig::stdio("settings", "mine", "custom", 30_u64),
-            },
-        )]);
-        inject_platform_extensions(&mut own);
-        assert!(own["settings"].enabled);
-        assert!(matches!(
-            own["settings"].config,
-            ExtensionConfig::Stdio { .. }
-        ));
+        for key in crate::agents::extension::NOT_YET_OFFERED {
+            let mut own = IndexMap::from([(
+                key.to_string(),
+                ExtensionEntry {
+                    enabled: true,
+                    config: ExtensionConfig::stdio(*key, "mine", "custom", 30_u64),
+                },
+            )]);
+            inject_platform_extensions(&mut own);
+            assert!(own[*key].enabled, "{key}");
+            assert!(
+                matches!(own[*key].config, ExtensionConfig::Stdio { .. }),
+                "the person's own {key} was replaced"
+            );
+        }
     }
 }
 

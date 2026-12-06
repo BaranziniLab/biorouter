@@ -136,6 +136,57 @@ mod tests {
         }
     }
 
+    /// A decision chat (a decision model bound as the chat's main model) is the person's own
+    /// chat: the rule asks whose chat it is, never which model it is bound to. It has no tool
+    /// loop (`Agent::reply` answers it with one decision), so no capability tool is offered or
+    /// called there whatever this answers. Pinned so the pull request that turns Model setup
+    /// or Settings on decides what such a chat lists, dispatches and hosts (design "Which
+    /// chats", S5).
+    #[tokio::test]
+    async fn a_decision_chat_is_a_persons_chat() {
+        let (_dir, manager, id) = chat(SessionType::User, "A decision chat").await;
+        manager
+            .get_context()
+            .session_manager
+            .update(&id)
+            .provider_name(crate::providers::decision::chat::DECISION_CHAT_PROVIDERS[0])
+            .apply()
+            .await
+            .unwrap();
+        let row = manager
+            .get_context()
+            .session_manager
+            .get_session(&id, false)
+            .await
+            .unwrap();
+        assert!(crate::providers::decision::chat::is_decision_chat_provider(
+            row.provider_name.as_deref().unwrap()
+        ));
+        assert!(asked(&manager, &id).await);
+    }
+
+    /// A non-interactive run answers by its kind, not by whether anyone is watching. A
+    /// scheduled run (`SessionType::Scheduled`) is not a person's chat. The CLI's `biorouter
+    /// run` and a detached `workspace_open {new: {prompt}}` turn make a `User` chat, which is:
+    /// nobody may be at the keyboard, and what stops a change there is its proof-backed card,
+    /// which no one can answer. Pinned so S5 and Models pull request 4 decide, per kind, what
+    /// such a run lists, dispatches and hosts.
+    #[tokio::test]
+    async fn a_non_interactive_run_answers_by_its_kind() {
+        let (_dir, manager, id) = chat(SessionType::Scheduled, "A scheduled run").await;
+        assert!(!asked(&manager, &id).await);
+        for name in ["CLI Session", "A detached workspace turn"] {
+            let (_dir, manager, id) = chat(SessionType::User, name).await;
+            assert!(asked(&manager, &id).await, "{name}");
+        }
+    }
+
+    // A Crew-scoped chat is a `User` chat, so this rule alone answers yes for it; every reader
+    // asks the Crew scope beside it (`crew_tool_standing`, `CrewManager::authorize_session_tool`),
+    // which refuses Model setup's and Settings' tools there. That case needs Crew's registry
+    // fixtures and lives with them: `crew::freshness_tests::
+    // a_crew_scoped_chat_is_a_persons_chat_whose_scope_refuses_the_person_capabilities`.
+
     /// An app's chat the auto-namer renamed still carries the app-control server, and that is
     /// enough: the name alone is not durable.
     #[tokio::test]

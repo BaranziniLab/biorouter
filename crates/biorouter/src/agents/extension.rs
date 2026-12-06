@@ -204,8 +204,9 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
         // hosts exist (agent-settings pull request W) so the wiring every capability needs
         // lands once. Off, and kept out of the configuration (`NOT_YET_OFFERED`), until Models
         // pull request 4 and agent-settings S5 install their hosts. Neither is counted by the
-        // delegation gate, and every agent door refuses both by name
-        // (`person_tools::attach_refusal`).
+        // delegation gate, and every agent door refuses both, by identity: only their own
+        // platform clients are the capabilities, and a person's own extension keyed `models`
+        // or `settings` is not (`person_tools::capability_of_client`).
         map.insert(
             models_extension::EXTENSION_NAME,
             PlatformExtensionDef {
@@ -1071,17 +1072,24 @@ mod tests {
         // absent entry (`config::extensions::inject_platform_extensions`).
         assert!(PLATFORM_EXTENSIONS["dictionary"].default_enabled);
         assert!(!PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
-        // Off until their hosts land (Models pull request 4, agent-settings S5).
-        assert!(!PLATFORM_EXTENSIONS["models"].default_enabled);
-        assert!(!PLATFORM_EXTENSIONS["settings"].default_enabled);
+        // Off until their hosts land (Models pull request 4, agent-settings S5): read from
+        // `NOT_YET_OFFERED`, so the pull request that offers one deletes only its line there
+        // and states its own default here.
+        for key in super::NOT_YET_OFFERED {
+            assert!(!PLATFORM_EXTENSIONS[key].default_enabled, "{key}");
+        }
     }
 
-    /// Model setup and Settings are capabilities like Crew, and both are held back from the
-    /// configuration until their hosts land. Every name in `NOT_YET_OFFERED` is registered and
-    /// off by default: a capability turned on by default has its host, so its line goes.
+    /// The person's capabilities (Crew, Model setup, Settings) are registered platform
+    /// capabilities, and those held back from the configuration until their hosts land are
+    /// among them. Every name in `NOT_YET_OFFERED` is registered under its own name and off by
+    /// default: a capability turned on by default has its host, so its line goes. Read from
+    /// the list, so each pull request that offers one edits only its own line there.
     #[test]
-    fn model_setup_and_settings_are_capabilities_not_yet_offered() {
-        for key in ["models", "settings"] {
+    fn the_person_capabilities_are_capabilities_and_not_yet_offered_ones_are_off() {
+        for capability in crate::agents::person_tools::PersonCapability::ALL {
+            let key = capability.extension_key();
+            assert!(PLATFORM_EXTENSIONS.contains_key(key), "{key}");
             let config = ExtensionConfig::Platform {
                 name: key.to_string(),
                 description: String::new(),
@@ -1089,20 +1097,19 @@ mod tests {
                 available_tools: Vec::new(),
             };
             assert!(config.is_capability(), "{key}");
-            assert!(super::is_not_yet_offered(key), "{key}");
         }
         for key in super::NOT_YET_OFFERED {
+            assert!(super::is_not_yet_offered(key), "{key}");
             let def = &PLATFORM_EXTENSIONS[key];
             assert_eq!(def.name, *key);
             assert!(
                 !def.default_enabled,
                 "{key} is on by default, so it is offered"
             );
-        }
-        for key in PLATFORM_EXTENSIONS.keys() {
-            if !["models", "settings"].contains(key) {
-                assert!(!super::is_not_yet_offered(key), "{key}");
-            }
+            assert!(
+                crate::agents::person_tools::PersonCapability::of_extension_key(key).is_some(),
+                "{key} is held back but is not a person capability"
+            );
         }
     }
 
