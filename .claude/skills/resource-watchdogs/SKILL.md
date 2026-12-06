@@ -147,8 +147,14 @@ python3 -I $G/cold-store.py <folder> [<folder> ...] \
 It writes one tar per folder (exFAT wastes a cluster per small file), checks the entry count,
 hashes the archive by reading it back, appends to `MANIFEST.jsonl`, and removes the source only
 when every check passed. It refuses folders written in the last 20 minutes, folders a process
-uses, and folders holding credential files. Without `--remove-source` it keeps the source.
-Never park what a live lane or a pinned path uses. Detail: `reference/disk.md`.
+uses, and folders holding credential files: by name (Claude Code's `.claude.json` and its
+backups, `auth.json`, SSH keys, env files, `secrets.yaml`, keychains and more), and by a key-name
+scan of small JSON, YAML and TOML files in config, profile, electron, home or provider folders (an
+Electron `settings.json` with a daemon `secret` or `userActionKey`), inside tar and zip members
+too. Public files in packages and tool caches pass and are named as public. The refusal names
+files and key paths, never a value. `--scan-only` runs that check alone, for a planner or a
+re-check after quarantine. Without `--remove-source` it keeps the source. Never park what a live
+lane or a pinned path uses. Detail: `reference/disk.md`.
 
 ## Memory, CPU and heat
 
@@ -217,7 +223,7 @@ Everything in the tier table needs no message beforehand; report it in your next
 | `scripts/test-resource-guard.py` | negative control for every purge rule, on fake targets |
 | `scripts/stall-watch.py` | read-only watch for workflow agents whose transcripts went quiet |
 | `scripts/cold-store.py` | verified tar archives on the external disk, with a manifest |
-| `scripts/test-cold-store.py` | self-test for cold-store: names starting with `-`, a name tar lists that is not UTF-8, and a failed verify keeping its source |
+| `scripts/test-cold-store.py` | self-test for cold-store: names starting with `-`, a name tar lists that is not UTF-8, a failed verify keeping its source, and the credential check (names, public files, the key-name scan, archive members) |
 | `reference/disk.md` | what fills the disk, what may go, Docker, cold storage, traps |
 | `reference/processes.md` | memory, CPU, heat, orphans and safe killing |
 | `reference/stalls-and-false-greens.md` | stalled agents and checks that report false success |

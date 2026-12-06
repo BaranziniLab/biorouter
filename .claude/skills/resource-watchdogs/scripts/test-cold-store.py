@@ -12,6 +12,13 @@ inside a temporary folder.
 3. Negative controls for the verify step: a tar shim drops one line from the `tar -tf` listing,
    and another lists everything but exits non-zero. Each source must survive unchanged, the exit
    code must be 1, and no .partial file, archive or manifest line may be left.
+4. The credential check (--scan-only, and the refusal of a real run): every credential file name
+   is refused (Claude Code's .claude.json and its backups, auth.json, SSH keys, env files, ...);
+   public files inside venvs, node_modules, crate sources and tool caches pass and are named as
+   public; the key-name scan refuses a JSON, YAML or TOML file in a config, profile, electron,
+   home or provider folder that holds a secret-named key with a non-empty string, and passes
+   empty, null, boolean and number values, files over 1 MiB and node_modules; tar and zip members
+   are judged the same way. No fake secret VALUE may appear in any output.
 
 Archives go to the temporary folder (--allow-any-dest); nothing outside it is touched.
 
@@ -22,6 +29,7 @@ usage: python3 -I test-cold-store.py [--keep] [--script PATH]
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -114,6 +122,243 @@ def read_bytes(path):
         return None
     with open(path, "rb") as f:
         return f.read()
+
+
+# A fake secret value. It is invented, and it must never appear in cold-store's output.
+VALUE = "VALUE-MUST-NOT-PRINT-7f3a"
+
+
+def scan_only(script, srcs):
+    r = subprocess.run([sys.executable, "-I", script, "--scan-only"] + srcs, capture_output=True,
+                       timeout=600)
+    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+def verdicts(out):
+    """Source -> (status, detail lines) from a --scan-only run; status is clean or FAIL."""
+    result, current = {}, None
+    for line in out.splitlines():
+        for word in ("clean ", "FAIL ", "note "):
+            if line.startswith(word):
+                src = line[len(word):].split(": ", 1)[0]
+                status, lines = result.get(src, ("clean", []))
+                result[src] = ("FAIL" if word == "FAIL " else status, lines)
+                current = src
+                break
+        else:
+            if line.startswith("    ") and current is not None:
+                result[current][1].append(line.strip())
+    return result
+
+
+def make_tar(path, members):
+    """A tar (gzip when PATH ends in .tar.gz) whose members are {name: bytes}."""
+    import io
+    import tarfile
+    with tarfile.open(path, "w:gz" if path.endswith(".gz") else "w") as tf:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+
+
+def make_zip(path, members):
+    import zipfile
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in members.items():
+            zf.writestr(name, data)
+
+
+def credential_checks(script, base, dest, check):
+    def j(obj):
+        return json.dumps(obj).encode()
+
+    # cold-store judges a folder by its whole path, so the temporary folder itself must not sit
+    # under a config, cache, package or sign-in folder, or every case below changes meaning.
+    parts = [p for p in os.path.realpath(base).split(os.sep) if p]
+    parts = parts[2:] if parts[:1] in (["Users"], ["home"]) else parts
+    neutral = not any(re.search(r"config|profile|electron|home|provider|cache|node_modules|"
+                                r"packages|venv|^target$|^\.(git|aws|ssh|claude|codex)$", p, re.I)
+                      for p in parts)
+    check(f"the temporary folder {base} sits under no config, cache or package folder "
+          "(set TMPDIR to a plain folder if not)", neutral)
+
+    settings_secret = j({"externalBiorouterd": {"enabled": True, "url": "http://127.0.0.1:9",
+                                                "secret": VALUE, "userActionKey": VALUE}})
+    # Every source is a folder under BASE whose own name holds no config-like word, so the
+    # folder names inside each case decide whether the key-name scan applies.
+    refused_names = [
+        ".claude.json", ".claude.json.backup.1796084612448", ".credentials.json", "auth.json",
+        "credentials", "credentials.json", "credentials.toml", ".netrc", ".pgpass", ".npmrc",
+        ".pypirc", ".git-credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_rsa.pub",
+        "server.pem", "tls.key", "bundle.p12", "signing.pfx", ".env", ".env.local", "cdwagent.env",
+        "state.env", "secrets.yaml", "secrets.yml", "secrets.yaml.bak-20261104", ".env.orig",
+        "user-action-key.json", "live-test.env", "login.keychain-db", "default.keyring",
+        "credentials.db", "access_tokens.db",
+    ]
+    passed_names = [".env.example", ".env.sample", ".env.template", "profile.env.example",
+                    "credentials.py", "notes.txt", "keys.md"]
+    # (case, {relative path: bytes}, expected status, {flagged path: key paths or None},
+    #  public paths that must be named as public)
+    cases = []
+    for i, name in enumerate(refused_names):
+        cases.append((f"name-{i}", {f"run/{name}": b"x\n"}, "FAIL", {f"run/{name}": None}, []))
+    cases.append(("name-public-kinds", {f"run/{n}": b"x\n" for n in passed_names}, "clean", {}, []))
+    cases += [
+        ("public-venv", {"run/.venv/pyvenv.cfg": b"home = /usr\n",
+                         "run/.venv/lib/python3.12/site-packages/certifi/cacert.pem": b"x\n",
+                         "run/.venv/lib/python3.12/site-packages/fastmcp/cli/deploy/credentials.py": b"x\n"},
+         "clean", {}, ["run/.venv/lib/python3.12/site-packages/certifi/cacert.pem"]),
+        ("public-venv-any-name", {"run/py/pyvenv.cfg": b"home = /usr\n", "run/py/lib/test.key": b"x\n"},
+         "clean", {}, ["run/py/lib/test.key"]),
+        ("public-hermit", {"run/gate/Library/Caches/hermit/pkg/cmake-3.31.5/share/cmake-3.31/"
+                           "Templates/Windows/Windows_TemporaryKey.pfx": b"x\n"},
+         "clean", {}, ["run/gate/Library/Caches/hermit/pkg/cmake-3.31.5/share/cmake-3.31/"
+                       "Templates/Windows/Windows_TemporaryKey.pfx"]),
+        ("public-node-modules", {"run/node_modules/pkg/.npmrc": b"x\n",
+                                 "run/node_modules/pkg/test/fixtures/id_rsa": b"x\n"},
+         "clean", {}, ["run/node_modules/pkg/.npmrc", "run/node_modules/pkg/test/fixtures/id_rsa"]),
+        ("public-crate", {"run/.cargo/registry/src/index/crate-1.0/tests/key.pem": b"x\n"},
+         "clean", {}, ["run/.cargo/registry/src/index/crate-1.0/tests/key.pem"]),
+        ("public-keyring-source", {"run/site-packages/keyring/credentials.py": b"x\n"}, "clean", {}, []),
+        ("personal-anywhere", {"run/.cache/tool/auth.json": b"{}\n",
+                               "run/node_modules/pkg/.claude.json": b"{}\n"},
+         "FAIL", {"run/.cache/tool/auth.json": None, "run/node_modules/pkg/.claude.json": None}, []),
+        # The key-name scan.
+        ("keys-electron", {"run/electron/settings.json": settings_secret}, "FAIL",
+         {"run/electron/settings.json": ["externalBiorouterd.secret", "externalBiorouterd.userActionKey"]}, []),
+        ("keys-empty-null-bool-number", {
+            "run/electron/settings.json": j({"externalBiorouterd": {"enabled": False, "url": "",
+                                                                    "secret": "", "userActionKey": None}}),
+            "run/profile/config.json": j({"token": True, "auth": False, "password": None,
+                                          "api_key": "   ", "maxTokens": 4096, "session_key": 12})},
+         "clean", {}, []),
+        ("keys-nested", {"run/provider/data.json": j({"a": {"b": [{"c": {"accessToken": VALUE}}]}})},
+         "FAIL", {"run/provider/data.json": ["a.b[0].c.accessToken"]}, []),
+        ("keys-yaml", {"run/config/app.yaml": (
+            "server:\n  port: 8080\n  auth:\n    bearer_token: \"%s\"\n"
+            "items:\n  - name: one\n    password: %s\n"
+            "cert:\n  private_key: |\n    %s\n    more: lines\n" % (VALUE, VALUE, VALUE)).encode()},
+         "FAIL", {"run/config/app.yaml": ["server.auth.bearer_token", "items.password", "cert.private_key"]}, []),
+        ("keys-yaml-empty", {"run/config/app.yml": (
+            "password: \"\"\ntoken: ~\napi_key: null\nsecret: false\ntoken_url: https://example.test\n"
+            "api_key_env: OPENAI_API_KEY\nmax_tokens: 4096\nauth_type: oauth\n"
+            "notes: |\n  token: %s\n" % VALUE).encode()}, "clean", {}, []),
+        ("keys-toml", {"run/home/.config/tool/settings.toml": (
+            "[registry]\ntoken = \"%s\"\n[ui]\ntheme = \"dark\"\n" % VALUE).encode()},
+         "FAIL", {"run/home/.config/tool/settings.toml": ["registry.token"]}, []),
+        ("keys-toml-empty", {"run/home/tool.toml": b"token = \"\"\nenabled = true\nmax_tokens = 5\n"},
+         "clean", {}, []),
+        ("keys-over-1-mib", {"run/config/settings.json": j({"secret": VALUE, "pad": "x" * (1 << 20)})},
+         "clean", {}, []),
+        ("keys-node-modules", {"run/config/node_modules/pkg/config.json": j({"token": VALUE})},
+         "clean", {}, []),
+        ("keys-elsewhere", {"run/data/records.json": j({"token": VALUE})}, "clean", {}, []),
+        ("keys-cache-skipped", {"run/home/.cache/tool/state.json": j({"token": VALUE})}, "clean", {}, []),
+        ("keys-signin-folder", {"run/home/.aws/sso/cache/0a1b2c.json": j({"accessToken": VALUE,
+                                                                         "expiresAt": "2026-12-06"})},
+         "FAIL", {"run/home/.aws/sso/cache/0a1b2c.json": ["accessToken"]}, []),
+        ("keys-by-file-name", {"run/data/settings.json": j({"secret": VALUE})}, "FAIL",
+         {"run/data/settings.json": ["secret"]}, []),
+        ("keys-container", {"run/config/keys.json": j({"tokens": {"github": VALUE, "github_url": "u"}})},
+         "FAIL", {"run/config/keys.json": ["tokens.github"]}, []),
+        ("keys-descriptors", {"run/config/app.json": j({
+            "auth_type": "oauth", "token_url": "https://example.test", "api_key_env": "OPENAI_API_KEY",
+            "configured_secrets": ["OPENAI_API_KEY"], "author": "Ann", "secret_name": "x",
+            "tokenizer": "cl100k"})}, "clean", {}, []),
+        ("keys-manifest", {"run/config/package.json": j({"dependencies": {"@auth/core": "^1",
+                                                                          "jsonwebtoken": "^9"}})},
+         "clean", {}, []),
+        ("keys-jsonc", {"run/electron/settings.json":
+                        ('{\n  // a comment\n  "secret": "%s",\n}\n' % VALUE).encode()},
+         "FAIL", {"run/electron/settings.json": ["secret"]}, []),
+        ("keys-token-like-key", {"run/config/keys.json": j({"tokens": {"ghp_" + "A" * 36: VALUE}})},
+         "FAIL", {"run/config/keys.json": ["tokens.<40-char key>"]}, []),
+    ]
+
+    # Archives inside a source: members are judged like files in the tree.
+    archive_dir = os.path.join(base, "archives", "run")
+    os.makedirs(archive_dir)
+    make_tar(os.path.join(archive_dir, "bundle.tar"), {
+        "electron/home/.claude.json": b"{}", "electron/electron/settings.json": settings_secret,
+        "electron/home/notes.txt": b"x"})
+    make_tar(os.path.join(archive_dir, "clean.tar.gz"), {
+        "profile/settings.json": j({"secret": ""}), ".venv/lib/site-packages/certifi/cacert.pem": b"x"})
+    make_zip(os.path.join(archive_dir, "pack.zip"), {"provider/a.json": j({"api_key": VALUE})})
+    with open(os.path.join(archive_dir, "broken.tar"), "wb") as f:
+        f.write(b"this is not a tar archive\n" * 40)
+    archive_expect = {
+        "run/bundle.tar::electron/home/.claude.json": None,
+        "run/bundle.tar::electron/electron/settings.json": ["externalBiorouterd.secret",
+                                                            "externalBiorouterd.userActionKey"],
+        "run/pack.zip::provider/a.json": ["api_key"],
+        "run/broken.tar": "archive could not be read",
+    }
+    # A tar given as the source itself.
+    lone_tar = os.path.join(base, "lone", "old-run.tar")
+    os.makedirs(os.path.dirname(lone_tar))
+    make_tar(lone_tar, {"x/config/settings.yaml": ("token: %s\n" % VALUE).encode()})
+
+    for case, files, *_ in cases:
+        for rel, data in files.items():
+            write(os.path.join(base, case, rel), data)
+    srcs = [os.path.join(base, case) for case, *_ in cases]
+    rc, out = scan_only(script, srcs + [os.path.join(base, "archives"), lone_tar])
+    found = verdicts(out)
+    check("credential scan: no fake secret value in the output", VALUE not in out)
+    check("credential scan: a key that looks like a token is not printed", "ghp_" + "A" * 36 not in out)
+    check("credential scan: exits 1 when a source holds credential files", rc == 1)
+
+    for case, files, status, flagged, public in cases:
+        src = os.path.join(base, case)
+        got, lines = found.get(src, ("missing", []))
+        check(f"{case}: {'refused' if status == 'FAIL' else 'passes'}", got == status)
+        for rel, keys in flagged.items():
+            path = os.path.join(src, rel)
+            line = next((l for l in lines if l == path or l.startswith(path + "  (")), None)
+            check(f"{case}: names {rel}", line is not None)
+            for k in keys or []:
+                check(f"{case}: {rel} names key {k}", line is not None and k in line)
+        for rel in public:
+            check(f"{case}: names {rel} as public", f"public {os.path.join(src, rel)}" in lines)
+        flagged_lines = [l for l in lines if not l.startswith("public ") and not l.startswith("...")]
+        check(f"{case}: flags nothing else", len(flagged_lines) == len(flagged))
+
+    src = os.path.join(base, "archives")
+    got, lines = found.get(src, ("missing", []))
+    check("archives: refused", got == "FAIL")
+    for rel, detail in archive_expect.items():
+        path = os.path.join(src, rel)
+        line = next((l for l in lines if l == path or l.startswith(path + "  (")), None)
+        check(f"archives: names {rel}", line is not None)
+        for k in ([detail] if isinstance(detail, str) else detail or []):
+            check(f"archives: {rel} says {k}", line is not None and k in line)
+    check("archives: the clean tar.gz is not named",
+          not [l for l in lines if "clean.tar.gz::" in l and not l.startswith("public ")])
+    got, lines = found.get(lone_tar, ("missing", []))
+    check("tar given as the source: refused, naming the member and key",
+          got == "FAIL" and any(l.startswith(lone_tar + "::x/config/settings.yaml") and "token" in l
+                                for l in lines))
+
+    rc, out = scan_only(script, [os.path.join(base, "name-public-kinds"), os.path.join(base, "public-venv")])
+    check("credential scan: exits 0 when every source is clean", rc == 0)
+
+    # The refusal in a real run: a dry run must refuse a source the scan flags, and pass one whose
+    # only credential-looking names are public.
+    def dry(srcs):
+        r = subprocess.run([sys.executable, "-I", script] + srcs + [
+            "--dest-root", dest, "--allow-any-dest", "--min-idle-min", "0", "--dry-run"],
+            capture_output=True, timeout=600)
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
+
+    refused = os.path.join(base, "keys-electron")
+    rc, out = dry([refused])
+    check("dry run: refuses the electron settings.json with a secret",
+          rc == 1 and f"FAIL {refused}:" in out and "would archive" not in out and VALUE not in out)
+    passed = os.path.join(base, "public-hermit")
+    rc, out = dry([passed])
+    check("dry run: archives a source whose only credential-looking name is public",
+          rc == 0 and f"would archive {passed}" in out and "public " in out)
 
 
 def main(argv):
@@ -228,6 +473,9 @@ def main(argv):
             check(f"{label}: manifest unchanged", read_bytes(manifest) == manifest_before)
             check(f"{label}: no archive or .partial file left",
                   sorted(os.listdir(dest)) == dest_before)
+
+        # 4. The credential check.
+        credential_checks(script, os.path.join(root, "cred"), os.path.join(root, "dest-cred"), check)
     finally:
         if keep:
             print(f"left {root}")
