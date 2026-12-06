@@ -161,6 +161,46 @@ describe('ExtensionsSection — Crew is a capability, not an extension', () => {
   });
 });
 
+/** Model setup's key is a word an extension may be named, and a person's own keeps its place. */
+describe('ExtensionsSection — an extension of the person’s own named models', () => {
+  it('is listed with the rest, and Model setup is not', async () => {
+    mocks.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'models',
+        description: 'Their own model catalog',
+        cmd: 'node',
+        args: ['server.js'],
+        enabled: true,
+      },
+    ];
+    const { unmount } = render(<ExtensionsSection />);
+    expect(await screen.findByText('Their own model catalog')).toBeInTheDocument();
+    unmount();
+
+    mocks.extensionsList = [
+      {
+        type: 'platform',
+        name: 'models',
+        description: 'Model setup of Biorouter',
+        bundled: true,
+        enabled: true,
+      },
+      {
+        type: 'stdio',
+        name: 'medcp',
+        description: 'Local clinical MCP',
+        cmd: 'node',
+        args: ['server.js'],
+        enabled: true,
+      },
+    ];
+    render(<ExtensionsSection />);
+    await screen.findByText('Local clinical MCP');
+    expect(screen.queryByText('Model setup of Biorouter')).not.toBeInTheDocument();
+  });
+});
+
 const customEntry = {
   type: 'stdio',
   name: 'medcp',

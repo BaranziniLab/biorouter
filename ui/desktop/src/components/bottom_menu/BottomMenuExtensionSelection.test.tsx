@@ -874,6 +874,41 @@ describe('BottomMenuExtensionSelection', () => {
       );
     });
 
+    // Model setup's key is a word an extension may be named. Theirs is one of their extensions, in
+    // the list, the chip and Disable all, and Model setup has no row beside it.
+    it('gives Model setup’s row up to the person’s own extension named models', async () => {
+      const theirs = {
+        type: 'stdio',
+        name: 'models',
+        description: 'Their own model catalog',
+        cmd: 'models',
+        args: [],
+        enabled: true,
+      };
+      mocks.extraExtensions.push(theirs);
+      mocks.getSessionExtensions.mockResolvedValue({
+        data: { extensions: [{ type: 'stdio', name: 'models' }] },
+      } as never);
+      render(<BottomMenuExtensionSelection sessionId="session-1" />);
+      toggleList();
+
+      await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(4));
+      await waitFor(() =>
+        expect(screen.getByLabelText('Manage extensions (1 added)')).toBeInTheDocument()
+      );
+      fireEvent.click(disclosure());
+      const group = screen.getByRole('group', { name: EXTENSIONS_COPY.builtInsLabel });
+      const names = Array.from(group.querySelectorAll('[role="option"]')).map(
+        (row) => row.querySelector('.br-picker-row__name')?.textContent
+      );
+      expect(names).toEqual(perChatLabels.filter((label) => label !== 'Model setup'));
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Disable all (1)' }));
+      await waitFor(() =>
+        expect(mocks.removeFromAgent).toHaveBeenCalledWith('models', 'session-1', true)
+      );
+    });
+
     it('adds and removes one for this chat through the chat’s own extension routes', async () => {
       holds('autovisualiser', 'example');
       render(<BottomMenuExtensionSelection sessionId="session-1" />);

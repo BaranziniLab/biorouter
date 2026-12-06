@@ -50,6 +50,29 @@ describe('CapabilitiesSection', () => {
     expect(screen.getByRole('switch', { name: 'Decisions' })).toBeChecked();
   });
 
+  it('has no Model setup switch while the person’s own extension is named models', () => {
+    mocks.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'models',
+        description: 'Their own',
+        cmd: 'node',
+        args: ['server.js'],
+        enabled: true,
+      },
+    ];
+    const { unmount } = render(<CapabilitiesSection />);
+    expect(screen.getAllByRole('switch')).toHaveLength(CAPABILITIES.length - 1);
+    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    unmount();
+
+    mocks.extensionsList = [
+      { type: 'platform', name: 'models', description: '', bundled: true, enabled: true },
+    ];
+    render(<CapabilitiesSection />);
+    expect(screen.getByRole('switch', { name: labelOf('models') })).toBeEnabled();
+  });
+
   // Spec 2.6: a switch is named by its row's visible label, never by "Toggle …" and never by its
   // state. The explanation is not a line under the label: it is the row's InfoTip, which the
   // switch hears through aria-describedby.

@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import bundledExtensions from '../extensions/bundled-extensions.json';
-import { CAPABILITIES, isCapabilityDefaultEnabled, isCapabilityExtension } from './capabilities';
+import {
+  CAPABILITIES,
+  isCapabilityDefaultEnabled,
+  isCapabilityExtension,
+  yieldsToPersonsOwn,
+} from './capabilities';
 
 const expectedDefaults = {
   developer: true,
@@ -83,6 +88,31 @@ describe('capabilities', () => {
       const name = source.match(/pub (?:static|const) EXTENSION_NAME: &str = "([^"]+)";/)?.[1];
       expect(name, module).toBeTruthy();
       expect(isCapabilityExtension({ name: name! }), name).toBe(!notYetOffered.has(module));
+    }
+  });
+
+  // `models` is a word an extension may already be named. The daemon keeps such an entry as it is
+  // and does not offer Model setup beside it (`inject_platform_extensions` in
+  // config/extensions.rs), so the desktop tells the two apart by what the entry is.
+  it('tells Model setup from an extension of the person’s own named models', () => {
+    const models = CAPABILITIES.find((capability) => capability.key === 'models')!;
+    const theirs = { type: 'stdio', name: 'models' };
+
+    expect(isCapabilityExtension({ name: 'models' })).toBe(true);
+    expect(isCapabilityExtension({ type: 'platform', name: 'models' })).toBe(true);
+    expect(isCapabilityExtension(theirs)).toBe(false);
+    // An entry the desktop only knows by a name that says the same key is still theirs.
+    expect(isCapabilityExtension({ type: 'streamable_http', name: 'Models' })).toBe(false);
+
+    expect(yieldsToPersonsOwn(models, [])).toBe(false);
+    expect(yieldsToPersonsOwn(models, [{ type: 'platform', name: 'models' }])).toBe(false);
+    expect(yieldsToPersonsOwn(models, [{ type: 'stdio', name: 'other' }])).toBe(false);
+    expect(yieldsToPersonsOwn(models, [theirs])).toBe(true);
+    // The rest keep the rule they had: their key is theirs whatever the entry is.
+    for (const capability of CAPABILITIES.filter(({ key }) => key !== 'models')) {
+      const entry = { type: 'stdio', name: capability.key };
+      expect(isCapabilityExtension(entry), capability.key).toBe(true);
+      expect(yieldsToPersonsOwn(capability, [entry]), capability.key).toBe(false);
     }
   });
 

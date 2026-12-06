@@ -24,6 +24,13 @@ export interface CapabilityMeta {
   label: string;
   description: string;
   defaultEnabled: boolean;
+  /**
+   * The capability gives its key up to an extension of the person's own (Model setup's `models`,
+   * a word an extension may already be named), as the daemon's configuration does: it is the
+   * capability only as the `platform` entry, and it is not offered while the person's own
+   * extension holds the key ({@link yieldsToPersonsOwn}).
+   */
+  yieldsItsKey?: true;
 }
 
 export const CAPABILITIES: CapabilityMeta[] = [
@@ -187,6 +194,7 @@ export const CAPABILITIES: CapabilityMeta[] = [
     description:
       'Set up providers and choose models from a chat. Every change waits for your approval, and keys go in a password box, never the chat.',
     defaultEnabled: true,
+    yieldsItsKey: true,
   },
 ];
 
@@ -197,9 +205,35 @@ const CAPABILITIES_BY_KEY: ReadonlyMap<string, CapabilityMeta> = new Map(
   CAPABILITIES.map((capability) => [capability.key, capability])
 );
 
-/** True when the given extension is one of the shipped capabilities. */
-export function isCapabilityExtension(extension: { name: string } | ExtensionConfig): boolean {
-  return CAPABILITY_KEYS.has(nameToKey(extension.name));
+/** An extension as a caller knows it: its entry, or only its name. */
+type NamedExtension = { name: string; type?: string };
+
+/**
+ * True when the given extension is one of the shipped capabilities. A capability that yields its
+ * key is one only as the daemon's own `platform` entry, so an entry of another type under that
+ * name is the person's. A caller with only a name gets the capability's answer.
+ */
+export function isCapabilityExtension(extension: NamedExtension): boolean {
+  const capability = CAPABILITIES_BY_KEY.get(nameToKey(extension.name));
+  if (!capability) return false;
+  return !capability.yieldsItsKey || (extension.type ?? 'platform') === 'platform';
+}
+
+/**
+ * True when an extension of the person's own among `extensions` holds the capability's key, so
+ * the capability is not offered: it has no switch, and theirs is listed as any extension is.
+ */
+export function yieldsToPersonsOwn(
+  capability: CapabilityMeta,
+  extensions: readonly NamedExtension[]
+): boolean {
+  return (
+    capability.yieldsItsKey === true &&
+    extensions.some(
+      (extension) =>
+        nameToKey(extension.name) === capability.key && !isCapabilityExtension(extension)
+    )
+  );
 }
 
 export function isCapabilityDefaultEnabled(extension: { name: string } | ExtensionConfig): boolean {

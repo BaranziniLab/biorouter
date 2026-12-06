@@ -1,16 +1,19 @@
 import type { ExtensionConfig } from '../api';
 import type { DisplayItem } from './MentionPopover';
-import { CAPABILITIES } from './settings/capabilities/capabilities';
+import { CAPABILITIES, yieldsToPersonsOwn } from './settings/capabilities/capabilities';
 
 const capabilityKey = (name: string) => name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 
 /** Bundled capabilities can be explicitly selected; other extensions must be active. */
 export function extensionReferenceItems(activeExtensions: ExtensionConfig[]): DisplayItem[] {
+  // A capability that gave its key up to the person's own extension is not offered, and the name
+  // is theirs to the resolver too.
+  const capabilities = CAPABILITIES.filter((item) => !yieldsToPersonsOwn(item, activeExtensions));
   const reservedNames = new Set([
-    ...CAPABILITIES.flatMap((item) => [capabilityKey(item.key), capabilityKey(item.label)]),
+    ...capabilities.flatMap((item) => [capabilityKey(item.key), capabilityKey(item.label)]),
     'autovisualizer',
   ]);
-  const items: DisplayItem[] = CAPABILITIES.map((capability) => ({
+  const items: DisplayItem[] = capabilities.map((capability) => ({
     name: `ext:${capability.label}`,
     extra: capability.description,
     itemType: 'Extension',
