@@ -1274,9 +1274,9 @@ fn looks_like_unsupported_argument(log: &str) -> bool {
 const OPTIONAL_FLAGS: &[&str] = &["--spec-type"];
 
 /// The argument llama-server says it rejected, in either of its two shapes
-/// (the same at b11429 and b12977): `error: invalid argument: --threads=8` for a flag it does not know,
-/// and `error while handling argument "--spec-type": unknown speculative type:
-/// x` for a value it does not take.
+/// (the same at b11429 and b12977): `error: invalid argument: --threads=8`
+/// for a flag it does not know, and `error while handling argument
+/// "--spec-type": unknown speculative type: x` for a value it does not take.
 fn rejected_argument(log: &str) -> Option<String> {
     log.lines().rev().find_map(|line| {
         if let Some((_, rest)) = line.split_once("invalid argument: ") {
@@ -4025,9 +4025,10 @@ mod tests {
             "-hf evil/model",
             "--chat-template-kwargs {}",
             "--reuse-port",
-            // Added by b12977: a peer-to-peer tunnel to the server, a tool
-            // switch that drops the API key's protection, the web UI's agent,
-            // and two switches that let the server fetch private addresses.
+            // Added by b12977: a peer-to-peer tunnel to the server, server
+            // tools and MCP without an API key on a non-loopback address, the
+            // web UI's agent mode, and two switches that let the server fetch
+            // private addresses.
             "--connect",
             "--connect-code 123456",
             "--allow-unauthenticated-tools",
