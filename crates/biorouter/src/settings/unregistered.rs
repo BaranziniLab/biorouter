@@ -105,6 +105,8 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     // Launch and process keys.
     ("BIOROUTER_PORT", LAUNCH),
     ("BIOROUTER_HOST", LAUNCH),
+    // Named here, never set: `test_sandbox`'s relocation scan pins this exact line as a
+    // name-only listing (`NAME_ONLY_LISTINGS`), so keep it as written.
     ("BIOROUTER_PATH_ROOT", LAUNCH),
     ("BIOROUTER_SERVE_*", LAUNCH),
     ("BIOROUTER_PUBLIC_URL", LAUNCH),
