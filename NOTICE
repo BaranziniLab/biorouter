@@ -62,7 +62,7 @@ llama.cpp
   Licence:   MIT
   Copyright: Copyright (c) 2023-2026 The ggml authors
   Upstream:  https://github.com/ggml-org/llama.cpp
-  Version:   build b11429
+  Version:   build b12977
   Licence text:
     in an installed app  next to llama-server, in the llamacpp directory
 

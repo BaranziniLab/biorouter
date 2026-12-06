@@ -47,12 +47,18 @@ fn system_command(program: &str) -> std::process::Command {
 }
 
 /// The llama.cpp release this Biorouter version is pinned to. Keep in sync
-/// with `ui/desktop/scripts/fetch-llama-server.js`. b11429 (2026-10-05) is the
+/// with `ui/desktop/scripts/fetch-llama-server.js` (a test reads it).
+///
+/// b12977 (2026-12-04, llama.cpp v1.1.1) is the first named release with the
+/// two fixes local decision models need: two non-causal decision prompts in one
+/// batch with `--parallel` above 1 no longer abort (#32713), and Clef-Flash
+/// loads on ARM CPUs (#32962). The previous pin, b11429 (2026-10-05), was the
 /// first build with every fix the two catalog models need (Qwen3 tool parser,
 /// `reasoning_effort` in templates, the Gated-DeltaNet normalization fix, the
 /// Gemma 4 required-tool grammar fix, the n-gram draft fix at temperature > 0,
-/// and `-hf` skipping `dflash-`/`eagle3-` draft files).
-pub const LLAMA_SERVER_BUILD: &str = "b11429";
+/// and `-hf` skipping `dflash-`/`eagle3-` draft files); b12977 carries all of
+/// them.
+pub const LLAMA_SERVER_BUILD: &str = "b12977";
 /// Default port the managed sidecar listens on (loopback only).
 pub const LLAMACPP_DEFAULT_PORT: u16 = 11543;
 /// The smallest context window the sidecar starts on its own, and the floor the
@@ -2929,6 +2935,42 @@ mod tests {
 
     fn hf(spec: &str) -> LaunchSource {
         LaunchSource::HuggingFace(spec.to_string())
+    }
+
+    /// The desktop packages the build `fetch-llama-server.js` downloads, and the
+    /// sidecar logs, reports and documents [`LLAMA_SERVER_BUILD`]. Nothing else
+    /// ties the two together, so a bump that moved only one would ship a binary
+    /// the status route and `NOTICE` misname. Every asset name must be built
+    /// from the same constant, so a digest cannot stay pinned to an older
+    /// build's file name.
+    #[test]
+    fn the_desktop_fetch_script_pins_the_same_build() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/desktop/scripts/fetch-llama-server.js");
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .replace("\r\n", "\n");
+        let pinned = script
+            .lines()
+            .find_map(|line| line.strip_prefix("const LLAMA_BUILD = '"))
+            .and_then(|rest| rest.strip_suffix("';"))
+            .expect("fetch-llama-server.js has no `const LLAMA_BUILD = '...';` line");
+        assert_eq!(pinned, LLAMA_SERVER_BUILD);
+
+        let digests = script
+            .split_once("const ASSET_SHA256 = {")
+            .and_then(|(_, rest)| rest.split_once("};"))
+            .map(|(table, _)| table)
+            .expect("fetch-llama-server.js has no ASSET_SHA256 table");
+        let names: Vec<&str> = digests
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('['))
+            .collect();
+        assert_eq!(names.len(), 5, "{names:?}");
+        for name in names {
+            assert!(name.starts_with("[`llama-${LLAMA_BUILD}-bin-"), "{name}");
+        }
     }
 
     fn blob_path(dir: &Path, digest: &str) -> PathBuf {
