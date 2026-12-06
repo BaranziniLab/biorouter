@@ -309,9 +309,14 @@ test('gptragent has no listing while the map keeps its rename to gptr', () => {
   assert.equal(row.manifest_name, 'gptr');
   assert.equal(row.renamed_locally_to, undefined);
   assert.equal(row.version, '1.5.0');
-  assert.equal(row.release.tag, 'bridge-v1.5.0');
+  // BAAM installs gptr.brxt from gptr's own v1.5.0 release, which is GitHub
+  // Latest; the digest is the gptr.brxt line of that release's SHA256SUMS and
+  // GitHub's digest for the asset. The tag is a plain vX.Y.Z, so the row needs
+  // no legacy_tag and the release-tag rule holds it like any other row.
+  assert.equal(row.release.tag, 'v1.5.0');
   assert.equal(row.release.asset, 'gptr.brxt');
-  assert.equal(row.release.sha256, 'aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696');
+  assert.equal(row.release.sha256, '7cf1d5ee4643c622868b22d90c439580c24562abe78e54aff8e8e8a6251d4307');
+  assert.equal(row.release.legacy_tag, undefined);
   assert.deepEqual(row.aliases, ['gptragent', 'gptr-live-r']);
   assert.ok(!row.summary.includes('GptrAgent'));
   // Owner decision 63 (2026-12-05): gptr is public.
@@ -327,6 +332,36 @@ test('gptragent has no listing while the map keeps its rename to gptr', () => {
   assert.deepEqual(unlisted.map((r) => r.from), ['gptragent'], 'gptragent is the one renamed id without a row');
   assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length - 1,
     'every other renamed id records renamed_locally_to on its old row');
+});
+
+// A renamed id with no catalog row of its own (gptragent, since its listing
+// was removed) is reserved only by an alias on the row of its new id. The
+// rename rule in check-catalog.mjs walks rows, so it never asks for that
+// alias; this predicate does. It names each such id whose reservation is gone.
+const unreservedRenamedIds = (catalogs, renames) => {
+  const keyed = (r) => [r.id, r.manifest_name].map((v) => String(v ?? '').replace(/\s+/g, '').toLowerCase());
+  return renames
+    .filter((r) => !catalogs.extensions.items.some((row) => keyed(row).includes(r.from)))
+    .filter((r) => !(ext(catalogs, r.to)?.aliases ?? []).includes(r.from))
+    .map((r) => r.from);
+};
+
+test('the gptr row keeps gptragent in aliases while the compiled map renames gptragent to gptr', () => {
+  // Owner decision 2026-12-06: the gptragent listing is gone and the compiled
+  // rename stays. The alias keeps gptragent in the one-name namespace (rule
+  // D2), so no other catalog item can take the id an installed copy may still
+  // be stored under, and keeps it a catalog name for the harness decoupling
+  // census (scripts/check-harness-decoupling.mjs), whose baseline counts it.
+  // It must not be dropped while the map still names gptragent.
+  assert.ok(RENAMES.some((r) => r.from === 'gptragent' && r.to === 'gptr'), 'the map renames gptragent to gptr');
+  assert.ok(ext(CATALOGS, 'gptr').aliases.includes('gptragent'));
+  assert.deepEqual(unreservedRenamedIds(CATALOGS, RENAMES), []);
+  // A later edit that drops the alias is caught, whatever else the row keeps.
+  const c = clone(CATALOGS);
+  ext(c, 'gptr').aliases = ext(c, 'gptr').aliases.filter((a) => a !== 'gptragent');
+  assert.deepEqual(unreservedRenamedIds(c, RENAMES), ['gptragent']);
+  // Only the compiled rename makes the alias necessary: without the map's row it may go.
+  assert.deepEqual(unreservedRenamedIds(c, RENAMES.filter((r) => r.from !== 'gptragent')), []);
 });
 
 test('mutant caught: a renamed row without renamed_locally_to', () => {
