@@ -610,6 +610,18 @@ enum ArchiveHold {
     AskFirst,
 }
 
+/// The archive an attempt is held to, and what its transaction asks about
+/// it ([`InstallRetry::pin`]).
+struct PinnedArchive {
+    sha256: String,
+    /// Asked when the transaction reads other bytes, or reads the pinned ones
+    /// after the pin ended.
+    other_archive: crate::extension_install::transaction::OtherArchive,
+    /// For an attempt that showed no card: whether the grant it skipped its
+    /// card under still stands once the archive is read.
+    stands: Option<crate::extension_install::transaction::PinStands>,
+}
+
 /// Main's install card for one call: what an attempt that showed no card
 /// asks when its pin ends.
 #[derive(Clone)]
@@ -647,7 +659,10 @@ impl InstallRetry {
     /// A pin is bound to the install it was made for. When the destination
     /// or what is installed now moved since the attempt's plan, the pin and
     /// its grant end here and the attempt goes on as any install does: on
-    /// main's ordinary card first when it showed none.
+    /// main's ordinary card first when it showed none. So does an attempt
+    /// that showed no card when the grant it skipped its card under has
+    /// ended since its plan ([`Self::grant_stands`]), whether or not the
+    /// revocation that ended it cancelled the turn.
     fn hold(retry: &mut Option<Self>, card: &OrdinaryInstallCard) -> ArchiveHold {
         let Some(this) = retry.as_ref() else {
             return ArchiveHold::Free;
@@ -659,7 +674,7 @@ impl InstallRetry {
             &card.descriptor,
             this.call.clone(),
         );
-        if scope == *this.ticket.scope() {
+        if scope == *this.ticket.scope() && this.grant_stands() {
             return ArchiveHold::Pinned(sha256, this.on_other_archive(card));
         }
         this.manager.install_retry_approvals().end(&this.ticket);
@@ -672,19 +687,46 @@ impl InstallRetry {
         }
     }
 
+    /// Whether this attempt may go on under its pin. One a person answered a
+    /// card in goes on as that answer lets any install go on. One that
+    /// showed no card goes on only while the grant it skipped its card under
+    /// stands: a revocation, another attempt's success or other bytes end it.
+    fn grant_stands(&self) -> bool {
+        self.asked
+            || self
+                .manager
+                .install_retry_approvals()
+                .grant_stands(&self.ticket)
+    }
+
+    /// [`Self::grant_stands`], asked again by the transaction once it has
+    /// read the archive, for an attempt that showed no card. `None` for one a
+    /// person answered a card in.
+    fn stands_once_read(&self) -> Option<crate::extension_install::transaction::PinStands> {
+        if self.asked {
+            return None;
+        }
+        let manager = Arc::clone(&self.manager);
+        let ticket = self.ticket.clone();
+        Some(Box::new(move || {
+            manager.install_retry_approvals().grant_stands(&ticket)
+        }))
+    }
+
     /// [`Self::hold`] for the install handler: the archive the attempt is
-    /// pinned to and what to ask on other bytes, or `None`. An ended pin in an
-    /// attempt that showed no card asks on `card` here first.
+    /// pinned to and what its transaction asks about it, or `None`. An ended
+    /// pin in an attempt that showed no card asks on `card` here first.
     async fn pin(
         retry: &mut Option<Self>,
         card: &OrdinaryInstallCard,
-    ) -> Result<
-        Option<(String, crate::extension_install::transaction::OtherArchive)>,
-        ExtensionManagerToolError,
-    > {
+    ) -> Result<Option<PinnedArchive>, ExtensionManagerToolError> {
         match Self::hold(retry, card) {
             ArchiveHold::Free => Ok(None),
-            ArchiveHold::Pinned(sha256, ask) => Ok(Some((sha256, ask))),
+            ArchiveHold::Pinned(sha256, other_archive) => Ok(Some(PinnedArchive {
+                sha256,
+                other_archive,
+                stands: retry.as_ref().and_then(Self::stands_once_read),
+            })),
             ArchiveHold::AskFirst => {
                 card.ask().await?;
                 Ok(None)
@@ -693,9 +735,11 @@ impl InstallRetry {
     }
 
     /// What the transaction asks when it reads other bytes than the pinned
-    /// ones: the pin and its grant end, and the install goes on as any
-    /// install does. An attempt that showed no card asks on main's ordinary
-    /// install card first, before anything is locked or written.
+    /// ones, or the pinned ones after the grant an attempt that showed no
+    /// card skipped its card under ended: the pin and its grant end, and the
+    /// install goes on as any install does. An attempt that showed no card
+    /// asks on main's ordinary install card first, before anything is locked
+    /// or written.
     fn on_other_archive(
         &self,
         card: &OrdinaryInstallCard,
@@ -851,7 +895,7 @@ async fn trusted_marketplace_extension(
 fn marketplace_install_transaction(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     enable: bool,
-    pinned_archive: Option<(String, crate::extension_install::transaction::OtherArchive)>,
+    pinned_archive: Option<PinnedArchive>,
 ) -> crate::extension_install::ExtensionInstallTransaction {
     use crate::extension_install::{ExtensionInstallTransaction, InstallSource};
     let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
@@ -865,9 +909,14 @@ fn marketplace_install_transaction(
     if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
         transaction = transaction.read_catalog_for_test(catalog);
     }
-    // A retry pinned to an archive asks before installing other bytes.
-    if let Some((sha256, ask)) = pinned_archive {
-        transaction = transaction.on_other_archive(sha256, ask);
+    // A retry pinned to an archive asks before installing other bytes, and,
+    // when it showed no card, before installing the pinned ones once its
+    // grant has ended.
+    if let Some(pinned) = pinned_archive {
+        transaction = transaction.on_other_archive(pinned.sha256, pinned.other_archive);
+        if let Some(stands) = pinned.stands {
+            transaction = transaction.while_pin_stands(stands);
+        }
     }
     if descriptor.advertises_name {
         transaction.expect_extension(descriptor.extension_name.clone())
@@ -9208,7 +9257,9 @@ mod install_retry_wiring_tests {
     /// read the archive pins nothing, though its build then failed on those
     /// bytes, so the next install asks afresh on the ordinary card. Stop in
     /// the middle of a granted retry (the cancel route revokes the chat's
-    /// grants, then the turn ends) leaves nothing pinned either.
+    /// grants, then the turn ends) ends the grant the retry showed no card
+    /// under: it falls back to main's ordinary card, which the stopped turn
+    /// cancels, so nothing is built, and nothing is pinned either.
     #[tokio::test]
     async fn the_handler_pins_nothing_for_a_stopped_attempt() {
         let _root = crate::test_sandbox::pin_sandbox_path_root();
@@ -9252,9 +9303,100 @@ mod install_retry_wiring_tests {
         assert!(card.is_none());
         assert!(fired.load(Ordering::SeqCst));
         assert!(turn.is_cancelled());
-        assert!(failure(result).contains(BUILD_FAILED));
+        assert_eq!(
+            failure(result),
+            "The extension change was not made because the approval request was cancelled \
+             before anyone answered it."
+        );
+        assert_eq!(granted.bundles.builds(), 3);
         assert!(!granted.package().exists());
+        assert!(install_card(&chat).is_none());
         granted.asks_on_the_ordinary_card().await;
+    }
+
+    /// A revocation that cancels no turn (the agent's removal, or a chat
+    /// deleted from another surface while one of its installs runs) ends the
+    /// grant an admitted attempt skipped its card under. The attempt is not
+    /// refused: at its hold it asks on main's ordinary card first, as an
+    /// attempt whose binding moved does, and the next attempt asks afresh. An
+    /// attempt a person answered a card in is not asked again.
+    #[tokio::test]
+    async fn a_revocation_without_a_cancelled_turn_ends_the_grant_at_the_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("revoked");
+        let main_card = ordinary_card(&chat, &entry);
+        grant(&daemon, &chat, &entry).await;
+
+        // An admitted attempt showed no card; then a revocation, and the turn
+        // goes on.
+        let mut retry = Some(granted(&daemon, &chat, &entry).await);
+        daemon.agent.revoke_session_approvals(&chat);
+        assert!(!main_card.cancel.is_cancelled());
+        let hold = InstallRetry::hold(&mut retry, &main_card);
+        assert!(
+            matches!(hold, ArchiveHold::AskFirst),
+            "an admitted attempt went on under a revoked grant"
+        );
+        assert!(retry.is_none(), "a revoked grant kept its pin");
+
+        // The grant and the pin are gone: the next attempt asks afresh.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        assert_eq!(retry.as_ref().expect("held").ticket.pinned(), None);
+
+        // A person answered the pinned card of this attempt, and then the
+        // chat's approvals were revoked: their answer is what the install goes
+        // on, so it is not asked again.
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        daemon.agent.revoke_session_approvals(&chat);
+        assert!(!matches!(
+            InstallRetry::hold(&mut retry, &main_card),
+            ArchiveHold::AskFirst
+        ));
+    }
+
+    /// Through the real handler: a revocation that cancels no turn, made
+    /// while an admitted retry downloads, ends the grant before anything is
+    /// locked or written. Once it has read the archive, pinned bytes as they
+    /// are, the attempt asks on main's ordinary card, and refused there it
+    /// builds and writes nothing. The next install asks afresh.
+    #[tokio::test]
+    async fn a_grant_revoked_during_an_admitted_download_asks_on_the_ordinary_card() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "revoked-download", dir.path());
+        installs.grant().await;
+
+        let agent = daemon.agent.clone();
+        let revoked_chat = chat.clone();
+        let fired = Arc::new(AtomicBool::new(false));
+        let once = fired.clone();
+        installs.bundles.after_digest(move |_| {
+            if !once.swap(true, Ordering::SeqCst) {
+                agent.revoke_session_approvals(&revoked_chat);
+            }
+        });
+        let (card, result) = installs.admitted_call_answering(Answer::Deny).await;
+        assert!(fired.load(Ordering::SeqCst));
+        card.assert_ordinary();
+        assert_eq!(
+            failure(result),
+            "The extension change was not made because the approval request was refused by the user."
+        );
+        assert_eq!(installs.bundles.builds(), 3);
+        assert!(!installs.package().exists());
+        assert!(install_card(&chat).is_none());
+
+        installs.asks_on_the_ordinary_card().await;
+        assert!(!installs.package().exists());
     }
 
     /// Through the real handler, reached some way other than the agent's tool

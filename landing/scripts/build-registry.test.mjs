@@ -1013,25 +1013,20 @@ for (const path of CREDITS_FILES) {
 }
 
 test('a real run writes declarations.json from the catalogs, and never a new key into registry.json', () => {
-  // The floor and the credential row are invented; the extension the floor
-  // sits on and the item the row names are picked by status, never by name.
+  // The floor is invented, and the extension it sits on is picked by status,
+  // never by name. The credential rows are the committed ones, read from the
+  // file: a row the owner has not approved stops the run (see below).
   const catalogDir = join(LANDING, 'catalog');
-  const files = ['extensions.json', 'credentials.json'].map((f) => join(catalogDir, f));
-  const saved = files.map((p) => readFileSync(p));
+  const file = join(catalogDir, 'extensions.json');
+  const saved = readFileSync(file);
   protectingArtifacts(() => {
     try {
-      const extensions = JSON.parse(readFileSync(files[0], 'utf8'));
+      const extensions = JSON.parse(readFileSync(file, 'utf8'));
       const row = extensions.items.find((r) => r.status === 'active');
       row.min_biorouter = '99.0.0';
-      writeFileSync(files[0], `${JSON.stringify(extensions, null, 2)}\n`);
-      const credentials = JSON.parse(readFileSync(files[1], 'utf8'));
-      credentials.rows = [{
-        id: 'example-cli',
-        used_by: [row.id],
-        stores: ['**/.example-cli/token.json'],
-        token_commands: [{ programs: ['example-cli'], path: [['auth'], ['print-token']] }],
-      }];
-      writeFileSync(files[1], `${JSON.stringify(credentials, null, 2)}\n`);
+      writeFileSync(file, `${JSON.stringify(extensions, null, 2)}\n`);
+      const credentialIds = JSON.parse(readFileSync(join(catalogDir, 'credentials.json'), 'utf8')).rows.map((c) => c.id).sort();
+      assert.ok(credentialIds.length > 0, 'credentials.json holds rows');
       const registryBefore = readFileSync(PROTECTED['the published registry']);
 
       // --check sees the declarations drift before the run.
@@ -1043,7 +1038,7 @@ test('a real run writes declarations.json from the catalogs, and never a new key
       assert.equal(r.code, 0, r.both);
       const declarations = JSON.parse(readFileSync(PROTECTED['the published declarations'], 'utf8'));
       assert.deepEqual(declarations.extensions, { [row.id]: { min_biorouter: '99.0.0' } });
-      assert.deepEqual(declarations.credentials.map((c) => c.id), ['example-cli']);
+      assert.deepEqual(declarations.credentials.map((c) => c.id), credentialIds);
       assert.deepEqual(declarations.tool_kinds, []);
       assert.deepEqual(readFileSync(PROTECTED['the published registry']), registryBefore, 'registry.json keeps its v2 bytes');
       assert.equal(readFileSync(PROTECTED['the published registry'], 'utf8').includes('min_biorouter'), false);
@@ -1052,7 +1047,35 @@ test('a real run writes declarations.json from the catalogs, and never a new key
       assert.equal(r.code, 0, r.both);
       assert.match(r.stdout, /all six outputs are current/);
     } finally {
-      files.forEach((p, i) => writeFileSync(p, saved[i]));
+      writeFileSync(file, saved);
+    }
+  });
+});
+
+test('a real run refuses a credentials row the owner has not approved, prints its digest, and writes nothing', () => {
+  // Each credentials row is a refusal in the secret guard of released apps, so
+  // a new one waits for the owner's decision (check-catalog.mjs, rule
+  // credentials-approved). The row is invented and passes the floors; the item
+  // it names is picked by status, never by name.
+  const file = join(LANDING, 'catalog', 'credentials.json');
+  const saved = readFileSync(file);
+  protectingArtifacts(() => {
+    try {
+      const before = Object.values(PROTECTED).map((p) => readFileSync(p));
+      const extensions = JSON.parse(readFileSync(join(LANDING, 'catalog', 'extensions.json'), 'utf8'));
+      const used = extensions.items.find((r) => r.status === 'active').id;
+      const credentials = JSON.parse(readFileSync(file, 'utf8'));
+      credentials.rows.push({ id: 'example-cli', used_by: [used], stores: ['**/.example-cli/token.json'] });
+      writeFileSync(file, `${JSON.stringify(credentials, null, 2)}\n`);
+      for (const args of [[], ['--check']]) {
+        const r = run({ args });
+        assert.equal(r.code, 1, r.both);
+        assert.match(r.stderr, /catalog \[credentials-approved\]: credentials row example-cli .*[0-9a-f]{64}/);
+        assert.doesNotMatch(r.stderr, /catalog \[credentials\]/, 'the row passes the floors');
+        Object.values(PROTECTED).forEach((p, i) => assert.deepEqual(readFileSync(p), before[i], `${p} must not change`));
+      }
+    } finally {
+      writeFileSync(file, saved);
     }
   });
 });
