@@ -426,8 +426,10 @@ what did not" section first**; the rest of that document is the design, not the 
   a tier this way, and a keyless daemon refuses it without `serve --allow-public-decision-models`
   (SD-16). ⚠ A basis never outlives a turn run with the master switch off: Gate B clears it first
   (`retire_public_basis_for_unenforced_turn`), so re-enabling ratchets such a chat by its model.
-- **Eight gates.** A — bind (`Agent::update_provider`). B — turn (top of `Agent::reply`;
-  repair-first, and where the ratchet fires). C — dispatch
+- **Eight gates.** A — bind (`Agent::update_provider`; the HTTP route's half, DR-16's raise
+  check, is `routes::agent::bind_chat_provider`, handed a `BindStanding` that only
+  `BindStanding::from_headers` makes, from the route's own header reads). B — turn (top of
+  `Agent::reply`; repair-first, and where the ratchet fires). C — dispatch
   (`ExtensionManager::dispatch_tool_call`, the one choke point every tool call passes through, plus
   its resource/prompt siblings). D — `chatrecall` SEARCH (a SQL predicate in both builders) and
   LOAD. E — discovery (`filter_tools`). F — the two extension channels that are not tool calls.
@@ -2216,7 +2218,9 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   control still asks `user_action_proof`, and `/agent/update_provider` does not read it, so an
   open chat keeps its model in a browser. After an admitted write, SD-12's pin takes the value
   the ROUTE wrote (`launch::adopt_person_choice`, never a re-read of `config.yaml`) and SD-10's
-  standing follows the new tier (`auth::adopt_served_operator_capability`). The page asks
+  standing follows the new tier (`auth::adopt_served_operator_capability`). `/config/set_provider`'s
+  write half, `write_default_provider`, adopts nothing, and `only_the_provider_routes_adopt` holds
+  adoption to upsert, remove and set_provider. The page asks
   `GET /config/provider_setup` first; `utils/providerSetupAccess.ts`'s `providersAreHostManaged()`
   is what provider controls ask (not `isBrowserSurface()`), and it fails closed. Residual,
   accepted: a shell that reads the token from the daemon's environment and forges the headers
@@ -2259,7 +2263,8 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   `/agent/cancel` and `/interrupt` require the proof unconditionally, so Stop and mid-turn
   steering cannot work on a keyless daemon. ⚠ `privacy_ar15_is_retired.rs`'s closure scan took
   the FIRST `TierRaiseNeedsUser` in `routes/agent.rs`, which from `eb594ded` was the new-chat gate
-  and not AR-15's — it now starts at `update_agent_provider`.
+  and not AR-15's — it now starts at `update_agent_provider`, and follows the route's
+  `BindStanding` into `bind_chat_provider`, where Gate A's body lives since the models tab's PR 3.
 - **A control that can never work here says so, before it is touched** (SD-8). The same
   `Stdio::null()` that closes SD-1 means NO approval carrying `requires_user_proof` can ever
   be granted on a `serve` daemon — for anyone, always. So `confirm_tool_action` answers a

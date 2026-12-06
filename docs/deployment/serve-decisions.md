@@ -1642,6 +1642,15 @@ Implemented in `crates/biorouter-server/src/auth.rs` (`provider_choice_proof`,
 gates). Pinned by `crates/biorouter-server/tests/provider_setup_no_user_key.rs`, its own binary
 because the digest and the served operator are process-global `OnceLock`s.
 
+Since PR 3 of the models tab (2026-12), `/config/set_provider`'s write is its own function,
+`write_default_provider` in `routes/config_management.rs`. It checks the provider can be built
+and writes `BIOROUTER_PROVIDER` and `BIOROUTER_MODEL` together, and it adopts nothing: the route
+calls `adopt_person_provider_choice` after it, as before. A census in
+`crates/biorouter/tests/privacy_guard_wiring.rs`, `only_the_provider_routes_adopt`, holds
+`adopt_person_provider_choice` to its three callers (upsert, remove and set_provider), and
+`launch::adopt_person_choice` and `auth::adopt_served_operator_capability` to that one function,
+so a new caller that moves SD-12's pin or SD-10's standing turns the build red.
+
 ---
 
 ## SD-19: The person on the page updates `serve`, and it comes back on the same address
