@@ -4103,10 +4103,14 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
         .find("impl BindStanding {")
         .expect("`impl BindStanding` is no longer in routes/agent.rs");
     let impl_text = {
-        let open = impl_start + text[impl_start..].find('{').unwrap();
+        let open = impl_start
+            + text
+                .get(impl_start..)
+                .and_then(|rest| rest.find('{'))
+                .expect("`impl BindStanding` has no body");
         let mut depth = 0usize;
         let mut end = text.len();
-        for (at, ch) in text[open..].char_indices() {
+        for (at, ch) in text.get(open..).unwrap_or_default().char_indices() {
             match ch {
                 '{' => depth += 1,
                 '}' => {
@@ -4119,7 +4123,7 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
                 _ => {}
             }
         }
-        &text[impl_start..end]
+        text.get(impl_start..end).unwrap_or_default()
     };
     let makers: Vec<String> = impl_text
         .lines()
@@ -4149,8 +4153,13 @@ fn bind_standing_is_built_only_from_the_routes_headers() {
         .expect("the struct definition");
     // From the start of the definition's line upwards, over its attributes and
     // its doc comment (blanked by the lexer) to the item before it.
-    let line_start = text[..at].rfind('\n').unwrap_or(0);
-    let attributes: Vec<&str> = text[..line_start]
+    let line_start = text
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .unwrap_or(0);
+    let attributes: Vec<&str> = text
+        .get(..line_start)
+        .unwrap_or_default()
         .lines()
         .rev()
         .take_while(|line| {
