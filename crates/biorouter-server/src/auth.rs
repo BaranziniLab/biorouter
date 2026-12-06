@@ -408,8 +408,10 @@ pub fn sent_by_same_origin_page_script(headers: &axum::http::HeaderMap) -> bool 
 /// ⚠ **For choosing the host's providers and default model, and nothing else.**
 /// It is read by `/config/upsert` and `/config/remove` (the capability and
 /// destination gates), `/config/set_provider`, the custom-provider routes,
-/// `/config/check_provider` and the non-private-model disclosure's
-/// acknowledgement. `/agent/update_provider`, which moves an open chat to
+/// `/config/check_provider`, the non-private-model disclosure's
+/// acknowledgement, and starting or stopping a model check (`POST
+/// /models/checks` and its cancel, SD-22, where a private target also needs the
+/// caller's private standing). `/agent/update_provider`, which moves an open chat to
 /// another model, does not read it: in a browser a chat keeps the model it
 /// started on (SD-1 for a running chat, unchanged), because the page's reach
 /// follows the host's default (SD-12) and a chat moved to a model of another

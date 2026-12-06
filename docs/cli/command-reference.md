@@ -152,6 +152,15 @@ biorouter models decision list --format json
 # Install a decision model into the Ollama on this computer (tev1:0.8b by default)
 biorouter models decision pull
 biorouter models decision pull clef-flash:latest
+
+# Every chat, decision and speech model: set up or not, where its key goes, last check
+biorouter models status
+biorouter models status --format json
+
+# Check that models answer (every set-up model when none is named)
+biorouter models check
+biorouter models check chat/openai agent/claude_code
+biorouter models check --yes chat/anthropic
 ```
 
 ### Provider profiles
@@ -220,6 +229,16 @@ before Baseten's, marked `cannot be loaded`, with a line under it naming the fix
 Baseten entry keeps Baseten's slug in `model` (`decision-models/baseten-joey-2b-latest`) with
 the alias in `displayName`. See [`decide`](#decide-options) and
 [Decision models](../agent-loop/decision-models.md).
+
+`models status` lists every chat provider, coding agent, decision model and speech model with
+its id, whether it is set up (and which keys it still needs), the address its key goes to, and
+its last check. `models check [TARGET...]` sends a short request to each target named, by an id
+from `models status` or a provider name such as `openai`, or to every model that is set up when
+none is named, and prints each step as it lands, then one line per target with the fix for any
+failure. It prints where each key goes first, and asks y/N before sending when a target's address
+is not its provider's default or it sends another provider's key, unless `--yes`. It exits 1
+when any check failed. Both run in the terminal's own process, so no daemon is needed, and the
+desktop's Models page shows the same results. See [Model setup](../providers/model-setup.md).
 
 `models decision pull [MODEL]` installs a decision model into the Ollama that `OLLAMA_HOST` names,
 which must run on this computer, and checks that Ollama answers decisions with it: a decision

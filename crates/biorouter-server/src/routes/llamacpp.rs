@@ -333,6 +333,12 @@ async fn llamacpp_ensure(
         {
             tracing::warn!("llama-server for {model} did not become ready: {e}");
         }
+        // A first start downloads the model, which changes what a check of
+        // Llama Server finds, so its stored result no longer holds.
+        biorouter::model_setup::changed(
+            &biorouter::model_setup::CheckTarget::chat("llamacpp", None),
+            "a Llama Server model was started, and may have been downloaded",
+        );
     });
 
     Ok(Json(status_response().await))
@@ -414,6 +420,10 @@ async fn llamacpp_delete(
     }
     let deleted_fallback_cache = llamacpp_sidecar::delete_model_cache(&source.hf_spec)
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    biorouter::model_setup::changed(
+        &biorouter::model_setup::CheckTarget::chat("llamacpp", None),
+        "a Llama Server model was deleted",
+    );
 
     Ok(Json(LlamaCppDeleteResponse {
         deleted_fallback_cache,

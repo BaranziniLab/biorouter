@@ -1555,7 +1555,14 @@
         },
         "responses": {
           "200": {
-            "description": "The provider could be built, and with `live` set its credentials were not rejected"
+            "description": "The provider could be built, and with `live` set its credentials were not rejected. `unreachable` says the provider gave no usable answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckProviderResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "The provider could not be built from the saved (or candidate) settings, or a candidate named a setting this provider does not declare"
@@ -10646,6 +10653,133 @@
         ]
       }
     },
+    "/models/checks": {
+      "post": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "start_checks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartChecksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The check started; poll `GET /models/checks/{id}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartChecksResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No target named, or an id that names no kind of target. Plain text"
+          },
+          "403": {
+            "description": "The request carried neither the user-action proof nor the served person's (SD-22), or it named a private target and the caller has no private standing. Plain text naming where the check can run. Nothing was started"
+          }
+        }
+      }
+    },
+    "/models/checks/{id}": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "check_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id from POST /models/checks",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job's progress and results, private targets reduced for a caller without private standing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckJobView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job"
+          }
+        }
+      }
+    },
+    "/models/checks/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "cancel_check_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id from POST /models/checks",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This job stopped waiting; a target no other job waits on was stopped, and nothing it found is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckJobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The same refusal starting this check would get. Plain text. Nothing was stopped"
+          },
+          "404": {
+            "description": "No such job"
+          }
+        }
+      }
+    },
+    "/models/status": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "models_status",
+        "responses": {
+          "200": {
+            "description": "Every chat provider, coding agent, decision model and speech model: whether it is set up, where its key goes and its last check. Never a value. A private row is reduced (address, model, step sentences and fix withheld) for a caller without private standing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ollama/context_window": {
       "get": {
         "tags": [
@@ -14736,7 +14870,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`background_job`, `subagent`, `foreground_command`, `detached_turn`,\n`job_watch`, or `scheduled_run`."
+            "description": "`background_job`, `background_tool`, `subagent`, `foreground_command`,\n`detached_turn`, `job_watch`, `model_check`, or `scheduled_run`."
           },
           "runningForSeconds": {
             "type": "integer",
@@ -15713,6 +15847,10 @@
               "$ref": "#/components/schemas/CatalogExtensionChange"
             }
           },
+          "models": {
+            "type": "boolean",
+            "description": "Model setup changed: a provider, decision or speech model setting was\nwritten, or a local model was downloaded, installed or deleted. The\nModels page, the composer's model menu and Settings re-read\n`GET /models/status` on it. Published by `model_setup` (the Config write\nobserver and `model_setup::changed`), never with a key's value."
+          },
           "reason": {
             "$ref": "#/components/schemas/CatalogChangeReason"
           },
@@ -16087,6 +16225,39 @@
           }
         }
       },
+      "CheckJobView": {
+        "type": "object",
+        "description": "A job, as a caller sees it.",
+        "required": [
+          "id",
+          "done",
+          "stopped",
+          "started_at",
+          "targets"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "Every target ended, or the job was stopped."
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetProgress"
+            }
+          }
+        }
+      },
       "CheckModelBody": {
         "type": "object",
         "required": [
@@ -16133,6 +16304,46 @@
           },
           "provider": {
             "type": "string"
+          }
+        }
+      },
+      "CheckProviderResponse": {
+        "type": "object",
+        "description": "What [`check_provider`] answers with a 200.",
+        "required": [
+          "unreachable"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "The error class when `unreachable` is set: a `ProviderErrorKind` wire\ncode (`network`, `server` or `rate_limit`).",
+            "nullable": true
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "With `live` set: the provider could not be reached, did not answer in\ntime, failed on its own side or is limiting requests, so the check says\nnothing about the credentials. The app offers to save anyway or try\nagain. `false` when the credentials were not rejected, and always without\n`live`."
+          }
+        }
+      },
+      "CheckTarget": {
+        "type": "object",
+        "description": "One thing a check can run against.",
+        "required": [
+          "kind",
+          "provider"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "model": {
+            "type": "string",
+            "description": "The model, when the target names one: always for a decision or speech\nmodel; for a chat provider only when a caller asked for a model other\nthan the one a check would use now.",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider id (`versa_azure`, `claude_code`, `baseten_decision`), or\n`dictation` for a speech model."
           }
         }
       },
@@ -19134,6 +19345,91 @@
           }
         },
         "additionalProperties": false
+      },
+      "Destination": {
+        "type": "object",
+        "description": "Where a target's key would go now. Never a key's value: `key_names` are\nnames only, and `host` is an address the configuration names.",
+        "required": [
+          "default",
+          "key_names"
+        ],
+        "properties": {
+          "default": {
+            "$ref": "#/components/schemas/DestinationDefault"
+          },
+          "host": {
+            "type": "string",
+            "description": "The address requests go to, without a scheme (`api.openai.com`), or\n`None` for a target that sends nowhere a person names (a coding agent's\nown CLI, a speech model).",
+            "nullable": true
+          },
+          "key_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The secrets the target sends, by name."
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain line, or none: \"Sends your key to X, not Y.\" for an address\nthat is not the default, or \"Sends the key saved for Anthropic.\" for a\ncustom provider whose key belongs to another provider.",
+            "nullable": true
+          }
+        }
+      },
+      "DestinationDefault": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "default"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "At least one destination key resolves somewhere other than the default\nthe provider declares. `default_host` is the declared address.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "default_host": {
+                "type": "string",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "not_default"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_declared_default"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Whether the address a target resolves to is the one its provider declares.",
+        "discriminator": {
+          "propertyName": "kind"
+        }
       },
       "DetectProviderRequest": {
         "type": "object",
@@ -23719,6 +24015,22 @@
           }
         }
       },
+      "LeftOut": {
+        "type": "object",
+        "description": "A row Check all left out, and why.",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
       "LintBody": {
         "type": "object",
         "required": [
@@ -25287,6 +25599,49 @@
           "not_downloaded"
         ]
       },
+      "ModelCheck": {
+        "type": "object",
+        "description": "One check's result: the record every kind shares.",
+        "required": [
+          "target",
+          "outcome",
+          "steps",
+          "started_at",
+          "checked_at"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fix": {
+            "type": "string",
+            "description": "One sentence naming the setting or command that fixes the first failed\nor warned step.",
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the check used. A row whose model now differs reads Not\nchecked.",
+            "nullable": true
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepResult"
+            }
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          }
+        }
+      },
       "ModelConfig": {
         "type": "object",
         "required": [
@@ -25405,6 +25760,103 @@
           },
           "provider": {
             "type": "string"
+          }
+        }
+      },
+      "ModelRow": {
+        "type": "object",
+        "description": "One row.",
+        "required": [
+          "id",
+          "target",
+          "display_name",
+          "tier",
+          "local",
+          "state"
+        ],
+        "properties": {
+          "destination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Destination"
+              }
+            ],
+            "nullable": true
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The target's id ([`CheckTarget::id`]), which `POST /models/checks` takes."
+          },
+          "institutions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AffiliationInstitution"
+            }
+          },
+          "last_check": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModelCheck"
+              }
+            ],
+            "nullable": true
+          },
+          "left_out_of_check_all": {
+            "type": "string",
+            "description": "Why Check all leaves this row out, when it does.",
+            "nullable": true
+          },
+          "local": {
+            "type": "boolean",
+            "description": "It runs on this computer."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model a check would use now. Withheld from a reduced row.",
+            "nullable": true
+          },
+          "needs_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the required keys that are not saved, for Not set up."
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "Private details were withheld from this caller ([`super::reduce_for`])."
+          },
+          "state": {
+            "$ref": "#/components/schemas/RowState"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/ProviderTier"
+          },
+          "unavailable": {
+            "type": "string",
+            "description": "Why a row that was set up still cannot run (a coding agent's CLI that\ndoes not resolve).",
+            "nullable": true
+          }
+        }
+      },
+      "ModelStatus": {
+        "type": "object",
+        "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRow"
+            }
           }
         }
       },
@@ -26157,6 +26609,16 @@
             "type": "string"
           }
         }
+      },
+      "Outcome": {
+        "type": "string",
+        "description": "How a check, or one step of it, came out.",
+        "enum": [
+          "passed",
+          "warning",
+          "failed",
+          "skipped"
+        ]
       },
       "PackageSummary": {
         "type": "object",
@@ -28632,6 +29094,19 @@
           {
             "type": "string"
           }
+        ]
+      },
+      "RowState": {
+        "type": "string",
+        "description": "A row's status chip.",
+        "enum": [
+          "not_set_up",
+          "not_checked",
+          "checking",
+          "works",
+          "limited",
+          "needs_attention",
+          "signed_out"
         ]
       },
       "RunNowResponse": {
@@ -31327,6 +31802,42 @@
           }
         }
       },
+      "StartChecksRequest": {
+        "type": "object",
+        "description": "What `POST /models/checks` takes.",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Check every row Check all offers: every set-up row it does not leave\nout. Without private standing, private rows are left out and named in\n`left_out`."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target ids from `GET /models/status` (`chat/openai`, `agent/claude_code`,\n`decision/<provider>/<model>`, `speech/<model>`). A bare provider name\nis read as that chat provider."
+          }
+        }
+      },
+      "StartChecksResponse": {
+        "type": "object",
+        "description": "What `POST /models/checks` answers.",
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/CheckJobView"
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "description": "Rows Check all left out for this caller."
+          }
+        }
+      },
       "StartOutput": {
         "oneOf": [
           {
@@ -31512,6 +32023,38 @@
           "approval",
           "delegation"
         ]
+      },
+      "StepResult": {
+        "type": "object",
+        "description": "One step of a check.",
+        "required": [
+          "name",
+          "outcome",
+          "sentence",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "The error class, a [`ProviderErrorKind`] wire code, when the step failed\nfor a reason that has one.",
+            "nullable": true
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "One line, Biorouter's own words."
+          }
+        }
       },
       "StopAgentRequest": {
         "type": "object",
@@ -31893,6 +32436,68 @@
           "thinkingMessage",
           "inlineMessage"
         ]
+      },
+      "TargetKind": {
+        "type": "string",
+        "description": "What kind of model a target is, which decides the steps its check runs.",
+        "enum": [
+          "chat",
+          "coding_agent",
+          "decision",
+          "speech"
+        ]
+      },
+      "TargetPhase": {
+        "type": "string",
+        "description": "Where one target stands within a job.",
+        "enum": [
+          "queued",
+          "waiting",
+          "running",
+          "done",
+          "stopped"
+        ]
+      },
+      "TargetProgress": {
+        "type": "object",
+        "description": "One target of a job, as a caller sees it.",
+        "required": [
+          "target",
+          "phase"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "A line about the wait, or about the result: [`WAITING_FOR_CHAT`] or\n[`SETTINGS_CHANGED`].",
+            "nullable": true
+          },
+          "phase": {
+            "$ref": "#/components/schemas/TargetPhase"
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModelCheck"
+              }
+            ],
+            "nullable": true
+          },
+          "step": {
+            "type": "string",
+            "description": "The step running now.",
+            "nullable": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepResult"
+            },
+            "description": "The steps finished so far."
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          }
+        }
       },
       "TextContent": {
         "type": "object",

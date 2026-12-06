@@ -91,6 +91,9 @@ async fn async_main() -> ExitCode {
     // invisible. `strict` failing quietly back to `standard` would be the same
     // kind of silence.
     biorouter::privacy::load_mixing_policy_from_record();
+    // A configuration write drops the stored model check result of every
+    // target that reads the key (`biorouter configure`, `models set`, ...).
+    biorouter::model_setup::observe_config_writes();
     // Lead/worker mode is retired: carry an old setup onto the chat model and
     // the default worker model before any subcommand reads the default
     // provider. The daemon does the same as it starts; whichever runs first

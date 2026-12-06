@@ -1143,6 +1143,20 @@ impl HttpCaller {
         )
     }
 
+    /// Whether this caller may see a private model row whole on the Models page,
+    /// and start or stop a check of a private target (SD-22): the decision a
+    /// private chat's listing row gets, so a `biorouter serve` page has its
+    /// operator's reach here as it does on listings (SD-10). A caller without it
+    /// sees a private row reduced (`model_setup::reduce_for`) and is refused a
+    /// private check with a sentence naming where to run it.
+    ///
+    /// ⚠ Never the served person (SD-20's dictation-only reader): SD-22 admits
+    /// the served person to START a check through `provider_choice_proof`, and a
+    /// private target still needs this standing on top.
+    pub fn model_details_standing(&self) -> bool {
+        self.admits(TargetTier::Private)
+    }
+
     /// The one spelling of this caller's listing decision, which both
     /// listing predicates above are.
     fn admits(&self, target: TargetTier) -> bool {
