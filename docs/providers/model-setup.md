@@ -2700,13 +2700,29 @@ the composer and the message editor (`utils/apiKeyShape.ts`), the capability row
 card and the read-only host in the terminal, and `biorouter models setup <provider>`. The user
 guide is [Model setup](../extensions/built-in/models.md). Where it differs from the text above:
 
-- **A check waits in the tool call.** `check` and the check after `set_up_provider` wait up to
-  180 seconds for the job and return its reduced result; there is no live progress subscription
-  in the tool row. A longer job is followed with `models__read` `checks` and its `job_id`.
+- **A check waits in the tool call, and its row says what runs.** `check` and the check after
+  `set_up_provider` wait up to 180 seconds for the job and return its reduced result. While they
+  wait, the tool row's live line names the target and its step ("Checking OpenAI: tool call",
+  "Checking 2 of 4: Versa API Azure, reply"), sent as MCP progress notifications on the
+  dispatch's own token (`ModelsClient::register_dispatch`, `ToolProgress` in `tool_host.rs`);
+  each line's `progress` is a counter with no total, so the newest line wins. The terminal and a
+  bridged call have no row and show nothing. A longer job is followed with `models__read`
+  `checks` and its `job_id`.
 - **The tool row shows the result as text.** The `ModelCheckList` renderer belongs to PR 2's
   Models page component, which this branch does not have; a second copy here would be the
   divergence that component exists to prevent, so the row keeps the default tool output until
   PR 2 lands.
+- **Every card that names a model states that model's tier.** `set_default`, `set_worker`,
+  `set_crew_task_model`, `switch_chat` and each target of `check` run `preview_axes` and write
+  the model into the provider line ("New chats will start on Ollama gpt-oss:120b-cloud
+  (Public)."). An Ollama cloud tag adds "Ollama sends this model to ollama.com, so it is
+  public."; a private provider at an address that is not its own reads Public with a line saying
+  when the tier is confirmed (when the chat switches, a chat starts on it, a subagent or a Crew
+  task starts on it, or a chat uses it).
+- **Stop while a card is open** answers "Nothing was changed: the chat was stopped." (or
+  "Nothing was saved: the chat was stopped." for a provider card), withdraws the card and frees
+  the chat's one card. A provider card whose address moved while it was open answers the card's
+  own sentence to the model.
 - **The Copilot and Browser line on the `switch_chat` card is always shown**, worded "if either
   has one", because the host does not read either permission before the card.
 - **The `remove_provider_key` card names what stops working** (new chats, the worker model, Crew

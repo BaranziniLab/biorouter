@@ -28,8 +28,10 @@ use anyhow::{anyhow, bail, Result};
 use biorouter::config::Config;
 use biorouter::conversation::message::ProviderCardLine;
 use biorouter::conversation::tool_preview::ToolPreview;
+use biorouter::model_setup::checks::{CheckJobView, TargetPhase};
 use biorouter::model_setup::credentials::{self, CardOutcome};
 use biorouter::model_setup::destinations::{self, Destination};
+use biorouter::model_setup::preview::PreviewAxes;
 use biorouter::model_setup::status::ModelRow;
 use biorouter::model_setup::tool_host::{self, ModelSetupHost, ModelsTool, ModelsToolCall};
 use biorouter::model_setup::{self as setup, checks, CheckTarget, DetailStanding, KeyMap};
@@ -48,6 +50,8 @@ use crate::state::AppState;
 pub(crate) const APPROVAL_TTL: Duration = Duration::from_secs(600);
 /// How long a call waits for its check job before answering with the job's id.
 const CHECK_WAIT: Duration = Duration::from_secs(180);
+/// How often a call waiting for its check reads the job to update the tool row's live line.
+const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// How much of a card's arguments its preview shows.
 const CARD_PAYLOAD_CHARS: usize = 2_000;
 
@@ -59,13 +63,19 @@ pub(crate) const NO_PROOF: &str = tool_host::CHANGE_UNAVAILABLE;
 pub(crate) const NO_TIME_LEFT: &str =
     "There was no time left to show the card, so nothing was changed. Ask again.";
 /// Said when an address changed while the card was open.
-pub(crate) const ADDRESS_CHANGED_WHILE_OPEN: &str =
+pub const ADDRESS_CHANGED_WHILE_OPEN: &str =
     "The address a key goes to changed while the card was open, so nothing was changed. Ask again to see the new address.";
 /// Said when a card was allowed but the chat was stopped before the change ran.
 pub(crate) const STOPPED_BEFORE_IT_RAN: &str =
     "Nothing was changed: the chat was stopped before it ran.";
+/// Said when the chat was stopped while its card was open.
+pub const STOPPED_WHILE_OPEN: &str = "Nothing was changed: the chat was stopped.";
 /// Said for a coding agent, which signs in with its own CLI and holds no key here.
 pub(crate) const CODING_AGENT_HAS_NO_KEY: &str = "Claude Code and Codex sign in with their own CLI, so Biorouter keeps no key for them. Sign in from the Models page or in a terminal.";
+/// Said on a card for an Ollama cloud tag, whose provider line names the local Ollama it
+/// reaches first.
+pub(crate) const OLLAMA_CLOUD_LINE: &str =
+    "Ollama sends this model to ollama.com, so it is public.";
 
 /// The daemon's [`ModelSetupHost`].
 pub struct ChatModelsHost {
@@ -149,13 +159,57 @@ async fn known(provider: &str) -> Result<Known> {
     })
 }
 
+/// What a card that names one model says about it.
+struct ModelCard {
+    /// The provider, the model and the tier the model previews as, as a headline names them:
+    /// "Ollama gpt-oss:120b-cloud (Public)".
+    named: String,
+    /// `named`, where its requests go, and why its tier is not the provider's own.
+    lines: Vec<String>,
+    axes: PreviewAxes,
+}
+
 impl Known {
     fn destination(&self) -> Destination {
         destinations::describe_among(&self.metadata, self.provider_type, self.map.providers())
     }
 
     fn line(&self) -> ProviderCardLine {
+        self.line_from(self.destination())
+    }
+
+    /// The card for `model` on this provider. Its tier and institutions are the ones the
+    /// model previews as ([`setup::preview::preview_axes`], metadata only), never the
+    /// provider's declared ones: an Ollama cloud tag and a moved address read Public. `until`
+    /// finishes the sentence that says when a moved address's tier is confirmed ("the chat
+    /// switches").
+    fn model_card(&self, model: &str, until: &str) -> ModelCard {
         let destination = self.destination();
+        let axes =
+            setup::preview::preview_axes(&self.metadata, self.provider_type, model, &destination);
+        let mut line = self.line_from(destination);
+        line.tier = tier_word(axes.tier).to_string();
+        if axes.tier == ProviderTier::Public {
+            // A public model belongs to no institution, whatever its provider declares.
+            line.institutions.clear();
+        }
+        let mut lines = provider_lines(&line, Some(model));
+        if axes.cloud_model {
+            lines.push(OLLAMA_CLOUD_LINE.to_string());
+        }
+        if axes.confirmed_on_switch {
+            lines.push(format!(
+                "Its address is not the provider's own, so it is shown as public until {until} and Biorouter confirms its tier."
+            ));
+        }
+        ModelCard {
+            named: lines[0].clone(),
+            lines,
+            axes,
+        }
+    }
+
+    fn line_from(&self, destination: Destination) -> ProviderCardLine {
         ProviderCardLine {
             display_name: self.metadata.display_name.clone(),
             tier: tier_word(self.metadata.tier).to_string(),
@@ -196,12 +250,16 @@ fn tier_label(tier: ProviderTier) -> &'static str {
     }
 }
 
-/// The card lines for one provider: who it is, its tier and institution, and where its
-/// requests go, with the warning line when that is not the default.
-pub(crate) fn provider_lines(line: &ProviderCardLine) -> Vec<String> {
+/// The card lines for one provider, or one model on it: who it is, its tier and institution,
+/// and where its requests go, with the warning line when that is not the default.
+pub(crate) fn provider_lines(line: &ProviderCardLine, model: Option<&str>) -> Vec<String> {
+    let name = match model {
+        Some(model) => format!("{} {model}", line.display_name),
+        None => line.display_name.clone(),
+    };
     let mut who = format!(
         "{} ({}",
-        line.display_name,
+        name,
         if line.tier == tier_word(ProviderTier::Private) {
             tier_label(ProviderTier::Private)
         } else {
@@ -239,10 +297,11 @@ fn provider_and_model(params: &Value) -> Result<(String, String)> {
     Ok((provider, model))
 }
 
-fn not_approved(outcome: &UserActionOutcome) -> anyhow::Error {
+fn not_approved(outcome: &UserActionOutcome, stopped: bool) -> anyhow::Error {
     match outcome {
         UserActionOutcome::Denied { .. } => anyhow!("The person declined. Nothing was changed."),
         UserActionOutcome::Approved { .. } => anyhow!(STOPPED_BEFORE_IT_RAN),
+        _ if stopped => anyhow!(STOPPED_WHILE_OPEN),
         other => anyhow!(
             "Nothing was changed: the approval {}.",
             other.refusal_detail()
@@ -290,7 +349,7 @@ impl ChatModelsHost {
             .await;
         match outcome {
             UserActionOutcome::Approved { .. } if !call.cancel.is_cancelled() => Ok(proven),
-            other => Err(not_approved(&other)),
+            other => Err(not_approved(&other, call.cancel.is_cancelled())),
         }
     }
 
@@ -359,8 +418,18 @@ impl ChatModelsHost {
             }
             CardOutcome::NotSaved { outcome, rejected } => {
                 let mut message = match outcome {
+                    _ if call.cancel.is_cancelled() => {
+                        "Nothing was saved: the chat was stopped.".to_string()
+                    }
                     UserActionOutcome::Denied { .. } | UserActionOutcome::Cancelled => {
                         "The person closed the card. Nothing was saved.".to_string()
+                    }
+                    // The card's own fixed sentence; any other failure reason may carry
+                    // what the person typed, so it is never read to the model.
+                    UserActionOutcome::Failed { reason }
+                        if reason == credentials::ADDRESS_CHANGED =>
+                    {
+                        format!("Nothing was saved. {}", credentials::ADDRESS_CHANGED)
                     }
                     other => format!("Nothing was saved: the card {}.", other.refusal_detail()),
                 };
@@ -374,7 +443,8 @@ impl ChatModelsHost {
     }
 
     /// Start one check job for `targets` in this chat, wait for it (bounded by the call's
-    /// deadline), and answer its view reduced for `standing`.
+    /// deadline), and answer its view reduced for `standing`. While it waits, the tool row's
+    /// live line says what runs ([`progress_line`]), so a check is never a silent spinner.
     async fn run_check(
         &self,
         call: &ModelsToolCall,
@@ -383,13 +453,26 @@ impl ChatModelsHost {
     ) -> Result<Value> {
         let jobs = checks::jobs();
         let id = jobs.start(targets, Some(call.session_id.clone()));
-        let wait = within_call(CHECK_WAIT);
-        let view = tokio::select! {
-            view = jobs.wait(&id) => view,
-            _ = tokio::time::sleep(wait) => None,
-            _ = call.cancel.cancelled() => jobs.cancel(&id),
-        };
         let map = KeyMap::load().await;
+        let deadline = tokio::time::Instant::now() + within_call(CHECK_WAIT);
+        let finished = jobs.wait(&id);
+        tokio::pin!(finished);
+        let mut shown: Option<String> = None;
+        let view = loop {
+            if let (Some(progress), Some(view)) = (&call.progress, jobs.view(&id)) {
+                let line = progress_line(&view, |target| display_name(&map, target));
+                if shown.as_deref() != Some(line.as_str()) {
+                    progress.say(line.clone());
+                    shown = Some(line);
+                }
+            }
+            tokio::select! {
+                view = &mut finished => break view,
+                () = tokio::time::sleep(PROGRESS_EVERY) => {}
+                () = tokio::time::sleep_until(deadline) => break None,
+                () = call.cancel.cancelled() => break jobs.cancel(&id),
+            }
+        };
         match view {
             Some(view) => Ok(serde_json::to_value(setup::reduce_job(
                 view, standing, &map,
@@ -422,12 +505,17 @@ impl ChatModelsHost {
             bail!("No chat model is set up yet, so there is nothing to check.");
         }
         let mut providers = Vec::new();
-        for target in &targets {
-            providers.push(known(target.base_provider()).await?);
-        }
         let mut lines = Vec::new();
-        for known in &providers {
-            lines.extend(provider_lines(&known.line()));
+        for target in &targets {
+            let known = known(target.base_provider()).await?;
+            // The model this check will use, read from settings alone, so the card states
+            // that model's tier: a cloud tag on a local provider reads Public here too.
+            let model = checks::resolve_chat_model(target, Some(&known.metadata.default_model));
+            lines.extend(match model {
+                Some(model) => known.model_card(&model, "a chat uses it").lines,
+                None => provider_lines(&known.line(), None),
+            });
+            providers.push(known);
         }
         let before = snapshots(&providers.iter().collect::<Vec<_>>());
         let summary = match targets.len() {
@@ -444,13 +532,9 @@ impl ChatModelsHost {
     async fn set_default(&self, call: &ModelsToolCall) -> Result<Value> {
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let line = known.line();
-        let summary = format!(
-            "New chats will start on {} ({}).",
-            line.display_name,
-            tier_label(known.metadata.tier)
-        );
-        self.approve(call, summary, provider_lines(&line)).await?;
+        let card = known.model_card(&model, "a chat starts on it");
+        let summary = format!("New chats will start on {}.", card.named);
+        self.approve(call, summary, card.lines).await?;
         crate::routes::config_management::write_default_provider(provider.clone(), model.clone())
             .await
             .map_err(|error| anyhow!("The default model was not changed: {error}"))?;
@@ -475,13 +559,12 @@ impl ChatModelsHost {
         }
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let line = known.line();
+        let card = known.model_card(&model, "a subagent starts on it");
         let summary = format!(
-            "Subagents will run on {} ({}) unless a spawn names another model.",
-            line.display_name,
-            tier_label(known.metadata.tier)
+            "Subagents will run on {} unless a spawn names another model.",
+            card.named
         );
-        self.approve(call, summary, provider_lines(&line)).await?;
+        self.approve(call, summary, card.lines).await?;
         config
             .set_params(&[
                 (WORKER_PROVIDER_KEY, provider.as_str()),
@@ -511,13 +594,9 @@ impl ChatModelsHost {
         }
         let (provider, model) = provider_and_model(&call.params)?;
         let known = known(&provider).await?;
-        let line = known.line();
-        let summary = format!(
-            "Crew tasks will start on {} ({}).",
-            line.display_name,
-            tier_label(known.metadata.tier)
-        );
-        self.approve(call, summary, provider_lines(&line)).await?;
+        let card = known.model_card(&model, "a Crew task starts on it");
+        let summary = format!("Crew tasks will start on {}.", card.named);
+        self.approve(call, summary, card.lines).await?;
         config
             .set_param(
                 CREW_TASK_MODEL,
@@ -538,21 +617,11 @@ impl ChatModelsHost {
             .peek_agent(&call.session_id)
             .await
             .ok_or_else(|| anyhow!("This chat could not be reached. Nothing was changed."))?;
-        let destination = known.destination();
-        let axes = setup::preview::preview_axes(
-            &known.metadata,
-            known.provider_type,
-            &model,
-            &destination,
-        );
-        let line = known.line();
-        let mut lines = provider_lines(&line);
-        if axes.confirmed_on_switch {
-            lines.push(
-                "Its address is not the provider's own, so it is shown as public until the chat switches and Biorouter confirms its tier."
-                    .to_string(),
-            );
-        }
+        let ModelCard {
+            named,
+            mut lines,
+            axes,
+        } = known.model_card(&model, "the chat switches");
         for (_, warning) in agent
             .extension_manager
             .cross_affiliation_preview(axes.tier, axes.affiliation)
@@ -564,11 +633,7 @@ impl ChatModelsHost {
             "Ends Biorouter Copilot's and the Biorouter Browser's permission in this chat, if either has one."
                 .to_string(),
         );
-        let summary = format!(
-            "This chat will use {} ({}) from your next message.",
-            line.display_name,
-            tier_label(axes.tier)
-        );
+        let summary = format!("This chat will use {named} from your next message.");
         let before = snapshots(&[&known]);
         let proven = self.approve(call, summary, lines).await?.ok_or_else(|| {
             anyhow!("The approval could not be confirmed as yours. Nothing was changed.")
@@ -648,6 +713,63 @@ impl ChatModelsHost {
     }
 }
 
+/// A target's name as the tool row says it: its provider's display name.
+fn display_name(map: &KeyMap, target: &CheckTarget) -> String {
+    map.providers()
+        .iter()
+        .find(|(metadata, _)| metadata.name == target.base_provider())
+        .map_or_else(
+            || target.base_provider().to_string(),
+            |(metadata, _)| metadata.display_name.clone(),
+        )
+}
+
+/// A step's name inside a sentence: "Tool call" reads "tool call".
+fn in_a_sentence(step: &str) -> String {
+    let mut chars = step.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The tool row's live line for a check job: "Checking OpenAI: reply", or "Checking 2 of 4:
+/// Versa API Azure, credentials" when it checks several (design, "Where results show"). It
+/// names a target by its provider's display name and a step by its fixed name, never a model,
+/// an address or a step's sentence, so it shows nothing a reduced result withholds.
+fn progress_line(view: &CheckJobView, name: impl Fn(&CheckTarget) -> String) -> String {
+    let total = view.targets.len();
+    let finished = view
+        .targets
+        .iter()
+        .filter(|target| matches!(target.phase, TargetPhase::Done | TargetPhase::Stopped))
+        .count();
+    let current = view
+        .targets
+        .iter()
+        .find(|target| matches!(target.phase, TargetPhase::Running | TargetPhase::Waiting));
+    let Some(current) = current else {
+        return match view.targets.as_slice() {
+            [only] => format!("Checking {}", name(&only.target)),
+            _ => format!("Checking {total} models"),
+        };
+    };
+    let doing = match (current.phase, current.step.as_deref()) {
+        (TargetPhase::Waiting, _) => in_a_sentence(checks::WAITING_FOR_CHAT),
+        (_, Some(step)) => in_a_sentence(step),
+        (_, None) => "starting".to_string(),
+    };
+    let who = name(&current.target);
+    if total == 1 {
+        format!("Checking {who}: {doing}")
+    } else {
+        format!(
+            "Checking {} of {total}: {who}, {doing}",
+            (finished + 1).min(total)
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,27 +790,167 @@ mod tests {
 
     #[test]
     fn a_card_names_the_provider_its_tier_and_where_it_sends() {
-        let lines = provider_lines(&ProviderCardLine {
-            display_name: "Versa".into(),
-            tier: "private".into(),
-            institutions: vec!["UCSF".into()],
-            host: Some("gateway.example.org".into()),
-            note: Some("Sends your key to gateway.example.org, not versa.ucsf.edu.".into()),
-        });
+        let lines = provider_lines(
+            &ProviderCardLine {
+                display_name: "Versa".into(),
+                tier: "private".into(),
+                institutions: vec!["UCSF".into()],
+                host: Some("gateway.example.org".into()),
+                note: Some("Sends your key to gateway.example.org, not versa.ucsf.edu.".into()),
+            },
+            None,
+        );
         assert_eq!(lines[0], "Versa (Private, UCSF)");
         assert_eq!(lines[1], "Sends requests to gateway.example.org.");
         assert_eq!(
             lines[2],
             "Sends your key to gateway.example.org, not versa.ucsf.edu."
         );
-        let agent = provider_lines(&ProviderCardLine {
-            display_name: "Claude Code".into(),
-            tier: "public".into(),
-            institutions: Vec::new(),
-            host: None,
-            note: None,
-        });
+        let agent = provider_lines(
+            &ProviderCardLine {
+                display_name: "Claude Code".into(),
+                tier: "public".into(),
+                institutions: Vec::new(),
+                host: None,
+                note: None,
+            },
+            None,
+        );
         assert_eq!(agent[0], "Claude Code (Public)");
         assert_eq!(agent.len(), 2);
+        let with_model = provider_lines(
+            &ProviderCardLine {
+                display_name: "OpenAI".into(),
+                tier: "public".into(),
+                institutions: Vec::new(),
+                host: Some("api.openai.com".into()),
+                note: None,
+            },
+            Some("gpt-4o"),
+        );
+        assert_eq!(with_model[0], "OpenAI gpt-4o (Public)");
+    }
+
+    /// A provider this machine knows, with no destination key, so the card reads no setting.
+    fn known_private(name: &str, display_name: &str, institutions: &[&str]) -> Known {
+        let mut metadata = ProviderMetadata::empty();
+        metadata.name = name.to_string();
+        metadata.display_name = display_name.to_string();
+        metadata.tier = ProviderTier::Private;
+        metadata.runs_locally = institutions.is_empty();
+        metadata.institutions = institutions
+            .iter()
+            .map(|id| biorouter::providers::base::AffiliationInstitution {
+                id: (*id).to_string(),
+                display_name: Some(id.to_uppercase()),
+            })
+            .collect();
+        Known {
+            map: KeyMap::from_parts(
+                vec![(metadata.clone(), ProviderType::Builtin)],
+                Default::default(),
+            ),
+            metadata,
+            provider_type: ProviderType::Builtin,
+        }
+    }
+
+    /// The card states the tier of the model it names, not the provider's declared one: an
+    /// Ollama cloud tag is Public, and the card says why, on every card that names a model.
+    #[test]
+    fn a_card_states_the_tier_of_the_model_it_names() {
+        let ollama = known_private("ollama", "Ollama", &[]);
+        let cloud = ollama.model_card("gpt-oss:120b-cloud", "a chat starts on it");
+        assert_eq!(cloud.named, "Ollama gpt-oss:120b-cloud (Public)");
+        assert_eq!(cloud.axes.tier, ProviderTier::Public);
+        assert!(cloud.lines.iter().any(|line| line == OLLAMA_CLOUD_LINE));
+        assert!(
+            !cloud.lines.iter().any(|line| line.contains("(Private")),
+            "{:?}",
+            cloud.lines
+        );
+
+        let local = ollama.model_card("qwen3.8:27b", "a chat starts on it");
+        assert_eq!(local.named, "Ollama qwen3.8:27b (Private)");
+        assert!(!local.lines.iter().any(|line| line == OLLAMA_CLOUD_LINE));
+
+        let versa = known_private("versa_azure", "Versa API Azure", &["ucsf"]);
+        let card = versa.model_card("gpt-5.5", "the chat switches");
+        assert_eq!(card.named, "Versa API Azure gpt-5.5 (Private, UCSF)");
+    }
+
+    fn progress(provider: &str, phase: TargetPhase, step: Option<&str>) -> checks::TargetProgress {
+        checks::TargetProgress {
+            target: CheckTarget::chat(provider, Some("a-model-name")),
+            phase,
+            step: step.map(str::to_string),
+            note: None,
+            steps: Vec::new(),
+            result: None,
+        }
+    }
+
+    fn view(targets: Vec<checks::TargetProgress>) -> CheckJobView {
+        CheckJobView {
+            id: "job".into(),
+            done: false,
+            stopped: false,
+            started_at: chrono::Utc::now(),
+            targets,
+        }
+    }
+
+    /// The live line says which model and which step, and never a model name.
+    #[test]
+    fn the_live_line_names_the_target_and_its_step() {
+        let name = |target: &CheckTarget| match target.provider.as_str() {
+            "openai" => "OpenAI".to_string(),
+            "versa_azure" => "Versa API Azure".to_string(),
+            other => other.to_string(),
+        };
+        assert_eq!(
+            progress_line(
+                &view(vec![progress("openai", TargetPhase::Queued, None)]),
+                name
+            ),
+            "Checking OpenAI"
+        );
+        assert_eq!(
+            progress_line(
+                &view(vec![progress(
+                    "openai",
+                    TargetPhase::Running,
+                    Some("Tool call")
+                )]),
+                name
+            ),
+            "Checking OpenAI: tool call"
+        );
+        let several = view(vec![
+            progress("openai", TargetPhase::Done, None),
+            progress("versa_azure", TargetPhase::Running, Some("Reply")),
+            progress("anthropic", TargetPhase::Queued, None),
+            progress("google", TargetPhase::Queued, None),
+        ]);
+        let line = progress_line(&several, name);
+        assert_eq!(line, "Checking 2 of 4: Versa API Azure, reply");
+        assert!(!line.contains("a-model-name"));
+        assert_eq!(
+            progress_line(
+                &view(vec![
+                    progress("openai", TargetPhase::Queued, None),
+                    progress("anthropic", TargetPhase::Queued, None),
+                ]),
+                name
+            ),
+            "Checking 2 models"
+        );
+        assert_eq!(
+            progress_line(
+                &view(vec![progress("llamacpp", TargetPhase::Waiting, None)]),
+                name
+            ),
+            "Checking llamacpp: waiting for the chat's reply to finish"
+        );
     }
 }

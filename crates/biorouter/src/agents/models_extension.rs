@@ -11,13 +11,15 @@
 //! Every call goes to the installed [`ModelSetupHost`] (`model_setup::tool_host`): the daemon's
 //! answers both tools; an in-process CLI session's only reads.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rmcp::model::{
     CallToolResult, Content, Implementation, InitializeResult, JsonObject, ListToolsResult,
-    ProtocolVersion, ServerCapabilities, Tool, ToolAnnotations,
+    ProtocolVersion, ServerCapabilities, ServerNotification, Tool, ToolAnnotations,
 };
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::agents::{
@@ -26,7 +28,9 @@ use crate::agents::{
     mcp_client::{Error, McpClientTrait, McpMeta},
     person_tools::PersonCapability,
 };
-use crate::model_setup::tool_host::{self, ModelSetupHost, ModelsTool, ModelsToolCall};
+use crate::model_setup::tool_host::{
+    self, ModelSetupHost, ModelsTool, ModelsToolCall, ToolProgress,
+};
 use crate::session::SessionManager;
 
 /// The `PLATFORM_EXTENSIONS` key, and the prefix its tools carry.
@@ -243,7 +247,13 @@ fn tool_result(result: anyhow::Result<Value>) -> CallToolResult {
 pub struct ModelsClient {
     info: InitializeResult,
     context: PlatformExtensionContext,
+    /// Each dispatch's notification sender, by the progress token
+    /// [`McpClientTrait::register_dispatch`] minted for it, until its call takes it.
+    progress_routes: Mutex<HashMap<String, mpsc::Sender<ServerNotification>>>,
 }
+
+/// How many progress lines one call may have waiting before the newest is dropped.
+const PROGRESS_CHANNEL_CAPACITY: usize = 16;
 
 impl ModelsClient {
     pub fn new(context: PlatformExtensionContext) -> Self {
@@ -261,7 +271,24 @@ impl ModelsClient {
                 instructions: Some(INSTRUCTIONS.into()),
             },
             context,
+            progress_routes: Mutex::default(),
         }
+    }
+
+    fn routes(
+        &self,
+    ) -> std::sync::MutexGuard<'_, HashMap<String, mpsc::Sender<ServerNotification>>> {
+        self.progress_routes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The live line for the dispatch `token` names, taken out of the routes: one call, one
+    /// line.
+    fn take_progress(&self, token: Option<&str>) -> Option<ToolProgress> {
+        let token = token?;
+        let sender = self.routes().remove(token)?;
+        Some(ToolProgress::new(token, sender))
     }
 
     async fn call(
@@ -271,6 +298,7 @@ impl ModelsClient {
         meta: McpMeta,
         cancel: CancellationToken,
     ) -> anyhow::Result<Value> {
+        let progress = self.take_progress(meta.progress_token.as_deref());
         let host = tool_host::get();
         let extensions = self
             .context
@@ -299,6 +327,7 @@ impl ModelsClient {
             cancel,
             approvals: Arc::clone(crate::pending_user_action::PendingUserActions::global()),
             sessions: Arc::clone(&self.context.session_manager),
+            progress,
         })
         .await
     }
@@ -333,6 +362,18 @@ impl McpClientTrait for ModelsClient {
         Ok(tool_result(
             self.call(tool, arguments, meta, cancellation_token).await,
         ))
+    }
+
+    /// A route per dispatch, so a check's live line reaches only the tool row of the call
+    /// that started it. A route whose receiver is gone (a dispatch that never reached its
+    /// call) is dropped here.
+    async fn register_dispatch(&self) -> (Option<String>, mpsc::Receiver<ServerNotification>) {
+        let (sender, receiver) = mpsc::channel(PROGRESS_CHANNEL_CAPACITY);
+        let token = format!("models-{}", uuid::Uuid::new_v4());
+        let mut routes = self.routes();
+        routes.retain(|_, sender| !sender.is_closed());
+        routes.insert(token.clone(), sender);
+        (Some(token), receiver)
     }
 
     fn get_info(&self) -> Option<&InitializeResult> {
@@ -452,5 +493,41 @@ mod tests {
             answer.content[0].as_text().map(|text| text.text.as_str()),
             Some(NOT_A_PERSONS_CHAT)
         );
+    }
+
+    /// A check's live line reaches the tool row of the call that started it, and no other:
+    /// each dispatch gets its own route, its call takes it once, and a route whose tool row
+    /// is gone is dropped.
+    #[tokio::test]
+    async fn each_dispatch_gets_its_own_progress_route() {
+        let dir = tempfile::tempdir().unwrap();
+        let client = ModelsClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::new(SessionManager::new(dir.path().to_path_buf())),
+        });
+        let (first, mut first_row) = client.register_dispatch().await;
+        let (second, second_row) = client.register_dispatch().await;
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_ne!(first, second);
+
+        let progress = client.take_progress(Some(&first)).expect("the first route");
+        assert!(
+            client.take_progress(Some(&first)).is_none(),
+            "a route is taken once"
+        );
+        assert!(client.take_progress(None).is_none());
+        progress.say("Checking OpenAI");
+        match first_row.try_recv() {
+            Ok(ServerNotification::ProgressNotification(note)) => {
+                assert_eq!(note.params.message.as_deref(), Some("Checking OpenAI"));
+            }
+            other => panic!("the first row got {other:?}"),
+        }
+
+        // The second dispatch's row went away before its call ran: the next registration
+        // drops its route.
+        drop(second_row);
+        let _third = client.register_dispatch().await;
+        assert!(client.take_progress(Some(&second)).is_none());
     }
 }

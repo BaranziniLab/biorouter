@@ -11,9 +11,15 @@
 //! capability by [`detail_standing`] and the one reduction ([`super::reduce_for`]), so a public
 //! chat and `GET /models/status` read a private provider the same way.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
+use rmcp::model::{
+    NumberOrString, ProgressNotification, ProgressNotificationMethod, ProgressNotificationParam,
+    ProgressToken, ServerNotification,
+};
 use serde_json::{json, Value};
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::pending_user_action::PendingUserActions;
@@ -95,6 +101,50 @@ pub struct ModelsToolCall {
     pub cancel: CancellationToken,
     pub approvals: Arc<PendingUserActions>,
     pub sessions: Arc<SessionManager>,
+    /// Where the call's live line goes while it waits for a check, when the dispatch has a
+    /// tool row to show it in.
+    pub progress: Option<ToolProgress>,
+}
+
+/// Where one call's progress lines go: the live line of its tool row, as MCP progress
+/// notifications carrying the dispatch's token (`ModelsClient::register_dispatch`). A call
+/// with none (the terminal, a bridged coding agent's call, a test) shows nothing.
+///
+/// Each line's `progress` is a counter that rises by one per line, with no total: the tool
+/// row shows the line with the highest count, so the newest line always wins, and the line
+/// itself says how far the check got ("Checking 2 of 4: OpenAI, reply").
+#[derive(Clone, Debug)]
+pub struct ToolProgress {
+    token: String,
+    sender: mpsc::Sender<ServerNotification>,
+    sent: Arc<AtomicU64>,
+}
+
+impl ToolProgress {
+    pub fn new(token: impl Into<String>, sender: mpsc::Sender<ServerNotification>) -> Self {
+        Self {
+            token: token.into(),
+            sender,
+            sent: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    /// Show `message` as the call's live line. Never waits: a full channel drops the line, and
+    /// the next one replaces it anyway.
+    pub fn say(&self, message: impl Into<String>) {
+        let count = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
+        let notification = ServerNotification::ProgressNotification(ProgressNotification {
+            params: ProgressNotificationParam {
+                progress_token: ProgressToken(NumberOrString::String(self.token.clone().into())),
+                progress: count as f64,
+                total: None,
+                message: Some(message.into()),
+            },
+            method: ProgressNotificationMethod,
+            extensions: Default::default(),
+        });
+        let _ = self.sender.try_send(notification);
+    }
 }
 
 impl ModelsToolCall {
@@ -427,7 +477,32 @@ mod tests {
             cancel: CancellationToken::new(),
             approvals: Arc::clone(PendingUserActions::global()),
             sessions: Arc::new(SessionManager::new(dir.path().to_path_buf())),
+            progress: None,
         }
+    }
+
+    #[tokio::test]
+    async fn each_progress_line_counts_higher_than_the_last() {
+        let (sender, mut receiver) = mpsc::channel(8);
+        let progress = ToolProgress::new("token-1", sender);
+        progress.say("Checking OpenAI");
+        progress.say("Checking OpenAI: reply");
+        let mut seen = Vec::new();
+        while let Ok(ServerNotification::ProgressNotification(note)) = receiver.try_recv() {
+            assert_eq!(
+                note.params.progress_token,
+                ProgressToken(NumberOrString::String("token-1".into()))
+            );
+            assert_eq!(note.params.total, None);
+            seen.push((note.params.progress, note.params.message.unwrap()));
+        }
+        assert_eq!(
+            seen,
+            [
+                (1.0, "Checking OpenAI".to_string()),
+                (2.0, "Checking OpenAI: reply".to_string())
+            ]
+        );
     }
 
     #[tokio::test]

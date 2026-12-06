@@ -1,5 +1,7 @@
-//! What a model would be, read from metadata alone, for the card that offers to switch a chat
-//! to it (Models design, safety review 3, DR-26).
+//! What a model would be, read from metadata alone, for every card that names one: the
+//! `switch_chat` card, the `set_default`, `set_worker` and `set_crew_task_model` cards, and
+//! each target of a `check` card (Models design, safety review 3, DR-26). The card states this
+//! tier, never the provider's declared one, so a cloud tag on a local provider reads Public.
 //!
 //! ⚠ **Metadata only.** [`preview_axes`] builds no provider, sends nothing and samples no
 //! `CallCapability`: drawing a card can never reach a network. It reads the provider's
@@ -21,6 +23,10 @@ pub struct PreviewAxes {
     /// The preview could not settle the tier from metadata, so it shows Public; the switch
     /// confirms it.
     pub confirmed_on_switch: bool,
+    /// An Ollama cloud tag: Ollama forwards it to ollama.com, so it is Public whatever the
+    /// provider declares. A card says so, because its provider line would otherwise read as
+    /// the local provider it reaches first.
+    pub cloud_model: bool,
 }
 
 /// The preview for `model` on `metadata`'s provider. See the module header.
@@ -30,16 +36,17 @@ pub fn preview_axes(
     model: &str,
     destination: &super::destinations::Destination,
 ) -> PreviewAxes {
-    let public = |confirmed_on_switch| PreviewAxes {
+    let public = |confirmed_on_switch, cloud_model| PreviewAxes {
         tier: ProviderTier::Public,
         affiliation: None,
         confirmed_on_switch,
+        cloud_model,
     };
     if metadata.tier != ProviderTier::Private {
-        return public(false);
+        return public(false, false);
     }
     if metadata.name == "ollama" && crate::providers::utils::is_ollama_cloud_model(model) {
-        return public(false);
+        return public(false, true);
     }
     if matches!(
         destination.default,
@@ -48,7 +55,7 @@ pub fn preview_axes(
         provider_type,
         ProviderType::Custom | ProviderType::Declarative
     ) {
-        return public(true);
+        return public(true, false);
     }
     let affiliation =
         if metadata.runs_locally && metadata.institutions.is_empty() {
@@ -62,6 +69,7 @@ pub fn preview_axes(
         tier: ProviderTier::Private,
         affiliation,
         confirmed_on_switch: false,
+        cloud_model: false,
     }
 }
 
@@ -97,6 +105,8 @@ mod tests {
             &destination(DestinationDefault::Default),
         );
         assert_eq!(axes.tier, ProviderTier::Public);
+        assert!(axes.cloud_model, "the card says why a cloud tag is public");
+        assert!(!axes.confirmed_on_switch);
         let local = preview_axes(
             &metadata,
             ProviderType::Builtin,
@@ -105,6 +115,7 @@ mod tests {
         );
         assert_eq!(local.tier, ProviderTier::Private);
         assert_eq!(local.affiliation, Some(ModelAffiliation::Local));
+        assert!(!local.cloud_model);
     }
 
     #[test]
@@ -119,6 +130,7 @@ mod tests {
         );
         assert_eq!(axes.tier, ProviderTier::Public);
         assert!(axes.confirmed_on_switch);
+        assert!(!axes.cloud_model);
     }
 
     #[test]

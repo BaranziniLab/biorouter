@@ -2506,19 +2506,6 @@ async fn update_agent_provider(
     .map_err(IntoResponse::into_response)
 }
 
-/// Gate A's HTTP body, extracted from `update_agent_provider` with no change in
-/// behaviour (models tab, PR 3), so a second caller binds a chat's model through
-/// exactly the checks the model picker's route runs.
-///
-/// In order: build the provider; take its affiliation (DR-26); measure DR-16's
-/// raise from [`raise_baseline`], which reads the standing's three-way proof
-/// (SD-12), and only then ask the standing whether a person asked; bind through
-/// `Agent::update_provider` (Gate A, a Crew chat's fixed model, the Biorouter
-/// Copilot and Biorouter Browser revocations); and return DR-26's
-/// cross-institution notice for the model just bound, empty when there is
-/// nothing to say. The caller has already authorized control of the chat and
-/// found its agent, and this function reads no header and no session row.
-/// `the_extracted_bind_measures_the_raise_before_the_standing` pins the order.
 /// Gate A's body for a switch a person allowed on the Model setup host's
 /// `switch_chat` card (Models PR 4): [`bind_chat_provider`] with
 /// [`BindStanding::from_approved_card`]. Only `routes::models_tools` calls it.
@@ -2539,6 +2526,19 @@ pub(crate) async fn bind_chat_from_approved_card(
     .await
 }
 
+/// Gate A's HTTP body, extracted from `update_agent_provider` with no change in
+/// behaviour (models tab, PR 3), so a second caller binds a chat's model through
+/// exactly the checks the model picker's route runs.
+///
+/// In order: build the provider; take its affiliation (DR-26); measure DR-16's
+/// raise from [`raise_baseline`], which reads the standing's three-way proof
+/// (SD-12), and only then ask the standing whether a person asked; bind through
+/// `Agent::update_provider` (Gate A, a Crew chat's fixed model, the Biorouter
+/// Copilot and Biorouter Browser revocations); and return DR-26's
+/// cross-institution notice for the model just bound, empty when there is
+/// nothing to say. The caller has already authorized control of the chat and
+/// found its agent, and this function reads no header and no session row.
+/// `the_extracted_bind_measures_the_raise_before_the_standing` pins the order.
 pub(crate) async fn bind_chat_provider(
     agent: &biorouter::agents::Agent,
     session_id: &str,

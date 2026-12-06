@@ -1113,7 +1113,13 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
 - **The DR-26 preview reads metadata**: `model_setup::preview::preview_axes` builds no provider,
   and `ExtensionManager::cross_affiliation_preview` (two rows in `privacy_capability.rs`'s site
   table, and one call each in `privacy_guard_wiring`'s `resolve_extension` and `privacy_refusal`
-  rows) gives the `switch_chat` card the warnings the bind would give.
+  rows) gives the `switch_chat` card the warnings the bind would give. Every card that names a
+  model (`switch_chat`, `set_default`, `set_worker`, `set_crew_task_model`, each `check` target)
+  states the previewed tier through `Known::model_card`, never the provider's declared one, so
+  an Ollama cloud tag reads Public.
+- **A waiting check shows a live line in its tool row**: `ModelsClient::register_dispatch` mints
+  a progress token per dispatch, and `run_check` sends `ToolProgress::say` lines ("Checking 2 of
+  4: Versa API Azure, reply") whose `progress` is a rising counter with no total.
 - **The composer and the message editor warn on a key shape** (`utils/apiKeyShape.ts`) with
   **Send anyway**; the person decides.
 - **`set_default` writes through `write_default_provider` and adopts nothing**: it moves neither
@@ -1122,7 +1128,8 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
 - **Tests:** `cargo test -p biorouter --lib -- model_setup models_extension pending_user_action
   person_tools`, `-p biorouter-server --lib routes::models_tools`, `-p biorouter --test
   privacy_guard_wiring --test privacy_capability`, `-p biorouter-server --test models_tools`
-  (its own binary: the digest, the host and the pending actions are process-global), and the
+  (its own binary: the digest, the host and the pending actions are process-global),
+  `--test models_read_no_user_key` (keyless, its own binary), and the
   vitest files
   `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`, `UserMessage.keyPaste.test.tsx`
   and `utils/apiKeyShape.test.ts`.

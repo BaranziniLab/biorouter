@@ -11,10 +11,22 @@
 //! - `set_up_provider` opens the provider's credential card (the key masked, the address
 //!   prefilled), and a key the provider refuses leaves the card open with Biorouter's sentence
 //!   and saves nothing, without the key or the provider's words in anything the model reads;
+//! - a key the provider accepts is saved and checked, and the call's live line names the check;
+//!   an address that does not answer is saved only on Save anyway, and a key the provider
+//!   refused never is, Save anyway or not;
+//! - an address that changes while a card is open sends nothing and changes nothing, on an
+//!   approval card (`check`, `switch_chat`) and on a provider card;
+//! - a `check` card lists each target with its model's tier and address, and the warning line
+//!   for an address that is not the provider's own; a `set_default` card states the tier of the
+//!   model it names (an Ollama cloud tag is public);
+//! - an allowed `switch_chat` binds the chat through Gate A, which refuses a private chat;
+//! - Stop while a card is open changes nothing and releases the chat's one card;
+//! - a call admitted as Private reads a private target's check whole, and a Public one (a
+//!   bridged Claude Code or Codex chat's) reads it reduced;
 //! - `remove_provider_key` removes the provider's saved key only after Allow;
 //! - `switch_chat` for a chat the daemon cannot reach opens no card.
 //!
-//! **Offline**: the only provider it talks to is a loopback server that refuses every key.
+//! **Offline**: every provider it talks to is a loopback server.
 //! **One runtime** and **its own binary**: the user-action digest, the host and the pending
 //! actions are process-global.
 
@@ -27,16 +39,23 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use biorouter::config::Config;
-use biorouter::model_setup::tool_host::{self, ModelsTool, ModelsToolCall};
+use biorouter::model_setup::credentials;
+use biorouter::model_setup::tool_host::{self, ModelsTool, ModelsToolCall, ToolProgress};
+use biorouter::model_setup::WITHHELD_DETAIL;
 use biorouter::pending_user_action::PendingUserActions;
-use biorouter::privacy::CallCapability;
+use biorouter::privacy::affiliation::ModelAffiliation;
+use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
+use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
 use biorouter::session::session_manager::{SessionManager, SessionType};
+use biorouter_server::routes::models_tools::{ADDRESS_CHANGED_WHILE_OPEN, STOPPED_WHILE_OPEN};
 use biorouter_server::state::AppState;
+use rmcp::model::ServerNotification;
 use serde_json::{json, Value};
 use serial_test::serial;
+use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
-use wiremock::matchers::any;
+use wiremock::matchers::{any, body_string_contains, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const USER_KEY: &str = "models-tools-user-action-key";
@@ -124,7 +143,8 @@ struct Card {
     data: Value,
 }
 
-/// How each card is answered.
+/// How each card is answered: the body posted to the card's route. `Value::Null` posts
+/// nothing (the answer did something else, such as pressing Stop).
 type Answer = Box<dyn Fn(&Card) -> Value + Send + Sync>;
 
 fn allow() -> Answer {
@@ -135,10 +155,127 @@ fn deny() -> Answer {
     Box::new(|_| json!({"action": "deny"}))
 }
 
-/// Call `tool`'s `action` from `session`, answering each card it parks with the next of
-/// `answers` through the route the card's kind uses. A card beyond `answers` is denied or
-/// cancelled.
+/// The answer that presses Stop on the chat while its card is open.
+fn stop(cancel: &CancellationToken) -> Answer {
+    let cancel = cancel.clone();
+    Box::new(move |_| {
+        cancel.cancel();
+        Value::Null
+    })
+}
+
+/// The answer that moves `key` to `address` while the card is open, then gives `then`.
+fn move_address_then(key: &'static str, address: String, then: Answer) -> Answer {
+    Box::new(move |card: &Card| {
+        Config::global()
+            .set_param(key, Value::String(address.clone()))
+            .unwrap();
+        then(card)
+    })
+}
+
+/// Who calls, as the dispatch admitted the call.
+struct Caller {
+    capability: CallCapability,
+    cancel: CancellationToken,
+    progress: Option<ToolProgress>,
+}
+
+impl Caller {
+    /// A public chat, a bridged Claude Code or Codex chat included: the tool bridge admits its
+    /// calls on exactly this capability.
+    fn public() -> Self {
+        Self {
+            capability: CallCapability::public_enforced(),
+            cancel: CancellationToken::new(),
+            progress: None,
+        }
+    }
+
+    /// A chat on a private model on this machine.
+    async fn private() -> Self {
+        let provider: biorouter::agents::types::SharedProvider =
+            Arc::new(tokio::sync::Mutex::new(Some(Arc::new(PrivateModel))));
+        let capability = CallCapability::sample(&provider).await;
+        assert_eq!(capability.tier(), ProviderTier::Private);
+        Self {
+            capability,
+            cancel: CancellationToken::new(),
+            progress: None,
+        }
+    }
+
+    /// The same caller, with its tool row's live line read from the returned receiver.
+    fn with_progress(mut self) -> (Self, mpsc::Receiver<ServerNotification>) {
+        let (sender, receiver) = mpsc::channel(64);
+        self.progress = Some(ToolProgress::new("models-tools-test", sender));
+        (self, receiver)
+    }
+}
+
+/// A model on this machine: Private, and compatible with every institution.
+struct PrivateModel;
+
+#[async_trait::async_trait]
+impl Provider for PrivateModel {
+    fn metadata() -> ProviderMetadata {
+        ProviderMetadata::empty()
+    }
+
+    fn get_name(&self) -> &str {
+        "models-tools-private-fixture"
+    }
+
+    fn get_model_config(&self) -> biorouter::model::ModelConfig {
+        biorouter::model::ModelConfig::new_or_fail("synthetic")
+    }
+
+    fn tier(&self) -> ProviderTier {
+        ProviderTier::Private
+    }
+
+    fn affiliation(&self) -> Option<ModelAffiliation> {
+        Some(ModelAffiliation::Local)
+    }
+
+    async fn complete_with_model(
+        &self,
+        _: &biorouter::model::ModelConfig,
+        _: &str,
+        _: &[biorouter::conversation::message::Message],
+        _: &[rmcp::model::Tool],
+    ) -> Result<
+        (biorouter::conversation::message::Message, ProviderUsage),
+        biorouter::providers::errors::ProviderError,
+    > {
+        unreachable!("the capability fixture is never asked")
+    }
+}
+
+/// A provider card reply the person answers again under the same id.
+fn keeps_the_card_open(reply: &Value) -> bool {
+    matches!(
+        reply["status"].as_str(),
+        Some("rejected" | "unreachable" | "incomplete")
+    )
+}
+
+/// Call `tool`'s `action` from `session` as a public chat. See [`call_as`].
 async fn call(
+    session: &str,
+    tool: ModelsTool,
+    action: &str,
+    params: Value,
+    answers: Vec<Answer>,
+) -> (Result<Value, String>, Vec<Card>, Vec<Value>) {
+    call_as(Caller::public(), session, tool, action, params, answers).await
+}
+
+/// Call `tool`'s `action` from `session` as `caller`, answering each card it parks with the
+/// next of `answers` through the route the card's kind uses. A card beyond `answers` is denied
+/// or cancelled. A provider card the reply keeps open is answered again with the next answer.
+async fn call_as(
+    caller: Caller,
     session: &str,
     tool: ModelsTool,
     action: &str,
@@ -153,10 +290,11 @@ async fn call(
         params,
         session_id: session.to_owned(),
         tool_call_id: Some(format!("call-{}", uuid::Uuid::new_v4())),
-        capability: CallCapability::public_enforced(),
-        cancel: CancellationToken::new(),
+        capability: caller.capability,
+        cancel: caller.cancel,
         approvals: Arc::clone(PendingUserActions::global()),
         sessions: Arc::new(SessionManager::instance()),
+        progress: caller.progress,
     };
     let task =
         tokio::spawn(async move { host.call(call).await.map_err(|error| error.to_string()) });
@@ -174,6 +312,9 @@ async fn call(
             let card = Card { id, data };
             cards.push(card.clone());
             let answer = answers.get(cards.len() - 1).map(|answer| answer(&card));
+            if answer.as_ref().is_some_and(Value::is_null) {
+                continue;
+            }
             let reply = if card.data["actionType"] == "secretRequest" {
                 let mut body = answer.unwrap_or_else(|| json!({"cancelled": true}));
                 body["id"] = json!(card.id);
@@ -187,8 +328,7 @@ async fn call(
             };
             assert_eq!(reply.0, StatusCode::OK, "{}", reply.1);
             replies.push(reply.1);
-            // A provider card the person must answer again stays parked under the same id.
-            if replies.last().and_then(|reply| reply["status"].as_str()) == Some("rejected") {
+            if replies.last().is_some_and(keeps_the_card_open) {
                 answered.remove(&card.id);
             }
         }
@@ -198,6 +338,158 @@ async fn call(
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     (task.await.expect("the call ran"), cards, replies)
+}
+
+/// What a provider card's person types: `key` into the required password box, `address` into
+/// the host field, every other field left as prefilled (an optional secret, such as custom
+/// headers, left blank).
+fn typed(key: &'static str, address: String, save_anyway: bool) -> Answer {
+    Box::new(move |card: &Card| {
+        let mut values = serde_json::Map::new();
+        for field in card.data["keys"].as_array().expect("keys") {
+            let name = field["key"].as_str().unwrap().to_owned();
+            let value = match field["hint"]["kind"].as_str() {
+                Some("secret") if field["required"] == true => Some(key.to_string()),
+                Some("secret") => None,
+                _ if name.ends_with("_HOST") => Some(address.clone()),
+                _ => field["hint"]["value"].as_str().map(str::to_owned),
+            };
+            if let Some(value) = value {
+                values.insert(name, json!(value));
+            }
+        }
+        json!({"values": values, "saveAnyway": save_anyway})
+    })
+}
+
+/// A chat-completions reply carrying `text`.
+fn text_reply(text: &str) -> Value {
+    json!({
+        "id": "chatcmpl-models-tools",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gpt-4o",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": text},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+    })
+}
+
+/// A chat-completions reply that calls the check's tool.
+fn tool_call_reply() -> Value {
+    json!({
+        "id": "chatcmpl-models-tools-tool",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gpt-4o",
+        "choices": [{
+            "index": 0,
+            "message": {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_models_tools",
+                    "type": "function",
+                    "function": {"name": "get_weather", "arguments": "{\"location\":\"San Francisco\"}"}
+                }]
+            },
+            "finish_reason": "tool_calls"
+        }],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+    })
+}
+
+/// A loopback OpenAI that answers a check's requests carrying `key` and refuses any other.
+/// `models_status` is what its model listing (the candidate check) answers.
+async fn openai_that_accepts(key: &str, models_status: u16) -> MockServer {
+    let server = MockServer::start().await;
+    let bearer = format!("Bearer {key}");
+    let listing = if models_status == 200 {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "object": "list",
+            "data": [{"id": "gpt-4o", "object": "model"}]
+        }))
+    } else {
+        ResponseTemplate::new(models_status)
+    };
+    Mock::given(method("GET"))
+        .and(path("/v1/models"))
+        .and(header("authorization", bearer.as_str()))
+        .respond_with(listing)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(header("authorization", bearer.as_str()))
+        .and(body_string_contains("get_weather"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(tool_call_reply()))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/v1/chat/completions"))
+        .and(header("authorization", bearer.as_str()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(text_reply("OK")))
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(401).set_body_string(format!(
+            "{{\"error\":{{\"message\":\"{PROVIDER_WORDS}\"}}}}"
+        )))
+        .with_priority(10)
+        .mount(&server)
+        .await;
+    server
+}
+
+/// A loopback server that fails every request on its side.
+async fn a_failing_server() -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    server
+}
+
+async fn requests_to(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .map_or(0, |requests| requests.len())
+}
+
+/// The lines a caller's tool row showed, in order.
+fn live_lines(receiver: &mut mpsc::Receiver<ServerNotification>) -> Vec<String> {
+    let mut lines = Vec::new();
+    while let Ok(notification) = receiver.try_recv() {
+        if let ServerNotification::ProgressNotification(progress) = notification {
+            lines.extend(progress.params.message);
+        }
+    }
+    lines
+}
+
+/// Make `session` private, as a turn on a private model does.
+async fn make_private(session: &str) {
+    state()
+        .await
+        .session_manager()
+        .update(session)
+        .raise_privacy(SessionClassification::Private, "turn:fixture")
+        .apply()
+        .await
+        .expect("the chat is private");
+}
+
+/// The prompt an approval card shows.
+fn prompt_of(card: &Card) -> String {
+    card.data["prompt"].as_str().unwrap_or_default().to_owned()
 }
 
 /// OpenAI with a throwaway key, at a loopback server that refuses every request.
@@ -281,7 +573,7 @@ fn a_denied_default_changes_nothing_and_an_allowed_one_writes_what_the_card_name
             .unwrap_or_default()
             .to_owned();
         assert!(
-            prompt.contains("New chats will start on OpenAI (Public)."),
+            prompt.contains("New chats will start on OpenAI gpt-4o (Public)."),
             "{prompt}"
         );
         assert!(
@@ -296,7 +588,7 @@ fn a_denied_default_changes_nothing_and_an_allowed_one_writes_what_the_card_name
 
 #[test]
 #[serial]
-fn a_refused_key_leaves_the_card_open_and_saves_nothing() {
+fn a_refused_key_leaves_the_card_open_and_saves_nothing_even_on_save_anyway() {
     run(async {
         let server = openai_at_a_refusing_server().await;
         let config = Config::global();
@@ -304,31 +596,17 @@ fn a_refused_key_leaves_the_card_open_and_saves_nothing() {
         let session = chat("set-up").await;
         let address = server.uri();
 
-        let typed = {
-            let address = address.clone();
-            move |card: &Card| {
-                let mut values = serde_json::Map::new();
-                for key in card.data["keys"].as_array().expect("keys") {
-                    let name = key["key"].as_str().unwrap().to_owned();
-                    let value = match key["hint"]["kind"].as_str() {
-                        Some("secret") => Some(TYPED_KEY.to_string()),
-                        _ if name == "OPENAI_HOST" => Some(address.clone()),
-                        _ => key["hint"]["value"].as_str().map(str::to_owned),
-                    };
-                    if let Some(value) = value {
-                        values.insert(name, json!(value));
-                    }
-                }
-                json!({"values": values})
-            }
-        };
         let (answer, cards, replies) = call(
             &session,
             ModelsTool::Change,
             "set_up_provider",
             json!({"provider": "openai"}),
-            // Typed once and refused, then the person closes the card.
-            vec![Box::new(typed)],
+            // Typed and refused; typed again with Save anyway and still refused, because the
+            // provider answered; then the person closes the card.
+            vec![
+                typed(TYPED_KEY, address.clone(), false),
+                typed(TYPED_KEY, address.clone(), true),
+            ],
         )
         .await;
 
@@ -348,15 +626,18 @@ fn a_refused_key_leaves_the_card_open_and_saves_nothing() {
         assert_eq!(host["hint"]["kind"], "address");
         assert_eq!(host["hint"]["value"], json!(address));
 
-        assert_eq!(replies[0]["status"], "rejected", "{:?}", replies);
-        assert!(
-            replies[0]["sentence"]
-                .as_str()
-                .unwrap_or_default()
-                .starts_with("OpenAI did not accept this key"),
-            "{:?}",
-            replies[0]
-        );
+        assert_eq!(replies.len(), 3, "{replies:?}");
+        for reply in &replies[..2] {
+            assert_eq!(reply["status"], "rejected", "{replies:?}");
+            assert!(
+                reply["sentence"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .starts_with("OpenAI did not accept this key"),
+                "{reply:?}"
+            );
+        }
+        assert_eq!(replies[2]["status"], "cancelled", "{replies:?}");
 
         let answer = answer.expect_err("a refused key is not saved");
         assert!(answer.contains("Nothing was saved"), "{answer}");
@@ -425,5 +706,612 @@ fn switching_a_chat_the_daemon_cannot_reach_opens_no_card() {
         assert!(cards.is_empty(), "{cards:?}");
         let answer = answer.expect_err("an unknown chat is refused");
         assert!(answer.contains("Nothing was changed"), "{answer}");
+    });
+}
+
+#[test]
+#[serial]
+fn an_accepted_key_is_saved_and_checked_and_the_live_line_names_the_check() {
+    run(async {
+        let server = openai_that_accepts(TYPED_KEY, 200).await;
+        let config = Config::global();
+        config.set_param("OPENAI_HOST", server.uri()).unwrap();
+        let _ = config.delete_secret("OPENAI_API_KEY");
+        let session = chat("accepted-key").await;
+        let (caller, mut receiver) = Caller::public().with_progress();
+
+        let (answer, cards, replies) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "set_up_provider",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![typed(TYPED_KEY, server.uri(), false)],
+        )
+        .await;
+
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(replies[0]["status"], "configured", "{replies:?}");
+        let answer = answer.expect("an accepted key is saved");
+        assert!(
+            answer["saved"]
+                .as_array()
+                .is_some_and(|saved| saved.contains(&json!("OPENAI_API_KEY"))),
+            "{answer}"
+        );
+        assert_eq!(answer["saved_without_a_check"], false, "{answer}");
+        let check = &answer["check"];
+        assert_eq!(check["done"], true, "{check}");
+        let target = &check["targets"][0];
+        assert_eq!(target["target"]["provider"], "openai", "{check}");
+        assert_eq!(target["result"]["outcome"], "passed", "{check}");
+        let text = answer.to_string();
+        assert!(
+            !text.contains(TYPED_KEY) && !text.contains(PROVIDER_WORDS),
+            "{text}"
+        );
+        assert_eq!(
+            config.get_secret::<String>("OPENAI_API_KEY").unwrap(),
+            TYPED_KEY,
+            "the typed key was not the one saved"
+        );
+        // The check's two requests reached the provider with the typed key: any other key is
+        // answered 401, which would not pass.
+        let completions = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v1/chat/completions")
+            .count();
+        assert!(completions >= 2, "{completions} chat requests");
+
+        let lines = live_lines(&mut receiver);
+        assert!(
+            lines
+                .first()
+                .is_some_and(|line| line.starts_with("Checking OpenAI")),
+            "the tool row showed {lines:?}"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn an_address_that_does_not_answer_is_saved_only_on_save_anyway() {
+    run(async {
+        // The model listing fails on the server's side; a chat request carrying the key works.
+        let server = openai_that_accepts(TYPED_KEY, 500).await;
+        let config = Config::global();
+        config.set_param("OPENAI_HOST", server.uri()).unwrap();
+        let _ = config.delete_secret("OPENAI_API_KEY");
+        let session = chat("unreachable").await;
+
+        let (answer, _, replies) = call(
+            &session,
+            ModelsTool::Change,
+            "set_up_provider",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![
+                typed(TYPED_KEY, server.uri(), false),
+                typed(TYPED_KEY, server.uri(), true),
+            ],
+        )
+        .await;
+
+        assert_eq!(replies.len(), 2, "{replies:?}");
+        assert_eq!(replies[0]["status"], "unreachable", "{replies:?}");
+        assert!(
+            replies[0]["sentence"]
+                .as_str()
+                .unwrap_or_default()
+                .starts_with("OpenAI could not be reached at the address on this card"),
+            "{:?}",
+            replies[0]
+        );
+        assert_eq!(replies[0]["address"], json!(host_of(&server.uri())));
+        assert_eq!(replies[1]["status"], "configured", "{replies:?}");
+
+        let answer = answer.expect("Save anyway saves");
+        assert_eq!(answer["saved_without_a_check"], true, "{answer}");
+        assert!(answer["check"].is_object(), "{answer}");
+        assert_eq!(
+            config.get_secret::<String>("OPENAI_API_KEY").unwrap(),
+            TYPED_KEY
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn a_check_whose_address_moved_while_its_card_was_open_sends_nothing() {
+    run(async {
+        let first = openai_at_a_refusing_server().await;
+        let second = a_failing_server().await;
+        let session = chat("check-moved").await;
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "check",
+            json!({"targets": [{"provider": "openai", "model": "gpt-4o"}]}),
+            vec![move_address_then("OPENAI_HOST", second.uri(), allow())],
+        )
+        .await;
+
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a moved address sends nothing"),
+            ADDRESS_CHANGED_WHILE_OPEN
+        );
+        assert_eq!(requests_to(&first).await, 0);
+        assert_eq!(requests_to(&second).await, 0);
+    });
+}
+
+#[test]
+#[serial]
+fn a_switch_whose_address_moved_while_its_card_was_open_binds_nothing() {
+    run(async {
+        let first = openai_at_a_refusing_server().await;
+        let second = a_failing_server().await;
+        let session = chat("switch-moved").await;
+        let agent = state()
+            .await
+            .get_agent(session.clone())
+            .await
+            .expect("the chat's agent");
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "switch_chat",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![move_address_then("OPENAI_HOST", second.uri(), allow())],
+        )
+        .await;
+
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a moved address binds nothing"),
+            ADDRESS_CHANGED_WHILE_OPEN
+        );
+        assert!(
+            agent.provider().await.is_err(),
+            "the chat was bound to a model"
+        );
+        assert_eq!(requests_to(&first).await, 0);
+        assert_eq!(requests_to(&second).await, 0);
+    });
+}
+
+#[test]
+#[serial]
+fn a_provider_card_whose_address_moved_while_open_saves_nothing() {
+    run(async {
+        let first = a_failing_server().await;
+        let second = a_failing_server().await;
+        let config = Config::global();
+        // Ollama's address is not a card field (it moves the tier), so the card cannot carry
+        // a change to it: the submit re-reads it.
+        config.set_param("OLLAMA_HOST", first.uri()).unwrap();
+        let _ = config.delete("OLLAMA_NUM_CTX");
+        let session = chat("card-moved").await;
+
+        let (answer, cards, replies) = call(
+            &session,
+            ModelsTool::Change,
+            "set_up_provider",
+            json!({"provider": "ollama"}),
+            vec![move_address_then(
+                "OLLAMA_HOST",
+                second.uri(),
+                Box::new(|_| json!({"values": {"OLLAMA_NUM_CTX": "65536"}})),
+            )],
+        )
+        .await;
+
+        assert_eq!(cards[0].data["destination"]["provider"], "ollama");
+        assert_eq!(replies[0]["status"], "failed", "{replies:?}");
+        assert_eq!(replies[0]["reason"], credentials::ADDRESS_CHANGED);
+        let answer = answer.expect_err("a moved address saves nothing");
+        assert!(
+            answer.contains("Nothing was saved") && answer.contains(credentials::ADDRESS_CHANGED),
+            "{answer}"
+        );
+        assert!(
+            config.get_param::<Value>("OLLAMA_NUM_CTX").is_err(),
+            "a setting was saved"
+        );
+        assert_eq!(requests_to(&first).await, 0);
+        assert_eq!(requests_to(&second).await, 0);
+        let _ = config.delete("OLLAMA_HOST");
+    });
+}
+
+#[test]
+#[serial]
+fn a_check_card_lists_each_target_with_its_tier_and_address() {
+    run(async {
+        let server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        let _ = config.delete("ANTHROPIC_HOST");
+        let session = chat("check-card").await;
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "check",
+            json!({"targets": [
+                {"provider": "openai", "model": "gpt-4o"},
+                {"provider": "anthropic"}
+            ]}),
+            vec![deny()],
+        )
+        .await;
+
+        assert!(answer.is_err(), "a denied check answered {answer:?}");
+        let prompt = prompt_of(&cards[0]);
+        let host = host_of(&server.uri());
+        for line in [
+            "Check 2 models with a few short requests each?".to_string(),
+            "OpenAI gpt-4o (Public)".to_string(),
+            format!("Sends requests to {host}."),
+            format!("Sends your key to {host}, not api.openai.com."),
+            "Sends requests to api.anthropic.com.".to_string(),
+        ] {
+            assert!(prompt.contains(&line), "no `{line}` in {prompt}");
+        }
+        assert!(
+            prompt
+                .lines()
+                .any(|line| line.starts_with("Anthropic ") && line.ends_with("(Public)")),
+            "the second target has no line naming its model: {prompt}"
+        );
+        assert!(
+            !prompt.contains("not api.anthropic.com"),
+            "a default address got a warning: {prompt}"
+        );
+        assert_eq!(
+            requests_to(&server).await,
+            0,
+            "a denied check sent requests"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn a_setting_card_states_the_tier_of_the_model_it_names() {
+    run(async {
+        let config = Config::global();
+        let _ = config.delete("OLLAMA_HOST");
+        let session = chat("setting-cards").await;
+        let cloud = json!({"provider": "ollama", "model": "gpt-oss:120b-cloud"});
+        let cloud_line = "Ollama sends this model to ollama.com, so it is public.";
+
+        for (action, headline) in [
+            (
+                "set_default",
+                "New chats will start on Ollama gpt-oss:120b-cloud (Public).",
+            ),
+            (
+                "set_worker",
+                "Subagents will run on Ollama gpt-oss:120b-cloud (Public) unless a spawn names another model.",
+            ),
+            (
+                "set_crew_task_model",
+                "Crew tasks will start on Ollama gpt-oss:120b-cloud (Public).",
+            ),
+        ] {
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                action,
+                cloud.clone(),
+                vec![deny()],
+            )
+            .await;
+            assert!(answer.is_err(), "{action}: {answer:?}");
+            let prompt = prompt_of(&cards[0]);
+            assert!(prompt.starts_with(headline), "{action}: {prompt}");
+            assert!(prompt.contains(cloud_line), "{action}: {prompt}");
+            assert!(!prompt.contains("(Private"), "{action}: {prompt}");
+        }
+
+        let (_, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            json!({"provider": "ollama", "model": "qwen3.8:27b"}),
+            vec![deny()],
+        )
+        .await;
+        let prompt = prompt_of(&cards[0]);
+        assert!(
+            prompt.starts_with("New chats will start on Ollama qwen3.8:27b (Private)."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(cloud_line), "{prompt}");
+
+        // An address that is not Ollama's own: shown public until a chat confirms its tier.
+        let server = a_failing_server().await;
+        config.set_param("OLLAMA_HOST", server.uri()).unwrap();
+        let (_, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            json!({"provider": "ollama", "model": "qwen3.8:27b"}),
+            vec![deny()],
+        )
+        .await;
+        let prompt = prompt_of(&cards[0]);
+        assert!(
+            prompt.starts_with("New chats will start on Ollama qwen3.8:27b (Public)."),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains(
+                "shown as public until a chat starts on it and Biorouter confirms its tier"
+            ),
+            "{prompt}"
+        );
+        assert_eq!(
+            requests_to(&server).await,
+            0,
+            "drawing a card sent a request"
+        );
+        let _ = config.delete("OLLAMA_HOST");
+    });
+}
+
+#[test]
+#[serial]
+fn an_allowed_switch_binds_the_chat_and_a_private_chat_is_refused() {
+    run(async {
+        let _server = openai_at_a_refusing_server().await;
+        let session = chat("switch").await;
+        let agent = state()
+            .await
+            .get_agent(session.clone())
+            .await
+            .expect("the chat's agent");
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "switch_chat",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![allow()],
+        )
+        .await;
+        let answer = answer.expect("an allowed switch binds");
+        assert_eq!(answer["switched"]["provider"], "openai", "{answer}");
+        assert!(
+            prompt_of(&cards[0])
+                .starts_with("This chat will use OpenAI gpt-4o (Public) from your next message."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        let bound = agent.provider().await.expect("the chat is bound");
+        assert_eq!(bound.get_name(), "openai");
+        assert_eq!(bound.get_model_config().model_name, "gpt-4o");
+
+        let private = chat("switch-private").await;
+        make_private(&private).await;
+        let agent = state()
+            .await
+            .get_agent(private.clone())
+            .await
+            .expect("the private chat's agent");
+        let (answer, cards, _) = call(
+            &private,
+            ModelsTool::Change,
+            "switch_chat",
+            json!({"provider": "openai", "model": "gpt-4o"}),
+            vec![allow()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a private chat cannot move to a public model"),
+            "This chat holds private content, so it can't move to a public model. Nothing was changed."
+        );
+        assert!(
+            agent.provider().await.is_err(),
+            "the private chat was bound to a public model"
+        );
+    });
+}
+
+#[test]
+#[serial]
+fn stop_while_a_card_is_open_changes_nothing_and_frees_the_chat() {
+    run(async {
+        let _server = openai_at_a_refusing_server().await;
+        let config = Config::global();
+        config
+            .set_biorouter_provider_and_model("ollama", "qwen3.8:27b")
+            .unwrap();
+        let _ = config.delete_secret("OPENAI_API_KEY");
+        let session = chat("stop").await;
+        let params = json!({"provider": "openai", "model": "gpt-4o"});
+
+        let caller = Caller::public();
+        let cancel = caller.cancel.clone();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            params.clone(),
+            vec![stop(&cancel)],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(answer.expect_err("a stopped card"), STOPPED_WHILE_OPEN);
+        assert_eq!(config.get_biorouter_provider().unwrap(), "ollama");
+        assert!(PendingUserActions::global()
+            .pending_cards_for_session(&session)
+            .is_empty());
+
+        let caller = Caller::public();
+        let cancel = caller.cancel.clone();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "set_up_provider",
+            json!({"provider": "openai"}),
+            vec![stop(&cancel)],
+        )
+        .await;
+        assert_eq!(
+            answer.expect_err("a stopped provider card"),
+            "Nothing was saved: the chat was stopped."
+        );
+        assert!(
+            !credentials::is_provider_card(&cards[0].id),
+            "the stopped provider card is still registered"
+        );
+        assert!(PendingUserActions::global()
+            .pending_cards_for_session(&session)
+            .is_empty());
+        assert!(config.get_secret::<String>("OPENAI_API_KEY").is_err());
+
+        // The chat's one card was released: the next change opens its card.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "set_default",
+            params,
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a denied card"),
+            "The person declined. Nothing was changed."
+        );
+    });
+}
+
+/// Every step of a check job's first target, and the step sentences in its result.
+fn sentences(job: &Value) -> Vec<String> {
+    let target = &job["targets"][0];
+    let mut sentences: Vec<String> = Vec::new();
+    for steps in [&target["steps"], &target["result"]["steps"]] {
+        for step in steps.as_array().into_iter().flatten() {
+            sentences.push(step["sentence"].as_str().unwrap_or_default().to_owned());
+        }
+    }
+    sentences
+}
+
+#[test]
+#[serial]
+fn a_private_call_reads_a_private_check_whole_and_a_public_one_reduced() {
+    run(async {
+        let server = a_failing_server().await;
+        let config = Config::global();
+        config.set_param("OLLAMA_HOST", server.uri()).unwrap();
+        let session = chat("private-check").await;
+        let params = json!({"targets": [{"provider": "ollama", "model": "qwen3.8:27b"}]});
+
+        let (answer, _, _) = call_as(
+            Caller::private().await,
+            &session,
+            ModelsTool::Change,
+            "check",
+            params.clone(),
+            vec![allow()],
+        )
+        .await;
+        let whole = answer.expect("the check ran");
+        assert_eq!(whole["done"], true, "{whole}");
+        assert_eq!(
+            whole["targets"][0]["target"]["model"], "qwen3.8:27b",
+            "{whole}"
+        );
+        let read = sentences(&whole);
+        assert!(!read.is_empty(), "{whole}");
+        assert!(
+            read.iter().all(|sentence| sentence != WITHHELD_DETAIL),
+            "a private call read {read:?}"
+        );
+
+        let (answer, _, _) =
+            call(&session, ModelsTool::Change, "check", params, vec![allow()]).await;
+        let reduced = answer.expect("the check ran");
+        assert!(
+            reduced["targets"][0]["target"].get("model").is_none(),
+            "{reduced}"
+        );
+        let read = sentences(&reduced);
+        assert!(!read.is_empty(), "{reduced}");
+        assert!(
+            read.iter().all(|sentence| sentence == WITHHELD_DETAIL),
+            "a public call read {read:?}"
+        );
+        assert!(
+            !reduced.to_string().contains(&host_of(&server.uri())),
+            "{reduced}"
+        );
+        let _ = config.delete("OLLAMA_HOST");
+    });
+}
+
+/// A Claude Code or Codex chat's call reaches the host through the tool bridge, which admits it
+/// on a Public capability ([`Caller::public`]): its result is the reduced shape, with no model,
+/// no address and no step sentence of a private provider.
+#[test]
+#[serial]
+fn a_bridged_set_up_provider_result_is_the_reduced_shape() {
+    run(async {
+        let server = a_failing_server().await;
+        let config = Config::global();
+        config.set_param("OLLAMA_HOST", server.uri()).unwrap();
+        let _ = config.delete("OLLAMA_NUM_CTX");
+        let session = chat("bridged").await;
+        let values = |save_anyway: bool| -> Answer {
+            Box::new(
+                move |_| json!({"values": {"OLLAMA_NUM_CTX": "65536"}, "saveAnyway": save_anyway}),
+            )
+        };
+
+        let (answer, _, replies) = call(
+            &session,
+            ModelsTool::Change,
+            "set_up_provider",
+            json!({"provider": "ollama", "model": "qwen3.8:27b"}),
+            vec![values(false), values(true)],
+        )
+        .await;
+
+        assert_eq!(replies[0]["status"], "unreachable", "{replies:?}");
+        assert_eq!(replies[1]["status"], "configured", "{replies:?}");
+        let answer = answer.expect("Save anyway saves");
+        assert_eq!(answer["saved"], json!(["OLLAMA_NUM_CTX"]), "{answer}");
+        assert_eq!(answer["saved_without_a_check"], true, "{answer}");
+        let check = &answer["check"];
+        assert!(
+            check["targets"][0]["target"].get("model").is_none(),
+            "{answer}"
+        );
+        if let Some(result) = check["targets"][0].get("result") {
+            assert!(result.get("model").is_none(), "{answer}");
+        }
+        let read = sentences(check);
+        assert!(!read.is_empty(), "{answer}");
+        assert!(
+            read.iter().all(|sentence| sentence == WITHHELD_DETAIL),
+            "a bridged call read {read:?}"
+        );
+        assert!(
+            !answer.to_string().contains(&host_of(&server.uri())),
+            "{answer}"
+        );
+        let _ = config.delete("OLLAMA_NUM_CTX");
+        let _ = config.delete("OLLAMA_HOST");
     });
 }

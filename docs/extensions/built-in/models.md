@@ -27,19 +27,19 @@ A chat on a public model reads private providers by name and state only: no addr
 
 ## What the agent can change
 
-`models__change` takes an `action`, and each one opens a card that says what will change, the provider's tier and institution, and the address its key goes to:
+`models__change` takes an `action`, and each one opens a card that says what will change, the provider's tier and institution, and the address its key goes to. A card that names a model states that model's tier, which can differ from its provider's: an Ollama cloud model (a tag ending in `cloud`) is public because Ollama sends it to ollama.com, and a private provider at an address that is not its own shows as public until Biorouter confirms its tier.
 
 | Action | The card | What happens on Allow |
 |---|---|---|
 | `set_up_provider` | The provider's credential card: its key in a password box, its address and other settings in clear, prefilled with the saved value or the provider's default. A line warns when the address is not the provider's default. | Biorouter checks the key with the provider before saving it. A refused key leaves the card open with a short note, and nothing is saved. An address that does not answer offers **Save anyway** and **Try again**. After a save, the provider's models are checked. |
-| `check` | The models to check and where each one's key goes. | A few short requests to each model, then one line per model with the fix for any failure. |
+| `check` | The models to check, each with its tier and where its key goes. | A few short requests to each model, then one line per model with the fix for any failure. While it runs, the tool's row says which model and step it is on. |
 | `switch_chat` | The new model, its tier, any institution warning, and a line saying that Biorouter Copilot's and the Biorouter Browser's permission in this chat ends. | The new model answers your next message. A switch a private chat may not make is refused with the same sentence the model menu shows. |
 | `set_default` | The model new chats start on. | Saved for new chats; open chats keep their model. |
 | `set_worker` | The model subagents run on unless a spawn names another, or `clear: true` for the chat's own model. | Saved as the default worker model. |
 | `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Settings > Models > Crew tasks does. |
 | `remove_provider_key` | The provider and what stops working without its key. | The provider's saved keys are removed from the credential store. |
 
-One card is open at a time in a chat. If an address changes while a card is open, nothing is changed and the agent says so. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.
+One card is open at a time in a chat. If an address changes while a card is open, nothing is changed and the agent says so. If you stop the chat while a card is open, the card closes and nothing is changed. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.
 
 ## Where the change tool is offered
 
