@@ -3282,6 +3282,246 @@ fn a_send_with_four_files_posts_them_all_in_one_message() {
     });
 }
 
+/// Every transfer of `connection` once none is still on its way, waiting up to ten seconds.
+async fn settled_transfers(connection: &biorouter::crew::Connection) -> Vec<Value> {
+    let uri = format!("/crew/transfers?connection_id={}", connection.id);
+    for _ in 0..200 {
+        let (status, body) = http("GET", &uri, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let transfers = body["transfers"].as_array().cloned().unwrap_or_default();
+        let moving = transfers.iter().any(|transfer| {
+            matches!(
+                transfer["state"].as_str().unwrap_or_default(),
+                "starting" | "uploading" | "downloading" | "publishing" | "pause_requested"
+            )
+        });
+        if !moving {
+            return transfers;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("{}'s transfers never settled", connection.id);
+}
+
+/// Two chats sending three files each at the same moment both post, each one message carrying
+/// its own three files: six uploads share the two slots, and neither message is refused or
+/// given the other's attachments.
+#[test]
+#[serial]
+fn two_sends_with_files_at_once_each_post_their_own() {
+    run(async {
+        if !transfer_store_reachable("two_sends_with_files_at_once_each_post_their_own") {
+            return;
+        }
+        const WORKSPACE: &str = "3f2a9c1e-77b0-4d4e-8a11-0000000d0056";
+        const HOST: &str = "send-together.example.test";
+        let left = [
+            SharedFile {
+                name: "left-1.csv",
+                contents: b"well,signal\nB1,4\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005a1",
+            },
+            SharedFile {
+                name: "left-2.csv",
+                contents: b"well,signal\nB2,9\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005a2",
+            },
+            SharedFile {
+                name: "left-3.csv",
+                contents: b"well,signal\nB3,16\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005a3",
+            },
+        ];
+        let right = [
+            SharedFile {
+                name: "right-1.csv",
+                contents: b"well,signal\nC1,25\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005b1",
+            },
+            SharedFile {
+                name: "right-2.csv",
+                contents: b"well,signal\nC2,36\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005b2",
+            },
+            SharedFile {
+                name: "right-3.csv",
+                contents: b"well,signal\nC3,49\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000005b3",
+            },
+        ];
+        let left_paths = written(&local_folder("send-left"), &left);
+        let right_paths = written(&local_folder("send-right"), &right);
+        let scenario = with_attachments(
+            with_attachments(
+                scenario(WORKSPACE, "private", snapshot("private", true)),
+                &left,
+            ),
+            &right,
+        )
+        .delay("blob.begin", 300);
+        let connection = workspace(HOST, false, scenario).await;
+        let left_chat = private_chat("send left").await;
+        let right_chat = private_chat("send right").await;
+        let (left_model, right_model) = (private_local().await, private_local().await);
+        let (left_sent, right_sent) = tokio::join!(
+            change(
+                &left_chat,
+                left_model,
+                "send",
+                on(
+                    &connection,
+                    json!({"channel": "#general", "text": "left plates", "attachments": left_paths}),
+                ),
+                "allow_once",
+            ),
+            change(
+                &right_chat,
+                right_model,
+                "send",
+                on(
+                    &connection,
+                    json!({"channel": "#general", "text": "right plates", "attachments": right_paths}),
+                ),
+                "allow_once",
+            ),
+        );
+        let (left_answer, right_answer) = (left_sent.ok().clone(), right_sent.ok().clone());
+        assert_eq!(left_answer["shared"], true, "{left_answer}");
+        assert_eq!(right_answer["shared"], true, "{right_answer}");
+        assert_eq!(sent(HOST, "blob.begin").len(), 6);
+        let posts = sent(HOST, "message.post");
+        assert_eq!(posts.len(), 2, "{posts:?}");
+        for (text, files) in [("left plates", &left), ("right plates", &right)] {
+            let post = posts
+                .iter()
+                .find(|post| post["params"]["body"] == text)
+                .unwrap_or_else(|| panic!("no post of {text}: {posts:?}"));
+            let blobs: Vec<&str> = files.iter().map(|file| file.blob).collect();
+            assert_eq!(post["params"]["attachments"], json!(blobs), "{text}");
+        }
+        forget_transfers(&left_answer["transfer_ids"]).await;
+        forget_transfers(&right_answer["transfer_ids"]).await;
+        remove(&connection).await;
+    });
+}
+
+/// A send whose third upload the workspace refuses posts nothing and says which file stopped,
+/// pausing the uploads still on their way; every slot comes back, so the next send goes.
+#[test]
+#[serial]
+fn a_send_whose_upload_is_refused_posts_nothing_and_says_so() {
+    run(async {
+        if !transfer_store_reachable("a_send_whose_upload_is_refused_posts_nothing_and_says_so") {
+            return;
+        }
+        const WORKSPACE: &str = "3f2a9c1e-77b0-4d4e-8a11-0000000d0057";
+        const HOST: &str = "send-refused.example.test";
+        let files = [
+            SharedFile {
+                name: "plate-1.csv",
+                contents: b"well,signal\nD1,3\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000006a1",
+            },
+            SharedFile {
+                name: "plate-2.csv",
+                contents: b"well,signal\nD2,5\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000006a2",
+            },
+            SharedFile {
+                name: "plate-3.csv",
+                contents: b"well,signal\nD3,8\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000006a3",
+            },
+            SharedFile {
+                name: "plate-4.csv",
+                contents: b"well,signal\nD4,13\n",
+                blob: "6b1f0c2e-1d4a-4c5e-9a0b-0000000006a4",
+            },
+        ];
+        let paths = written(&local_folder("send-refused"), &files);
+        let scenario = with_attachments(
+            scenario(WORKSPACE, "private", snapshot("private", true)),
+            &files,
+        )
+        .answer(
+            "blob.begin#plate-3.csv",
+            json!({"error": {
+                "code": "blob_rejected",
+                "message": "blob_rejected: The workspace does not accept this file.",
+            }}),
+        )
+        .delay("blob.begin", 300);
+        let connection = workspace(HOST, false, scenario).await;
+        let session = private_chat("send refused").await;
+        let refused = change(
+            &session,
+            private_local().await,
+            "send",
+            on(
+                &connection,
+                json!({"channel": "#general", "text": "four plates", "attachments": paths}),
+            ),
+            "allow_once",
+        )
+        .await;
+        let refusal = refused.refusal();
+        assert!(
+            refusal.starts_with(
+                "plate-3.csv stopped before it finished uploading (failed: The workspace does not accept this file.), so the message was not posted."
+            ),
+            "{refusal}"
+        );
+        assert!(
+            refusal.ends_with(
+                "Crew keeps its uploads under Files, where a paused one can be resumed."
+            ),
+            "{refusal}"
+        );
+        assert!(sent(HOST, "message.post").is_empty());
+        let transfers = settled_transfers(&connection).await;
+        assert_eq!(transfers.len(), 4, "{transfers:?}");
+        let refused_one = transfers
+            .iter()
+            .find(|transfer| transfer["name"] == "plate-3.csv")
+            .unwrap();
+        assert_eq!(refused_one["state"], "failed", "{refused_one}");
+        for transfer in &transfers {
+            assert!(
+                matches!(
+                    transfer["state"].as_str().unwrap_or_default(),
+                    "completed" | "failed" | "needs_file_selection"
+                ),
+                "{transfer}"
+            );
+        }
+        let ids: Vec<Value> = transfers
+            .iter()
+            .map(|transfer| transfer["id"].clone())
+            .collect();
+        forget_transfers(&json!(ids)).await;
+
+        // Both slots are free again: a send right after it goes, and does not wait.
+        let again = change(
+            &session,
+            private_local().await,
+            "send",
+            on(
+                &connection,
+                json!({"channel": "#general", "text": "one plate", "attachments": [paths[0]]}),
+            ),
+            "allow_once",
+        )
+        .await;
+        let answer = again.ok().clone();
+        assert_eq!(answer["shared"], true, "{answer}");
+        let posts = sent(HOST, "message.post");
+        assert_eq!(posts.len(), 1, "{posts:?}");
+        assert_eq!(posts[0]["params"]["attachments"], json!([files[0].blob]));
+        forget_transfers(&answer["transfer_ids"]).await;
+        remove(&connection).await;
+    });
+}
+
 /// The saved-connection changes answer the connection they changed, as a chat row needs it to
 /// open the connection in Crew (WI-16): connecting, and changing the saved connection.
 #[test]

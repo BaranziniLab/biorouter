@@ -163,6 +163,8 @@ is back when you return.
 - The upload starts when you confirm the file. Others see the file only after you press Send.
 - A file joins your message once its upload finishes. Text sent before then goes alone.
 - Each file can be up to 1 GB. Add several files one after another.
+- Crew moves two files at a time. Another upload or download waits its turn, showing "Starting…",
+  until one of the two finishes.
 - Crew cannot delete a finished upload, even one you remove from your message. Check the file
   first.
 - An upload you cancel before it finishes leaves the part already sent on the server for up to a
@@ -316,6 +318,10 @@ upload, because it may not see which file it was sharing. Resume it in Crew, und
 | "Failed"        | The workspace refused it. The reason shows under the row. Resuming cannot fix it.                                                                                                                                                                                                                                                                                                     | Remove it. Upload or save again once the cause is fixed.                                                                                                                                                                                                                                                                                                                                                                 |
 | "Not confirmed" | It stopped at the end, so Crew cannot tell whether it finished.                                                                                                                                                                                                                                                                                                                       | Upload or save again, then remove the old row.                                                                                                                                                                                                                                                                                                                                                                           |
 
+A transfer waiting for one of the two under way shows "Starting…", not "Paused", and goes on by
+itself. "Two other transfers were running" shows only on a transfer an earlier version of
+Biorouter paused for that reason, before transfers waited their turn.
+
 ## Share a path on the lab server
 
 For a file already on the workspace's server, such as a large dataset, share its path. Nothing is
@@ -344,10 +350,11 @@ plot.png and counts.csv from ~/results to #methods with a note that the run fini
   from this computer in #methods (Analysis Lab) in chen-lab on lab.example.edu as you".
 - A path on the server adds "Referenced files stay on the server; members who can read them there
   open them from the post. The post is restricted, so public models never read it."
-- After you choose **Allow once**, Crew uploads each file, then posts one message with all of them.
-  If a file changed after the card showed it, nothing is shared or posted. If one upload cannot
-  start, the uploads already started are paused, and nothing is posted. Find them in the **Files**
-  tab.
+- After you choose **Allow once**, Crew uploads the files two at a time, then posts one message
+  with all of them. If a file changed after the card showed it, nothing is shared or posted. If
+  one upload cannot start, or stops before it finishes, the uploads still under way are paused and
+  nothing is posted. The chat names the file that stopped and says where the others stand. Find
+  them in the **Files** tab.
 - A message with more items than that is refused with "One message carries at most 10 files. Send
   the rest in another message." (or "references" in place of "files"). Ask the chat to send the
   rest in a second message.

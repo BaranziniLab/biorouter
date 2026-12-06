@@ -1399,20 +1399,17 @@ fn pending_transfers_are_read_as_content() {
                 .answer("blob.status", restricted)
         })
         .await;
-        // The transfer service runs two transfers at a time and refuses a third (`launch` in
-        // `crew/transfers.rs`), so each transfer here starts only after the one before it has
-        // stopped. Started together, the download was refused whenever neither upload had
-        // stopped yet. One at a time also leaves the second slot free in the moment between a
-        // receipt reading stopped and its worker giving the slot back.
+        // The transfer service moves two transfers at a time, and a third started meanwhile
+        // waits for a slot (`launch` in `crew/transfers.rs`), so the three start together.
         let shown = id_of(&start_transfer(&open, "c-general", "upload", &general, None).await);
-        reached(&shown, stopped).await;
         let hidden = id_of(&start_transfer(&open, "c-patients", "upload", &patients, None).await);
-        reached(&hidden, stopped).await;
         let downloads = private_folder();
         let secret = downloads.path().join("secret-cohort.csv");
         let kept =
             id_of(&start_transfer(&open, "c-general", "download", &secret, Some(RESTRICTED)).await);
-        reached(&kept, stopped).await;
+        for id in [&shown, &hidden, &kept] {
+            reached(id, stopped).await;
+        }
 
         let public_chat = chat("pending public").await;
         let pending = call(
@@ -1584,6 +1581,63 @@ fn pending_transfers_are_read_as_content() {
         }
         remove(&open).await;
         remove(&shut).await;
+    });
+}
+
+/// Four uploads started through the transfer route one right after another all finish: the
+/// service moves two at a time, and the third and the fourth wait for a slot, reading
+/// `starting`, where they used to be refused with "Two transfers are active".
+#[test]
+#[serial]
+fn uploads_started_while_two_are_moving_wait_their_turn() {
+    run(async {
+        if !transfer_store_reachable("uploads_started_while_two_are_moving_wait_their_turn") {
+            return;
+        }
+        const WORKSPACE: &str = "3f2a9c1e-77b0-4d4e-8a11-0000000d0009";
+        const HOST: &str = "four-uploads.example.test";
+        const BLOB: &str = "6d1f2a3b-0000-4000-8000-00000000d0e9";
+        let folder = private_folder();
+        let bytes = vec![3u8; 2048];
+        let paths: Vec<PathBuf> = (1..=4)
+            .map(|n| {
+                let path = folder.path().join(format!("plate-{n}.png"));
+                fs::write(&path, &bytes).unwrap();
+                path
+            })
+            .collect();
+        // The workspace takes a moment to begin each attachment, so the first two uploads still
+        // hold both slots when the third and the fourth start.
+        let connection = workspace(WORKSPACE, HOST, false, |scenario| {
+            scenario
+                .answer("workspace.snapshot", snapshot("private", false))
+                .answer(
+                    "blob.begin",
+                    attachment(BLOB, "c-general", &bytes, bytes.len() as u64, true),
+                )
+                .delay("blob.begin", 400)
+        })
+        .await;
+        let mut ids = Vec::new();
+        for path in &paths {
+            let receipt = start_transfer(&connection, "c-general", "upload", path, None).await;
+            assert_eq!(receipt["state"], "starting", "{receipt}");
+            ids.push(id_of(&receipt));
+        }
+        let (status, waiting) = transfer(&ids[3]).await;
+        assert_eq!(status, StatusCode::OK, "{waiting}");
+        assert_eq!(waiting["state"], "starting", "{waiting}");
+        assert!(waiting["error"].is_null(), "{waiting}");
+        for id in &ids {
+            let receipt = reached(id, stopped).await;
+            assert_eq!(receipt["state"], "completed", "{receipt}");
+            assert_eq!(receipt["blob_id"], BLOB, "{receipt}");
+        }
+        for id in &ids {
+            let (status, body) = http("DELETE", &format!("/crew/transfers/{id}"), None).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        }
+        remove(&connection).await;
     });
 }
 
