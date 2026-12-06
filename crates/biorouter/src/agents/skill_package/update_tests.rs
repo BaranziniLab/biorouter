@@ -1396,6 +1396,285 @@ async fn an_all_selection_takes_a_new_component_while_another_is_held() {
     assert!(!world.folder("charlie").exists());
 }
 
+/// `pack` 1.0.0 (`alpha`, `beta`, `gamma`) with `alpha` and `beta` installed
+/// as skills of their own (a chosen selection, so `gamma` is not installed);
+/// then `kit` published with a new home for each, and `pack` 9.0.0 superseded
+/// by `kit`, its release a redirect stub per component naming that home.
+fn publish_superseded_pack(world: &World) {
+    let v1 = bundle(
+        "pack",
+        "1.0.0",
+        &[("alpha", "a1"), ("beta", "b1"), ("gamma", "g1")],
+    );
+    let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+    r1.components = strings(&["alpha", "beta", "gamma"]);
+    install_components(world, &v1, &r1, &["alpha", "beta"]);
+
+    let kit = bundle(
+        "kit",
+        "1.0.0",
+        &[
+            ("alpha-two", "a-new"),
+            ("beta-two", "b-new"),
+            ("gamma-two", "g-new"),
+        ],
+    );
+    let mut kit_row = row("kit", "1.0.0", &kit, SkillReleaseKind::Bundle);
+    kit_row.components = strings(&["alpha-two", "beta-two", "gamma-two"]);
+    world.publish(kit_row, &kit);
+
+    let stubs = zip_of(&[
+        (
+            "pack/alpha/SKILL.md".to_owned(),
+            stub_skill("alpha", "kit/alpha-two"),
+        ),
+        (
+            "pack/beta/SKILL.md".to_owned(),
+            stub_skill("beta", "kit/beta-two"),
+        ),
+        (
+            "pack/gamma/SKILL.md".to_owned(),
+            stub_skill("gamma", "kit/gamma-two"),
+        ),
+    ]);
+    let mut superseded = row("pack", "9.0.0", &stubs, SkillReleaseKind::Bundle);
+    superseded.components = strings(&["alpha", "beta", "gamma"]);
+    superseded.status = SkillReleaseStatus::Superseded;
+    superseded.replacement = Some(SkillReplacement::Catalog("kit".into()));
+    world.publish(superseded, &stubs);
+}
+
+/// Decision 6 for components: a component whose bundle is superseded gets its
+/// replacement first (here the part of the replacement bundle its stub names,
+/// installed as a skill of its own with the same selection), and only then
+/// becomes the stub, with its working copy kept as a switch backup. Nothing is
+/// added for a component the person never chose, and the next run finds
+/// nothing to do.
+#[tokio::test]
+async fn a_superseded_bundles_components_switch_replacement_first_then_become_stubs() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    for (old, new, body) in [("alpha", "alpha-two", "a"), ("beta", "beta-two", "b")] {
+        let switched = item(&report, old);
+        assert_eq!(switched.state, UpdateState::Switched, "{old}");
+        assert!(!switched.state.needs_person());
+        // The replacement, from BAAM, a component of its own.
+        let receipt = receipt::read(&world.folder(new)).valid().unwrap();
+        assert_eq!(receipt.registry_id, "kit");
+        assert_eq!(receipt.shape, ReceiptShape::Component);
+        assert_eq!(receipt.component.as_deref(), Some(new));
+        assert_eq!(receipt.door, Door::Switch);
+        assert_eq!(
+            receipt.selection.unwrap().mode,
+            SelectionMode::Chosen,
+            "the replacement took another selection than the person's"
+        );
+        assert!(read(&world.folder(new).join("SKILL.md")).contains(&format!("{body}-new")));
+        // Then the stub, naming it.
+        assert_eq!(
+            install::stub_set(&world.folder(old)),
+            [(old.to_owned(), Some(format!("kit/{new}")), false)]
+                .into_iter()
+                .collect()
+        );
+        // The working copy is kept, as a routine copy.
+        let backups = backup::list(&world.env.backup_root(), old);
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].meta.reason, BackupReason::Switch);
+        assert!(backups[0].meta.routine);
+        let kept = backup::folder_of(&world.env.backup_root(), &backups[0].name).unwrap();
+        assert!(read(&kept.join(backup::TREE).join("SKILL.md")).contains(&format!("{body}1")));
+    }
+    assert!(
+        !world.folder("gamma").exists() && !world.folder("gamma-two").exists(),
+        "a component the person never chose was added"
+    );
+    assert_eq!(
+        history(&world.env, Some("alpha"))[0].result,
+        HistoryResult::Switched
+    );
+
+    // Every digest matches now: nothing more is fetched or changed.
+    let asked = world.asked();
+    let report = world.run(RunMode::SCHEDULED).await;
+    for id in ["alpha", "beta", "alpha-two", "beta-two"] {
+        assert_eq!(item(&report, id).state, UpdateState::UpToDate, "{id}");
+    }
+    assert_eq!(world.asked(), asked);
+    assert!(report.changed.is_empty());
+}
+
+/// The negative control: a component the person edited is never switched on a
+/// schedule. It waits for the person with the switch as its action, its tree
+/// untouched, no backup taken and no replacement installed. A person's word
+/// then switches it the same way, keeping their edit as their own copy.
+#[tokio::test]
+async fn an_edited_component_of_a_superseded_bundle_waits_for_the_person() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+    std::fs::write(world.folder("beta").join("mine.md"), "mine\n").unwrap();
+    let beta_before = tree(&world.folder("beta"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "alpha").state, UpdateState::Switched);
+    let held = item(&report, "beta");
+    assert_eq!(held.state, UpdateState::ChangedLocally);
+    assert_eq!(held.action, Some(PersonAction::Switch));
+    assert_eq!(tree(&world.folder("beta")), beta_before);
+    assert!(backup::list(&world.env.backup_root(), "beta").is_empty());
+    assert!(
+        !world.folder("beta-two").exists(),
+        "the replacement was installed before the person's word"
+    );
+    // A second scheduled run still holds it.
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "beta").state, UpdateState::ChangedLocally);
+    assert_eq!(tree(&world.folder("beta")), beta_before);
+
+    let report = world
+        .engine()
+        .apply_waiting(
+            &world.load(MarketplaceCatalogSource::Live),
+            &strings(&["beta"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+    assert!(read(&world.folder("beta-two").join("SKILL.md")).contains("b-new"));
+    assert_eq!(
+        install::stub_set(&world.folder("beta")),
+        [("beta".to_owned(), Some("kit/beta-two".to_owned()), false)]
+            .into_iter()
+            .collect()
+    );
+    let backups = backup::list(&world.env.backup_root(), "beta");
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0].meta.reason, BackupReason::Changed);
+    assert!(
+        !backups[0].meta.routine,
+        "a person's edited copy is kept in their own pool"
+    );
+    let kept = backup::folder_of(&world.env.backup_root(), &backups[0].name).unwrap();
+    assert_eq!(read(&kept.join(backup::TREE).join("mine.md")), "mine\n");
+}
+
+/// The replacement comes first: while a person's own skill holds the name a
+/// component's replacement would take, the component waits, untouched and
+/// working, and is never turned into a stub that leads nowhere.
+#[tokio::test]
+async fn a_component_waits_while_another_skill_holds_its_replacements_name() {
+    let world = World::new();
+    publish_superseded_pack(&world);
+    let mine = world.folder("alpha-two");
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: alpha-two\ndescription: mine\n---\n",
+    )
+    .unwrap();
+    let alpha_before = tree(&world.folder("alpha"));
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "alpha").state, UpdateState::SwitchWaiting);
+    assert_eq!(tree(&world.folder("alpha")), alpha_before);
+    assert!(install::stub_set(&world.folder("alpha"))
+        .iter()
+        .all(|(_, target, _)| target.is_none()));
+    assert!(backup::list(&world.env.backup_root(), "alpha").is_empty());
+    assert!(read(&mine.join("SKILL.md")).contains("mine"));
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+}
+
+/// Decision 6's choices for components: a chat's choice saved under a
+/// component of a superseded bundle is pinned onto the replacement's name
+/// before the stub takes the folder, and a chat that saved nothing is left
+/// alone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_component_switch_carries_its_saved_choices() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let temp = TempDir::new().unwrap();
+    let _env = crate::test_sandbox::relocate_path_root(temp.path().to_str().unwrap());
+    let world = World::in_biorouter_root();
+    let manager = crate::session::SessionManager::new(temp.path().join("sessions"));
+    publish_superseded_pack(&world);
+    let off = chat(&manager, temp.path(), &[], &["alpha"]).await;
+    let on = chat(&manager, temp.path(), &["beta"], &[]).await;
+    let silent = chat(&manager, temp.path(), &[], &[]).await;
+
+    let report = world
+        .engine_with(&manager)
+        .run(
+            &world.load(MarketplaceCatalogSource::Live),
+            RunMode::SCHEDULED,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(item(&report, "alpha").state, UpdateState::Switched);
+    assert_eq!(item(&report, "beta").state, UpdateState::Switched);
+    assert_eq!(
+        choices(&manager, &off).await,
+        (vec![], strings(&["alpha", "alpha-two"])),
+        "a chat that had the component off has its replacement off"
+    );
+    assert_eq!(
+        choices(&manager, &on).await,
+        (strings(&["beta", "beta-two"]), vec![]),
+        "a chat that had the component on has its replacement on"
+    );
+    assert_eq!(choices(&manager, &silent).await, (vec![], vec![]));
+}
+
+/// A component its still-active bundle retires is left installed and
+/// working: never replaced by the retired notice, never backed up, said once
+/// in the history. Its sibling updates as usual.
+#[tokio::test]
+async fn a_component_its_bundle_retires_keeps_working() {
+    let world = World::new();
+    let v1 = bundle("pack", "1.0.0", &[("alpha", "a1"), ("beta", "b1")]);
+    let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+    r1.components = strings(&["alpha", "beta"]);
+    install_components(&world, &v1, &r1, &["alpha", "beta"]);
+    let alpha_before = tree(&world.folder("alpha"));
+
+    let retired = "---\nname: alpha\ndescription: Retired.\nmetadata:\n  version: \"1.1.0\"\n  \
+                   status: \"retired\"\n---\n\nThis skill is retired.\n";
+    let v2 = zip_of(&[
+        ("pack/alpha/SKILL.md".to_owned(), retired.to_owned()),
+        (
+            "pack/beta/SKILL.md".to_owned(),
+            marked_skill("beta", "1.1.0", "b2"),
+        ),
+    ]);
+    let mut r2 = row("pack", "1.1.0", &v2, SkillReleaseKind::Bundle);
+    r2.components = strings(&["alpha", "beta"]);
+    world.publish(r2, &v2);
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "alpha").state, UpdateState::Retired);
+    assert_eq!(tree(&world.folder("alpha")), alpha_before);
+    assert!(install::stub_set(&world.folder("alpha"))
+        .iter()
+        .all(|(_, target, retired)| target.is_none() && !retired));
+    assert!(backup::list(&world.env.backup_root(), "alpha").is_empty());
+    assert_eq!(item(&report, "beta").state, UpdateState::Updated);
+    assert!(read(&world.folder("beta").join("SKILL.md")).contains("b2"));
+
+    world.run(RunMode::SCHEDULED).await;
+    assert_eq!(tree(&world.folder("alpha")), alpha_before);
+    assert_eq!(
+        history(&world.env, Some("alpha"))
+            .iter()
+            .filter(|line| line.result == HistoryResult::Retired)
+            .count(),
+        1
+    );
+}
+
 /// Only a whole run that applies (or would have, with a live copy) sets the
 /// cadence the daemon and a terminal session keep: one that only computed
 /// states for display does not, and neither does a person's approval of a few
@@ -1942,9 +2221,11 @@ fn only_folders_named_like_a_published_skill_are_read() {
     assert_eq!(names, vec!["demo".to_owned(), "kept".to_owned()]);
 }
 
-/// Removing a skill deletes its saved copies with it.
+/// Removing a skill deletes its routine copies with it (unedited releases an
+/// update replaced, which BAAM can serve again), and the skill's folder in the
+/// backup root once nothing is left in it.
 #[tokio::test]
-async fn removing_a_skill_deletes_its_saved_copies() {
+async fn removing_a_skill_deletes_its_routine_copies() {
     let world = World::new();
     let old = single("demo", "1.0.0", "old");
     world.install(
@@ -1955,12 +2236,87 @@ async fn removing_a_skill_deletes_its_saved_copies() {
     let new = single("demo", "1.1.0", "new");
     world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
     world.run(RunMode::SCHEDULED).await;
-    assert_eq!(backup::list(&world.env.backup_root(), "demo").len(), 1);
+    let backups = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(backups.len(), 1);
+    assert!(backups[0].meta.routine);
 
     install::remove_in(&world.env.seeded_root, "demo", &world.env.root, None).unwrap();
     assert!(!world.folder("demo").exists());
     assert!(backup::list(&world.env.backup_root(), "demo").is_empty());
     assert!(!backup::ids(&world.env.backup_root()).contains(&"demo".to_owned()));
+    assert!(!world.env.backup_root().join("demo").exists());
+}
+
+/// The negative control: removing a skill never deletes a copy of the
+/// person's own edits. Only the routine copy goes; the person's copy stays,
+/// listed under the removed skill's copies, and can be restored or deleted.
+#[tokio::test]
+async fn removing_a_skill_keeps_the_copies_of_a_persons_edits() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    std::fs::write(
+        world.folder("demo").join("references/notes.md"),
+        "my notes\n",
+    )
+    .unwrap();
+    // The person approves an update over their edit (their own copy), and a
+    // later update on the schedule keeps a routine one.
+    let v2 = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &v2, SkillReleaseKind::Skill), &v2);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::ChangedLocally);
+    world
+        .engine()
+        .apply_waiting(
+            &world.load(MarketplaceCatalogSource::Live),
+            &strings(&["demo"]),
+        )
+        .await
+        .unwrap();
+    let v3 = single("demo", "1.2.0", "newer");
+    world.publish(row("demo", "1.2.0", &v3, SkillReleaseKind::Skill), &v3);
+    world.run(RunMode::SCHEDULED).await;
+    let before = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(before.len(), 2);
+    let edited = before
+        .iter()
+        .find(|b| !b.meta.routine)
+        .expect("the person's copy")
+        .clone();
+    assert_eq!(edited.meta.reason, BackupReason::Changed);
+
+    install::remove_in(&world.env.seeded_root, "demo", &world.env.root, None).unwrap();
+    assert!(!world.folder("demo").exists());
+    let left = backup::list(&world.env.backup_root(), "demo");
+    assert_eq!(
+        left.iter().map(|b| b.name.clone()).collect::<Vec<_>>(),
+        vec![edited.name.clone()],
+        "removal deleted a copy of the person's edits, or kept a routine one"
+    );
+    let listed = overview(&world.env);
+    let leftover = listed
+        .items
+        .iter()
+        .find(|s| s.item.install_id == "demo")
+        .expect("a removed skill's kept copies are listed");
+    assert_eq!(leftover.backups.len(), 1);
+    assert!(!leftover.backups[0].meta.routine);
+
+    // Restore brings the person's edited copy back.
+    world
+        .engine()
+        .restore("demo", Some(&edited.name))
+        .await
+        .unwrap();
+    assert_eq!(
+        read(&world.folder("demo").join("references/notes.md")),
+        "my notes\n"
+    );
 }
 
 /// Saved copies can be deleted one at a time or all at once, including the

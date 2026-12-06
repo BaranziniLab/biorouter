@@ -1618,19 +1618,7 @@ impl Engine<'_> {
         // finds nothing more to pin
         // (`a_switch_that_stops_after_pinning_leaves_the_old_skill_working`).
         let dir = self.env.root.join(&id);
-        if let Some(sessions) = self.sessions {
-            let current = crate::agents::skill_catalog::current().skills();
-            let kept = crate::agents::skill_redirects::keep_choices_through_switch(
-                sessions, &current, &dir, &targets,
-            )
-            .await;
-            let problems = kept.all_problems();
-            if !problems.is_empty() {
-                tracing::warn!(
-                    "switching `{id}`: some saved skill choices could not be kept: {problems:?}"
-                );
-            }
-        }
+        self.carry_choices(&id, &dir, &targets).await;
         // 5. Only then the stub.
         let registry_hint = item.registry_id.clone();
         let from = VersionDigest {
@@ -1673,6 +1661,27 @@ impl Engine<'_> {
                 self.record(ctx, item);
             }
             Err(error) => self.install_failed(ctx, item, release, error, PersonAction::Switch),
+        }
+    }
+
+    /// Pin every choice saved under the skills in `dir` onto their targets
+    /// (`targets`: skill name to redirect target), with the rule the stub's
+    /// redirect applies at read time, before the stub takes the folder. Best
+    /// effort, as a removal's pins are: what could not be kept is logged.
+    async fn carry_choices(&self, id: &str, dir: &Path, targets: &BTreeMap<String, String>) {
+        let Some(sessions) = self.sessions else {
+            return;
+        };
+        let current = crate::agents::skill_catalog::current().skills();
+        let kept = crate::agents::skill_redirects::keep_choices_through_switch(
+            sessions, &current, dir, targets,
+        )
+        .await;
+        let problems = kept.all_problems();
+        if !problems.is_empty() {
+            tracing::warn!(
+                "switching `{id}`: some saved skill choices could not be kept: {problems:?}"
+            );
         }
     }
 
@@ -2030,7 +2039,16 @@ impl Engine<'_> {
                 continue;
             }
             if !(ctx.live && ctx.mode.apply) {
-                item.state = UpdateState::UpdateListed;
+                match (effective_status(release), &release.replacement) {
+                    (SkillReleaseStatus::Superseded, Some(replacement)) => {
+                        item.state = UpdateState::Superseded;
+                        item.reason = Some(format!(
+                            "Replaced in BAAM by {}.",
+                            replacement_name(replacement)
+                        ));
+                    }
+                    _ => item.state = UpdateState::UpdateListed,
+                }
                 self.record(ctx, item);
                 continue;
             }
@@ -2067,45 +2085,22 @@ impl Engine<'_> {
         let release_components: Vec<String> =
             plan.components.iter().map(|c| c.name.clone()).collect();
         for (id, receipt, state, item) in due {
-            let Some(component) = receipt.component.clone() else {
-                continue;
-            };
-            if !release_components.contains(&component) {
-                let mut item = item;
-                item.state = UpdateState::NotInRelease;
-                item.reason =
-                    Some("No longer part of its bundle's release; left installed.".to_owned());
-                self.record(ctx, item);
-                continue;
-            }
-            if receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty() {
-                self.held_changed(ctx, item, &release, PersonAction::Update);
-                continue;
-            }
-            let mode = receipt
-                .selection
-                .as_ref()
-                .map_or(SelectionMode::Chosen, |s| s.mode);
-            let Some(sub) = component_plan(&plan, &component, mode, &release_components) else {
-                continue;
-            };
-            if sub.id != id {
-                self.lasting_failure(ctx, item, Some(&release), format!("The new release of {id} is installed under another name, so it was not applied."));
-                continue;
-            }
-            self.install_component(
+            self.component_member(
                 ctx,
-                item,
-                &receipt,
-                Expect::Receipt(state),
-                sub,
                 &release,
-                BackupReason::Update,
+                &plan,
+                &release_components,
+                id,
+                receipt,
+                state,
+                item,
             )
             .await;
         }
-        // An `all` selection takes the components the bundle added.
-        if all_mode {
+        // An `all` selection takes the components the bundle added. A
+        // superseded bundle adds none, and a redirect stub on its own is no
+        // skill to add.
+        if all_mode && effective_status(&release) == SkillReleaseStatus::Active {
             for name in &release_components {
                 if known.contains(name) {
                     continue;
@@ -2115,7 +2110,10 @@ impl Engine<'_> {
                 else {
                     continue;
                 };
-                if self.env.root.join(&sub.id).exists() || is_shipped_entry_name(&sub.id) {
+                if plan_stub(&sub).is_some()
+                    || self.env.root.join(&sub.id).exists()
+                    || is_shipped_entry_name(&sub.id)
+                {
                     continue;
                 }
                 let options = InstallOptions {
@@ -2151,6 +2149,387 @@ impl Engine<'_> {
         }
     }
 
+    /// One component due an update, against its bundle's new release `plan`.
+    /// A component whose new content is a redirect stub (its bundle was
+    /// superseded, or the bundle moved it) goes through the switch, exactly as
+    /// a whole skill does: the replacement first, then the choices, and only
+    /// then the stub. One the release retires, or no longer carries, is left
+    /// installed and working. Anything else is an ordinary update, held for
+    /// the person when they changed their copy.
+    #[allow(clippy::too_many_arguments)]
+    async fn component_member(
+        &self,
+        ctx: &mut RunCtx<'_>,
+        release: &SkillRelease,
+        plan: &ImportPlan,
+        release_components: &[String],
+        id: String,
+        receipt: Receipt,
+        state: FolderState,
+        mut item: SkillUpdateItem,
+    ) {
+        let Some(component) = receipt.component.clone() else {
+            return;
+        };
+        let replacement = match effective_status(release) {
+            SkillReleaseStatus::Superseded => release.replacement.clone(),
+            _ => None,
+        };
+        // 1. A superseded bundle's published stub must agree with its row.
+        if let Some(replacement) = &replacement {
+            if stub_targets(plan, &replacement.as_declared()).is_none() {
+                self.lasting_failure(
+                    ctx,
+                    item,
+                    Some(release),
+                    format!(
+                        "BAAM's listing and its release for {} disagree about what replaced it.",
+                        release.id
+                    ),
+                );
+                return;
+            }
+        }
+        if !release_components.contains(&component) {
+            match &replacement {
+                // The bundle's stub has nothing for this component to become.
+                Some(replacement) => {
+                    item.state = UpdateState::Superseded;
+                    item.reason = Some(format!(
+                        "Replaced in BAAM by {}. This copy keeps working.",
+                        replacement_name(replacement)
+                    ));
+                }
+                None => {
+                    item.state = UpdateState::NotInRelease;
+                    item.reason =
+                        Some("No longer part of its bundle's release; left installed.".to_owned());
+                }
+            }
+            self.record(ctx, item);
+            return;
+        }
+        let mode = receipt
+            .selection
+            .as_ref()
+            .map_or(SelectionMode::Chosen, |s| s.mode);
+        let Some(sub) = component_plan(plan, &component, mode, release_components) else {
+            return;
+        };
+        if sub.id != id {
+            self.lasting_failure(
+                ctx,
+                item,
+                Some(release),
+                format!(
+                    "The new release of {id} is installed under another name, so it was not \
+                     applied."
+                ),
+            );
+            return;
+        }
+        let edited =
+            receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty();
+        let already_stub = folder_is_a_stub(&self.env.root.join(&id));
+        match plan_stub(&sub) {
+            // 2. Retired in this release: kept working, never its stub.
+            Some(PlanStub::Retired) if !already_stub => {
+                item.state = UpdateState::Retired;
+                item.reason = Some(
+                    "Retired from BAAM. It keeps working and gets no more updates.".to_owned(),
+                );
+                let line = self.line(
+                    &id,
+                    Some(&release.id),
+                    item_from(&item),
+                    Some(release),
+                    HistoryResult::Retired,
+                    None,
+                    None,
+                    None,
+                );
+                self.log_once(ctx, line);
+                self.record(ctx, item);
+                return;
+            }
+            // 3. Moved: the switch.
+            Some(PlanStub::MovedTo(target)) if !already_stub => {
+                if edited && !ctx.approved {
+                    self.held_changed(ctx, item, release, PersonAction::Switch);
+                    return;
+                }
+                let backup = if edited {
+                    BackupReason::Changed
+                } else {
+                    BackupReason::Switch
+                };
+                self.component_switch(
+                    ctx, item, &receipt, state, sub, release, &target, mode, backup,
+                )
+                .await;
+                return;
+            }
+            _ => {}
+        }
+        // 4. An update. A stub republished over a stub keeps no backup: it
+        // holds nothing a person wrote.
+        if edited && !ctx.approved {
+            self.held_changed(ctx, item, release, PersonAction::Update);
+            return;
+        }
+        let backup = if edited {
+            Some(BackupReason::Changed)
+        } else if already_stub {
+            None
+        } else {
+            Some(BackupReason::Update)
+        };
+        self.install_component(
+            ctx,
+            item,
+            &receipt,
+            Expect::Receipt(state),
+            sub,
+            release,
+            backup,
+        )
+        .await;
+    }
+
+    /// The switch for one component whose new release is a redirect stub to
+    /// `target`: its replacement is installed or found (a whole skill, or a
+    /// part of a bundle installed as its own skill with the same selection),
+    /// the choices saved for the component are pinned onto it, and only then
+    /// the stub takes the folder.
+    #[allow(clippy::too_many_arguments)]
+    async fn component_switch(
+        &self,
+        ctx: &mut RunCtx<'_>,
+        mut item: SkillUpdateItem,
+        receipt: &Receipt,
+        state: FolderState,
+        mut stub: ImportPlan,
+        release: &SkillRelease,
+        target: &str,
+        mode: SelectionMode,
+        backup: BackupReason,
+    ) {
+        let id = item.install_id.clone();
+        let Some(component) = receipt.component.clone() else {
+            return;
+        };
+        let target_registry = target.split_once('/').map_or(target, |(r, _)| r);
+        // 1. The replacement, only where Biorouter manages it.
+        let pin = match self.component_replacement(ctx, release, target, mode).await {
+            Ok(Some(pin)) => pin,
+            Ok(None) => {
+                item.state = UpdateState::Superseded;
+                item.reason = Some(format!(
+                    "Moved in BAAM to {target}, which Biorouter cannot add here. This copy keeps \
+                     working."
+                ));
+                self.record(ctx, item);
+                return;
+            }
+            Err(SwitchBlock::InTheWay(place)) => {
+                let shown = target.rsplit_once('/').map_or(target, |(_, part)| part);
+                item.state = UpdateState::SwitchWaiting;
+                item.reason = Some(format!(
+                    "A skill named {shown} in {place} is in the way. Biorouter will switch {id} \
+                     to the BAAM {shown} once that one is renamed or removed."
+                ));
+                self.record(ctx, item);
+                return;
+            }
+            Err(SwitchBlock::Failed(error)) => {
+                match ctx.decl.skill_release(target_registry).cloned() {
+                    Some(r) => self.download_failed(ctx, item, &r, &error),
+                    None => self.transient_failure(ctx, item, Some(release), format!("{error:#}")),
+                }
+                return;
+            }
+        };
+        // 2. The choices are carried, onto the name the replacement answers
+        // to here.
+        let dir = self.env.root.join(&id);
+        self.carry_choices(&id, &dir, &BTreeMap::from([(component, pin)]))
+            .await;
+        // 3. Only then the stub.
+        if let Some(origin) = stub.baam.as_mut() {
+            origin.door = Door::Switch;
+        }
+        let from = VersionDigest {
+            version: receipt.installed_version().map(|v| v.to_string()),
+            sha256: receipt.archive_sha256.clone(),
+        };
+        let options = InstallOptions {
+            expect: Expect::Receipt(state),
+            backup: Some(backup),
+            contention: self.contention(ctx.mode),
+            registry_hint: Some(receipt.registry_id.clone()),
+        };
+        let names: Vec<String> = stub.components.iter().map(|c| c.name.clone()).collect();
+        match self.install(stub, options).await {
+            Ok(_) => {
+                let kept = self.newest_backup(&id, Some(backup));
+                item.state = UpdateState::Switched;
+                item.reason = Some(format!("Moved to {target}."));
+                item.installed_version = Some(release.version.to_string());
+                let line = self.line(
+                    &id,
+                    Some(&release.id),
+                    from,
+                    Some(release),
+                    HistoryResult::Switched,
+                    Some(Door::Switch),
+                    kept,
+                    Some(format!("replaced by {target}")),
+                );
+                self.log(ctx, line);
+                ctx.report.changed.push(id);
+                ctx.report.changed_skills.extend(names);
+                self.record(ctx, item);
+            }
+            Err(error) => self.install_failed(ctx, item, release, error, PersonAction::Switch),
+        }
+    }
+
+    /// Where a component's stub `target` leads, made ready: the name the
+    /// choices are pinned onto, or `None` when Biorouter cannot follow it (a
+    /// built-in this binary lacks, a skill BAAM does not list as active, a part
+    /// its bundle does not have). `release` is the component's own bundle,
+    /// which a target inside it may name while it is active.
+    async fn component_replacement(
+        &self,
+        ctx: &mut RunCtx<'_>,
+        release: &SkillRelease,
+        target: &str,
+        mode: SelectionMode,
+    ) -> Result<Option<String>, SwitchBlock> {
+        if let Some(name) = target.strip_prefix(crate::agents::skill_redirects::BUILTIN_PREFIX) {
+            return Ok(is_builtin_skill_name(name).then(|| target.to_owned()));
+        }
+        let (registry, part) = match target.split_once('/') {
+            Some((registry, part)) => (registry, Some(part)),
+            None => (target, None),
+        };
+        let Some(replacement) = ctx.decl.skill_release(registry).cloned() else {
+            return Ok(None);
+        };
+        if effective_status(&replacement) != SkillReleaseStatus::Active {
+            return Ok(None);
+        }
+        match part {
+            None if registry != release.id => self
+                .replacement_ready(ctx, registry)
+                .await
+                .map(|()| Some(registry.to_owned())),
+            None => Ok(None),
+            Some(part) => self.component_ready(ctx, &replacement, part, mode).await,
+        }
+    }
+
+    /// Make sure the component `part` of the bundle `replacement` is
+    /// installed in Biorouter's root from BAAM: inside the whole bundle, or as
+    /// its own skill with `mode`, installing it as one when nothing holds its
+    /// name anywhere. Returns the name the choices are pinned onto: the
+    /// stub's own `<bundle>/<part>` inside a whole bundle, which resolves
+    /// there, or the component's name, which is what a skill of its own
+    /// answers to.
+    async fn component_ready(
+        &self,
+        ctx: &mut RunCtx<'_>,
+        replacement: &SkillRelease,
+        part: &str,
+        mode: SelectionMode,
+    ) -> Result<Option<String>, SwitchBlock> {
+        let registry = replacement.id.clone();
+        if let ReceiptRead::Valid(whole) = receipt::read(&self.env.root.join(&registry)) {
+            if whole.registry_id == registry && whole.shape == ReceiptShape::Bundle {
+                return Ok(Some(format!("{registry}/{part}")));
+            }
+        }
+        if replacement.kind != SkillReleaseKind::Bundle {
+            return Ok(None);
+        }
+        let plan = match self.release_plan(ctx, replacement, Door::Switch).await {
+            Ok(Some(plan)) => plan,
+            Ok(None) => {
+                return Err(SwitchBlock::Failed(anyhow::anyhow!(
+                    "waits for the next check"
+                )))
+            }
+            Err(error) => return Err(SwitchBlock::Failed(error)),
+        };
+        // The part is a component's name or its folder (catalog rule D4).
+        let named = plan
+            .components
+            .iter()
+            .find(|c| c.name == part)
+            .or_else(|| {
+                plan.components.iter().find(|c| {
+                    Path::new(&c.directory)
+                        .file_name()
+                        .is_some_and(|f| f == part)
+                })
+            })
+            .map(|c| c.name.clone());
+        let Some(name) = named else {
+            return Ok(None);
+        };
+        let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
+        let Some(mut sub) = component_plan(&plan, &name, mode, &names) else {
+            return Ok(None);
+        };
+        if plan_stub(&sub).is_some() || is_shipped_entry_name(&sub.id) {
+            return Ok(None);
+        }
+        let folder = self.env.root.join(&sub.id);
+        if std::fs::symlink_metadata(&folder).is_ok() {
+            return match receipt::read(&folder) {
+                ReceiptRead::Valid(r)
+                    if r.registry_id == registry && r.component.as_deref() == Some(&name) =>
+                {
+                    Ok(Some(name))
+                }
+                _ => Err(SwitchBlock::InTheWay(self.env.root.display().to_string())),
+            };
+        }
+        let catalog = crate::agents::skill_catalog::current().skills();
+        if let Some(skill) = catalog.values().find(|s| s.metadata.name == name) {
+            return Err(SwitchBlock::InTheWay(
+                skill.source_root.display().to_string(),
+            ));
+        }
+        if let Some(origin) = sub.baam.as_mut() {
+            origin.door = Door::Switch;
+        }
+        let sub_id = sub.id.clone();
+        let options = InstallOptions {
+            expect: Expect::Absent,
+            backup: None,
+            contention: self.contention(ctx.mode),
+            registry_hint: None,
+        };
+        self.install(sub, options)
+            .await
+            .map_err(SwitchBlock::Failed)?;
+        ctx.report.changed.push(sub_id.clone());
+        ctx.report.changed_skills.push(name.clone());
+        let line = self.line(
+            &sub_id,
+            Some(&registry),
+            VersionDigest::default(),
+            Some(replacement),
+            HistoryResult::Updated,
+            Some(Door::Switch),
+            None,
+            Some("installed as a replacement".to_owned()),
+        );
+        self.log(ctx, line);
+        Ok(Some(name))
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn install_component(
         &self,
@@ -2160,7 +2539,7 @@ impl Engine<'_> {
         expect: Expect,
         plan: ImportPlan,
         release: &SkillRelease,
-        backup: BackupReason,
+        backup: Option<BackupReason>,
     ) {
         let id = item.install_id.clone();
         let from = VersionDigest {
@@ -2169,14 +2548,14 @@ impl Engine<'_> {
         };
         let options = InstallOptions {
             expect,
-            backup: Some(backup),
+            backup,
             contention: self.contention(ctx.mode),
             registry_hint: Some(receipt.registry_id.clone()),
         };
         let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
         match self.install(plan, options).await {
             Ok(_) => {
-                let kept = self.newest_backup(&id, Some(backup));
+                let kept = self.newest_backup(&id, backup);
                 item.state = UpdateState::Updated;
                 item.installed_version = Some(release.version.to_string());
                 let line = self.line(
@@ -2339,6 +2718,18 @@ impl Engine<'_> {
             Some(&release),
             UpdateState::UpToDate,
         );
+        if receipt.archive_sha256.as_deref() == Some(release.sha256.as_str()) {
+            self.record(ctx, item);
+            return;
+        }
+        if effective_status(&release) == SkillReleaseStatus::Retired {
+            let mut item = item;
+            item.state = UpdateState::Retired;
+            item.reason =
+                Some("Retired from BAAM. It keeps working and gets no more updates.".to_owned());
+            self.record(ctx, item);
+            return;
+        }
         let plan = match self.release_plan(ctx, &release, Door::Update).await {
             Ok(Some(plan)) => plan,
             Ok(None) => return,
@@ -2347,27 +2738,11 @@ impl Engine<'_> {
                 return;
             }
         };
-        let Some(component) = receipt.component.clone() else {
-            return;
-        };
         let names: Vec<String> = plan.components.iter().map(|c| c.name.clone()).collect();
-        let mode = receipt
-            .selection
-            .as_ref()
-            .map_or(SelectionMode::Chosen, |s| s.mode);
-        let Some(sub) = component_plan(&plan, &component, mode, &names) else {
-            return;
-        };
-        self.install_component(
-            ctx,
-            item,
-            &receipt,
-            Expect::Receipt(state),
-            sub,
-            &release,
-            BackupReason::Changed,
-        )
-        .await;
+        // The approval covers an edited copy; a component whose bundle moved
+        // it still switches replacement first, stub last.
+        self.component_member(ctx, &release, &plan, &names, id, receipt, state, item)
+            .await;
     }
 
     /// Turn automatic updates off or on for one folder. Off on a folder with no
@@ -2603,6 +2978,39 @@ fn folder_is_stub_for(dir: &Path, replacement: &SkillReplacement) -> bool {
         && set
             .iter()
             .all(|(_, target, _)| target.as_deref().is_some_and(|t| target_names(t, &name)))
+}
+
+/// What a single-skill plan's `SKILL.md` is, when it is a stub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PlanStub {
+    /// A redirect stub naming where the skill moved.
+    MovedTo(String),
+    /// A retired skill's stub.
+    Retired,
+}
+
+/// The stub a single-skill plan (a component planned as its own skill)
+/// installs, or `None` for a working skill.
+fn plan_stub(plan: &ImportPlan) -> Option<PlanStub> {
+    if plan.kind != ImportKind::Single {
+        return None;
+    }
+    let (_, data) = plan.files.iter().find(|(p, _)| p == "SKILL.md")?;
+    let (metadata, _) = SkillsClient::parse_frontmatter(&String::from_utf8_lossy(data)).ok()?;
+    match (metadata.superseded_by, metadata.retired) {
+        (Some(target), _) => Some(PlanStub::MovedTo(target)),
+        (None, true) => Some(PlanStub::Retired),
+        (None, false) => None,
+    }
+}
+
+/// The installed folder holds only stubs (redirects or retired notices).
+fn folder_is_a_stub(dir: &Path) -> bool {
+    let set = install::stub_set(dir);
+    !set.is_empty()
+        && set
+            .iter()
+            .all(|(_, target, retired)| target.is_some() || *retired)
 }
 
 /// One component of a bundle plan as its own skill, carrying the selection.
