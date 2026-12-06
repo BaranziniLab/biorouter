@@ -1047,6 +1047,35 @@ compliance page is required reading before research data goes near either.
   `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor
   CLIs installed and signed in.
 
+### Model setup and checks (`model_setup`)
+
+The service under the Models page: every chat provider, coding agent, decision model and speech
+model with whether it is set up, where its key goes and its last check, and a check that each one
+answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
+
+- **Where.** `crates/biorouter/src/model_setup/` (`status.rs` the rows, `checks.rs` the steps and
+  the job registry, `store.rs` results and changed-at markers under `<data>/models/checks/`,
+  `destinations.rs` the one "where does this key go" rule, which `/config/upsert` also asks),
+  routes in `routes/models.rs` (`GET /models/status`, `POST /models/checks`,
+  `GET /models/checks/{id}` and its cancel), and `biorouter models status` / `check` in
+  `commands/model_checks.rs`.
+- **Results never hold a value**: Biorouter's own sentences and an error class
+  (`ProviderErrorKind::wire_code`), nothing a provider wrote. `results_never_hold_a_config_value`.
+- **A stored result goes stale on a Biorouter write.** `model_setup::observe_config_writes()` is
+  registered at `biorouterd agent` and CLI start (`the_cli_registers_the_observer`) and marks each
+  written key's name; a target reads the names `KeyMap::reads` gives. A local download, delete or
+  install calls `model_setup::changed`, and only the files `only_listed_writers_call_changed`
+  lists may. A hand edit of `config.yaml` marks nothing, so the result keeps its age.
+- **One provider constructor**: `checks::build_for_check`, the Gate H row
+  `model_checks_build_providers_in_one_place` in `privacy_guard_wiring.rs` counts.
+- **Who may check.** Starting or stopping a check asks `provider_choice_proof` (SD-22 admits the
+  served person), and a private target also needs `HttpCaller::model_details_standing`. Reads need
+  the secret only, with private rows and job details reduced (`reduce_for`, `reduce_job`). A job
+  the page starts names no chat, so `GET /active_work` lists it only to private standing.
+- **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
+  --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
+  ignored `-p biorouter-server --test models_checks_live`.
+
 ### Artifact side panel (desktop)
 
 The right-hand panel previews **anything the agent creates**, not just
