@@ -32,7 +32,8 @@ function OutcomeGlyph({ outcome }: { outcome: Outcome }) {
  * the readout card of a Models page row and the chat's check tool row draw this one list, so the
  * two never differ (models page design, "Where results show").
  *
- * `running` names the step under way while a check runs; it is drawn last, with a spinner.
+ * `running` names what is under way while a check runs (a step, or each model of a chat's check);
+ * it is drawn last, with a spinner.
  */
 export function ModelCheckList({
   steps,
@@ -40,10 +41,11 @@ export function ModelCheckList({
   label = readoutCopy.stepsLabel,
 }: {
   steps: ReadonlyArray<StepResult>;
-  running?: string | null;
+  running?: string | ReadonlyArray<string> | null;
   label?: string;
 }) {
-  if (steps.length === 0 && !running) return null;
+  const underWay = typeof running === 'string' ? [running] : (running ?? []);
+  if (steps.length === 0 && underWay.length === 0) return null;
   return (
     <ul className="br-model-check" aria-label={label} data-testid="model-check-list">
       {steps.map((step, index) => (
@@ -63,14 +65,19 @@ export function ModelCheckList({
           </span>
         </li>
       ))}
-      {running ? (
-        <li className="br-model-check__step" data-outcome="running" data-testid="model-check-step">
+      {underWay.map((name, index) => (
+        <li
+          key={`${name}-${index}`}
+          className="br-model-check__step"
+          data-outcome="running"
+          data-testid="model-check-step"
+        >
           <Spinner size={14} className="br-model-check__glyph" />
           <span className="br-model-check__text">
-            <span className="br-model-check__name">{running}</span>
+            <span className="br-model-check__name">{name}</span>
           </span>
         </li>
-      ) : null}
+      ))}
     </ul>
   );
 }

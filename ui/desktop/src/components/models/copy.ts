@@ -107,6 +107,32 @@ export const checkAllCopy = {
   listLabel: 'Models to check',
 } as const;
 
+/** A check's row in a chat (`ModelCheckToolSummary`). The verbs are `toolRowLabel`'s gerunds. */
+export const modelCheckRowCopy = {
+  checking: (name: string | null, count: number) =>
+    name
+      ? `Checking ${name}`
+      : count === 1
+        ? 'Checking a model'
+        : count > 1
+          ? `Checking ${count} models`
+          : 'Checking models',
+  settingUp: (name: string | null) => `Setting up ${name ?? 'a provider'}`,
+  reading: 'Reading model checks',
+  /** The list's accessible name, when it lists models rather than one model's steps. */
+  list: 'Models checked',
+  /** A model whose check was stopped. */
+  stopped: 'Stopped',
+  /** A call that answered before its check ended. */
+  unfinished: 'The check was still running.',
+  /** The finished row's counts: "3 work", or "2 need attention, 1 stopped". */
+  count: {
+    working: (count: number) => `${count} ${count === 1 ? 'works' : 'work'}`,
+    attention: (count: number) => `${count} ${count === 1 ? 'needs' : 'need'} attention`,
+    stopped: (count: number) => `${count} stopped`,
+  },
+} as const;
+
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
 
 /** "just now", "5 minutes ago", "3 days ago": how long ago a check ran. */
