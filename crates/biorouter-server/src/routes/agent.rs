@@ -7581,7 +7581,7 @@ mod gate_c_call_tool_tests {
         assert!(response.is_error);
         let text = text_of(&response);
         assert!(text.contains("ucsfomopagent"), "{text}");
-        assert!(text.contains("Settings"), "{text}");
+        assert!(text.contains("Models > In use"), "{text}");
     }
 
     /// Every OTHER refusal `dispatch_tool_call` raises is an `ErrorData` too, so

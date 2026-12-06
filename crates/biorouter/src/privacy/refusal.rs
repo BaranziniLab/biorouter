@@ -1361,7 +1361,7 @@ mod tests {
         assert!(m.contains("ucsfomopagent"), "{m}");
         assert!(m.contains("private"), "{m}");
         assert!(m.contains("marketplace"), "{m}"); // names the grantor (R11)
-        assert!(m.contains("Settings"), "{m}"); // names the human action
+        assert!(m.contains("Models > In use"), "{m}"); // names the human action
         assert!(m.contains("do not"), "{m}"); // forecloses the workaround
 
         // Deterministic: a model that sees a different string on retry
