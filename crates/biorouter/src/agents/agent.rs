@@ -19607,6 +19607,7 @@ impl Agent {
             .builder()
             .with_extensions(extensions_info.into_iter())
             .with_frontend_instructions(self.frontend_instructions.lock().await.clone())
+            .with_biorouter_mode(self.mode())
             .build();
 
         let workflow_prompt = prompt_manager.get_workflow_prompt().await;
@@ -35230,3 +35231,9 @@ mod mid_turn_switch_tests;
 #[cfg(test)]
 #[path = "agent_issue545_tests.rs"]
 mod issue545_tests;
+
+/// S0 of the agent settings design: `Agent::set_mode` reaches the calling chat
+/// at its next tool call, and the prompt names the agent's own mode.
+#[cfg(test)]
+#[path = "agent_mode_cell_tests.rs"]
+mod mode_cell_tests;

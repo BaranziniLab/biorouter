@@ -1479,7 +1479,8 @@ impl Agent {
             .with_checklist_enforcement(checklist_enforcement)
             .with_todo_sidecar(todo_sidecar_offered)
             .with_enable_subagents(enable_subagents)
-            .with_prompt_variant(prompt_variant);
+            .with_prompt_variant(prompt_variant)
+            .with_biorouter_mode(biorouter_mode);
         let mut system_prompt = if crew_scoped {
             builder.build()
         } else {
