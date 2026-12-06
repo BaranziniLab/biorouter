@@ -374,8 +374,119 @@ pub(crate) fn relocate_path_root_and<const N: usize>(
     env_lock::lock_env(vars)
 }
 
+/// Write `contents` to `path` and give it `mode`, from a child `/bin/sh`, so this
+/// test process never holds the file open for writing. A test that writes a
+/// program it (or the code under test) then runs should write it through here.
+///
+/// ⚠ Linux refuses to `exec` a file that any process holds open for writing
+/// (`ETXTBSY`, "Text file busy", os error 26). `std::fs::write` holds such a
+/// descriptor for a moment, and it is close-on-exec only AT exec: a sibling test
+/// thread that forks or `posix_spawn`s in that moment hands its child a copy that
+/// lives until the child's own exec, and running the file in that window fails.
+/// macOS allows the exec, so the race shows only on Linux CI, at random (measured
+/// on Linux 6.12: 690 to 732 of 12,000 runs failed with the write in process, 0 of
+/// 12,000 with a child writing). A descriptor that only ever existed in another
+/// process cannot be inherited here. A test running in a process of its own
+/// ([`in_a_process_of_its_own`]) is not exempt: its own background tasks fork too.
+///
+/// Only the write has to happen in the child (a `chmod` of a closed file is safe
+/// in this process); the child does the `chmod` too, so one spawn does both. An
+/// existing file is truncated and rewritten in place. Panics, with the shell's
+/// error output, when the child cannot write the file or set its mode.
+#[cfg(unix)]
+pub(crate) fn write_executable(
+    path: impl AsRef<std::path::Path>,
+    contents: impl AsRef<[u8]>,
+    mode: u32,
+) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let path = path.as_ref();
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", r#"cat > "$1" && chmod "$2" "$1""#, "sh"])
+        .arg(path)
+        .arg(format!("{mode:o}"))
+        // The system's own `cat` and `chmod`, never a stand-in a test put on `PATH`.
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| {
+            panic!(
+                "could not start /bin/sh to write {}: {error}",
+                path.display()
+            )
+        });
+    // The standard input is dropped at the end of this statement, which is the
+    // end of file `cat` waits for.
+    let written = writer
+        .stdin
+        .take()
+        .expect("sh's standard input is piped")
+        .write_all(contents.as_ref());
+    let output = writer.wait_with_output().unwrap_or_else(|error| {
+        panic!(
+            "could not wait for /bin/sh writing {}: {error}",
+            path.display()
+        )
+    });
+    assert!(
+        output.status.success() && written.is_ok(),
+        "/bin/sh could not write {} with mode {mode:o} ({}; feeding its input: {written:?}):\n{}",
+        path.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[cfg(test)]
 mod tests {
+    /// [`super::write_executable`] writes the bytes it is given, sets the mode it
+    /// is given, quotes a path with a space in it, and leaves a program that runs.
+    #[cfg(unix)]
+    #[test]
+    fn write_executable_writes_a_program_that_runs_with_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("a fake program");
+        let script = "#!/bin/sh\nprintf '%s\\n' \"ran $1\"\n";
+        for mode in [0o700, 0o755] {
+            super::write_executable(&program, script, mode);
+            assert_eq!(std::fs::read_to_string(&program).unwrap(), script);
+            let actual = std::fs::metadata(&program).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(actual, mode, "mode {actual:o}, expected {mode:o}");
+            let output = std::process::Command::new(&program)
+                .arg("once")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout), "ran once\n");
+        }
+        // A rewrite replaces the whole file, not just its first bytes.
+        super::write_executable(&program, "#!/bin/sh\nexit 3\n", 0o700);
+        assert_eq!(
+            std::fs::read_to_string(&program).unwrap(),
+            "#!/bin/sh\nexit 3\n"
+        );
+        let status = std::process::Command::new(&program).status().unwrap();
+        assert_eq!(status.code(), Some(3));
+    }
+
+    /// A file the child cannot write is a panic naming the path, not a silent
+    /// pass that leaves the old program in place.
+    #[cfg(unix)]
+    #[test]
+    #[should_panic(expected = "could not write")]
+    fn write_executable_panics_when_the_child_cannot_write() {
+        let dir = tempfile::tempdir().unwrap();
+        super::write_executable(
+            dir.path().join("missing/folder/program"),
+            "#!/bin/sh\n",
+            0o700,
+        );
+    }
+
     /// Nothing in this binary may resolve to the developer's live
     /// configuration, or to a test's soon-deleted `TempDir`.
     ///

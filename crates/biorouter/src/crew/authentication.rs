@@ -4819,7 +4819,6 @@ mod admission_tests {
     /// …}` or `{"error": …}`), then anything else with `{"accepted_method":"fixture"}`.
     #[cfg(unix)]
     fn write_fake_ssh(root: &Path, hosts: &[(&str, &[&str])], answers: &[(&str, Value)]) {
-        use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let quoted = |text: &str| {
@@ -4880,9 +4879,7 @@ done
 "#,
             log = root.join("requests.log").display()
         );
-        let ssh = bin.join("ssh");
-        fs::write(&ssh, script).unwrap();
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_sandbox::write_executable(bin.join("ssh"), script, 0o700);
     }
 
     #[cfg(unix)]
@@ -5053,7 +5050,6 @@ done
     /// own default (`-F none`) is `localme`, the local account.
     #[cfg(unix)]
     fn write_user_ssh(root: &Path, user: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let bin = root.join("bin");
         fs::create_dir_all(&bin).unwrap();
         let script = format!(
@@ -5077,8 +5073,7 @@ port 22
 fi
 "#
         );
-        fs::write(bin.join("ssh"), script).unwrap();
-        fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_sandbox::write_executable(bin.join("ssh"), script, 0o700);
     }
 
     /// W2-DMN-2: on the workspace's own server, the join plans the member's own account over

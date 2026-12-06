@@ -11,6 +11,8 @@
 
 biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
+mod executable_support;
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -53,11 +55,12 @@ fn sandbox() -> &'static Path {
 /// A `uv` that builds nothing and records where each `sync` ran.
 #[cfg(unix)]
 fn install_fake_uv(root: &Path) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = root.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let uv = bin.join("uv");
-    std::fs::write(
+    // Written by a child process: the migration runs it while sibling tests
+    // spawn processes (`executable_support`).
+    executable_support::write_executable(
         &uv,
         r#"#!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -68,9 +71,8 @@ if [ "$1" != "sync" ]; then exit 64; fi
 mkdir -p .venv
 pwd -P >> "$BIOROUTER_TEST_UV_SYNC_LOG"
 "#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&uv, std::fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     std::env::set_var("BIOROUTER_TEST_UV_SYNC_LOG", root.join("uv-sync.log"));
     let mut paths = vec![bin];
     paths.extend(std::env::split_paths(

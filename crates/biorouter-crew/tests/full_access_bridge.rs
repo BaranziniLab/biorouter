@@ -9,6 +9,8 @@
 //! run its binary as an ordinary user to exercise it there.
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use biorouter_crew::signing_payload;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
@@ -20,6 +22,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
+use support::write_executable;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_biorouter-crew");
 
@@ -233,11 +236,13 @@ fn a_full_access_run_runs_commands_and_moves_files_through_the_real_bridge() {
     );
     assert_eq!(run["run"]["remote_access"], "full");
 
-    // The bridge runs from the copy setup installs, as the daemon starts it over SSH.
+    // The bridge runs from the copy setup installs, as the daemon starts it over SSH. A child
+    // shell writes each copy, so this process never holds a file it then runs open for
+    // writing (ETXTBSY on Linux; see `support::write_executable`).
+    let binary = fs::read(BINARY).unwrap();
     let installed = home.join(".local/bin/biorouter-crew");
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
-    fs::copy(BINARY, &installed).unwrap();
-    fs::set_permissions(&installed, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&installed, &binary, 0o755);
     let mut child = Command::new(&installed)
         .args(["bridge", "--stdio", "--socket"])
         .arg(&served.socket)
@@ -279,8 +284,7 @@ fn a_full_access_run_runs_commands_and_moves_files_through_the_real_bridge() {
     // Setup installs a newer copy while the bridge runs (`mv -f` over it): the bridge's own
     // file is gone, and its jobs still start, from the image it runs.
     let staged = home.join(".local/bin/.biorouter-crew.partial");
-    fs::copy(BINARY, &staged).unwrap();
-    fs::set_permissions(&staged, fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&staged, &binary, 0o755);
     fs::rename(&staged, &installed).unwrap();
     let after = bridge.ok(
         "remote.shell",

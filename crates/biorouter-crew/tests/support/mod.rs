@@ -698,6 +698,43 @@ pub fn copy_tree(source: &Path, target: &Path) {
     }
 }
 
+/// Write `bytes` to `path` as a program with `mode`, from a child shell, for a test that then
+/// runs it.
+///
+/// On Linux, running a file fails with ETXTBSY ("Text file busy") while any process holds it
+/// open for writing. A file this process writes is open while the write lasts, and a sibling
+/// test thread that forks in that window hands the open descriptor to its child until the
+/// child's own exec, so running the file fails at random. macOS allows it, so the race shows
+/// only on Linux. A child shell writes the file, closes it and sets its mode before it exits,
+/// so this process never holds it open.
+pub fn write_executable(path: &Path, bytes: &[u8], mode: u32) {
+    let mut writer = std::process::Command::new("/bin/sh")
+        .arg("-c")
+        .arg(r#"cat > "$1" && chmod "$2" "$1""#)
+        .arg("sh")
+        .arg(path)
+        .arg(format!("{mode:o}"))
+        // The system's own `cat` and `chmod`, whatever `PATH` a sibling test has set.
+        .env("PATH", "/usr/bin:/bin")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("start sh to write {}: {error}", path.display()));
+    let written = writer
+        .stdin
+        .take()
+        .expect("sh's standard input")
+        .write_all(bytes);
+    let status = writer
+        .wait()
+        .unwrap_or_else(|error| panic!("wait for sh writing {}: {error}", path.display()));
+    assert!(
+        status.success(),
+        "sh could not write {} as a program ({status})",
+        path.display()
+    );
+    written.unwrap_or_else(|error| panic!("send {} to sh: {error}", path.display()));
+}
+
 /// Whether `text` contains a UUID or a 64-hex string anywhere.
 pub fn contains_machine_id(text: &str) -> bool {
     let bytes = text.as_bytes();

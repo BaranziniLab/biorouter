@@ -144,7 +144,6 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// `blob.chunk` as one attachment that could not be written, which stops nothing. Every request line is logged as `<spawn> <line>` to
 /// `requests.log`.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
-    use std::os::unix::fs::PermissionsExt;
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
     fs::write(root.join("plan"), format!("{}\n", plan.join("\n"))).unwrap();
@@ -319,9 +318,7 @@ done
 "#,
         root = root.display(),
     );
-    let ssh = bin.join("ssh");
-    fs::write(&ssh, script).unwrap();
-    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o700)).unwrap();
+    crate::test_sandbox::write_executable(bin.join("ssh"), script, 0o700);
 }
 
 /// A `hello` from a server that has stopped saving changes (W2-BRK-3): the fixture's own, with

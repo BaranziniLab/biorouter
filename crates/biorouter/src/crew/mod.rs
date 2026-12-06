@@ -9536,8 +9536,6 @@ mod tests {
     #[tokio::test]
     async fn admitted_context_keeps_history_on_destination_and_lists_selected_sources(
     ) -> anyhow::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-
         if !crate::test_sandbox::in_a_process_of_its_own() {
             return Ok(());
         }
@@ -9585,8 +9583,7 @@ done
             log.display()
         );
         let ssh_path = fake_bin.join("ssh");
-        fs::write(&ssh_path, ssh)?;
-        fs::set_permissions(&ssh_path, fs::Permissions::from_mode(0o700))?;
+        crate::test_sandbox::write_executable(&ssh_path, ssh, 0o700);
         let original_path = std::env::var("PATH").unwrap_or_default();
         let path = format!("{}:{original_path}", fake_bin.display());
         let profile_string = profile_root.to_string_lossy().into_owned();
@@ -9762,8 +9759,6 @@ done
 
     #[cfg(unix)]
     fn write_worker_race_ssh(root: &Path, wait_for_release: bool) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
-
         let fake_bin = root.join("bin");
         fs::create_dir_all(&fake_bin).unwrap();
         let log = root.join("requests.log");
@@ -9799,8 +9794,7 @@ done
             release.display(),
         );
         let ssh_path = fake_bin.join("ssh");
-        fs::write(&ssh_path, ssh).unwrap();
-        fs::set_permissions(&ssh_path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_sandbox::write_executable(&ssh_path, ssh, 0o700);
         (log, release)
     }
 
@@ -10445,8 +10439,6 @@ done
     #[cfg(unix)]
     #[tokio::test]
     async fn crew_extension_omitted_connection_id_reaches_the_bound_request_target() {
-        use std::os::unix::fs::PermissionsExt;
-
         if !crate::test_sandbox::in_a_process_of_its_own() {
             return;
         }
@@ -10478,8 +10470,7 @@ done
 "#
         );
         let ssh_path = fake_bin.join("ssh");
-        fs::write(&ssh_path, ssh).unwrap();
-        fs::set_permissions(&ssh_path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_sandbox::write_executable(&ssh_path, ssh, 0o700);
         let original_path = std::env::var("PATH").unwrap_or_default();
         let path = format!("{}:{original_path}", fake_bin.display());
         let profile_string = profile_root.to_string_lossy().into_owned();
@@ -10653,8 +10644,6 @@ done
         answers: &[(&str, Value)],
         refusals: &[(&str, &str)],
     ) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         let fake_bin = root.join("bin");
         fs::create_dir_all(&fake_bin).unwrap();
         let log = root.join("requests.log");
@@ -10709,8 +10698,7 @@ done
             log = log.display()
         );
         let ssh_path = fake_bin.join("ssh");
-        fs::write(&ssh_path, ssh).unwrap();
-        fs::set_permissions(&ssh_path, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_sandbox::write_executable(&ssh_path, ssh, 0o700);
         log
     }
 

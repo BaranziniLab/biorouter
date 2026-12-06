@@ -4402,12 +4402,12 @@ mod tests {
         if !crate::test_sandbox::in_a_process_of_its_own() {
             return;
         }
-        use std::os::unix::fs::PermissionsExt;
 
         let tmp = tempfile::tempdir().unwrap();
         let binary = tmp.path().join("fake-llama-server");
-        std::fs::write(&binary, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Written by a child process: Linux refuses to run a file this process
+        // still holds open for writing (`test_sandbox::write_executable`).
+        crate::test_sandbox::write_executable(&binary, "#!/bin/sh\nexec /bin/sleep 30\n", 0o700);
         let _root = crate::test_sandbox::relocate_path_root_and(
             tmp.path().to_str().unwrap(),
             [
