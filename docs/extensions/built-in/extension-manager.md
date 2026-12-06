@@ -67,10 +67,11 @@ The result is a more focused session where BioRouter has exactly the tools it ne
 | `install_extension` | Install a BAAM marketplace extension end to end | The extension is not installed at all |
 | `delete_extension_package` | Delete one or up to 50 validated marketplace packages after approval | Permanent removal of something installed from BAAM; shared credentials are retained |
 | `remove_extension` | Remove one or up to 50 installed extensions by installed name after approval | Permanent removal of anything else — a sideloaded `.brxt`, a hand-configured MCP server |
+| `update_coding_agent_cli` | Run the Codex or Claude Code CLI's own updater (`codex update`, `claude update`) after your approval, then report the version before and after and the models it lists now | A model you want is missing from a coding agent's list because the CLI is older |
 | `list_resources` | List resources from extensions (if supported). When there are none, it says which extensions were asked — naming only extensions the model has already been shown | Discovering available data sources |
 | `read_resource` | Read specific resource content (if supported) | Accessing extension-provided data |
 
-> **Tip.** Not every tool in this table is offered in every session. The resource tools (`list_resources` and `read_resource`) appear only when at least one enabled extension supports resources. `install_extension`, `delete_extension_package` and `remove_extension` each wait on your approval, so they are withheld entirely where no one can be asked for it — on a daemon started by `biorouter serve` for browser access, for instance. Browsing and searching are read-only and always available.
+> **Tip.** Not every tool in this table is offered in every session. The resource tools (`list_resources` and `read_resource`) appear only when at least one enabled extension supports resources. `install_extension`, `delete_extension_package`, `remove_extension` and `update_coding_agent_cli` each wait on your approval, so they are withheld entirely where no one can be asked for it, such as a daemon started by `biorouter serve` for browser access, for instance. Browsing and searching are read-only and always available.
 
 ## Uninstalling one you no longer want
 
@@ -87,6 +88,10 @@ Clearing saved chat lists leaves their last-activity dates and ordering unchange
 **Your credentials are deliberately left alone.** An API key can be shared between extensions — one UCSF credential can unlock more than one connector — so removing an extension never revokes, deletes or overwrites a stored secret. Remove a key you no longer want in Settings, where you can see what else uses it.
 
 Built-in capabilities are not removable by either tool. They are not extensions you installed, they own no package directory, and they are managed in Settings → Chat → Capabilities.
+
+## Updating a coding agent's CLI
+
+`update_coding_agent_cli` takes one argument, `agent` (`codex` or `claude_code`). Its approval card names the command, the binary it runs as and the version it reports now, and only you can answer it: Auto mode, an earlier "Always allow" and a Claude Code or Codex chat's own approval never stand in for you. The updater runs for at most 5 minutes and stops with the chat's Stop. Settings has the same action as an **Update** button on the agent's row; see [updating the CLI](../../providers/coding-agents/how-it-works.md#updating-the-cli).
 
 ## Installing one the user does not have
 

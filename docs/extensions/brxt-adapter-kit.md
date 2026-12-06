@@ -347,6 +347,8 @@ uv sync --locked
 uv run --frozen python -m unittest discover -s tests -v
 ```
 
+Biorouter's CI runs this suite on every pull request, in the `guards` job of `.github/workflows/rust.yml`: uv 0.13.9 installs what `uv.lock` pins onto the runner's Python 3.12, and the tests run in a network namespace that holds nothing but loopback (`test_integration.py`, which needs the package index, stays opt in and is skipped).
+
 | File | What it proves |
 | --- | --- |
 | `test_safe_http_rules.py` | Declaration rules, route matching, path preparation and base resolution, with no network. |
@@ -390,7 +392,6 @@ Every adapter runs `tests/test_adapter_contract.py` in its CI: the vendored kit 
 - **The adapter's checks live in the adapter's repository.** The contract test and `build_brxt.py` sit beside the files they check, so a change to the adapter can change its checks too. `python bin/vendor_kit.py ADAPTER_DIR --check`, run from the kit, is the check that compares every vendored byte with a reviewed kit and reports a file the kit does not have; a reviewer runs it before a release.
 - **The tool scope holds the kit's client only.** A file that carries the `allow-direct-network` line and reaches the network another way is outside it, which is why that line needs a reviewer.
 - **The kit provides no OAuth client.** Each extension owns its sign-in, and the kit reads no account token from `_meta`.
-- **The kit is not in Biorouter's CI.** Its tests run by hand from `scripts/brxt-adapter-kit/`, and in every adapter's CI through the vendored copy. Wiring them into a Biorouter workflow is left for later.
 - **Windows is not in the adapter CI matrix**, which follows the shape CDWAgent already runs (Ubuntu and macOS).
 - **The name lookup is not timed.** The time limit covers every connection, hop and read of a call (kit 1.2.1; through kit 1.2.0 it covered each network wait on its own, so a server answering one byte at a time could hold a request well past it). The system resolver it calls once per new host has no timeout the kit can set; no hop starts a lookup after the limit has passed.
 - **No proxy is used** (kit 1.2.0). Proxies and certificate files from the environment were honoured through kit 1.1.0; they no longer are, so an adapter on a network that allows https out only through a proxy cannot reach its service. Such a network needs a kit change with its own review.

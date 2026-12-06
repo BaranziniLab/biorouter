@@ -434,7 +434,7 @@ impl WatchHost for LiveHost {
             return false;
         }
         match self.agent(session_id).await {
-            Some(agent) => mode_requires_approval(agent.config.biorouter_mode),
+            Some(agent) => mode_requires_approval(agent.mode()),
             None => true,
         }
     }

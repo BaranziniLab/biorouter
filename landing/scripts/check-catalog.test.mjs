@@ -12,6 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -43,6 +44,8 @@ import {
 import * as catalogCheck from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
+import { additionCommits } from './lib/app-skill-addition.mjs';
+import { withoutCrossKindBaseline } from './lib/mirror-baseline.mjs';
 import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
@@ -293,57 +296,107 @@ test('mutant caught: jobs.json and the rules library disagree about the threshol
 // A row whose id or manifest_name the map renames records the new id in
 // renamed_locally_to and in aliases, and no row records a rename the map lacks.
 
-test('the gptragent row records the rename the map holds and is superseded by the gptr row', () => {
+test('gptragent has no listing while the map keeps its rename to gptr', () => {
+  // Owner decision 2026-12-06: the gptragent marketplace listing was removed,
+  // and the compiled rename gptragent -> gptr stays so installs keep working.
+  // So the map holds a rename whose old id has no catalog row: no superseded
+  // row, no "Replaces" sentence and no Moved and retired entry. The gptr row
+  // keeps gptragent in aliases, which no page or generated file publishes: it
+  // keeps the old id reserved (rule D2) while the map still names it.
   assert.ok(RENAMES.some((r) => r.from === 'gptragent' && r.to === 'gptr'), 'the map renames gptragent to gptr');
-  const row = ext(CATALOGS, 'gptragent');
-  assert.equal(row.renamed_locally_to, 'gptr');
-  assert.ok(row.aliases.includes('gptr'));
-  assert.equal(row.status, 'superseded_by:gptr');
-  assert.equal(row.manifest_name, 'gptragent');
-  assert.equal(row.version, '1.3.1');
-  assert.equal(row.release.tag, 'v1.3.1');
-  assert.equal(row.release.asset, 'gptragent.brxt');
-  assert.equal(row.release.sha256, '446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80');
-  // The catalog installs the named bridge from its prerelease tag.
-  // GitHub Latest continues to serve the legacy gptragent bundle.
-  const next = ext(CATALOGS, 'gptr');
-  assert.equal(next.status, 'active');
-  assert.equal(next.manifest_name, 'gptr');
-  assert.equal(next.version, '1.5.0');
-  assert.equal(next.release.tag, 'bridge-v1.5.0');
-  assert.equal(next.release.asset, 'gptr.brxt');
-  assert.equal(next.release.sha256, 'aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696');
-  assert.deepEqual(next.aliases, ['gptragent', 'gptr-live-r']);
-  // Owner decision 63 (2026-12-05): gptr is public under both of its ids.
-  assert.equal(next.privacy, 'public');
+  const keyed = (r) => [r.id, r.manifest_name].map((v) => String(v ?? '').replace(/\s+/g, '').toLowerCase());
+  assert.equal(CATALOGS.extensions.items.filter((r) => keyed(r).includes('gptragent')).length, 0, 'no row for gptragent');
+  const row = ext(CATALOGS, 'gptr');
+  assert.equal(row.status, 'active');
+  assert.equal(row.manifest_name, 'gptr');
+  assert.equal(row.renamed_locally_to, undefined);
+  assert.equal(row.version, '1.5.0');
+  // BAAM installs gptr.brxt from gptr's own v1.5.0 release, which is GitHub
+  // Latest; the digest is the gptr.brxt line of that release's SHA256SUMS and
+  // GitHub's digest for the asset. The tag is a plain vX.Y.Z, so the row needs
+  // no legacy_tag and the release-tag rule holds it like any other row.
+  assert.equal(row.release.tag, 'v1.5.0');
+  assert.equal(row.release.asset, 'gptr.brxt');
+  assert.equal(row.release.sha256, '7cf1d5ee4643c622868b22d90c439580c24562abe78e54aff8e8e8a6251d4307');
+  assert.equal(row.release.legacy_tag, undefined);
+  assert.deepEqual(row.aliases, ['gptragent', 'gptr-live-r']);
+  assert.ok(!row.summary.includes('GptrAgent'));
+  // Owner decision 63 (2026-12-05): gptr is public.
   assert.equal(row.privacy, 'public');
-  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0, 'one registry row for gptr');
-  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr').length, 1);
-  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length,
-    'every renamed id records renamed_locally_to on its old row');
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.status === 'superseded_by:gptr').length, 0);
+  assert.equal(movedEntries(HTML).filter((m) => m.id === 'gptragent' || m.to === 'gptr').length, 0);
+  assert.equal(REGISTRY.extensions.filter((e) => e.id === 'gptragent').length, 0);
+  const card = REGISTRY.extensions.filter((e) => e.id === 'gptr' && e.extension_name === 'gptr');
+  assert.equal(card.length, 1);
+  assert.ok(!card[0].description.includes('GptrAgent'));
+  // Every other renamed id records renamed_locally_to on its old row.
+  const unlisted = RENAMES.filter((r) => !CATALOGS.extensions.items.some((row) => keyed(row).includes(r.from)));
+  assert.deepEqual(unlisted.map((r) => r.from), ['gptragent'], 'gptragent is the one renamed id without a row');
+  assert.equal(CATALOGS.extensions.items.filter((r) => r.renamed_locally_to !== undefined).length, RENAMES.length - 1,
+    'every other renamed id records renamed_locally_to on its old row');
+});
+
+// A renamed id with no catalog row of its own (gptragent, since its listing
+// was removed) is reserved only by an alias on the row of its new id. The
+// rename rule in check-catalog.mjs walks rows, so it never asks for that
+// alias; this predicate does. It names each such id whose reservation is gone.
+const unreservedRenamedIds = (catalogs, renames) => {
+  const keyed = (r) => [r.id, r.manifest_name].map((v) => String(v ?? '').replace(/\s+/g, '').toLowerCase());
+  return renames
+    .filter((r) => !catalogs.extensions.items.some((row) => keyed(row).includes(r.from)))
+    .filter((r) => !(ext(catalogs, r.to)?.aliases ?? []).includes(r.from))
+    .map((r) => r.from);
+};
+
+test('the gptr row keeps gptragent in aliases while the compiled map renames gptragent to gptr', () => {
+  // Owner decision 2026-12-06: the gptragent listing is gone and the compiled
+  // rename stays. The alias keeps gptragent in the one-name namespace (rule
+  // D2), so no other catalog item can take the id an installed copy may still
+  // be stored under, and keeps it a catalog name for the harness decoupling
+  // census (scripts/check-harness-decoupling.mjs), whose baseline counts it.
+  // It must not be dropped while the map still names gptragent.
+  assert.ok(RENAMES.some((r) => r.from === 'gptragent' && r.to === 'gptr'), 'the map renames gptragent to gptr');
+  assert.ok(ext(CATALOGS, 'gptr').aliases.includes('gptragent'));
+  assert.deepEqual(unreservedRenamedIds(CATALOGS, RENAMES), []);
+  // A later edit that drops the alias is caught, whatever else the row keeps.
+  const c = clone(CATALOGS);
+  ext(c, 'gptr').aliases = ext(c, 'gptr').aliases.filter((a) => a !== 'gptragent');
+  assert.deepEqual(unreservedRenamedIds(c, RENAMES), ['gptragent']);
+  // Only the compiled rename makes the alias necessary: without the map's row it may go.
+  assert.deepEqual(unreservedRenamedIds(c, RENAMES.filter((r) => r.from !== 'gptragent')), []);
 });
 
 test('mutant caught: a renamed row without renamed_locally_to', () => {
   const c = clone(CATALOGS);
-  delete ext(c, 'gptragent').renamed_locally_to;
-  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:gptragent'));
+  delete ext(c, 'zoteroagent').renamed_locally_to;
+  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:zoteroagent'));
 });
 
 test('mutant caught: a renamed row whose renamed_locally_to is not the map\'s new id', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').renamed_locally_to = 'gptr-agent';
+  ext(c, 'zoteroagent').renamed_locally_to = 'zotero-agent';
   const res = check({ catalogs: c });
-  assert.ok(fails(res, 'rename', 'renamed-to:gptragent'));
+  assert.ok(fails(res, 'rename', 'renamed-to:zoteroagent'));
   // Claiming a rename the map does not hold is the second, separate failure.
-  assert.ok(fails(res, 'rename', 'unmapped:gptragent'));
+  assert.ok(fails(res, 'rename', 'unmapped:zoteroagent'));
 });
 
 test('mutant caught: a renamed row without the new id in aliases', () => {
   const c = clone(CATALOGS);
-  ext(c, 'gptragent').aliases = [];
+  ext(c, 'zoteroagent').aliases = [];
   const res = check({ catalogs: c });
-  assert.ok(fails(res, 'rename', 'alias:gptragent'));
-  assert.equal(fails(res, 'rename', 'renamed-to:gptragent'), false, 'only the alias is missing');
+  assert.ok(fails(res, 'rename', 'alias:zoteroagent'));
+  assert.equal(fails(res, 'rename', 'renamed-to:zoteroagent'), false, 'only the alias is missing');
+});
+
+test('mutant caught: a gptragent row that comes back is held to the rename the map keeps', () => {
+  // The map still renames gptragent, so a row under that id or manifest_name
+  // must record gptr in renamed_locally_to and in aliases, as any renamed row does.
+  const c = clone(CATALOGS);
+  c.extensions.items.push({ ...clone(ext(c, 'zoteroagent')), id: 'gptragent', manifest_name: 'gptragent', renamed_locally_to: undefined, aliases: [] });
+  const res = check({ catalogs: c });
+  assert.ok(failsAt(res, 'rename', 'renamed-to:gptragent'));
+  assert.ok(failsAt(res, 'rename', 'alias:gptragent'));
 });
 
 test('mutant caught: a row that claims a rename the map lacks', () => {
@@ -376,10 +429,10 @@ test('a rename whose old id is a row\'s manifest_name, not its id, is held to th
 
 test('the rename rule holds a superseded row too, so the turn-on keeps the record', () => {
   const c = clone(CATALOGS);
-  const old = ext(c, 'gptragent');
-  old.status = 'superseded_by:gptr';
+  const old = ext(c, 'zoteroagent');
+  old.status = 'superseded_by:zotero';
   delete old.renamed_locally_to;
-  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:gptragent'));
+  assert.ok(fails(check({ catalogs: c }), 'rename', 'renamed-to:zoteroagent'));
 });
 
 test('the mirror is catalog.json plus one source_commit line', () => {
@@ -874,6 +927,73 @@ test('check-catalog rejects a held row in the mirror without an upstream checkou
   }
 });
 
+// ---- cross-kind baseline entries (lib/mirror-baseline.mjs) --------------------
+// biorouter-skills accepts some failures between its catalog and the app
+// catalogs it pins (cross_kind entries). The mirror leaves them out, and the
+// check here has to pass on the app's own catalogs.
+
+test('the cross-kind projection keeps a catalog without such entries byte for byte', () => {
+  assert.equal(withoutCrossKindBaseline(catalogText(2)), catalogText(2));
+  const loose = '{"format": 2, "baseline_violations": [{"rule": "D1", "subject": "job:x", "wp": "WP-99"}], "items": []}\n';
+  assert.equal(withoutCrossKindBaseline(loose), loose);
+  const both = { format: 2, baseline_violations: [
+    { rule: 'D1', subject: 'job:x', wp: 'WP-99' },
+    { rule: 'G1', subject: 'owner:x.y', wp: 'WP-98', cross_kind: true },
+  ], items: [] };
+  assert.equal(
+    withoutCrossKindBaseline(JSON.stringify(both)),
+    `${JSON.stringify({ ...both, baseline_violations: [both.baseline_violations[0]] }, null, 2)}\n`
+  );
+});
+
+test('sync and the mirror comparison leave out the cross-kind baseline entries of a skills commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cross-kind-baseline-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const landing = landingCopy(root);
+    for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
+    const own = { rule: 'D1', subject: 'job:fixture.own', wp: 'WP-99', note: 'a failure inside the skills catalog' };
+    const cross = { rule: 'G1', subject: 'owner:fixture.cross', wp: 'W19-G1-OWNER', cross_kind: true, note: 'jobs.json at the pinned app commit has no owner' };
+    const upstream = { format: 2, description: 'test', done_work_packages: [], baseline_violations: [own, cross], items: [] };
+    const upstreamText = `${JSON.stringify(upstream, null, 2)}\n`;
+    const sha = commit({ 'catalog.json': upstreamText, 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'one cross-kind entry');
+    const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
+    assert.equal(s.status, 0, s.stderr);
+    const mirrorPath = join(landing, 'catalog/skills.json');
+    const mirror = readFileSync(mirrorPath, 'utf8');
+    assert.equal(mirroredBytes(mirror), `${JSON.stringify({ ...upstream, baseline_violations: [own] }, null, 2)}\n`);
+
+    const mirrorErrors = () => {
+      const r = spawnSync(
+        process.execPath,
+        [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
+    };
+    assert.deepEqual(mirrorErrors(), []);
+    // A mirror that kept the upstream bytes, cross-kind entry and all, is not what sync writes.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${upstreamText.slice(2)}`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+    // Nor is one that dropped an entry that is not cross-kind.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${JSON.stringify({ ...upstream, baseline_violations: [] }, null, 2).slice(2)}\n`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the check accepts no cross-kind failure: a skill-owned required job that jobs.json leaves unowned fails G1', () => {
+  const catalogs = clone(CATALOGS);
+  const job = catalogs.jobs.required.find((r) => r.owner &&
+    catalogs.skills.items.some((s) => s.id === r.owner && s.status === 'active' && s.job === r.job));
+  assert.ok(job, 'a required job is owned by an active skill');
+  job.owner = null;
+  job.planned = 'fixture';
+  assert.ok(failsAt(check({ catalogs }), 'G1', `owner:${job.job}`));
+});
+
 // ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------
 // The fixtures under fixtures/pv16/ are what the BRXT adapter kit's renderer
 // (brxt_kit/provenance.py) writes for three synthetic rows
@@ -1198,9 +1318,10 @@ test('a pinned app addition copies only its row and verifies both source catalog
   };
   const baseCommit = commit({ 'catalog.json': serialize(base), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'base');
   const addCommit = commit({ 'catalog.json': serialize(supplement) }, 'addition with unrelated changes');
-  const pin = { format: 1, id, commit: addCommit, version: added.version, sha256 };
+  const pin = { id, commit: addCommit, version: added.version, sha256 };
   const pinFile = join(dir, 'app-skill-addition.json');
-  writeFileSync(pinFile, serialize(pin));
+  const writePins = (...pins) => writeFileSync(pinFile, serialize({ format: 2, additions: pins }));
+  writePins(pin);
   const syncBase = (sha = baseCommit) => sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
   const run = syncBase();
   assert.equal(run.status, 0, run.stderr);
@@ -1245,21 +1366,128 @@ test('a pinned app addition copies only its row and verifies both source catalog
   rmSync(missingSupplement);
   assert.match(mirrorErrors(checkRemote()).at(0)?.message ?? '', /HTTP 404/);
 
-  const heldOverlap = catalogCheck.compareMirror('base', serialize(base), mirror, [id], pin, serialize(supplement));
+  const heldOverlap = catalogCheck.compareMirror('base', serialize(base), mirror, [id], [pin], new Map([[addCommit, serialize(supplement)]]));
   assert.match(heldOverlap.find((error) => error.subject === `addition:${id}`)?.message ?? '', /held by the app/);
 
   const baseCollision = syncBase(addCommit);
   assert.equal(baseCollision.status, 1);
   assert.match(baseCollision.stderr, /already in the base catalog/);
-  writeFileSync(pinFile, serialize({ ...pin, sha256: 'b'.repeat(64) }));
+  writePins({ ...pin, sha256: 'b'.repeat(64) });
   const wrongHash = syncBase();
   assert.equal(wrongHash.status, 1);
   assert.match(wrongHash.stderr, /matching the pinned release/);
-  writeFileSync(pinFile, serialize({ ...pin, commit: 'main' }));
+  writePins({ ...pin, commit: 'main' });
   const mutablePin = syncBase();
   assert.equal(mutablePin.status, 1);
-  assert.match(mutablePin.stderr, /must pin one skill/);
+  assert.match(mutablePin.stderr, /must pin each skill by id, commit, version and SHA-256/);
+  writePins({ ...pin, note: 'an extra key' });
+  assert.match(syncBase().stderr, /must pin each skill by id, commit, version and SHA-256/);
+  writePins(pin, pin);
+  const twice = syncBase();
+  assert.equal(twice.status, 1);
+  assert.match(twice.stderr, /pins fixture-app-addition twice/);
+  for (const doc of [{ format: 1, ...pin }, { format: 2, additions: [] }, { format: 2, additions: [pin], description: 'x' }]) {
+    writeFileSync(pinFile, serialize(doc));
+    const refused = syncBase();
+    assert.equal(refused.status, 1, JSON.stringify(doc));
+    assert.match(refused.stderr, /must be \{"format": 2, "additions": \[\.\.\.\]\} with at least one pinned skill/);
+  }
   assert.equal(readFileSync(mirrorPath, 'utf8'), mirror);
+});
+
+test('several pinned additions keep file order, read each commit once and link credits to their own commit', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'app-skill-additions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { repo, commit } = skillsRepo(root);
+  const landing = landingCopy(root);
+  const dir = join(landing, 'catalog');
+  for (const name of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', name), join(dir, name));
+
+  const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
+  const row = (id, version, hex) => ({
+    id,
+    display_name: id,
+    category: 'core',
+    status: 'active',
+    source: { origin: 'in-house' },
+    licence: 'MIT',
+    version,
+    release: { tag: `skill-${id}`, asset: `${id}.zip`, sha256: hex.repeat(64) },
+  });
+  const baseRow = row('fixture-base', '1.0.0', 'a');
+  const first = row('fixture-first', '1.0.1', 'b');
+  const second = row('fixture-second', '2.0.0', 'c');
+  const third = row('fixture-third', '1.2.0', 'd');
+  const base = { format: 2, description: 'base', items: [baseRow] };
+  // One later commit carries the first row; a second carries the other two, a
+  // changed base row and an unpublished row that is not pinned.
+  const early = { format: 2, description: 'early', items: [baseRow, first] };
+  const late = {
+    format: 2,
+    description: 'late',
+    items: [{ ...baseRow, licence: 'Apache-2.0' }, { ...first, version: '1.0.2' }, second, third, row('fixture-unpinned', '0.1.0', 'e')],
+  };
+  const baseCommit = commit({ 'catalog.json': serialize(base), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'base');
+  const earlyCommit = commit({ 'catalog.json': serialize(early) }, 'early');
+  const lateCommit = commit({ 'catalog.json': serialize(late) }, 'late');
+  const pin = (r, sha) => ({ id: r.id, commit: sha, version: r.version, sha256: r.release.sha256 });
+  // File order, not commit order: the late pair comes first, and the early row last.
+  const pins = [pin(third, lateCommit), pin(first, earlyCommit), pin(second, lateCommit)];
+  writeFileSync(join(dir, 'app-skill-addition.json'), serialize({ format: 2, additions: pins }));
+  const run = sync('--skills-repo', repo, '--commit', baseCommit, '--mirror-only', '--landing-dir', landing);
+  assert.equal(run.status, 0, run.stderr);
+  const mirrorPath = join(dir, 'skills.json');
+  const mirror = readFileSync(mirrorPath, 'utf8');
+  assert.equal(mirror, serialize({ source_commit: baseCommit, ...base, items: [baseRow, third, first, second] }));
+
+  const catalogs = loadCatalogs(dir);
+  assert.deepEqual(catalogs.skills.appAdditions, pins);
+  assert.deepEqual(additionCommits(pins), [lateCommit, earlyCommit]);
+  const credits = buildCredits(catalogs);
+  assert.equal(credits.skills_commit, baseCommit);
+  assert.deepEqual(credits.skills[baseRow.id], buildCredits({ skills: { source_commit: baseCommit, ...base } }).skills[baseRow.id]);
+  for (const [r, sha] of [[first, earlyCommit], [second, lateCommit], [third, lateCommit]]) {
+    assert.ok(credits.skills[r.id].record.includes(`/blob/${sha}/`), r.id);
+  }
+
+  const remoteDir = join(root, 'remote-catalogs');
+  mkdirSync(remoteDir);
+  for (const [sha, doc] of [[baseCommit, base], [earlyCommit, early], [lateCommit, late]]) {
+    writeFileSync(join(remoteDir, `${sha}.json`), serialize(doc));
+  }
+  const args = ['--json', '--catalog', dir];
+  const checkLocal = () => spawnSync(
+    process.execPath, [join(SCRIPTS, 'check-catalog.mjs'), ...args, '--skills-repo', repo],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+  );
+  const checkRemote = () => cliWithFakeFetchEnv({ PV16_FAKE_FETCH_CATALOGS: remoteDir }, 'mirror', ...args, '--remote');
+  const mirrorErrors = (result) => {
+    assert.ok(result.stdout, result.stderr);
+    return JSON.parse(result.stdout).errors.filter((error) => error.rule === 'mirror');
+  };
+  assert.deepEqual(mirrorErrors(checkLocal()), []);
+  const remote = checkRemote();
+  assert.deepEqual(mirrorErrors(remote), []);
+  const requested = remote.urls.filter((url) => url.endsWith('/catalog.json')).map((url) => url.split('/').at(-2));
+  assert.deepEqual(requested, [baseCommit, lateCommit, earlyCommit], 'the base, then each addition commit once');
+
+  // A row moved out of file order no longer matches what the pins give.
+  writeFileSync(mirrorPath, serialize({ source_commit: baseCommit, ...base, items: [baseRow, first, third, second] }));
+  for (const checkSource of [checkLocal, checkRemote]) {
+    assert.match(mirrorErrors(checkSource()).at(0)?.message ?? '', /skills\.json differs/);
+  }
+  writeFileSync(mirrorPath, mirror);
+
+  // An unreadable commit fails each addition pinned to it, and nothing else.
+  rmSync(join(remoteDir, `${lateCommit}.json`));
+  const missing = mirrorErrors(checkRemote());
+  assert.deepEqual(missing.map((e) => e.subject).sort(), [`addition:${second.id}`, `addition:${third.id}`]);
+  assert.ok(missing.every((e) => /HTTP 404/.test(e.message)));
+
+  // Pinning a version the commit does not carry names that addition.
+  const stale = catalogCheck.compareMirror('base', serialize(base), mirror, [], [pin(first, lateCommit)], new Map([[lateCommit, serialize(late)]]));
+  assert.equal(stale.at(0)?.subject, `addition:${first.id}`);
+  assert.match(stale.at(0)?.message ?? '', /must have one active row matching the pinned release/);
 });
 
 // A default run (no --skills-repo, no --remote) has one check on the added row:
@@ -1281,13 +1509,18 @@ function pinnedCatalog(t) {
   cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
   const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
   const skills = JSON.parse(readFileSync(join(dir, 'skills.json'), 'utf8'));
-  const committed = CATALOGS.skills.appAddition;
+  const pins = CATALOGS.skills.appAdditions ?? [];
+  const committed = pins[0];
   const row = skills.items.find((r) => (committed
     ? r.id === committed.id
     : r.status === 'active' && r.version && r.release?.sha256 && r.release.tag === `skill-${r.id}` && r.release.asset === `${r.id}.zip`));
   assert.ok(row, 'the committed skills catalog has an active row with a release to pin');
-  const pin = committed ?? { format: 1, id: row.id, commit: skills.source_commit, version: row.version, sha256: row.release.sha256 };
-  const writePin = (p) => writeFileSync(join(dir, 'app-skill-addition.json'), serialize(p));
+  const pin = committed ?? { id: row.id, commit: skills.source_commit, version: row.version, sha256: row.release.sha256 };
+  // The other committed pins stay as they are; only this one changes.
+  const writePin = (p) => writeFileSync(
+    join(dir, 'app-skill-addition.json'),
+    serialize({ format: 2, additions: committed ? pins.map((x) => (x.id === pin.id ? p : x)) : [p] })
+  );
   const writeRows = (...rows) => {
     const items = skills.items.flatMap((r) => (r.id === pin.id ? rows : [r]));
     writeFileSync(join(dir, 'skills.json'), serialize({ ...skills, items }));
@@ -1305,7 +1538,7 @@ const otherHex = (hex) => `${hex[0] === '0' ? '1' : '0'}${hex.slice(1)}`;
 test('the default check passes an addition whose committed mirror row matches its pin', (t) => {
   const { dir, pin } = pinnedCatalog(t);
   const catalogs = loadCatalogs(dir);
-  assert.deepEqual(catalogs.skills.appAddition, pin);
+  assert.deepEqual(catalogs.skills.appAdditions.find((a) => a.id === pin.id), pin);
   assert.deepEqual(check({ catalogs }).errors.map((e) => `[${e.rule}] ${e.subject}: ${e.message}`), []);
 });
 
@@ -1357,7 +1590,7 @@ test('PV16 is opt-in: a default run fetches nothing, --remote fetches only the m
   assert.deepEqual(plain.urls, []);
   const remote = cliWithFakeFetch('mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.urls.length, CATALOGS.skills.appAddition ? 3 : 2);
+  assert.equal(remote.urls.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length);
   assert.ok(remote.urls.every((u) => u.startsWith('https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/')));
   assert.doesNotMatch(remote.stdout, /PV16/);
 });
@@ -1662,7 +1895,7 @@ test('--released-private reads the GitHub API with GITHUB_TOKEN or GH_TOKEN, and
   // The mirror on raw.githubusercontent.com never gets it.
   const remote = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.auth.length, CATALOGS.skills.appAddition ? 3 : 2);
+  assert.equal(remote.auth.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length);
   assert.ok(remote.auth.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), remote.auth.join('\n'));
   // A 403 fails the run, and nothing it prints quotes the token.
   const denied = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'forbidden', '--released-private');
@@ -1834,7 +2067,7 @@ test('the released floor check sends the GitHub token with its API reads only', 
         assert.equal(run.status, 1, run.stdout + run.stderr);
         assert.deepEqual(run.auth.filter(isApi), [`${LATEST_RELEASE_URL} ${mark}`]);
         const others = run.auth.filter((line) => !isApi(line));
-        assert.equal(others.length, CATALOGS.skills.appAddition ? 3 : 2, run.auth.join('\n'));
+        assert.equal(others.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length, run.auth.join('\n'));
         assert.ok(others.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), others.join('\n'));
         assert.ok(!(run.stdout + run.stderr).includes(FAKE_TOKEN));
       }
@@ -1952,4 +2185,227 @@ test('check-catalog reads landing/declarations.json itself', () => {
   assert.ok(run.status === 0 || run.status === 1, run.stderr);
   const errors = JSON.parse(run.stdout).errors.filter((e) => ['declarations', 'credentials', 'registry-keys'].includes(e.rule));
   assert.deepEqual(errors, []);
+});
+
+// ---- credentials-approved --------------------------------------------------
+// Each credentials row makes the secret guard of released apps refuse a read of
+// the stores it lists, so which refusals exist is the owner's decision. The
+// check holds every row to a digest the owner approved (APPROVED_CREDENTIAL_ROWS),
+// computed over the row's stores and token commands as declarations.json
+// publishes them: the stores are its refusals, and the app parses its token
+// commands for refusals to come. Its id and used_by refuse nothing (used_by
+// only says which catalog items need the row, and changes whenever one is
+// added or removed), so they are not part of the digest. These tests compute
+// that digest from buildDeclarations itself, never through the check's own
+// helper, and every row below is picked by position or invented, never named.
+
+/** JSON with every object's keys sorted and no whitespace. */
+const canonicalJson = (value) => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value !== null && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+};
+/** SHA-256 of the stores and token commands buildDeclarations publishes for `row`, and nothing else. */
+const publishedDigest = (row) => {
+  const published = buildDeclarations({ extensions: { items: [] }, credentials: { rows: [row] } }).credentials[0];
+  const refusing = { stores: published.stores, token_commands: published.token_commands };
+  return createHash('sha256').update(canonicalJson(refusing)).digest('hex');
+};
+const approvalFailures = (res) => res.errors.filter((e) => e.rule === 'credentials-approved');
+const withCredentialRows = (edit) => {
+  const catalogs = clone(CATALOGS);
+  edit(catalogs.credentials.rows);
+  return catalogs;
+};
+const inventedCredentialRow = () => ({
+  id: 'example-approval-cli',
+  used_by: [CATALOGS.extensions.items.find((r) => r.status === 'active').id],
+  stores: ['**/.example-approval-cli/token.json'],
+});
+const exampleTokenCommand = () => ({ programs: ['example-approval-cli'], path: [['auth'], ['token']] });
+const NEW_REFUSAL = /is a refusal in released apps/;
+const OWNER = /owner decision/;
+const LOWERED = /lowers a refusal/;
+
+test('credentials-approved: the committed rows are exactly the approved ones', () => {
+  const approved = catalogCheck.APPROVED_CREDENTIAL_ROWS;
+  assert.ok(Array.isArray(approved) && Object.isFrozen(approved), 'APPROVED_CREDENTIAL_ROWS is a frozen list of digests');
+  for (const digest of approved) assert.match(digest, /^[0-9a-f]{64}$/);
+  assert.equal(new Set(approved).size, approved.length, 'no digest is listed twice');
+  const rows = CATALOGS.credentials.rows;
+  assert.ok(rows.length > 0, 'credentials.json holds rows');
+  // Two rows that refuse the same stores share a digest, which is approved once.
+  assert.deepEqual([...approved].sort(), [...new Set(rows.map(publishedDigest))].sort());
+  assert.deepEqual(approvalFailures(check()), []);
+});
+
+test('credentials-approved: a row the owner has not approved is a new refusal, and the failure prints its digest', () => {
+  const row = inventedCredentialRow();
+  const catalogs = withCredentialRows((rows) => rows.push(row));
+  const res = check({ catalogs });
+  assert.equal(fails(res, 'credentials'), false, 'the row passes every other credentials rule');
+  const digest = publishedDigest(row);
+  const found = approvalFailures(res);
+  assert.deepEqual(found.map((e) => e.subject), [`unapproved:${row.id}`]);
+  const { message } = found[0];
+  assert.ok(message.includes(row.id), message);
+  assert.ok(message.includes(digest), message);
+  assert.match(message, NEW_REFUSAL);
+  assert.match(message, OWNER);
+  assert.match(message, /APPROVED_CREDENTIAL_ROWS/);
+  // Once the owner has decided and the digest is added, the row passes.
+  const approved = [...catalogCheck.APPROVED_CREDENTIAL_ROWS, digest];
+  assert.deepEqual(catalogCheck.credentialsApprovalFailures(catalogs.credentials, approved), []);
+});
+
+test('credentials-approved: removing an approved row lowers a refusal, and fails', () => {
+  const removed = CATALOGS.credentials.rows[0];
+  const res = check({ catalogs: withCredentialRows((rows) => rows.splice(0, 1)) });
+  const digest = publishedDigest(removed);
+  const found = approvalFailures(res);
+  assert.deepEqual(found.map((e) => e.subject), [`unmatched:${digest}`]);
+  assert.ok(found[0].message.includes(digest), found[0].message);
+  assert.match(found[0].message, LOWERED);
+  assert.match(found[0].message, OWNER);
+  assert.doesNotMatch(found[0].message, NEW_REFUSAL);
+});
+
+test('credentials-approved: changing an approved row\'s store fails both ways', () => {
+  const before = CATALOGS.credentials.rows[0];
+  const catalogs = withCredentialRows((rows) => {
+    rows[0].stores = ['**/.example-changed-store/token.json'];
+  });
+  const after = catalogs.credentials.rows[0];
+  const res = check({ catalogs });
+  assert.equal(fails(res, 'credentials'), false, 'the changed row still passes the floors');
+  const found = approvalFailures(res);
+  assert.deepEqual(found.map((e) => e.subject).sort(), [`unapproved:${after.id}`, `unmatched:${publishedDigest(before)}`].sort());
+  const added = found.find((e) => e.subject.startsWith('unapproved:'));
+  const lost = found.find((e) => e.subject.startsWith('unmatched:'));
+  assert.ok(added.message.includes(publishedDigest(after)), added.message);
+  assert.match(added.message, NEW_REFUSAL);
+  assert.match(lost.message, LOWERED);
+  assert.ok(lost.message.includes(publishedDigest(before)), lost.message);
+});
+
+test('credentials-approved: adding or changing a row\'s token command fails both ways', () => {
+  // The app parses a row's token commands with the row and keeps them for
+  // refusals to come, so they are part of what the owner approves.
+  const before = CATALOGS.credentials.rows[0];
+  const catalogs = withCredentialRows((rows) => {
+    rows[0].token_commands = [...(rows[0].token_commands ?? []), exampleTokenCommand()];
+  });
+  const after = catalogs.credentials.rows[0];
+  const res = check({ catalogs });
+  assert.equal(fails(res, 'credentials'), false, 'the changed row still passes the floors');
+  assert.notEqual(publishedDigest(after), publishedDigest(before));
+  const found = approvalFailures(res);
+  assert.deepEqual(found.map((e) => e.subject).sort(), [`unapproved:${after.id}`, `unmatched:${publishedDigest(before)}`].sort());
+  assert.ok(found.find((e) => e.subject.startsWith('unapproved:')).message.includes(publishedDigest(after)));
+
+  // A token command the owner approved, then changed in place.
+  const row = { ...inventedCredentialRow(), token_commands: [exampleTokenCommand()] };
+  const approved = [...catalogCheck.APPROVED_CREDENTIAL_ROWS, publishedDigest(row)];
+  const withRow = withCredentialRows((rows) => rows.push(row));
+  assert.deepEqual(catalogCheck.credentialsApprovalFailures(withRow.credentials, approved), []);
+  const changes = {
+    'its path': (c) => { c.path = [['auth'], ['print']]; },
+    'its programs': (c) => { c.programs = ['example-approval-tool']; },
+    'a flag': (c) => { c.flag = { names: ['show-token'], boolean: true }; },
+  };
+  for (const [label, change] of Object.entries(changes)) {
+    const changed = clone(withRow);
+    change(changed.credentials.rows.at(-1).token_commands[0]);
+    const subjects = catalogCheck.credentialsApprovalFailures(changed.credentials, approved).map((e) => e.subject).sort();
+    assert.deepEqual(subjects, [`unapproved:${row.id}`, `unmatched:${publishedDigest(row)}`].sort(), label);
+  }
+});
+
+test('credentials-approved: renaming a row or changing its used_by keeps its digest, and needs no owner decision', () => {
+  // Neither field refuses anything: the id names the row, and used_by only
+  // says which catalog items need it, so it changes whenever one of them is
+  // added or removed. The other item is picked by status, never by name.
+  const original = CATALOGS.credentials.rows[0];
+  const other = CATALOGS.extensions.items.find((r) => r.status === 'active' && !original.used_by.includes(r.id)).id;
+  const edits = {
+    'a renamed id': (row) => { row.id = 'example-renamed-row'; },
+    'an item added to used_by': (row) => { row.used_by = [...row.used_by, other]; },
+    'used_by naming another item': (row) => { row.used_by = [other]; },
+    'a renamed id and another used_by': (row) => { row.id = 'example-renamed-row'; row.used_by = [other]; },
+  };
+  for (const [label, edit] of Object.entries(edits)) {
+    const catalogs = withCredentialRows((rows) => edit(rows[0]));
+    const row = catalogs.credentials.rows[0];
+    assert.notDeepEqual(row, original, `${label}: the edit must apply, or this proves nothing`);
+    const res = check({ catalogs });
+    assert.equal(fails(res, 'credentials'), false, `${label}: the row still passes the credentials rule`);
+    assert.equal(publishedDigest(row), publishedDigest(original), label);
+    assert.deepEqual(approvalFailures(res), [], label);
+  }
+});
+
+test('credentials-approved: a source-only key or the order of a row\'s keys never changes its digest', () => {
+  const catalogs = withCredentialRows((rows) => {
+    rows.forEach((row, i) => {
+      if (row.id_is_ordinary_word === true) delete row.id_is_ordinary_word;
+      else row.id_is_ordinary_word = true;
+      rows[i] = Object.fromEntries(Object.entries(row).reverse());
+    });
+  });
+  catalogs.credentials.rows.forEach((row, i) => {
+    const original = CATALOGS.credentials.rows[i];
+    assert.notDeepEqual(Object.keys(row), Object.keys(original), 'the edit must apply, or this proves nothing');
+    assert.equal(publishedDigest(row), publishedDigest(original));
+  });
+  assert.equal(fails(check({ catalogs }), 'credentials'), false);
+  assert.deepEqual(approvalFailures(check({ catalogs })), []);
+});
+
+test('credentials-approved: the plain command line run checks it and makes no request', { skip: !!process.env.LANDING_ROOT }, () => {
+  const root = mkdtempSync(join(tmpdir(), 'check-catalog-approved-'));
+  try {
+    const dir = join(root, 'catalog');
+    cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
+    const catalogs = loadCatalogs(dir);
+    const row = inventedCredentialRow();
+    catalogs.credentials.rows.push(row);
+    writeFileSync(join(dir, 'credentials.json'), `${JSON.stringify(catalogs.credentials, null, 2)}\n`);
+    // A current declarations.json, so the approval is the one thing that fails.
+    const declarations = join(root, 'declarations.json');
+    writeFileSync(declarations, serializeDeclarations(buildDeclarations({ extensions: catalogs.extensions, credentials: catalogs.credentials })));
+    const run = cliWithFakeFetch('refuse', '--catalog', dir, '--declarations', declarations);
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.deepEqual(run.urls, [], 'a plain run makes no request');
+    const failed = run.stdout.split('\n').filter((line) => line.startsWith('FAIL '));
+    assert.equal(failed.length, 1, run.stdout);
+    assert.ok(failed[0].startsWith(`FAIL [credentials-approved] credentials row ${row.id} `), failed[0]);
+    assert.ok(failed[0].includes(publishedDigest(row)), failed[0]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('credentials-approved: the check and its tests spell no real credentials row', () => {
+  const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rows = CATALOGS.credentials.rows;
+  const words = rows.flatMap((r) => [r.id, ...(r.token_commands ?? []).flatMap((c) => c.programs)]).map((w) => w.toLowerCase());
+  const globs = rows.flatMap((r) => r.stores ?? []).map((g) => g.toLowerCase());
+  assert.ok(words.length > 0 && globs.length > 0);
+  const files = {
+    'landing/scripts/check-catalog.mjs': join(SCRIPTS, 'check-catalog.mjs'),
+    'landing/scripts/lib/declarations.mjs': join(SCRIPTS, 'lib/declarations.mjs'),
+    'landing/scripts/check-catalog.test.mjs': fileURLToPath(import.meta.url),
+    'landing/scripts/build-registry.test.mjs': join(SCRIPTS, 'build-registry.test.mjs'),
+  };
+  for (const [rel, path] of Object.entries(files)) {
+    const text = readFileSync(path, 'utf8').toLowerCase();
+    for (const word of words) {
+      assert.doesNotMatch(text, new RegExp(`(?<![a-z0-9])${reEscape(word)}(?![a-z0-9])`), `${rel} spells a credentials row; read it from credentials.json`);
+    }
+    for (const glob of globs) {
+      assert.ok(!text.includes(glob) && !text.includes(glob.replace(/^\*\*\//, '')), `${rel} spells a credentials store; read it from credentials.json`);
+    }
+  }
 });

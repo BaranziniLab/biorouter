@@ -244,7 +244,7 @@ impl DelegationPolicy {
                 &[crate::hooks::inspector::HOOK_INSPECTOR_NAME],
                 std::slice::from_ref(request),
                 &[],
-                ancestor.config.biorouter_mode,
+                ancestor.mode(),
                 call_session,
             )
             .await

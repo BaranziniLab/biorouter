@@ -43,7 +43,7 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | Check | What it runs | Run time (min) |
 |---|---|---|
 | `Changed paths` | `scripts/ci/website-only.sh`: does the pull request change only the website? (added 2026-12-03; see below) | not measured |
-| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured) | 0.5 |
+| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check` (added after this was measured). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path because, in the pull request run, `lib tests (ubuntu)` and each integration shard took 15 to 16 minutes) | about 6 (5.9 and 6.2, measured 2026-12-06; 0.5 before the kit's tests) |
 | `cross-check (x86_64-pc-windows-gnu)` | `cargo check --workspace --all-targets` (8.9) and the hostname-call clippy gate (4.1), in the release's docker image | 13.2 |
 | `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives | 8.1 |
 | `lib tests (ubuntu)` | `cargo test --workspace --lib` (9.1) | 10.5 |
@@ -284,7 +284,10 @@ submodule under `landing/`, changes a website file into a symbolic link and a sy
 a file, and each must answer `false`, while a plain website edit still answers `true`.
 
 The `ci:full` label works as it does on any pull request: label, then push, and every Rust job
-runs.
+runs. Labelling at creation is not enough: `gh pr create --label ci:full` adds the label after
+the `opened` event, so the new pull request's first run does not see it (measured 2026-12-05: its
+Windows job logged `CI_FULL_SUITE: false`). Add the label and then push, or dispatch the workflow
+on the branch with `gh workflow run rust.yml --ref <branch>`, which runs every suite.
 
 One limit is GitHub's, not ours: a push's path filter reads at most the first 3,000 files of its
 diff. A push of more files, whose first 3,000 are all website files, starts no run even when a
@@ -329,6 +332,33 @@ the label up. Dispatching the `Rust` workflow on a branch also runs everything.
 Unchanged: `scripts/release.sh`, `release-artifact-smoke.yml`, and the GUI package workflows
 (`linux-gui-packages.yml`, `windows-gui-packages.yml`, `computer-use-package-acceptance.yml`).
 See [the release checklist](../releases/README.md).
+
+### The website deploy
+
+`deploy-landing.yml` publishes `landing/` to GitHub Pages on a push to `main` that touches the
+website, once a day and on dispatch: `check` and `baseten-catalog`, then `deploy`, then
+`retry-deploy`, which runs only when the deploy step itself failed.
+
+From 2026-12-05 Pages refused about half the deploys after accepting them: `actions/deploy-pages`
+logs "Created deployment", then "Deployment failed, try again later.", and the deployment's
+status reads `deployment_failed` with no reason. The repository was not the cause, and a fresh
+run ten to fifteen minutes later deployed the same commit in two of four tries
+([actions/deploy-pages#418](https://github.com/actions/deploy-pages/issues/418) reports the same
+sequence elsewhere). So `retry-deploy` waits ten minutes and dispatches one new run of the
+workflow on `main`, with the `retry_attempt` input one higher. A push, schedule or manual run gets
+at most two automatic retries, and a failed retry 2 stays red. The job holds `actions: write`
+only, which is what the dispatch endpoint needs; `GITHUB_TOKEN` may start the run because
+`workflow_dispatch` is one of the two events it is allowed to trigger.
+
+- It does not run when a check failed, when an earlier step of `deploy` failed (the job outputs
+  the deploy step's own outcome) or when the run was cancelled.
+- While it waits, the run still holds the `pages` concurrency group. GitHub keeps one pending
+  run per group, so when a push arrives during the wait or while the retry is pending, the later
+  of the two runs replaces the earlier one. The run that goes ahead deploys the newest `main`.
+- Never re-run a failed `deploy` in place. The rerun uploads a second `github-pages` artifact
+  into the same run and `deploy-pages` refuses a run with two (all three such reruns on
+  2026-12-05 and 2026-12-06 UTC failed that way). Dispatch the workflow instead, leaving
+  `retry_attempt` at 0.
 
 ## Required checks and the gate jobs
 
@@ -400,7 +430,8 @@ the full macOS and Windows suites included. Delete the branch afterwards.
 
 What is never cancelled by a push: the nightly schedule, a manual dispatch, the release and
 package workflows (`release-artifact-smoke.yml`, the GUI package workflows), and the website
-deploy (`deploy-landing.yml`, its own `pages` group).
+deploy once it is running (`deploy-landing.yml`, its own `pages` group; a deploy still waiting
+in that group is replaced by a later one, see "The website deploy").
 
 ## Caches
 
@@ -458,7 +489,8 @@ windows-gnu, and `no-ai-coauthor` as before.
   default workflow token has been read-only since 2026-11-30, but that is a repository setting,
   not part of the tree, so the block is what keeps each workflow least privilege. A job that
   writes (a release, a Pages deploy) names the scope in its own `permissions:` block, as
-  `deploy` in `deploy-landing.yml` and `windows-runtime` in `release-artifact-smoke.yml` do.
+  `deploy` in `deploy-landing.yml` and `windows-runtime` in `release-artifact-smoke.yml` do,
+  and so does a job that starts another run (`retry-deploy`, `actions: write` and nothing else).
 - Every action is named by its full commit SHA with the release it carries,
   `uses: actions/checkout@<40-character SHA> # v4.4.0`, and so are the BRXT adapter kit's
   workflow templates. Resolve the SHA from the tag with `gh api` (a tag can point at a tag

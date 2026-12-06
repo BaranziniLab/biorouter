@@ -47,12 +47,19 @@ fn system_command(program: &str) -> std::process::Command {
 }
 
 /// The llama.cpp release this Biorouter version is pinned to. Keep in sync
-/// with `ui/desktop/scripts/fetch-llama-server.js`. b11429 (2026-10-05) is the
+/// with `ui/desktop/scripts/fetch-llama-server.js` (a test reads it).
+///
+/// b12977 (2026-12-04, llama.cpp v1.1.1) is the first named release with the
+/// two fixes local decision models need: two non-causal decision prompts in one
+/// batch with `--parallel` above 1 no longer abort (#32713), and Clef-Flash
+/// loads on ARM CPUs (#32962). The previous pin, b11429 (2026-10-05), was the
 /// first build with every fix the two catalog models need (Qwen3 tool parser,
 /// `reasoning_effort` in templates, the Gated-DeltaNet normalization fix, the
 /// Gemma 4 required-tool grammar fix, the n-gram draft fix at temperature > 0,
-/// and `-hf` skipping `dflash-`/`eagle3-` draft files).
-pub const LLAMA_SERVER_BUILD: &str = "b11429";
+/// and `-hf` skipping `dflash-`/`eagle3-` draft files); b12977 carries all of
+/// them. b12977 also tightened the `-hf` tag match (#31620), which is why a
+/// catalog model now names its file with `--hf-file`.
+pub const LLAMA_SERVER_BUILD: &str = "b12977";
 /// Default port the managed sidecar listens on (loopback only).
 pub const LLAMACPP_DEFAULT_PORT: u16 = 11543;
 /// The smallest context window the sidecar starts on its own, and the floor the
@@ -223,24 +230,48 @@ enum LaunchSource {
     /// The Hugging Face fallback, already in the cache, loaded with `-m` so the
     /// launch needs no network and cannot silently re-download when the
     /// repository's `main` moves (ggml-org re-uploaded its Qwen3.8 GGUFs under
-    /// the same names on 2026-09-19).
+    /// the same names on 2026-09-19, 2026-11-08 and 2026-12-01).
     CachedFile(PathBuf),
     /// Not cached anywhere yet: let llama.cpp's `-hf` downloader fetch it.
-    HuggingFace(String),
+    /// `file` is the catalog's pinned file name, passed as `--hf-file` so the
+    /// downloader fetches that exact file instead of searching the repository
+    /// for the spec's quant (see [`LaunchSource::hugging_face`]).
+    HuggingFace { spec: String, file: Option<String> },
 }
 
 impl LaunchSource {
+    /// The `-hf` download for `source`, naming the catalog's pinned file when
+    /// there is one.
+    ///
+    /// llama.cpp b12977 matches a quant tag only as a whole token (#31620:
+    /// `(^|[-./])TAG[.-]`, where `_` is not a boundary), so the Gemma 4 spec
+    /// `google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0`, whose one model file is
+    /// `gemma-4-31B_q4_0-it.gguf`, no longer resolves by tag at all ("no GGUF
+    /// files found in repository"). `--hf-file` selects a repository file by
+    /// its exact path and has done so since before b11429, so a catalog model
+    /// downloads the file the catalog pinned whatever the tag rule becomes. A
+    /// raw spec has no pinned file and keeps the tag search.
+    fn hugging_face(source: &ModelSource) -> Self {
+        Self::HuggingFace {
+            spec: source.hf_spec.clone(),
+            file: source
+                .expected_file
+                .as_ref()
+                .map(|expected| expected.file_name.clone()),
+        }
+    }
+
     fn model_path(&self) -> Option<String> {
         match self {
             Self::OllamaBlob(path) | Self::CachedFile(path) => Some(path.display().to_string()),
-            Self::HuggingFace(_) => None,
+            Self::HuggingFace { .. } => None,
         }
     }
 
     fn source_name(&self) -> &'static str {
         match self {
             Self::OllamaBlob(_) => "ollama",
-            Self::CachedFile(_) | Self::HuggingFace(_) => "huggingface",
+            Self::CachedFile(_) | Self::HuggingFace { .. } => "huggingface",
         }
     }
 }
@@ -533,8 +564,9 @@ fn model_cache_status_in_dir(cache_dir: &Path, hf_spec: &str) -> ModelCacheStatu
 
 /// Files llama.cpp's `-hf` picker never treats as the model: projectors, an
 /// importance matrix, and the speculative-decoding drafters ggml-org ships next
-/// to the weights (`mtp-`, `dflash-`, `eagle3-`, `dspark-`). Mirrors b11429's
-/// `gguf_filename_is_model`; b9611 lacked the drafter names and resolved
+/// to the weights (`mtp-`, `dflash-`, `eagle3-`, `dspark-`). Mirrors llama.cpp's
+/// `gguf_filename_is_model`, whose list is the same at b11429 and b12977; b9611
+/// lacked the drafter names and resolved
 /// `ggml-org/Qwen3.8-27B-GGUF:Q4_0` to `dflash-Qwen3.8-27B-Q4_0.gguf`.
 fn is_model_gguf_name(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
@@ -548,6 +580,15 @@ fn is_model_gguf_name(file_name: &str) -> bool {
 /// `TAG[.-]` match (case-insensitive): `Qwen3.8-27B-Q4_K_M.gguf` and
 /// `gemma-4-31B_q4_0-it.gguf` match `Q4_K_M` and `Q4_0` respectively, and
 /// `...-Q4_K_M-00001-of-00002.gguf` matches as the first part of a split.
+///
+/// This is b11429's rule, kept on purpose. b12977 (#31620) also asks for a
+/// token boundary before the tag (`(^|[-./])TAG[.-]`, where `_` is none), so
+/// its `-hf` search no longer finds the Gemma 4 file; catalog models now name
+/// their file with `--hf-file` instead ([`LaunchSource::hugging_face`]). This
+/// lookup only reads files already in the cache, and it must still find that
+/// file there, or every launch would go back to the network and the status
+/// would read "not downloaded" for a model on disk. The looser rule can also
+/// take a `BF16` file for a raw `:F16` spec, which the stricter one avoids.
 fn gguf_name_matches_quant(file_name: &str, quant: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     let quant = quant.to_ascii_lowercase();
@@ -1232,10 +1273,10 @@ fn looks_like_unsupported_argument(log: &str) -> bool {
 /// either required or the user's own `LLAMACPP_EXTRA_ARGS`.
 const OPTIONAL_FLAGS: &[&str] = &["--spec-type"];
 
-/// The argument llama-server says it rejected, in either of b11429's two
-/// shapes: `error: invalid argument: --threads=8` for a flag it does not know,
-/// and `error while handling argument "--spec-type": unknown speculative type:
-/// x` for a value it does not take.
+/// The argument llama-server says it rejected, in either of its two shapes
+/// (the same at b11429 and b12977): `error: invalid argument: --threads=8`
+/// for a flag it does not know, and `error while handling argument
+/// "--spec-type": unknown speculative type: x` for a value it does not take.
 fn rejected_argument(log: &str) -> Option<String> {
     log.lines().rev().find_map(|line| {
         if let Some((_, rest)) = line.split_once("invalid argument: ") {
@@ -1370,8 +1411,8 @@ pub async fn current_context_size() -> Option<usize> {
 }
 
 /// A loopback probe client carrying the sidecar's bearer key when one is set.
-/// `/health` is public on b11429; `/props`, `/slots`, `/v1/models` and every
-/// completion endpoint answer 401 without the key.
+/// `/health` is public on b11429 and b12977; `/props`, `/slots`, `/v1/models`
+/// and every completion endpoint answer 401 without the key.
 fn probe_request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
     let request = client.get(url);
     match current_api_key() {
@@ -1407,7 +1448,8 @@ async fn live_context_size(port: u16) -> Option<usize> {
 ///
 /// 1. the catalog's own Hugging Face file, already in the cache, by path (`-m`);
 /// 2. a GGUF from Ollama's store under any of the model's Ollama tags (`-m`);
-/// 3. otherwise `-hf`, which downloads it into the cache.
+/// 3. otherwise `-hf`, which downloads it into the cache (with `--hf-file`
+///    naming the exact file for a catalog model).
 ///
 /// The first launch after a download therefore no longer contacts Hugging Face
 /// at all: `-hf` re-resolves the repository's `main` on every launch, so an
@@ -1427,12 +1469,13 @@ fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource 
         .ollama_candidates()
         .find_map(|name| ollama_model_blob_path_in_dir(cache_dir, name))
         .map(LaunchSource::OllamaBlob)
-        .unwrap_or_else(|| LaunchSource::HuggingFace(source.hf_spec.clone()))
+        .unwrap_or_else(|| LaunchSource::hugging_face(source))
 }
 
 /// The size check that is cheap enough to run on every launch. A different
-/// size means the repository's file changed since the catalog pinned it; it is
-/// still a valid GGUF, so it is used, but the log says so.
+/// size means the copy on disk is another upload of that file name, older or
+/// newer than the one the catalog pins (ggml-org's Qwen3.8 file has had four);
+/// it is still a valid GGUF, so it is used, but the log says so.
 fn cached_file_matches(path: &Path, expected: &ExpectedGguf) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() == expected.size_bytes)
 }
@@ -1441,8 +1484,8 @@ fn warn_if_unexpected_file(path: &Path, expected: Option<&ExpectedGguf>) {
     if let Some(expected) = expected {
         if !cached_file_matches(path, expected) {
             tracing::warn!(
-                "{} is not the {} the catalog pins ({} bytes, sha256 {}); the repository's file \
-                 has changed since. Using it anyway.",
+                "{} is not the {} the catalog pins ({} bytes, sha256 {}); the repository has \
+                 replaced that file under the same name. Using it anyway.",
                 path.display(),
                 expected.file_name,
                 expected.size_bytes,
@@ -1474,7 +1517,13 @@ fn build_args(
         LaunchSource::OllamaBlob(path) | LaunchSource::CachedFile(path) => {
             vec!["-m".to_string(), path.display().to_string()]
         }
-        LaunchSource::HuggingFace(hf_spec) => vec!["-hf".to_string(), hf_spec.to_string()],
+        LaunchSource::HuggingFace { spec, file } => {
+            let mut args = vec!["-hf".to_string(), spec.to_string()];
+            if let Some(file) = file {
+                args.extend(["--hf-file".to_string(), file.to_string()]);
+            }
+            args
+        }
     };
     args.extend([
         "--alias".to_string(),
@@ -1484,7 +1533,8 @@ fn build_args(
         "--parallel".to_string(),
         configured_parallel().to_string(),
         "--jinja".to_string(),
-        // `--no-webui` is deprecated on b11429 ("use --ui/--no-ui"). A pin that
+        // `--no-webui` is deprecated since b11429 ("use --ui/--no-ui") and still
+        // only an alias at b12977. A pin that
         // drops the alias would fail at argv parse on every start, and self-heal
         // only drops the optional acceleration flags, so it would not recover.
         "--no-ui".to_string(),
@@ -1585,8 +1635,11 @@ enum Arity {
 /// `--models-*`, `--props`, `--api-*`, `--ssl-*`, `--rpc`, `--reuse-port`,
 /// `--context-shift` (it would truncate an over-long prompt silently instead of
 /// rejecting it, which is the very failure the Ollama provider was fixed for),
-/// `--spec-draft-model`/`--spec-draft-hf` (another model file or download), and
-/// anything `--host`/`--port`.
+/// `--spec-draft-model`/`--spec-draft-hf` (another model file or download),
+/// `--hf-file` (the catalog names its own file), anything `--host`/`--port`,
+/// and the flags b12977 added that reach past the loopback or the key:
+/// `--connect`, `--connect-code`, `--allow-unauthenticated-tools` and
+/// `--media-allow-private-urls`.
 const ALLOWED_EXTRA_FLAGS: &[(&[&str], Arity)] = &[
     (&["-t", "--threads"], Arity::One),
     (&["-tb", "--threads-batch"], Arity::One),
@@ -1695,7 +1748,8 @@ fn canonical_flag(flag: &str) -> String {
 /// swallow.
 ///
 /// `--flag=value` is passed on as two tokens: b11429 accepts no `=` form at
-/// all (`--threads=8` is "error: invalid argument: --threads=8", exit 1), so
+/// all (`--threads=8` is "error: invalid argument: --threads=8", exit 1), and
+/// b12977's argument parser is unchanged, so
 /// forwarding it verbatim failed every launch — and the argument error then
 /// tripped the self-heal that switches speculative decoding off for the rest
 /// of the process. A flag whose value is missing or not one it takes is
@@ -2659,7 +2713,7 @@ impl LlamaSidecar {
             &binary,
             &cache_dir,
             &model,
-            LaunchSource::HuggingFace(source.hf_spec),
+            LaunchSource::hugging_face(&source),
             port,
             ctx_size,
         )?;
@@ -2677,7 +2731,7 @@ impl LlamaSidecar {
     async fn retry_partial_huggingface_download_once(&self) -> Result<bool> {
         let mut inner = self.inner.lock().await;
         if inner.partial_download_restart_attempted
-            || !matches!(inner.launch_source, Some(LaunchSource::HuggingFace(_)))
+            || !matches!(inner.launch_source, Some(LaunchSource::HuggingFace { .. }))
         {
             return Ok(false);
         }
@@ -2718,7 +2772,7 @@ impl LlamaSidecar {
             &binary,
             &cache_dir,
             &model,
-            LaunchSource::HuggingFace(source.hf_spec),
+            LaunchSource::hugging_face(&source),
             port,
             ctx_size,
         )?;
@@ -2928,7 +2982,46 @@ mod tests {
     }
 
     fn hf(spec: &str) -> LaunchSource {
-        LaunchSource::HuggingFace(spec.to_string())
+        LaunchSource::HuggingFace {
+            spec: spec.to_string(),
+            file: None,
+        }
+    }
+
+    /// The desktop packages the build `fetch-llama-server.js` downloads, and the
+    /// sidecar logs, reports and documents [`LLAMA_SERVER_BUILD`]. Nothing else
+    /// ties the two together, so a bump that moved only one would ship a binary
+    /// the status route and `NOTICE` misname. Every asset name must be built
+    /// from the same constant, so a digest cannot stay pinned to an older
+    /// build's file name.
+    #[test]
+    fn the_desktop_fetch_script_pins_the_same_build() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/desktop/scripts/fetch-llama-server.js");
+        let script = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .replace("\r\n", "\n");
+        let pinned = script
+            .lines()
+            .find_map(|line| line.strip_prefix("const LLAMA_BUILD = '"))
+            .and_then(|rest| rest.strip_suffix("';"))
+            .expect("fetch-llama-server.js has no `const LLAMA_BUILD = '...';` line");
+        assert_eq!(pinned, LLAMA_SERVER_BUILD);
+
+        let digests = script
+            .split_once("const ASSET_SHA256 = {")
+            .and_then(|(_, rest)| rest.split_once("};"))
+            .map(|(table, _)| table)
+            .expect("fetch-llama-server.js has no ASSET_SHA256 table");
+        let names: Vec<&str> = digests
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with('['))
+            .collect();
+        assert_eq!(names.len(), 5, "{names:?}");
+        for name in names {
+            assert!(name.starts_with("[`llama-${LLAMA_BUILD}-bin-"), "{name}");
+        }
     }
 
     fn blob_path(dir: &Path, digest: &str) -> PathBuf {
@@ -3315,6 +3408,67 @@ mod tests {
         assert_eq!(launch_source_for(&source), LaunchSource::CachedFile(cached));
     }
 
+    /// A catalog model downloads the exact file the catalog pins, by name.
+    /// From b12977 llama.cpp matches the `-hf` tag only as a whole token
+    /// (#31620), so `:Q4_0` alone no longer finds `gemma-4-31B_q4_0-it.gguf`
+    /// and every first Gemma 4 launch would fail with "no GGUF files found".
+    #[test]
+    fn catalog_models_download_their_pinned_file_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_path = tmp.path().to_string_lossy().into_owned();
+        let _guard = env_lock::lock_env([
+            ("OLLAMA_MODELS", Some(tmp_path.as_str())),
+            ("LLAMACPP_ENABLE_THINKING", None),
+            ("LLAMACPP_PARALLEL", None),
+            ("LLAMACPP_EXTRA_ARGS", None),
+        ]);
+        for (name, spec, file) in [
+            (
+                "gemma4-31b",
+                "google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0",
+                "gemma-4-31B_q4_0-it.gguf",
+            ),
+            (
+                "qwen3.8-27b",
+                "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M",
+                "Qwen3.8-27B-Q4_K_M.gguf",
+            ),
+        ] {
+            let (_, source) = crate::providers::llamacpp::resolve_chat_model_source(name).unwrap();
+            let launch = launch_source_for(&source);
+            assert_eq!(
+                launch,
+                LaunchSource::HuggingFace {
+                    spec: spec.to_string(),
+                    file: Some(file.to_string()),
+                },
+                "{name}"
+            );
+            let args = build_args(&launch, name, 12345, 65_536, &options());
+            let at = args.iter().position(|arg| arg == "-hf").unwrap();
+            assert_eq!(
+                &args[at..at + 4],
+                ["-hf", spec, "--hf-file", file],
+                "{name}: {args:?}"
+            );
+        }
+    }
+
+    /// A raw `owner/repo:QUANT` spec pins no file, so llama.cpp's own tag
+    /// search picks it, as it always has.
+    #[test]
+    fn raw_specs_leave_the_file_to_the_tag_search() {
+        let _guard = env_lock::lock_env([
+            ("LLAMACPP_ENABLE_THINKING", None::<&str>),
+            ("LLAMACPP_PARALLEL", None),
+            ("LLAMACPP_EXTRA_ARGS", None),
+        ]);
+        let source = ModelSource::huggingface("owner/repo:Q4_K_M");
+        assert_eq!(LaunchSource::hugging_face(&source), hf("owner/repo:Q4_K_M"));
+        let args = build_args(&hf("owner/repo:Q4_K_M"), "raw", 12345, 65_536, &options());
+        assert!(!args.iter().any(|arg| arg == "--hf-file"), "{args:?}");
+    }
+
     #[test]
     fn parse_ollama_name_applies_registry_defaults() {
         assert_eq!(
@@ -3479,7 +3633,7 @@ mod tests {
             args.iter().filter(|arg| arg.as_str() == "--port").count(),
             1
         );
-        // b11429 deprecates `--no-webui` in favour of `--no-ui`.
+        // b11429 deprecated `--no-webui` in favour of `--no-ui`.
         assert!(joined.contains("--no-ui"));
         assert!(!joined.contains("--no-webui"));
         assert!(joined.contains("--no-slots"));
@@ -3775,8 +3929,8 @@ mod tests {
     /// Only an error in one of the optional flags switches them off. Any argv
     /// error used to, process-wide and for good, so a typo in
     /// `LLAMACPP_EXTRA_ARGS` cost speculative decoding until a restart even
-    /// after it was fixed. The two error shapes are b11429's own, captured from
-    /// the pinned binary.
+    /// after it was fixed. The two error shapes were captured from the b11429
+    /// binary; b12977 prints them from the same, unchanged code.
     #[test]
     fn only_an_optional_flag_error_switches_the_optional_flags_off() {
         assert_eq!(
@@ -3872,6 +4026,19 @@ mod tests {
             "-hf evil/model",
             "--chat-template-kwargs {}",
             "--reuse-port",
+            // Added by b12977: a peer-to-peer tunnel to the server, server
+            // tools and MCP without an API key on a non-loopback address, the
+            // web UI's agent mode, and two switches that let the server fetch
+            // private addresses.
+            "--connect",
+            "--connect-code 123456",
+            "--allow-unauthenticated-tools",
+            "--ui-agent",
+            "--media-allow-private-urls",
+            "--ui-mcp-proxy-allow-private-urls",
+            // The catalog's own `--hf-file` is Biorouter's, never the user's.
+            "--hf-file other.gguf",
+            "-hff other.gguf",
         ] {
             assert_eq!(
                 sanitize_extra_args(refused),
@@ -3893,6 +4060,11 @@ mod tests {
 
         for (allowed, expected) in [
             ("--threads 8", vec!["--threads", "8"]),
+            // New in b12977, and a `--spec-*` sizing knob like the others.
+            (
+                "--spec-draft-n-ubatch 256",
+                vec!["--spec-draft-n-ubatch", "256"],
+            ),
             ("-ngl -1", vec!["-ngl", "-1"]),
             ("--n-gpu-layers 99", vec!["--n-gpu-layers", "99"]),
             ("--flash-attn on", vec!["--flash-attn", "on"]),
@@ -3960,6 +4132,10 @@ mod tests {
             "LLAMA_ARG_TOOLS",
             "LLAMA_ARG_HOST",
             "LLAMA_ARG_UI_MCP_PROXY",
+            // b12977's `--connect` and `--allow-unauthenticated-tools`.
+            "LLAMA_ARG_CONNECT",
+            "LLAMA_ARG_ALLOW_UNAUTHENTICATED_TOOLS",
+            "LLAMA_ARG_HF_FILE",
             "LLAMA_API_KEY",
             "llama_arg_tools",
             "HF_TOKEN",

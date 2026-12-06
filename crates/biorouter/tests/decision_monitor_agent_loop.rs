@@ -505,6 +505,7 @@ impl Provider for Llm {
             tier: Default::default(),
             runs_locally: true,
             institutions: Vec::new(),
+            live_model_catalogue: false,
         }
     }
 

@@ -100,8 +100,23 @@ any fix is reverted.
   `debian:bookworm-slim`), BioRouterBench images (`biorouterbench-*`, `bb*-local`, pinned for
   reproducibility), a running Crew lab container, or small identity volumes.
 - **Safe without asking:** `docker image prune -f` (dangling only) and
-  `docker builder prune -a -f --filter until=168h` (build cache older than 7 days). The guard runs
-  only these, with `--docker`. A builder prune freed 15.8 GB on 2026-10-25.
+  `docker builder prune -a -f --filter until=168h` (build cache unused for 7 days). A builder prune
+  freed 15.8 GB on 2026-10-25.
+- **The containerd image store ignores that filter.** Docker 29.5.3 here uses it (`docker info`
+  shows driver-type `io.containerd.snapshotter.v1`). On 2026-12-05 and 06 every filtered builder
+  prune (`until=168h`, and one with an `id=` filter) freed 0 B, while `docker builder prune -f`
+  freed 5.9 GB. That plain prune removes every unused record no image shares, whatever its age,
+  recent ones too. It never touches volumes, images or records a running build holds. Leave `-a`
+  off it: `-a` adds records shared with images, whose space the images keep, and the Dockerfile
+  frontend, which the next build downloads again.
+- **What the guard runs with `--docker`:** the image prune and the filtered builder prune. Then it
+  reads `docker system df -v`, and if the filtered prune freed nothing, at least 1 GiB
+  (`--docker-fallback-gib`) of cache unused for 7 days is still reclaimable, and no docker build is
+  running, it runs `docker builder prune -f`. Each log line says which prune ran and what it freed.
+  It runs nothing else, and nothing on containers or volumes.
+- **`docker system df` counts only cache no image shares as reclaimable,** which is what a builder
+  prune can free. `docker buildx du` also counts cache shared with images. After the 2026-12-06
+  prune, 24 records (2.2 GB) stayed, all shared, and `docker system df` reported 0 B reclaimable.
 - **By hand, under the 2026-11-17 approval:** your own campaign's test containers stopped for more
   than a day, its unused test images older than three days, and its ad-hoc test volumes, matched
   against the names your campaign gave them. Anything you cannot prove is yours: ask.
@@ -158,8 +173,47 @@ the internal disk runs low (2026-11-10). Other external disks need the owner's w
 - **Do not trust `df` on the exFAT disk;** it has reported the same free space for a copy that
   succeeded and one that hit "no space left". A failed write is the real signal.
 - **Never move** what a live lane or a pinned path uses (a released-binaries folder an install
-  matrix points at), and never carry credential files (`secrets.yaml`, `.env`, keys) to the
-  external disk. Delete those copies first, or ask.
+  matrix points at), and never carry credential files to the external disk. Delete those copies
+  first, quarantine them on the internal disk, or ask. Never pass `--allow-secrets` without the
+  owner's word.
+- **What cold-store refuses as a credential file** (`credential_scan` in the script):
+  - By name, anywhere, even in a cache: sign-in state (`.claude.json` and its backups such as
+    `.claude/backups/.claude.json.backup.*`, `.credentials.json`, `auth.json`, `.netrc`,
+    `.pgpass`, `.git-credentials`, `user-action-key.json`), keychain and keyring stores, and
+    `live-test.env`.
+  - By name, outside a public package or tool cache: `.env`, `.env.*` and `*.env` (not
+    `.env.example`, `.env.sample` or `.env.template`), `secrets.yaml`, `credentials` (and
+    `.json`, `.toml`, `.yaml`, `.db`), `access_tokens.db`, SSH keys and their `.pub`, `*.pem`,
+    `*.key`, `*.p12`, `*.pfx`, `*.keystore`, `.npmrc`, `.pypirc`. A backup suffix
+    (`.bak-20261104`, `.orig`, `~`) does not hide one. `node_modules`, `site-packages`, any folder holding `pyvenv.cfg`, `.cargo/registry`,
+    Go's `pkg/mod`, hermit's `pkg` and any `*cache*` folder ship such files publicly (certifi's
+    `cacert.pem`, cmake's `Windows_TemporaryKey.pfx`), so there they are printed as `public`
+    and let through. `credentials.py` package source matches no name.
+  - By key name: a JSON, YAML or TOML file (UTF-8 or UTF-16) under 1 MiB in a config, profile,
+    electron, home or provider folder, or in a tool's sign-in folder (`.aws`, `.azure`, `.kube`,
+    `.docker`, `.gnupg`, `.ssh`, `gcloud`, `.claude`, `.codex`, `.gemini`, `gh`, where even a
+    cache such as `~/.aws/sso/cache` is read), or named like `settings.json`, `config.yaml`,
+    `hosts.yml` or an MCP server list (`.mcp.json`, `mcp.json`), with a key whose name holds
+    secret, token, password, passwd, api key(s), access key(s), private key(s), session key(s),
+    userActionKey, auth, oauth, credential or bearer, at any depth, and a non-empty string value
+    or a list holding one (`tokens: [...]`). Any string under a map of secrets counts too
+    (`tokens.github`, `api_keys.openai`).
+    Empty, null, boolean and number values do not count, nor does a key that names or locates a
+    secret (`*_name`, `*_url`, `*_path`, `*_env`, `*_type`, `*_id`), nor an environment
+    variable's name in a list (`configured_secrets: [OPENAI_API_KEY]`; a name is two or more
+    capital words joined by `_`). Package manifests and lockfiles are not read, and the scan never
+    enters `node_modules`, `target`, `.git`, venvs or caches, so a large tree stays fast.
+    The scan reads key names, not meaning, so text saved as YAML in a config folder (a browser
+    page snapshot whose label says "Shiba Token") can be refused; read its key paths, then
+    quarantine it or ask.
+  - The same rules for every member of a tar or zip archive in the source, or given as the
+    source; an archive that cannot be read is refused.
+  - The refusal prints file paths and key paths only, never a value. A key name that may itself be
+    a credential (a token prefix such as `sk-` or `ghp_`, more than 40 characters, or a mix of
+    cases and digits as random as a token) is shown as `<N-char key>`.
+    `cold-store.py --scan-only <path>` runs this check alone, with no destination, and exits 1
+    when it finds anything. Run it on archive files, not on a folder listing that also names
+    macOS `._*` sidecar files: those are not archives and are refused as unreadable.
 - **Git bundles and WIP patches move here instead of being deleted.** A bundle can be the only copy
   of a force-deleted branch.
 - macOS ships openrsync, which rejects rsync 3 flags such as `--info=progress2`; another reason to

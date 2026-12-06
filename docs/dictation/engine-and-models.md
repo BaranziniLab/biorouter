@@ -759,7 +759,7 @@ grep -o 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo | sort -u
 `BIOROUTER_DICTATION_WORKER` (env only) names another worker binary that speaks protocol 1. That is how a CUDA or Vulkan worker, or the O-11 helper, would arrive later without callers changing. A desk check of a later Vulkan worker for Windows and Linux [R upstream source and issue trackers] set these rules for it:
 
 1. It is a separate, dynamically linked executable with its own ggml library set, built from whisper.cpp's vendored ggml. `GGML_BACKEND_DL` requires shared ggml [R upstream `ggml/src/CMakeLists.txt`], so it cannot load into the static engine.
-2. It never shares a folder or a pin with `llama-server`. `llama-server` b11429 carries ggml 0.26.0 and the pin carries 0.28.0; both declare backend API version 3, so the loader would accept them, but the operation numbering differs, so graphs would compute the wrong operations with no error [R upstream headers].
+2. It never shares a folder or a pin with `llama-server`. `llama-server` b12977 carries ggml 1.2.0 (b11429, the pin before it, carried 0.26.0) and the whisper.cpp pin carries 0.28.0; all of them declare backend API version 3, so the loader would accept them, but the operation numbering differs (ggml 1.2.0 no longer has `GGML_OP_ADD1`, for one), so graphs would compute the wrong operations with no error [R upstream headers].
 3. It loads backend modules from an explicit path, never with `ggml_backend_load_all()`, which also searches the current directory [R upstream].
 4. It allows only discrete GPUs by default, because on integrated GPUs the decode steps were slower than the CPU in public reports [R], and it falls back to the CPU on any device error.
 

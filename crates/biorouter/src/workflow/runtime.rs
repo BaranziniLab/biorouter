@@ -375,7 +375,7 @@ pub async fn install_prepared(
         let target = SeedTarget {
             session_id: session_id.to_string(),
             kind: SeedTargetKind::Chat,
-            mode: agent.config.biorouter_mode,
+            mode: agent.mode(),
             enforced,
             bound_tier,
         };

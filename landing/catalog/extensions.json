@@ -11099,122 +11099,6 @@
       ]
     },
     {
-      "id": "gptragent",
-      "display_name": "GptrAgent",
-      "manifest_name": "gptragent",
-      "repository": "Broccolito/gptr",
-      "group": "tools",
-      "version": "1.3.1",
-      "status": "superseded_by:gptr",
-      "aliases": [
-        "gptr"
-      ],
-      "renamed_locally_to": "gptr",
-      "job": "r.live-session",
-      "role": "tool",
-      "source": {
-        "origin": "in-house",
-        "upstreams": [
-          {
-            "kind": "package",
-            "repo": "Broccolito/gptr",
-            "display": "gptr",
-            "url": "https://github.com/Broccolito/gptr",
-            "path": null,
-            "commit": null,
-            "version": ">=1.0",
-            "licence": "Apache-2.0",
-            "copyright": null,
-            "copyright_note": "the Baranzini Lab's own work; its copyright holder is Baranzini Lab, University of California, San Francisco; licence read at main; the licence file names no copyright holder",
-            "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
-            "people": [],
-            "use": [
-              "dependency"
-            ],
-            "what": "the person's own gptr R package, reached over its MCP endpoint; not bundled",
-            "files": [],
-            "via": null,
-            "upstream_notice": false,
-            "owner": "lab",
-            "taken": null
-          }
-        ],
-        "ideas_from": [],
-        "data_and_services": [],
-        "references": [],
-        "refused_sources": [],
-        "changes": null,
-        "built_with": null,
-        "content_moved_to": "gptr"
-      },
-      "licence": "Apache-2.0",
-      "privacy": "public",
-      "affiliation": null,
-      "bundled_skills": [
-        {
-          "name": "gptr-live-r",
-          "job": "r.live-session.tool-usage",
-          "method_skill": "r-scripting"
-        }
-      ],
-      "overlaps_builtin": [
-        {
-          "builtin": "Developer",
-          "boundary": "the Developer shell starts a fresh R process; gptr Agent works in the R session the person already has open, with its objects in memory"
-        }
-      ],
-      "distinct_from": [],
-      "history": [
-        {
-          "version": "0.1.0",
-          "date": "2026-11-22",
-          "note": "first release: live R session bridge on gptr",
-          "origin": "in-house",
-          "licence": "Apache-2.0"
-        },
-        {
-          "version": "0.1.1",
-          "date": "2026-11-22",
-          "note": "reports a reused gptr server's real mode and tools, states the edits mode exactly, one floor (gptr 1.0; plan mode 1.2), and says which side is behind on a format mismatch",
-          "origin": "in-house",
-          "licence": "Apache-2.0"
-        },
-        {
-          "version": "0.1.2",
-          "date": "2026-11-22",
-          "note": "the plan-mode overview lists the session's objects on gptr 1.2.0, not the empty scratch environment each call runs in",
-          "origin": "in-house",
-          "licence": "Apache-2.0"
-        },
-        {
-          "version": "1.3.1",
-          "date": "2026-11-28",
-          "note": "the bridge moved into the gptr package repository (Broccolito/gptr) and is released with gptr, under gptr's version; 1.3.1 corrects the permission mode wording of the attach helper and the setup message (serving with no mode named takes gptr's default, auto from gptr 1.3.0, not read-only) and credits the lab in NOTICE: Made by the Baranzini Lab (Wanjun Gu, UCSF)",
-          "origin": "in-house",
-          "licence": "Apache-2.0"
-        }
-      ],
-      "summary": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Any model can use it. When your session holds private data, use a private model. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv.",
-      "keywords": [
-        "MCP",
-        "R",
-        "Live session",
-        "gptr"
-      ],
-      "release": {
-        "tag": "v1.3.1",
-        "asset": "gptragent.brxt",
-        "sha256": "446e76bf8aa981334e6d7d0bbe4756be3e0455570b18c9fb72e97c4943b90c80"
-      },
-      "contributors": [
-        {
-          "name": "Wanjun Gu",
-          "affiliation": "Baranzini Lab, UCSF",
-          "role": "author"
-        }
-      ]
-    },
-    {
       "id": "gptr",
       "display_name": "gptr",
       "manifest_name": "gptr",
@@ -11317,13 +11201,13 @@
         },
         {
           "version": "1.5.0",
-          "date": "2026-12-05",
-          "note": "Published the public gptr bridge as a named prerelease, with both the stable and versioned BRXT assets.",
+          "date": "2026-12-06",
+          "note": "Released with gptr 1.5.0 as gptr.brxt on gptr's own v1.5.0 release, which is GitHub Latest; the bundle's name and entry point are gptr (the bridge prereleases started gptragent).",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
       ],
-      "summary": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Any model can use it. When your session holds private data, use a private model. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv. Replaces GptrAgent.",
+      "summary": "Work inside an R session you already have open. Biorouter inspects, analyses, plots and fixes objects in memory through gptr, without reloading data, and every call passes gptr's permission settings. Any model can use it. When your session holds private data, use a private model. 3 tools and a bundled gptr-live-r skill. Needs R with the gptr package (1.0 or later) and uv.",
       "keywords": [
         "MCP",
         "R",
@@ -11331,10 +11215,9 @@
         "gptr"
       ],
       "release": {
-        "tag": "bridge-v1.5.0",
+        "tag": "v1.5.0",
         "asset": "gptr.brxt",
-        "sha256": "aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696",
-        "legacy_tag": "Named bridge prereleases use bridge-vX.Y.Z to preserve the legacy GitHub Latest route."
+        "sha256": "7cf1d5ee4643c622868b22d90c439580c24562abe78e54aff8e8e8a6251d4307"
       },
       "contributors": [
         {

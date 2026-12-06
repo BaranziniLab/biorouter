@@ -999,7 +999,7 @@ async fn authorize_poll(
     observation: &Observation,
 ) -> Result<(CallCapability, String), Poll> {
     let tool = observation.tool.as_str();
-    let mode = agent.config.biorouter_mode;
+    let mode = agent.mode();
     if matches!(
         mode,
         crate::config::BioRouterMode::Approve | crate::config::BioRouterMode::Chat

@@ -545,6 +545,18 @@ panel both render (its suite is `codingAgentControls.test.tsx`). A fix to the
 `signed_in_with_api_key` copy therefore cannot land on one screen and not the other. The
 words of first run are in `onboarding/copy.ts`, which the tests import.
 
+Every installed agent's panel also carries an **Update** button (`UpdateButton` in
+`codingAgentControls.tsx`), in each state where the CLI was found. It sends
+`POST /coding_agents/{provider}/update` with `userActionHeaders()`, shows the daemon's one-line
+summary under the row (`role="status"`), then re-reads the status. In a `biorouter serve` browser
+(`isBrowserSurface()`) it is disabled, with the reason in its tooltip, because the daemon cannot
+check a person's proof there. The model menu reads a coding agent's list from
+`GET /coding_agents/{provider}/catalog` (`listModelsForProvider` in
+`settings/models/modelInterface.ts`, shared by the model menu, the default worker picker and
+Crew's task picker), and shows the catalog's one-line note under the model field when the list is
+not the account's own. See
+[the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
+
 - **An institutional gateway's row is the selector** (FR-R1-6, FR-S-6). A Versa row that is not
   set up opens `InstitutionalSetupCard` in place for its own gateway (`INSTITUTIONAL_SETUP_FLAVOR`,
   the form's own table of the rows it sets up); a configured one is chosen on a click like any

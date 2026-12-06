@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  codingAgentCatalogNote,
   fetchModelsForProviders,
+  listModelsForProvider,
   modelSupportedInputMimeTypes,
   modelSupportsVision,
   resolveKnownModelInfo,
 } from './modelInterface';
-import type { ProviderDetails, ProviderMetadata } from '../../../api';
+import type { CatalogRead, ProviderDetails, ProviderMetadata } from '../../../api';
 
 const metadata: ProviderMetadata = {
   name: 'versa_azure',
@@ -108,11 +110,13 @@ describe('model vision resolution', () => {
 });
 
 describe('provider catalogue defaults', () => {
+  /** A provider row. Copilot and Codex (and a Codex profile) read their list live, as the daemon says. */
   function provider(
     models: string[],
     defaultModel = 'recommended',
     name = 'example'
   ): ProviderDetails {
+    const live = name === 'github_copilot' || name.split('@', 1)[0] === 'codex';
     return {
       name,
       provider_type: 'Builtin',
@@ -122,8 +126,21 @@ describe('provider catalogue defaults', () => {
         name,
         default_model: defaultModel,
         known_models: models.map((name) => ({ name, context_limit: 128_000 })),
+        live_model_catalogue: live,
       },
     } as ProviderDetails;
+  }
+
+  function read(models: string[], overrides: Partial<CatalogRead> = {}): CatalogRead {
+    return {
+      models: models.map((id, index) => ({
+        id,
+        cliDefault: index === 0,
+        efforts: [],
+      })),
+      source: 'live',
+      ...overrides,
+    } as CatalogRead;
   }
 
   it('puts an available declared default first and preserves the remaining catalogue order', async () => {
@@ -214,31 +231,103 @@ describe('provider catalogue defaults', () => {
   });
 
   it.each(['codex', 'codex@work'])(
-    'prefers the %s account catalogue and its default over the bundled fallback',
+    'reads the %s list from the shared catalog, in its order, with where it came from',
     async (selector) => {
-      const getModels = vi.fn().mockResolvedValue(['account-default', 'account-other']);
+      const getModels = vi.fn();
+      const catalog = read(['account-default', 'account-other']);
+      const readCatalog = vi.fn().mockResolvedValue(catalog);
       const [result] = await fetchModelsForProviders(
         [provider(['bundled', 'bundled-other'], 'bundled', selector)],
-        getModels
+        getModels,
+        readCatalog
       );
 
       expect(result.models).toEqual(['account-default', 'account-other']);
-      expect(getModels).toHaveBeenCalledWith(selector);
+      expect(result.catalog).toBe(catalog);
+      expect(readCatalog).toHaveBeenCalledWith(selector);
+      expect(getModels).not.toHaveBeenCalled();
     }
   );
 
   it.each([
     ['unavailable', () => Promise.reject(new Error('CLI unavailable'))],
-    ['empty', () => Promise.resolve([])],
-  ])('uses the declared Codex fallback when its account catalogue is %s', async (_, response) => {
-    const getModels = vi.fn().mockImplementation(response);
+    ['empty', () => Promise.resolve(read([]))],
+  ])('uses the declared Codex list when the catalog is %s', async (_, response) => {
+    const readCatalog = vi.fn().mockImplementation(response);
     const [result] = await fetchModelsForProviders(
       [provider(['older', 'bundled'], 'bundled', 'codex')],
-      getModels
+      vi.fn(),
+      readCatalog
     );
 
-    expect(getModels).toHaveBeenCalledWith('codex');
+    expect(readCatalog).toHaveBeenCalledWith('codex');
     expect(result.models).toEqual(['bundled', 'older']);
     expect(result.error).toBeNull();
+  });
+
+  it('decides by the capability flag, never by the provider name', async () => {
+    // A Codex row whose daemon does not read the list live keeps its curated list.
+    const row = provider(['bundled', 'older'], 'bundled', 'codex');
+    row.metadata.live_model_catalogue = false;
+    const readCatalog = vi.fn();
+    const getModels = vi.fn();
+    const result = await listModelsForProvider(row, getModels, readCatalog);
+
+    expect(result.models).toEqual(['bundled', 'older']);
+    expect(readCatalog).not.toHaveBeenCalled();
+    expect(getModels).not.toHaveBeenCalled();
+
+    // Any other provider that declares the flag asks the account's models route.
+    const other = provider(['declared'], 'declared', 'some_gateway');
+    other.metadata.live_model_catalogue = true;
+    getModels.mockResolvedValue(['account-model']);
+    const live = await listModelsForProvider(other, getModels, readCatalog);
+    expect(live.models).toEqual(['account-model']);
+    expect(readCatalog).not.toHaveBeenCalled();
+  });
+});
+
+describe('codingAgentCatalogNote', () => {
+  const base = { models: [], source: 'live' } as unknown as CatalogRead;
+
+  it('says nothing about the account’s own list', () => {
+    expect(codingAgentCatalogNote('Codex', base)).toBeNull();
+    expect(codingAgentCatalogNote('Codex', { ...base, source: 'cached' })).toBeNull();
+  });
+
+  it('says why a list is not the account’s own, in one line', () => {
+    expect(
+      codingAgentCatalogNote('Codex', { ...base, source: 'previous', reason: 'signed_out' })
+    ).toBe('Codex is not signed in, so this is the list from your last sign-in.');
+    expect(
+      codingAgentCatalogNote('Codex', { ...base, source: 'bundled', reason: 'signed_out' })
+    ).toBe("Codex is not signed in, so this is Biorouter's built-in list.");
+    expect(
+      codingAgentCatalogNote('Codex', { ...base, source: 'bundled', reason: 'refreshing' })
+    ).toBe("Codex is still listing its models, so this is Biorouter's built-in list.");
+    expect(
+      codingAgentCatalogNote('Codex', { ...base, source: 'previous', reason: 'did_not_answer' })
+    ).toBe('Codex did not list its models, so this is the list from your last sign-in.');
+  });
+
+  it('prefers the daemon’s own sentence when it gave one', () => {
+    expect(
+      codingAgentCatalogNote('Codex', {
+        ...base,
+        source: 'bundled',
+        reason: 'did_not_answer',
+        detail: 'Codex is signed in with an API key.',
+      })
+    ).toBe('Codex is signed in with an API key.');
+  });
+
+  it('names the default the account does not offer, as the menu shows it', () => {
+    expect(
+      codingAgentCatalogNote(
+        'Codex',
+        { ...base, reason: 'owner_default_not_offered', ownerDefault: 'gpt-6.2-sol' },
+        (id) => id.toUpperCase()
+      )
+    ).toBe("GPT-6.2-SOL is not offered for this account, so Codex's own default is first.");
   });
 });

@@ -9,6 +9,9 @@ import InAppTerminalDock from '../InAppTerminalDock';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { InfoTip } from '../ui/info-tip';
 import { homeFolder, tildePath } from '../../utils/folderPath';
+import { isBrowserSurface } from '../../utils/surface';
+import { userActionHeaders } from '../../utils/userAction';
+import { codingAgentUpdate } from '../../api';
 import { agentCopy } from './copy';
 import {
   AGENT_COMMAND_CONFIG,
@@ -180,6 +183,15 @@ export interface CodingAgentControls {
   connectingProviderId: string | null;
   terminalFor: CodingAgentKind | null;
   setTerminalFor: (kind: CodingAgentKind | null) => void;
+  /**
+   * Run the vendor's own updater for this CLI (`codex update`, `claude update`).
+   * The request carries the user-action proof: the daemon refuses an update to
+   * anything else, so a model cannot start one through this route.
+   */
+  update: (agent: CodingAgentAvailability) => Promise<void>;
+  updatingProviderId: string | null;
+  /** What the last update of each CLI did, in one sentence from the daemon. */
+  updateSummaries: Record<string, string>;
 }
 
 /**
@@ -214,6 +226,8 @@ export function useCodingAgents(
   const [loadError, setLoadError] = useState<string | null>(null);
   const [connectingProviderId, setConnectingProviderId] = useState<string | null>(null);
   const [terminalFor, setTerminalFor] = useState<CodingAgentKind | null>(null);
+  const [updatingProviderId, setUpdatingProviderId] = useState<string | null>(null);
+  const [updateSummaries, setUpdateSummaries] = useState<Record<string, string>>({});
 
   // Ownership guard, as in LlamaServerInlineCard: `connect` awaits two config
   // writes and the surface can unmount between any two of them (onboarding
@@ -322,6 +336,34 @@ export function useCodingAgents(
     [connectingProviderId, onSuccess, upsert]
   );
 
+  const update = useCallback(
+    async (agent: CodingAgentAvailability) => {
+      if (updatingProviderId) return;
+      setUpdatingProviderId(agent.providerId);
+      let summary: string;
+      try {
+        // Not aborted when the surface unmounts: the daemon ends the updater's
+        // whole process group when a request is dropped, and stopping an
+        // installer halfway because a person left Settings would be worse than
+        // letting it finish.
+        const { data } = await codingAgentUpdate({
+          path: { provider: agent.providerId },
+          headers: await userActionHeaders(),
+          throwOnError: true,
+        });
+        summary = data?.summary || agentCopy.updateFailed;
+      } catch (error) {
+        summary = errorMessage(error, agentCopy.updateFailed);
+      }
+      if (!mountedRef.current) return;
+      setUpdatingProviderId(null);
+      setUpdateSummaries((current) => ({ ...current, [agent.providerId]: summary }));
+      // The version on the row moved, or did not: read it again.
+      await refresh(false);
+    },
+    [refresh, updatingProviderId]
+  );
+
   return {
     agents,
     isChecking,
@@ -332,6 +374,9 @@ export function useCodingAgents(
     connectingProviderId,
     terminalFor,
     setTerminalFor,
+    update,
+    updatingProviderId,
+    updateSummaries,
   };
 }
 
@@ -410,6 +455,67 @@ function RecheckButton({
 }
 
 /**
+ * Update the installed CLI with its own updater. Offered on every row whose CLI
+ * was found. In a `biorouter serve` browser no person can be proven, so the
+ * button says why it cannot work before it is touched (SD-8).
+ */
+function UpdateButton({
+  agent,
+  controls,
+}: {
+  agent: CodingAgentAvailability;
+  controls: CodingAgentControls;
+}) {
+  if (!agent.path) return null;
+  const inBrowser = isBrowserSurface();
+  const button = (
+    <Button
+      type="button"
+      variant="secondary"
+      onClick={() => void controls.update(agent)}
+      disabled={inBrowser || controls.updatingProviderId !== null || controls.isRechecking}
+      data-testid={`coding-agent-update-${agent.providerId}`}
+    >
+      {controls.updatingProviderId === agent.providerId ? agentCopy.updating : agentCopy.update}
+    </Button>
+  );
+  if (!inBrowser) return button;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span tabIndex={0} className="rounded-element biorouter-focus-surface">
+          {button}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="max-w-80 text-wrap">
+        {agentCopy.updateUnavailableInBrowser}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** What the last update did, in the daemon's one sentence. */
+function UpdateOutcome({
+  agent,
+  controls,
+}: {
+  agent: CodingAgentAvailability;
+  controls: CodingAgentControls;
+}) {
+  const summary = controls.updateSummaries[agent.providerId];
+  if (!summary) return null;
+  return (
+    <p
+      role="status"
+      className="break-words text-supporting text-text-muted"
+      data-testid={`coding-agent-update-outcome-${agent.providerId}`}
+    >
+      {summary}
+    </p>
+  );
+}
+
+/**
  * The per-state guidance for one agent — the body of the row, without its
  * heading or pill.
  *
@@ -466,7 +572,9 @@ export function CodingAgentBody({
           <Actions>
             <RecheckButton agent={agent} controls={controls} />
             <TerminalOption agent={agent} controls={controls} />
+            <UpdateButton agent={agent} controls={controls} />
           </Actions>
+          <UpdateOutcome agent={agent} controls={controls} />
           <EmbeddedTerminal agent={agent} controls={controls} />
         </div>
       );
@@ -487,7 +595,9 @@ export function CodingAgentBody({
           <Actions>
             <RecheckButton agent={agent} controls={controls} />
             <TerminalOption agent={agent} controls={controls} />
+            <UpdateButton agent={agent} controls={controls} />
           </Actions>
+          <UpdateOutcome agent={agent} controls={controls} />
           <EmbeddedTerminal agent={agent} controls={controls} />
         </div>
       );
@@ -497,26 +607,32 @@ export function CodingAgentBody({
     //    plan and account are on the version line above; there is nothing to explain.
     case 'signed_in_subscription':
       return (
-        <Actions>
-          <Button
-            type="button"
-            variant={primaryVariant}
-            onClick={() =>
-              onRetryConfiguration ? onRetryConfiguration() : void controls.connect(agent)
-            }
-            disabled={isRetrying || controls.connectingProviderId !== null || controls.isRechecking}
-            data-testid={`coding-agent-connect-${agent.providerId}`}
-          >
-            {isRetrying
-              ? agentCopy.checkingConfiguration
-              : onRetryConfiguration
-                ? agentCopy.retryConfiguration
-                : controls.connectingProviderId === agent.providerId
-                  ? agentCopy.connecting
-                  : agentCopy.use(agent.displayName)}
-          </Button>
-          <RecheckButton agent={agent} controls={controls} />
-        </Actions>
+        <>
+          <Actions>
+            <Button
+              type="button"
+              variant={primaryVariant}
+              onClick={() =>
+                onRetryConfiguration ? onRetryConfiguration() : void controls.connect(agent)
+              }
+              disabled={
+                isRetrying || controls.connectingProviderId !== null || controls.isRechecking
+              }
+              data-testid={`coding-agent-connect-${agent.providerId}`}
+            >
+              {isRetrying
+                ? agentCopy.checkingConfiguration
+                : onRetryConfiguration
+                  ? agentCopy.retryConfiguration
+                  : controls.connectingProviderId === agent.providerId
+                    ? agentCopy.connecting
+                    : agentCopy.use(agent.displayName)}
+            </Button>
+            <RecheckButton agent={agent} controls={controls} />
+            <UpdateButton agent={agent} controls={controls} />
+          </Actions>
+          <UpdateOutcome agent={agent} controls={controls} />
+        </>
       );
 
     // 5. The probe ran but could not be read. Telling a user who IS signed in to
@@ -536,7 +652,9 @@ export function CodingAgentBody({
           <Actions>
             <RecheckButton agent={agent} controls={controls} />
             <TerminalOption agent={agent} controls={controls} />
+            <UpdateButton agent={agent} controls={controls} />
           </Actions>
+          <UpdateOutcome agent={agent} controls={controls} />
           <EmbeddedTerminal agent={agent} controls={controls} />
         </div>
       );

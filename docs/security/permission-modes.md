@@ -198,6 +198,9 @@ To change modes mid-session, use the `/mode` command:
 - Approve: `/mode approve`
 - Chat: `/mode chat`
 
+`/mode` changes this session from its next tool call, and saves the mode as the default for
+sessions you start afterwards.
+
 To set the default mode, use `biorouter configure`:
 
 1. Run the following command:

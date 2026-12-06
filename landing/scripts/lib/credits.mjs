@@ -183,7 +183,6 @@ function skillLinks(row, commit) {
  */
 export const EXTENSION_NOTICE_PATHS = Object.freeze({
   gptr: 'mcp-bridge/NOTICE',
-  gptragent: 'mcp-bridge/NOTICE', // the superseded row keeps its links
 });
 
 function extensionLinks(row) {
@@ -247,9 +246,10 @@ export function buildCredits({ extensions, skills }) {
     skills: {},
   };
   for (const row of list(extensions?.items)) out.extensions[row.id] = creditsEntry(row, 'extensions');
-  const addition = skills?.appAddition;
+  // A pinned addition's links point at the commit its row was copied from.
+  const pinnedCommit = new Map(list(skills?.appAdditions).map((a) => [a.id, a.commit]));
   for (const row of list(skills?.items)) {
-    const commit = addition?.id === row.id ? addition.commit : skillsCommit;
+    const commit = pinnedCommit.get(row.id) ?? skillsCommit;
     out.skills[row.id] = creditsEntry(row, 'skills', { skillsCommit: commit });
   }
   return out;

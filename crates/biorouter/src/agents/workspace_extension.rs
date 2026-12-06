@@ -3691,9 +3691,10 @@ impl WorkspaceClient {
     /// agent.
     ///
     /// The mode that decides whether the *target's* turn raises confirmations is
-    /// the target agent's own `AgentConfig.biorouter_mode`, fixed when that
+    /// the target agent's own `AgentConfig.biorouter_mode`, set when that
     /// agent was created (`execution/manager.rs`'s `get_or_create_agent` reads
-    /// the global config **once**, at creation). Reading
+    /// the global config **once**, at creation) and changed since only by
+    /// `Agent::set_mode`. Reading
     /// `Config::global().get_biorouter_mode()` here instead judges the target by
     /// whatever the machine's mode happens to be *now*, and is wrong in both
     /// directions.
@@ -3713,7 +3714,7 @@ impl WorkspaceClient {
             return true;
         };
         match manager.peek_agent(target_session_id).await {
-            Some(agent) => mode_requires_approval(agent.config.biorouter_mode),
+            Some(agent) => mode_requires_approval(agent.mode()),
             // No live agent: its mode is not yet fixed, so there is nothing to
             // read. Take the conservative branch rather than minting one.
             None => true,
@@ -13837,9 +13838,9 @@ pub(crate) mod tests {
             .await
             .expect("agent");
         assert!(
-            !mode_requires_approval(agent.config.biorouter_mode),
+            !mode_requires_approval(agent.mode()),
             "this test needs a non-prompting default mode; got {:?}",
-            agent.config.biorouter_mode
+            agent.mode()
         );
         let allowed = send_prompt(
             &c,

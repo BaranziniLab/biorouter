@@ -1454,8 +1454,11 @@ impl Agent {
         // turn enforces anything (`Agent::begin_planning_turn`) — so the prompt
         // can never describe a gate this turn does not run. Read before the
         // toolshim branch below empties `tools`.
+        // One sample of the approval mode for this whole build, so the gate the
+        // prompt describes and the mode it names cannot straddle a change.
+        let biorouter_mode = self.config.biorouter_mode.get();
         let checklist_enforcement = crate::agents::planning_gate::enforcement_applies(
-            self.config.biorouter_mode,
+            biorouter_mode,
             is_subagent,
             bridge_replaces_tool_surface,
             tools.iter().map(|tool| tool.name.as_ref()),
@@ -1476,7 +1479,8 @@ impl Agent {
             .with_checklist_enforcement(checklist_enforcement)
             .with_todo_sidecar(todo_sidecar_offered)
             .with_enable_subagents(enable_subagents)
-            .with_prompt_variant(prompt_variant);
+            .with_prompt_variant(prompt_variant)
+            .with_biorouter_mode(biorouter_mode);
         let mut system_prompt = if crew_scoped {
             builder.build()
         } else {

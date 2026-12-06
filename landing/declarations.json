@@ -6,8 +6,7 @@
     {
       "id": "gptr-session-records",
       "used_by": [
-        "gptr",
-        "gptragent"
+        "gptr"
       ],
       "stores": [
         "**/gptr/mcp-serve/serve-*"

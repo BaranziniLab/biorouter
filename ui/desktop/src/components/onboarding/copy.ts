@@ -156,6 +156,28 @@ export const agentCopy = {
   checkingConfiguration: 'Checking configuration…',
   couldNotCheck: 'Could not check',
   tryAgain: 'Try again',
+  /** The vendor's own updater, run only after this button (a person's proof). */
+  update: 'Update',
+  updating: 'Updating…',
+  updateFailed: 'The update could not be started.',
+  /** Why Update cannot work in a `biorouter serve` browser, said before it is touched. */
+  updateUnavailableInBrowser:
+    'Updating needs the desktop app. On the server, run the command in a terminal.',
+  /** The model list's notes, worded the same in the model menu and `biorouter configure`. */
+  catalogLastSignIn: 'the list from your last sign-in',
+  catalogBuiltIn: "Biorouter's built-in list",
+  catalogSignedOut: (name: string, whose: string) =>
+    `${name} is not signed in, so this is ${whose}.`,
+  catalogDidNotAnswer: (name: string, whose: string) =>
+    `${name} did not list its models, so this is ${whose}.`,
+  catalogRefreshing: (name: string, whose: string) =>
+    `${name} is still listing its models, so this is ${whose}.`,
+  catalogDefaultNotOffered: (model: string, name: string) =>
+    `${model} is not offered for this account, so ${name}'s own default is first.`,
+  /** A row's mark: the CLI's own default, when another row leads. */
+  catalogCliDefault: (name: string) => `${name}'s default`,
+  /** A row's mark: the CLI names a newer model for this one. */
+  catalogOlder: 'Older',
 } as const;
 
 /** The key detector at the top of Public's API providers (`CommercialSetupCard`). */

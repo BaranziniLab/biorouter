@@ -1494,6 +1494,89 @@
         }
       }
     },
+    "/coding_agents/{provider}/catalog": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_catalog",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "A coding-agent provider (`codex`, `claude_code`) or one of its profiles (`codex@work`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask the CLI again even when the list Biorouter holds is fresh.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The models the CLI offers, where the list came from and why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a coding-agent provider, or one that does not read its list from the CLI"
+          },
+          "409": {
+            "description": "The CLI cannot be started"
+          }
+        }
+      }
+    },
+    "/coding_agents/{provider}/update": {
+      "post": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_update",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "The coding-agent provider whose CLI to update (`codex`, `claude_code`; a profile updates the same CLI)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the vendor's updater did, and the model list read after it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentUpdateResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "404": {
+            "description": "Not a coding-agent provider"
+          }
+        }
+      }
+    },
     "/config": {
       "get": {
         "tags": [
@@ -15813,6 +15896,114 @@
           }
         }
       },
+      "CatalogModel": {
+        "type": "object",
+        "description": "One model the CLI offers, in the shape every surface shares.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other names the CLI listed for the same id. Used only to find a typed\nalias's row; a typed alias is still sent as typed."
+          },
+          "cliDefault": {
+            "type": "boolean",
+            "description": "The CLI marks this row as its own default."
+          },
+          "defaultEffort": {
+            "type": "string",
+            "nullable": true
+          },
+          "displayName": {
+            "type": "string",
+            "nullable": true
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string",
+            "description": "The id sent to the CLI."
+          },
+          "upgrade": {
+            "type": "string",
+            "description": "The CLI names a newer model for this one. The row stays listed and is\nonly marked older.",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogRead": {
+        "type": "object",
+        "description": "What a read returns. The desktop and the CLI word `reason` themselves.",
+        "required": [
+          "models",
+          "source"
+        ],
+        "properties": {
+          "cliDefault": {
+            "type": "string",
+            "description": "The id the CLI marks as its own default, when the list says.",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "description": "A one-line reason the CLI's account cannot be used (an API-key sign-in),\nwritten by the provider. Never CLI output.",
+            "nullable": true
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogModel"
+            },
+            "description": "In picker order: see [`ordered`]."
+          },
+          "ownerDefault": {
+            "type": "string",
+            "description": "Biorouter's default for this provider.",
+            "nullable": true
+          },
+          "reason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogReason"
+              }
+            ],
+            "nullable": true
+          },
+          "refreshing": {
+            "type": "boolean",
+            "description": "A refresh is running behind this answer."
+          },
+          "signedIn": {
+            "type": "boolean",
+            "description": "`false` when the refresh found the CLI signed out, `true` for a list\nthat came from a signed-in answer, `None` when nothing says either.",
+            "nullable": true
+          },
+          "source": {
+            "$ref": "#/components/schemas/CatalogSource"
+          },
+          "versionLine": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogReason": {
+        "type": "string",
+        "enum": [
+          "refreshing",
+          "did_not_answer",
+          "signed_out",
+          "owner_default_not_offered"
+        ]
+      },
       "CatalogSkill": {
         "type": "object",
         "description": "One skill, as the interface and the model both see it.",
@@ -15931,6 +16122,15 @@
             "nullable": true
           }
         }
+      },
+      "CatalogSource": {
+        "type": "string",
+        "enum": [
+          "live",
+          "cached",
+          "previous",
+          "bundled"
+        ]
       },
       "CatalogView": {
         "type": "object",
@@ -16193,6 +16393,22 @@
             "items": {
               "$ref": "#/components/schemas/AgentAvailability"
             }
+          }
+        }
+      },
+      "CodingAgentUpdateResponse": {
+        "type": "object",
+        "required": [
+          "summary",
+          "report"
+        ],
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/UpdateReport"
+          },
+          "summary": {
+            "type": "string",
+            "description": "One plain sentence saying what happened."
           }
         }
       },
@@ -27253,6 +27469,10 @@
             },
             "description": "A list of currently known models with their capabilities"
           },
+          "live_model_catalogue": {
+            "type": "boolean",
+            "description": "The provider reads its model list from the account at run time (the\ncoding-agent CLIs, GitHub Copilot), so `known_models` is only its\nfallback. Pickers ask `GET /config/providers/{name}/models` for such a\nprovider instead of trusting `known_models`, and `biorouter configure`\nlists what the account offers.\n\nA capability, declared by the provider in its own module, so no surface\nkeeps a list of provider names that read their models live."
+          },
           "model_doc_link": {
             "type": "string",
             "description": "Link to the docs where models can be found"
@@ -32554,6 +32774,145 @@
           }
         }
       },
+      "UpdateOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The updater succeeded and this binary's version line changed.",
+            "required": [
+              "after",
+              "outcome"
+            ],
+            "properties": {
+              "after": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string",
+                "nullable": true
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater succeeded and this binary's version line did not change:\nit was already current, or the updater updated another install. The\nexit status and the version line cannot tell those two apart, so the\noutput tail is kept for the person to read.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "unchanged"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater exited with an error. Older CLIs have no `update`\nsubcommand and land here too.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "exitCode": {
+                "type": "integer",
+                "format": "int32",
+                "nullable": true
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater ran past [`UPDATE_TIMEOUT`] and was stopped.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "timed_out"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "busy"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "not_installed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the update did.",
+        "discriminator": {
+          "propertyName": "outcome"
+        }
+      },
       "UpdateProviderRequest": {
         "type": "object",
         "required": [
@@ -32580,6 +32939,48 @@
           },
           "session_id": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateReport": {
+        "type": "object",
+        "description": "What a door reports back.",
+        "required": [
+          "kind",
+          "providerId",
+          "displayName",
+          "command",
+          "result"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The command, as a person would type it."
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodingAgentKind"
+          },
+          "models": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogRead"
+              }
+            ],
+            "nullable": true
+          },
+          "path": {
+            "type": "string",
+            "description": "The binary the updater ran as, when it was found.",
+            "nullable": true
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/UpdateOutcome"
           }
         }
       },
