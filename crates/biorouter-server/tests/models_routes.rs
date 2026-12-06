@@ -45,9 +45,13 @@ enum Caller {
 async fn daemon() -> Router {
     let digest: [u8; 32] = <sha2::Sha256 as sha2::Digest>::digest(USER_KEY.as_bytes()).into();
     biorouter_server::auth::install_user_action_digest(Some(digest));
-    // As the daemon does at start: a setting written below drops the result an
-    // earlier test kept, so each test starts from Not checked.
+    // As the daemon does at start.
     biorouter::model_setup::observe_config_writes();
+    // Each test starts from Not checked. A setting written below does not
+    // always drop the result an earlier test kept: wiremock hands a pooled
+    // server back, so the address written can equal the one already saved,
+    // and an unchanged value is no change.
+    let _ = std::fs::remove_dir_all(biorouter::model_setup::store::Store::default().root());
     let state: Arc<AppState> = AppState::new().await.expect("app state");
     biorouter_server::routes::models::routes(state.clone())
         .merge(biorouter_server::routes::active_work::routes(state))
