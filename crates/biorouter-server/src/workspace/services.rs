@@ -176,6 +176,10 @@ fn requested_extensions(
             if biorouter::dictation::activation::is_dictionary_name(name) {
                 return Err(biorouter::dictation::activation::ENABLE_REFUSAL.to_string());
             }
+            // Model setup and Settings come only to the person's own chat, never from an agent.
+            if let Some(refusal) = biorouter::agents::person_tools::attach_refusal(name) {
+                return Err(refusal.to_string());
+            }
             lookup(name).ok_or_else(|| format!("unknown extension '{name}'"))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -1037,6 +1041,72 @@ mod tests {
         let _ = state.take_extension_loading_task(&started).await;
         let _ = state.agent_manager.remove_session(&started).await;
         let _ = state.session_manager().delete_session(&started).await;
+    }
+
+    /// Model setup and Settings come only to the person's own chat: a new chat that names
+    /// either, in any spelling, is refused with the capability's sentence before anything is
+    /// looked up, and no chat is started. Compared whole, because without the refusal this
+    /// configuration has no entry for either and the answer would be "unknown extension".
+    #[tokio::test]
+    async fn start_session_refuses_a_new_chat_that_names_model_setup_or_settings() {
+        use biorouter::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let state = crate::state::AppState::new().await.unwrap();
+        let services = ServerWorkspaceServices::new(state.clone());
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+
+        for (spelling, refusal) in [
+            ("models", MODELS_ATTACH_REFUSAL),
+            ("Model setup", MODELS_ATTACH_REFUSAL),
+            ("MODELS", MODELS_ATTACH_REFUSAL),
+            ("settings", SETTINGS_ATTACH_REFUSAL),
+            (" Settings ", SETTINGS_ATTACH_REFUSAL),
+        ] {
+            let err = services
+                .start_session(
+                    temp.path().to_path_buf(),
+                    Some(vec![spelling.to_string()]),
+                    Vec::new(),
+                    KbPrimaryChoice::Auto,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err, refusal, "{spelling:?}");
+        }
+        assert!(
+            user_chats_in(&state, &dir).await.is_empty(),
+            "a refused start still created a chat"
+        );
+    }
+
+    /// The same refusal at the resolution step itself, with a lookup that would find both:
+    /// the refusal is the name, not a missing entry.
+    #[test]
+    fn requested_extensions_refuses_model_setup_and_settings_by_name() {
+        let found = |name: &str| {
+            Some(ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            })
+        };
+        for (name, refusal) in [
+            (
+                "models",
+                biorouter::agents::person_tools::MODELS_ATTACH_REFUSAL,
+            ),
+            (
+                "settings",
+                biorouter::agents::person_tools::SETTINGS_ATTACH_REFUSAL,
+            ),
+        ] {
+            let err =
+                requested_extensions(Some(vec![name.to_string()]), found, Vec::new).unwrap_err();
+            assert_eq!(err, refusal, "{name}");
+        }
+        let kept = requested_extensions(Some(vec!["todo".to_string()]), found, Vec::new).unwrap();
+        assert_eq!(kept.len(), 1);
     }
 
     /// `start_session` kicks off an EAGER extension load in a background task

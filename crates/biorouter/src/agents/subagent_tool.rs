@@ -3813,20 +3813,37 @@ fn extension_labels<'a>(
     }
 }
 
-/// Workspace Control and Crew, which a spawn may neither add nor remove,
-/// because something else owns their lifecycle: a subagent is never given
-/// Workspace Control (`subagent_handler`'s strip, and dispatch refuses its
-/// tools to a subagent), and Crew reaches a chat only through a Crew grant or
-/// a Crew task. Returns why, for the refusal.
+/// Workspace Control, Crew, Model setup and Settings, which a spawn may
+/// neither add nor remove, because something else owns their lifecycle: a
+/// subagent is never given Workspace Control (`subagent_handler`'s strip, and
+/// dispatch refuses its tools to a subagent), Crew reaches a chat only through
+/// a Crew grant or a Crew task, and Model setup and Settings act for the person
+/// in their own chat only (a child's inherited roster drops them,
+/// [`drop_person_only_capabilities`]). Returns why, for the refusal.
 fn self_managed_capability(requested: &str) -> Option<&'static str> {
+    if let Some(capability) = crate::agents::person_tools::attach_refused_capability(requested) {
+        return Some(capability.subagent_refusal());
+    }
     let key = crate::agents::extension_manager::resolve_bundled_extension(requested)
         .map(|target| target.key())
         .unwrap_or_else(|| extension_request_key(requested, &[]));
     match key.as_str() {
         "workspace" => Some("Workspace Control is never given to a subagent"),
-        "crew" => Some("Crew comes to a chat only from a Crew grant or a Crew task"),
+        "crew" => Some(crate::agents::person_tools::PersonCapability::Crew.subagent_refusal()),
         _ => None,
     }
+}
+
+/// Model setup and Settings act for the person and come only to their own
+/// chat, so a child never inherits them from its parent's roster, whatever the
+/// spawn's `extensions` list says. A spawn that names either is refused before
+/// this ([`self_managed_capability`]); this covers the copy of the parent's
+/// roster every child starts from.
+fn drop_person_only_capabilities(task_config: &mut TaskConfig) {
+    task_config.extensions.retain(|config| {
+        !(config.is_capability()
+            && crate::agents::person_tools::attach_refused_capability(&config.key()).is_some())
+    });
 }
 
 /// [`resolve_child_extension_changes`] with what this machine has installed,
@@ -4399,6 +4416,7 @@ fn judge_child(
     // CLASSIFICATION its row is born with.
     task_config.privacy_tier = crate::privacy::floor(child_tier);
     narrow_child_extensions_by_name(&mut task_config, params);
+    drop_person_only_capabilities(&mut task_config);
     // `remove_extensions` and `add_extensions`, after the narrowing (so an add
     // survives an `extensions` list) and before the filter (so an added
     // extension is judged against the child's tier exactly as an inherited one).
@@ -11532,6 +11550,98 @@ decision_settings:
                     "{field} {name}: {refused}"
                 );
             }
+        }
+
+        /// Model setup and Settings act for the person in their own chat: a
+        /// spawn may neither add nor remove them, in any spelling, and a child
+        /// never inherits them from the chat's roster, not even when the
+        /// spawn's `extensions` list names everything the chat holds.
+        #[tokio::test]
+        async fn model_setup_and_settings_never_reach_a_subagent() {
+            for (field, name, why) in [
+                (
+                    "add_extensions",
+                    "models",
+                    "Model setup is never given to a subagent",
+                ),
+                (
+                    "add_extensions",
+                    "Model setup",
+                    "Model setup is never given to a subagent",
+                ),
+                (
+                    "remove_extensions",
+                    "models",
+                    "Model setup is never given to a subagent",
+                ),
+                (
+                    "add_extensions",
+                    "settings",
+                    "Settings is never given to a subagent",
+                ),
+                (
+                    "remove_extensions",
+                    "Settings",
+                    "Settings is never given to a subagent",
+                ),
+            ] {
+                for capability in [public_call(), private_call(), None] {
+                    let refused = resolve_spawn(
+                        ProviderTier::Private,
+                        vec![builtin_extension("developer")],
+                        json!({ "instructions": "x", field: [name] }),
+                        capability,
+                        &[installed(bundled(name), true)],
+                    )
+                    .await
+                    .unwrap_err();
+                    assert!(
+                        refused.contains("not switched per subagent") && refused.contains(why),
+                        "{field} {name}: {refused}"
+                    );
+                }
+            }
+
+            // The inherited roster: dropped, with or without an `extensions` list.
+            let inherited = vec![
+                builtin_extension("developer"),
+                bundled("models"),
+                bundled("settings"),
+            ];
+            for body in [
+                json!({ "instructions": "x" }),
+                json!({ "instructions": "x", "extensions": ["developer", "models", "settings"] }),
+            ] {
+                let child = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    body.clone(),
+                    private_call(),
+                    &[],
+                )
+                .await
+                .unwrap();
+                assert_eq!(names(&child.extensions), ["developer"], "{body}");
+            }
+
+            // `only_extensions` names from the chat's roster: refused at the tool entry, not
+            // left to start an empty child.
+            let refused = spawn_preset_refusal(
+                &params(json!({
+                    "instructions": "x",
+                    "preset": "only_extensions",
+                    "extensions": ["settings"],
+                })),
+                &inherited,
+            )
+            .expect("refused");
+            assert!(
+                refused
+                    .message
+                    .contains("Settings is never given to a subagent"),
+                "{}",
+                refused.message
+            );
         }
 
         /// Issue #42: an extension turned off in Settings (a persisted

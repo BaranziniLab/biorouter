@@ -2483,6 +2483,22 @@ fn add_extension_tier_refusal(
     }
 }
 
+/// `/agent/add_extension`'s refusal of Model setup or Settings without the person's proof: the
+/// capability's sentence and a 403, or `None` for any other name, or with the proof.
+fn unproven_person_capability_attach(
+    extension_name: &str,
+    headers: &axum::http::HeaderMap,
+) -> Option<ErrorResponse> {
+    let capability = biorouter::agents::person_tools::attach_refused_capability(extension_name)?;
+    if is_user_action(headers) {
+        return None;
+    }
+    Some(ErrorResponse {
+        status: StatusCode::FORBIDDEN,
+        message: capability.unproven_add_refusal()?.to_string(),
+    })
+}
+
 #[utoipa::path(
     post,
     path = "/agent/add_extension",
@@ -2544,6 +2560,13 @@ async fn agent_add_extension(
         crate::routes::dictionary::admit_dictionary_attach(&headers)
             .await
             .map_err(|(status, message)| ErrorResponse { status, message })?;
+    }
+    // Model setup and Settings act for the person in their own chat, so attaching either is
+    // the person's act: the chat's own switch carries the proof, and a caller holding only the
+    // daemon secret, which an agent's shell can read, is refused. The agent doors refuse both
+    // names outright (`person_tools::attach_refusal`).
+    if let Some(refusal) = unproven_person_capability_attach(&request.config.name(), &headers) {
+        return Err(refusal);
     }
     let agent = state.get_agent(request.session_id.clone()).await?;
 
@@ -4086,9 +4109,18 @@ pub(crate) const DIRECT_PERSON_TOOL_REFUSAL: &str = "crew__read and crew__change
 /// read wait on a card only a chat's turn can show. This route has no turn and no surface for
 /// a card (a card parked beneath it is declined at once), and it dispatches as Public and
 /// enforced, so it is refused here, whatever the chat, before anything is dispatched.
+///
+/// Model setup's and Settings' tools (`models__read`, `models__change`, `settings__read`,
+/// `settings__change`) are refused for the same reasons, each with its own sentence: their
+/// cards need a turn, and their reads are shaped by the capability a turn admits.
 fn direct_person_tool_refusal(tool_name: &str) -> Option<CallToolResponse> {
-    biorouter::crew::tool_host::PersonTool::from_name(tool_name).map(|_| CallToolResponse {
-        content: vec![Content::text(DIRECT_PERSON_TOOL_REFUSAL)],
+    use biorouter::agents::person_tools::PersonCapability;
+    let sentence = match PersonCapability::of_tool(tool_name)? {
+        PersonCapability::Crew => DIRECT_PERSON_TOOL_REFUSAL,
+        capability => capability.direct_call_refusal()?,
+    };
+    Some(CallToolResponse {
+        content: vec![Content::text(sentence)],
         structured_content: None,
         is_error: true,
         _meta: None,
@@ -7667,11 +7699,35 @@ mod gate_c_call_tool_tests {
             assert!(refused.is_error);
             assert_eq!(text_of(&refused), super::DIRECT_PERSON_TOOL_REFUSAL);
         }
+        for (tool, sentence) in [
+            (
+                "models__read",
+                biorouter::agents::person_tools::MODELS_DIRECT_CALL_REFUSAL,
+            ),
+            (
+                "models__change",
+                biorouter::agents::person_tools::MODELS_DIRECT_CALL_REFUSAL,
+            ),
+            (
+                "settings__read",
+                biorouter::agents::person_tools::SETTINGS_DIRECT_CALL_REFUSAL,
+            ),
+            (
+                "settings__change",
+                biorouter::agents::person_tools::SETTINGS_DIRECT_CALL_REFUSAL,
+            ),
+        ] {
+            let refused = super::direct_person_tool_refusal(tool).expect("refused");
+            assert!(refused.is_error, "{tool}");
+            assert_eq!(text_of(&refused), sentence, "{tool}");
+        }
         for other in [
             "crew__request",
             "crew__connections",
             "todo__write",
             "crew__",
+            "models__",
+            "settings__other",
         ] {
             assert!(
                 super::direct_person_tool_refusal(other).is_none(),
@@ -7686,6 +7742,72 @@ mod gate_c_call_tool_tests {
         let standing = handler.find("is_scoped_session(").expect("standing");
         let dispatch = handler.find("dispatch_direct_tool(").expect("dispatch");
         assert!(refusal < standing && standing < dispatch);
+    }
+}
+
+#[cfg(test)]
+mod person_capability_attach_tests {
+    //! `/agent/add_extension` attaches Model setup or Settings only on the person's proof,
+    //! which the chat's own switch carries; a caller holding only the daemon secret is refused
+    //! with the capability's sentence. Every other name, the Dictionary's included, keeps its
+    //! own rules.
+
+    use super::unproven_person_capability_attach;
+    use crate::routes::session::diverge_tests::{
+        install_test_user_action_key, TEST_USER_ACTION_KEY,
+    };
+    use axum::http::{HeaderMap, StatusCode};
+    use biorouter::agents::person_tools::{
+        MODELS_UNPROVEN_ADD_REFUSAL, SETTINGS_UNPROVEN_ADD_REFUSAL,
+    };
+
+    #[test]
+    fn model_setup_and_settings_attach_only_on_the_persons_proof() {
+        install_test_user_action_key();
+        let secret_only = HeaderMap::new();
+        let mut forged = HeaderMap::new();
+        forged.insert("X-User-Action", "not-the-key".parse().unwrap());
+        let mut proven = HeaderMap::new();
+        proven.insert("X-User-Action", TEST_USER_ACTION_KEY.parse().unwrap());
+
+        for (name, sentence) in [
+            ("models", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("Model setup", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+            ("Settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+        ] {
+            for headers in [&secret_only, &forged] {
+                let refused = unproven_person_capability_attach(name, headers).expect("refused");
+                assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
+                assert_eq!(refused.message, sentence, "{name}");
+            }
+            assert!(
+                unproven_person_capability_attach(name, &proven).is_none(),
+                "{name}: the person's own switch attaches it"
+            );
+        }
+        for other in ["developer", "todo", "crew", "dictionary"] {
+            assert!(
+                unproven_person_capability_attach(other, &secret_only).is_none(),
+                "{other} keeps its own rules"
+            );
+        }
+    }
+
+    /// The check runs after the caller may address the chat and before an agent is fetched
+    /// (which creates one), so a refused request leaves no agent behind.
+    #[test]
+    fn the_check_runs_before_an_agent_is_fetched() {
+        let handler =
+            crate::routes::body_of(include_str!("agent.rs"), "async fn agent_add_extension");
+        let reach = handler
+            .find("authorize_agent_control(")
+            .expect("the reach gate");
+        let check = handler
+            .find("unproven_person_capability_attach(")
+            .expect("the person capability check");
+        let agent = handler.find("state.get_agent(").expect("the agent fetch");
+        assert!(reach < check && check < agent);
     }
 }
 
