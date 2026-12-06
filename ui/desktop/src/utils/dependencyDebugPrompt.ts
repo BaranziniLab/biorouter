@@ -25,7 +25,9 @@ export type DependencyFailureKind =
   /** A `.brxt` extension bundle install or update. */
   | 'extension'
   /** A prerequisite check from a setup/build script run outside the app. */
-  | 'script';
+  | 'script'
+  /** A BAAM skill whose automatic update failed (docs/extensions/skill-updates.md). */
+  | 'skill';
 
 export interface DependencyFailure {
   kind: DependencyFailureKind;
@@ -194,6 +196,7 @@ const KIND_SUBJECT: Record<DependencyFailureKind, string> = {
   cli: 'the Biorouter command-line tool',
   extension: 'a Biorouter extension',
   script: 'a prerequisite for a Biorouter setup script',
+  skill: 'a Biorouter skill from BAAM',
 };
 
 /** Short label for the button/menu that launches the session. */
@@ -305,6 +308,8 @@ export function verifyCommand(failure: DependencyFailure): string {
       return 'biorouter --version';
     case 'extension':
       return 'uv sync';
+    case 'skill':
+      return 'biorouter skill update --check';
     case 'dependency':
     case 'script':
     default:

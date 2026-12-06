@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { PageHeader } from '../Layout/PageHeader';
 import { ReadableContent } from '../Layout/ReadableContent';
@@ -18,7 +18,7 @@ import {
   type RowActionItem,
 } from '../ui/row-actions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../ui/dropdown-menu';
-import { Plus, ChevronRight } from '../icons/app-icons';
+import { Plus, ChevronRight, MoreHorizontal } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import SkillItem from './SkillItem';
 import BuiltInBadge from '../ui/BuiltInBadge';
@@ -26,8 +26,8 @@ import AddSkillModal from './AddSkillModal';
 import CustomSkillModal from './CustomSkillModal';
 import BrowseSkillsModal from '../baam/BrowseSkillsModal';
 import { toastSuccess, toastError, toastInfo } from '../../toasts';
-import { removeSkillPackage } from '../../api';
-import type { CatalogBundle, CatalogSkill } from '../../api';
+import { installSkillPackage, removeSkillPackage } from '../../api';
+import type { CatalogBundle, CatalogSkill, SkillUpdatesOverview } from '../../api';
 import {
   keptOffNotice,
   movedChoicesNotice,
@@ -38,7 +38,25 @@ import {
 import { isBrowseQuery, rankCatalogEntries } from './searchCatalog';
 import { withoutStagingNonce } from './skillUtils';
 import { extensionDisplayName } from '../settings/extensions/extensionDisplayName';
-import { SKILLS_COPY } from './copy';
+import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
+import SkillUpdateHistoryDialog from './SkillUpdateHistoryDialog';
+import {
+  UpdateVersion,
+  WaitingActions,
+  rowWaits,
+  updateMenuItems,
+  waitingLine,
+  type RowUpdateHandlers,
+  type RowUpdates,
+} from './SkillUpdateControls';
+import {
+  applyWaitingSkillUpdates,
+  checkForSkillUpdates,
+  errorText,
+  restoreSkill,
+  setSkillUpdates,
+  useSkillUpdates,
+} from './skillUpdates';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
 import { useIsMobile } from '../../hooks/use-mobile';
@@ -89,6 +107,16 @@ export default function SkillsView() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Where each row came from, in the BAAM page's words; null until it arrives.
   const credits = useMarketplaceCredits();
+  // BAAM skill updates (docs/extensions/skill-updates.md): read again whenever the catalog
+  // moves, which every update run makes it do.
+  const updates = useSkillUpdates(catalog.generation);
+  const [reviewOnly, setReviewOnly] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const waitingIds = useMemo(() => new Set(updates.waiting), [updates.waiting]);
+  useEffect(() => {
+    // Nothing left to review: the filter has nothing to show, so it lets go.
+    if (reviewOnly && waitingIds.size === 0) setReviewOnly(false);
+  }, [reviewOnly, waitingIds]);
   // The side panel "Show provenance" opens an item's PROVENANCE.md in, the same panel and hook
   // History mounts. Never resizes the window: this is a settings page, not a workspace.
   const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
@@ -121,9 +149,16 @@ export default function SkillsView() {
     // whether the WHOLE query occurred inside one field (QA finding F5).
     // `typeahead`: the word being typed matches the start of a name, so `gg` finds
     // `ggplot` instead of a "No matching skills" that reads as broken (V3-23).
-    const visible = rankCatalogEntries(entries, searchTerm, { typeahead: true }).hits.map(
+    const ranked = rankCatalogEntries(entries, searchTerm, { typeahead: true }).hits.map(
       (hit) => hit.entry
     );
+    // "Review" narrows the list to the skills that wait for the person.
+    const visible = reviewOnly
+      ? ranked.filter((entry) => {
+          const id = biorouterInstallIdOf(entry);
+          return id !== null && waitingIds.has(id);
+        })
+      : ranked;
 
     // ⚠ **A search is one ranked list, not the provenance headings.** The
     // headings are a grouping, and a grouping discards the rank: a Biorouter
@@ -181,7 +216,7 @@ export default function SkillsView() {
         entries: project,
       });
     return out;
-  }, [entries, searchTerm]);
+  }, [entries, searchTerm, reviewOnly, waitingIds]);
 
   const total = groups.reduce((sum, group) => sum + group.entries.length, 0);
 
@@ -245,6 +280,98 @@ export default function SkillsView() {
 
   const openFolder = (directory: string) => void window.electron.openDirectoryInExplorer(directory);
 
+  /**
+   * A row's updates: only a skill or bundle in Biorouter's own root can be BAAM's, and the
+   * engine reads no other root. `replaceable` is a folder without a receipt named like a BAAM
+   * skill, which the row may replace with the BAAM version.
+   */
+  const rowUpdatesOf = (entry: SkillCatalogEntry): RowUpdates | null => {
+    const installId = biorouterInstallIdOf(entry);
+    if (installId === null) return null;
+    const summary = (entry.kind === 'single' ? entry.skill.baam : entry.bundle.baam) ?? null;
+    const status = updates.byId.get(installId) ?? null;
+    const builtin = entry.kind === 'single' ? entry.skill.builtin : entry.bundle.builtin;
+    const replaceable = !summary && !builtin && Boolean(credits?.skills?.[installId]);
+    if (!summary && !status && !replaceable) return null;
+    return { installId, summary, status, replaceable };
+  };
+
+  const nameOfInstallId = useCallback(
+    (installId: string) => {
+      const entry = entries.find((e) => biorouterInstallIdOf(e) === installId);
+      return entry ? displayNameOf(entry) : installId;
+    },
+    [entries]
+  );
+
+  const { adopt: adoptOverview, reload: reloadUpdates } = updates;
+  const updateHandlers = useMemo((): RowUpdateHandlers => {
+    // A person's change: the answer replaces the rows' states at once, and the catalog is read
+    // again for the versions. A refusal or failure is said, in the error's own words.
+    const change = async (
+      installId: string,
+      work: () => Promise<SkillUpdatesOverview | void>,
+      said?: string
+    ) => {
+      try {
+        const overview = await work();
+        if (overview) adoptOverview(overview);
+        else await reloadUpdates();
+        if (said) toastInfo({ title: nameOfInstallId(installId), msg: said });
+      } catch (err) {
+        toastError({
+          title: SKILL_UPDATES_COPY.actionFailed(nameOfInstallId(installId)),
+          msg: errorText(err),
+        });
+      } finally {
+        await reload(true);
+      }
+    };
+    return {
+      onCheck: () => void checkSkillUpdatesNow(adoptOverview, () => reload(true)),
+      onApply: (installId) => void change(installId, () => applyWaitingSkillUpdates([installId])),
+      onKeep: (installId) => void change(installId, () => setSkillUpdates(installId, 'off', true)),
+      onSetUpdates: (installId, mode) =>
+        void change(installId, () => setSkillUpdates(installId, mode)),
+      onRestore: (installId, backup) =>
+        void change(installId, () => restoreSkill(installId, backup), SKILL_UPDATES_COPY.restored),
+      onReplace: (installId) =>
+        void change(
+          installId,
+          async () => {
+            // The ordinary install by registry id: the folder is replaced and kept as a backup,
+            // and the release lands with a receipt, so it updates from now on.
+            await installSkillPackage<true>({
+              body: { registryId: installId },
+              throwOnError: true,
+            });
+          },
+          SKILL_UPDATES_COPY.replaced
+        ),
+    };
+  }, [adoptOverview, reloadUpdates, nameOfInstallId, reload]);
+
+  /**
+   * Browse skills matches installed rows by the registry id their receipts name, and offers
+   * Update on a row whose update waits for the person.
+   */
+  const installedRegistryIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const entry of entries) {
+      const summary = entry.kind === 'single' ? entry.skill.baam : entry.bundle.baam;
+      if (summary?.registryId) ids.add(summary.registryId.toLowerCase());
+    }
+    return ids;
+  }, [entries]);
+  const waitingByRegistryId = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const id of updates.waiting) {
+      const status = updates.byId.get(id);
+      if (status?.registryId) out.set(status.registryId.toLowerCase(), id);
+    }
+    return out;
+  }, [updates.waiting, updates.byId]);
+
   return (
     <MainPanelLayout removeTopPadding>
       {/* The split the side panel needs, built like History's: a column holding the band and the
@@ -289,6 +416,10 @@ export default function SkillsView() {
                     onFromSource={() => setIsAddModalOpen(true)}
                     onWrite={() => setIsCustomModalOpen(true)}
                   />
+                  <SkillsPageMenu
+                    onCheck={updateHandlers.onCheck}
+                    onHistory={() => setIsHistoryOpen(true)}
+                  />
                 </>
               }
             />
@@ -318,6 +449,27 @@ export default function SkillsView() {
                             help={SKILLS_COPY.keptOffTip}
                           />
                         </span>
+                      </Note>
+                    )}
+                    {/* One strip for every skill that waits for the person; Review narrows the
+                        list to them (docs/extensions/skill-updates.md). */}
+                    {waitingIds.size > 0 && (
+                      <Note
+                        tone="warning"
+                        className="mb-4"
+                        testId="skill-updates-strip"
+                        action={
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            aria-pressed={reviewOnly}
+                            onClick={() => setReviewOnly((on) => !on)}
+                          >
+                            {reviewOnly ? SKILL_UPDATES_COPY.showAll : SKILL_UPDATES_COPY.review}
+                          </Button>
+                        }
+                      >
+                        {SKILL_UPDATES_COPY.needYou(waitingIds.size)}
                       </Note>
                     )}
 
@@ -375,6 +527,8 @@ export default function SkillsView() {
                                 onOpen={() => openFolder(entry.bundle.directory)}
                                 onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
                                 onToggle={(enabled) => void toggle(entry, enabled)}
+                                updates={rowUpdatesOf(entry)}
+                                updateHandlers={updateHandlers}
                               />
                             ) : (
                               <SkillItem
@@ -391,6 +545,8 @@ export default function SkillsView() {
                                 onDelete={fromExtension ? undefined : () => setPendingDelete(entry)}
                                 onShare={() => void copySkill(entry.skill)}
                                 onToggle={(enabled) => void toggle(entry, enabled)}
+                                updates={rowUpdatesOf(entry)}
+                                updateHandlers={updateHandlers}
                               />
                             );
                           })}
@@ -446,8 +602,12 @@ export default function SkillsView() {
           onClose={() => setIsBrowseModalOpen(false)}
           onInstalled={() => void reload(true)}
           installedIds={installedIds}
+          installedRegistryIds={installedRegistryIds}
+          waitingByRegistryId={waitingByRegistryId}
+          onUpdate={(installId) => updateHandlers.onApply(installId)}
         />
       )}
+      {isHistoryOpen && <SkillUpdateHistoryDialog onClose={() => setIsHistoryOpen(false)} />}
 
       <ConfirmationModal
         isOpen={pendingDelete !== null}
@@ -507,6 +667,60 @@ function AddSkillMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/**
+ * The page's `⋯`: Check for skill updates and Update history. Text-only, like the Add menu.
+ */
+function SkillsPageMenu({ onCheck, onHistory }: { onCheck: () => void; onHistory: () => void }) {
+  const items: RowActionItem[] = [
+    { label: SKILL_UPDATES_COPY.checkAll, onSelect: onCheck },
+    { label: SKILL_UPDATES_COPY.history, onSelect: onHistory, testId: 'skill-update-history-open' },
+  ];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          shape="round"
+          aria-label={SKILL_UPDATES_COPY.pageMenu}
+          data-testid="skills-page-menu"
+        >
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <RowActionMenuItems items={items} />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/**
+ * A person's "Check for updates": the daemon checks BAAM now and applies clean updates at once.
+ * Nothing is said when a skill changed (its row shows it); a check that found nothing, could not
+ * reach BAAM, or waits for a running chat says so in one line.
+ */
+async function checkSkillUpdatesNow(
+  adopt: (overview: SkillUpdatesOverview) => void,
+  reload: () => Promise<unknown>
+) {
+  try {
+    const answer = await checkForSkillUpdates();
+    adopt(answer.overview);
+    const { report } = answer;
+    if (answer.deferred) {
+      toastInfo({ title: SKILL_UPDATES_COPY.checkedTitle, msg: SKILL_UPDATES_COPY.deferred });
+    } else if (report.source !== 'live' && !report.acted) {
+      toastInfo({ title: SKILL_UPDATES_COPY.checkedTitle, msg: SKILL_UPDATES_COPY.offline });
+    } else if (report.changed.length === 0 && answer.overview.needsYou === 0 && !report.failed) {
+      toastInfo({ title: SKILL_UPDATES_COPY.checkedTitle, msg: SKILL_UPDATES_COPY.checkedNothing });
+    }
+  } catch (err) {
+    toastError({ title: SKILL_UPDATES_COPY.checkedTitle, msg: errorText(err) });
+  } finally {
+    await reload();
+  }
 }
 
 /**
@@ -576,6 +790,11 @@ function installedIdOf(entry: SkillCatalogEntry): string {
   return entry.kind === 'single' ? lastPathComponent(entry.skill.slug) : entry.bundle.name;
 }
 
+/** The install id, for a row in Biorouter's own skills root; null for every other root. */
+function biorouterInstallIdOf(entry: SkillCatalogEntry): string | null {
+  return sourceOf(entry).kind === 'biorouter' ? installedIdOf(entry) : null;
+}
+
 function lastPathComponent(slug: string): string {
   return slug.split('/').pop() ?? slug;
 }
@@ -609,6 +828,9 @@ interface BundleRowProps {
   onOpen: () => void;
   onDelete?: () => void;
   onToggle: (enabled: boolean) => void;
+  /** Its BAAM updates, for a bundle in Biorouter's own root (`SkillUpdateControls`). */
+  updates?: RowUpdates | null;
+  updateHandlers?: RowUpdateHandlers;
 }
 
 /**
@@ -631,6 +853,8 @@ function BundleRow({
   onOpen,
   onDelete,
   onToggle,
+  updates = null,
+  updateHandlers,
 }: BundleRowProps) {
   const titleId = useId();
   const membersId = useId();
@@ -661,6 +885,7 @@ function BundleRow({
           { label: CREDITS_COPY.showProvenance, onSelect: onShowProvenance },
         ] satisfies RowActionItem[])
       : []),
+    ...(updateHandlers ? updateMenuItems(updates, updateHandlers) : []),
     ...(onDelete && !builtin
       ? ([
           { kind: 'separator' },
@@ -716,13 +941,23 @@ function BundleRow({
                   }`}
                 />
               </button>
+              <UpdateVersion name={bundle.displayName} updates={updates} showVersion={false} />
               <CreditTip credit={credit} name={bundle.displayName} className="shrink-0" />
             </div>
-            {/* NOT `font-mono`: a version and a count are chrome, not data. */}
+            {/* NOT `font-mono`: a version and a count are chrome, not data. A bundle that waits
+                for the person says why in place of its summary. */}
             <span className="block truncate text-supporting text-text-muted">
-              {SKILLS_COPY.bundleSummary(bundle.skills.length, bundle.package?.version)}
+              {updates && rowWaits(updates)
+                ? waitingLine(updates)
+                : SKILLS_COPY.bundleSummary(
+                    bundle.skills.length,
+                    updates?.summary?.version ?? bundle.package?.version
+                  )}
             </span>
           </div>
+          {updateHandlers && (
+            <WaitingActions name={bundle.displayName} updates={updates} handlers={updateHandlers} />
+          )}
           <RowActions menu={menu} menuLabel={SKILLS_COPY.moreActionsNamed(bundle.displayName)} />
           <Switch checked={enabled} onCheckedChange={onToggle} aria-labelledby={titleId} />
         </div>

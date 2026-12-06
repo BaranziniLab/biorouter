@@ -56,6 +56,8 @@ const REAL_TOOLS: Record<ToolGlyphKind, string[]> = {
     'skills__importSkillPackage',
     'skills__removeSkillPackage',
     'skills__setSkillEnabled',
+    'skills__checkSkillUpdates',
+    'skills__updateSkills',
   ],
   extension: [
     'extensionmanager__manage_extensions',
