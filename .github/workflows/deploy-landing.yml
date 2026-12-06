@@ -7,6 +7,8 @@ name: Deploy landing site
 # every push to main that touches landing/, docs/website/ (the docs page's
 # sources) or this workflow, so the landing page ships together with the app,
 # and once a day, to refresh the Baseten model catalog published beside it.
+# When GitHub Pages refuses the deployment itself, `retry-deploy` starts a
+# fresh run of this workflow ten minutes later, at most twice (see that job).
 #
 # One-time setup before the first successful run (see landing/README.md):
 #   1. Release the biorouter.ucsf.edu custom domain from the old
@@ -23,7 +25,15 @@ on:
       - 'landing/**'
       - 'docs/website/**'
       - '.github/workflows/deploy-landing.yml'
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      # Counts the automatic retries `retry-deploy` (below) starts, so they can
+      # never loop. A choice, so GitHub refuses any other value at dispatch.
+      retry_attempt:
+        description: 'Automatic deploy retry number. Set by the workflow itself; leave it at 0.'
+        type: choice
+        options: ['0', '1', '2']
+        default: '0'
   # Daily, so the Baseten model catalog (see `baseten-catalog` below) is at
   # most a day old. Off the hour to stay clear of GitHub's busiest minute.
   schedule:
@@ -260,6 +270,12 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    # Read by `retry-deploy`: the outcome of the deploy STEP alone, so a failure
+    # in an earlier step of this job (checkout, staging, the upload) leaves it
+    # `skipped` and starts no retry. The runner evaluates job outputs after the
+    # last step whatever the result, so a failed job still reports it.
+    outputs:
+      deploy_outcome: ${{ steps.deployment.outcome }}
     steps:
       # The full history (commits and trees, no blobs), because the sitemap's
       # <lastmod> for each page is the last commit that touched its sources.
@@ -326,3 +342,70 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # GitHub Pages sometimes refuses a good deployment. deploy-pages logs
+  # "Created deployment for <sha>", about five seconds later "Deployment
+  # failed, try again later.", and the deployment's status reads
+  # deployment_failed with no reason. From 2026-12-05 that happened in about
+  # half the deploys with nothing wrong in the repository (the failed and good
+  # artifacts match file for file, no Pages incident). A fresh run of this
+  # workflow ten to fifteen minutes later deployed the same commit, the same
+  # pages_build_version, in two of four tries (runs 47603730731 then
+  # 47604705008); the other two failed again, one of them 45 minutes later.
+  # Other repositories report the same sequence:
+  # https://github.com/actions/deploy-pages/issues/418
+  #
+  # A fresh run, not a second deploy in this job: a second deployment of the
+  # same artifact from the same job is untested, and re-running the failed job
+  # in place cannot work, because its upload step adds a second `github-pages`
+  # artifact to the run and deploy-pages refuses a run that holds two.
+  #
+  # So when the deploy STEP failed (not the checks, not an earlier step of the
+  # deploy job, not a cancelled run), this job waits ten minutes and starts one
+  # workflow_dispatch run of this workflow on main, which runs every check
+  # again and deploys whatever main is then. The `retry_attempt` input counts
+  # the retries: at most two per push, schedule or manual run, and a run that
+  # is retry 2 and fails stays red. GITHUB_TOKEN may start that run because
+  # workflow_dispatch is one of the two events it is allowed to trigger, and
+  # dispatching needs actions: write, the only scope this job holds.
+  #
+  # While this job waits, this run still holds the `pages` concurrency group.
+  # A run that arrives meanwhile waits, and the dispatched run then takes its
+  # place (GitHub keeps one pending run per group); a run that arrives after
+  # the dispatch replaces the retry the same way. Either way the run that goes
+  # ahead deploys the newest main.
+  retry-deploy:
+    needs: [deploy]
+    if: ${{ !cancelled() && needs.deploy.result == 'failure' && needs.deploy.outputs.deploy_outcome == 'failure' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+    steps:
+      - name: Start a fresh run of this workflow in ten minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Empty on a push or schedule run, which has no inputs: attempt 0.
+          RETRY_ATTEMPT: ${{ inputs.retry_attempt }}
+        run: |
+          set -euo pipefail
+          attempt="${RETRY_ATTEMPT:-0}"
+          case "${attempt}" in
+            0) this_run="the original run"; next=1 ;;
+            1) this_run="automatic retry 1 of 2"; next=2 ;;
+            2)
+              echo "::warning::Deploy to GitHub Pages failed in automatic retry 2 of 2, the last one. Not retrying; start a run by hand (Actions, Deploy landing site, Run workflow) once Pages deploys again."
+              exit 0
+              ;;
+            *)
+              echo "::error::The retry_attempt input is not 0, 1 or 2. Not retrying."
+              exit 1
+              ;;
+          esac
+          echo "::warning::Deploy to GitHub Pages failed in ${this_run}. Retrying: automatic retry ${next} of 2 starts as a new run of this workflow on main in 10 minutes."
+          sleep 600
+          gh api --method POST \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-landing.yml/dispatches" \
+            -f ref=main \
+            -f "inputs[retry_attempt]=${next}"
+          echo "Started automatic retry ${next} of 2: a workflow_dispatch run of deploy-landing.yml on main."
