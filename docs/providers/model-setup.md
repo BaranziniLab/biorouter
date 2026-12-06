@@ -1437,8 +1437,9 @@ This is the owner-facing summary of how far each direction goes.
    - A key typed into the composer is the remaining path. The composer warns before sending when
      a message matches a known key shape (`ui/desktop/src/utils/apiKeyShape.ts`, new in PR 4:
      `sk-`, `sk-ant-`, `AKIA`, Google's `AIza`, and the shapes `candidates_for_key` uses). It
-     offers **Send anyway**, because the person decides (decision 8). The warning covers the
-     composer and the in-place message editor, not attachments. A key sent anyway is an ordinary
+     offers **Send anyway**, because the person decides (decision 8). The warning covers every
+     way the composer sends (Send and Enter, the queue a send joins while a turn runs, and a
+     steer), an edit to a queued message, and the in-place message editor, not attachments. A key sent anyway is an ordinary
      message: it is in the session database, transcripts, exports and shares, and the chat's
      provider has it. The output scanner reads tool results, not user messages. The live test's
      "the key is found nowhere" assertion holds for the card path only.
@@ -2708,10 +2709,26 @@ guide is [Model setup](../extensions/built-in/models.md). Where it differs from 
   each line's `progress` is a counter with no total, so the newest line wins. The terminal and a
   bridged call have no row and show nothing. A longer job is followed with `models__read`
   `checks` and its `job_id`.
-- **The tool row shows the result as text.** The `ModelCheckList` renderer belongs to PR 2's
-  Models page component, which this branch does not have; a second copy here would be the
-  divergence that component exists to prevent, so the row keeps the default tool output until
-  PR 2 lands.
+- **The tool row shows the result as text, and `ModelCheckList` waits for PR 2.** The renderer
+  is PR 2's component (`components/models/ModelCheckList.tsx` on `platform/models-page`), which
+  this branch does not have; a second copy here would be the divergence that component exists to
+  prevent and an add/add conflict when the two merge. The row keeps the default tool output
+  until PR 2 lands, and the change that mounts it in the tool row is PR 2's follow-up.
+- **`models__read models` follows the call's capability.** For a Public capability (a public
+  chat, or a bridged call) a private provider's read returns its id, display name and "Open
+  Models > Chat models for details", never its default model or its model list
+  (`a_public_capability_reads_a_private_providers_models_by_name_only`,
+  `a_public_chat_reads_a_private_providers_models_by_name_only`).
+- **A model name is one word before any card is built.** `tool_host::card_model_name` refuses an
+  empty name, one over 200 characters, and any whitespace, control or invisible formatting
+  character, bracket, comma, semicolon or quote, with `NOT_A_MODEL_NAME` and no card. Every
+  shipped model id passes. It is a shape rule, not a catalog check: Ollama tags, Hugging Face
+  specs and Azure deployments are often absent from a provider's list, and the card shows the
+  person the name and its tier before anything is written.
+- **Every composer send path asks about a key shape.** Send and Enter, the queue a send joins
+  while a turn runs, the steer chord (Cmd/Ctrl+Enter) and an edit to a queued message hold a
+  key-shaped message; **Send anyway** repeats the send it held, so a steer stays a steer
+  (`ChatInput.keyPasteSteer.test.tsx`).
 - **Every card that names a model states that model's tier.** `set_default`, `set_worker`,
   `set_crew_task_model`, `switch_chat` and each target of `check` run `preview_axes` and write
   the model into the provider line ("New chats will start on Ollama gpt-oss:120b-cloud

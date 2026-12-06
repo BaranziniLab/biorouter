@@ -1096,7 +1096,9 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
   provider, its tier and institution and the address its key goes to, one card per chat at a time
   (`OPEN_CARDS`), and re-reads the address snapshot after Allow (`ADDRESS_CHANGED_WHILE_OPEN`).
   Results for a public or bridged caller go through `reduce_for` / `reduce_job` / `reduce_check`
-  (`tool_host::detail_standing`).
+  (`tool_host::detail_standing`), and its `models` read of a private provider is the id and
+  display name only. A model name the model passes goes through `tool_host::card_model_name`
+  (one word, at most 200 characters) before any card text is built.
 - ⚠ **`ProvenApproval` is minted only in `PendingUserActions::resolve_matching`**, for an allow a
   proven surface gave; `wait_for_approval` hands it back beside the outcome. `switch_chat` needs
   it to call `bind_chat_from_approved_card`, the only caller of `BindStanding::from_approved_card`;
@@ -1121,7 +1123,9 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
   a progress token per dispatch, and `run_check` sends `ToolProgress::say` lines ("Checking 2 of
   4: Versa API Azure, reply") whose `progress` is a rising counter with no total.
 - **The composer and the message editor warn on a key shape** (`utils/apiKeyShape.ts`) with
-  **Send anyway**; the person decides.
+  **Send anyway**; the person decides. Every composer send path asks (`holdForKeyShape` in
+  `ChatInput.tsx`: Send, the queue a send joins while a turn runs, the steer chord), and so does
+  an edit to a queued message (`MessageQueue.tsx`).
 - **`set_default` writes through `write_default_provider` and adopts nothing**: it moves neither
   SD-12's launch pin nor SD-10's served standing, and `only_the_provider_routes_adopt` pins it
   as that function's second caller.
@@ -1131,8 +1135,9 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
   (its own binary: the digest, the host and the pending actions are process-global),
   `--test models_read_no_user_key` (keyless, its own binary), and the
   vitest files
-  `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`, `UserMessage.keyPaste.test.tsx`
-  and `utils/apiKeyShape.test.ts`.
+  `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`,
+  `ChatInput.keyPasteSteer.test.tsx`, `UserMessage.keyPaste.test.tsx` and
+  `utils/apiKeyShape.test.ts`.
 
 ### Artifact side panel (desktop)
 

@@ -23,7 +23,7 @@ The model never sees a key. When a provider needs one, the card it opens has a p
 | `chat` | This chat's model, whether the chat is private, and the set-up models it may switch to. |
 | `checks` | The progress of one running check, by its `job_id`. |
 
-A chat on a public model reads private providers by name and state only: no address, no account detail and no check steps. The same rule applies to a chat through a coding agent, whose model sits outside Biorouter.
+A chat on a public model reads private providers by name and state only: no address, no account detail and no check steps. Its `models` read of a private provider gives the provider's name only, not its default model or its model list. The same rule applies to a chat through a coding agent, whose model sits outside Biorouter.
 
 ## What the agent can change
 
@@ -39,7 +39,7 @@ A chat on a public model reads private providers by name and state only: no addr
 | `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Settings > Models > Crew tasks does. |
 | `remove_provider_key` | The provider and what stops working without its key. | The provider's saved keys are removed from the credential store. |
 
-One card is open at a time in a chat. If an address changes while a card is open, nothing is changed and the agent says so. If you stop the chat while a card is open, the card closes and nothing is changed. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.
+A model name the agent passes must be one word of at most 200 characters, with no spaces, brackets, commas or quotes; anything else opens no card. One card is open at a time in a chat, and a second change asked for while it is open is refused. If an address changes while a card is open, nothing is changed and the agent says so. If you stop the chat while a card is open, the card closes and nothing is changed. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.
 
 ## Where the change tool is offered
 
@@ -52,7 +52,7 @@ The change tool needs a card that only you can answer, so it is offered only in 
 
 ## The composer warns about keys
 
-When a message you are about to send holds something shaped like a provider key (an Anthropic, OpenAI, Google, Groq, xAI or AWS key), the composer and the message editor hold it with one line and **Send anyway**. A key sent as a message is saved in the chat and the model reads it; ask the chat to set up the provider and type the key into its card instead. The decision is yours, and **Send anyway** sends the message as you wrote it.
+When a message you are about to send holds something shaped like a provider key (an Anthropic, OpenAI, Google, Groq, xAI or AWS key), the composer holds it with one line and **Send anyway**, whether you send it, queue it while a turn runs or add it to the running turn. Editing a message you sent or one waiting in the queue asks the same way. A key sent as a message is saved in the chat and the model reads it; ask the chat to set up the provider and type the key into its card instead. The decision is yours, and **Send anyway** sends the message as you wrote it.
 
 ## Example
 
