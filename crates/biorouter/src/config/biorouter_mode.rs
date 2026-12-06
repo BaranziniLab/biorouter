@@ -132,6 +132,9 @@ impl From<BioRouterMode> for ModeHandle {
 }
 
 #[cfg(test)]
+mod reader_census;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
