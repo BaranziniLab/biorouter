@@ -2691,24 +2691,24 @@ mod tests {
 
         assert_eq!(session_notice_line(&[]), None);
         assert_eq!(
-            session_notice_line(&[notice(Changed, "r-scripting")]).as_deref(),
+            session_notice_line(&[notice(Changed, "example-skill")]).as_deref(),
             Some(
-                "Skills: r-scripting was not updated because you changed it. \
+                "Skills: example-skill was not updated because you changed it. \
                  Run `biorouter skill update` to review."
             )
         );
         let line = session_notice_line(&[
-            notice(Failed, "single-cell"),
-            notice(Changed, "python-scripting"),
-            notice(Changed, "ggplot-visualization"),
+            notice(Failed, "example-c"),
+            notice(Changed, "example-b"),
+            notice(Changed, "example-a"),
             // A second notice for the same skill (a later release) names it once.
-            notice(Changed, "python-scripting"),
+            notice(Changed, "example-b"),
         ])
         .expect("a line");
         assert_eq!(
             line,
-            "Skills: ggplot-visualization, python-scripting were not updated because you \
-             changed them, and single-cell could not be updated. Run `biorouter skill update` \
+            "Skills: example-a, example-b were not updated because you \
+             changed them, and example-c could not be updated. Run `biorouter skill update` \
              to review."
         );
         assert!(!line.contains('\n'), "one line: {line}");
@@ -3083,8 +3083,8 @@ mod tests {
             PersonAction, SkillUpdateItem, UpdateState,
         };
         let item = |state, action| SkillUpdateItem {
-            install_id: "r-scripting".to_string(),
-            registry_id: Some("r-scripting".to_string()),
+            install_id: "example-skill".to_string(),
+            registry_id: Some("example-skill".to_string()),
             shape: None,
             installed_version: Some("1.1.0".to_string()),
             available_version: Some("1.2.0".to_string()),
@@ -3101,18 +3101,18 @@ mod tests {
                 UpdateState::ChangedLocally,
                 Some(PersonAction::Update)
             )),
-            "Update r-scripting to 1.2.0 and keep a copy of your version?"
+            "Update example-skill to 1.2.0 and keep a copy of your version?"
         );
         assert_eq!(
             update_question(&item(
                 UpdateState::ChangedLocally,
                 Some(PersonAction::Switch)
             )),
-            "Switch r-scripting to the skill that replaced it and keep a copy of your version?"
+            "Switch example-skill to the skill that replaced it and keep a copy of your version?"
         );
         assert_eq!(
             update_question(&item(UpdateState::Failed, Some(PersonAction::Update))),
-            "Try updating r-scripting to 1.2.0 again?"
+            "Try updating example-skill to 1.2.0 again?"
         );
     }
 }

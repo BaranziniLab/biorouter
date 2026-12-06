@@ -108,6 +108,9 @@
 // Allowed paths (never reported):
 //   crates/biorouter/src/privacy/registry_private.rs   generated from the catalog
 //   crates/biorouter/src/config/extension_renames.json the rename table is data
+//   crates/biorouter/src/agents/skill_package/legacy_trees.json
+//       a closed table of release digests by skill id, written by
+//       scripts/write-skill-legacy-trees.py from the skills repository's history
 //   any non-Rust file under a builtin_skills/ folder   built-in skill content
 // landing/** is outside the scanned crates already. Binary files (a NUL byte
 // in the first 8 KiB) are not read.
@@ -140,6 +143,7 @@ export const DEFAULT_BASELINE = 'scripts/harness-decoupling-baseline.json';
 const ALLOWED_FILES = new Map([
   ['crates/biorouter/src/privacy/registry_private.rs', 'generated from the catalog'],
   ['crates/biorouter/src/config/extension_renames.json', 'the rename table is data'],
+  ['crates/biorouter/src/agents/skill_package/legacy_trees.json', 'the table of releases from before the marker is data'],
 ]);
 
 /** Why a path is never reported, or null when it is scanned. */

@@ -705,7 +705,7 @@ mod tests {
             (None, None, Some("plan-not-read")),
         ] {
             let error = super::install_skill_package(axum::Json(super::ImportRequest {
-                registry_id: Some("r-scripting".to_string()),
+                registry_id: Some("example-skill".to_string()),
                 url: url.map(str::to_string),
                 file_path: file_path.map(str::to_string),
                 reference: None,
