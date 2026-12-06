@@ -147,7 +147,8 @@ tokio::task_local! {
 
 /// Run `future` with every update (and the Extension Manager's update tool)
 /// resolving `binary` as the CLI. A test seam: no test reaches a real CLI.
-#[cfg(test)]
+/// Unix only, like every test that uses it (their fake CLIs are shell scripts).
+#[cfg(all(test, unix))]
 pub(crate) async fn with_binary_for_tests<F: std::future::Future>(
     binary: std::path::PathBuf,
     future: F,
@@ -165,8 +166,8 @@ fn binary_override() -> Option<std::path::PathBuf> {
 
 /// Held by every test that runs an update (they all use the Codex kind): an
 /// update is process-wide per kind, so two at once would answer `Busy` and
-/// mark each other's catalog entries stale.
-#[cfg(test)]
+/// mark each other's catalog entries stale. Unix only, like those tests.
+#[cfg(all(test, unix))]
 pub(crate) static UPDATE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The binary an update of `kind` runs: the one a turn would use.
