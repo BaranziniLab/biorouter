@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withEveryApiExport } from '../../../test/browserApiStub';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAIN_CSS = readFileSync(resolve(here, '../../../styles/main.css'), 'utf8');
@@ -107,7 +108,7 @@ const LATER_TURNS = 12;
 const STUBS: Array<{ filter: RegExp; contents: string }> = [
   {
     filter: /\/api$/,
-    contents: `
+    contents: withEveryApiExport(`
       // The daemon's three month-to-date reads. A page sets __daemonDelayMs to make them slow, so
       // anything on screen before they answer can only have come from what the section held.
       const totals = (turns) => ({
@@ -129,7 +130,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
       export const getUsageReport = () => late({ rows: [] });
       // The Limits group's write; nothing here saves a limit.
       export const putUsageLimits = async () => ({ data: {} });
-    `,
+    `),
   },
   { filter: /\/userAction$/, contents: `export const userActionHeaders = async () => ({});` },
 ];
