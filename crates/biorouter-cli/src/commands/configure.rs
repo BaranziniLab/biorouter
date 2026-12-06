@@ -25,6 +25,7 @@ use biorouter::providers::provider_test::test_provider_configuration;
 // `cloud` or `-cloud` tag). The provider's own rule, not a copy of it: the
 // copy that used to live here had to be pinned to the provider's test cases.
 use biorouter::providers::decision::chat::is_decision_chat_provider;
+use biorouter::providers::coding_agent::catalog::{CatalogRead, CatalogReason, CatalogSource};
 use biorouter::providers::utils::is_ollama_cloud_model;
 use biorouter::providers::{create, providers, retry_operation, RetryConfig};
 use biorouter::session::SessionType;
@@ -945,10 +946,11 @@ const MAX_MODELS: usize = 10;
 /// [`OLLAMA_RECOMMENDED_MODELS`]: biorouter::providers::ollama::OLLAMA_RECOMMENDED_MODELS
 fn suggested_models(
     provider_name: &str,
+    live_list: bool,
     models: &[String],
     known_models: &[String],
 ) -> Vec<(String, String)> {
-    if matches!(provider_name, "codex" | "github_copilot") {
+    if live_list {
         return models
             .iter()
             .take(MAX_MODELS)
@@ -989,7 +991,7 @@ fn suggested_models(
 /// which two to pull, and why choosing another is a gamble.
 fn ollama_recommendation_note(models: &[String]) -> Option<String> {
     use biorouter::providers::ollama::OLLAMA_RECOMMENDED_MODELS;
-    if !suggested_models("ollama", models, &[]).is_empty() {
+    if !suggested_models("ollama", false, models, &[]).is_empty() {
         return None;
     }
     let pair = OLLAMA_RECOMMENDED_MODELS
@@ -1137,6 +1139,52 @@ fn prompt_for_unlisted_provider_model(
     }
 }
 
+/// One line saying why a coding agent's model list is not the account's own,
+/// worded as the desktop's model menu words it. `None` for a list the CLI gave
+/// in this read or a fresh one Biorouter kept.
+fn catalog_note(display_name: &str, read: &CatalogRead) -> Option<String> {
+    let whose = match read.source {
+        CatalogSource::Previous => "the list from your last sign-in",
+        CatalogSource::Bundled => "Biorouter's built-in list",
+        CatalogSource::Live | CatalogSource::Cached => "",
+    };
+    let fallback = !whose.is_empty();
+    match read.reason {
+        Some(CatalogReason::SignedOut) if fallback => Some(format!(
+            "{display_name} is not signed in, so this is {whose}."
+        )),
+        Some(CatalogReason::DidNotAnswer) if fallback => read.detail.clone().or_else(|| {
+            Some(format!(
+                "{display_name} did not list its models, so this is {whose}."
+            ))
+        }),
+        Some(CatalogReason::Refreshing) if fallback => Some(format!(
+            "{display_name} is still listing its models, so this is {whose}."
+        )),
+        Some(CatalogReason::OwnerDefaultNotOffered) => read.owner_default.as_ref().map(|model| {
+            format!("{model} is not offered for this account, so {display_name}'s own default is first.")
+        }),
+        _ => None,
+    }
+}
+
+/// Say [`catalog_note`]'s line for a provider that reads its list from the CLI.
+/// The read right after the listing is the catalog's cached answer: one
+/// version request, no second listing.
+async fn say_catalog_note(
+    provider: &std::sync::Arc<dyn biorouter::providers::base::Provider>,
+    provider_meta: &biorouter::providers::base::ProviderMetadata,
+) {
+    if !provider_meta.live_model_catalogue {
+        return;
+    }
+    if let Ok(Some(read)) = provider.model_catalogue().await {
+        if let Some(note) = catalog_note(&provider_meta.display_name, &read) {
+            let _ = cliclack::log::info(note);
+        }
+    }
+}
+
 /// Ask for one of a provider's listed `models`, opening on `current`, the model
 /// in use, when the list shows it.
 fn select_model_from_list(
@@ -1149,7 +1197,8 @@ fn select_model_from_list(
         .iter()
         .map(|m| m.name.clone())
         .collect();
-    let suggested = suggested_models(&provider_meta.name, models, &known_models);
+    let live_list = provider_meta.live_model_catalogue;
+    let suggested = suggested_models(&provider_meta.name, live_list, models, &known_models);
     if provider_meta.name == "ollama" {
         if let Some(note) = ollama_recommendation_note(models) {
             let _ = cliclack::log::info(note);
@@ -1162,7 +1211,7 @@ fn select_model_from_list(
     if models.len() > MAX_MODELS {
         if !suggested.is_empty() {
             let (mut model_items, initial) =
-                long_model_list(&provider_meta.name, models, &known_models, current);
+                long_model_list(&provider_meta.name, live_list, models, &known_models, current);
 
             if provider_meta.allows_unlisted_models {
                 model_items.push(unlisted_model_item());
@@ -1186,7 +1235,7 @@ fn select_model_from_list(
         }
     } else {
         let (mut model_items, initial) =
-            short_model_selection(&provider_meta.name, models, &suggested, current);
+            short_model_selection(&provider_meta.name, live_list, models, &suggested, current);
 
         if provider_meta.allows_unlisted_models {
             model_items.push(unlisted_model_item());
@@ -1198,17 +1247,18 @@ fn select_model_from_list(
 
 fn long_model_list(
     provider_name: &str,
+    live_list: bool,
     models: &[String],
     known_models: &[String],
     current: Option<&str>,
 ) -> (Vec<(String, String, String)>, Option<String>) {
     let mut items: Vec<(String, String, String)> =
-        suggested_models(provider_name, models, known_models)
+        suggested_models(provider_name, live_list, models, known_models)
             .into_iter()
             .map(|(model, hint)| (model.clone(), model, hint))
             .collect();
     items.insert(
-        if matches!(provider_name, "codex" | "github_copilot") {
+        if live_list {
             items.len()
         } else {
             0
@@ -1219,7 +1269,7 @@ fn long_model_list(
             "Search complete model list".to_string(),
         ),
     );
-    if matches!(provider_name, "codex" | "github_copilot") {
+    if live_list {
         items = with_model_in_use(items, current);
     }
     let initial = preselected_model(&items, current);
@@ -1228,12 +1278,13 @@ fn long_model_list(
 
 fn short_model_selection(
     provider_name: &str,
+    live_list: bool,
     models: &[String],
     suggested: &[(String, String)],
     current: Option<&str>,
 ) -> (Vec<(String, String, String)>, Option<String>) {
     let items = short_model_list(provider_name, models, suggested);
-    let items = if matches!(provider_name, "codex" | "github_copilot") {
+    let items = if live_list {
         with_model_in_use(items, current)
     } else {
         items
@@ -1781,6 +1832,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         }),
     )
     .await;
+    let note_overrides = overrides.clone();
     // A provider with no model listing (the Versa gateways) sent nothing above,
     // so ask it the way it can be asked before the model prompt: a key it
     // refuses is said now, not after a model has been chosen (T3-SH-3).
@@ -1805,6 +1857,13 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
         other => other,
     };
     spin.stop(style("Model fetch complete").green());
+    if matches!(models_res, Ok(Some(_))) {
+        biorouter::config::with_config_overrides(
+            note_overrides,
+            say_catalog_note(&temp_provider, provider_meta),
+        )
+        .await;
+    }
 
     // Select a model: on fetch error show styled error and abort; if Some(models), show list;
     // if None, the provider's declared models (else a typed name). Either list opens on the
@@ -1881,6 +1940,7 @@ async fn configure_saved_profile(
         .and_then(|_| config.get_biorouter_model().ok());
     let provider = create(&metadata.name, ModelConfig::new(&metadata.default_model)?).await?;
     let models = provider.fetch_recommended_models().await?;
+    say_catalog_note(&provider, metadata).await;
     let model = match models {
         Some(models) if !models.is_empty() => {
             select_model_from_list(&models, metadata, current_model.as_deref())?
@@ -2461,21 +2521,22 @@ pub async fn configure_default_worker_dialog() -> anyhow::Result<()> {
 
     let spin = spinner();
     spin.start("Fetching models...");
-    let models_res = {
-        let temp_model_config = ModelConfig::new(&provider_meta.default_model)?;
-        let temp_provider = create(provider_name, temp_model_config).await?;
-        retry_operation(&RetryConfig::default(), || async {
-            temp_provider.fetch_recommended_models().await
-        })
-        .await
-    };
+    let temp_model_config = ModelConfig::new(&provider_meta.default_model)?;
+    let temp_provider = create(provider_name, temp_model_config).await?;
+    let models_res = retry_operation(&RetryConfig::default(), || async {
+        temp_provider.fetch_recommended_models().await
+    })
+    .await;
     spin.stop(style("Model fetch complete").green());
+    if matches!(models_res, Ok(Some(_))) {
+        say_catalog_note(&temp_provider, provider_meta).await;
+    }
     let current_model = current
         .as_ref()
         .filter(|worker| &worker.provider == provider_name)
         .map(|worker| worker.model.clone());
     let model: String = match models_res {
-        Ok(Some(models)) if !models.is_empty() || provider_meta.name == "github_copilot" => {
+        Ok(Some(models)) if !models.is_empty() || provider_meta.live_model_catalogue => {
             select_model_from_list(&models, provider_meta, current_model.as_deref())?
         }
         _ => {
@@ -3795,7 +3856,7 @@ mod ollama_model_choice_tests {
             "qwen3.8:27b-q4_K_M",
             "qwen3.8:latest",
         ]);
-        let suggested = suggested_models("ollama", &pulled, &[]);
+        let suggested = suggested_models("ollama", false, &pulled, &[]);
         let names: Vec<&str> = suggested.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(names, ["qwen3.8:27b", "qwen3.8:27b-q4_K_M", "gemma4:31b"]);
         assert!(suggested
@@ -3816,7 +3877,7 @@ mod ollama_model_choice_tests {
     #[test]
     fn other_providers_keep_their_order() {
         let listed = tags(&["b-model", "a-model"]);
-        let suggested = suggested_models("openai", &listed, &tags(&["a-model"]));
+        let suggested = suggested_models("openai", false, &listed, &tags(&["a-model"]));
         assert_eq!(
             suggested,
             [("a-model".to_string(), "Recommended".to_string())]
@@ -3849,7 +3910,7 @@ mod ollama_model_choice_tests {
     #[test]
     fn a_cloud_tag_is_never_the_recommended_local_model() {
         let pulled = tags(&["gemma4:31b-cloud", "llama3.1:8b"]);
-        assert!(suggested_models("ollama", &pulled, &[]).is_empty());
+        assert!(suggested_models("ollama", false, &pulled, &[]).is_empty());
         assert!(ollama_recommendation_note(&pulled).is_some());
 
         let items = short_model_list("ollama", &pulled, &[]);
@@ -3860,7 +3921,7 @@ mod ollama_model_choice_tests {
 
         // Next to the supported model, the cloud tag still is not one.
         let pulled = tags(&["gemma4:31b", "gemma4:31b-cloud", "qwen3.8:27b-CLOUD"]);
-        let suggested = suggested_models("ollama", &pulled, &[]);
+        let suggested = suggested_models("ollama", false, &pulled, &[]);
         let names: Vec<&str> = suggested.iter().map(|(m, _)| m.as_str()).collect();
         assert_eq!(names, ["gemma4:31b"]);
         let items = short_model_list("ollama", &pulled, &suggested);
@@ -3874,8 +3935,9 @@ mod ollama_model_choice_tests {
 #[cfg(test)]
 mod unlisted_provider_model_tests {
     use super::{
-        chat_providers, known_model_items, long_model_list, preselected_model,
-        short_model_selection, suggested_models, with_model_in_use, UNLISTED_MODEL_KEY,
+        catalog_note, chat_providers, known_model_items, long_model_list, preselected_model,
+        short_model_selection, suggested_models, with_model_in_use, CatalogRead, CatalogReason,
+        CatalogSource, UNLISTED_MODEL_KEY,
     };
     use biorouter::providers::base::ProviderMetadata;
     use biorouter::providers::providers;
@@ -3907,12 +3969,12 @@ mod unlisted_provider_model_tests {
             vec!["account-model-2".to_string(), "account-model-1".to_string()],
             Vec::new(),
         ] {
-            let suggested = suggested_models("github_copilot", &models, &known);
+            let suggested = suggested_models("github_copilot", true, &models, &known);
             assert_eq!(
                 suggested[0],
                 ("account-default".to_string(), "Recommended".to_string())
             );
-            let (items, initial) = long_model_list("github_copilot", &models, &known, None);
+            let (items, initial) = long_model_list("github_copilot", true, &models, &known, None);
             assert_eq!(items[0].0, "account-default");
             assert_eq!(items[1].0, "account-model-1");
             assert_eq!(items.last().unwrap().0, "search_all");
@@ -3925,7 +3987,7 @@ mod unlisted_provider_model_tests {
         let models = codex_account_models();
         let known = vec!["account-model-2".to_string()];
         for saved in ["account-model-11", "claude-opus-4.8", "gpt-5.6-terra"] {
-            let (items, initial) = long_model_list("github_copilot", &models, &known, Some(saved));
+            let (items, initial) = long_model_list("github_copilot", true, &models, &known, Some(saved));
             assert_eq!(items[0].0, "account-default");
             assert_eq!(initial.as_deref(), Some(saved));
             assert_eq!(items.iter().filter(|(id, _, _)| id == saved).count(), 1);
@@ -3935,9 +3997,10 @@ mod unlisted_provider_model_tests {
     #[test]
     fn copilot_cli_short_account_list_keeps_order_and_saved_choice() {
         let models = vec!["claude-sonnet-5.5".to_string(), "gpt-5.3-codex".to_string()];
-        let suggested = suggested_models("github_copilot", &models, &["gpt-5.3-codex".to_string()]);
+        let suggested = suggested_models("github_copilot", true, &models, &["gpt-5.3-codex".to_string()]);
         let (items, initial) = short_model_selection(
             "github_copilot",
+            true,
             &models,
             &suggested,
             Some("claude-opus-4.8"),
@@ -3952,19 +4015,75 @@ mod unlisted_provider_model_tests {
     #[test]
     fn copilot_cli_empty_account_list_keeps_no_named_fallback_and_saved_explicit_choice() {
         let known = vec!["gpt-5.3-codex".to_string(), "gpt-5.6-terra".to_string()];
-        let suggested = suggested_models("github_copilot", &[], &known);
+        let suggested = suggested_models("github_copilot", true, &[], &known);
         assert!(suggested.is_empty());
-        let (items, initial) = short_model_selection("github_copilot", &[], &suggested, None);
+        let (items, initial) = short_model_selection("github_copilot", true, &[], &suggested, None);
         assert!(
             items.is_empty(),
             "successful empty must not expand capability metadata"
         );
         assert_eq!(initial, None);
         let (items, initial) =
-            short_model_selection("github_copilot", &[], &suggested, Some("claude-opus-4.8"));
+            short_model_selection("github_copilot", true, &[], &suggested, Some("claude-opus-4.8"));
         assert_eq!(values(&items), ["claude-opus-4.8"]);
         assert_eq!(items[0].2, "In use");
         assert_eq!(initial.as_deref(), Some("claude-opus-4.8"));
+    }
+
+    /// A profile (`codex@work`) carries its provider's live-list flag, so it
+    /// gets the same default-first list a bare `codex` gets. The name used to
+    /// decide this, and `codex@work` was not `codex`.
+    #[test]
+    fn a_profile_reads_the_live_list_the_way_its_provider_does() {
+        let models = codex_account_models();
+        let (bare, _) = long_model_list("codex", true, &models, &[], None);
+        let (profile, _) = long_model_list("codex@work", true, &models, &[], None);
+        assert_eq!(values(&bare), values(&profile));
+        assert_eq!(profile[0].0, "account-default");
+        assert_eq!(profile.last().unwrap().0, "search_all");
+    }
+
+    fn catalog_read(
+        source: CatalogSource,
+        reason: Option<CatalogReason>,
+        detail: Option<&str>,
+    ) -> CatalogRead {
+        CatalogRead {
+            models: Vec::new(),
+            source,
+            reason,
+            signed_in: None,
+            refreshing: false,
+            version_line: None,
+            owner_default: Some("gpt-6.2-sol".to_string()),
+            cli_default: None,
+            detail: detail.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_catalog_note_says_why_the_list_is_not_the_accounts_own() {
+        use CatalogReason::*;
+        use CatalogSource::*;
+        let note = |source, reason, detail| catalog_note("Codex", &catalog_read(source, reason, detail));
+        assert_eq!(
+            note(Previous, Some(SignedOut), None).as_deref(),
+            Some("Codex is not signed in, so this is the list from your last sign-in.")
+        );
+        assert_eq!(
+            note(Bundled, Some(SignedOut), None).as_deref(),
+            Some("Codex is not signed in, so this is Biorouter's built-in list.")
+        );
+        assert_eq!(
+            note(Bundled, Some(DidNotAnswer), Some("Codex is signed in with an API key.")).as_deref(),
+            Some("Codex is signed in with an API key.")
+        );
+        assert_eq!(
+            note(Live, Some(OwnerDefaultNotOffered), None).as_deref(),
+            Some("gpt-6.2-sol is not offered for this account, so Codex's own default is first.")
+        );
+        assert_eq!(note(Live, None, None), None);
+        assert_eq!(note(Cached, Some(Refreshing), None), None, "a stale list is still the account's");
     }
 
     #[test]
@@ -3974,7 +4093,7 @@ mod unlisted_provider_model_tests {
             vec!["account-model-2".to_string(), "account-model-1".to_string()],
             Vec::new(),
         ] {
-            let (items, initial) = long_model_list("codex", &models, &known, None);
+            let (items, initial) = long_model_list("codex", true, &models, &known, None);
             assert_eq!(items[0].0, "account-default");
             assert_eq!(items[0].2, "Recommended");
             assert_eq!(items[1].0, "account-model-1");
@@ -3988,7 +4107,7 @@ mod unlisted_provider_model_tests {
         let models = codex_account_models();
         let known = vec!["account-model-2".to_string()];
         for saved in ["account-model-11", "saved-older-model"] {
-            let (items, initial) = long_model_list("codex", &models, &known, Some(saved));
+            let (items, initial) = long_model_list("codex", true, &models, &known, Some(saved));
             assert_eq!(items[0].0, "account-default");
             assert!(values(&items).contains(&saved));
             assert_eq!(initial.as_deref(), Some(saved));
@@ -4003,7 +4122,7 @@ mod unlisted_provider_model_tests {
     fn codex_live_catalogue_keeps_other_providers_existing_search_and_selection() {
         let models = codex_account_models();
         let known = vec!["account-model-2".to_string()];
-        let (items, initial) = long_model_list("example", &models, &known, Some("account-model-2"));
+        let (items, initial) = long_model_list("example", false, &models, &known, Some("account-model-2"));
         assert_eq!(items[0].0, "search_all");
         assert_eq!(items[1].0, "account-model-2");
         assert_eq!(initial.as_deref(), Some("account-model-2"));
@@ -4012,9 +4131,9 @@ mod unlisted_provider_model_tests {
     #[test]
     fn codex_short_live_catalogue_retains_a_saved_model_missing_from_the_account_list() {
         let models = vec!["account-default".to_string(), "account-model-1".to_string()];
-        let suggested = suggested_models("codex", &models, &[]);
+        let suggested = suggested_models("codex", true, &models, &[]);
         let (items, initial) =
-            short_model_selection("codex", &models, &suggested, Some("saved-older-model"));
+            short_model_selection("codex", true, &models, &suggested, Some("saved-older-model"));
         assert_eq!(items[0].0, "account-default");
         assert_eq!(items[1].0, "saved-older-model");
         assert_eq!(initial.as_deref(), Some("saved-older-model"));
@@ -4030,12 +4149,12 @@ mod unlisted_provider_model_tests {
     #[test]
     fn codex_short_live_catalogue_keeps_live_order_and_existing_saved_choices() {
         let models = vec!["account-default".to_string(), "account-model-1".to_string()];
-        let suggested = suggested_models("codex", &models, &[]);
+        let suggested = suggested_models("codex", true, &models, &[]);
         for (current, expected) in [
             (None, None),
             (Some("account-model-1"), Some("account-model-1")),
         ] {
-            let (items, initial) = short_model_selection("codex", &models, &suggested, current);
+            let (items, initial) = short_model_selection("codex", true, &models, &suggested, current);
             assert_eq!(values(&items), ["account-default", "account-model-1"]);
             assert_eq!(initial.as_deref(), expected);
         }
