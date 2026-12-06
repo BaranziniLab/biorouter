@@ -592,9 +592,11 @@ impl Message {
 }
 
 /// Select each of `files` for an upload, only as its card showed it, and start every upload; the
-/// step keys are the call's first ones, one per file. A file changed since the card is refused
-/// with nothing started; an upload that can't start pauses the ones already started, which wait
-/// in Crew, under Files.
+/// step keys are the call's first ones, one per file. The transfer service moves two files at a
+/// time and the others wait their turn, so a message starts every upload however many files it
+/// carries. A file changed since the card is refused with nothing started; an upload that can't
+/// start pauses the ones already started, which wait in Crew, under Files, and the refusal says
+/// so ([`not_started`]).
 async fn start_uploads(
     ctx: &Ctx,
     message: &Message,
@@ -650,15 +652,44 @@ async fn start_uploads(
                 for id in &started {
                     let _ = transfers.pause(id).await;
                 }
-                return Err(transfer_refusal(error));
+                return Err(not_started(error, started.len()));
             }
         }
     }
     Ok((transfers, started))
 }
 
+/// `error`, which kept one of a message's uploads from starting, in the transfer routes' code and
+/// sentence, saying that nothing was posted and that the `started` uploads before it were paused.
+fn not_started(error: anyhow::Error, started: usize) -> anyhow::Error {
+    let refused = crate::routes::crew_transfers::TransferError::from(error);
+    let (code, sentence) = refused.code_and_sentence();
+    let paused = match started {
+        0 => return said(Some(code), sentence.to_owned()),
+        1 => "The upload already started was paused, and Crew keeps it under Files.".to_owned(),
+        many => format!(
+            "The {many} uploads already started were paused, and Crew keeps them under Files."
+        ),
+    };
+    said(
+        Some(code),
+        format!("{} Nothing was posted. {paused}", full_stop(sentence)),
+    )
+}
+
+/// `sentence` ending in a full stop, so another can follow it.
+fn full_stop(sentence: &str) -> String {
+    let sentence = sentence.trim_end();
+    if sentence.ends_with(['.', '!', '?']) {
+        sentence.to_owned()
+    } else {
+        format!("{sentence}.")
+    }
+}
+
 /// Upload each of `files`, then post `message` with every one of them attached, as one post.
-/// While the uploads run past the call's wait, the answer says where they stand.
+/// While the uploads run past the call's wait, the answer says where they stand. When one stops
+/// before it finishes, nothing is posted, and the answer says which ([`uploaded`]).
 async fn share_and_post(ctx: &Ctx, message: Message, files: Vec<Outgoing>) -> Result<Value> {
     let (transfers, transfer_ids) = start_uploads(ctx, &message, &files).await?;
     let progress = Progress::default();
@@ -670,11 +701,7 @@ async fn share_and_post(ctx: &Ctx, message: Message, files: Vec<Outgoing>) -> Re
     let crew = ctx.crew()?;
     let names: Vec<String> = files.into_iter().map(|file| file.name).collect();
     ctx.follow(progress, async move {
-        let mut blob_ids = Vec::with_capacity(transfer_ids.len());
-        for id in &transfer_ids {
-            let done = finished(&transfers, id, &watched).await?;
-            blob_ids.push(done.blob_id.ok_or_else(|| said(None, super::FAILED))?);
-        }
+        let blob_ids = uploaded(&transfers, &transfer_ids, &names, &watched).await?;
         watched.set("stage", "post");
         let mut answer = message.post(&crew, &blob_ids).await?;
         let shared: Vec<Value> = names
@@ -693,6 +720,135 @@ async fn share_and_post(ctx: &Ctx, message: Message, files: Vec<Outgoing>) -> Re
     .await
 }
 
+/// Wait for every upload of a message (`ids`, of the files `names`, in the same order) to
+/// finish, and answer their attachments' IDs in that order. `progress` records the state of the
+/// first one still on its way. The uploads move two at a time, so each one's turn comes. When
+/// one stops (refused, or waiting for its file to be chosen again), the message is not posted:
+/// the others still on their way are paused, so none goes on for a message that will not be
+/// sent, and the error names the file that stopped and says where the others stand.
+async fn uploaded(
+    service: &TransferService,
+    ids: &[String],
+    names: &[String],
+    progress: &Progress,
+) -> Result<Vec<String>> {
+    loop {
+        let mut receipts = Vec::with_capacity(ids.len());
+        for id in ids {
+            receipts.push(service.get(id).await.map_err(transfer_refusal)?);
+        }
+        if let Some(index) = receipts
+            .iter()
+            .position(|receipt| stopped_short(&receipt.state))
+        {
+            let name = names.get(index).map_or("A file", String::as_str);
+            return Err(stopped_upload(service, ids, index, name, &receipts[index]).await);
+        }
+        match receipts.iter().find(|receipt| receipt.state != "completed") {
+            Some(under_way) => progress.set("stage", under_way.state.clone()),
+            None => {
+                return receipts
+                    .into_iter()
+                    .map(|receipt| receipt.blob_id.ok_or_else(|| said(None, super::FAILED)))
+                    .collect()
+            }
+        }
+        tokio::time::sleep(TRANSFER_POLL).await;
+    }
+}
+
+/// Whether a transfer in `state` stopped before it finished: refused, waiting for its file to be
+/// chosen again, or a download whose end could not be confirmed.
+fn stopped_short(state: &str) -> bool {
+    matches!(
+        state,
+        "failed" | "needs_file_selection" | "paused" | "publication_unconfirmed"
+    )
+}
+
+/// What a message whose upload `stopped` (the `index`th of `ids`, the file `name`) answers:
+/// nothing was posted. Every other upload of it still on its way is paused first, and the
+/// sentence says which of them finished, which were paused and which stopped on their own.
+async fn stopped_upload(
+    service: &TransferService,
+    ids: &[String],
+    index: usize,
+    name: &str,
+    stopped: &Receipt,
+) -> anyhow::Error {
+    let mut others = Others::default();
+    for (other, id) in ids.iter().enumerate() {
+        if other == index {
+            continue;
+        }
+        match service.pause(id).await.map(|receipt| receipt.state) {
+            Ok(state) if state == "completed" => others.finished += 1,
+            Ok(state) if matches!(state.as_str(), "failed" | "publication_unconfirmed") => {
+                others.failed += 1
+            }
+            _ => others.paused += 1,
+        }
+    }
+    let reason = stopped
+        .error
+        .as_deref()
+        .map(|error| format!(": {error}"))
+        .unwrap_or_default();
+    let mut sentence = format!(
+        "{name} stopped before it finished uploading ({}{reason}), so the message was not posted.",
+        stopped.state
+    );
+    if let Some(others) = others.words() {
+        sentence.push(' ');
+        sentence.push_str(&others);
+    }
+    sentence.push_str(" Crew keeps its uploads under Files, where a paused one can be resumed.");
+    said(None, sentence)
+}
+
+/// Where a message's other uploads stand once one of them stopped ([`stopped_upload`]).
+#[derive(Default)]
+struct Others {
+    finished: usize,
+    paused: usize,
+    failed: usize,
+}
+
+impl Others {
+    /// `Of its other 3 files, 1 finished uploading and 2 were paused.`, or `Its other file was
+    /// paused.`; `None` for a message with no other file.
+    fn words(&self) -> Option<String> {
+        let count = self.finished + self.paused + self.failed;
+        if count == 1 {
+            let what = if self.finished == 1 {
+                "finished uploading"
+            } else if self.paused == 1 {
+                "was paused"
+            } else {
+                "failed"
+            };
+            return Some(format!("Its other file {what}."));
+        }
+        let mut parts = Vec::new();
+        if self.finished > 0 {
+            parts.push(format!("{} finished uploading", self.finished));
+        }
+        if self.paused > 0 {
+            let verb = if self.paused == 1 { "was" } else { "were" };
+            parts.push(format!("{} {verb} paused", self.paused));
+        }
+        if self.failed > 0 {
+            parts.push(format!("{} failed", self.failed));
+        }
+        let listed = match parts.as_slice() {
+            [] => return None,
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        Some(format!("Of its other {count} files, {listed}."))
+    }
+}
+
 /// Wait for the transfer `id` to finish, recording its state in `progress`. A transfer that
 /// stops (refused, or waiting for its file to be chosen again) is said, with where to resume it.
 async fn finished(service: &TransferService, id: &str, progress: &Progress) -> Result<Receipt> {
@@ -701,7 +857,7 @@ async fn finished(service: &TransferService, id: &str, progress: &Progress) -> R
         progress.set("stage", receipt.state.clone());
         match receipt.state.as_str() {
             "completed" => return Ok(receipt),
-            "failed" | "needs_file_selection" | "paused" | "publication_unconfirmed" => {
+            state if stopped_short(state) => {
                 return Err(said(
                     None,
                     format!(
@@ -1170,4 +1326,74 @@ pub(super) fn files_reference(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
         answer["reference_id"] = json!(reference_id);
         Ok(answer)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A message whose upload stopped says where each of its other files stands, in words a
+    /// person reads, singular and plural.
+    #[test]
+    fn a_stopped_message_says_where_its_other_files_stand() {
+        let words = |finished, paused, failed| {
+            Others {
+                finished,
+                paused,
+                failed,
+            }
+            .words()
+        };
+        assert_eq!(words(0, 0, 0), None);
+        assert_eq!(
+            words(1, 0, 0).as_deref(),
+            Some("Its other file finished uploading.")
+        );
+        assert_eq!(
+            words(0, 1, 0).as_deref(),
+            Some("Its other file was paused.")
+        );
+        assert_eq!(words(0, 0, 1).as_deref(), Some("Its other file failed."));
+        assert_eq!(
+            words(0, 3, 0).as_deref(),
+            Some("Of its other 3 files, 3 were paused.")
+        );
+        assert_eq!(
+            words(1, 2, 0).as_deref(),
+            Some("Of its other 3 files, 1 finished uploading and 2 were paused.")
+        );
+        assert_eq!(
+            words(2, 1, 1).as_deref(),
+            Some("Of its other 4 files, 2 finished uploading, 1 was paused and 1 failed.")
+        );
+    }
+
+    /// An upload that can't start keeps the transfer routes' code and sentence, and when uploads
+    /// of the same message had started, says that nothing was posted and that they were paused.
+    #[test]
+    fn an_upload_that_cannot_start_says_what_became_of_the_message() {
+        let refused = |started| {
+            let error = not_started(
+                anyhow::anyhow!("32 transfers retained; forget a receipt before starting another"),
+                started,
+            );
+            let said = error.downcast_ref::<super::super::Said>().unwrap();
+            (said.code, said.sentence.clone())
+        };
+        let (code, sentence) = refused(0);
+        assert_eq!(code, Some("crew_transfer_refused"));
+        assert_eq!(
+            sentence,
+            "32 transfers retained; forget a receipt before starting another"
+        );
+        assert_eq!(
+            refused(1).1,
+            "32 transfers retained; forget a receipt before starting another. Nothing was posted. The upload already started was paused, and Crew keeps it under Files."
+        );
+        assert_eq!(
+            refused(3).1,
+            "32 transfers retained; forget a receipt before starting another. Nothing was posted. The 3 uploads already started were paused, and Crew keeps them under Files."
+        );
+        assert_eq!(full_stop("Done!"), "Done!");
+    }
 }

@@ -569,6 +569,117 @@ async fn launch_returns_starting_receipt_and_reserves_active_before_worker_progr
     state.active[id].cancel();
 }
 
+/// Launch an upload of a new file `name` under `root`, as `start` does once its selection is
+/// taken. Answers the transfer's ID.
+async fn launch_upload(service: &Arc<TransferService>, root: &Path, name: &str) -> String {
+    let source = root.join(name);
+    fs::write(&source, name.as_bytes()).unwrap();
+    let selection = local_files::select(&source, Direction::Upload, false).unwrap();
+    let receipt = Receipt {
+        id: id(),
+        request_id: format!("request-{name}"),
+        connection_id: "no-such-connection".into(),
+        channel_id: "channel".into(),
+        direction: Direction::Upload,
+        name: name.into(),
+        size: name.len() as u64,
+        sha256: String::new(),
+        offset: 0,
+        blob_id: None,
+        state: "starting".into(),
+        error: None,
+        pause_reason: None,
+        binding: "binding".into(),
+        requires_private: false,
+        intent: "intent".into(),
+        local_selection: String::new(),
+        destination_identity: None,
+        destination_selection: None,
+        initial_target: None,
+    };
+    let mut state = service.state.lock().await;
+    service.launch(&mut state, receipt, selection).unwrap().id
+}
+
+/// The transfer `id` once its worker let it go: no longer active.
+async fn settled(service: &TransferService, id: &str) -> Receipt {
+    for _ in 0..500 {
+        {
+            let state = service.state.lock().await;
+            if !state.active.contains_key(id) {
+                return state.receipts[id].clone();
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("transfer {id} never settled");
+}
+
+/// A transfer started while both slots are busy waits for one, active and `starting`, where it
+/// used to be refused with "Two transfers are active" (which stopped a message at its third
+/// file). A pause while it waits stops it as any pause does, and it never took a slot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_transfer_started_while_both_slots_are_busy_waits_and_a_pause_frees_it() {
+    let root = private_root();
+    let service = Arc::new(TransferService::open(root.path()).unwrap());
+    let busy = service.slots.clone().acquire_many_owned(2).await.unwrap();
+    let waiting = launch_upload(&service, root.path(), "waiting.txt").await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    {
+        let state = service.state.lock().await;
+        assert!(state.active.contains_key(&waiting), "it waits, active");
+        assert_eq!(state.receipts[&waiting].state, "starting");
+        assert!(state.receipts[&waiting].error.is_none());
+    }
+    assert_eq!(
+        service.pause(&waiting).await.unwrap().state,
+        "pause_requested"
+    );
+    let paused = settled(&service, &waiting).await;
+    assert_eq!(paused.state, "needs_file_selection");
+    assert_eq!(
+        paused.error.as_deref(),
+        Some("Transfer paused. Reselect the original local file or destination to resume.")
+    );
+    assert_eq!(
+        service.slots.available_permits(),
+        0,
+        "a transfer paused while it waited took no slot"
+    );
+    drop(busy);
+    assert_eq!(service.slots.available_permits(), 2);
+}
+
+/// Transfers that wait for a slot each get one as the slots free, and give it back when their
+/// work ends, here when they find no such connection: nothing is refused, nothing is left
+/// waiting, and both slots are free again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn waiting_transfers_each_get_a_freed_slot_and_give_it_back() {
+    let root = private_root();
+    let service = Arc::new(TransferService::open(root.path()).unwrap());
+    let busy = service.slots.clone().acquire_many_owned(2).await.unwrap();
+    let mut ids = Vec::new();
+    for name in ["one.txt", "two.txt", "three.txt", "four.txt"] {
+        ids.push(launch_upload(&service, root.path(), name).await);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    {
+        let state = service.state.lock().await;
+        for id in &ids {
+            assert!(state.active.contains_key(id), "{id} waits, active");
+            assert_eq!(state.receipts[id].state, "starting");
+        }
+    }
+    drop(busy);
+    for id in &ids {
+        let ended = settled(&service, id).await;
+        // It ran: it read and hashed its file, then found no workspace to send it to.
+        assert_eq!(ended.state, "needs_file_selection", "{id}");
+        assert_eq!(ended.sha256.len(), 64, "{id} never ran");
+    }
+    assert_eq!(service.slots.available_permits(), 2);
+}
+
 fn stopped_receipt(direction: Direction, state: &str) -> Receipt {
     Receipt {
         id: "0123456789abcdef0123456789abcdef".into(),

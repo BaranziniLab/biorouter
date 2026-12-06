@@ -9,7 +9,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 static SERVICES: LazyLock<Mutex<BTreeMap<PathBuf, Arc<TransferService>>>> =
@@ -177,6 +177,8 @@ pub struct TransferService {
     directory: local_files::ProtectedDirectory,
     _lock: std::fs::File,
     state: Mutex<State>,
+    /// Two transfers move at a time; every other one started meanwhile waits for one of these
+    /// ([`TransferService::launch`]). A preview takes one too, and is refused when none is free.
     slots: Arc<Semaphore>,
     selection_slots: Semaphore,
 }
@@ -713,6 +715,12 @@ impl TransferService {
         state.receipts.insert(receipt.id.clone(), receipt.clone());
         self.persist(&mut state)
     }
+    /// Record `receipt` as active and hand it to a worker, which waits for one of the service's
+    /// two slots before it moves anything. A transfer started while two others run waits as
+    /// `starting` instead of being refused, so the files of one message, or transfers started
+    /// together from Crew or the command line, take their turns in the order they were started
+    /// (the semaphore is fair). A pause while it waits stops it there, holding no slot. The slot
+    /// is given back the moment the transfer's work ends, however it ended.
     fn launch(
         self: &Arc<Self>,
         state: &mut State,
@@ -724,19 +732,6 @@ impl TransferService {
             !state.active.contains_key(&receipt.id),
             "Transfer already active"
         );
-        let permit = match self.slots.clone().try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                if let Some(saved) = state.receipts.get_mut(&receipt.id) {
-                    saved.state = "needs_file_selection".into();
-                    saved.error = Some(
-                        "Two transfers are active; reselect and resume when one finishes".into(),
-                    );
-                }
-                self.persist(state)?;
-                anyhow::bail!("Two transfers are active; resume this receipt when one finishes");
-            }
-        };
         let cancel = CancellationToken::new();
         receipt.state = "starting".into();
         receipt.error = None;
@@ -750,9 +745,15 @@ impl TransferService {
         let accepted = receipt.clone();
         let service = self.clone();
         tokio::spawn(async move {
-            let _permit = permit;
             let mut receipt = receipt;
-            let outcome = service.run(&mut receipt, selection, &cancel).await;
+            let outcome = match service.slot(&cancel).await {
+                Ok(permit) => {
+                    let outcome = service.run(&mut receipt, selection, &cancel).await;
+                    drop(permit);
+                    outcome
+                }
+                Err(error) => Err(error),
+            };
             let mut state = service.state.lock().await;
             state.active.remove(&receipt.id);
             if let Err(error) = outcome {
@@ -766,6 +767,17 @@ impl TransferService {
             }
         });
         Ok(accepted)
+    }
+    /// One of the two transfer slots, once one is free, or "Transfer paused" when `cancel`
+    /// fires first: a transfer paused while it waited took no slot.
+    async fn slot(&self, cancel: &CancellationToken) -> Result<OwnedSemaphorePermit> {
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(anyhow::anyhow!("Transfer paused")),
+            permit = self.slots.clone().acquire_owned() => {
+                permit.context("Crew transfer slots are closed")
+            }
+        }
     }
 }
 
