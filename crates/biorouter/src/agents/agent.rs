@@ -4595,7 +4595,11 @@ pub struct AgentConfig {
     /// by whoever built the config, and changed afterwards only by
     /// [`Agent::set_mode`]. Every tool call, and the system prompt, reads it
     /// here at that moment; see [`ModeCell`] for why a clone is a copy.
-    pub biorouter_mode: ModeCell,
+    ///
+    /// Crate-private: another crate reads it with [`Agent::mode`] and changes
+    /// it with [`Agent::set_mode`], the door that also tells Copilot and the
+    /// Browser.
+    pub(crate) biorouter_mode: ModeCell,
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
@@ -6900,16 +6904,44 @@ impl Agent {
     /// It writes no configuration and reaches no other chat: a caller that also
     /// wants new chats, scheduled runs and background watches to follow writes
     /// `BIOROUTER_MODE` as well (see `every_reader_of_the_approval_mode_is_classified`
-    /// for what each reader of that key does with a change). Returns the mode
-    /// it replaced.
+    /// for what each reader of that key does with a change). Writing the key
+    /// also moves the desktop's file preview allowlist in every window, which
+    /// this call alone never does. Returns the mode it replaced.
+    ///
+    /// The only door: shipped code sets the cell nowhere else
+    /// (`only_agent_set_mode_changes_an_agents_mode`).
     pub fn set_mode(&self, mode: BioRouterMode) -> BioRouterMode {
-        let previous = self.config.biorouter_mode.set(mode);
+        let previous = self.config.biorouter_mode.replace_mode(mode);
         self.extension_manager.computer_use.set_mode(mode);
         self.extension_manager.browser_use.set_mode(mode);
         if previous != mode {
             tracing::info!(from = ?previous, to = ?mode, "approval mode changed for this chat");
         }
         previous
+    }
+
+    /// The judge for the calls a Code Execution script makes in `session`, in
+    /// this agent's own inspector stack and its live mode.
+    ///
+    /// The one construction for an agent's scripts: `dispatch_tool_call` builds
+    /// it for an `execute_code` call and a direct background job
+    /// (`background_tool_job::direct`) for the job it starts. It holds a
+    /// [`crate::config::ModeHandle`], not the mode as it stands now, so a
+    /// [`Self::set_mode`] made while the script runs reaches its next call
+    /// (`a_mode_change_made_while_a_script_runs_reaches_its_next_call`).
+    pub(crate) fn script_call_gate(
+        &self,
+        session: &Session,
+    ) -> super::script_call_gate::ScriptCallGate {
+        super::script_call_gate::ScriptCallGate::new(
+            Arc::clone(&self.tool_inspection_manager),
+            self.config.biorouter_mode.handle(),
+            session.clone(),
+            Arc::clone(&self.hooks_manager),
+            // D10: the store the judge walks to find the conversation a person
+            // is watching, when this session is a delegated child.
+            Some(Arc::clone(&self.config.session_manager)),
+        )
     }
 
     pub fn with_config(config: AgentConfig) -> Self {
@@ -11987,20 +12019,9 @@ impl Agent {
         // direct calls are — see `script_call_gate`. Built here, where `self`
         // still is, and installed below around the tool's BODY: a scope around
         // this function alone would be gone before the script ran.
-        let script_gate = super::code_execution_extension::is_execute_code_call(
-            tool_call.name.as_ref(),
-        )
-        .then(|| {
-            Arc::new(super::script_call_gate::ScriptCallGate::new(
-                Arc::clone(&self.tool_inspection_manager),
-                self.config.biorouter_mode.handle(),
-                session.clone(),
-                Arc::clone(&self.hooks_manager),
-                // D10: the store the judge walks to find the conversation a
-                // person is watching, when this session is a delegated child.
-                Some(Arc::clone(&self.config.session_manager)),
-            ))
-        });
+        let script_gate =
+            super::code_execution_extension::is_execute_code_call(tool_call.name.as_ref())
+                .then(|| Arc::new(self.script_call_gate(session)));
 
         (
             request_id,

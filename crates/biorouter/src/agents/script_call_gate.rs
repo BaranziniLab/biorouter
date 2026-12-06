@@ -895,7 +895,6 @@ pub(crate) mod test_support {
 
     use super::ScriptCallGate;
     use crate::config::permission::PermissionManager;
-    use crate::config::BioRouterMode;
     use crate::hooks::HooksManager;
     use crate::session::session_manager::SessionType;
     use crate::session::SessionManager;
@@ -930,7 +929,7 @@ pub(crate) mod test_support {
     /// with its own permission table in `dir`.
     pub(crate) async fn gate(
         dir: &std::path::Path,
-        mode: BioRouterMode,
+        mode: impl Into<crate::config::ModeHandle>,
         hooks: Arc<HooksManager>,
         with_security: bool,
     ) -> (ScriptCallGate, Arc<PermissionManager>) {
@@ -1406,6 +1405,101 @@ mod tests {
         assert!(
             output.contains("SCRIPT-GATE-ALLOWED"),
             "the allowed shell call's output reaches the script: {output}"
+        );
+    }
+
+    /// S0: the judge an agent builds for a script (`Agent::script_call_gate`,
+    /// which a direct background job shares) holds the agent's live mode, so
+    /// `Agent::set_mode` made while the script runs reaches the script's next
+    /// call: the first call asks in Manual approval, the chat is moved to
+    /// Completely Autonomous while that card waits, and the second call runs
+    /// with no card.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_mode_change_made_while_a_script_runs_reaches_its_next_call() {
+        let f = fixture(BioRouterMode::Approve).await;
+        let mut script = run_script(
+            &f,
+            r#"import { shell } from "developer";
+               const first = shell({ command: "echo SCRIPT-GATE-LIVE-ONE" });
+               const second = shell({ command: "echo SCRIPT-GATE-LIVE-TWO" });
+               record_result({ first, second });"#,
+            CancellationToken::new(),
+        )
+        .await;
+
+        let card = match card_or_completion(&f.session.id, &mut script).await {
+            Ok(card) => card,
+            Err((_, output)) => panic!("the first call, in Manual approval, ran unasked: {output}"),
+        };
+        assert_eq!(
+            card.arguments.get("command").and_then(|v| v.as_str()),
+            Some("echo SCRIPT-GATE-LIVE-ONE")
+        );
+        assert_eq!(
+            f.agent.set_mode(BioRouterMode::Auto),
+            BioRouterMode::Approve
+        );
+        answer(&f, &card, Permission::AllowOnce).await;
+
+        let (is_error, output) = match card_or_completion(&f.session.id, &mut script).await {
+            Ok(card) => panic!(
+                "the chat was moved to Completely Autonomous before the script's second call \
+                 was judged, and the call still asked ({:?}): the judge kept the mode it was \
+                 built with",
+                card.arguments.get("command")
+            ),
+            Err(finished) => finished,
+        };
+        assert!(!is_error, "{output}");
+        assert!(output.contains("SCRIPT-GATE-LIVE-TWO"), "{output}");
+    }
+
+    /// The same judge, without an agent: each call samples the live mode once
+    /// (no snapshot, no second read that could judge the call and its hook
+    /// re-inspection in two modes), and a detached copy keeps the live view.
+    #[tokio::test]
+    async fn a_judge_samples_its_live_mode_once_per_call() {
+        use super::test_support::{gate, shell_call};
+        use super::ScriptCallVerdict;
+
+        let dir = tempfile::TempDir::new().expect("a scratch directory");
+        let hooks = Arc::new(crate::hooks::HooksManager::new(Arc::new(
+            tokio::sync::Mutex::new(None),
+        )));
+        let cell = crate::config::ModeCell::new(BioRouterMode::Auto);
+        let handle = cell.handle();
+        let (gate, _permissions) = gate(dir.path(), handle.clone(), hooks, false).await;
+        // Nobody can be asked, so a call that needs a person is refused at once
+        // rather than parked.
+        async fn judge(gate: &super::ScriptCallGate) -> ScriptCallVerdict {
+            let risks = crate::permission::tool_risk::ToolRiskRegistry::new();
+            crate::user_surface::without_human_surface(gate.judge(
+                shell_call("echo LIVE-MODE"),
+                crate::privacy::CallCapability::for_test_restricted(),
+                &risks,
+                &CancellationToken::new(),
+            ))
+            .await
+        }
+
+        let before = handle.reads_for_test();
+        assert!(matches!(judge(&gate).await, ScriptCallVerdict::Run(_)));
+        assert_eq!(handle.reads_for_test() - before, 1, "one sample per call");
+
+        cell.replace_mode(BioRouterMode::Approve);
+        let before = handle.reads_for_test();
+        assert!(
+            matches!(judge(&gate).await, ScriptCallVerdict::Refuse(_)),
+            "a call judged after a move to Manual approval ran unasked"
+        );
+        assert_eq!(handle.reads_for_test() - before, 1, "one sample per call");
+
+        let detached = gate.detached();
+        cell.replace_mode(BioRouterMode::Auto);
+        assert!(
+            matches!(judge(&detached).await, ScriptCallVerdict::Run(_)),
+            "a detached judge stopped following the agent's mode"
         );
     }
 

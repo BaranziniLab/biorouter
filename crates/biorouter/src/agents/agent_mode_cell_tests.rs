@@ -30,6 +30,7 @@ const CHAT_ONLY: &str = "Right now you are in the chat only mode";
 /// chat's mode to `modes[n]` when there is one, the way a settings change made
 /// during the turn would. It records the newest tool result it was shown.
 struct Scripted {
+    name: &'static str,
     script: Vec<Message>,
     modes: Vec<Option<BioRouterMode>>,
     calls: AtomicUsize,
@@ -40,8 +41,22 @@ struct Scripted {
 impl Scripted {
     fn new(script: Vec<Message>, modes: Vec<Option<BioRouterMode>>) -> Arc<Self> {
         Arc::new(Self {
+            name: "mode_cell_scripted",
             script,
             modes,
+            calls: AtomicUsize::new(0),
+            agent: StdMutex::new(None),
+            seen: StdMutex::new(Vec::new()),
+        })
+    }
+
+    /// A model under a provider name, such as `codex`, that runs its own loop
+    /// and reaches the chat's tools over the bridge.
+    fn named(name: &'static str) -> Arc<Self> {
+        Arc::new(Self {
+            name,
+            script: Vec::new(),
+            modes: Vec::new(),
             calls: AtomicUsize::new(0),
             agent: StdMutex::new(None),
             seen: StdMutex::new(Vec::new()),
@@ -90,7 +105,7 @@ impl Provider for Scripted {
     }
 
     fn get_name(&self) -> &str {
-        "mode_cell_scripted"
+        self.name
     }
 
     fn tier(&self) -> ProviderTier {
@@ -388,4 +403,168 @@ async fn set_mode_reaches_its_own_agent_and_its_handles_only() {
         BioRouterMode::Approve,
         "setting the same mode again returns it"
     );
+}
+
+const BRIDGED_TOOL: &str = "bridgefixture__capability_status";
+const BRIDGED_RESULT: &str = "the bridged fixture ran";
+
+/// An ordinary extension with one tool and no annotations, so Manual approval
+/// asks before it runs and Completely Autonomous runs it.
+struct OneToolClient;
+
+#[async_trait::async_trait]
+impl crate::agents::mcp_client::McpClientTrait for OneToolClient {
+    async fn list_tools(
+        &self,
+        _next_cursor: Option<String>,
+        _cancel_token: CancellationToken,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ServiceError> {
+        Ok(rmcp::model::ListToolsResult {
+            tools: vec![Tool::new(
+                "capability_status",
+                "a bridge fixture tool",
+                serde_json::Map::new(),
+            )],
+            next_cursor: None,
+            meta: None,
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        name: &str,
+        _arguments: Option<rmcp::model::JsonObject>,
+        _meta: crate::agents::mcp_client::McpMeta,
+        _cancel_token: CancellationToken,
+    ) -> Result<CallToolResult, rmcp::ServiceError> {
+        if name != "capability_status" {
+            return Err(rmcp::ServiceError::TransportClosed);
+        }
+        Ok(CallToolResult {
+            content: vec![Content::text(BRIDGED_RESULT)],
+            structured_content: None,
+            is_error: Some(false),
+            meta: None,
+        })
+    }
+
+    fn get_info(&self) -> Option<&rmcp::model::InitializeResult> {
+        None
+    }
+}
+
+/// A Claude Code or Codex chat's bridge grant holds the agent's live mode: a
+/// change made with `Agent::set_mode` after the grant was issued, while the
+/// child's turn runs, reaches the child's next call, in both directions. A
+/// grant built from a copy of the mode would park the first call below on a
+/// card and run the second without one.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_mode_change_made_while_a_bridged_turn_runs_reaches_its_next_call() {
+    use crate::pending_user_action::PendingUserActions;
+    use std::time::Duration;
+
+    coding_agent_bridge::publish_base_url("http://127.0.0.1:1");
+    let fx = fixture(
+        BioRouterMode::Approve,
+        Scripted::new(Vec::new(), Vec::new()),
+    )
+    .await;
+    let config = ExtensionConfig::stdio(
+        "bridgefixture",
+        "unused-fixture-command",
+        "ordinary extension bridge fixture",
+        30_u64,
+    );
+    fx.agent
+        .extension_manager
+        .add_client(config.key(), config, Arc::new(OneToolClient), None, None)
+        .await;
+    let codex: Arc<dyn Provider> = Scripted::named("codex");
+    let tools = fx.agent.list_tools(&fx.session_id, None).await;
+    let plan = fx
+        .agent
+        .prepare_coding_agent_bridge_plan(&fx.session_id, &codex, &tools)
+        .await
+        .expect("Codex needs a bridge plan");
+    assert!(
+        plan.tools
+            .iter()
+            .any(|tool| tool.name.as_ref() == BRIDGED_TOOL),
+        "the fixture's tool is bridged"
+    );
+    let session = fx
+        .agent
+        .config
+        .session_manager
+        .get_session(&fx.session_id, true)
+        .await
+        .expect("read the chat");
+    let conversation = session
+        .conversation
+        .clone()
+        .unwrap_or_else(Conversation::empty);
+    let lease = fx
+        .agent
+        .issue_tool_bridge(&codex, &session, &conversation, Some(&plan), None)
+        .await
+        .expect("the grant is issued");
+    let nonce = lease
+        .url()
+        .rsplit('/')
+        .next()
+        .expect("the bridge URL ends in its nonce")
+        .to_owned();
+    let grant = coding_agent_bridge::lookup(&nonce).expect("the grant is live");
+    let call = || CallToolRequestParams {
+        name: BRIDGED_TOOL.into(),
+        arguments: Some(rmcp::object!({})),
+        meta: None,
+        task: None,
+    };
+
+    // Issued in Manual approval; the chat moves to Completely Autonomous.
+    assert_eq!(
+        fx.agent.set_mode(BioRouterMode::Auto),
+        BioRouterMode::Approve
+    );
+    let ran = tokio::time::timeout(Duration::from_secs(10), grant.call(call()))
+        .await
+        .expect("a call made after the move to Completely Autonomous waited for a card")
+        .expect("the call runs");
+    let text: String = ran
+        .content
+        .iter()
+        .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+        .collect();
+    assert!(text.contains(BRIDGED_RESULT), "{text}");
+    assert!(!PendingUserActions::global().has_pending_in_session(&fx.session_id));
+
+    // And back to Manual approval: the next call asks.
+    fx.agent.set_mode(BioRouterMode::Approve);
+    let running = tokio::spawn({
+        let grant = Arc::clone(&grant);
+        let call = call();
+        async move { grant.call(call).await }
+    });
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !PendingUserActions::global().has_pending_in_session(&fx.session_id) {
+            assert!(
+                !running.is_finished(),
+                "a call made after the move back to Manual approval finished without a card"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("a call made after the move back to Manual approval must ask");
+
+    // Ending the turn releases the card; the call comes back refused.
+    drop(lease);
+    let released = tokio::time::timeout(Duration::from_secs(10), running)
+        .await
+        .expect("dropping the lease releases the parked call")
+        .expect("the call task does not panic");
+    assert!(released.is_err(), "{released:?}");
+    ActionRequiredManager::global().drain_requests(&fx.session_id);
 }

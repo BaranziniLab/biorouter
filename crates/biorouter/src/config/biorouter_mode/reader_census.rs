@@ -9,15 +9,22 @@
 //! reader fails here until someone says what a change does to it, and a row
 //! whose reader is gone fails until it is removed.
 //!
-//! A reader is a call of `get_biorouter_mode(` (the generated getter), or a
-//! `"BIOROUTER_MODE"` literal passed to `get_param`, `get`, `get_secret`, `var`
-//! or `var_os`, anywhere under `crates/*/src`. Comment lines are skipped. The
-//! row names the function the call sits in.
+//! A reader is, in Rust under `crates/*/src`, a call of `get_biorouter_mode(`
+//! (the generated getter) or a `"BIOROUTER_MODE"` literal passed to
+//! `get_param`, `get`, `get_secret`, `var` or `var_os`; the row names the
+//! function the call sits in. Outside the crates, the desktop app
+//! (`ui/desktop/src`) and the integrations (`integrations/`) read
+//! `config.yaml` themselves, so there a reader is any shipped line naming the
+//! key `BIOROUTER_MODE` as a whole word, and the row names the top-level
+//! function, constant or class it sits in. Comment lines and tests are
+//! skipped.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use regex::Regex;
+
+use super::census_source::repository_root;
 
 /// When a reader reads the configuration's mode, which decides what a written
 /// mode does to it.
@@ -143,6 +150,33 @@ const READERS: &[Reader] = &[
         effect: "Reads the environment only to warn that a `BIOROUTER_MODE` variable \
                  outranks the mode the dialog saves.",
     },
+    Reader {
+        file: "ui/desktop/src/main.ts",
+        function: "readBiorouterMode",
+        reads: Reads::EachUse,
+        effect: "The desktop's main process reads the saved mode (cached for 1.5 s) to size \
+                 the file preview allowlist of every window (`isAllowedFilePath`): in Auto \
+                 it admits any path that is not sensitive, otherwise only the home, temp \
+                 and working-folder roots. It reads the configuration, not any chat's \
+                 mode, so a written Auto widens previews in every window within 1.5 s \
+                 whatever mode each open chat keeps, a written stricter mode narrows them, \
+                 and `Agent::set_mode` alone changes neither.",
+    },
+    Reader {
+        file: "ui/desktop/src/components/settings/mode/storedSettings.ts",
+        function: "APPROVAL_MODE_KEY",
+        reads: Reads::Display,
+        effect: "Settings > Chat > Approvals reads and saves the mode under this key name \
+                 (`ModeSection`, `warmSettings`): it shows the saved mode, the one new \
+                 chats take, not the mode an open chat keeps.",
+    },
+    Reader {
+        file: "ui/desktop/src/utils/configUtils.ts",
+        function: "configLabels",
+        reads: Reads::Display,
+        effect: "Only the label (\"Mode\") Configuration > Edit shows beside the key; it \
+                 reads no value.",
+    },
 ];
 
 /// Files that may never read the configuration's mode, with the reason. The
@@ -153,13 +187,6 @@ const NEVER_READERS: &[(&str, &str)] = &[(
      read of the configuration here made the prompt name a mode the agent did not \
      enforce once `Agent::set_mode` changed it",
 )];
-
-fn repository_root() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("the repository root resolves")
-}
 
 /// Every reader found under `crates/*/src`, keyed by (file, enclosing function),
 /// with the line numbers of its reads.
@@ -232,10 +259,95 @@ fn readers_in_source(root: &Path) -> BTreeMap<(String, String), Vec<usize>> {
     found
 }
 
+/// The folders outside the Rust crates that ship code reading `config.yaml`.
+const OTHER_SOURCE_ROOTS: &[&str] = &["ui/desktop/src", "integrations"];
+
+/// Every reader found in shipped desktop and integration code, keyed by (file,
+/// top-level symbol).
+fn readers_in_other_source(root: &Path) -> BTreeMap<(String, String), Vec<usize>> {
+    let key = Regex::new(&format!(r"\b{}\b", concat!("BIOROUTER", "_MODE"))).unwrap();
+    let symbol = Regex::new(
+        r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\s*\*?\s*|const\s+|let\s+|var\s+|class\s+|def\s+)([A-Za-z_$][A-Za-z0-9_$]*)",
+    )
+    .unwrap();
+    let mut found: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for folder in OTHER_SOURCE_ROOTS {
+        let mut scanned = 0usize;
+        let walk = walkdir::WalkDir::new(root.join(folder))
+            .into_iter()
+            .filter_entry(|entry| {
+                let name = entry.file_name().to_string_lossy();
+                let rel = entry.path().strip_prefix(root).map_or_else(
+                    |_| String::new(),
+                    |p| p.to_string_lossy().replace('\\', "/"),
+                );
+                // Dependencies, build output and the staged binaries are not ours.
+                !matches!(
+                    name.as_ref(),
+                    "node_modules" | ".venv" | "venv" | "__pycache__" | "dist" | "build" | "tests"
+                ) && rel != "ui/desktop/src/web"
+                    && rel != "ui/desktop/src/bin"
+            });
+        for entry in walk {
+            let entry = entry.expect("the census must not silently skip an unreadable directory");
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy();
+            let shipped_code = matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("ts" | "tsx" | "js" | "mjs" | "cjs" | "py")
+            ) && !name.contains(".test.")
+                && !name.starts_with("test_")
+                && !name.ends_with("_test.py")
+                && name != "conftest.py";
+            if !shipped_code {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            let body = std::fs::read_to_string(path).expect("source file reads");
+            scanned += 1;
+            let comment_starts: &[&str] = if name.ends_with(".py") {
+                &["#"]
+            } else {
+                &["//", "/*", "*"]
+            };
+            let lines: Vec<&str> = body.lines().collect();
+            for (index, line) in lines.iter().enumerate() {
+                let trimmed = line.trim_start();
+                let comment = comment_starts
+                    .iter()
+                    .any(|start| trimmed.starts_with(start));
+                if comment || !key.is_match(line) {
+                    continue;
+                }
+                let enclosing = lines[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|l| symbol.captures(l).map(|c| c[1].to_string()))
+                    .unwrap_or_else(|| "<module>".to_string());
+                found
+                    .entry((rel.clone(), enclosing))
+                    .or_default()
+                    .push(index + 1);
+            }
+        }
+        assert!(
+            scanned > 0 && (*folder != "ui/desktop/src" || scanned > 300),
+            "the census read only {scanned} files under {folder}; it is not looking where \
+             the code is"
+        );
+    }
+    found
+}
+
 #[test]
 fn every_reader_of_the_approval_mode_is_classified() {
     let root = repository_root();
-    let found = readers_in_source(&root);
+    let mut found = readers_in_source(&root);
+    found.extend(readers_in_other_source(&root));
 
     let mut classified: BTreeMap<(String, String), &Reader> = BTreeMap::new();
     for reader in READERS {
