@@ -292,9 +292,11 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         // 0.30.9 (GGUF).
         ollama_name: Some("gemma4:31b"),
         official_url: "https://ollama.com/library/gemma4:31b",
-        // `:Q4_0` resolves through llama.cpp's own `TAG[.-]` file match
-        // (Hugging Face's Ollama-compatible manifest API accepts only `:latest`
-        // for this repo, but `-hf` does not use it).
+        // `:Q4_0` finds the cached file through the sidecar's own `TAG[.-]`
+        // match (b11429's rule). The download names `gguf_file` with
+        // `--hf-file`, because b12977's stricter tag rule finds no file for
+        // `:Q4_0` in this repo. Hugging Face's Ollama-compatible manifest API
+        // accepts only `:latest` here, but `-hf` does not use it.
         hf_spec: "google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0",
         download_size: "18 GB",
         description: "Google DeepMind's Gemma 4 31B (Apache 2.0), a dense model with native function calling and a 256K native context window; the fallback is Google's own quantization-aware-trained Q4_0 GGUF, which keeps near-bf16 quality at 4 bits",
