@@ -12765,9 +12765,21 @@ mod tests {
     /// own platform clients never arrive with it, in the chat's roster or in the workflow it
     /// carries, since either comes to a chat only from its own switch with the person's proof.
     /// An extension of the person's own keyed `settings` or `models` is kept, as is the rest.
+    /// The log says how many entries were left out.
     #[tokio::test]
     async fn an_import_never_brings_model_setup_or_settings() {
         use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+        #[derive(Clone, Default)]
+        struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let temp_dir = TempDir::new().unwrap();
         let sm = SessionManager::new(temp_dir.path().to_path_buf());
         let platform = |name: &str| ExtensionConfig::Platform {
@@ -12810,7 +12822,19 @@ mod tests {
 
         // The file as anyone could write it (an export would also redact each stdio command).
         let file = serde_json::to_string(&sm.get_session(&source.id, true).await.unwrap()).unwrap();
-        let imported = sm.import_session(&file).await.unwrap();
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(move || writer.clone())
+            .finish();
+        let imported = {
+            let _capture = tracing::subscriber::set_default(subscriber);
+            sm.import_session(&file).await.unwrap()
+        };
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("dropped=3"), "{log}");
 
         let roster = EnabledExtensionsState::from_extension_data(&imported.extension_data)
             .expect("the imported roster")
