@@ -330,6 +330,32 @@ Unchanged: `scripts/release.sh`, `release-artifact-smoke.yml`, and the GUI packa
 (`linux-gui-packages.yml`, `windows-gui-packages.yml`, `computer-use-package-acceptance.yml`).
 See [the release checklist](../releases/README.md).
 
+### The website deploy
+
+`deploy-landing.yml` publishes `landing/` to GitHub Pages on a push to `main` that touches the
+website, once a day and on dispatch: `check` and `baseten-catalog`, then `deploy`, then
+`retry-deploy`, which runs only when the deploy step itself failed.
+
+From 2026-12-05 Pages refused about half the deploys after accepting them: `actions/deploy-pages`
+logs "Created deployment", then "Deployment failed, try again later.", and the deployment's
+status reads `deployment_failed` with no reason. The repository was not the cause, and a fresh
+run ten to fifteen minutes later deployed the same commit in two of four tries
+([actions/deploy-pages#418](https://github.com/actions/deploy-pages/issues/418) reports the same
+sequence elsewhere). So `retry-deploy` waits ten minutes and dispatches one new run of the
+workflow on `main`, with the `retry_attempt` input one higher. A push, schedule or manual run gets
+at most two automatic retries, and a failed retry 2 stays red. The job holds `actions: write`
+only, which is what the dispatch endpoint needs; `GITHUB_TOKEN` may start the run because
+`workflow_dispatch` is one of the two events it is allowed to trigger.
+
+- It does not run when a check failed, when an earlier step of `deploy` failed (the job outputs
+  the deploy step's own outcome) or when the run was cancelled.
+- While it waits, the run still holds the `pages` concurrency group. GitHub keeps one pending
+  run per group, so when a push arrives during the wait or while the retry is pending, the later
+  of the two runs replaces the earlier one. The run that goes ahead deploys the newest `main`.
+- Never re-run a failed `deploy` in place. The rerun uploads a second `github-pages` artifact
+  into the same run and `deploy-pages` refuses a run with two (three reruns on 2026-12-05 all
+  failed that way). Dispatch the workflow instead, leaving `retry_attempt` at 0.
+
 ## Required checks and the gate jobs
 
 Branch protection on `main` requires five check names: `test (ubuntu-latest)`,
@@ -400,7 +426,8 @@ the full macOS and Windows suites included. Delete the branch afterwards.
 
 What is never cancelled by a push: the nightly schedule, a manual dispatch, the release and
 package workflows (`release-artifact-smoke.yml`, the GUI package workflows), and the website
-deploy (`deploy-landing.yml`, its own `pages` group).
+deploy once it is running (`deploy-landing.yml`, its own `pages` group; a deploy still waiting
+in that group is replaced by a later one, see "The website deploy").
 
 ## Caches
 
@@ -458,7 +485,8 @@ windows-gnu, and `no-ai-coauthor` as before.
   default workflow token has been read-only since 2026-11-30, but that is a repository setting,
   not part of the tree, so the block is what keeps each workflow least privilege. A job that
   writes (a release, a Pages deploy) names the scope in its own `permissions:` block, as
-  `deploy` in `deploy-landing.yml` and `windows-runtime` in `release-artifact-smoke.yml` do.
+  `deploy` in `deploy-landing.yml` and `windows-runtime` in `release-artifact-smoke.yml` do,
+  and so does a job that starts another run (`retry-deploy`, `actions: write` and nothing else).
 - Every action is named by its full commit SHA with the release it carries,
   `uses: actions/checkout@<40-character SHA> # v4.4.0`, and so are the BRXT adapter kit's
   workflow templates. Resolve the SHA from the tag with `gh api` (a tag can point at a tag
