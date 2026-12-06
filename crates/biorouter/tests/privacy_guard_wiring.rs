@@ -2566,9 +2566,11 @@ fn save_checks_and_raise_comparators_read_the_bound_model_tier() {
             None,
             "bound_model_tier",
         ),
+        // Gate A's HTTP body, extracted from `update_agent_provider` in PR 3 of
+        // the models tab; DR-16's raise comparator moved with it.
         (
             "crates/biorouter-server/src/routes/agent.rs",
-            Some("async fn update_agent_provider("),
+            Some("async fn bind_chat_provider("),
             "bound_model_tier()",
         ),
         (
