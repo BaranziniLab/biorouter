@@ -22,6 +22,7 @@ const expectedDefaults = {
   workspace: true,
   crew: true,
   decisions: true,
+  models: true,
 };
 
 describe('capabilities', () => {

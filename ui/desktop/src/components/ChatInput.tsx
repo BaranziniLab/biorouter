@@ -1,3 +1,4 @@
+import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { annotationContextText, onArtifactAnnotation } from '../utils/annotationChannel';
@@ -2788,6 +2789,14 @@ export default function ChatInput({
         pastedImages.some((img) => img.filePath && !img.error && !img.isLoading)) ||
       allDroppedFiles.some(canSendDroppedFile));
 
+  // Models PR 4, decision 8: a message holding a provider key shape waits for the person's
+  // Send anyway. The text they allowed is remembered, so a changed message asks again.
+  const [keyPasteWarning, setKeyPasteWarning] = useState<string | null>(null);
+  const keyPasteAllowedRef = useRef<string | null>(null);
+  useEffect(() => {
+    setKeyPasteWarning(null);
+  }, [displayValue]);
+
   const performSubmit = useCallback(
     (text?: string) => {
       const validPastedImages = pastedImages.filter(
@@ -2842,6 +2851,14 @@ export default function ChatInput({
       }
 
       let textToSend = text ?? displayValue.trim();
+
+      const keyShape = apiKeyShapeIn(textToSend);
+      if (keyShape && keyPasteAllowedRef.current !== textToSend) {
+        setKeyPasteWarning(keyShape);
+        return;
+      }
+      keyPasteAllowedRef.current = null;
+      setKeyPasteWarning(null);
 
       // Append non-image file paths to the text prompt
       if (nonImageFilePaths.length > 0) {
@@ -3681,6 +3698,25 @@ export default function ChatInput({
         />
 
         {decisionChat && <DecisionComposer sessionId={sessionId} />}
+
+        {keyPasteWarning && (
+          <div data-testid="composer-key-paste-notice" className="br-composer-notice" role="alert">
+            <span className="text-supporting">{KEY_PASTE_COPY.warning(keyPasteWarning)}</span>
+            <InfoTip label={KEY_PASTE_COPY.helpName} help={KEY_PASTE_COPY.help} />
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0 text-supporting"
+              onClick={() => {
+                keyPasteAllowedRef.current = displayValue.trim();
+                performSubmit();
+              }}
+            >
+              {KEY_PASTE_COPY.sendAnyway}
+            </Button>
+          </div>
+        )}
 
         {/* THE ONE LINE (owner, 2026-11-13): `+`, the text, the microphone and
             Send, side by side. The text grows upward with what is typed; the

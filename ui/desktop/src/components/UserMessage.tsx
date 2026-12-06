@@ -34,6 +34,7 @@ import {
   type DictatedSpan,
 } from '../utils/dictationLedger';
 import type { View, ViewOptions } from '../utils/navigationUtils';
+import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 
 /**
  * The long-message clamp has three states, not two, because the expansion has
@@ -392,7 +393,12 @@ export default function UserMessage({
     const converted = splitLeadingCommand(field.value);
     if (!converted.command) return;
     const caret = Math.max(0, field.selectionStart - (field.value.length - converted.prose.length));
-    commandCaret.current = { field, caret, prose: converted.prose, epoch: editCompositionEpoch.current };
+    commandCaret.current = {
+      field,
+      caret,
+      prose: converted.prose,
+      epoch: editCompositionEpoch.current,
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -405,7 +411,8 @@ export default function UserMessage({
       pending.prose === editProse &&
       pending.epoch === editCompositionEpoch.current &&
       !editComposing.current
-    ) pending.field.setSelectionRange(pending.caret, pending.caret);
+    )
+      pending.field.setSelectionRange(pending.caret, pending.caret);
   }, [editCommand, editProse]);
 
   function finishEditComposition(field: HTMLTextAreaElement) {
@@ -431,7 +438,8 @@ export default function UserMessage({
       // untouched. `/bug ` typed at the start with no chip yet becomes the chip
       // (the split claims it); the caret goes back to where the user was typing.
       const value = e.target.value;
-      if (!editCommand && !deferEditCommand && !editComposing.current) rememberCommandCaret(e.target);
+      if (!editCommand && !deferEditCommand && !editComposing.current)
+        rememberCommandCaret(e.target);
       const newContent = joinComposerText(joinLeadingCommand(editCommand, value), editRefs);
       if (!isDictationInserting(dictationKey)) {
         fieldEditRef.current = {
@@ -458,6 +466,18 @@ export default function UserMessage({
     textareaRef.current?.focus();
   }, []);
 
+  // Models PR 4, decision 8: an edit holding a provider key shape waits for the person's
+  // Send anyway, as the composer's message does. The allowed text is remembered, so a changed
+  // edit asks again.
+  const [keyPasteWarning, setKeyPasteWarning] = useState<{
+    provider: string;
+    editType: 'diverge' | 'edit';
+  } | null>(null);
+  const keyPasteAllowedRef = useRef<string | null>(null);
+  useEffect(() => {
+    setKeyPasteWarning(null);
+  }, [editContent]);
+
   const handleSave = useCallback(
     (editType: 'diverge' | 'edit') => {
       if (editContent.trim().length === 0) {
@@ -470,6 +490,14 @@ export default function UserMessage({
         setIsEditing(false);
         return;
       }
+
+      const keyShape = apiKeyShapeIn(editContent);
+      if (keyShape && keyPasteAllowedRef.current !== editContent) {
+        setKeyPasteWarning({ provider: keyShape, editType });
+        return;
+      }
+      keyPasteAllowedRef.current = null;
+      setKeyPasteWarning(null);
 
       if (!onMessageUpdate || !message.id || savingRef.current) return;
       const generation = editGenerationRef.current;
@@ -684,6 +712,28 @@ export default function UserMessage({
                 aria-live="polite"
               >
                 {error}
+              </div>
+            )}
+            {keyPasteWarning && (
+              <div
+                data-testid="edit-key-paste-notice"
+                className="text-supporting mt-2 flex flex-wrap items-baseline gap-x-2"
+                role="alert"
+              >
+                <span>{KEY_PASTE_COPY.warning(keyPasteWarning.provider)}</span>
+                <InfoTip label={KEY_PASTE_COPY.helpName} help={KEY_PASTE_COPY.help} />
+                <Button
+                  type="button"
+                  variant="link"
+                  size="xs"
+                  className="h-auto px-0 text-supporting"
+                  onClick={() => {
+                    keyPasteAllowedRef.current = editContent;
+                    handleSave(keyPasteWarning.editType);
+                  }}
+                >
+                  {KEY_PASTE_COPY.sendAnyway}
+                </Button>
               </div>
             )}
             <div className="mt-2 flex items-center justify-end gap-2">
