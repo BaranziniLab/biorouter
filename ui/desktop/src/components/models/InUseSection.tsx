@@ -17,7 +17,7 @@ import { inUseCopy } from './copy';
 
 /**
  * The Models page's **In use** section: New chats (the default model), Default worker model and
- * Crew task model, each with its Change…. Moved here from Settings › Models (models page design
+ * Crew task model, each with its Change…. Moved here from Settings' Models tab (models page design
  * PR 2), with the same reading of the model in force and the same DOM id
  * (`SETTINGS_SECTION_IDS.defaultModel`), so a deep link by its old key still lands on it.
  */

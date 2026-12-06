@@ -35,7 +35,7 @@ const failureText = (failure: unknown) =>
   failure instanceof Error && failure.message ? failure.message : String(failure);
 
 /**
- * Settings › Models › Default model › **Crew tasks** (design OW-11): the model Ask my agent and
+ * Models › In use › **Crew tasks** (design OW-11): the model Ask my agent and
  * `@agent` start a Crew task on. "Same as new chats" while `CREW_TASK_MODEL` is unset, else the
  * model with its tier mark; **Change…** opens a picker of every configured provider's models,
  * Claude Code and Codex included, with "Same as new chats" first. Crew admits a task's model by

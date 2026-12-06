@@ -33,7 +33,7 @@ use rmcp::model::{ErrorCode, ErrorData};
 /// use it. Two audiences, one vocabulary.
 pub const ASK_THE_USER_TO_SWITCH: &str =
     "ask the user to switch this chat to a private model first, in the desktop app under \
-     Settings > Models, or with the model chip in the composer.";
+     Models > In use, or with the model chip in the composer.";
 
 /// The substring that marks a refusal as *"this request carried no proof it came
 /// from the user"*, as opposed to any other failure of the same route.
@@ -803,7 +803,7 @@ pub fn withheld_extensions_note(withheld: &[String], lowered_by_decision: bool) 
     } else {
         (
             "this chat runs on a public model",
-            "switch this chat to a private model, in the desktop app under Settings > Models or \
+            "switch this chat to a private model, in the desktop app under Models > In use or \
              with the model chip in the composer; the extensions are offered from their next \
              message",
         )
@@ -850,7 +850,7 @@ pub fn turn_refusal(session: &Session) -> String {
         "This chat is private, so only a private model may run in it: one your institution \
          hosts, or one that runs on this machine. The model this chat is set to \
          (`{provider}`) is public, so \
-         {TURN_REFUSAL_MARKER}. Switch this chat to a private model (Settings > Models, or the \
+         {TURN_REFUSAL_MARKER}. Switch this chat to a private model (Models > In use, or the \
          model chip in the composer) and send it again. Nothing about the chat has been changed.",
         provider = session.provider_name.as_deref().unwrap_or("no model"),
     )
@@ -867,7 +867,7 @@ pub fn turn_refusal(session: &Session) -> String {
 pub const fn chatrecall_load_refusal() -> &'static str {
     "This chat history is private: it was created under a private model, so only a private \
      model may read it. This session is running on a public model. Ask the user \
-     to switch this chat to a private model (Settings > Models, or the model chip in the \
+     to switch this chat to a private model (Models > In use, or the model chip in the \
      composer) and try again. Do not retry with a different session id or through another tool; \
      the boundary is the same everywhere."
 }
@@ -983,7 +983,7 @@ pub fn privacy_refusal(
         format!(
             "`{extension}` is a private extension: it reaches data held inside the institution, \
              so only a private model may call it. This session is running on a public model. \
-             Ask the user to switch this chat to a private model (Settings > Models, or the \
+             Ask the user to switch this chat to a private model (Models > In use, or the \
              model chip in the composer) and then try again. This is a data-protection \
              boundary set by the Biorouter marketplace, not something to work around: do not \
              retry with a different tool name, through code execution, or through a resource \
@@ -1047,7 +1047,7 @@ pub fn private_or_absent_refusal(
              model. To a public model a private extension — one that reaches data held inside \
              the institution — and a name that is not installed here are the same answer, and \
              Biorouter does not say which `{extension}` is. If it is a private extension, ask \
-             the user to switch this chat to a private model (Settings > Models, or the model \
+             the user to switch this chat to a private model (Models > In use, or the model \
              chip in the composer) and try again; if it is not installed, no model will reach \
              it. This is a data-protection boundary set by the Biorouter marketplace, not \
              something to work around: do not retry with a different tool name, through code \
@@ -2430,7 +2430,7 @@ mod tests {
             note.contains("switch this chat to a private model"),
             "{note}"
         );
-        assert!(note.contains("Settings > Models"), "{note}");
+        assert!(note.contains("Models > In use"), "{note}");
         assert!(
             note.contains("not missing, uninstalled or broken"),
             "{note}"

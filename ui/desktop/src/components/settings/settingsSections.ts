@@ -149,7 +149,7 @@ export function resolveSettingsDeepLink(
 /**
  * The Models page (`/models`, models page design PR 2): the default model rows, local models and
  * speech models moved there from the Models tab, and kept their DOM ids, so every deep-link key
- * that named one still lands on it. Settings › Models keeps only the link to the page and the
+ * that named one still lands on it. Settings' Models tab keeps only the link to the page and the
  * danger zone (`modelsDangerZone`, which is NOT here and stays in Settings).
  *
  * ⚠ Every key here is a key callers already pass (see {@link SETTINGS_DEEP_LINKS}). Never drop

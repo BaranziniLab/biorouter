@@ -48,13 +48,13 @@ export function savedProviderTarget(providerName: string, rows: readonly ModelRo
  *
  * - The band: **Check all** (always through its popover) becomes **Stop** while the page's check
  *   runs; the `⋯` menu holds Add custom provider… and Open provider documentation.
- * - **In use**: New chats, Default worker model and Crew task model, moved from Settings › Models.
+ * - **In use**: New chats, Default worker model and Crew task model, moved from Settings' Models tab.
  * - **Chat models**: the provider catalog in page mode, each row with its chip, Check and the
  *   address its key goes to; the downloaded local files behind a disclosure in the Local tab.
  * - **Decision models**: installed decision models and Install….
  * - **Speech models**: `SpeechModelSection`, unchanged.
  *
- * A link by an old Settings › Models key arrives as `?section=<key>` and scrolls to and washes
+ * A link by a key of Settings' old Models tab arrives as `?section=<key>` and scrolls to and washes
  * that section, as Settings does.
  */
 export default function ModelsView() {
@@ -250,7 +250,7 @@ export default function ModelsView() {
                 onCancelConfirm={onCancelConfirm}
                 onInstalled={() => void checks.refresh()}
               />
-              {/* Local dictation's speech models, moved from Settings › Models unchanged, with
+              {/* Local dictation's speech models, moved from Settings' Models tab unchanged, with
                   their link to the Dictionary page. */}
               <SpeechModelSection />
             </div>

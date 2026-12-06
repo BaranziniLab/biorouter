@@ -19,7 +19,7 @@ interface ConfigureModelButtonsProps {
 /**
  * The Models page's "In use" rows: the model new chats start on with a `Change…` action, the
  * model subagents run on when the agent names none (`DefaultWorkerModelRow`), and the model Crew
- * tasks start on (`CrewTaskModelRow`, Crew design OW-11). They moved here from Settings › Models
+ * tasks start on (`CrewTaskModelRow`, Crew design OW-11). They moved here from Settings' Models tab
  * (models page design PR 2) unchanged. The `Providers` row with `Manage…` did not move: the page's
  * Chat models section is the provider catalog itself.
  *

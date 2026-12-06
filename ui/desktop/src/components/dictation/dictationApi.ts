@@ -508,7 +508,7 @@ export const dictationApi: DictationApi = {
 };
 
 /**
- * The model routes, for **Settings > Models > Speech models** (PR-18). A separate
+ * The model routes, for **Models > Speech models** (PR-18). A separate
  * interface from {@link DictationApi}, so the stream client and its fakes do not
  * grow six methods they never call.
  *

@@ -31,9 +31,9 @@ use super::formats::bedrock::{
 /// returned HTTP 403 (unauthorized) ... no further detail was returned" for
 /// both, and named nowhere to fix it.
 ///
-/// T3-SH-8: the place named is where the row really is. "Settings > Models >
-/// Versa API Bedrock" named a page that does not exist; the row is in the
-/// provider catalog, which Settings > Models opens with Configure providers.
+/// T3-SH-8: the place named is where the row really is. An earlier message
+/// named a Versa API Bedrock page that does not exist; the row is in the
+/// provider catalog, the Models page's Chat models section, Institutional tab.
 ///
 /// A 403 that refuses the MODEL is not about the pair, and is said as that.
 /// AWS answers a working pair asking for a model UCSF's account may not invoke
@@ -92,8 +92,8 @@ pub(crate) fn versa_refusal(
             }
         }
         ProviderError::Authentication(_) => ProviderError::Authentication(format!(
-            "Versa rejected this key pair ({}). Replace it in Settings > Models > Configure \
-             providers > Institutional > Versa API Bedrock.",
+            "Versa rejected this key pair ({}). Replace it in Models > Chat models > \
+             Institutional > Versa API Bedrock.",
             said.unwrap_or_else(|| "no reason was given".to_string())
         )),
         other => other,
@@ -928,8 +928,8 @@ mod tests {
         assert_eq!(
             refused.to_string(),
             ProviderError::Authentication(
-                "Versa rejected this key pair (Invalid Client Id). Replace it in Settings > \
-                 Models > Configure providers > Institutional > Versa API Bedrock."
+                "Versa rejected this key pair (Invalid Client Id). Replace it in Models > \
+                 Chat models > Institutional > Versa API Bedrock."
                     .to_string()
             )
             .to_string()

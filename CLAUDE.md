@@ -2107,7 +2107,7 @@ and the capability itself by [`docs/extensions/built-in/workspace.md`](docs/exte
   `agents/subagent_execution_tool/`, `agents/subagent_handle.rs`.
 - **Which model a subagent runs on** (owner, 2026-11-11): a provider or model the spawn names, else
   the default worker model (`BIOROUTER_WORKER_PROVIDER` / `BIOROUTER_WORKER_MODEL`, both or
-  neither; `agents/default_worker.rs`, Settings > Models > Default worker model), else the chat's
+  neither; `agents/default_worker.rs`, Models > In use > Default worker model), else the chat's
   model. Every child, the default's included, passes the one `subagent_tool::judge_child`
   (R4, DR-19, DR-31), and a default those rules refuse runs the child on the chat's model with a
   note to the parent; it never fails a spawn. It replaced lead/worker mode: `providers::create`

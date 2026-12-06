@@ -2406,7 +2406,7 @@ fn default_worker_status(worker: Option<&DefaultWorker>) -> String {
 
 /// Configure the default worker model: the model subagents use unless the
 /// agent names another. It replaces lead/worker mode (owner, 2026-11-11) and
-/// mirrors Settings > Models > Default worker model in the desktop app.
+/// mirrors Models > In use > Default worker model in the desktop app.
 pub async fn configure_default_worker_dialog() -> anyhow::Result<()> {
     let config = Config::global();
     let current = configured_default_worker_in(config);

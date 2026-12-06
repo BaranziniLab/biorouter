@@ -10,7 +10,7 @@ interface ModelsSectionProps {
 }
 
 /**
- * Settings › Models after the Models page (models page design PR 2, decision 3). The default
+ * Settings' Models tab after the Models page (models page design PR 2, decision 3). The default
  * model rows, local models and speech models moved to `/models` (`components/models/`), and a
  * link to one of them by its old key is redirected there (`modelsPageRedirect`). What stays:
  *

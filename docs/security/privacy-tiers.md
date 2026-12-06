@@ -3417,7 +3417,7 @@ states the disjunction — a private extension, or a name that is not installed 
 > public model a private extension — one that reaches data held inside the institution — and a name
 > that is not installed here are the same answer, and Biorouter does not say which
 > `nonexistent_ext` is. If it is a private extension, ask the user to switch this chat to a private
-> model (Settings > Models, or the model chip in the composer) and try again; if it is not
+> model (Models > In use, or the model chip in the composer) and try again; if it is not
 > installed, no model will reach it. …
 
 ⚠ **Answering "no such extension" for the absent branch would be an existence oracle.** A public

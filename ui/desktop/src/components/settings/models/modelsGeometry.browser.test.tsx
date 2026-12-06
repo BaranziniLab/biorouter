@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The model rows, measured in a real layout engine (codex simplicity redesign, spec 3.13 and 5.7).
- * They were the Settings › Models tab; the default model rows (now the Models page's In use
+ * They were Settings' Models tab; the default model rows (now the Models page's In use
  * section), the local models and the speech models moved to the Models page unchanged (models page
  * design PR 2), and the danger zone stayed in Settings. They are measured here as the tab laid them
  * out, one section under the next, because their geometry did not move with them.

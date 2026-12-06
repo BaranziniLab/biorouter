@@ -6,7 +6,7 @@ import { modelsDangerCopy, modelsPageLinkCopy } from './copy';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 
 /**
- * Settings › Models after the Models page (models page design PR 2, decision 3): one row that
+ * Settings' Models tab after the Models page (models page design PR 2, decision 3): one row that
  * opens the page, and the danger zone. The default model rows, local models and speech models
  * moved to `/models` (`components/models/`), and their tests with them.
  */

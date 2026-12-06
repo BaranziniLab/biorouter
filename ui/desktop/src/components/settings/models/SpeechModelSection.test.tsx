@@ -68,7 +68,7 @@ import {
 } from './speechModelStore';
 
 /**
- * Settings > Models > Speech models (DD-66, PR-18), rendered with fake daemons: the status store's
+ * Models > Speech models (DD-66, PR-18), rendered with fake daemons: the status store's
  * API and the model routes' API. The rows' anatomy and their geometry are measured in a real
  * layout engine by `modelsGeometry.browser.test.tsx`; this file holds what each row offers, what
  * it sends, and the sentences it shows.

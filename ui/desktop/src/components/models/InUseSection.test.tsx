@@ -9,8 +9,8 @@ import { inUseCopy } from './copy';
 
 /**
  * The Models page's In use section (models page design PR 2): the New chats row (the model in
- * force with Change…), the Default worker model and the Crew task model, moved from Settings ›
- * Models with the same reading of the model in force. These tests moved with it from
+ * force with Change…), the Default worker model and the Crew task model, moved from Settings'
+ * Models tab with the same reading of the model in force. These tests moved with it from
  * `ModelsSection.test.tsx`; the dialogs and the two other rows have their own.
  */
 

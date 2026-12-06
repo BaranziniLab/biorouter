@@ -22,7 +22,7 @@ export interface ChatModelsSectionProps {
   /** The band's "Add custom provider…" bumps this. */
   addCustomProviderRequest: number;
   /**
-   * A deep link to the old Settings › Models local models section (`?section=localModels`): open
+   * A deep link to the local models section of Settings' old Models tab (`?section=localModels`): open
    * on the Local tab with the Downloaded models disclosure open, so the link lands on it.
    */
   openDownloaded?: boolean;
@@ -32,7 +32,7 @@ export interface ChatModelsSectionProps {
  * The Models page's **Chat models** section: the provider catalog in `page` mode, with its Local ·
  * Institutional · Public tabs, the Llama Server and Ollama cards and the AI agents group, each row
  * decorated with its status chip, its Check and the address its key goes to. The downloaded local
- * files (`LocalModelInventory`, moved from Settings › Models) sit behind a **Downloaded models
+ * files (`LocalModelInventory`, moved from Settings' Models tab) sit behind a **Downloaded models
  * (n)** disclosure at the end of the Local tab. The tab order and the selected-tab rule stay as
  * `docs/desktop-ui/provider-catalog.md` records them.
  */

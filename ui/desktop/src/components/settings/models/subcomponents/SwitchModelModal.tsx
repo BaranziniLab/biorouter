@@ -1427,7 +1427,7 @@ export const SwitchModelModal = ({
                     // It carries where it was opened from (and, from a chat,
                     // that chat and its tier), so a provider set up there
                     // comes back here and its model is chosen for this chat.
-                    // It used to land on Settings > Models with no way back,
+                    // It used to land on Settings' Models tab with no way back,
                     // and set the model every new chat starts on.
                     setView(
                       'ConfigureProviders',

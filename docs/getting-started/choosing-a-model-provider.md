@@ -4,7 +4,7 @@
 > **Status:** Current source snapshot, checked against Biorouter's bundled provider definitions on 2026-11-18 and the official model documentation reviewed on 2026-11-17, with Baseten's primary model list checked on 2026-11-18. The dated UCSF gateway checks below are historical observations; this refresh made no new UCSF inference request. Account, deployment, region and installed-model availability remain provider-specific.
 > **Audience:** end users
 
-Biorouter connects to a wide range of LLM providers: commercial cloud APIs, institution-hosted services, and local models. You select and configure providers in the provider panel of the app: open **Settings** > **Models**, then choose **Manage…** on the **Providers** row.
+Biorouter connects to a wide range of LLM providers: commercial cloud APIs, institution-hosted services, and local models. You select and configure providers in the provider panel of the app: open **Models** in the sidebar, where **Chat models** lists every provider.
 
 **UCSF users:** For institution-managed access, start with **Versa API Azure** (`versa_azure`, the UCSF ChatGPT models) or **Versa API Bedrock** (`versa_bedrock`, the UCSF-hosted Anthropic models). The generic **Azure OpenAI** and **Amazon Bedrock** providers are the commercial ones, not the UCSF institutional ones. For fully local inference, use **Llama Server** or **Ollama**.
 
@@ -14,7 +14,7 @@ For a bundled list, new provider setup starts with its declared default and the 
 
 ## Provider configuration panel
 
-Open **Settings** > **Models** and choose **Manage…** on the **Providers** row. Each provider row shows:
+Open **Models** in the sidebar. Each provider row under **Chat models** shows:
 
 - The provider's name, a one-line description, and **Configured** when it is set up.
 - A **Configure** button to enter API keys or credentials. It appears when you point at the row or tab to it, and choosing the row itself opens it too.
@@ -500,7 +500,7 @@ Custom providers are stored in `~/.config/biorouter/config.yaml` and available i
 
 ## Switch providers and models
 
-**Desktop:** in a chat, choose the model chip under the message box, then pick a provider and model in **Switch models**. To set up a provider first, open **Settings** > **Models** > **Providers** > **Manage…**, and choose **Configure** on its row.
+**Desktop:** in a chat, choose the model chip under the message box, then pick a provider and model in **Switch models**. To set up a provider first, open **Models** > **Chat models**, and choose **Configure** on its row.
 
 **CLI:**
 

@@ -1,5 +1,5 @@
 /**
- * The words of Settings > Models and its dialogs (codex simplicity redesign, spec §3.13).
+ * The words of the model rows (the Models page's In use and Speech models, Settings' Models tab) and their dialogs (codex simplicity redesign, spec §3.13).
  *
  * Tests import these instead of retyping them. A control's accessible name is a deliberate
  * choice here, not a side effect: `changeName` and `manageName` keep the names the daemon's
@@ -22,7 +22,7 @@ export const defaultModelCopy = {
 } as const;
 
 /**
- * Settings › Models after the Models page (models page design PR 2, decision 3): one row that
+ * Settings' Models tab after the Models page (models page design PR 2, decision 3): one row that
  * opens the page, and the danger zone.
  */
 export const modelsPageLinkCopy = {
@@ -284,7 +284,7 @@ export const localModelsCopy = {
 } as const;
 
 /**
- * The labels of **Settings > Models > Speech models** (DD-66, PR-18). The section's sentences (the
+ * The labels of **Models > Speech models** (DD-66, PR-18). The section's sentences (the
  * privacy line, the policy note, every warning and result, and the help of the section and of its
  * Model folder, Language, Microphone and Speed rows, MSG-SETTINGS-HELP to MSG-SPEED-HELP) are the
  * dictation message catalog's, in `components/dictation/copy.ts`, which `copy.test.ts` holds to

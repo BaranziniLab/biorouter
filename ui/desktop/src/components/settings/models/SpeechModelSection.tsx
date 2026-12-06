@@ -78,7 +78,7 @@ import {
 } from './DictationShortcutRows';
 
 /**
- * **Settings > Models > Speech models** (DD-66, PR-18): install, use, remove, update and cancel
+ * **Models > Speech models** (DD-66, PR-18): install, use, remove, update and cancel
  * speech models, Rescan the model folder, and set the language and the microphone. One section
  * of the Models tab, between the local model inventory and the danger zone;
  * there is no fourth tab.

@@ -149,7 +149,7 @@ pub fn private_among(root: &Path, ids: impl IntoIterator<Item = String>) -> Vec<
 pub const KB_PRIVATE_REFUSAL: &str = "\
 This knowledge base is private: a session running an institutional or self-hosted model has \
 ingested into it, so only a private model may read or write it. This session is running on a \
-public model. Ask the user to switch this chat to a private model (Settings > Models, or the \
+public model. Ask the user to switch this chat to a private model (Models > In use, or the \
 model chip in the composer) and try again. Do not retry with a different knowledge base id, \
 through an export, or through a raw-source search; the boundary is the same everywhere.";
 
@@ -656,7 +656,7 @@ fn cross_affiliation_refusal(owners: &BTreeSet<String>, caller: &CallerAffiliati
          boundary. Compliance does not transfer between institutions: a model approved at one has \
          no permission over another's data unless a BAA, DUA or IRB approval covers this specific \
          flow. Ask the user to switch this chat to a model covered by that institution's \
-         agreements: Settings > Models, or the model chip in the composer. Do not retry with a \
+         agreements: Models > In use, or the model chip in the composer. Do not retry with a \
          different knowledge base id, through an export, or through a raw-source search; the \
          boundary is the same everywhere."
     )
