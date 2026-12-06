@@ -735,6 +735,38 @@
       "license": "Apache-2.0"
     },
     {
+      "id": "biomedical-ai-evaluation",
+      "name": "Biomedical AI Evaluation",
+      "category": "Core",
+      "type": "User-invocable · /biomedical-ai-evaluation",
+      "description": "Designs, runs, analyzes and reports evaluations of biomedical LLMs and agents, with runnable known-answer agent tests, judge calibration, intervals, paired tests and a spend-capped runner.",
+      "tags": [
+        "LLM Evaluation",
+        "Agents",
+        "Benchmarks"
+      ],
+      "keywords": [
+        "biomedical-ai-evaluation",
+        "llm-evaluation",
+        "benchmark-design",
+        "agent-evaluation",
+        "biomedical-ai",
+        "judge-calibration",
+        "known-answer",
+        "contamination",
+        "annotation-agreement",
+        "reporting-guidelines",
+        "tripod-llm",
+        "p-hacking",
+        "fabricated-citations",
+        "paired-statistics",
+        "spend-ceiling"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-biomedical-ai-evaluation/biomedical-ai-evaluation.zip",
+      "filename": "biomedical-ai-evaluation.zip",
+      "license": "Apache-2.0"
+    },
+    {
       "id": "scientific-artifacts",
       "name": "Scientific Artifacts",
       "category": "Core",
@@ -4153,7 +4185,7 @@
       "name": "Differential Expression",
       "category": "Biomedical",
       "type": "7 skills · auto-applied",
-      "description": "RNA-seq DE testing with DESeq2, edgeR, and limma-voom.",
+      "description": "RNA-seq DE testing with DESeq2, edgeR and limma-voom, limma on processed public cohorts, and cross-cohort pooling.",
       "tags": [
         "DESeq2",
         "edgeR",
@@ -4251,7 +4283,7 @@
       "name": "Expression Matrix",
       "category": "Biomedical",
       "type": "5 skills · auto-applied",
-      "description": "Count normalization, gene ID mapping, and matrix QC.",
+      "description": "Count normalization, gene ID mapping, matrix QC, bulk immune deconvolution and preparation of public series (covariates, probe collapse, cohort gates).",
       "tags": [
         "TPM",
         "mygene"

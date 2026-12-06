@@ -312,8 +312,8 @@
     {
       "job": "evaluation.biomedical-llm-agents",
       "why": "evaluate biomedical LLM agents",
-      "owner": null,
-      "planned": "next round, native skill"
+      "owner": "biomedical-ai-evaluation",
+      "planned": null
     },
     {
       "job": "devops.containers-and-ci",

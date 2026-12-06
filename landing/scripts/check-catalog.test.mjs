@@ -45,6 +45,7 @@ import * as catalogCheck from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
 import { additionCommits } from './lib/app-skill-addition.mjs';
+import { withoutCrossKindBaseline } from './lib/mirror-baseline.mjs';
 import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
@@ -924,6 +925,73 @@ test('check-catalog rejects a held row in the mirror without an upstream checkou
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ---- cross-kind baseline entries (lib/mirror-baseline.mjs) --------------------
+// biorouter-skills accepts some failures between its catalog and the app
+// catalogs it pins (cross_kind entries). The mirror leaves them out, and the
+// check here has to pass on the app's own catalogs.
+
+test('the cross-kind projection keeps a catalog without such entries byte for byte', () => {
+  assert.equal(withoutCrossKindBaseline(catalogText(2)), catalogText(2));
+  const loose = '{"format": 2, "baseline_violations": [{"rule": "D1", "subject": "job:x", "wp": "WP-99"}], "items": []}\n';
+  assert.equal(withoutCrossKindBaseline(loose), loose);
+  const both = { format: 2, baseline_violations: [
+    { rule: 'D1', subject: 'job:x', wp: 'WP-99' },
+    { rule: 'G1', subject: 'owner:x.y', wp: 'WP-98', cross_kind: true },
+  ], items: [] };
+  assert.equal(
+    withoutCrossKindBaseline(JSON.stringify(both)),
+    `${JSON.stringify({ ...both, baseline_violations: [both.baseline_violations[0]] }, null, 2)}\n`
+  );
+});
+
+test('sync and the mirror comparison leave out the cross-kind baseline entries of a skills commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cross-kind-baseline-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const landing = landingCopy(root);
+    for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
+    const own = { rule: 'D1', subject: 'job:fixture.own', wp: 'WP-99', note: 'a failure inside the skills catalog' };
+    const cross = { rule: 'G1', subject: 'owner:fixture.cross', wp: 'W19-G1-OWNER', cross_kind: true, note: 'jobs.json at the pinned app commit has no owner' };
+    const upstream = { format: 2, description: 'test', done_work_packages: [], baseline_violations: [own, cross], items: [] };
+    const upstreamText = `${JSON.stringify(upstream, null, 2)}\n`;
+    const sha = commit({ 'catalog.json': upstreamText, 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'one cross-kind entry');
+    const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
+    assert.equal(s.status, 0, s.stderr);
+    const mirrorPath = join(landing, 'catalog/skills.json');
+    const mirror = readFileSync(mirrorPath, 'utf8');
+    assert.equal(mirroredBytes(mirror), `${JSON.stringify({ ...upstream, baseline_violations: [own] }, null, 2)}\n`);
+
+    const mirrorErrors = () => {
+      const r = spawnSync(
+        process.execPath,
+        [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
+    };
+    assert.deepEqual(mirrorErrors(), []);
+    // A mirror that kept the upstream bytes, cross-kind entry and all, is not what sync writes.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${upstreamText.slice(2)}`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+    // Nor is one that dropped an entry that is not cross-kind.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${JSON.stringify({ ...upstream, baseline_violations: [] }, null, 2).slice(2)}\n`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the check accepts no cross-kind failure: a skill-owned required job that jobs.json leaves unowned fails G1', () => {
+  const catalogs = clone(CATALOGS);
+  const job = catalogs.jobs.required.find((r) => r.owner &&
+    catalogs.skills.items.some((s) => s.id === r.owner && s.status === 'active' && s.job === r.job));
+  assert.ok(job, 'a required job is owned by an active skill');
+  job.owner = null;
+  job.planned = 'fixture';
+  assert.ok(failsAt(check({ catalogs }), 'G1', `owner:${job.job}`));
 });
 
 // ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------

@@ -14,6 +14,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withoutHeld } from './app-holds.mjs';
+import { withoutCrossKindBaseline } from './mirror-baseline.mjs';
 
 export const ADDITIONS_FILE = 'app-skill-addition.json';
 const FORMAT = 2;
@@ -91,12 +92,13 @@ const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
 const additionError = (id, message) => Object.assign(new Error(message), { additionId: id });
 
 /**
- * The mirror's expected text: the base catalog without held rows, then each
- * pinned row from catalog.json at its own commit. `supplementals` maps each
- * addition commit to that commit's catalog.json text.
+ * The mirror's expected text: the base catalog without held rows and without its
+ * cross-kind baseline entries (lib/mirror-baseline.mjs), then each pinned row
+ * from catalog.json at its own commit. `supplementals` maps each addition commit
+ * to that commit's catalog.json text.
  */
 export function projectSkillsCatalog(base, held, additions = [], supplementals = new Map()) {
-  const kept = withoutHeld(base, held);
+  const kept = withoutCrossKindBaseline(withoutHeld(base, held));
   if (additions.length === 0) return kept;
 
   const catalog = JSON.parse(kept);

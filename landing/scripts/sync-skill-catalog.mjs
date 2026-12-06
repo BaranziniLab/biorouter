@@ -8,9 +8,12 @@
 //   node landing/scripts/sync-skill-catalog.mjs --skills-repo <checkout> [--commit <sha>] --mirror-only
 //   node landing/scripts/sync-skill-catalog.mjs ... --landing-dir <dir>
 //
-// The mirror records the base commit in "source_commit". It applies app holds
-// and appends any approved rows landing/catalog/app-skill-addition.json pins,
-// each copied from catalog.json at its own commit.
+// The mirror records the base commit in "source_commit". It applies app holds,
+// leaves out the base catalog's cross-kind baseline entries (they record failures
+// against the app catalogs the skills repository pins, which the check here
+// judges on this repository's own catalogs; lib/mirror-baseline.mjs), and
+// appends any approved rows landing/catalog/app-skill-addition.json pins, each
+// copied from catalog.json at its own commit.
 // check-catalog.mjs compares the mirror against the same sources (--skills-repo
 // and --remote in the deploy workflow). The rules file is copied verbatim from
 // the base commit, and check-catalog.mjs compares it the same way. The base
