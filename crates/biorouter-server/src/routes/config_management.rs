@@ -1853,9 +1853,14 @@ pub async fn get_provider_models(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let models_result = retry_operation(&RetryConfig::default(), || async {
-        provider.fetch_recommended_models().await
-    })
+    // A coding agent's list comes from the shared catalog: a picker waits at
+    // most `PICKER_WAIT` for a refresh, then shows the previous or bundled
+    // list while the refresh finishes behind it.
+    let models_result = biorouter::providers::coding_agent::catalog::with_picker_wait(
+        retry_operation(&RetryConfig::default(), || async {
+            provider.fetch_recommended_models().await
+        }),
+    )
     .await;
 
     match models_result {
