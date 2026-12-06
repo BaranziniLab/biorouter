@@ -1,5 +1,5 @@
 /*
- * Settings > Models: the Local models section (codex simplicity redesign, spec 3.13).
+ * The Local models section (the Models page's Downloaded models) (codex simplicity redesign, spec 3.13).
  *
  * Authored here, next to the component, rather than as new Tailwind strings: a newly written
  * utility can silently fail to generate under BIOROUTER_NO_HMR (CLAUDE.md, "Desktop shell

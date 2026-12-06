@@ -106,9 +106,12 @@ const primaryItems: NavigationItem[] = [
 const DICTIONARY_PATH = '/dictionary';
 
 /**
- * The seven destinations behind the `Components` disclosure. **Dictionary**
+ * The eight destinations behind the `Components` disclosure. **Dictionary**
  * (DD-67) sits after Knowledge and before Applications; it is hidden on a `serve`
  * browser until PR-21 and wherever managed policy turns the dictionary off.
+ * **Models** is last (models page design, decision 2): the page where every model
+ * Biorouter uses is set up and checked, drawn with the one model glyph every model
+ * chip uses (`ENTITY_ICONS.model`).
  *
  * `/applications` is labelled "Applications", the noun for what Application
  * Drafter builds (owner ruling, 2026-11-19). It read "Built apps" for a while,
@@ -158,6 +161,12 @@ const componentItems: NavigationItem[] = [
     path: '/applications',
     label: 'Applications',
     icon: ENTITY_ICONS.application,
+  },
+  {
+    type: 'item' as const,
+    path: '/models',
+    label: 'Models',
+    icon: ENTITY_ICONS.model,
   },
 ];
 

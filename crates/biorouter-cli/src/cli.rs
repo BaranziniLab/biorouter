@@ -1303,6 +1303,21 @@ enum ModelsCommand {
         #[arg(long = "yes", short = 'y')]
         yes: bool,
     },
+
+    /// Set up a provider: type its key at a hidden prompt, then check it
+    #[command(
+        about = "Set up a provider: type its key at a hidden prompt, then check it",
+        long_about = "Asks for the provider's key at a hidden prompt (the same entry as \
+                      `biorouter configure --provider <provider> --secret-stdin`), saves it once \
+                      the provider accepts it, then checks the provider's models as `biorouter \
+                      models check <provider>` does. This is where a chat in the terminal sends \
+                      you: a key is never typed into a chat."
+    )]
+    Setup {
+        /// The provider's name, as `biorouter models providers` lists it.
+        #[arg(value_name = "PROVIDER")]
+        provider: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -4135,6 +4150,9 @@ async fn handle_models_subcommand(command: ModelsCommand) -> Result<()> {
         ModelsCommand::Check { targets, yes } => {
             crate::commands::model_checks::handle_models_check(targets, yes).await
         }
+        ModelsCommand::Setup { provider } => {
+            crate::commands::model_checks::handle_models_setup(provider).await
+        }
     }
 }
 
@@ -5016,6 +5034,24 @@ mod cli_tests {
                 command: ModelsCommand::Status { .. }
             })
         ));
+    }
+
+    #[test]
+    fn models_setup_takes_one_provider_and_no_key() {
+        match Cli::try_parse_from(["biorouter", "models", "setup", "openai"])
+            .unwrap()
+            .command
+        {
+            Some(Command::Models {
+                command: ModelsCommand::Setup { provider },
+            }) => assert_eq!(provider, "openai"),
+            _ => panic!("`models setup openai` did not parse as Setup"),
+        }
+        // The key is typed at a hidden prompt, never passed on the command line.
+        assert!(Cli::try_parse_from(["biorouter", "models", "setup"]).is_err());
+        assert!(
+            Cli::try_parse_from(["biorouter", "models", "setup", "openai", "sk-test"]).is_err()
+        );
     }
 
     #[test]

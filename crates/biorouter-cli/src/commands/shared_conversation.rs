@@ -3,7 +3,10 @@ use crate::commands::session_watch::cards;
 use crate::daemon_client::{CrewClient, DaemonEventStream, DaemonRefusal};
 use crate::session::APPROVAL_EXPIRED;
 use anyhow::{bail, ensure, Context, Result};
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
+use biorouter::conversation::message::{
+    ActionRequiredData, Message, MessageContent, ProviderCardLine, SecretDestination,
+    SecretFieldKind, SecretKeyRequest,
+};
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, Event, EventStream, KeyCode, KeyEventKind,
     KeyModifiers,
@@ -944,79 +947,9 @@ impl Conversation {
         }
     }
 
+    /// A credential card in this terminal ([`run_secret_card`]).
     async fn collect_secrets(&self, action: ActionRequiredData, id: &str) -> Result<Interaction> {
-        let ActionRequiredData::SecretRequest {
-            prompt,
-            keys,
-            destination,
-            ..
-        } = action
-        else {
-            unreachable!()
-        };
-        ensure!(
-            !keys.is_empty() && keys.len() <= 32,
-            "Unsupported secret request {}: expected 1–32 fields",
-            safe_text(id)
-        );
-        self.notice(&format!("{}\nCredential destination: {}\nValues are hidden and sent only to the daemon credential endpoint.", prompt, serde_json::to_string(&destination)?))?;
-        let mut secrets = SecretValues(Map::new());
-        let values = &mut secrets.0;
-        for key in keys {
-            ensure!(
-                !key.key.is_empty() && key.key.len() <= 256 && !values.contains_key(&key.key),
-                "Unsupported credential field in request {}",
-                safe_text(id)
-            );
-            let label = format!(
-                "{}{}: ",
-                key.label,
-                if key.required {
-                    " (required)"
-                } else {
-                    " (optional)"
-                }
-            );
-            let Some(secret) = terminal_input(&label, true, 4096, None, None, None).await? else {
-                erase_values(values);
-                self.client
-                    .request(
-                        "POST",
-                        "/action-required/secrets",
-                        Some(json!({"id":id,"cancelled":true})),
-                    )
-                    .await?;
-                return Ok(Interaction::Continue);
-            };
-            ensure!(
-                !key.required || !secret.is_empty(),
-                "Required credential was empty; request {} remains pending",
-                safe_text(id)
-            );
-            if !secret.is_empty() {
-                values.insert(key.key, Value::String(secret.to_string()));
-            }
-        }
-        let mut body = Map::new();
-        body.insert("id".into(), json!(id));
-        body.insert("values".into(), Value::Object(std::mem::take(values)));
-        body.insert("cancelled".into(), json!(false));
-        // The transport owns ordinary JSON/byte copies; complete memory erasure is not promised.
-        let result = self
-            .client
-            .request(
-                "POST",
-                "/action-required/secrets",
-                Some(Value::Object(body)),
-            )
-            .await;
-        let result = result.map_err(|_| anyhow::anyhow!("Credential submission was not confirmed; inspect the request in the desktop. No values were added to the conversation"))?;
-        match result["status"].as_str() {
-            Some("configured") => self.notice("The daemon confirmed credential configuration; no values were added to the conversation.")?,
-            Some("unknown") => self.notice("The credential request is no longer pending; the daemon did not confirm configuration.")?,
-            _ => bail!("Credential configuration was not confirmed; inspect the request in the desktop"),
-        }
-        Ok(Interaction::Continue)
+        run_secret_card(self, action, id).await
     }
 
     async fn elicitation(&self, id: &str, prompt: &str, schema: &Value) -> Result<Interaction> {
@@ -1304,6 +1237,219 @@ fn approval_question(read_consent: bool, folder_access: bool, session_id: &str) 
         "Type allow_once or deny (Esc cancels the turn): ".to_string()
     }
 }
+/// What a credential card's prompt needs from the terminal and the daemon, so a test can play
+/// both ([`run_secret_card`]).
+#[async_trait::async_trait]
+trait SecretCardSurface: Sync {
+    /// One line typed after `prompt`, at most `limit` bytes: hidden for a key, shown and
+    /// starting at `initial` for a setting or an address. `None` when the person pressed Esc.
+    async fn type_line(
+        &self,
+        prompt: &str,
+        hidden: bool,
+        limit: usize,
+        initial: Option<&str>,
+    ) -> Result<Option<Zeroizing<String>>>;
+
+    /// `POST /action-required/secrets` with `body`, answered with the daemon's reply.
+    async fn post_secrets(&self, body: Value) -> Result<Value>;
+
+    /// One line for the person.
+    fn say(&self, line: &str) -> Result<()>;
+
+    /// Lines for the person, each on its own line.
+    fn say_lines(&self, lines: &[String]) -> Result<()>;
+}
+
+#[async_trait::async_trait]
+impl SecretCardSurface for Conversation {
+    async fn type_line(
+        &self,
+        prompt: &str,
+        hidden: bool,
+        limit: usize,
+        initial: Option<&str>,
+    ) -> Result<Option<Zeroizing<String>>> {
+        terminal_input(prompt, hidden, limit, initial, None, None).await
+    }
+
+    async fn post_secrets(&self, body: Value) -> Result<Value> {
+        self.client
+            .request("POST", "/action-required/secrets", Some(body))
+            .await
+    }
+
+    fn say(&self, line: &str) -> Result<()> {
+        self.notice(line)
+    }
+
+    fn say_lines(&self, lines: &[String]) -> Result<()> {
+        self.notice_lines(lines)
+    }
+}
+
+/// The question a provider card asks when its address did not answer.
+const SAVE_ANYWAY_QUESTION: &str = "Save anyway without checking? [y/N] ";
+
+/// A credential card in the terminal: its heading, each field asked by its hint, and the
+/// daemon's answer. A provider card (Models PR 4) is answered as the desktop card is: a key the
+/// provider refused (`rejected`) is asked for again with Biorouter's sentence and the provider's
+/// own words, and an address that did not answer (`unreachable`) offers to save without a check
+/// once, or asks for the values again. Esc on any field closes the card.
+async fn run_secret_card(
+    surface: &impl SecretCardSurface,
+    action: ActionRequiredData,
+    id: &str,
+) -> Result<Interaction> {
+    let ActionRequiredData::SecretRequest {
+        prompt,
+        keys,
+        destination,
+        ..
+    } = action
+    else {
+        unreachable!()
+    };
+    ensure!(
+        !keys.is_empty() && keys.len() <= 32,
+        "Unsupported secret request {}: expected 1–32 fields",
+        safe_text(id)
+    );
+    // A provider's card (Models PR 4) names who the key is for and where it goes, from the
+    // daemon's registry line; an extension's card names its destination as before.
+    let provider_card = matches!(destination, SecretDestination::Provider { .. });
+    let mut heading = vec![prompt];
+    match &destination {
+        SecretDestination::Provider { line, .. } => heading.extend(provider_card_heading(line)),
+        other => heading.push(format!(
+            "Credential destination: {}",
+            serde_json::to_string(other)?
+        )),
+    }
+    heading.push("Values are hidden and sent only to the daemon credential endpoint.".to_string());
+    surface.say_lines(&heading)?;
+    let mut secrets = SecretValues(Map::new());
+    loop {
+        if !ask_secret_values(surface, &keys, &mut secrets.0, id).await? {
+            return Ok(Interaction::Continue);
+        }
+        let mut save_anyway = false;
+        loop {
+            let status = submit_secret_values(surface, id, &secrets.0, save_anyway).await?;
+            match status["status"].as_str() {
+                Some("configured") => {
+                    surface.say("The daemon confirmed credential configuration; no values were added to the conversation.")?;
+                    return Ok(Interaction::Continue);
+                }
+                Some("unknown") => {
+                    surface.say("The credential request is no longer pending; the daemon did not confirm configuration.")?;
+                    return Ok(Interaction::Continue);
+                }
+                // The provider refused the key: nothing was saved and the card is still
+                // open, so the person types it again (Esc cancels).
+                Some("rejected") if provider_card => {
+                    let mut lines =
+                        vec![status["sentence"].as_str().unwrap_or_default().to_string()];
+                    if let Some(detail) = status["detail"].as_str() {
+                        lines.push(format!("The provider said: {detail}"));
+                    }
+                    surface.say_lines(&lines)?;
+                    break;
+                }
+                // The address did not answer: save anyway, or type the values again.
+                Some("unreachable") if provider_card && !save_anyway => {
+                    surface.say(status["sentence"].as_str().unwrap_or_default())?;
+                    let answer = surface
+                        .type_line(SAVE_ANYWAY_QUESTION, false, 8, None)
+                        .await?;
+                    if answer.is_some_and(|answer| answer.trim().eq_ignore_ascii_case("y")) {
+                        save_anyway = true;
+                        continue;
+                    }
+                    break;
+                }
+                _ => bail!("Credential configuration was not confirmed; inspect the request in the desktop"),
+            }
+        }
+    }
+}
+
+/// Asks for each of a credential card's fields into `values`, which it clears first.
+/// `false` when the person cancelled, after the cancellation was posted.
+async fn ask_secret_values(
+    surface: &impl SecretCardSurface,
+    keys: &[SecretKeyRequest],
+    values: &mut Map<String, Value>,
+    id: &str,
+) -> Result<bool> {
+    erase_values(values);
+    for key in keys {
+        ensure!(
+            !key.key.is_empty() && key.key.len() <= 256 && !values.contains_key(&key.key),
+            "Unsupported credential field in request {}",
+            safe_text(id)
+        );
+        let label = format!(
+            "{}{}: ",
+            key.label,
+            if key.required {
+                " (required)"
+            } else {
+                " (optional)"
+            }
+        );
+        // A provider card's setting or address is shown in clear and starts with the
+        // value the daemon put in its hint; a key is hidden and never seeded.
+        let shown = key
+            .hint
+            .as_ref()
+            .filter(|hint| hint.kind != SecretFieldKind::Secret);
+        let initial = shown.and_then(|hint| hint.value.as_deref());
+        let Some(secret) = surface
+            .type_line(&label, shown.is_none(), 4096, initial)
+            .await?
+        else {
+            erase_values(values);
+            surface
+                .post_secrets(json!({"id":id,"cancelled":true}))
+                .await?;
+            return Ok(false);
+        };
+        ensure!(
+            !key.required || !secret.is_empty(),
+            "Required credential was empty; request {} remains pending",
+            safe_text(id)
+        );
+        if !secret.is_empty() {
+            values.insert(key.key.clone(), Value::String(secret.to_string()));
+        }
+    }
+    Ok(true)
+}
+
+/// Posts a credential card's values ([`run_secret_card`]). The values travel only in this
+/// request body; the reply carries a status and key names, never a value.
+async fn submit_secret_values(
+    surface: &impl SecretCardSurface,
+    id: &str,
+    values: &Map<String, Value>,
+    save_anyway: bool,
+) -> Result<Value> {
+    let mut body = SecretValues(Map::new());
+    body.0.insert("id".into(), json!(id));
+    body.0
+        .insert("values".into(), Value::Object(values.clone()));
+    body.0.insert("cancelled".into(), json!(false));
+    if save_anyway {
+        body.0.insert("saveAnyway".into(), json!(true));
+    }
+    // The transport owns ordinary JSON/byte copies; complete memory erasure is not promised.
+    let result = surface
+        .post_secrets(Value::Object(std::mem::take(&mut body.0)))
+        .await;
+    result.map_err(|_| anyhow::anyhow!("Credential submission was not confirmed; inspect the request in the desktop. No values were added to the conversation"))
+}
+
 fn sensitive_schema(value: &Value) -> bool {
     match value {
         Value::Object(fields) => {
@@ -1338,6 +1484,29 @@ impl Drop for SecretValues {
         erase_values(&mut self.0);
     }
 }
+/// A provider card's heading in the terminal (Models PR 4): the provider, its tier and
+/// institutions, where the key goes, and the daemon's note when the address is not the default.
+fn provider_card_heading(line: &ProviderCardLine) -> Vec<String> {
+    let tier = if line.tier == "private" {
+        "Private"
+    } else {
+        "Public"
+    };
+    let who = std::iter::once(tier.to_string())
+        .chain(line.institutions.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut lines = vec![
+        format!("{} ({who})", line.display_name),
+        match &line.host {
+            Some(host) => format!("Sends requests to {host}."),
+            None => "Runs through its own program; Biorouter sends it no key.".to_string(),
+        },
+    ];
+    lines.extend(line.note.clone());
+    lines
+}
+
 fn erase_values(values: &mut Map<String, Value>) {
     use zeroize::Zeroize;
     for value in values.values_mut() {
@@ -3944,6 +4113,420 @@ mod tests {
             cards::read_consent_allowed("20261106_4"),
             "Allowed. This chat may read the workspace as you until you revoke it with biorouter \
              crew grants revoke 20261106_4 --reads."
+        );
+    }
+}
+
+/// A provider's credential card in the terminal (Models PR 4), played against a scripted
+/// terminal and daemon: what is asked and how, what is posted, and what the person reads.
+#[cfg(test)]
+mod secret_card_tests {
+    use super::{
+        provider_card_heading, run_secret_card, Interaction, SecretCardSurface,
+        SAVE_ANYWAY_QUESTION,
+    };
+    use anyhow::Result;
+    use biorouter::conversation::message::{ActionRequiredData, ProviderCardLine};
+    use serde_json::{json, Value};
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+    use zeroize::Zeroizing;
+
+    /// One prompt the card asked: its text, whether it was hidden, and what it started with.
+    #[derive(Debug, Clone, PartialEq)]
+    struct Asked {
+        prompt: String,
+        hidden: bool,
+        initial: Option<String>,
+    }
+
+    /// The terminal and the daemon, scripted: each prompt takes the next of `typed` (`None` is
+    /// Esc), and each post takes the next of `replies`.
+    #[derive(Default)]
+    struct Scripted {
+        typed: Mutex<VecDeque<Option<&'static str>>>,
+        replies: Mutex<VecDeque<Value>>,
+        asked: Mutex<Vec<Asked>>,
+        posted: Mutex<Vec<Value>>,
+        said: Mutex<Vec<String>>,
+    }
+
+    impl Scripted {
+        fn new(typed: Vec<Option<&'static str>>, replies: Vec<Value>) -> Self {
+            Self {
+                typed: Mutex::new(typed.into()),
+                replies: Mutex::new(replies.into()),
+                ..Self::default()
+            }
+        }
+
+        fn asked(&self) -> Vec<Asked> {
+            self.asked.lock().unwrap().clone()
+        }
+
+        fn posted(&self) -> Vec<Value> {
+            self.posted.lock().unwrap().clone()
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.said.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl SecretCardSurface for Scripted {
+        async fn type_line(
+            &self,
+            prompt: &str,
+            hidden: bool,
+            _limit: usize,
+            initial: Option<&str>,
+        ) -> Result<Option<Zeroizing<String>>> {
+            self.asked.lock().unwrap().push(Asked {
+                prompt: prompt.to_string(),
+                hidden,
+                initial: initial.map(str::to_string),
+            });
+            let next = self
+                .typed
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("the card asked more than the script typed");
+            Ok(next.map(|typed| Zeroizing::new(typed.to_string())))
+        }
+
+        async fn post_secrets(&self, body: Value) -> Result<Value> {
+            self.posted.lock().unwrap().push(body);
+            Ok(self
+                .replies
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| json!({"status": "delivered"})))
+        }
+
+        fn say(&self, line: &str) -> Result<()> {
+            self.said.lock().unwrap().push(line.to_string());
+            Ok(())
+        }
+
+        fn say_lines(&self, lines: &[String]) -> Result<()> {
+            self.said.lock().unwrap().extend(lines.iter().cloned());
+            Ok(())
+        }
+    }
+
+    const ADDRESS: &str = "https://gateway.example.org";
+
+    /// A provider card as the daemon parks it for Versa at an address that is not its own: the
+    /// key masked, the address prefilled in clear, and the region a setting. Built from JSON as
+    /// the daemon's event carries it.
+    fn provider_card() -> ActionRequiredData {
+        serde_json::from_value(json!({
+            "actionType": "secretRequest",
+            "id": "card-1",
+            "prompt": "Set up Versa API Azure",
+            "keys": [
+                {"key": "VERSA_API_KEY", "label": "API key", "required": true,
+                 "hint": {"kind": "secret"}},
+                {"key": "VERSA_HOST", "label": "Address", "required": true,
+                 "hint": {"kind": "address", "value": ADDRESS,
+                          "defaultValue": "https://versa.ucsf.edu"}},
+                {"key": "VERSA_REGION", "label": "Region", "required": false,
+                 "hint": {"kind": "setting", "value": "westus"}}
+            ],
+            "destination": {"kind": "provider", "provider": "versa_azure", "line": {
+                "displayName": "Versa API Azure", "tier": "private", "institutions": ["UCSF"],
+                "host": "gateway.example.org",
+                "note": "Sends your key to gateway.example.org, not versa.ucsf.edu."
+            }}
+        }))
+        .expect("a provider card")
+    }
+
+    /// What the person types for one pass of [`provider_card`]: the key, and Enter on the two
+    /// prefilled fields.
+    fn one_pass(key: &'static str) -> [Option<&'static str>; 3] {
+        [Some(key), Some(ADDRESS), Some("westus")]
+    }
+
+    fn values_of(posted: &Value) -> &Value {
+        &posted["values"]
+    }
+
+    #[tokio::test]
+    async fn a_card_asks_the_key_hidden_and_the_address_and_setting_in_clear_prefilled() {
+        let surface = Scripted::new(
+            one_pass("sk-typed-first").to_vec(),
+            vec![json!({"status": "configured"})],
+        );
+        let answer = run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .unwrap();
+        assert!(matches!(answer, Interaction::Continue));
+        assert_eq!(
+            surface.asked(),
+            [
+                Asked {
+                    prompt: "API key (required): ".into(),
+                    hidden: true,
+                    initial: None
+                },
+                Asked {
+                    prompt: "Address (required): ".into(),
+                    hidden: false,
+                    initial: Some(ADDRESS.into())
+                },
+                Asked {
+                    prompt: "Region (optional): ".into(),
+                    hidden: false,
+                    initial: Some("westus".into())
+                },
+            ]
+        );
+        let said = surface.said();
+        assert_eq!(
+            said[..5],
+            [
+                "Set up Versa API Azure",
+                "Versa API Azure (Private, UCSF)",
+                "Sends requests to gateway.example.org.",
+                "Sends your key to gateway.example.org, not versa.ucsf.edu.",
+                "Values are hidden and sent only to the daemon credential endpoint.",
+            ]
+        );
+        assert!(said[5].starts_with("The daemon confirmed credential configuration"));
+        let posted = surface.posted();
+        assert_eq!(posted.len(), 1);
+        assert_eq!(posted[0]["id"], "card-1");
+        assert_eq!(posted[0]["cancelled"], false);
+        assert!(posted[0].get("saveAnyway").is_none(), "{}", posted[0]);
+        assert_eq!(
+            values_of(&posted[0]),
+            &json!({"VERSA_API_KEY": "sk-typed-first", "VERSA_HOST": ADDRESS, "VERSA_REGION": "westus"})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_key_is_asked_for_again_with_the_sentence_and_the_providers_words() {
+        let mut typed = one_pass("sk-typed-first").to_vec();
+        typed.extend(one_pass("sk-typed-second"));
+        let surface = Scripted::new(
+            typed,
+            vec![
+                json!({"status": "rejected",
+                       "sentence": "Versa API Azure did not accept this key.",
+                       "detail": "invalid subscription key"}),
+                json!({"status": "configured"}),
+            ],
+        );
+        run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .unwrap();
+
+        let said = surface.said();
+        assert!(
+            said.iter()
+                .any(|line| line == "Versa API Azure did not accept this key."),
+            "{said:?}"
+        );
+        assert!(
+            said.iter()
+                .any(|line| line == "The provider said: invalid subscription key"),
+            "{said:?}"
+        );
+        let posted = surface.posted();
+        assert_eq!(posted.len(), 2, "{posted:?}");
+        assert_eq!(values_of(&posted[0])["VERSA_API_KEY"], "sk-typed-first");
+        assert_eq!(values_of(&posted[1])["VERSA_API_KEY"], "sk-typed-second");
+        assert!(
+            posted[1].get("saveAnyway").is_none(),
+            "a refused key is never saved anyway"
+        );
+        // Every field was asked again, the key hidden again and never seeded.
+        let asked = surface.asked();
+        assert_eq!(asked.len(), 6);
+        assert_eq!(asked[3].prompt, "API key (required): ");
+        assert!(asked[3].hidden && asked[3].initial.is_none());
+        assert!(
+            !asked
+                .iter()
+                .any(|asked| asked.prompt == SAVE_ANYWAY_QUESTION),
+            "a refused key was offered Save anyway"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_address_saves_on_yes_with_the_same_values() {
+        let mut typed = one_pass("sk-typed").to_vec();
+        typed.push(Some("y"));
+        let surface = Scripted::new(
+            typed,
+            vec![
+                json!({"status": "unreachable",
+                       "sentence": "gateway.example.org did not answer.",
+                       "address": "gateway.example.org"}),
+                json!({"status": "configured"}),
+            ],
+        );
+        run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .unwrap();
+
+        let asked = surface.asked();
+        assert_eq!(
+            asked.last().unwrap(),
+            &Asked {
+                prompt: SAVE_ANYWAY_QUESTION.into(),
+                hidden: false,
+                initial: None
+            }
+        );
+        assert!(surface
+            .said()
+            .iter()
+            .any(|line| line == "gateway.example.org did not answer."));
+        let posted = surface.posted();
+        assert_eq!(posted.len(), 2, "{posted:?}");
+        assert!(posted[0].get("saveAnyway").is_none());
+        assert_eq!(posted[1]["saveAnyway"], true);
+        assert_eq!(values_of(&posted[1]), values_of(&posted[0]));
+    }
+
+    #[tokio::test]
+    async fn no_to_save_anyway_asks_for_the_values_again() {
+        let mut typed = one_pass("sk-typed").to_vec();
+        typed.push(Some("n"));
+        typed.extend(one_pass("sk-typed-again"));
+        let surface = Scripted::new(
+            typed,
+            vec![
+                json!({"status": "unreachable", "sentence": "gateway.example.org did not answer."}),
+                json!({"status": "configured"}),
+            ],
+        );
+        run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .unwrap();
+        let posted = surface.posted();
+        assert_eq!(posted.len(), 2, "{posted:?}");
+        assert!(posted[1].get("saveAnyway").is_none(), "No saved anyway");
+        assert_eq!(values_of(&posted[1])["VERSA_API_KEY"], "sk-typed-again");
+    }
+
+    #[tokio::test]
+    async fn an_address_still_unreachable_after_save_anyway_is_not_asked_again() {
+        let mut typed = one_pass("sk-typed").to_vec();
+        typed.push(Some("y"));
+        let unreachable =
+            json!({"status": "unreachable", "sentence": "gateway.example.org did not answer."});
+        let surface = Scripted::new(typed, vec![unreachable.clone(), unreachable]);
+        let error = run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .err()
+            .expect("an unconfirmed save is an error");
+        assert!(
+            error
+                .to_string()
+                .starts_with("Credential configuration was not confirmed"),
+            "{error}"
+        );
+        let asked = surface.asked();
+        assert_eq!(
+            asked
+                .iter()
+                .filter(|asked| asked.prompt == SAVE_ANYWAY_QUESTION)
+                .count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn esc_on_a_field_closes_the_card_and_posts_no_value() {
+        let surface = Scripted::new(vec![Some("sk-typed"), None], Vec::new());
+        let answer = run_secret_card(&surface, provider_card(), "card-1")
+            .await
+            .unwrap();
+        assert!(matches!(answer, Interaction::Continue));
+        assert_eq!(
+            surface.posted(),
+            [json!({"id": "card-1", "cancelled": true})]
+        );
+    }
+
+    /// An extension's card never had the provider answers: a `rejected` reply there is not a
+    /// question the terminal asks again.
+    #[tokio::test]
+    async fn an_extension_card_does_not_take_the_provider_answers() {
+        let card: ActionRequiredData = serde_json::from_value(json!({
+            "actionType": "secretRequest",
+            "id": "card-2",
+            "prompt": "Lab tools needs a token",
+            "keys": [{"key": "LAB_TOKEN", "label": "Token", "required": true}],
+            "destination": {"kind": "extensionEnv", "extensionName": "lab-tools"}
+        }))
+        .expect("an extension card");
+        let surface = Scripted::new(
+            vec![Some("token-typed")],
+            vec![json!({"status": "rejected", "sentence": "no"})],
+        );
+        let error = run_secret_card(&surface, card, "card-2")
+            .await
+            .err()
+            .expect("an extension card has no rejected answer");
+        assert!(error
+            .to_string()
+            .starts_with("Credential configuration was not confirmed"));
+        assert!(surface.asked()[0].hidden, "an extension field is masked");
+        assert!(surface
+            .said()
+            .iter()
+            .any(|line| line.starts_with("Credential destination: ")));
+    }
+
+    #[test]
+    fn the_heading_names_the_provider_its_tier_institutions_and_address() {
+        assert_eq!(
+            provider_card_heading(&ProviderCardLine {
+                display_name: "Versa API Azure".into(),
+                tier: "private".into(),
+                institutions: vec!["UCSF".into(), "UC Davis".into()],
+                host: Some("versa.ucsf.edu".into()),
+                note: None,
+            }),
+            [
+                "Versa API Azure (Private, UCSF, UC Davis)",
+                "Sends requests to versa.ucsf.edu.",
+            ]
+        );
+        assert_eq!(
+            provider_card_heading(&ProviderCardLine {
+                display_name: "OpenAI".into(),
+                tier: "public".into(),
+                institutions: Vec::new(),
+                host: Some("gateway.example.org".into()),
+                note: Some("Sends your key to gateway.example.org, not api.openai.com.".into()),
+            }),
+            [
+                "OpenAI (Public)",
+                "Sends requests to gateway.example.org.",
+                "Sends your key to gateway.example.org, not api.openai.com.",
+            ]
+        );
+        // A tier the daemon did not write as `private` is never shown as private.
+        assert_eq!(
+            provider_card_heading(&ProviderCardLine {
+                display_name: "Claude Code".into(),
+                tier: "unknown".into(),
+                institutions: Vec::new(),
+                host: None,
+                note: None,
+            }),
+            [
+                "Claude Code (Public)",
+                "Runs through its own program; Biorouter sends it no key.",
+            ]
         );
     }
 }

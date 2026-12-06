@@ -2,7 +2,7 @@ import type { ProviderDetails } from '../../../api';
 
 /**
  * The model Crew tasks start on (design OW-11): the config key `CREW_TASK_MODEL`, an object
- * `{provider, model}` in `config.yaml`, written by Settings › Models › Crew tasks and by the pane's
+ * `{provider, model}` in `config.yaml`, written by Models › In use › Crew tasks and by the pane's
  * "Use for future tasks", and read by the CLI the same way (`/config/read` on the shared daemon).
  *
  * A preference, not a capability key: the daemon never reads it. Every task names its provider and

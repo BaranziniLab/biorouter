@@ -19,6 +19,8 @@ import { providerSetupCopy } from '../../../copy';
 import { useHandFocusOnReady } from '../../../../models/dialogFocus';
 import { SavedProviderSecret } from './SavedProviderSecret';
 import { SECRET_MASK } from '../../../../../../utils/providerSecret';
+import { ProviderLine } from '../../../../../models/ProviderLine';
+import { addressLine, namesAHost } from '../../../../../models/addressLine';
 
 type ValidationErrors = Record<string, string>;
 
@@ -284,6 +286,19 @@ export default function DefaultProviderSetupForm({
     return entry?.value || (entry?.serverValue as string) || '';
   }
 
+  // The field that names where the key goes (the first host or endpoint the provider declares),
+  // and whether the provider sends a key at all. Under that field, `ProviderLine` shows the
+  // address the key goes to, and a warning line while it is not the provider's own (models page
+  // design PR 2: every action that sends a saved key shows where it goes).
+  const addressParameter = parameters.find((parameter) => namesAHost(parameter.name));
+  const sendsKey = parameters.some((parameter) => parameter.secret);
+  const addressLineFor = (parameter: ConfigKey) =>
+    addressLine({
+      value: getRenderValue(parameter),
+      declaredDefault: providerKeyDefault(provider.name, parameter),
+      sendsKey,
+    });
+
   const renderParametersList = (parameters: ConfigKey[]) => {
     return parameters.map((parameter) => {
       const fieldId = `provider-config-${parameter.name}`;
@@ -309,7 +324,7 @@ export default function DefaultProviderSetupForm({
         ...machineStringProps,
       };
 
-      return (
+      const field = (
         // The config key a field writes is machine text, so it sits behind the label's InfoTip
         // rather than beside every label (principle 10); a field names itself in words.
         <Field
@@ -345,6 +360,15 @@ export default function DefaultProviderSetupForm({
             <Input {...fieldProps} type="text" />
           )}
         </Field>
+      );
+      // `Field` hands its one child the id and descriptions, so the line is the field's sibling.
+      return parameter === addressParameter ? (
+        <div key={parameter.name} className="flex flex-col gap-1.5">
+          {field}
+          <ProviderLine {...addressLineFor(parameter)} testId="provider-address-line" />
+        </div>
+      ) : (
+        field
       );
     });
   };

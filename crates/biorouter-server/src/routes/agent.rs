@@ -20,6 +20,7 @@ use biorouter::config::{BioRouterMode, Config};
 use biorouter::decision::save::LoweringConsent;
 use biorouter::decision::settings::DecisionSettings;
 use biorouter::model::ModelConfig;
+use biorouter::pending_user_action::ProvenApproval;
 use biorouter::permission::{grade_tool, SmartApproveConfig};
 use biorouter::privacy::decision_axes::TierEffect;
 use biorouter::privacy::refusal::PrivacyRefusal;
@@ -608,8 +609,14 @@ fn raise_baseline(current: ProviderTier, proof: UserActionProof) -> ProviderTier
 /// as the route read them before the extraction. There is no `Default`: a
 /// standing nobody read would be a proof nobody gave.
 ///
+/// The second constructor, [`Self::from_approved_card`], takes a
+/// [`ProvenApproval`]: the record `resolve_matching` mints only when a proven
+/// person allowed a proof-backed card (Models PR 4's `switch_chat` card), which
+/// is the same evidence the header proof is. Its one caller is
+/// [`bind_chat_from_approved_card`], which only the Model setup host calls.
+///
 /// `privacy_guard_wiring.rs`'s `bind_standing_is_built_only_from_the_routes_headers`
-/// counts the constructor and its one caller.
+/// counts both constructors and their one caller each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BindStanding {
     proof: UserActionProof,
@@ -621,6 +628,16 @@ impl BindStanding {
     /// reads that route makes of its own headers.
     pub(crate) fn from_headers(proof: UserActionProof, user_action: bool) -> Self {
         Self { proof, user_action }
+    }
+
+    /// The standing of a bind a person allowed on a proof-backed card in their
+    /// chat. Consumes the approval, so one approval binds once.
+    pub(crate) fn from_approved_card(approval: ProvenApproval) -> Self {
+        drop(approval);
+        Self {
+            proof: UserActionProof::Proven,
+            user_action: true,
+        }
     }
 
     /// The three-way proof, for [`raise_baseline`] (SD-12).
@@ -647,6 +664,27 @@ pub(crate) enum ChatBindRefusal {
     /// `Agent::update_provider` refused (Gate A, a Crew chat's fixed model, or
     /// anything else), classified by [`classify_provider_bind_failure`].
     Bind(ProviderBindFailure),
+}
+
+/// A bind refusal as one sentence, for a caller that answers in words rather
+/// than with a response (the Model setup host's `switch_chat`).
+pub(crate) fn bind_refusal_text(refusal: &ChatBindRefusal) -> String {
+    match refusal {
+        ChatBindRefusal::Create(message) | ChatBindRefusal::RaiseNeedsUser(message) => {
+            message.clone()
+        }
+        ChatBindRefusal::Bind(ProviderBindFailure::Privacy(_)) => {
+            "This chat holds private content, so it can't move to a public model. Nothing was changed."
+                .to_string()
+        }
+        ChatBindRefusal::Bind(ProviderBindFailure::Crew(_, body)) => body["error"]
+            .as_str()
+            .unwrap_or("A Crew chat keeps the model its access set.")
+            .to_string(),
+        ChatBindRefusal::Bind(ProviderBindFailure::Internal(message)) => {
+            format!("The chat could not switch models: {message}")
+        }
+    }
 }
 
 impl IntoResponse for ChatBindRefusal {
@@ -2199,6 +2237,13 @@ async fn permission_editor_tools(
             listed,
         )
         .await;
+        // Model setup's tools, by the rule the model's list follows.
+        listed = biorouter::agents::models_extension::offered_models_tools(
+            &agent.extension_manager,
+            &session_id,
+            listed,
+        )
+        .await;
     }
     let mut tools: Vec<ToolInfo> = listed
         .into_iter()
@@ -2459,6 +2504,26 @@ async fn update_agent_provider(
     )
     .await
     .map_err(IntoResponse::into_response)
+}
+
+/// Gate A's body for a switch a person allowed on the Model setup host's
+/// `switch_chat` card (Models PR 4): [`bind_chat_provider`] with
+/// [`BindStanding::from_approved_card`]. Only `routes::models_tools` calls it.
+pub(crate) async fn bind_chat_from_approved_card(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+    provider: &str,
+    model_config: ModelConfig,
+    approval: ProvenApproval,
+) -> Result<String, ChatBindRefusal> {
+    bind_chat_provider(
+        agent,
+        session_id,
+        provider,
+        model_config,
+        BindStanding::from_approved_card(approval),
+    )
+    .await
 }
 
 /// Gate A's HTTP body, extracted from `update_agent_provider` with no change in
@@ -8018,7 +8083,7 @@ mod gate_c_call_tool_tests {
         assert!(response.is_error);
         let text = text_of(&response);
         assert!(text.contains("ucsfomopagent"), "{text}");
-        assert!(text.contains("Settings"), "{text}");
+        assert!(text.contains("Models > In use"), "{text}");
     }
 
     /// Every OTHER refusal `dispatch_tool_call` raises is an `ErrorData` too, so

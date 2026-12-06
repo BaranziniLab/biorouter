@@ -312,7 +312,7 @@ imports `PageHeader`, so a ninth view cannot quietly grow a ninth copy.
 
 **Settings puts its tabs in the band** (`PageHeader`'s `tabs` slot): Models, Chat and App, text
 only, with the active underline landing on the band's hairline. The tab names are pinned by
-daemon copy ("Settings > Models", "Settings > App > Privacy") and must not change. The body
+daemon copy ("Settings > App > Privacy", "Settings > App > Usage") and must not change. The body
 under the band is one reading column on the chat measure, and a tab change starts the next
 tab at its top.
 

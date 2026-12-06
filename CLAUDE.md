@@ -428,7 +428,9 @@ what did not" section first**; the rest of that document is the design, not the 
   (`retire_public_basis_for_unenforced_turn`), so re-enabling ratchets such a chat by its model.
 - **Eight gates.** A — bind (`Agent::update_provider`; the HTTP route's half, DR-16's raise
   check, is `routes::agent::bind_chat_provider`, handed a `BindStanding` that only
-  `BindStanding::from_headers` makes, from the route's own header reads). B — turn (top of
+  `BindStanding::from_headers` makes, from the route's own header reads, or
+  `BindStanding::from_approved_card` from a `ProvenApproval` for Model setup's `switch_chat`
+  card, called only by `bind_chat_from_approved_card`). B — turn (top of
   `Agent::reply`; repair-first, and where the ratchet fires). C — dispatch
   (`ExtensionManager::dispatch_tool_call`, the one choke point every tool call passes through, plus
   its resource/prompt siblings). D — `chatrecall` SEARCH (a SQL predicate in both builders) and
@@ -1066,8 +1068,9 @@ compliance page is required reading before research data goes near either.
 - **Install/sign-in state is reported, not guessed:** `/coding_agents/status`
   (`routes/coding_agents.rs`) backs the AI agents rows of the provider catalog's Public tab
   (`settings/providers/ProviderCatalog.tsx`; the state machine and controls are
-  `onboarding/codingAgentControls.tsx`), on first run and in Settings, beside the Local tab's
-  `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
+  `onboarding/codingAgentControls.tsx`), on first run, on the provider page and in the Models
+  page's Chat models, beside the Local tab's `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` /
+  `CODEX_COMMAND` override discovery.
 - **Each picker is the CLI's own list, read once per CLI and shared** (`coding_agent/catalog.rs`):
   Codex's account `model/list`, and Claude Code's answer to the stream-json `initialize` control
   request (`list_models` when refused; no user message, never the `account` object;
@@ -1114,7 +1117,7 @@ compliance page is required reading before research data goes near either.
 
 The service under the Models page: every chat provider, coding agent, decision model and speech
 model with whether it is set up, where its key goes and its last check, and a check that each one
-answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
+answers. Design and what PRs 1, 2 and 4 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
 
 - **Where.** `crates/biorouter/src/model_setup/` (`status.rs` the rows, `checks.rs` the steps and
   the job registry, `store.rs` results and changed-at markers under `<data>/models/checks/`,
@@ -1135,9 +1138,87 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
   served person), and a private target also needs `HttpCaller::model_details_standing`. Reads need
   the secret only, with private rows and job details reduced (`reduce_for`, `reduce_job`). A job
   the page starts names no chat, so `GET /active_work` lists it only to private standing.
+- **The page** is `ui/desktop/src/components/models/` (`/models`, the last row of the sidebar's
+  Components list): In use, Chat models (the provider catalog in `page` mode), Decision models and
+  Speech models, each row with one status chip and one Check, and Check all through its popover.
+  The page keeps a list of the check jobs it started (a row's Check during Check all is a second
+  job, which the daemon runs beside the first), and Stop cancels every running one.
+  Every `/models/*` request carries `userActionHeaders()`, or private rows come back reduced.
+  Settings' Models tab keeps only **Open Models** and the danger zone; `MODELS_PAGE_LINKS` in
+  `settingsSections.ts` redirects its old deep-link keys, and none may be dropped. ⚠ No sentence
+  may send a person to "Settings > Models" outside that danger zone: name the page ("Models > In
+  use", "Models > Chat models", "Models > Speech models"); `models/modelsCopyGuard.test.ts` fails
+  on a new one. Reference: [`docs/desktop-ui/models-page.md`](docs/desktop-ui/models-page.md).
 - **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
   --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
-  ignored `-p biorouter-server --test models_checks_live`.
+  ignored `-p biorouter-server --test models_checks_live`. The page: `cd ui/desktop && npx vitest
+  run src/components/models` (its browser test included).
+
+**From a chat (PR 4): the `models` capability.** User guide:
+[`docs/extensions/built-in/models.md`](docs/extensions/built-in/models.md).
+
+- **Two tools, `models__read` and `models__change`** (`agents/models_extension.rs`, on by default).
+  `PersonCapability::Models.offer` decides both from one `ModelsToolStanding` sampled per reader:
+  a person's own chat, an installed host (`model_setup::tool_host::install`), and for the change
+  tool a host that changes AND `user_proof_available()`. The roster filter (`ToolAudience::Model`
+  in `agent.rs`) and the dispatch refusal (`authorize_requested_tool`) read the same standing, so
+  a `serve` page and a terminal chat read only, and `POST /agent/call_tool` is refused
+  (`direct_person_tool_refusal`). The CLI's `build_session` installs `ReadOnlyHost`;
+  `biorouterd` installs `routes::models_tools::ChatModelsHost` beside Crew's.
+- **No read sends a request, and every change is a card** (decision 10 reversed: no destination
+  standing). The host parks a `ToolApprovalRequest` with `requires_user_proof` naming the
+  provider, its tier and institution and the address its key goes to, one card per chat at a time
+  (`OPEN_CARDS`), and re-reads the address snapshot after Allow (`ADDRESS_CHANGED_WHILE_OPEN`).
+  Results for a public or bridged caller go through `reduce_for` / `reduce_job` / `reduce_check`
+  (`tool_host::detail_standing`), and its `models` read of a private provider is the id and
+  display name only. A model name the model passes goes through `tool_host::card_model_name`
+  (one word, at most 200 characters) before any card text is built.
+- ⚠ **`ProvenApproval` is minted only in `PendingUserActions::resolve_matching`**, for an allow a
+  proven surface gave; `wait_for_approval` hands it back beside the outcome. `switch_chat` needs
+  it to call `bind_chat_from_approved_card`, the only caller of `BindStanding::from_approved_card`;
+  the `privacy_guard_wiring` census counts both, so a second door fails it.
+- **The provider credential card** is `SecretDestination::Provider`, built only by
+  `model_setup::credentials::park_provider_card`, which records the card in a registry bound to
+  the chat and provider; `POST /action-required/secrets` refuses a provider card that registry
+  does not hold. Its fields carry a `SecretFieldHint` (a key is masked and never prefilled, an
+  address or setting is shown in clear and prefilled). The key is checked with the provider
+  before it is saved (`build_for_check`, its Gate H row now counts `credentials.rs`): a refusal
+  answers `rejected`, an address that does not answer `unreachable`, and only the second takes
+  `saveAnyway`. `extension_install::ExtensionDestination` has no provider arm, so an extension's
+  spec cannot carry one.
+- **The DR-26 preview reads metadata and equals the bind**: `model_setup::preview::preview_axes`
+  builds no provider, resolves each address with the provider's own function and asks its own tier
+  predicate. `the_preview_axes_match_the_built_instance` builds every catalog provider and fails on
+  a difference, so a new private provider needs its arm there.
+  `ExtensionManager::cross_affiliation_preview` (two rows in `privacy_capability.rs`'s site
+  table, and one call each in `privacy_guard_wiring`'s `resolve_extension` and `privacy_refusal`
+  rows) gives the `switch_chat` card the warnings the bind would give. Every card that names a
+  model (`switch_chat`, `set_default`, `set_worker`, `set_crew_task_model`, each `check` target)
+  states the previewed tier through `Known::model_card`, never the provider's declared one, so
+  an Ollama cloud tag reads Public.
+- **A check's tool row draws the page's `ModelCheckList`**, running and finished
+  (`models/ModelCheckToolSummary.tsx`, mounted in `ToolCallWithResponse.tsx`).
+  `ModelsClient::register_dispatch` mints a progress token per dispatch, and `run_check` sends
+  `ToolProgress::say` lines ("Checking 2 of 4: Versa API Azure, reply") whose `progress` is a
+  rising counter with no total and whose `_meta` carries one entry per model under
+  `CHECK_PROGRESS_META` (one string in `tool_host.rs` and in the renderer; they move together).
+- **The composer and the message editor warn on a key shape** (`utils/apiKeyShape.ts`) with
+  **Send anyway**; the person decides. Every composer send path asks (`holdForKeyShape` in
+  `ChatInput.tsx`: Send, the queue a send joins while a turn runs, the steer chord), and so does
+  an edit to a queued message (`MessageQueue.tsx`).
+- **`set_default` writes through `write_default_provider` and adopts nothing**: it moves neither
+  SD-12's launch pin nor SD-10's served standing, and `only_the_provider_routes_adopt` pins it
+  as that function's second caller.
+- **Tests:** `cargo test -p biorouter --lib -- model_setup models_extension pending_user_action
+  person_tools`, `-p biorouter-server --lib routes::models_tools`, `-p biorouter --test
+  privacy_guard_wiring --test privacy_capability`, `-p biorouter-server --test models_tools`
+  (its own binary: the digest, the host and the pending actions are process-global),
+  `--test models_read_no_user_key` (keyless, its own binary), and the
+  vitest files
+  `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`,
+  `ChatInput.keyPasteSteer.test.tsx`, `UserMessage.keyPaste.test.tsx`,
+  `utils/apiKeyShape.test.ts`, `ToolCallWithResponse.modelCheck.test.tsx` and
+  `modelCheckToolRow.browser.test.tsx`.
 
 ### Artifact side panel (desktop)
 
@@ -2170,7 +2251,7 @@ and the capability itself by [`docs/extensions/built-in/workspace.md`](docs/exte
   `agents/subagent_execution_tool/`, `agents/subagent_handle.rs`.
 - **Which model a subagent runs on** (owner, 2026-11-11): a provider or model the spawn names, else
   the default worker model (`BIOROUTER_WORKER_PROVIDER` / `BIOROUTER_WORKER_MODEL`, both or
-  neither; `agents/default_worker.rs`, Settings > Models > Default worker model), else the chat's
+  neither; `agents/default_worker.rs`, Models > In use > Default worker model), else the chat's
   model. Every child, the default's included, passes the one `subagent_tool::judge_child`
   (R4, DR-19, DR-31), and a default those rules refuse runs the child on the chat's model with a
   note to the parent; it never fails a spawn. It replaced lead/worker mode: `providers::create`

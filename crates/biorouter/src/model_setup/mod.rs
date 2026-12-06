@@ -10,6 +10,9 @@
 //!   drop a result when Biorouter itself changes that target's settings.
 //! - [`destinations`] answers where a target's key goes, and holds the one
 //!   destination rule the HTTP config routes apply.
+//! - [`tool_host`] answers the `models` capability's chat tools, and
+//!   [`credentials`] holds the provider credential card they open; [`preview`]
+//!   reads a model's tier from metadata for the card that switches a chat.
 //!
 //! Design: `docs/providers/model-setup.md` (PR 1 of that plan).
 //!
@@ -30,9 +33,12 @@
 //! and its age, and **Check again** shows the truth.
 
 pub mod checks;
+pub mod credentials;
 pub mod destinations;
+pub mod preview;
 pub mod status;
 pub mod store;
+pub mod tool_host;
 
 use std::collections::HashMap;
 

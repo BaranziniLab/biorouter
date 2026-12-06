@@ -665,7 +665,7 @@ the pane survives a manual refresh (C1, CVT:437-466).
   by configured provider with `PrivacyBadge dense` and `AffiliationBadge` on each group heading, and a free-text row
   "Use “{text}” with {provider}". With no configured provider: "No models are set up." and a link button
   **Open Settings**. Crew bypasses provider onboarding, so a Crew-first user can arrive here with none.
-  *Amended by OW-11:* the summary starts on the model for Crew tasks (`CREW_TASK_MODEL`, the Settings › Models
+  *Amended by OW-11:* the summary starts on the model for Crew tasks (`CREW_TASK_MODEL`, the Models › In use
   **Crew tasks** row, "Same as new chats" by default), and a model chosen for one task offers the link
   **Use for future tasks** under it, never a checkbox (C9).
 - **Advanced** (closed summary "Also reads nothing else" / "Also reads 2 channels"): Also read, a checkbox list of

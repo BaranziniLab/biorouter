@@ -175,6 +175,19 @@ export const CAPABILITIES: CapabilityMeta[] = [
       'Ask fast decision models typed questions (yes or no, a choice, a score) about many pieces of text at once.',
     defaultEnabled: true,
   },
+  {
+    /*
+     * Model setup (`PLATFORM_EXTENSIONS["models"]`, Models pull request 4): a chat
+     * reads what is set up and, on a card the person answers for each change, sets up
+     * a provider, checks models, switches the chat or picks the default. The model
+     * never sees a key: the card's password box writes it straight to storage.
+     */
+    key: 'models',
+    label: 'Model setup',
+    description:
+      'Set up providers and choose models from a chat. Every change waits for your approval, and keys go in a password box, never the chat.',
+    defaultEnabled: true,
+  },
 ];
 
 /** Set of normalized capability keys, for quick membership checks. */

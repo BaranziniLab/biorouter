@@ -76,7 +76,23 @@ import {
   viewPrimaryOwner,
 } from '../../onboarding/viewPrimary';
 
-export type ProviderCatalogMode = 'settings' | 'onboarding';
+/**
+ * `settings`: the provider page (`/configure-providers`). `onboarding`: the first-run screen.
+ * `page`: the Chat models section of the Models page (`/models`), which behaves as `settings`
+ * and also draws each row's decoration ({@link ProviderRowDecoration}): its status chip, its
+ * Check action and the address its key goes to.
+ */
+export type ProviderCatalogMode = 'settings' | 'onboarding' | 'page';
+
+/** What the Models page adds to one provider row (`ProviderCatalog`'s `decorateRow`). */
+export interface ProviderRowDecoration {
+  /** Under the row's line: where the saved key is sent (`ProviderLine`). */
+  line?: React.ReactNode;
+  /** The status chip and the Check action, always shown. */
+  slot?: React.ReactNode;
+  /** Drawn under the row, as its sibling: the inline "Check anyway" confirmation. */
+  below?: React.ReactNode;
+}
 
 /**
  * The id `POST /config/custom-providers` names in its answer, `Custom provider added - ID:
@@ -187,6 +203,21 @@ interface ProviderCatalogProps {
    * still too.
    */
   holdUntilSettled?: boolean;
+  /** `page` mode: each row's chip, Check and address (the Models page). */
+  decorateRow?: (provider: ProviderDetails) => ProviderRowDecoration | null;
+  /**
+   * A provider's settings were saved here: the configure dialog's save (after its candidate
+   * check), or a custom provider created or edited. The Models page starts a check job for it, so
+   * the row moves Checking… then Works, Limited or Needs attention, as after a chat's card.
+   */
+  onProviderSaved?: (providerName: string) => void;
+  /** Drawn at the end of the Local tab: the Models page's Downloaded models disclosure. */
+  localFooter?: React.ReactNode;
+  /**
+   * Bump to open the Add custom provider dialog from outside the list: the Models page band's
+   * `⋯` menu. `0` and an unchanged value open nothing.
+   */
+  addCustomProviderRequest?: number;
 }
 
 /**
@@ -323,8 +354,13 @@ export default function ProviderCatalog({
   tabsHost,
   loading = false,
   holdUntilSettled = false,
+  decorateRow,
+  onProviderSaved,
+  localFooter,
+  addCustomProviderRequest = 0,
 }: ProviderCatalogProps) {
   const isOnboarding = mode === 'onboarding';
+  const isPage = mode === 'page';
   const { read, getProviders } = useConfig();
   const hostManaged = useProvidersAreHostManaged();
   const [profiles, setProfiles] = useState<ProviderProfiles>();
@@ -661,10 +697,11 @@ export default function ProviderCatalog({
       setShowCustomProviderModal(false);
       setEditingProvider(null);
       refreshProviders?.();
+      onProviderSaved?.(providerId);
       setSwitchModelProvider(providerId);
       setShowSwitchModelModal(true);
     },
-    [editingProvider, refreshProviders]
+    [editingProvider, refreshProviders, onProviderSaved]
   );
 
   const handleCreateCustomProvider = useCallback(
@@ -675,12 +712,14 @@ export default function ProviderCatalog({
       if (generation !== customDialogGenerationRef.current) return;
       setShowCustomProviderModal(false);
       refreshProviders?.();
+      const createdId = createdCustomProviderId(created.data);
+      if (createdId) onProviderSaved?.(createdId);
       // Choose model opens on the provider just added, as it does after an edit or a configure
       // (W1-34). It used to open on whatever it would have used before, the old default.
-      setSwitchModelProvider(createdCustomProviderId(created.data));
+      setSwitchModelProvider(createdId);
       setShowSwitchModelModal(true);
     },
-    [refreshProviders]
+    [refreshProviders, onProviderSaved]
   );
 
   /**
@@ -722,11 +761,24 @@ export default function ProviderCatalog({
     (provider: ProviderDetails) => {
       setConfiguringProvider(null);
       refreshAfterSetupChange(provider.name);
+      onProviderSaved?.(provider.name);
       setSwitchModelProvider(provider.name);
       setShowSwitchModelModal(true);
     },
-    [refreshAfterSetupChange]
+    [refreshAfterSetupChange, onProviderSaved]
   );
+
+  // The Models page band's "Add custom provider…" opens the same dialog the list's last row does.
+  const seenCustomRequest = useRef(addCustomProviderRequest);
+  useEffect(() => {
+    if (addCustomProviderRequest === seenCustomRequest.current) return;
+    seenCustomRequest.current = addCustomProviderRequest;
+    if (addCustomProviderRequest <= 0) return;
+    customDialogGenerationRef.current += 1;
+    setCustomDialogFor('new');
+    setEditingProvider(null);
+    setShowCustomProviderModal(true);
+  }, [addCustomProviderRequest]);
 
   const handleSetView = useCallback(
     (view: View) => {
@@ -821,6 +873,9 @@ export default function ProviderCatalog({
     const agentPill = agent ? pillFor(agent.auth) : null;
     const showAgentPill =
       agentPill !== null && !(provider.is_configured && agentPill.tone === 'success');
+    // The Models page's chip, Check and address. Its chip says Signed out for an agent, so the
+    // agent's own pill would be the same news twice.
+    const decoration = isPage ? (decorateRow?.(provider) ?? null) : null;
 
     return (
       <React.Fragment key={provider.name}>
@@ -837,10 +892,13 @@ export default function ProviderCatalog({
           expanded={expandable && openRows.has(provider.name)}
           onToggle={() => toggleRow(provider.name)}
           statusSlot={
-            showAgentPill ? (
+            showAgentPill && !decoration?.slot ? (
               <StatusPill tone={agentPill.tone}>{agentPill.label}</StatusPill>
             ) : undefined
           }
+          line={decoration?.line}
+          pageSlot={decoration?.slot}
+          hideConfigured={Boolean(decoration?.slot)}
           summary={
             isCodingAgentProviderId(provider.name)
               ? agentCopy.rowSummary(AGENT_SUBSCRIPTION[provider.name])
@@ -873,6 +931,7 @@ export default function ProviderCatalog({
             </ViewPrimaryParticipant>
           ) : null}
         </ProviderCard>
+        {decoration?.below}
         {retiredEndpointNotice}
       </React.Fragment>
     );
@@ -976,6 +1035,8 @@ export default function ProviderCatalog({
           <InfoTip label={catalogCopy.decisionModelsLabel} help={catalogCopy.decisionModelsHelp} />
         </div>
       )}
+
+      {group.key === 'local' && localFooter}
 
       {group.providers.length === 0 && group.key !== 'commercial' && (
         <p

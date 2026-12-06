@@ -138,7 +138,7 @@ It never reads environment variables, process lists, other people's homes, SSH c
 - **Host dialog:** "Set up and start Crew" runs a host setup job, shows plain stages (Checking server, Signing in, Installing Crew in your account, Starting workspace, Ready), then Create bootstraps, sets the institution, sets governance to open and saves the context draft.
 - **Not set up / Join:** "Set up Crew for my account" runs a member setup job and reconnects; Join starts it by itself when the bridge is missing.
 - **Composer:** `@agent`, `/agent`, `/task` with a suggestion list (agent row and people), an inline consent line, and the send button labelled "Start agent task".
-- **Settings > Models:** a "Crew tasks" row ("Same as new chats" or a model); the task pane starts on it.
+- **Models > In use:** a "Crew tasks" row ("Same as new chats" or a model); the task pane starts on it.
 - **Workspace settings:** governance switch (host), a "Context" tab with an editor and **Draft from server**, and **Delete workspace…** (host, type the name). Members get **Remove from this computer**.
 - **Sidebar and channel:** **Delete channel…** and **Delete team…** wherever the person may; **Browse channels** lists joinable teams and channels in an open workspace.
 - **Connection settings:** "What can your agent do on {server}?" Off / In a folder / As me on the server.

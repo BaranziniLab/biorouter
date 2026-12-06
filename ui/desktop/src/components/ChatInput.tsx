@@ -1,3 +1,4 @@
+import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
 import { annotationContextText, onArtifactAnnotation } from '../utils/annotationChannel';
@@ -2463,6 +2464,31 @@ export default function ChatInput({
     }
   };
 
+  // Models PR 4, decision 8: a message holding a provider key shape waits for the person's
+  // Send anyway, on every way the composer sends what it holds: Send and Enter, the queue a
+  // send joins while a turn runs, and a steer (Cmd/Ctrl+Enter). The text they allowed is
+  // remembered, so a changed message asks again, and Send anyway repeats the send it held
+  // (`keyPasteHeldSteerRef` says whether that was a steer).
+  const [keyPasteWarning, setKeyPasteWarning] = useState<string | null>(null);
+  const keyPasteAllowedRef = useRef<string | null>(null);
+  const keyPasteHeldSteerRef = useRef(false);
+  useEffect(() => {
+    setKeyPasteWarning(null);
+  }, [displayValue]);
+
+  /** True, with the warning raised, when `text` holds a key shape the person has not allowed. */
+  const holdForKeyShape = useCallback((text: string, steering: boolean): boolean => {
+    const shape = apiKeyShapeIn(text);
+    if (shape && keyPasteAllowedRef.current !== text) {
+      keyPasteHeldSteerRef.current = steering;
+      setKeyPasteWarning(shape);
+      return true;
+    }
+    keyPasteAllowedRef.current = null;
+    setKeyPasteWarning(null);
+    return false;
+  }, []);
+
   // Helper function to handle interruption and queue logic when loading
   // Every path that stops a running turn goes through `stopAck.trigger` rather
   // than calling `onStop` directly, so the hard interrupt is confirmed the same
@@ -2473,6 +2499,10 @@ export default function ChatInput({
   const handleInterruptionAndQueue = () => {
     if (!isLoading || !hasSubmittableContent) {
       return false;
+    }
+    // A queued message is sent later without the composer, so its key shape is asked now.
+    if (holdForKeyShape(displayValue.trim(), false)) {
+      return true;
     }
 
     const imageAttachments: UserAttachment[] = currentModelSupportsVision
@@ -2668,6 +2698,9 @@ export default function ChatInput({
     if (!text || pastedImages.length > 0 || allDroppedFiles.length > 0) {
       return false;
     }
+    if (holdForKeyShape(text, true)) {
+      return true;
+    }
     steerText(text, undefined, mapDictatedSpans(releaseComposerText('steer'), displayValue, text));
     setDisplayValue('');
     setValue('');
@@ -2679,6 +2712,7 @@ export default function ChatInput({
     allDroppedFiles.length,
     steerText,
     releaseComposerText,
+    holdForKeyShape,
   ]);
 
   /** BR-61: send a queued message into the running turn without stopping it. */
@@ -2843,6 +2877,10 @@ export default function ChatInput({
 
       let textToSend = text ?? displayValue.trim();
 
+      if (holdForKeyShape(textToSend, false)) {
+        return;
+      }
+
       // Append non-image file paths to the text prompt
       if (nonImageFilePaths.length > 0) {
         const pathsString = nonImageFilePaths.join(' ');
@@ -2977,6 +3015,7 @@ export default function ChatInput({
       openCrew,
       setLocalDroppedFiles,
       takeBack,
+      holdForKeyShape,
     ]
   );
 
@@ -3681,6 +3720,25 @@ export default function ChatInput({
         />
 
         {decisionChat && <DecisionComposer sessionId={sessionId} />}
+
+        {keyPasteWarning && (
+          <div data-testid="composer-key-paste-notice" className="br-composer-notice" role="alert">
+            <span className="text-supporting">{KEY_PASTE_COPY.warning(keyPasteWarning)}</span>
+            <InfoTip label={KEY_PASTE_COPY.helpName} help={KEY_PASTE_COPY.help} />
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              className="h-auto px-0 text-supporting"
+              onClick={() => {
+                keyPasteAllowedRef.current = displayValue.trim();
+                latestEnterRef.current(keyPasteHeldSteerRef.current);
+              }}
+            >
+              {KEY_PASTE_COPY.sendAnyway}
+            </Button>
+          </div>
+        )}
 
         {/* THE ONE LINE (owner, 2026-11-13): `+`, the text, the microphone and
             Send, side by side. The text grows upward with what is typed; the

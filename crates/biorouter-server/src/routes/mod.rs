@@ -1023,6 +1023,7 @@ pub mod llamacpp;
 pub mod marketplace;
 pub mod memory;
 pub mod models;
+pub mod models_tools;
 pub mod ollama;
 pub mod provider_profiles;
 pub mod reply;

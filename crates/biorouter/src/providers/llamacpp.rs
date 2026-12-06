@@ -950,46 +950,53 @@ pub struct LlamaCppProvider {
     name: String,
 }
 
+/// The server `LLAMACPP_EXTERNAL_HOST` names, or `None` for the managed sidecar. Asked by
+/// `from_env` and by a card's tier preview (`model_setup::preview`). An address that is not an
+/// http(s) URL is an error, so a malformed value fails loudly instead of being handed to the
+/// HTTP client.
+pub(crate) fn configured_external_base(config: &crate::config::Config) -> Result<Option<Url>> {
+    config
+        .get_param::<String>("LLAMACPP_EXTERNAL_HOST")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(|host| {
+            let base = if host.starts_with("http://") || host.starts_with("https://") {
+                host
+            } else {
+                format!("http://{host}")
+            };
+            let url = Url::parse(&base)
+                .map_err(|e| anyhow::anyhow!("Invalid LLAMACPP_EXTERNAL_HOST: {e}"))?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(anyhow::anyhow!(
+                    "Invalid LLAMACPP_EXTERNAL_HOST: scheme '{}' is not http/https",
+                    url.scheme()
+                ));
+            }
+            Ok(url)
+        })
+        .transpose()
+}
+
 impl LlamaCppProvider {
     pub async fn from_env(model: ModelConfig) -> Result<Self> {
         let config = crate::config::Config::global();
 
-        let external_base = config
-            .get_param::<String>("LLAMACPP_EXTERNAL_HOST")
-            .ok()
-            .filter(|h| !h.trim().is_empty())
-            .map(|host| {
-                let base = if host.starts_with("http://") || host.starts_with("https://") {
-                    host
-                } else {
-                    format!("http://{host}")
-                };
-                let url = Url::parse(&base)
-                    .map_err(|e| anyhow::anyhow!("Invalid LLAMACPP_EXTERNAL_HOST: {e}"))?;
-                // Only http(s) is meaningful here; reject file://, ftp://, etc.
-                // so a malformed value fails loudly instead of being handed to
-                // the HTTP client.
-                if !matches!(url.scheme(), "http" | "https") {
-                    return Err(anyhow::anyhow!(
-                        "Invalid LLAMACPP_EXTERNAL_HOST: scheme '{}' is not http/https",
-                        url.scheme()
-                    ));
-                }
-                // Setting this bypasses the managed, loopback-only sidecar and
-                // sends full prompts (system + messages + tool schemas) to an
-                // unmanaged endpoint with no auth. Warn so a config-injected or
-                // non-loopback host is visible rather than a silent exfil path.
-                let is_loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
-                if !is_loopback {
-                    tracing::warn!(
-                        "LLAMACPP_EXTERNAL_HOST points at a non-loopback host ({}); \
-                         conversation contents will be sent there unauthenticated",
-                        url.host_str().unwrap_or("?")
-                    );
-                }
-                Ok::<String, anyhow::Error>(url.to_string())
-            })
-            .transpose()?;
+        let external_base = configured_external_base(config)?.map(|url| {
+            // Setting this bypasses the managed, loopback-only sidecar and
+            // sends full prompts (system + messages + tool schemas) to an
+            // unmanaged endpoint with no auth. Warn so a config-injected or
+            // non-loopback host is visible rather than a silent exfil path.
+            let is_loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+            if !is_loopback {
+                tracing::warn!(
+                    "LLAMACPP_EXTERNAL_HOST points at a non-loopback host ({}); \
+                     conversation contents will be sent there unauthenticated",
+                    url.host_str().unwrap_or("?")
+                );
+            }
+            url.to_string()
+        });
 
         let mut model = model_for_host(model, external_base.is_some());
 

@@ -1,5 +1,5 @@
 /**
- * The dictation keyboard rows of **Settings > Models > Speech models**.
+ * The dictation keyboard rows of **Models > Speech models**.
  *
  * - macOS: **Dictate with the fn key** (on by default): hold fn to talk, double-tap fn for
  *   hands-free. Under it while it is on, **Dictation key** (Automatic, fn, or a modifier plus fn,

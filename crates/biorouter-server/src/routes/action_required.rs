@@ -7,7 +7,7 @@ use axum::{
 };
 use biorouter::agents::approval_relay::{self, ResolveOutcome};
 use biorouter::agents::ConfirmationOutcome;
-use biorouter::extension_install::{cancel_credentials, submit_credentials, SubmitOutcome};
+use biorouter::extension_install::{cancel_credentials, submit_any_credentials, SubmitOutcome};
 use biorouter::permission::permission_confirmation::PrincipalType;
 use biorouter::permission::{Permission, PermissionConfirmation};
 use biorouter_server::auth::{user_action_proof, UserActionProof};
@@ -318,6 +318,11 @@ pub struct SubmitSecretsRequest {
     /// The user dismissed the dialog. `values` is ignored when this is set.
     #[serde(default)]
     cancelled: bool,
+    /// A provider card only: the person pressed **Save anyway** after the provider's
+    /// address could not be reached, so the values are saved without the candidate check.
+    /// A provider that answered and refused the key is never saved anyway.
+    #[serde(default)]
+    save_anyway: bool,
 }
 
 /// Redacting, deliberately.
@@ -334,6 +339,7 @@ impl std::fmt::Debug for SubmitSecretsRequest {
             .field("id", &self.id)
             .field("keys", &keys)
             .field("cancelled", &self.cancelled)
+            .field("save_anyway", &self.save_anyway)
             .finish()
     }
 }
@@ -354,7 +360,7 @@ impl std::fmt::Debug for SubmitSecretsRequest {
     path = "/action-required/secrets",
     request_body = SubmitSecretsRequest,
     responses(
-        (status = 200, description = "Names of the keys configured, or which required ones are still missing", body = Value),
+        (status = 200, description = "Names of the keys configured, which required ones are still missing, or, for a provider card, that the provider refused the key (`rejected`) or could not be reached (`unreachable`)", body = Value),
         (status = 401, description = "Unauthorized - invalid secret key"),
         (status = 403, description = "The request carried no proof it came from the user"),
     )
@@ -394,7 +400,7 @@ pub async fn submit_secrets(
     }
 
     Ok(Json(
-        match submit_credentials(&request.id, request.values) {
+        match submit_any_credentials(&request.id, request.values, request.save_anyway).await {
             SubmitOutcome::Configured { configured_keys } => serde_json::json!({
                 "status": "configured",
                 "configuredKeys": configured_keys,
@@ -407,6 +413,19 @@ pub async fn submit_secrets(
             SubmitOutcome::Failed { reason } => serde_json::json!({
                 "status": "failed",
                 "reason": reason,
+            }),
+            // A provider card's candidate check: the card stays open with a fixed sentence
+            // (and the provider's own words as detail), so the person can type the key again.
+            SubmitOutcome::Rejected { sentence, detail } => serde_json::json!({
+                "status": "rejected",
+                "sentence": sentence,
+                "detail": detail,
+            }),
+            // The provider's address did not answer: the card offers Save anyway.
+            SubmitOutcome::Unreachable { sentence, address } => serde_json::json!({
+                "status": "unreachable",
+                "sentence": sentence,
+                "address": address,
             }),
         },
     ))
@@ -1462,6 +1481,7 @@ mod tests {
                     label: "Synthetic secret".into(),
                     description: None,
                     required: true,
+                    hint: None,
                 }],
                 destination: SecretDestination::Keyring,
             }
@@ -1927,7 +1947,7 @@ mod tests {
             install_test_user_action_key, TEST_USER_ACTION_KEY,
         };
         use axum::{body::Body, http::Request};
-        use biorouter::conversation::message::SecretDestination;
+        use biorouter::extension_install::ExtensionDestination;
         use biorouter::extension_install::{park_credentials, BrxtEnvVar, CredentialSpec};
         use biorouter::pending_user_action::PendingUserActions;
         use serial_test::serial;
@@ -1946,7 +1966,7 @@ mod tests {
 
         fn spec(vars: Vec<BrxtEnvVar>) -> CredentialSpec {
             CredentialSpec {
-                destination: SecretDestination::ExtensionEnv {
+                destination: ExtensionDestination::ExtensionEnv {
                     extension_name: "spokeagent".to_string(),
                 },
                 vars,

@@ -146,7 +146,7 @@ export interface AppModelSelection {
  * afterwards", and the mirror image makes every new chat public. The coupling is
  * now the explicit opt-in below, offered in the dialog where the choice is made.
  *
- * A switch with no chat (Home's composer, Settings → Models, onboarding) has
+ * A switch with no chat (Home's composer, Models > In use, onboarding) has
  * only one thing it can change — the model new chats start on — so it always
  * does, and its dialog says so. A chat not yet sent is a chat: its pick is held
  * and applied to it when it starts (`settings/models/pendingChatModel.ts`,

@@ -199,7 +199,7 @@ pub fn retired_default_endpoint_warning() -> String {
     format!(
         "AZURE_OPENAI_ENDPOINT is {RETIRED_DEFAULT_ENDPOINT}, UCSF's gateway, which older \
          versions of Biorouter filled in by mistake, so Azure OpenAI requests (and their key) go \
-         there. Enter your own Azure resource's endpoint in Settings > Models > Azure OpenAI or \
+         there. Enter your own Azure resource's endpoint in Models > Chat models > Azure OpenAI or \
          with `biorouter configure`, or use Versa API Azure for UCSF."
     )
 }

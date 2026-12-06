@@ -215,6 +215,33 @@ fn print_summary(view: &checks::CheckJobView, names: &HashMap<String, String>) -
     failed
 }
 
+/// `biorouter models setup <provider>` (Models PR 4): the key at a hidden prompt, saved once
+/// the provider accepts it (`biorouter configure --provider … --secret-stdin`), then the check.
+/// A chat in the terminal names this command, because a key is never typed into a chat.
+pub async fn handle_models_setup(provider: String) -> Result<()> {
+    set_up_then_check(
+        provider,
+        super::configure::handle_configure_provider_secret,
+        handle_models_check,
+    )
+    .await
+}
+
+/// [`handle_models_setup`]'s order, apart from the two commands it runs: the key is saved
+/// first (`configure`, which checks it with the provider before saving), and only a save is
+/// followed by the check of that one provider (`check`), which still asks before sending a key
+/// to an address that is not the provider's default (`yes` is false).
+async fn set_up_then_check<C, CF, K, KF>(provider: String, configure: C, check: K) -> Result<()>
+where
+    C: FnOnce(String) -> CF,
+    CF: std::future::Future<Output = Result<()>>,
+    K: FnOnce(Vec<String>, bool) -> KF,
+    KF: std::future::Future<Output = Result<()>>,
+{
+    configure(provider.clone()).await?;
+    check(vec![provider], false).await
+}
+
 /// `biorouter models check [--yes] [TARGET...]`.
 pub async fn handle_models_check(named: Vec<String>, yes: bool) -> Result<()> {
     let rows = status::rows().await;
@@ -303,6 +330,62 @@ mod tests {
             chosen_targets(&["openai".to_string(), "speech/base.en".to_string()], &[]).unwrap();
         assert_eq!(targets[0], CheckTarget::chat("openai", None));
         assert_eq!(targets[1], CheckTarget::speech("base.en"));
+    }
+
+    /// `biorouter models setup` saves first and checks after: a key the provider refused (or
+    /// a prompt the person left) runs no check, and a saved key is checked for that provider
+    /// alone, without `--yes`, so a non-default address still asks before a key is sent.
+    #[tokio::test]
+    async fn setup_checks_only_after_a_save_and_never_says_yes_for_the_person() {
+        use std::sync::{Arc, Mutex};
+        let ran: Arc<Mutex<Vec<String>>> = Arc::default();
+
+        let log = Arc::clone(&ran);
+        let checked = Arc::clone(&ran);
+        let refused = set_up_then_check(
+            "openai".to_string(),
+            move |provider| async move {
+                log.lock().unwrap().push(format!("configure {provider}"));
+                anyhow::bail!("OpenAI did not accept this key.")
+            },
+            move |named, yes| async move {
+                checked
+                    .lock()
+                    .unwrap()
+                    .push(format!("check {named:?} {yes}"));
+                Ok(())
+            },
+        )
+        .await;
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "OpenAI did not accept this key."
+        );
+        assert_eq!(*ran.lock().unwrap(), ["configure openai"]);
+
+        ran.lock().unwrap().clear();
+        let log = Arc::clone(&ran);
+        let checked = Arc::clone(&ran);
+        set_up_then_check(
+            "versa_azure".to_string(),
+            move |provider| async move {
+                log.lock().unwrap().push(format!("configure {provider}"));
+                Ok(())
+            },
+            move |named, yes| async move {
+                checked
+                    .lock()
+                    .unwrap()
+                    .push(format!("check {named:?} {yes}"));
+                Ok(())
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *ran.lock().unwrap(),
+            ["configure versa_azure", "check [\"versa_azure\"] false"]
+        );
     }
 
     #[test]

@@ -776,7 +776,7 @@ fn unknown_provider_refusal(key: &str, value: &Value, registered: &[String]) -> 
     };
     Some(format!(
         "{shown} is not a provider Biorouter can use, so {key} was not changed. Choose a \
-         provider in Settings > Models."
+         provider in Models > Chat models."
     ))
 }
 

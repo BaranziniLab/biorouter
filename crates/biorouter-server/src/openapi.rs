@@ -27,9 +27,9 @@ use biorouter::config::declarative_providers::{
 use biorouter::conversation::message::{
     ActionRequired, ActionRequiredData, CrewSignInTarget, CrewStepRequest, CrewVaultAction,
     FrontendToolRequest, Message, MessageContent, MessageMetadata, MessageProvenance,
-    ProvenanceKind, RedactedThinkingContent, SecretDestination, SecretKeyRequest,
-    SystemNotificationContent, SystemNotificationType, ThinkingContent, TokenState,
-    ToolConfirmationRequest, ToolRequest, ToolResponse,
+    ProvenanceKind, ProviderCardLine, RedactedThinkingContent, SecretDestination, SecretFieldHint,
+    SecretFieldKind, SecretKeyRequest, SystemNotificationContent, SystemNotificationType,
+    ThinkingContent, TokenState, ToolConfirmationRequest, ToolRequest, ToolResponse,
 };
 use biorouter::conversation::tool_preview::{ToolPreview, ToolPreviewLine, ToolPreviewLineKind};
 use biorouter::permission::tool_risk::ToolRisk;
@@ -1019,6 +1019,11 @@ impl utoipa::Modify for ApiKeySecurity {
         // type — the failure is loud, but only at `npm run generate-api`.
         SecretKeyRequest,
         SecretDestination,
+        // Models PR 4: a provider card's field hint and provider line, referenced by the two
+        // above, for the same reason.
+        SecretFieldHint,
+        SecretFieldKind,
+        ProviderCardLine,
         // Referenced by `ActionRequiredData::CrewStep`, for the same reason as the two above.
         CrewStepRequest,
         CrewSignInTarget,

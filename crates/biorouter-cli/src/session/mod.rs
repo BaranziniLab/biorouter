@@ -2362,7 +2362,7 @@ impl CliSession {
 
                                 // Issue #56 Gate B, at the terminal. The daemon's
                                 // refusal is written for the desktop app: it names
-                                // "Settings → Models" and "the model chip in the
+                                // "Models > In use" and "the model chip in the
                                 // composer", neither of which exists here. Follow
                                 // it with the two commands that do. On stderr, so a
                                 // `--output-format json` stdout stays a document.

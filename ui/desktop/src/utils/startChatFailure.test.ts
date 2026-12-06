@@ -24,7 +24,7 @@ const QA_REFUSAL = {
     "switch it to 'versa_azure' did not come from the model picker, so the chat is unchanged and " +
     'still on its current model. Do not retry; the same call will be refused again. If this task ' +
     'genuinely needs a private model, stop and ask the user to switch this chat to a private ' +
-    'model first, in the desktop app under Settings > Models, or with the model chip in the ' +
+    'model first, in the desktop app under Models > In use, or with the model chip in the ' +
     'composer.',
 };
 

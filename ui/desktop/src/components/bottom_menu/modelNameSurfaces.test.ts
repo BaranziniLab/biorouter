@@ -7,7 +7,7 @@ import { modelDisplayName } from './modelLabel';
 /**
  * One model, one name, on every surface (Phase C, T1 F2; the owner's consistency rule).
  *
- * The same Versa API Bedrock model read `us.anthropic.claude-haiku-5-5` in Settings › Models and
+ * The same Versa API Bedrock model read `us.anthropic.claude-haiku-5-5` in Models › In use and
  * the Choose model dialog, `claude-haiku-5-5` on the composer's chip and "Claude Haiku 5.5" in the
  * provider documentation. Each surface had picked its own helper (`friendlyModelName`, the raw id,
  * `shortModelLabel`), which is how they drifted. Now every surface asks `modelDisplayName`, and
@@ -20,8 +20,8 @@ const SRC = join(__dirname, '../..');
 const SURFACES = [
   'components/settings/models/bottom_bar/ModelsBottomBar.tsx', // composer chip and its menu
   'components/settings/models/subcomponents/SwitchModelModal.tsx', // Choose model dialog
-  'components/settings/models/defaultModelValue.ts', // Settings › Models › Model
-  'components/settings/models/ModelsSection.tsx',
+  'components/settings/models/defaultModelValue.ts', // Models › In use › New chats
+  'components/models/InUseSection.tsx', // Models › In use, the page's own rows
   'components/crew/pane/presentation.ts', // default worker, Crew tasks, Crew agent
   'components/crew/pane/CrewModelPicker.tsx', // their model list
   'components/BaseChat.tsx', // chat summary rail, monitors dialog

@@ -22,6 +22,7 @@ export type View =
   | 'loading'
   | 'workflows'
   | 'skills'
+  | 'models'
   | 'permission';
 
 export type ViewOptions = {
@@ -159,6 +160,9 @@ export const createNavigationHandler = (navigate: NavigateFunction) => {
         break;
       case 'skills':
         navigateToRoute(navigate, '/skills', options);
+        break;
+      case 'models':
+        navigateToRoute(navigate, '/models', options);
         break;
       case 'permission':
         navigateToRoute(navigate, '/permission', options);
