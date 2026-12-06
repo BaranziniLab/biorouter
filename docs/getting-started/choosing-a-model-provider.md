@@ -482,7 +482,7 @@ The bundled list starts with `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-
 
 Provider id `codex`.
 
-The account's visible text-capable `model/list` catalogue supplies its preferred default and available models. Saved explicit choices stay selected. An unavailable or empty discovery result uses the verified bundled fallback: `gpt-6-astra` first, then `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` and `gpt-5.6-luna`. Astra needs `codex-cli` 0.153.4 or newer; bundled Sol and Luna need 0.156.1.
+The model picker is the signed-in account's own `model/list`, read from the `codex` CLI and shared by every picker. Biorouter's default is `gpt-6.2-sol`; when the account does not list it, Codex's own default comes first. Saved explicit choices stay selected. When the CLI is signed out or does not answer, the picker shows the list from the last sign-in, else the built-in list read from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`. Newer models need a newer CLI; the **Update** button on the Codex row runs `codex update` for you. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
 
 API model availability and context do not establish Codex subscription availability or working context. See [coding-agent performance and limits](../providers/coding-agents/performance-and-limits.md#codex-model-and-reasoning-selection) for runtime default and effort selection.
 

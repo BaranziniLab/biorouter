@@ -1,7 +1,8 @@
 # How the coding-agent providers work
 
 > **What this is.** The mechanism behind the two subscription-billed providers — what each one
-> spawns, which models each advertises and the CLI version each of those needs, where each vendor's
+> spawns, which models each offers (Codex's read live from the CLI) and the CLI version each of those
+> needs, how the CLI is updated, where each vendor's
 > credential lives and who reads it, how the CLI is located without spawning anything, how a
 > BioRouter conversation becomes one prompt, how a turn streams and its tool calls are mirrored into
 > the transcript, and how usage is accounted for a turn that billed no tokens.
@@ -25,8 +26,8 @@ compliance boundary is on [the compliance page](compliance.md).
 | Executable | `claude` | `codex` |
 | Config key naming the executable | `CLAUDE_CODE_COMMAND` | `CODEX_COMMAND` |
 | Surface driven | `claude -p` (headless) | `codex app-server` (JSON-RPC over stdio) |
-| Default model | `claude-opus-5-5` | `gpt-6-astra` |
-| Advertised models | `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-sonnet-5` (1,000,000 each), `claude-haiku-4-5` (200,000). All accept images. | `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` (258,400 each, the window Codex gives a ChatGPT sign-in). All accept images. |
+| Default model | `claude-opus-5-5` | `gpt-6.2-sol`, or the account's own default when Codex does not offer it |
+| Advertised models | `claude-opus-5-5`, `claude-fable-5-1`, `claude-sonnet-5-5`, `claude-haiku-5-5`, `claude-sonnet-5` (1,000,000 each), `claude-haiku-4-5` (200,000). All accept images. | Read live from the CLI's `model/list` for the signed-in account (see [the live model list](#the-live-model-list)). The built-in fallback, from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-luna`. Each gets 258,400, the window Codex gives a ChatGPT sign-in. All accept images. |
 | Unlisted models | Accepted — a user may type an alias such as `sonnet` by hand | Accepted |
 | Vendor documentation | [Claude Code headless mode](https://code.claude.com/docs/en/headless) | [Codex CLI](https://developers.openai.com/codex/cli) |
 | Privacy tier | `Public`, not `runs_locally` | `Public`, not `runs_locally` |
@@ -49,8 +50,9 @@ An alias has no entry in `MODEL_CONTEXT_WINDOWS`, so it would silently take the 
 the settings UI would display the wrong context window for a 1M-token model. Both spellings work
 when a user types one; only the advertised set is pinned. The authoritative catalogue is in
 [`crates/biorouter/src/providers/claude_code.rs`](../../../crates/biorouter/src/providers/claude_code.rs)
-and [`crates/biorouter/src/providers/codex.rs`](../../../crates/biorouter/src/providers/codex.rs),
-not on this page.
+and, for Codex, the account's own `model/list`, with the fallback in
+[`crates/biorouter/src/providers/codex.rs`](../../../crates/biorouter/src/providers/codex.rs)
+(`BUNDLED_MODELS`), not on this page.
 
 ## Which models you can pick depends on the CLI version
 
@@ -63,7 +65,8 @@ The floors are the vendor's, not BioRouter's:
 | `claude-fable-5-1` | `claude` **2.1.257** | `400 Claude Code 2.1.235 does not support this model; version 2.1.251 or newer is required. Run 'claude update', or update the Claude desktop app, then try again.` |
 | `claude-sonnet-5` | `claude` **2.1.197** | The same 400. |
 | `claude-sonnet-5-5`, `claude-haiku-5-5` | not measured | Both answered on `claude` 2.1.321 (2026-11-12), each with a 1,000,000 window and 128,000 output. An older CLI that predates them gets the same 400. |
-| `gpt-6-astra` (the default) | `codex-cli` **0.153.4** | `The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.` |
+| `gpt-6.2-sol` (the default), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | not measured | All four were listed by `codex-cli` 0.174.0 on 2026-12-05. An older CLI that does not list one is fixed by updating the CLI, which the **Update** button does. |
+| `gpt-6-astra` | `codex-cli` **0.153.4** | `The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again.` |
 | `gpt-6-sol`, `gpt-6-luna` | `codex-cli` **0.156.1** | `The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.` BioRouter adds the floor and the update command, because this sentence does not say that an update fixes it. |
 
 BioRouter surfaces that text **verbatim** and stops the turn. It does not quietly retry on an older
@@ -120,7 +123,11 @@ aliases are unsupported.
 > `claude-fable-5` left for a duller reason — Fable 5.1 supersedes it at the same tier — and it
 > too remains usable by hand.
 
-On the Codex side, four ids have left the picker:
+On the Codex side the picker is now the account's own list, so an id leaves it when Codex stops
+listing it. On `codex-cli` 0.174.0 (2026-12-05) `gpt-5.6-sol` and `gpt-5.6-terra` are hidden, with
+`upgrade` pointers to `gpt-6.2-sol` and `gpt-6.1-terra`. They still run when typed or when a saved
+chat names them (`CODEX_LEGACY_MODELS`), and a failure on one gets no "not among the models" hint.
+Four ids left the picker earlier:
 
 - `gpt-5.3-codex-spark` is **retired**. OpenAI announced it on 2026-09-11, and by 2026-09-25 it was
   gone from `model/list` on `codex-cli` 0.153.4 and 0.157.0, even with hidden models included. A
@@ -141,7 +148,17 @@ There is no `gpt-6-terra`. The GPT-6 family is Astra, Sol and Luna; Terra exists
 hidden from the ordinary `model/list`: `codex-auto-review`, which Codex uses to review approvals, and
 `gpt-reserve`, the metered fallback for a plan whose allowance has run out. Neither is advertised.
 
-The current catalogues were measured on 2026-09-25. For Codex, `codex-cli` 0.153.4 and 0.157.0
+The Codex fallback list was read on 2026-12-05 from `codex-cli` 0.174.0, asking `model/list` with
+`includeHidden: false` from an isolated `CODEX_HOME` holding only `auth.json`, which is what a turn
+does. The rows and their order are that answer, and
+`crates/biorouter/tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json` is the same
+answer with paths and identity fields removed; a test holds the two together. To refresh it from a
+new release: install the release into a throwaway folder (never over the person's own install), sign
+in a throwaway `CODEX_HOME`, send `initialize`, `initialized` and `model/list` to
+`codex app-server`, strip every account and path field (no `@` may remain), replace the fixture, then
+update `BUNDLED_MODELS` and `CODEX_DEFAULT_MODEL` until the test passes.
+
+The earlier catalogues were measured on 2026-09-25. For Codex, `codex-cli` 0.153.4 and 0.157.0
 (the npm `latest` that day) were each asked for `model/list`, and each GPT-6 id was run once with
 `codex exec`. For Claude Code, the CLI on this machine was signed out, so no turn could run; what
 was measured is whether `claude` 2.1.266, 2.1.275 and 2.1.280 recognize each id, together with the
@@ -160,6 +177,66 @@ match what Codex really uses. Before that both read 1,050,000, and a chat past a
 sent Codex prompts larger than its window while the gauge read a quarter full. A limit you set with
 `BIOROUTER_CONTEXT_LIMIT` still wins. The shared `MODEL_CONTEXT_WINDOWS` registry keeps 1,050,000,
 because the OpenAI API provider does serve the full window.
+
+## The live model list
+
+Codex's picker reads the signed-in account's own `model/list` from `codex app-server`
+(`initialize`, `initialized`, `model/list`). Every surface asks the same shared catalog
+([`crates/biorouter/src/providers/coding_agent/catalog.rs`](../../../crates/biorouter/src/providers/coding_agent/catalog.rs)):
+the Settings model picker, the default worker picker, Crew's task picker, `biorouter configure` and
+`GET /coding_agents/{provider}/catalog`. A provider says it reads its list this way with
+`ProviderMetadata::live_model_catalogue`, which `codex` and `github_copilot` set, and a saved
+profile of either reads its list the way its provider does; nothing branches on a provider's name
+any more.
+
+- **One read per CLI.** An answer is kept per binary file identity (its canonical path, size,
+  times and inode) and profile home, and each later read also compares the CLI's `--version` line,
+  asked within 2 seconds. A new or updated CLI is therefore asked again at once. An unchanged one
+  serves its stored list, and once that list is 15 minutes old it is asked again in the background.
+  The last signed-in list is kept on disk under the state folder, in
+  `provider-catalogs/coding-agents/`, so a fresh daemon or a `biorouter configure` process starts
+  from it.
+- **One process at a time.** Several pickers opening at once share one `model/list` request per
+  CLI. A picker waits at most 3 seconds, then shows the list it already has with a note saying the
+  CLI is still listing its models; the read finishes in the background (bounded at 15 seconds) and
+  the next open shows it.
+- **Signed out.** The picker shows the list from the last sign-in, or the built-in list, with one
+  line saying which. A signed-out answer is never stored, so signing in again shows the account's
+  own list at once.
+- **Rows.** Hidden rows stay hidden. A row with an `upgrade` pointer is shown and marked
+  **Older**, and Codex's own default is marked when it is not first. Only the model rows are kept:
+  nothing about the account is stored or served.
+- **Not offered.** When Codex does not list `gpt-6.2-sol` for the account, Codex's own default
+  comes first, with a line saying so. A saved selection stays selected whatever the list says.
+- **API key sign-in.** An API-key account is refused as before; the list says why rather than
+  showing it as the account's own.
+
+`GET /coding_agents/status` also starts a background refresh for each installed, signed-in CLI
+whose stored list is out of date, so the picker usually opens on a fresh list.
+`GET /coding_agents/{provider}/catalog?refresh=true` asks the CLI again whatever is stored.
+
+### Updating the CLI
+
+Newer models arrive with newer CLIs, so Biorouter can run the vendor's own updater
+(`codex update`, `claude update`; each decides for itself whether it was installed by npm,
+Homebrew or its own installer). There are three ways in, and all three run
+[`coding_agent/update.rs`](../../../crates/biorouter/src/providers/coding_agent/update.rs):
+
+- the **Update** button on the agent's row in Settings and onboarding;
+- `POST /coding_agents/{provider}/update`;
+- the `extensionmanager__update_coding_agent_cli` tool, which a chat calls when a model the person
+  asked for is missing from the list.
+
+Each one needs a person. The route asks the user-action proof, and refuses a request carrying only
+the daemon secret with a sentence. The tool parks a proof-backed approval card naming the command,
+the binary and its version, so neither Auto mode, "Always allow" nor a Claude Code or Codex chat's
+own approval can grant it (the tool reaches a coding-agent child through the bridge, but its card
+is parked on Biorouter's side). On a `biorouter serve` daemon, where no person can prove anything,
+the tool is withheld from the roster and the button is disabled with its reason.
+
+The updater runs for at most 5 minutes in its own process group. Stop, a closed request or the
+timeout ends the whole group. Afterwards Biorouter reads `--version` again, marks the stored list
+out of date and reads the list again, and the result names the version before and after.
 
 ## Where each credential lives, and who reads it
 
@@ -453,36 +530,36 @@ Both CLIs expose a taller reasoning scale than the API providers do —
 `ReasoningEffort::provider_effort()` helper, which stops at `high` because `high` is the top of the
 *API* scale. They climb their own ladder instead:
 
-| BioRouter `/effort` | Claude Code | Codex |
-| --- | --- | --- |
-| `quick` | `low` | `low` |
-| *default* | `high` | `high` |
-| `deep` | `max` | the model's top rung: `max` on every advertised model, `xhigh` on anything else |
+| BioRouter `/effort` | Claude Code | Codex, a model in the live, stored or built-in list | Codex, a model in none |
+| --- | --- | --- | --- |
+| `quick` | `low` | the lowest ordinary rung the model's row lists | nothing sent |
+| *default* | `high` | the row's own `defaultReasoningEffort` | nothing sent |
+| `deep` | `max` | the highest ordinary rung the row lists, never `ultra` | nothing sent |
 
 Three things follow that are worth knowing before you rely on it.
 
-**The default is no longer silent.** Everywhere else in BioRouter the default effort means "say
-nothing and let the model choose". Here it emits `high`, so every turn — including from someone who
-has never typed `/effort` — asks for more reasoning than the vendor default (`medium` on the three
-GPT-6 models, `low` on `gpt-5.6-sol`). That is deliberate: a coding agent is what you reach for
-when the work is hard. It also costs thinking tokens against your own subscription on every turn,
-which is the trade being made.
+**Codex's default is the model's own.** The default effort asks Codex for exactly what the model
+would do unprompted: the `defaultReasoningEffort` its `model/list` row carries (`low` on GPT-6.2
+and GPT-6.1, `medium` on the rest, `codex-cli` 0.174.0). This page used to say Codex got `high` at
+the default. That was true only of an old turn template that the runtime row always replaced.
 
-**Codex's ladder is per-model, so `deep` lands differently.** All six advertised Codex models
-advertise `max` and get it (measured with `model/list` on `codex-cli` 0.157.0, 2026-09-25). A model
-BioRouter does not advertise gets `xhigh`, the highest rung every listed model has. The listed model
-that stops there is `gpt-5.5`, which you can still type until Codex retires it on 2026-10-14.
-Sending an unadvertised rung is *accepted* rather than rejected (measured on `gpt-5.5`, which has no
-`max`), so the failure mode is a silent clamp or a silent ignore, and there is no way to tell which
-from the outside. An ignore would fall back to the model's default and quietly deliver *less* than
-`deep` asked for, so BioRouter sends only what the model advertises.
+**Claude Code's default is not silent.** Everywhere else in BioRouter the default effort means "say
+nothing and let the model choose". For Claude Code it emits `high`, so every turn, including from
+someone who has never typed `/effort`, asks for more reasoning than the CLI's default. That is
+deliberate: a coding agent is what you reach for when the work is hard. It also costs thinking
+tokens against your own subscription on every turn, which is the trade being made.
 
-The hidden review model `codex-auto-review` is treated like any other unlisted id and gets `xhigh`.
-It answers a turn on every CLI version probed, and asking `model/list` to include hidden models now
-shows it with a `max` rung, but no picker offers it and a hidden surface can change without notice.
+**Codex's ladder is per-model, so `deep` lands differently.** Every model on the built-in list
+lists `max` and gets it (`model/list` on `codex-cli` 0.174.0, 2026-12-05). A model in no list gets
+nothing: Codex applies its own default. Sending an unadvertised rung is *accepted* rather than
+rejected (measured on `gpt-5.5`, which had no `max`), so the failure mode is a silent clamp or a
+silent ignore, and there is no way to tell which from the outside. A guess could only ever deliver
+less than asked, so BioRouter sends only what the model's row lists.
 
-**`deep` is not `ultra`.** Four Codex models advertise an `ultra` rung above `max`: `gpt-6-astra`,
-`gpt-6-sol`, `gpt-5.6-sol` and `gpt-5.6-terra`. Claude Code has no such level at all (passing one
+The hidden review model `codex-auto-review` is in no list Biorouter reads, so it gets nothing.
+
+**`deep` is not `ultra`.** Six Codex models on the built-in list advertise an `ultra` rung above
+`max`: the two GPT-6.2 models, the two GPT-6.1 models, `gpt-6-astra` and `gpt-6-sol`. Claude Code has no such level at all (passing one
 makes the CLI warn and fall back to its default, which is a silent downgrade rather than an error).
 `deep` is the strongest *ordinary* tier; the delegating mode above it is not something
 `/effort deep` should buy without being asked for.

@@ -44,19 +44,22 @@ default.
 
 ## Codex model and reasoning selection
 
-The Codex model picker reads the signed-in account's `model/list` catalog. Its recommended default
-comes first, followed by the other visible text-capable models in vendor order. A saved model
-selection stays selected. If discovery is unavailable or empty, Biorouter uses its verified bundled
-catalog with GPT-6 Astra first. API model availability does not establish subscription availability.
+The Codex model picker reads the signed-in account's `model/list` catalog through one shared,
+cached read per CLI ([the live model list](how-it-works.md#the-live-model-list)). Biorouter's
+default, GPT-6.2 Sol, comes first when the account lists it, else Codex's own default, followed by
+the other visible models in vendor order. A saved model selection stays selected. When the CLI has
+never answered, is signed out or does not answer within the picker's 3 seconds, Biorouter shows the
+last signed-in list, else its built-in list (read from `codex-cli` 0.174.0), with one line saying
+which. API model availability does not establish subscription availability.
 
-Each Codex connection reads the catalog once after its account check. Normal uses the model's
-advertised default reasoning effort, Quick uses its lowest supported ordinary effort, and Deep
-uses its highest. Ultra delegates work and is excluded from those intent settings. A session's
-explicit Quick or Deep selection is applied on the selected model's own ladder. A steered follow-up
-reuses that connection's selected effort and catalog.
+Each Codex connection reads the catalog once after its account check, and that answer refreshes the
+shared list. Normal uses the model's advertised default reasoning effort, Quick uses its lowest
+supported ordinary effort, and Deep uses its highest. Ultra delegates work and is excluded from
+those intent settings. A session's explicit Quick or Deep selection is applied on the selected
+model's own ladder. A steered follow-up reuses that connection's selected effort and catalog.
 
-When discovery fails, known older models retain their verified fallback settings. An unfamiliar
-model receives no guessed effort value, allowing Codex to select its default. The
+When the turn's own read fails, the stored or built-in row decides the effort. A model in no list
+receives no guessed effort value, allowing Codex to select its default. The
 [official app-server contract](https://learn.chatgpt.com/docs/app-server#list-models-modellist)
 defines these account and client dependent catalog fields.
 

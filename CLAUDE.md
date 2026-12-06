@@ -1035,6 +1035,19 @@ compliance page is required reading before research data goes near either.
   (`settings/providers/ProviderCatalog.tsx`; the state machine and controls are
   `onboarding/codingAgentControls.tsx`), on first run and in Settings, beside the Local tab's
   `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
+- **Codex's picker is the account's own `model/list`, read once per CLI and shared**
+  (`coding_agent/catalog.rs`): keyed by the binary's file identity plus profile home and re-checked
+  against `--version` on every read, one request per key at a time, pickers wait at most 3 s, a
+  signed-out answer is never stored, and the bundled fallback (`BUNDLED_MODELS` in `codex.rs`,
+  default `gpt-6.2-sol`) is pinned to `tests/fixtures/coding_agent/codex/model-list-0.174.0-*.json`.
+  A provider opts in with `ProviderMetadata::live_model_catalogue`; never branch on a provider's
+  name. Codex Normal effort is the row's own `defaultReasoningEffort` (`effort.rs`).
+- ⚠ **Updating a CLI always needs a person.** `POST /coding_agents/{provider}/update`, the Settings
+  **Update** button and `extensionmanager__update_coding_agent_cli` run `coding_agent/update.rs`
+  (the vendor's `update`, 5 minute bound, process group killed on Stop). The route asks the
+  user-action proof; the tool parks a `requires_user_proof` card, so Auto mode, "Always allow" and
+  a coding-agent child's bridge cannot grant it; `biorouter serve` withholds the tool and disables
+  the button. Keep all three behind that proof.
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with
@@ -1042,9 +1055,10 @@ compliance page is required reading before research data goes near either.
   than offering a bind `from_env` would refuse. Sign-in is deliberately NOT part of it: learning
   it spawns the CLI, and `GET /config/providers` runs for every provider. See
   [`docs/desktop-ui/provider-catalog.md`](docs/desktop-ui/provider-catalog.md).
-- **Tests:** `cargo test -p biorouter --lib providers::coding_agent`,
-  `cargo test -p biorouter-server --test tool_bridge_routes`, and
-  `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor
+- **Tests:** `cargo test -p biorouter --lib providers::coding_agent providers::codex`,
+  `cargo test -p biorouter-server --test tool_bridge_routes`,
+  `cargo test -p biorouter-server --test coding_agent_update_keyed` (its own binary: it installs a
+  user-action digest), and `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor
   CLIs installed and signed in.
 
 ### Artifact side panel (desktop)
