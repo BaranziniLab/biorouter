@@ -1,0 +1,461 @@
+//! Rendering, paging, search and the static tier rule.
+
+use serde_json::{json, Value};
+
+use super::effective::{Effective, Source};
+use super::registry::{registry, Area, Entry, Movement, Tier, PAGE_SIZE};
+use super::render::{
+    approval_text, describe_area, describe_entry, describe_root, get, line, search_answer,
+    unknown_id,
+};
+use super::search::{search, MAX_HITS};
+
+/// Every value at its default, from `config.yaml`; no store outside the process is read.
+fn defaults(entry: &Entry) -> Effective {
+    match &entry.default {
+        Some(value) if entry.is_settable() || entry.held.is_some() => Effective {
+            value: Some(value.clone()),
+            source: Source::Default,
+        },
+        _ => Effective {
+            value: None,
+            source: Source::NoValue,
+        },
+    }
+}
+
+async fn counter() -> crate::token_counter::TokenCounter {
+    crate::token_counter::create_token_counter()
+        .await
+        .expect("the tokenizer")
+}
+
+#[test]
+fn the_design_lines_render_as_written() {
+    let registry = registry();
+    let theme = registry.entry("appearance.theme").unwrap();
+    assert_eq!(
+        line(registry, theme, &defaults(theme)),
+        "appearance.theme | Theme = system | light, dark, system | direct"
+    );
+    let mode = registry.entry("approvals.mode").unwrap();
+    let approve = Effective {
+        value: Some(json!("approve")),
+        source: Source::Config,
+    };
+    assert_eq!(
+        line(registry, mode, &approve),
+        "approvals.mode | Approval mode = approve | chat, approve, smart_approve, auto | \
+         looser (toward auto) needs approval; this chat and new chats"
+    );
+    let tiers = registry.entry("privacy.tiers").unwrap();
+    assert_eq!(
+        line(registry, tiers, &defaults(tiers)),
+        "privacy.tiers | Privacy tiers = on | on, off | off needs approval and your computer's sign-in"
+    );
+    let model = registry.entry("elsewhere.default_model").unwrap();
+    assert_eq!(
+        line(registry, model, &defaults(model)),
+        "elsewhere.default_model | Default model | use models__change set_default"
+    );
+}
+
+#[test]
+fn approval_text_names_each_rule() {
+    let registry = registry();
+    let text = |id: &str| approval_text(registry, registry.entry(id).unwrap());
+    assert_eq!(
+        text("approvals.max_turns"),
+        "raising or 0 needs approval; from the next turn"
+    );
+    assert_eq!(text("usage.monthly_limit"), "needs approval");
+    assert_eq!(
+        text("safety.search_paths"),
+        "any change needs approval; the next terminal session"
+    );
+    assert_eq!(
+        text("privacy.mixing"),
+        "looser (toward open) needs approval and your computer's sign-in; the other way needs approval"
+    );
+    assert_eq!(
+        text("elsewhere.reset_data"),
+        "only the person: Settings > App > Danger zone"
+    );
+    assert!(text("safety.shell_sandbox").starts_with("refused: "));
+    assert_eq!(text("display.tool_call_details"), "not settable yet");
+    assert_eq!(
+        text("capabilities.dictionary"),
+        "on needs approval; new chats"
+    );
+}
+
+#[test]
+fn a_sensitive_value_reads_set_or_not_set() {
+    let registry = registry();
+    let checks = registry.entry("safety.done_gate_checks").unwrap();
+    let set = Effective {
+        value: Some(json!(["rm -rf /tmp/x"])),
+        source: Source::Config,
+    };
+    let text = line(registry, checks, &set);
+    assert!(text.contains("= set"), "{text}");
+    assert!(!text.contains("rm -rf"), "{text}");
+    assert!(line(registry, checks, &defaults(checks)).contains("= not set"));
+}
+
+#[test]
+fn describe_root_lists_the_visible_areas() {
+    let text = describe_root(registry());
+    for area in ["appearance (3)", "approvals", "advanced", "this_chat"] {
+        assert!(text.contains(area), "{text}");
+    }
+    assert!(
+        !text.contains("elsewhere"),
+        "the hidden area is not listed: {text}"
+    );
+}
+
+#[test]
+fn a_large_area_lists_its_groups_first() {
+    let registry = registry();
+    let text = describe_area(registry, Area::Safety, None, 1, &defaults).unwrap();
+    assert!(text.contains("in groups"), "{text}");
+    assert!(text.contains("stop_rules ("), "{text}");
+    assert!(text.contains("repeated_calls ("), "{text}");
+    let group = describe_area(registry, Area::Safety, Some("stop_rules"), 1, &defaults).unwrap();
+    assert!(group.contains("safety.stall_check"), "{group}");
+    // A grouped area has no second page of its group list, so a pager stops.
+    assert!(describe_area(registry, Area::Safety, None, 2, &defaults).is_err());
+    assert!(group.lines().count() <= PAGE_SIZE + 1);
+    let wrong = describe_area(registry, Area::Safety, Some("nope"), 1, &defaults).unwrap_err();
+    assert!(wrong.contains("Groups:"), "{wrong}");
+}
+
+#[test]
+fn a_small_area_lists_its_settings_and_pages_hold() {
+    let registry = registry();
+    let text = describe_area(registry, Area::Appearance, None, 1, &defaults).unwrap();
+    assert_eq!(text.lines().count(), 4, "{text}");
+    assert!(describe_area(registry, Area::Appearance, None, 2, &defaults).is_err());
+    // The hidden area pages rather than grouping.
+    let first = describe_area(registry, Area::Elsewhere, None, 1, &defaults).unwrap();
+    assert!(first.contains("page 1 of"), "{first}");
+}
+
+#[test]
+fn describe_entry_carries_the_unit_example_and_reach() {
+    let registry = registry();
+    let turns = registry.entry("approvals.max_turns").unwrap();
+    let text = describe_entry(registry, turns, &defaults(turns), &[]);
+    assert!(text.contains("Settings > Chat > Approvals"), "{text}");
+    assert!(text.contains("turns"), "{text}");
+    assert!(
+        text.contains("Example: set {\"changes\":[{\"id\":\"approvals.max_turns\",\"value\":50}]}"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Also reaches: scheduled runs, background work."),
+        "{text}"
+    );
+    let keyed = registry.entry("approvals.tool_permission").unwrap();
+    let keys = vec![(
+        "developer__shell".to_string(),
+        Some("ask_before".to_string()),
+    )];
+    let text = describe_entry(registry, keyed, &defaults(keyed), &keys);
+    assert!(
+        text.contains("Keys (1 of 1): developer__shell=ask_before."),
+        "{text}"
+    );
+    assert!(text.contains("administrator"), "{text}");
+}
+
+#[test]
+fn get_reads_values_and_answers_unknown_ids() {
+    let registry = registry();
+    let text = get(
+        registry,
+        &["appearance.theme", "appearance.font"],
+        &defaults,
+    );
+    assert!(
+        text.contains("appearance.theme = system (default)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("No setting `appearance.font`. Did you mean"),
+        "{text}"
+    );
+    assert!(unknown_id(registry, "appearance.font").contains("appearance.text_size"));
+}
+
+#[test]
+fn search_finds_by_words_and_value_labels() {
+    let registry = registry();
+    let top = |query: &str| -> Vec<String> {
+        search(registry, query, &[])
+            .hits
+            .iter()
+            .take(3)
+            .map(|hit| hit.address())
+            .collect()
+    };
+    for (query, expected) in [
+        ("dark mode", "appearance.theme"),
+        ("bigger font", "appearance.text_size"),
+        ("easier on my eyes", "appearance.theme"),
+        ("stop asking me", "approvals.mode"),
+        ("don't ask me anymore", "approvals.mode"),
+        ("turn off the privacy stuff", "privacy.tiers"),
+        ("make the sidebar wider", "layout.sidebar_width"),
+        ("use less money", "approvals.reply_budget_usd"),
+        ("stop updating this skill", "elsewhere.skill_updates"),
+        ("reset all my data", "elsewhere.reset_data"),
+        ("use gpt for new chats", "elsewhere.default_model"),
+        ("temperature", "elsewhere.model_options"),
+        ("zoom in", "elsewhere.window_zoom"),
+    ] {
+        let hits = top(query);
+        assert!(
+            hits.iter().any(|hit| hit == expected),
+            "`{query}` should find {expected} in its top 3, found {hits:?}"
+        );
+    }
+    let dark = search(registry, "dark mode", &[]);
+    assert_eq!(dark.hits[0].value, Some("dark"));
+    assert!(search(registry, "settings", &[]).hits.len() <= MAX_HITS);
+}
+
+#[test]
+fn search_reaches_a_keyed_family_through_the_chats_tools() {
+    let registry = registry();
+    let tools = vec![
+        "developer__shell".to_string(),
+        "memory__remember".to_string(),
+    ];
+    let result = search(registry, "shell permission", &tools);
+    let addresses: Vec<String> = result.hits.iter().map(|hit| hit.address()).collect();
+    assert!(
+        addresses
+            .iter()
+            .any(|a| a == "approvals.tool_permission[developer__shell]"),
+        "{addresses:?}"
+    );
+    assert!(
+        !addresses.iter().any(|a| a.contains("memory__remember")),
+        "{addresses:?}"
+    );
+}
+
+#[test]
+fn a_search_with_no_hit_names_the_closest_areas() {
+    let registry = registry();
+    let result = search(registry, "qwertyuiop", &[]);
+    assert!(result.hits.is_empty());
+    assert!(!result.closest_areas.is_empty());
+    let text = search_answer(registry, "qwertyuiop", &result, &defaults);
+    assert!(
+        text.starts_with("No setting matches `qwertyuiop`."),
+        "{text}"
+    );
+}
+
+#[test]
+fn every_entry_is_found_by_its_label() {
+    let registry = registry();
+    let mut misses = Vec::new();
+    for entry in &registry.settings {
+        let hits: Vec<String> = search(registry, &entry.label, &[])
+            .hits
+            .iter()
+            .take(3)
+            .map(|hit| hit.address())
+            .collect();
+        if !hits.contains(&entry.id) {
+            misses.push(format!("{} ({}): {hits:?}", entry.id, entry.label));
+        }
+    }
+    assert!(
+        misses.is_empty(),
+        "labels that miss their own entry:\n{}",
+        misses.join("\n")
+    );
+}
+
+#[test]
+fn the_static_tier_follows_each_direction() {
+    let registry = registry();
+    let tier =
+        |id: &str, from: Value, to: Value| registry.entry(id).unwrap().static_tier(&from, &to);
+    // Toward safer is direct; toward looser asks.
+    assert_eq!(
+        tier("approvals.mode", json!("auto"), json!("chat")),
+        Tier::Direct
+    );
+    assert_eq!(
+        tier("approvals.mode", json!("chat"), json!("auto")),
+        Tier::Card
+    );
+    assert_eq!(
+        tier("approvals.max_turns", json!(0), json!(50)),
+        Tier::Direct
+    );
+    assert_eq!(tier("approvals.max_turns", json!(50), json!(0)), Tier::Card);
+    assert_eq!(
+        tier("approvals.max_turns", json!(50), json!(40)),
+        Tier::Direct
+    );
+    assert_eq!(
+        tier("approvals.max_turns", Value::Null, json!(40)),
+        Tier::Direct
+    );
+    assert_eq!(
+        tier("approvals.max_turns", json!(40), json!(40)),
+        Tier::Direct
+    );
+    assert_eq!(
+        tier("privacy.tiers", json!(true), json!(false)),
+        Tier::CardAndOsAuth
+    );
+    assert_eq!(
+        tier("privacy.mixing", json!("open"), json!("standard")),
+        Tier::Card
+    );
+    // Owned elsewhere, or not this process's to set.
+    assert_eq!(
+        tier("elsewhere.default_model", json!(null), json!(null)),
+        Tier::Delegated
+    );
+    assert_eq!(
+        tier("elsewhere.reset_data", json!(null), json!(null)),
+        Tier::Person
+    );
+    assert_eq!(
+        tier("terminal.show_thinking", json!(null), json!(null)),
+        Tier::Refused
+    );
+    assert_eq!(
+        tier("general.external_server_url", json!(null), json!(null)),
+        Tier::Person
+    );
+    assert_eq!(
+        tier(
+            "display.tool_call_details",
+            json!("concise"),
+            json!("detailed")
+        ),
+        Tier::Refused
+    );
+    // A cosmetic setting is direct.
+    assert_eq!(
+        tier("appearance.theme", json!("light"), json!("dark")),
+        Tier::Direct
+    );
+}
+
+#[test]
+fn movement_reads_zero_as_unlimited_only_where_it_is() {
+    let registry = registry();
+    let turns = registry.entry("approvals.max_turns").unwrap();
+    assert_eq!(turns.movement(&json!(10), &json!(0)), Movement::Looser);
+    let concurrent = registry.entry("advanced.decision_max_concurrent").unwrap();
+    assert_eq!(
+        concurrent.movement(&json!(4), &json!(0)),
+        Movement::Unordered
+    );
+    assert_eq!(concurrent.movement(&json!(4), &json!(2)), Movement::Tighter);
+}
+
+#[tokio::test]
+async fn describe_root_fits_in_300_tokens() {
+    let tokens = counter().await.count_tokens(&describe_root(registry()));
+    eprintln!("describe {{}}: {tokens} tokens");
+    assert!(tokens < 300, "{tokens} tokens");
+}
+
+#[tokio::test]
+async fn every_page_fits_in_700_tokens() {
+    let counter = counter().await;
+    let registry = registry();
+    let mut worst = (0, String::new());
+    for info in &registry.areas {
+        let entries: Vec<&Entry> = registry.entries_in(info.id).collect();
+        let mut groups: Vec<Option<&str>> = vec![None];
+        for entry in &entries {
+            if !groups.contains(&entry.group()) {
+                groups.push(entry.group());
+            }
+        }
+        for group in groups {
+            let mut page = 1;
+            while let Ok(text) = describe_area(registry, info.id, group, page, &defaults) {
+                let tokens = counter.count_tokens(&text);
+                if tokens > worst.0 {
+                    worst = (
+                        tokens,
+                        format!("{} {group:?} page {page}", info.id.as_str()),
+                    );
+                }
+                page += 1;
+            }
+        }
+    }
+    eprintln!("largest page: {} tokens ({})", worst.0, worst.1);
+    assert!(worst.0 < 700, "{} tokens in {}", worst.0, worst.1);
+}
+
+#[tokio::test]
+async fn every_describe_entry_fits_in_260_tokens() {
+    let counter = counter().await;
+    let registry = registry();
+    let mut worst = (0, String::new());
+    for entry in &registry.settings {
+        let text = describe_entry(registry, entry, &defaults(entry), &[]);
+        let tokens = counter.count_tokens(&text);
+        if tokens > worst.0 {
+            worst = (tokens, entry.id.clone());
+        }
+    }
+    eprintln!("largest describe {{id}}: {} tokens ({})", worst.0, worst.1);
+    assert!(worst.0 < 260, "{} tokens for {}", worst.0, worst.1);
+}
+
+/// A keyed family's first 25 keys are a list like a page of 25 settings, so the entry with a
+/// full key page is held to the page budget.
+#[tokio::test]
+async fn a_keyed_family_with_a_full_key_page_fits_in_a_page() {
+    let counter = counter().await;
+    let registry = registry();
+    let keys: Vec<(String, Option<String>)> = (0..40)
+        .map(|n| {
+            (
+                format!("extension{n}__tool_name"),
+                Some("ask_before".to_string()),
+            )
+        })
+        .collect();
+    for entry in registry.settings.iter().filter(|entry| entry.is_keyed()) {
+        let text = describe_entry(registry, entry, &defaults(entry), &keys);
+        assert!(text.contains(&format!("Keys ({PAGE_SIZE} of 40)")), "{text}");
+        let tokens = counter.count_tokens(&text);
+        eprintln!("describe {} with 40 keys: {tokens} tokens", entry.id);
+        assert!(tokens < 700, "{tokens} tokens for {}", entry.id);
+    }
+}
+
+#[tokio::test]
+async fn a_get_of_sixteen_fits_in_600_tokens() {
+    let counter = counter().await;
+    let registry = registry();
+    let ids: Vec<&str> = registry
+        .settings
+        .iter()
+        .filter(|entry| entry.is_settable())
+        .take(16)
+        .map(|entry| entry.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 16);
+    let tokens = counter.count_tokens(&get(registry, &ids, &defaults));
+    eprintln!("get of 16: {tokens} tokens");
+    assert!(tokens < 600, "{tokens} tokens");
+}

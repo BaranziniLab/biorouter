@@ -79,6 +79,17 @@ const KEYRING_CHUNK_UTF16_LIMIT: usize = 1000;
 const KEYRING_CHUNK_UTF16_LIMIT: usize = usize::MAX;
 const KEYRING_MAX_CHUNKS: usize = 64;
 
+/// What [`Config::env_shadow`] found winning over `config.yaml` for a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvShadow {
+    /// A provider profile's scoped value (the profile a request runs under).
+    ProviderProfile,
+    /// A task-local override, set while one task probes a provider.
+    TaskOverride,
+    /// The process environment the daemon or terminal started with.
+    Environment,
+}
+
 #[derive(Error, Debug)]
 pub enum ConfigError {
     #[error("Configuration value not found: {0}")]
@@ -2087,6 +2098,28 @@ impl Config {
         self.get_persisted_param(key)
     }
 
+    /// What wins over `config.yaml` for `key` right now, in [`Self::get_param`]'s order: a
+    /// provider profile's scoped value, then a task-local override, then the process
+    /// environment. `None` means a read of `key` comes from the file (or its default), so a
+    /// write to the file is what a reader sees.
+    ///
+    /// The settings registry asks this before it writes a `config` setting, and refuses
+    /// when a shadow wins, because the file would change while the value in force did not.
+    /// It mirrors `get_param`'s lookup on purpose; the tests below hold the two together.
+    pub fn env_shadow(key: &str) -> Option<EnvShadow> {
+        let env_key = key.to_uppercase();
+        if crate::providers::provider_profiles::scoped_value(&env_key, false).is_some() {
+            return Some(EnvShadow::ProviderProfile);
+        }
+        if override_lookup(&env_key).is_some() {
+            return Some(EnvShadow::TaskOverride);
+        }
+        if env::var(&env_key).is_ok() {
+            return Some(EnvShadow::Environment);
+        }
+        None
+    }
+
     /// Reads the file used by destructive changes and older processes.
     pub(crate) fn get_persisted_param<T: for<'de> Deserialize<'de>>(
         &self,
@@ -3777,6 +3810,44 @@ mod tests {
             sources.config_path().display()
         );
     }
+
+    /// `env_shadow` answers what `get_param` would read instead of the file: nothing while
+    /// only the file holds the key, the environment once a variable is set, and a task
+    /// override above both. The settings registry refuses a write the shadow would hide.
+    #[test]
+    #[serial]
+    fn env_shadow_names_what_get_param_reads_before_the_file() -> Result<(), ConfigError> {
+        let config = new_test_config();
+        let key = "biorouter_test_config_shadow_key";
+        config.set_param(key, "from_file")?;
+        assert_eq!(Config::env_shadow(key), None);
+        assert_eq!(config.get_param::<String>(key)?, "from_file");
+
+        let _env = TestEnvVar::set("BIOROUTER_TEST_CONFIG_SHADOW_KEY", "from_env");
+        assert_eq!(Config::env_shadow(key), Some(EnvShadow::Environment));
+        assert_eq!(config.get_param::<String>(key)?, "from_env");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn env_shadow_puts_a_task_override_above_the_environment() {
+        let key = "BIOROUTER_TEST_CONFIG_SHADOW_OVERRIDE";
+        let _env = TestEnvVar::set(key, "from_env");
+        let overrides = HashMap::from([(key.to_string(), "from_override".to_string())]);
+        let (inside, read) = with_config_overrides(overrides, async {
+            let config = new_test_config();
+            (
+                Config::env_shadow(key),
+                config.get_param::<String>(key).unwrap(),
+            )
+        })
+        .await;
+        assert_eq!(inside, Some(EnvShadow::TaskOverride));
+        assert_eq!(read, "from_override");
+        assert_eq!(Config::env_shadow(key), Some(EnvShadow::Environment));
+    }
+
     #[test]
     fn test_basic_config() -> Result<(), ConfigError> {
         let config = new_test_config();

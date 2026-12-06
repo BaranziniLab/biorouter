@@ -4,3 +4,8 @@
 # Documentation owned by Wanjun Gu (Baranzini Lab, UCSF)
 /docs/ @wgu-ucsf
 
+
+# The settings registry and its hand-written classification table: a change to a setting's
+# sensitivity class or approval rule asks for the owner's review.
+/crates/biorouter/src/settings/registry.json @wgu-ucsf
+/crates/biorouter/src/settings/golden_tiers.rs @wgu-ucsf
