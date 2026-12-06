@@ -3,12 +3,10 @@ import type { ModelRow, TargetProgress } from '../../api';
 import { Button } from '../ui/button';
 import { SettingSection } from '../ui/setting-row';
 import { DecisionModelInstall } from '../decisions/DecisionModelInstall';
+import { MODELS_PAGE_SECTIONS } from '../settings/settingsSections';
 import { CheckConfirm, ModelRowSlot, RowLine } from './ModelRowControls';
 import { decisionModelsCopy } from './copy';
 import './models.css';
-
-/** The Decision models section's DOM id. */
-export const DECISION_MODELS_SECTION_ID = 'models-decision-models';
 
 export interface DecisionModelsSectionProps {
   /** The status rows whose target is a decision model, in the daemon's order. */
@@ -43,10 +41,11 @@ export default function DecisionModelsSection({
 
   return (
     <SettingSection
-      id={DECISION_MODELS_SECTION_ID}
+      id={MODELS_PAGE_SECTIONS.decisionModels}
       title={decisionModelsCopy.section}
       help={decisionModelsCopy.help}
       data-testid="models-decision-models"
+      data-setting-id="elsewhere.decision_model"
       action={
         <Button
           type="button"

@@ -194,6 +194,9 @@ Links into the old sections keep working:
   in `App.tsx` redirects a link with one of them to `/models?section=<key>` (or `/models` for the
   tab itself), and the page scrolls to and washes that section, as Settings does. The moved
   sections kept their DOM ids. ⚠ Never drop or rename a key there: callers already pass them.
+- The page's own sections have keys too, `chatModels` and `decisionModels` (`MODELS_PAGE_SECTIONS`),
+  and the settings registry names every key in its table of places
+  (`crates/biorouter/src/settings/registry.json`), so a chat can say where a model setting lives.
 - `?section=localModels` opens the Local tab with the Downloaded models disclosure open.
 - The main process sends `set-view` `models` for **Switch Model…** in the application menu and for
   the dictation-anywhere settings link (`main.ts`); `App.tsx` turns a section into

@@ -9,8 +9,8 @@
 //! person can still edit `config.yaml` in Settings > App > Configuration. A pattern ending in
 //! `*` matches every key with that prefix.
 
-/// Models owns these (`models__change`, Settings > Models); `elsewhere.*` pointers name the door.
-const MODELS: &str = "Models owns it: models__change or Settings > Models";
+/// Models owns these (`models__change`, the Models page); `elsewhere.*` pointers name the door.
+const MODELS: &str = "Models owns it: models__change or the Models page";
 /// Where a provider connects, or how its requests retry.
 const PROVIDER: &str =
     "a provider connection key: Models owns it, and destination keys are the person's";
@@ -58,7 +58,7 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_DICTATION_MODEL", MODELS),
     (
         "BIOROUTER_DICTATION_MODELS_DIR",
-        "the speech models folder: the person's, in Settings > Models",
+        "the speech models folder: the person's, in Models > Speech models",
     ),
     ("CLAUDE_THINKING_*", MODELS),
     ("LLAMACPP_EXTERNAL_HOST", "a capability key: Models owns it"),

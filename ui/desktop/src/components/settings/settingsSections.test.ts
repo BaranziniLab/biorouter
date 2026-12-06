@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MODELS_PAGE_LINKS,
+  MODELS_PAGE_SECTIONS,
   SETTINGS_DEEP_LINKS,
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
@@ -146,8 +147,18 @@ describe('settings deep links that moved to the Models page', () => {
     expect(resolveModelsPageSection('dictionary')).toBe('settings-dictionary');
     expect(resolveModelsPageSection('dictation-history')).toBe('settings-dictation-history');
     for (const [key, id] of Object.entries(MODELS_PAGE_LINKS)) {
-      if (id === null) continue;
+      if (id === null || key in MODELS_PAGE_SECTIONS) continue;
       expect(resolveSettingsDeepLink(key)?.sectionId).toBe(id);
+    }
+  });
+
+  it('lands on the page’s own sections, which Settings never held', () => {
+    expect(modelsPageRedirect('chatModels')).toBe('/models?section=chatModels');
+    expect(resolveModelsPageSection('chatModels')).toBe('models-chat-models');
+    expect(modelsPageRedirect('decisionModels')).toBe('/models?section=decisionModels');
+    expect(resolveModelsPageSection('decisionModels')).toBe('models-decision-models');
+    for (const key of Object.keys(MODELS_PAGE_SECTIONS)) {
+      expect(resolveSettingsDeepLink(key), `${key} is not a Settings key`).toBeNull();
     }
   });
 

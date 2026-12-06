@@ -7,11 +7,9 @@ import ProviderCatalog, { type ProviderRowDecoration } from '../settings/provide
 import LocalModelInventory from '../settings/models/LocalModelInventory';
 import { llamaServerStore, useLlamaServer } from '../settings/models/llamaServerStore';
 import { isInstalled } from '../settings/models/localModelFacts';
+import { MODELS_PAGE_SECTIONS } from '../settings/settingsSections';
 import type { View } from '../../utils/navigationUtils';
 import { chatModelsCopy } from './copy';
-
-/** The Chat models section's DOM id. */
-export const CHAT_MODELS_SECTION_ID = 'models-chat-models';
 
 export interface ChatModelsSectionProps {
   setView: (view: View) => void;
@@ -115,10 +113,11 @@ export default function ChatModelsSection({
 
   return (
     <SettingSection
-      id={CHAT_MODELS_SECTION_ID}
+      id={MODELS_PAGE_SECTIONS.chatModels}
       title={chatModelsCopy.section}
       help={chatModelsCopy.help}
       data-testid="models-chat-models"
+      data-setting-id="elsewhere.providers"
     >
       <ProviderCatalog
         providers={providersList}

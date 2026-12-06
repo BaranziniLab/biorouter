@@ -9,6 +9,7 @@
 use serde_json::Value;
 
 use super::registry::{Entry, PercentStorage, Store, ValueType};
+use crate::agents::person_tools::PERSON_ONLY;
 use crate::config::{Config, EnvShadow};
 
 /// Where a reported value came from.
@@ -88,10 +89,16 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
             }
         }
         Store::ExtensionDefault { key } => {
-            let stored = config
+            let row = config
                 .get_persisted_param::<Value>("extensions")
                 .ok()
-                .and_then(|map| map.get(key)?.get("enabled")?.as_bool());
+                .and_then(|map| map.get(key).cloned());
+            // Model setup gives its key up to an extension of the person's own, whose switch
+            // this row is not: the capability is not offered there, so no chat starts with it.
+            if row.as_ref().is_some_and(|row| is_persons_own(key, row)) {
+                return Effective::of(Some(Value::Bool(false)), Source::Config);
+            }
+            let stored = row.and_then(|row| row.get("enabled")?.as_bool());
             match stored {
                 Some(enabled) => Effective::of(Some(Value::Bool(enabled)), Source::Config),
                 None => Effective::of(entry.default.clone(), Source::Default),
@@ -108,6 +115,15 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
         | Store::AppWindow { .. }
         | Store::Main { .. } => Effective::of(None, Source::NotReadHere),
     }
+}
+
+/// Whether the stored extension `row` under a person capability's `key` is an extension of the
+/// person's own (`inject_platform_extensions` in `config/extensions.rs` leaves the key to it).
+fn is_persons_own(key: &str, row: &Value) -> bool {
+    PERSON_ONLY
+        .iter()
+        .any(|capability| capability.extension_key() == key)
+        && row.get("type").and_then(Value::as_str) != Some("platform")
 }
 
 /// A stored value as the person sees it: a fraction percent times 100, rounded to a tenth.
@@ -142,5 +158,47 @@ pub fn stored(entry: &Entry, value: Value) -> Value {
             Some(percent),
         ) => Value::from(percent / 100.0),
         _ => value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::registry::registry;
+
+    /// A capability default is read from its own entry. Under Model setup's key, an extension of
+    /// the person's own is not its switch: the capability is off there, whatever theirs says.
+    #[test]
+    fn a_capability_default_is_never_read_from_a_persons_own_extension() {
+        let read = |id: &str, yaml: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.yaml");
+            std::fs::write(&path, yaml).unwrap();
+            let config =
+                Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+            effective(registry().entry(id).unwrap(), &config)
+        };
+        let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
+
+        let id = "capabilities.models";
+        assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
+        for enabled in [true, false] {
+            let row = |kind: &str| {
+                format!(
+                    "extensions:\n  models:\n    enabled: {enabled}\n    type: {kind}\n    \
+                     name: models\n"
+                )
+            };
+            assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
+            assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+        }
+        // Every other capability's key is reserved, so its row is its switch whatever it is.
+        assert_eq!(
+            read(
+                "capabilities.developer",
+                "extensions:\n  developer:\n    enabled: true\n    type: stdio\n"
+            ),
+            is(true, Source::Config)
+        );
     }
 }

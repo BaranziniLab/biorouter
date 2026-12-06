@@ -22,7 +22,10 @@ export default function ModelsSection({ setView }: ModelsSectionProps) {
   return (
     <section id="models" className="pb-8">
       <SettingSection title={modelsPageLinkCopy.section} data-testid="settings-models-link">
-        <SettingRow label={modelsPageLinkCopy.row}>
+        <SettingRow
+          label={modelsPageLinkCopy.row}
+          data-setting-exempt="opens the Models page, where its settings are"
+        >
           <Button
             variant="secondary"
             size="sm"

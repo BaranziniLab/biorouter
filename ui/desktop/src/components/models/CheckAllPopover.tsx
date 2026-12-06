@@ -77,6 +77,7 @@ export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPop
         className="br-check-all-popover"
         aria-label={checkAllCopy.title}
         data-testid="models-check-all-popover"
+        data-setting-exempt="chooses what one check covers, not a setting"
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           cancelRef.current?.focus();
