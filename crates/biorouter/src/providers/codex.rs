@@ -47,24 +47,25 @@ use super::base::{
     ProviderSteerReceiver, ProviderSteerRequest, ProviderStreamItem, ProviderUsage, Usage,
 };
 use super::coding_agent::appserver::{AppServer, Inbound};
+use super::coding_agent::catalog::{self, CatalogModel, CatalogQuery, CatalogRead, ReaderOutcome};
+use super::coding_agent::discovery::AuthState;
 use super::coding_agent::{
     self, bridge, codex_stream, discovery, env as agent_env, mirror, transcript, CodingAgentKind,
 };
 use super::errors::ProviderError;
 use super::provider_binding::{AbsoluteCommandPath, ProviderRestoreBinding};
-use crate::agents::effort::ReasoningEffort;
 use crate::config::search_path::SearchPaths;
 use crate::conversation::message::{Message, MessageContent};
 use crate::model::ModelConfig;
 
 const KIND: CodingAgentKind = CodingAgentKind::Codex;
 
-/// Bundled fallback when the account's live catalog cannot be read. A successful
-/// `model/list` supplies the available models and puts its recommended default
-/// first; it does not change a saved model selection. GPT-6.2 availability varies
-/// by account and client, so newer documented API IDs are not static substitutes.
-/// This fallback was verified on codex-cli 0.153.4 and 0.157.0.
-pub const CODEX_DEFAULT_MODEL: &str = "gpt-6-astra";
+/// The model a new Codex setup starts on (owner, 2026-12-05: GPT-6.2 Sol "from
+/// now on"). It leads every picker when the account lists it, even when Codex
+/// marks another row as its own default; when the account does not list it,
+/// Codex's own default leads and the picker says why (`catalog::ordered`). A
+/// saved choice is never replaced by it.
+pub const CODEX_DEFAULT_MODEL: &str = "gpt-6.2-sol";
 pub const CODEX_DOC_URL: &str = "https://developers.openai.com/codex/cli";
 
 /// How long the turn will wait for the app server to say which account it bills.
@@ -89,6 +90,9 @@ enum StreamPumpEvent {
     Continue,
     ConsumerClosed,
     Terminal,
+    /// The turn ended in an error; the pump adds the hint, which may ask the
+    /// CLI its version.
+    Failed(String),
 }
 
 /// Codex capabilities that must not exist inside a Biorouter-managed child.
@@ -205,96 +209,71 @@ fn with_codex_window(mut model: ModelConfig) -> ModelConfig {
     model
 }
 
-/// The verified bundled fallback, used only when live model discovery fails.
-/// Every row gets the conservative Codex working context, not its API window.
+/// Every ordinary rung plus `ultra`, as six of the bundled models list them.
+const SIX_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+/// The ladder of the two Luna models, which stop at `max`.
+const FIVE_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+/// Biorouter's built-in Codex list: id, display name, Codex's own default,
+/// default effort, and the efforts the row lists.
+///
+/// Served only when the CLI has never answered for this binary and profile
+/// (`catalog`): the account's own `model/list` is the authority. Read from
+/// codex-cli **0.174.0** on 2026-12-05, `model/list` with `includeHidden:
+/// false` from an isolated `CODEX_HOME` holding only `auth.json`, exactly what
+/// a turn does; the rows and their order are that answer, and
+/// `tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json` is the
+/// same answer with paths and identity fields removed (a test holds the two
+/// together). Every row takes text and images.
+///
+/// Hidden on that account and therefore absent: `gpt-reserve` (the metered
+/// fallback for an exhausted allowance), `codex-auto-review` (the approval
+/// reviewer), and `gpt-5.6-sol` and `gpt-5.6-terra`, which now carry
+/// `upgrade` pointers to `gpt-6.2-sol` and `gpt-6.1-terra` and are kept as
+/// [`CODEX_LEGACY_MODELS`]. Refresh this table from a new release with the
+/// steps in `docs/providers/coding-agents/how-it-works.md`.
+const BUNDLED_MODELS: &[(&str, &str, bool, &str, &[&str])] = &[
+    ("gpt-6.2-sol", "GPT-6.2-Sol", true, "low", SIX_RUNGS),
+    ("gpt-6.2-astra", "GPT-6.2-Astra", false, "low", SIX_RUNGS),
+    ("gpt-6.1-terra", "GPT-6.1 Terra", false, "low", SIX_RUNGS),
+    ("gpt-6.1-sol", "GPT-6.1-Sol", false, "low", SIX_RUNGS),
+    ("gpt-6-astra", "GPT-6-Astra", false, "medium", SIX_RUNGS),
+    ("gpt-6-sol", "GPT-6-Sol", false, "medium", SIX_RUNGS),
+    ("gpt-6-luna", "GPT-6-Luna", false, "medium", FIVE_RUNGS),
+    ("gpt-5.6-luna", "GPT-5.6-Luna", false, "medium", FIVE_RUNGS),
+];
+
+/// Ids the account no longer lists as a choice but that a saved chat or
+/// configuration may still name. They run as typed (Codex hides them, it does
+/// not refuse them), they are never offered, and a failure on one gets no
+/// "not among the models" hint.
+pub const CODEX_LEGACY_MODELS: &[&str] = &["gpt-5.6-sol", "gpt-5.6-terra"];
+
+/// The bundled list in the catalog's shape.
+pub fn bundled_catalog() -> Vec<CatalogModel> {
+    BUNDLED_MODELS
+        .iter()
+        .map(|(id, name, cli_default, default, efforts)| CatalogModel {
+            id: id.to_string(),
+            display_name: Some(name.to_string()),
+            aliases: Vec::new(),
+            cli_default: *cli_default,
+            upgrade: None,
+            default_effort: Some(default.to_string()),
+            efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
+        })
+        .collect()
+}
+
+/// The bundled list as `ProviderMetadata::known_models`. Every row gets the
+/// window Codex works in for a ChatGPT sign-in, [`CODEX_CONTEXT_WINDOW`], not
+/// OpenAI's published API figure, which the OpenAI API provider keeps:
+/// `model/list` carries no window.
 fn known_models() -> Vec<ModelInfo> {
-    // Read from the CLI itself, not from a blog post: `codex app-server`
-    // answers `model/list` with the catalog the signed-in account actually
-    // has. Measured on 2026-09-25 against codex-cli **0.157.0** (the npm
-    // `latest` that day) and **0.153.4** (this machine's Homebrew copy), each
-    // from an isolated `CODEX_HOME` holding only `auth.json` — exactly what
-    // this provider does at runtime, so the list is the one a Biorouter turn
-    // sees. In `model/list` order:
-    //
-    //   id             inputs      0.157.0   0.153.4   notes
-    //   gpt-6-astra    text+image  listed    listed    isDefault on both
-    //   gpt-6-sol      text+image  listed    ABSENT    needs 0.156.1
-    //   gpt-6-luna     text+image  listed    ABSENT    needs 0.156.1
-    //   gpt-5.6-sol    text+image  listed    listed    now "Older …"
-    //   gpt-5.6-terra  text+image  listed    listed    now "Older …"
-    //   gpt-5.6-luna   text+image  listed    listed    now "Older …"
-    //
-    // `codex exec -m <id>` answered on 0.157.0 for all three GPT-6 models, and
-    // on 0.153.4 for Astra. On 0.153.4, Sol and Luna fail with `400 The
-    // '<id>' model is not supported when using Codex with a ChatGPT account` —
-    // the same words a genuinely unavailable model gets, not the "requires a
-    // newer version" Astra got on 0.147.0. 0.156.1's release notes are the
-    // first to offer them ("Choose GPT-6 Sol or GPT-6 Luna from the model
-    // picker"). `cli_floor_hint` exists because that sentence misleads.
-    //
-    // Every window is the one Codex works in for a ChatGPT sign-in,
-    // [`CODEX_CONTEXT_WINDOW`] (258,400), not OpenAI's published API figure
-    // (1,050,000 in, 128,000 out for all six), which the OpenAI API provider
-    // keeps. `model/list` carries no context-window field, so the window can
-    // never come from that probe; it comes from the backend catalog 0.157.0
-    // caches as `models_cache.json`.
-    //
-    // Ids that used to be advertised here and are gone, newest first:
-    //
-    //   * `gpt-5.3-codex-spark` — **retired**, removed 2026-09-25. It has left
-    //     `model/list` on 0.153.4 and 0.157.0 even with `includeHidden: true`,
-    //     and `codex exec -m gpt-5.3-codex-spark` on 0.157.0 prints `Model
-    //     metadata for gpt-5.3-codex-spark not found`, then the ChatGPT-account
-    //     400 above. OpenAI announced its retirement on 2026-09-11. It was the
-    //     only text-only model this catalog ever carried, so every entry below
-    //     is now `with_vision()`.
-    //   * `gpt-5.5` — removed 2026-09-25, **announced** shutdown rather than a
-    //     past one. Both CLIs still list it, as "Legacy coding model", with
-    //     `upgradeInfo` reading "GPT-5.5 retires on October 14, 2026. Switch to
-    //     GPT-5.6 Sol to continue working in Codex." It still runs until then,
-    //     and `with_unlisted_models` still lets a user type it; it is simply
-    //     not offered as a choice with three weeks to live. This is Codex only:
-    //     the OpenAI API has not deprecated `gpt-5.5`.
-    //   * `gpt-5.4` and `gpt-5.4-mini` — gone from **Codex**: they have left
-    //     `model/list` on both CLIs, and `codex exec -m gpt-5.4` fails with the
-    //     ChatGPT-account 400. The Codex-side replacements are `gpt-5.6-terra`
-    //     and `gpt-5.6-luna`. Codex only: both are still active on the OpenAI
-    //     API (untagged on its models page, 2026-09-25), and `openai.rs` still
-    //     advertises them. This bullet used to say OpenAI retired them on
-    //     2026-08-31; no source on record says that.
-    //   * `gpt-5.3-codex` — refused with the ChatGPT-account 400 by 2026-09-08.
-    //     It is still an active OpenAI API model (untagged on the models page;
-    //     `openai.rs` advertises it, and it is GitHub Copilot's default). The
-    //     "Deprecated" tag on that page belongs to GPT-5.2-Codex.
-    //     `gpt-5.3-codex-spark` was a different model, not its rename.
-    //
-    // Ids deliberately not offered, for two different reasons, and the two
-    // must not be collapsed, because only the first group is a model the
-    // account cannot select:
-    //
-    //   * `gpt-6`, `gpt-5.6` and `gpt-5.6-pro` are **refused by the account**
-    //     with the ChatGPT-account 400 (0.147.0 and 0.153.4, 2026-09-08), and
-    //     so is `gpt-6-terra` (0.157.0, 2026-09-25), which does not exist
-    //     anywhere: Terra is only ever `gpt-5.6-terra`, and 0.157.0 first
-    //     prints `Model metadata for gpt-6-terra not found`.
-    //   * `codex-auto-review` and `gpt-reserve` **run**, but `model/list` marks
-    //     both hidden: they appear only with `includeHidden: true`.
-    //     `codex-auto-review` is the approval-review model and `gpt-reserve` the
-    //     metered "Luna Reserve" fallback for an exhausted plan allowance.
-    //     Advertising a model the vendor hides would be a guess about a surface
-    //     that can change with no notice, and would put a metered fallback in a
-    //     subscription picker.
-    //
-    // Re-derive rather than trusting this comment:
-    //   codex app-server --strict-config   # then: {"id":1,"method":"model/list"}
-    vec![
-        ModelInfo::new("gpt-6-astra", CODEX_CONTEXT_WINDOW).with_vision(),
-        ModelInfo::new("gpt-6-sol", CODEX_CONTEXT_WINDOW).with_vision(),
-        ModelInfo::new("gpt-6-luna", CODEX_CONTEXT_WINDOW).with_vision(),
-        ModelInfo::new("gpt-5.6-sol", CODEX_CONTEXT_WINDOW).with_vision(),
-        ModelInfo::new("gpt-5.6-terra", CODEX_CONTEXT_WINDOW).with_vision(),
-        ModelInfo::new("gpt-5.6-luna", CODEX_CONTEXT_WINDOW).with_vision(),
-    ]
+    BUNDLED_MODELS
+        .iter()
+        .map(|(id, ..)| ModelInfo::new(*id, CODEX_CONTEXT_WINDOW).with_vision())
+        .collect()
 }
 
 /// The advertised models an older codex-cli refuses with the misleading
@@ -319,31 +298,73 @@ const CODEX_CLI_FLOORS: &[(&str, &str)] = &[("gpt-6-sol", "0.156.1"), ("gpt-6-lu
 /// account.`
 const CHATGPT_ACCOUNT_REFUSAL: &str = "not supported when using Codex with a ChatGPT account";
 
+/// What the failure path knows about the turn that failed: which binary and
+/// profile ran it, and the account's list as this turn's own `model/list`
+/// answered it (when it did).
+#[derive(Clone, Debug)]
+struct HintContext {
+    command: PathBuf,
+    profile_home: Option<PathBuf>,
+    live: Option<Vec<CatalogModel>>,
+}
+
+impl HintContext {
+    /// The list to name, and whether it is the account's (live or cached) or
+    /// Biorouter's built-in one.
+    fn listed(&self) -> (Vec<CatalogModel>, bool) {
+        if let Some(live) = self.live.as_ref().filter(|live| !live.is_empty()) {
+            return (live.clone(), true);
+        }
+        match catalog::cached_models(KIND, &self.command, self.profile_home.as_deref()) {
+            Some(cached) if !cached.is_empty() => (cached, true),
+            _ => (bundled_catalog(), false),
+        }
+    }
+}
+
 /// The sentence to append to a failed turn when the model name is the likely
 /// cause.
 ///
 /// Codex's app server reports an unknown model as an `error` notification with
 /// **no message and no category**, so the turn surfaces as "the Codex app
-/// server reported an error" plus the generic invitation to retry — advice that
-/// can never come true, for a request that will fail identically forever.
-/// Measured: `gpt-5.5-codex` (a plausible-looking name that does not exist)
-/// produced exactly that, and nothing in it named the model.
+/// server reported an error" plus the generic invitation to retry, which can
+/// never come true. Measured: `gpt-5.5-codex` produced exactly that, and
+/// nothing in it named the model.
 ///
 /// Deliberately a *hint on the failure path* rather than a check before the
-/// call. An unlisted name is usually a typo and occasionally a model OpenAI
-/// shipped after this list was written, and refusing the second to catch the
-/// first would make Biorouter the reason a working model cannot be used. So an
-/// unlisted model is still sent; it just stops failing anonymously.
-fn unknown_model_hint(model: &str) -> String {
-    let known = known_models();
-    if known.iter().any(|m| m.name == model) {
+/// call: an unlisted name is usually a typo and occasionally a model the vendor
+/// shipped after the last listing, and refusing the second to catch the first
+/// would make Biorouter the reason a working model cannot be used. It names the
+/// list the account offers and the CLI's own version line (one version
+/// request, quoted as printed), and points at the update action, because a
+/// newer CLI is how newer models arrive.
+fn unknown_model_hint(
+    model: &str,
+    listed: &[CatalogModel],
+    account: bool,
+    version_line: Option<&str>,
+) -> String {
+    if listed.iter().any(|row| row.answers_to(model))
+        || bundled_catalog().iter().any(|row| row.id == model)
+        || CODEX_LEGACY_MODELS.contains(&model)
+    {
         return String::new();
     }
-    let names: Vec<&str> = known.iter().map(|m| m.name.as_str()).collect();
+    let names: Vec<&str> = listed.iter().map(|row| row.id.as_str()).collect();
+    let who = match version_line {
+        Some(line) => format!("Codex ({line})"),
+        None => "Codex".to_string(),
+    };
+    let whose = if account {
+        format!("the models {who} lists for this account")
+    } else {
+        format!("the models Biorouter knows {who} to offer")
+    };
     format!(
-        " — and `{model}` is not one of the models this build knows Codex to \
-         offer ({}). If that name is a typo, no retry will fix it",
-        names.join(", ")
+        ". `{model}` is not among {whose} ({}). To get newer models, ask Biorouter to update \
+         Codex, or run `{}`.",
+        names.join(", "),
+        KIND.update_command(),
     )
 }
 
@@ -351,21 +372,16 @@ fn unknown_model_hint(model: &str) -> String {
 /// installed codex-cli predates it.
 ///
 /// ⚠ **The vendor's own message points the wrong way here**, which is the whole
-/// reason this exists. Astra on too old a CLI was refused with "requires a newer
-/// version of Codex", which names its fix. Sol and Luna on 0.153.4 (measured
-/// 2026-09-25) are refused with `The 'gpt-6-sol' model is not supported when
-/// using Codex with a ChatGPT account` instead: the words a model the account
-/// can never use gets, for a model that a `codex` update makes work. A reader
-/// takes it as a plan limitation and gives up.
+/// reason this exists. Sol and Luna on 0.153.4 (measured 2026-09-25) are
+/// refused with `The 'gpt-6-sol' model is not supported when using Codex with a
+/// ChatGPT account`: the words a model the account can never use gets, for a
+/// model that a `codex` update makes work. A reader takes it as a plan
+/// limitation and gives up.
 ///
-/// Narrow on both sides, for the same reason [`unknown_model_hint`] stays
-/// silent for a listed model: it fires only for a model in
-/// [`CODEX_CLI_FLOORS`] AND only on that exact refusal, so a rate limit or an
-/// outage on `gpt-6-sol` reads exactly as it did before. It cannot see the
-/// installed version (nothing on the failure path spawns the CLI to ask), so
-/// it states the floor and how to check against it rather than asserting that
-/// this CLI is below it.
-fn cli_floor_hint(model: &str, failure: &str) -> String {
+/// Narrow on both sides: it fires only for a model in [`CODEX_CLI_FLOORS`] AND
+/// only on that exact refusal, so a rate limit or an outage on `gpt-6-sol`
+/// reads exactly as it did before.
+fn cli_floor_hint(model: &str, failure: &str, version_line: Option<&str>) -> String {
     let Some((_, floor)) = CODEX_CLI_FLOORS.iter().find(|(id, _)| *id == model) else {
         return String::new();
     };
@@ -375,24 +391,90 @@ fn cli_floor_hint(model: &str, failure: &str) -> String {
     {
         return String::new();
     }
+    let installed = match version_line {
+        Some(line) => format!(" This machine runs {line}."),
+        None => " Check `codex --version`.".to_string(),
+    };
     format!(
-        " — `{model}` needs codex-cli {floor} or newer, and an older CLI is refused \
-         with exactly this sentence rather than told to upgrade. Check `codex \
-         --version`; if it is older than {floor}, update it (`{}`) and try again.",
-        KIND.install_hint()
+        ". `{model}` needs codex-cli {floor} or newer, and an older CLI is refused with \
+         exactly this sentence rather than told to upgrade.{installed} If it is older than \
+         {floor}, ask Biorouter to update Codex, or run `{}`, and try again.",
+        KIND.update_command()
     )
 }
 
 /// Everything this provider knows that the vendor's failure text does not: the
 /// unknown-model hint for an unlisted name, else the CLI-floor hint for a
 /// listed one. At most one applies, and for a listed model on any other
-/// failure both are empty.
-fn failure_hint(model: &str, failure: &str) -> String {
-    let unknown = unknown_model_hint(model);
-    if !unknown.is_empty() {
-        return unknown;
+/// failure both are empty. An unknown model also marks the catalog entry for
+/// this binary stale, so the next picker read asks the CLI again.
+async fn failure_hint(context: &HintContext, model: &str, failure: &str) -> String {
+    let (listed, account) = context.listed();
+    let known = listed.iter().any(|row| row.answers_to(model))
+        || bundled_catalog().iter().any(|row| row.id == model)
+        || CODEX_LEGACY_MODELS.contains(&model);
+    let floor = CODEX_CLI_FLOORS.iter().any(|(id, _)| *id == model)
+        && failure
+            .to_ascii_lowercase()
+            .contains(&CHATGPT_ACCOUNT_REFUSAL.to_ascii_lowercase());
+    if known && !floor {
+        return String::new();
     }
-    cli_floor_hint(model, failure)
+    let version_line = discovery::version_line(
+        KIND,
+        &context.command,
+        context.profile_home.as_deref(),
+        catalog::VERSION_BOUND,
+    )
+    .await;
+    if !known {
+        catalog::invalidate_for(KIND, context.profile_home.as_deref());
+        return unknown_model_hint(model, &listed, account, version_line.as_deref());
+    }
+    cli_floor_hint(model, failure, version_line.as_deref())
+}
+
+/// One `model/list` row in the catalog's shape, or `None` for a row Biorouter
+/// does not offer (hidden, no text input, no id).
+fn catalog_row(row: &Value) -> Option<CatalogModel> {
+    let id = runtime_model_id(row)?.to_string();
+    let text = |key: &str| {
+        row.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let efforts = row
+        .get("supportedReasoningEfforts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|supported| {
+            supported
+                .get("reasoningEffort")
+                .and_then(Value::as_str)
+                .or_else(|| supported.as_str())
+        })
+        .map(str::to_string)
+        .collect();
+    Some(CatalogModel {
+        id,
+        display_name: text("displayName"),
+        aliases: Vec::new(),
+        cli_default: row.get("isDefault").and_then(Value::as_bool) == Some(true),
+        upgrade: text("upgrade"),
+        default_effort: text("defaultReasoningEffort"),
+        efforts,
+    })
+}
+
+/// The sentence inside a refusal, for the catalog's `detail`.
+fn refusal_text(error: ProviderError) -> String {
+    match error {
+        ProviderError::Authentication(message) | ProviderError::ExecutionError(message) => message,
+        other => other.to_string(),
+    }
 }
 
 fn runtime_model_id(model: &Value) -> Option<&str> {
@@ -412,56 +494,21 @@ fn runtime_model_id(model: &Value) -> Option<&str> {
         .filter(|name| !name.is_empty())
 }
 
-fn runtime_effort(model: &ModelConfig, catalogue: Option<&[Value]>) -> Option<String> {
-    let entry = catalogue.and_then(|models| {
-        models
-            .iter()
-            .find(|entry| runtime_model_id(entry) == Some(model.model_name.as_str()))
-    });
-    let Some(entry) = entry else {
-        return known_models()
-            .iter()
-            .any(|known| known.name == model.model_name)
-            .then(|| {
-                coding_agent::effort::codex_effort(model.reasoning_effort, &model.model_name)
-                    .to_string()
-            });
-    };
-
-    // Ultra delegates work; increasing ordinary reasoning must not enable it.
-    const ORDINARY_EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-    let rank = |effort: &str| ORDINARY_EFFORTS.iter().position(|known| *known == effort);
-    let default = entry
-        .get("defaultReasoningEffort")
-        .and_then(Value::as_str)
-        .filter(|effort| rank(effort).is_some());
-    let supported: Vec<_> = entry
-        .get("supportedReasoningEfforts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|supported| {
-            supported
-                .get("reasoningEffort")
-                .and_then(Value::as_str)
-                .or_else(|| supported.as_str())
-        })
-        .filter_map(|effort| rank(effort).map(|rank| (rank, effort)))
-        .collect();
-    match model.reasoning_effort {
-        Some(ReasoningEffort::Quick) => supported
-            .iter()
-            .min_by_key(|(rank, _)| *rank)
-            .map(|(_, effort)| *effort)
-            .or(default),
-        Some(ReasoningEffort::Deep) => supported
-            .iter()
-            .max_by_key(|(rank, _)| *rank)
-            .map(|(_, effort)| *effort)
-            .or(default),
-        Some(ReasoningEffort::Normal) | None => default,
-    }
-    .map(str::to_string)
+/// The effort for a turn on `model`, from its row: this turn's own `model/list`
+/// first, then the catalog's entry for this binary, then the bundled list. An
+/// id in none of them sends no effort, so Codex applies its own default.
+fn runtime_effort(
+    model: &ModelConfig,
+    live: Option<&[CatalogModel]>,
+    cached: Option<&[CatalogModel]>,
+) -> Option<String> {
+    let name = model.model_name.as_str();
+    let bundled = bundled_catalog();
+    let row = live
+        .and_then(|rows| rows.iter().find(|row| row.answers_to(name)))
+        .or_else(|| cached.and_then(|rows| rows.iter().find(|row| row.answers_to(name))))
+        .or_else(|| bundled.iter().find(|row| row.id == name))?;
+    coding_agent::effort::codex_effort(model.reasoning_effort, row)
 }
 
 fn with_runtime_effort(mut params: Value, effort: Option<&str>) -> Value {
@@ -492,6 +539,8 @@ struct TurnOutcome {
     text: Vec<String>,
     usage: Option<Usage>,
     failure: Option<String>,
+    /// This turn's own `model/list` answer, for the failure hint.
+    live: Option<Vec<CatalogModel>>,
 }
 
 impl CodexProvider {
@@ -522,12 +571,8 @@ impl CodexProvider {
                     }
                 }
                 match response.get("nextCursor") {
-                    None | Some(Value::Null) => {
-                        models.sort_by_key(|model| {
-                            model.get("isDefault").and_then(Value::as_bool) != Some(true)
-                        });
-                        return Ok::<_, ProviderError>(models);
-                    }
+                    // In the CLI's order: `catalog::ordered` decides what leads.
+                    None | Some(Value::Null) => return Ok::<_, ProviderError>(models),
                     Some(Value::String(next))
                         if !next.is_empty() && cursors.insert(next.clone()) =>
                     {
@@ -554,6 +599,76 @@ impl CodexProvider {
             model: ModelConfig::new(model).expect("a valid test model"),
             profile_home: None,
             name: KIND.provider_id().to_string(),
+        }
+    }
+
+    fn catalog_query(&self) -> CatalogQuery {
+        CatalogQuery {
+            kind: KIND,
+            exe: self.command.clone(),
+            profile_home: self.profile_home.clone(),
+            owner_default: Some(CODEX_DEFAULT_MODEL.to_string()),
+            bundled: bundled_catalog(),
+        }
+    }
+
+    /// One read of the shared catalog for this binary and profile.
+    pub async fn read_catalog(&self) -> CatalogRead {
+        let provider = self.clone();
+        catalog::read(&self.catalog_query(), move || async move {
+            provider.list_for_catalog().await
+        })
+        .await
+    }
+
+    /// The catalog's reader: the uncached sign-in probe, then `model/list` on a
+    /// fresh app server whose account check passed. Starts no thread and no turn.
+    async fn list_for_catalog(&self) -> ReaderOutcome {
+        let auth = discovery::probe_auth(KIND, &self.command, self.profile_home.as_deref()).await;
+        match auth {
+            AuthState::SignedInSubscription { .. } => {}
+            AuthState::SignedOut => return ReaderOutcome::SignedOut,
+            AuthState::SignedInWithApiKey => {
+                let refusal = coding_agent::unavailable_error(
+                    KIND,
+                    &discovery::availability(
+                        KIND,
+                        Some(&self.command),
+                        None,
+                        auth,
+                        self.profile_home.is_some(),
+                    ),
+                );
+                return ReaderOutcome::Refused(refusal_text(refusal));
+            }
+            AuthState::NotInstalled => {
+                return ReaderOutcome::Failed("the CLI could not be found".into())
+            }
+            AuthState::Indeterminate { detail } => return ReaderOutcome::Failed(detail),
+        }
+        let server =
+            match tokio::time::timeout(MODEL_CATALOGUE_TIMEOUT, self.spawn_app_server()).await {
+                Ok(Ok(server)) => server,
+                Ok(Err(ProviderError::Authentication(message))) => {
+                    return ReaderOutcome::Refused(message)
+                }
+                Ok(Err(error)) => return ReaderOutcome::Failed(error.to_string()),
+                Err(_) => return ReaderOutcome::Failed("the app server did not start".into()),
+            };
+        let result = async {
+            server.notify("initialized", Value::Null).await?;
+            Self::assert_subscription(&server).await?;
+            Ok::<_, ProviderError>(Self::runtime_catalogue(&server).await)
+        }
+        .await;
+        server.shutdown().await;
+        match result {
+            Ok(Some(rows)) => {
+                ReaderOutcome::Listed(rows.iter().filter_map(catalog_row).collect())
+            }
+            Ok(None) => ReaderOutcome::Failed("model/list did not answer".into()),
+            Err(ProviderError::Authentication(message)) => ReaderOutcome::Refused(message),
+            Err(error) => ReaderOutcome::Failed(error.to_string()),
         }
     }
 
@@ -870,24 +985,17 @@ impl CodexProvider {
     ///
     /// The schema types `effort` as `ReasoningEffort`, which it declares as an
     /// open non-empty string — "a reasoning effort value advertised by the
-    /// model" rather than a closed enum. This builds the legacy fallback
-    /// template; the actual turn applies its account catalog through
-    /// `with_runtime_effort`, including omitting an unverified effort.
-    fn turn_params(
-        thread_id: &str,
-        prompt: &str,
-        effort: Option<ReasoningEffort>,
-        model: &str,
-    ) -> Value {
-        Self::turn_params_with_images(thread_id, prompt, &[], effort, model)
+    /// model" rather than a closed enum. The template carries none: the turn
+    /// adds the model's own rung through `with_runtime_effort`, or nothing for an
+    /// id no row describes.
+    fn turn_params(thread_id: &str, prompt: &str) -> Value {
+        Self::turn_params_with_images(thread_id, prompt, &[])
     }
 
     fn turn_params_with_images(
         thread_id: &str,
         prompt: &str,
         images: &[transcript::ImageInput],
-        effort: Option<ReasoningEffort>,
-        model: &str,
     ) -> Value {
         let mut input = vec![json!({ "type": "text", "text": prompt })];
         input.extend(
@@ -895,11 +1003,11 @@ impl CodexProvider {
                 .iter()
                 .map(|image| json!({ "type": "image", "url": image.data_url() })),
         );
+        // No `effort` here: `with_runtime_effort` adds the model's own rung, or
+        // nothing for an id no row describes.
         json!({
             "threadId": thread_id,
             "input": input,
-            // The runtime catalog replaces this fallback before sending.
-            "effort": crate::providers::coding_agent::effort::codex_effort(effort, model),
         })
     }
 
@@ -1195,6 +1303,9 @@ impl CodexProvider {
         // Always reap. A leaked `codex app-server` is a live process holding the
         // user's credential.
         server.shutdown().await;
+        if matches!(result, Err(ProviderError::Authentication(_))) {
+            catalog::invalidate_for(KIND, self.profile_home.as_deref());
+        }
         result
     }
 
@@ -1218,8 +1329,9 @@ impl CodexProvider {
         // the only reason this is not the very first thing the turn does.
         Self::assert_subscription(server).await?;
 
-        let catalogue = Self::runtime_catalogue(server).await;
-        let effort = runtime_effort(model, catalogue.as_deref());
+        let live = self.live_rows(server).await;
+        let cached = catalog::cached_models(KIND, &self.command, self.profile_home.as_deref());
+        let effort = runtime_effort(model, live.as_deref(), cached.as_deref());
 
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
@@ -1251,13 +1363,7 @@ impl CodexProvider {
         let start = server.request(
             "turn/start",
             with_runtime_effort(
-                Self::turn_params_with_images(
-                    &thread_id,
-                    &prompt.text,
-                    &prompt.images,
-                    model.reasoning_effort,
-                    &model.model_name,
-                ),
+                Self::turn_params_with_images(&thread_id, &prompt.text, &prompt.images),
                 effort.as_deref(),
             ),
         );
@@ -1275,7 +1381,40 @@ impl CodexProvider {
             ))
         })?;
         started?;
-        outcome
+        outcome.map(|mut outcome| {
+            outcome.live = live;
+            outcome
+        })
+    }
+
+    /// This turn's own `model/list`, in the catalog's shape. An answer from an
+    /// account check that passed is written through to the catalog for this
+    /// binary, so the next picker shows what the turn saw.
+    async fn live_rows(&self, server: &AppServer) -> Option<Vec<CatalogModel>> {
+        let rows: Vec<CatalogModel> = Self::runtime_catalogue(server)
+            .await?
+            .iter()
+            .filter_map(catalog_row)
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        catalog::write_through(
+            KIND,
+            &self.command,
+            self.profile_home.as_deref(),
+            rows.clone(),
+        );
+        Some(rows)
+    }
+
+    /// The failure path's context for a turn on this binary.
+    fn hint_context(&self, live: Option<Vec<CatalogModel>>) -> HintContext {
+        HintContext {
+            command: self.command.clone(),
+            profile_home: self.profile_home.clone(),
+            live,
+        }
     }
 
     /// The streaming turn: handshake, thread, turn, then pump events out as they
@@ -1286,6 +1425,7 @@ impl CodexProvider {
     /// decoded event is sent on immediately.
     #[allow(clippy::too_many_arguments)]
     async fn stream_turn(
+        provider: &CodexProvider,
         server: &AppServer,
         model: &ModelConfig,
         system: &str,
@@ -1304,8 +1444,10 @@ impl CodexProvider {
         // user's prompt anywhere or costing a token.
         Self::assert_subscription(server).await?;
 
-        let catalogue = Self::runtime_catalogue(server).await;
-        let effort = runtime_effort(model, catalogue.as_deref());
+        let live = provider.live_rows(server).await;
+        let cached = catalog::cached_models(KIND, &provider.command, provider.profile_home.as_deref());
+        let effort = runtime_effort(model, live.as_deref(), cached.as_deref());
+        let hint = provider.hint_context(live);
 
         let cwd = std::env::current_dir()
             .map(|p| p.to_string_lossy().into_owned())
@@ -1345,13 +1487,7 @@ impl CodexProvider {
                 .request(
                     "turn/start",
                     with_runtime_effort(
-                        Self::turn_params_with_images(
-                            &thread_id,
-                            &prompt.text,
-                            &prompt.images,
-                            model.reasoning_effort,
-                            &model.model_name,
-                        ),
+                        Self::turn_params_with_images(&thread_id, &prompt.text, &prompt.images),
                         effort.as_deref(),
                     ),
                 )
@@ -1378,6 +1514,7 @@ impl CodexProvider {
             steering,
             bridge_url,
             effort.as_deref(),
+            &hint,
         );
 
         let (started, pumped) = coding_agent::await_turn(
@@ -1409,6 +1546,7 @@ impl CodexProvider {
         mut steering: Option<ProviderSteerReceiver>,
         bridge_url: Option<&str>,
         effort: Option<&str>,
+        hint: &HintContext,
     ) -> Result<(), ProviderError> {
         let mut decoder = codex_stream::CodexDecoder::new();
         let mut streamed_anything = false;
@@ -1454,13 +1592,16 @@ impl CodexProvider {
                 Inbound::Notification { method, params } => {
                     match Self::emit_stream_notification(
                         &mut decoder,
-                        &model.model_name,
                         &method,
                         &params,
                         tx,
                         &mut streamed_anything,
                         bridge_url,
-                    )? {
+                    ) {
+                        StreamPumpEvent::Failed(error) => {
+                            let hint = failure_hint(hint, &model.model_name, &error).await;
+                            return Err(ProviderError::RequestFailed(format!("{error}{hint}")));
+                        }
                         StreamPumpEvent::Continue => {}
                         StreamPumpEvent::ConsumerClosed => return Ok(()),
                         StreamPumpEvent::Terminal => {
@@ -1542,7 +1683,7 @@ impl CodexProvider {
         effort: Option<&str>,
     ) -> Result<bool, ProviderError> {
         if let Some(request) = restart_after_terminal.take() {
-            match Self::start_followup_turn(server, thread_id, model, request.text(), effort).await
+            match Self::start_followup_turn(server, thread_id, request.text(), effort).await
             {
                 Ok(next_turn_id) => {
                     *turn_id = Some(next_turn_id);
@@ -1594,13 +1735,12 @@ impl CodexProvider {
 
     fn emit_stream_notification(
         decoder: &mut codex_stream::CodexDecoder,
-        model_name: &str,
         method: &str,
         params: &Value,
         tx: &tokio::sync::mpsc::UnboundedSender<Result<ProviderStreamItem, ProviderError>>,
         streamed_anything: &mut bool,
         bridge_url: Option<&str>,
-    ) -> Result<StreamPumpEvent, ProviderError> {
+    ) -> StreamPumpEvent {
         for event in decoder.push(method, params) {
             match event {
                 codex_stream::CodexEvent::TextDelta { item_id, text }
@@ -1615,7 +1755,7 @@ impl CodexProvider {
                     );
                     message.id = Some(item_id);
                     if tx.send(Ok((Some(message), None, None))).is_err() {
-                        return Ok(StreamPumpEvent::ConsumerClosed);
+                        return StreamPumpEvent::ConsumerClosed;
                     }
                 }
                 codex_stream::CodexEvent::ReasoningDelta { item_id, text } => {
@@ -1628,19 +1768,18 @@ impl CodexProvider {
                     );
                     message.id = Some(item_id);
                     if tx.send(Ok((Some(message), None, None))).is_err() {
-                        return Ok(StreamPumpEvent::ConsumerClosed);
+                        return StreamPumpEvent::ConsumerClosed;
                     }
                 }
                 codex_stream::CodexEvent::Terminal(terminal) => {
                     if let Some(error) = terminal.error {
-                        let hint = failure_hint(model_name, &error);
-                        return Err(ProviderError::RequestFailed(format!("{error}{hint}")));
+                        return StreamPumpEvent::Failed(error);
                     }
-                    return Ok(StreamPumpEvent::Terminal);
+                    return StreamPumpEvent::Terminal;
                 }
                 codex_stream::CodexEvent::Tool(event) => {
                     if !emit_codex_tool_event(*event, tx, bridge_url) {
-                        return Ok(StreamPumpEvent::ConsumerClosed);
+                        return StreamPumpEvent::ConsumerClosed;
                     }
                 }
                 // Usage is read from the decoder at the terminal frame; notices
@@ -1650,7 +1789,7 @@ impl CodexProvider {
                 | codex_stream::CodexEvent::Ignored => {}
             }
         }
-        Ok(StreamPumpEvent::Continue)
+        StreamPumpEvent::Continue
     }
 
     async fn interrupt_turn(
@@ -1677,22 +1816,13 @@ impl CodexProvider {
     async fn start_followup_turn(
         server: &AppServer,
         thread_id: &str,
-        model: &ModelConfig,
         instruction: &str,
         effort: Option<&str>,
     ) -> Result<String, ProviderError> {
         let started = server
             .request(
                 "turn/start",
-                with_runtime_effort(
-                    Self::turn_params(
-                        thread_id,
-                        instruction,
-                        model.reasoning_effort,
-                        &model.model_name,
-                    ),
-                    effort,
-                ),
+                with_runtime_effort(Self::turn_params(thread_id, instruction), effort),
             )
             .await?;
         started
@@ -1956,6 +2086,7 @@ impl CodexProvider {
 
             let outcome = coding_agent::await_turn(
                 Self::stream_turn(
+                    &spawner,
                     &server,
                     &model_config,
                     &system,
@@ -1976,6 +2107,9 @@ impl CodexProvider {
             .and_then(std::convert::identity);
 
             if let Err(e) = outcome {
+                if matches!(e, ProviderError::Authentication(_)) {
+                    catalog::invalidate_for(KIND, spawner.profile_home.as_deref());
+                }
                 let _ = tx.send(Err(e));
             }
 
@@ -2015,6 +2149,9 @@ impl Provider for CodexProvider {
             )],
         )
         .with_unlisted_models()
+        // The account's own `model/list` is the list; `known_models` is the
+        // bundled fallback.
+        .with_live_model_catalogue()
         // Public, and not `runs_locally`: the subprocess is local, the inference is
         // OpenAI's. Both are the trait defaults, restated so the decision is
         // visible rather than inherited by omission.
@@ -2057,7 +2194,8 @@ impl Provider for CodexProvider {
             let detail = outcome
                 .failure
                 .unwrap_or_else(|| "Codex returned an empty response".to_string());
-            let hint = failure_hint(&model_config.model_name, &detail);
+            let context = self.hint_context(outcome.live);
+            let hint = failure_hint(&context, &model_config.model_name, &detail).await;
             let detail = format!("{detail}{hint}");
             return Err(ProviderError::RequestFailed(detail));
         }
@@ -2123,46 +2261,41 @@ impl Provider for CodexProvider {
         self.stream_inner(system, messages, Some(steering)).await
     }
 
-    /// The account's picker is authoritative; the bundled list is only an
-    /// unavailable-catalog fallback. No thread or paid turn is started here.
+    /// The account's list through the shared catalog: live, cached, the
+    /// previous sign-in's, or the bundled list, in picker order. No thread or
+    /// paid turn is started here. Signed out is not an error (the picker shows
+    /// the last signed-in or bundled list with a note); an account Biorouter
+    /// refuses to bill (an API key) is.
     async fn fetch_supported_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
-        let availability = match &self.profile_home {
-            Some(home) => {
-                discovery::probe_resolved(KIND, Some(self.command.clone()), Some(home)).await
-            }
-            None => discovery::probe(KIND).await,
-        };
-        if !availability.auth.is_subscription() {
-            return Err(coding_agent::unavailable_error(KIND, &availability));
+        let read = self.read_catalog().await;
+        if let Some(refusal) = read.refused() {
+            return Err(ProviderError::Authentication(refusal.to_string()));
         }
-        let server = tokio::time::timeout(MODEL_CATALOGUE_TIMEOUT, self.spawn_app_server()).await;
-        let catalogue = if let Ok(Ok(server)) = server {
-            let result = async {
-                server.notify("initialized", Value::Null).await?;
-                Self::assert_subscription(&server).await?;
-                Ok::<_, ProviderError>(Self::runtime_catalogue(&server).await)
-            }
-            .await;
-            server.shutdown().await;
-            match result {
-                Ok(catalogue) => catalogue,
-                Err(error @ ProviderError::Authentication(_)) => return Err(error),
-                Err(_) => None,
-            }
-        } else {
-            None
-        };
-        let models = catalogue
-            .filter(|models| !models.is_empty())
-            .map(|models| {
-                models
-                    .iter()
-                    .filter_map(runtime_model_id)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_else(|| known_models().into_iter().map(|model| model.name).collect());
-        Ok(Some(models))
+        Ok(Some(read.ids()))
+    }
+
+    async fn model_catalogue(&self) -> Result<Option<CatalogRead>, ProviderError> {
+        Ok(Some(self.read_catalog().await))
+    }
+
+    /// The CLI's real sign-in state, uncached: `/config/check_provider` and
+    /// `biorouter configure` must answer from the CLI as it is now, not from a
+    /// list the catalog kept.
+    async fn check_credentials(&self) -> Result<(), ProviderError> {
+        let auth = discovery::probe_auth(KIND, &self.command, self.profile_home.as_deref()).await;
+        if auth.is_subscription() {
+            return Ok(());
+        }
+        Err(coding_agent::unavailable_error(
+            KIND,
+            &discovery::availability(
+                KIND,
+                Some(&self.command),
+                None,
+                auth,
+                self.profile_home.is_some(),
+            ),
+        ))
     }
 
     async fn fetch_recommended_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
@@ -2225,6 +2358,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::agents::effort::ReasoningEffort;
 
     #[test]
     fn restore_binding_pins_the_resolved_codex_command() {
@@ -2875,11 +3009,11 @@ for line in sys.stdin:
         assert!(with.get("environments").is_none());
     }
 
-    /// The turn's prompt and thread id are always sent — the effort rides
+    /// The turn's prompt and thread id are always sent; the effort rides
     /// alongside them and must not displace either.
     #[test]
     fn turn_params_always_carry_the_thread_and_the_prompt() {
-        let p = CodexProvider::turn_params("th_1", "why?", Some(ReasoningEffort::Deep), "gpt-5.5");
+        let p = CodexProvider::turn_params("th_1", "why?");
         assert_eq!(p["threadId"], "th_1");
         assert_eq!(p["input"][0]["type"], "text");
         assert_eq!(p["input"][0]["text"], "why?");
@@ -2891,55 +3025,62 @@ for line in sys.stdin:
             data: "cGl4ZWxz".to_string(),
             mime_type: "image/png",
         }];
-        let p =
-            CodexProvider::turn_params_with_images("th_1", "describe", &images, None, "gpt-5.5");
+        let p = CodexProvider::turn_params_with_images("th_1", "describe", &images);
 
         assert_eq!(p["input"][0], json!({ "type": "text", "text": "describe" }));
         assert_eq!(p["input"][1]["type"], "image");
         assert_eq!(p["input"][1]["url"], "data:image/png;base64,cGl4ZWxz");
     }
 
-    /// `/effort` has to arrive on `turn/start`, or it is a silent no-op:
-    /// `thread/start` declares no `effort` field at all, so shaping the thread
-    /// cannot carry it.
-    ///
-    /// This retains the measured legacy template. Actual connections replace
-    /// it with the runtime catalog's supported/default efforts.
+    /// The template carries no `effort`: `with_runtime_effort` is its one
+    /// writer, so a guess can never ride along for an id no row describes.
     #[test]
-    fn the_legacy_effort_ladder_reaches_the_turn_template() {
-        for (effort, expected) in [
-            (Some(ReasoningEffort::Quick), "low"),
-            (Some(ReasoningEffort::Normal), "high"),
-            (Some(ReasoningEffort::Deep), "xhigh"),
-            (None, "high"),
+    fn the_turn_template_carries_no_effort() {
+        let p = CodexProvider::turn_params("th_1", "hi");
+        assert!(p.get("effort").is_none(), "{p}");
+        let p = CodexProvider::turn_params_with_images("th_1", "hi", &[]);
+        assert!(p.get("effort").is_none(), "{p}");
+    }
+
+    /// `/effort` has to arrive on `turn/start`, or it is a silent no-op:
+    /// `thread/start` declares no `effort` field at all. Each rung comes from
+    /// the model's own row (decision 2: Normal is the model's own default).
+    #[test]
+    fn the_rows_effort_reaches_the_turn() {
+        let bundled = bundled_catalog();
+        for (effort, model, expected) in [
+            (Some(ReasoningEffort::Quick), "gpt-6.2-sol", Some("low")),
+            (None, "gpt-6.2-sol", Some("low")),
+            (Some(ReasoningEffort::Normal), "gpt-6-astra", Some("medium")),
+            (Some(ReasoningEffort::Deep), "gpt-6.2-sol", Some("max")),
+            (Some(ReasoningEffort::Deep), "gpt-6-luna", Some("max")),
+            (Some(ReasoningEffort::Deep), "gpt-9-unknown", None),
+            (None, "gpt-9-unknown", None),
         ] {
-            let p = CodexProvider::turn_params("th_1", "hi", effort, "gpt-5.5");
-            assert_eq!(
-                p["effort"], expected,
-                "{effort:?} must reach the app server as effort={expected}"
-            );
+            let config = ModelConfig::new_or_fail(model).with_reasoning_effort(effort);
+            let chosen = runtime_effort(&config, None, Some(&bundled));
+            assert_eq!(chosen.as_deref(), expected, "{effort:?} on {model}");
+            let p = with_runtime_effort(CodexProvider::turn_params("th_1", "hi"), chosen.as_deref());
+            match expected {
+                Some(rung) => assert_eq!(p["effort"], rung),
+                None => assert!(p.get("effort").is_none(), "{p}"),
+            }
         }
     }
 
+    /// Deep never buys `ultra`, which six of the eight bundled rows list.
     #[test]
-    fn the_legacy_template_keeps_high_until_runtime_effort_is_applied() {
-        let p = CodexProvider::turn_params("th_1", "hi", None, "gpt-5.5");
-        assert_eq!(p["effort"], "high");
-        assert!(
-            !p["effort"].is_null(),
-            "an explicit null is a value sent, not an absence"
-        );
-    }
-
-    /// Codex's ladder is per-model, so the same `/effort deep` reaches a different
-    /// rung on a model that advertises `max`.
-    #[test]
-    fn deep_follows_the_models_own_ladder() {
-        let short = CodexProvider::turn_params("t", "hi", Some(ReasoningEffort::Deep), "gpt-5.5");
-        let tall =
-            CodexProvider::turn_params("t", "hi", Some(ReasoningEffort::Deep), "gpt-5.6-sol");
-        assert_eq!(short["effort"], "xhigh");
-        assert_eq!(tall["effort"], "max");
+    fn deep_never_reaches_ultra_on_any_bundled_row() {
+        for row in bundled_catalog() {
+            let config = ModelConfig::new_or_fail(&row.id)
+                .with_reasoning_effort(Some(ReasoningEffort::Deep));
+            assert_ne!(
+                runtime_effort(&config, None, None).as_deref(),
+                Some("ultra"),
+                "{}",
+                row.id
+            );
+        }
     }
 
     /// A bridged child is told that Biorouter is its complete tool surface.
@@ -3223,26 +3364,31 @@ for line in sys.stdin:
         assert_eq!(outcome.failure.as_deref(), Some("rate limited"));
     }
 
+    /// A failure context with no binary on disk: no version line, no cached
+    /// list, so the hint names Biorouter's built-in list.
+    fn no_binary() -> HintContext {
+        HintContext {
+            command: PathBuf::from("/nonexistent/biorouter-test/codex"),
+            profile_home: None,
+            live: None,
+        }
+    }
+
     /// An unknown model must not fail anonymously.
     ///
     /// Codex reports one as an `error` notification carrying no message and no
     /// category, so the turn reaches the user as "the Codex app server reported
-    /// an error" plus the generic invitation to retry — an instruction that can
-    /// never come true for a request that will fail identically forever. This
-    /// is the one thing the provider knows and the app server does not: which
-    /// names it believes Codex offers.
+    /// an error" plus the generic invitation to retry, an instruction that can
+    /// never come true. The hint names the list and the way to newer models.
     #[test]
     fn a_failed_turn_names_an_unknown_model_and_the_ones_that_exist() {
-        let hint = unknown_model_hint("gpt-5.5-codex");
+        let hint = unknown_model_hint("gpt-5.5-codex", &bundled_catalog(), false, None);
         assert!(
             hint.contains("gpt-5.5-codex"),
             "the hint must name the model that was asked for: {hint}"
         );
-        // ⚠ Assert against the parenthesised catalog only, never against the
-        // whole hint. The hint embeds the id that was asked for, and
-        // `gpt-5.5-codex` *contains* `gpt-5.5` — so a bare
-        // `hint.contains("gpt-5.5")` passes on a hint that lists no models at
-        // all.
+        // ⚠ Assert against the parenthesised catalog only: the hint embeds the
+        // id that was asked for, and `gpt-5.5-codex` contains `gpt-5.5`.
         let catalog = hint
             .split_once('(')
             .unwrap_or_else(|| panic!("the hint must carry a parenthesised catalog: {hint}"))
@@ -3250,58 +3396,86 @@ for line in sys.stdin:
         for expected in known_models().iter().map(|m| m.name.clone()) {
             assert!(
                 catalog.contains(&expected),
-                "and the ones that exist, so the fix is in the message: {expected} \
-                 is missing from {hint}"
+                "{expected} is missing from {hint}"
             );
         }
+        assert!(hint.contains("ask Biorouter to update Codex"), "{hint}");
+        assert!(hint.contains("`codex update`"), "{hint}");
+    }
+
+    /// With the account's own list and the CLI's version line, the hint says
+    /// whose list it is and quotes the line as printed.
+    #[test]
+    fn the_hint_names_the_accounts_list_and_the_cli_version() {
+        let live = vec![CatalogModel {
+            id: "gpt-7-nova".into(),
+            display_name: None,
+            aliases: Vec::new(),
+            cli_default: true,
+            upgrade: None,
+            default_effort: None,
+            efforts: Vec::new(),
+        }];
+        let hint = unknown_model_hint("gpt-x", &live, true, Some("codex-cli 0.180.0"));
         assert!(
-            hint.contains("no retry will fix it"),
-            "and must contradict the retry advice it is appended to: {hint}"
+            hint.contains("the models Codex (codex-cli 0.180.0) lists for this account (gpt-7-nova)"),
+            "{hint}"
         );
+        // A model the live list holds, and a legacy id, add nothing.
+        assert_eq!(unknown_model_hint("gpt-7-nova", &live, true, None), "");
+        for legacy in CODEX_LEGACY_MODELS {
+            assert_eq!(unknown_model_hint(legacy, &live, true, None), "", "{legacy}");
+        }
     }
 
     /// Codex's word for "your CLI is too old for this model" is, for Sol and
     /// Luna, the same sentence it uses for a model the account can never have.
-    /// Verbatim from codex-cli 0.153.4 on 2026-09-25; 0.157.0 ran the same
-    /// request. The failure has to say that an update fixes it, or the reader
-    /// takes a two-minute fix for a plan limitation.
-    #[test]
-    fn an_old_cli_refusing_a_new_model_is_told_to_update_codex() {
+    /// Verbatim from codex-cli 0.153.4 on 2026-09-25. The failure has to say
+    /// that an update fixes it, or the reader takes a two-minute fix for a plan
+    /// limitation.
+    #[tokio::test]
+    async fn an_old_cli_refusing_a_new_model_is_told_to_update_codex() {
         for (model, floor) in [("gpt-6-sol", "0.156.1"), ("gpt-6-luna", "0.156.1")] {
             let vendor = format!(
                 "The '{model}' model is not supported when using Codex with a ChatGPT account."
             );
-            let hint = failure_hint(model, &vendor);
+            let hint = failure_hint(&no_binary(), model, &vendor).await;
             assert!(
                 hint.contains(&format!("codex-cli {floor} or newer")),
                 "{model} must name its floor: {hint}"
             );
             assert!(
-                hint.contains("codex --version") && hint.contains(KIND.install_hint()),
-                "…and how to check it and how to update: {hint}"
+                hint.contains("codex --version") && hint.contains("ask Biorouter to update Codex"),
+                "how to check it and how to update: {hint}"
             );
-            assert!(
-                !hint.contains("is not one of the models"),
-                "{model} is advertised, so the typo hint must not fire: {hint}"
-            );
+            assert!(!hint.contains("is not among"), "{hint}");
         }
-
-        // Matched without regard to case: the backend's capitalisation is not a
-        // contract, and a miss here costs the one sentence that explains the
-        // failure.
+        // Matched without regard to case.
         assert!(!failure_hint(
+            &no_binary(),
             "gpt-6-sol",
             "THE 'GPT-6-SOL' MODEL IS NOT SUPPORTED WHEN USING CODEX WITH A CHATGPT ACCOUNT"
         )
+        .await
         .is_empty());
     }
 
-    /// The hint reaches the error a streamed turn actually ends with, not just
-    /// the helper. The failure arrives the way Codex relays an upstream 400: the
-    /// API's JSON envelope as a string, which the decoder unwraps to the
-    /// sentence before the provider appends to it.
+    /// With a version line, the floor hint says what this machine runs.
     #[test]
-    fn a_streamed_turn_refused_by_an_old_cli_ends_with_the_update_hint() {
+    fn the_floor_hint_quotes_the_installed_version() {
+        let hint = cli_floor_hint(
+            "gpt-6-sol",
+            "The 'gpt-6-sol' model is not supported when using Codex with a ChatGPT account.",
+            Some("codex-cli 0.153.4"),
+        );
+        assert!(hint.contains("This machine runs codex-cli 0.153.4."), "{hint}");
+    }
+
+    /// The pump hands the vendor's failure back unchanged, and the hint is added
+    /// to it: the vendor's sentence comes first. The failure arrives the way
+    /// Codex relays an upstream 400, the API's JSON envelope as a string.
+    #[tokio::test]
+    async fn a_streamed_turn_refused_by_an_old_cli_ends_with_the_update_hint() {
         let mut decoder = codex_stream::CodexDecoder::new();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let mut streamed_anything = false;
@@ -3309,61 +3483,49 @@ for line in sys.stdin:
 
         let outcome = CodexProvider::emit_stream_notification(
             &mut decoder,
-            "gpt-6-sol",
             "turn/failed",
             &json!({ "error": envelope, "turnId": "t1" }),
             &tx,
             &mut streamed_anything,
             None,
         );
-        let Err(error) = outcome else {
+        let StreamPumpEvent::Failed(error) = outcome else {
             panic!("a failed turn must end the stream with an error");
         };
-        let text = error.to_string();
         assert!(
-            text.contains("The 'gpt-6-sol' model is not supported when using Codex"),
-            "the vendor's sentence comes first and unchanged: {text}"
+            error.contains("The 'gpt-6-sol' model is not supported when using Codex"),
+            "{error}"
         );
-        assert!(
-            text.contains("codex-cli 0.156.1 or newer"),
-            "…followed by what it leaves out: {text}"
-        );
+        let hint = failure_hint(&no_binary(), "gpt-6-sol", &error).await;
+        assert!(hint.contains("codex-cli 0.156.1 or newer"), "{hint}");
     }
 
     /// ⚠ And it must stay silent everywhere else. A rate limit on `gpt-6-sol`
-    /// is not a version problem, and the same refusal on a 5.6 model (which
-    /// every measured CLI lists) cannot be one either, so neither may gain a
-    /// paragraph sending the reader off to reinstall.
-    #[test]
-    fn the_cli_floor_hint_fires_only_on_its_own_refusal_for_its_own_models() {
-        assert_eq!(failure_hint("gpt-6-sol", "rate limited"), "");
+    /// is not a version problem, and the same refusal on a model with no floor
+    /// cannot be one either.
+    #[tokio::test]
+    async fn the_cli_floor_hint_fires_only_on_its_own_refusal_for_its_own_models() {
+        assert_eq!(failure_hint(&no_binary(), "gpt-6-sol", "rate limited").await, "");
         assert_eq!(
-            failure_hint("gpt-6-luna", "the Codex app server reported an error"),
+            failure_hint(
+                &no_binary(),
+                "gpt-6-luna",
+                "the Codex app server reported an error"
+            )
+            .await,
             ""
         );
         assert_eq!(
             failure_hint(
-                "gpt-5.6-sol",
-                "The 'gpt-5.6-sol' model is not supported when using Codex with a ChatGPT account."
-            ),
+                &no_binary(),
+                "gpt-6.2-sol",
+                "The 'gpt-6.2-sol' model is not supported when using Codex with a ChatGPT account."
+            )
+            .await,
             "",
-            "no floor is recorded for a model every measured CLI lists"
+            "no floor is recorded for a model only one CLI was measured with"
         );
-        // Astra has a floor, but an older CLI names it itself ("requires a
-        // newer version of Codex"), so neither that sentence nor the
-        // ChatGPT-account one may gain a hint claiming the refusal is worded
-        // misleadingly: for Astra it was not, on any CLI measured.
-        for vendor in [
-            "The 'gpt-6-astra' model requires a newer version of Codex. Please upgrade to the \
-             latest app or CLI and try again.",
-            "The 'gpt-6-astra' model is not supported when using Codex with a ChatGPT account.",
-        ] {
-            assert_eq!(failure_hint("gpt-6-astra", vendor), "", "{vendor}");
-        }
-        // Every floor belongs to an advertised model: a floor for a model
-        // nobody can pick is a stale row, and an unlisted model's failure gets
-        // the typo hint instead (see `failure_hint`), so the row would never
-        // fire anyway.
+        // Every floor belongs to an advertised model.
         let advertised: Vec<String> = known_models().into_iter().map(|m| m.name).collect();
         for (model, _) in CODEX_CLI_FLOORS {
             assert!(
@@ -3373,32 +3535,35 @@ for line in sys.stdin:
         }
     }
 
-    /// An unlisted name gets the typo hint and only that, even on the same
-    /// refusal, because a model this build has never heard of has no floor to
-    /// name and the catalog is the more useful thing to show.
-    #[test]
-    fn an_unlisted_model_gets_the_catalog_not_a_floor() {
+    /// An unlisted name gets the list hint and only that, even on the same
+    /// refusal: a model this build has never heard of has no floor to name.
+    #[tokio::test]
+    async fn an_unlisted_model_gets_the_catalog_not_a_floor() {
         let hint = failure_hint(
+            &no_binary(),
             "gpt-5.3-codex-spark",
             "The 'gpt-5.3-codex-spark' model is not supported when using Codex with a ChatGPT \
              account.",
-        );
-        assert!(hint.contains("is not one of the models"), "{hint}");
+        )
+        .await;
+        assert!(hint.contains("is not among"), "{hint}");
         assert!(!hint.contains("or newer"), "{hint}");
     }
 
     /// ⚠ And it must stay SILENT for a model that is known, or every unrelated
-    /// failure — a rate limit, a dropped connection — gains a paragraph about
-    /// model names and sends the reader after the wrong thing.
-    #[test]
-    fn a_known_model_adds_nothing_to_a_failure() {
+    /// failure gains a paragraph about model names.
+    #[tokio::test]
+    async fn a_known_model_adds_nothing_to_a_failure() {
         for m in known_models() {
             assert_eq!(
-                unknown_model_hint(&m.name),
+                failure_hint(&no_binary(), &m.name, "rate limited").await,
                 "",
                 "{} is a declared model and must not be second-guessed",
                 m.name
             );
+        }
+        for legacy in CODEX_LEGACY_MODELS {
+            assert_eq!(failure_hint(&no_binary(), legacy, "rate limited").await, "");
         }
     }
 
@@ -3505,77 +3670,144 @@ for line in sys.stdin:
         assert_eq!(
             advertised,
             [
+                "gpt-6.2-sol",
+                "gpt-6.2-astra",
+                "gpt-6.1-terra",
+                "gpt-6.1-sol",
                 "gpt-6-astra",
                 "gpt-6-sol",
                 "gpt-6-luna",
-                "gpt-5.6-sol",
-                "gpt-5.6-terra",
                 "gpt-5.6-luna",
             ],
-            "`model/list` on codex-cli 0.157.0, 2026-09-25"
+            "`model/list` on codex-cli 0.174.0, signed in, 2026-12-05"
         );
         for model in &m.known_models {
             assert_eq!(
                 model.context_limit, 258_400,
                 "{}: the window Codex works in for a ChatGPT sign-in (95% of \
-                 272,000, models_cache.json on codex-cli 0.157.0), not the \
-                 OpenAI API's 1,050,000",
+                 272,000), not the OpenAI API's figure",
                 model.name
             );
         }
 
-        // ⚠ Gone, each for a reason a picker row cannot survive:
-        //   * `gpt-5.3-codex-spark` retired: absent from `model/list` on 0.153.4
-        //     and 0.157.0 even with includeHidden, and refused by `codex exec`.
-        //   * `gpt-5.5` retires from Codex on 2026-10-14 (its own `upgradeInfo`
-        //     says so); it still runs until then and can still be typed.
-        //   * `gpt-5.4` and `gpt-5.4-mini` are no longer served to a ChatGPT
-        //     sign-in in Codex (still active on the OpenAI API).
-        //   * `gpt-5.3-codex` is refused by the account in Codex (still active
-        //     on the OpenAI API); Spark was a different model, not its rename.
-        //   * `gpt-6-terra` does not exist; Terra is only `gpt-5.6-terra`.
+        // ⚠ Gone from the picker, each for a reason a row cannot survive. The
+        // two 5.6 models are hidden by the account and point at their
+        // replacements, so they are legacy ids that still run.
         for gone in [
+            "gpt-5.6-sol",
+            "gpt-5.6-terra",
             "gpt-5.3-codex-spark",
             "gpt-5.5",
             "gpt-5.4",
-            "gpt-5.4-mini",
             "gpt-5.3-codex",
             "gpt-6-terra",
+            "gpt-reserve",
+            "codex-auto-review",
         ] {
             assert!(!advertised.contains(&gone), "{gone} must not be offered");
         }
         assert!(
             m.allows_unlisted_models,
-            "…which is only acceptable because an id like `gpt-5.5` can still be \
-             typed while it runs"
+            "a legacy id or a model newer than the last listing can still be typed"
+        );
+        assert!(
+            m.live_model_catalogue,
+            "the account's own `model/list` is the list; `known_models` is its fallback"
         );
         assert_eq!(
-            m.default_model, "gpt-6-astra",
-            "Astra is the vendor's own bundled default (`model/list` returns it \
-             first with isDefault: true on 0.153.4 and 0.157.0), and the one GPT-6 \
-             model that runs on a CLI older than 0.156.1"
+            m.default_model, "gpt-6.2-sol",
+            "the owner's default from 2026-12-05, and Codex's own default on 0.174.0"
         );
         assert_eq!(advertised.first(), Some(&CODEX_DEFAULT_MODEL));
     }
 
-    /// Every advertised model gets `max` for `/effort deep`, because `model/list`
-    /// on 0.157.0 advertises `max` for all six. This is the cross-check between
-    /// two lists that live in different files: a model added here without its
-    /// row in `coding_agent::effort::CODEX_MODELS_WITH_MAX` would silently get
-    /// the `xhigh` floor, one rung short of what `deep` promises.
+    /// The bundled table is the signed-in 0.174.0 answer: its ids, order,
+    /// default flag, default effort and ladder equal the fixture's visible rows.
+    /// Refreshing both from a new release is a release-checklist step
+    /// (`docs/providers/coding-agents/how-it-works.md`).
     #[test]
-    fn every_advertised_model_reaches_its_top_ordinary_rung() {
-        for model in known_models() {
+    fn the_bundled_list_is_the_fixtures_visible_rows() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json"
+        ))
+        .unwrap();
+        let rows: Vec<CatalogModel> = fixture["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(catalog_row)
+            .collect();
+        assert_eq!(rows, bundled_catalog());
+    }
+
+    /// The signed-out 0.174.0 answer lists more than the account does: four
+    /// older models with an `upgrade` pointer. They parse with the pointer (so
+    /// a picker marks them older), and every row without one is a bundled row.
+    #[test]
+    fn the_signed_out_answer_carries_older_rows_with_their_upgrade() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-out.json"
+        ))
+        .unwrap();
+        let rows: Vec<CatalogModel> = fixture["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(catalog_row)
+            .collect();
+        let older: Vec<(&str, Option<&str>)> = rows
+            .iter()
+            .filter(|row| row.upgrade.is_some())
+            .map(|row| (row.id.as_str(), row.upgrade.as_deref()))
+            .collect();
+        assert_eq!(older.len(), 4, "{older:?}");
+        assert!(older.iter().any(|(id, _)| *id == "gpt-5.6-sol"), "{older:?}");
+        let current: Vec<String> = rows
+            .iter()
+            .filter(|row| row.upgrade.is_none())
+            .map(|row| row.id.clone())
+            .collect();
+        let bundled: Vec<String> = bundled_catalog().into_iter().map(|row| row.id).collect();
+        assert!(
+            current.iter().all(|id| bundled.contains(id)),
+            "{current:?} has a row the bundled list lacks"
+        );
+    }
+
+    /// Legacy ids keep running and stay out of the picker.
+    #[test]
+    fn legacy_ids_are_never_offered() {
+        let offered: Vec<String> = bundled_catalog().into_iter().map(|row| row.id).collect();
+        for legacy in CODEX_LEGACY_MODELS {
+            assert!(!offered.iter().any(|id| id == legacy), "{legacy}");
+        }
+    }
+
+    /// Every bundled model gets `max` for `/effort deep`: all eight list it
+    /// on 0.174.0, and none reaches `ultra`.
+    #[test]
+    fn every_bundled_model_reaches_its_top_ordinary_rung() {
+        for row in bundled_catalog() {
             assert_eq!(
                 crate::providers::coding_agent::effort::codex_effort(
                     Some(ReasoningEffort::Deep),
-                    &model.name
-                ),
-                "max",
-                "{} advertises `max` in `model/list`; if a new model does not, list \
-                 it here as an exception with its evidence",
-                model.name
+                    &row
+                )
+                .as_deref(),
+                Some("max"),
+                "{}",
+                row.id
             );
+        }
+    }
+
+    /// A model id from a live list is untrusted text. It reaches the CLI only
+    /// as one JSON string value, never through a shell or a file name.
+    #[test]
+    fn an_odd_model_id_is_only_ever_a_json_value() {
+        for id in ["x[1m]", "a@b", "a; touch /tmp/pwned", "$(id)"] {
+            let thread = CodexProvider::thread_params("S", "/tmp", id, None);
+            assert_eq!(thread["model"], id, "{thread}");
         }
     }
 }

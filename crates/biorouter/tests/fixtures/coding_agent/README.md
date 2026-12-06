@@ -155,6 +155,19 @@ Frame types: `system/init` 1, `system/status` 1, `assistant` 1, `result` 1.
 | `turn-tools.ndjson` | bb `codex/turn-tools` | codex-cli 0.149.0 | 59 |
 | `turn-usage-two-requests.ndjson` | bb `codex/turn-tools` (projection) | codex-cli 0.149.0 | 6 |
 | `turn-failed.ndjson` | bb `codex/auth-failure` | codex-cli 0.149.0 | 25 |
+| `model-list-0.174.0-signed-in.json` | local capture | codex-cli 0.174.0 | 1 |
+| `model-list-0.174.0-signed-out.json` | local capture | codex-cli 0.174.0 | 1 |
+
+**`codex/model-list-0.174.0-*.json` — the `model/list` result, signed in and signed out.**
+Captured on 2026-12-05 from a throwaway install of codex-cli 0.174.0 with an isolated
+`CODEX_HOME`, by sending `initialize`, `initialized` and `model/list` (`includeHidden: false`) to
+`codex app-server`. Unlike the NDJSON cells, each file is one pretty-printed JSON object: the
+`result` of the `model/list` response (`data` and `nextCursor`), not the whole stream. Every
+account and path field was removed before committing, and neither file contains an `@`. Signed in,
+the answer is eight rows with `gpt-6.2-sol` as `isDefault`; Biorouter's bundled Codex list is
+those rows, and `the_bundled_list_is_the_fixtures_visible_rows` in `providers/codex.rs` holds the
+two together. Signed out, the CLI answers too, with the same eight plus four older models that carry
+an `upgrade` pointer; Biorouter never stores that answer.
 
 **`codex/turn-text.ndjson` — agent-message deltas.**
 From bb's `codex/plan-mode` cell. It is sourced from the plan-mode lane for one reason: across
