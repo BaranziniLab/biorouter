@@ -249,6 +249,9 @@ fn tree_size(path: &Path) -> u64 {
 
 /// True when two existing paths are on one file system.
 pub fn same_device(a: &Path, b: &Path) -> bool {
+    if other_device::forced() {
+        return false;
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -268,6 +271,32 @@ pub fn same_device(a: &Path, b: &Path) -> bool {
                 .and_then(|p| p.components().next().map(|c| c.as_os_str().to_owned()))
         };
         root(a) == root(b)
+    }
+}
+
+/// Lets a test take the cross-device path (`install::copy_backup_first`) on one
+/// disk. Never forced outside tests.
+pub(super) mod other_device {
+    #[cfg(test)]
+    thread_local! {
+        static FORCED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Treat every pair of paths as two file systems on this thread, until
+    /// called again with `false`.
+    #[cfg(test)]
+    pub fn force(on: bool) {
+        FORCED.with(|forced| forced.set(on));
+    }
+
+    #[cfg(test)]
+    pub(super) fn forced() -> bool {
+        FORCED.with(std::cell::Cell::get)
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn forced() -> bool {
+        false
     }
 }
 

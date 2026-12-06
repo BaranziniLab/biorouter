@@ -355,11 +355,15 @@ pub fn tree_digest(files: &BTreeMap<String, String>) -> String {
 }
 
 /// The digests a plan's files will have once written, keyed by their path in
-/// the install folder. The receipt and the package record are never listed.
+/// the install folder. The receipt, the package record and files tools make on
+/// their own ([`is_tool_made`]) are never listed: a release that ships a
+/// `__pycache__/*.pyc` or a `.DS_Store` still installs it, but a [`FolderScan`]
+/// never sees it, so listing it would read as an edit the moment a tool
+/// removed or rewrote it, and hold every later update.
 pub fn plan_digests(files: &[(String, Vec<u8>)]) -> BTreeMap<String, String> {
     files
         .iter()
-        .filter(|(path, _)| !is_untracked(path))
+        .filter(|(path, _)| !is_untracked(path) && !is_tool_made(path))
         .map(|(path, data)| (path.clone(), sha256_hex(data)))
         .collect()
 }
@@ -403,11 +407,12 @@ impl FolderScan {
 
     /// The paths that differ from `expected`: a listed file changed or missing,
     /// a file not listed, or a symbolic link. Empty when the folder holds
-    /// exactly what the receipt recorded.
+    /// exactly what the receipt recorded. A listed file tools make on their own
+    /// is never compared, because the walk never records one.
     pub fn edits(&self, expected: &BTreeMap<String, String>) -> Vec<String> {
         let mut out: Vec<String> = self.symlinks.clone();
         for (path, digest) in expected {
-            if is_untracked(path) {
+            if is_untracked(path) || is_tool_made(path) {
                 continue;
             }
             if self.files.get(path) != Some(digest) {

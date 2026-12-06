@@ -128,6 +128,63 @@ fn a_folder_scan_ignores_tool_made_files_and_reports_edits_and_links() {
     }
 }
 
+/// A release may ship files tools make on their own (a stale
+/// `__pycache__/*.pyc`, a `.DS_Store`). The receipt never lists them, because
+/// the walk never sees them: listed, a tool removing one read as the person's
+/// edit and held every later update. An older receipt that does list one is
+/// not compared on it either.
+#[test]
+fn tool_made_files_a_release_ships_are_never_listed_or_compared() {
+    let files: Vec<(String, Vec<u8>)> = [
+        ("SKILL.md", "---\nname: demo\ndescription: d\n---\n"),
+        ("scripts/run.py", "print(1)\n"),
+        ("scripts/__pycache__/run.cpython-312.pyc", "compiled"),
+        (".DS_Store", "finder"),
+        ("._SKILL.md", "fork"),
+        ("Thumbs.db", "thumbs"),
+        ("notebooks/.ipynb_checkpoints/a-checkpoint.ipynb", "{}"),
+        (RECEIPT_FILE, "{}"),
+    ]
+    .into_iter()
+    .map(|(path, data)| (path.to_owned(), data.as_bytes().to_vec()))
+    .collect();
+    let listed = plan_digests(&files);
+    assert_eq!(
+        listed.keys().cloned().collect::<Vec<_>>(),
+        vec!["SKILL.md".to_owned(), "scripts/run.py".to_owned()]
+    );
+
+    // The folder as the importer writes it, then with every tool-made file
+    // gone: no edit either way, and the walk agrees with the listing.
+    let temp = TempDir::new().unwrap();
+    let folder = temp.path().join("demo");
+    for (path, data) in &files {
+        if path == RECEIPT_FILE {
+            continue;
+        }
+        let target = folder.join(path);
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(target, data).unwrap();
+    }
+    let scan = FolderScan::of(&folder).unwrap();
+    assert_eq!(scan.files, listed);
+    assert!(scan.edits(&listed).is_empty());
+    for (path, _) in &files {
+        if is_tool_made(path) {
+            std::fs::remove_file(folder.join(path)).unwrap();
+        }
+    }
+    assert!(FolderScan::of(&folder).unwrap().edits(&listed).is_empty());
+
+    // A listing that names a tool-made file is not compared on it.
+    let mut older = listed.clone();
+    older.insert(
+        "scripts/__pycache__/run.cpython-312.pyc".to_owned(),
+        sha256_hex(b"compiled"),
+    );
+    assert!(FolderScan::of(&folder).unwrap().edits(&older).is_empty());
+}
+
 #[test]
 fn the_installed_version_prefers_the_declared_one_then_the_highest_stated() {
     let mut r = receipt("demo", "demo", ReceiptShape::Single);

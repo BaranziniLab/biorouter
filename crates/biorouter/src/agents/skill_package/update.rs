@@ -60,6 +60,15 @@ pub const TRANSIENT_RUNS: u32 = 3;
 pub const TRANSIENT_SPAN: chrono::Duration = chrono::Duration::hours(48);
 /// The folder under the state directory.
 pub const STATE_SUBDIR: &str = "skill-updates";
+/// Between two scheduled runs that had a live copy. The daemon's schedule and
+/// an interactive terminal session keep this one cadence
+/// ([`scheduled_run_due`]).
+pub const SCHEDULED_EVERY: Duration = Duration::from_secs(24 * 3600);
+/// After a scheduled run that had no live copy.
+pub const OFFLINE_RETRY: Duration = Duration::from_secs(3600);
+/// How long applying waits for a turn in progress before it is left for the
+/// next run.
+pub const DEFER_LIMIT: Duration = Duration::from_secs(2 * 3600);
 
 /// Where a skill stands, as every surface shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -275,6 +284,18 @@ struct StateFile {
     last_run: Option<String>,
     /// Where the declarations the last run read came from.
     last_source: Option<String>,
+    /// The last whole run that applied, or would have had its copy been live.
+    /// A run that only computed states (deferring for a turn) is not one.
+    #[serde(default)]
+    last_applying_run: Option<ApplyingRun>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApplyingRun {
+    at: String,
+    /// It read a live copy, so it could act.
+    live: bool,
 }
 
 /// Where the engine works. The daemon and the command line use
@@ -397,6 +418,52 @@ fn source_name(load: &DeclarationsLoad) -> &'static str {
         crate::marketplace::MarketplaceCatalogSource::LastGood => "lastGood",
         crate::marketplace::MarketplaceCatalogSource::Embedded => "embedded",
     }
+}
+
+/// Whether a scheduled run is due at the daemon's cadence: no whole run has
+/// applied yet, or the last one is older than [`SCHEDULED_EVERY`] (or than
+/// [`OFFLINE_RETRY`] when it had no live copy). An interactive terminal session
+/// asks this before it fetches or walks anything, so opening many sessions
+/// costs one run a day, as the daemon does.
+pub fn scheduled_run_due(env: &UpdateEnv) -> bool {
+    scheduled_run_due_at(env, chrono::Utc::now())
+}
+
+/// [`scheduled_run_due`] at `now`. A last run stamped after `now` (a clock
+/// that moved back) counts as due rather than as never due again.
+pub fn scheduled_run_due_at(env: &UpdateEnv, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Some(last) = read_state(env).last_applying_run else {
+        return true;
+    };
+    let Ok(at) = chrono::DateTime::parse_from_rfc3339(&last.at) else {
+        return true;
+    };
+    let wait = if last.live {
+        SCHEDULED_EVERY
+    } else {
+        OFFLINE_RETRY
+    };
+    match now
+        .signed_duration_since(at.with_timezone(&chrono::Utc))
+        .to_std()
+    {
+        Ok(elapsed) => elapsed >= wait,
+        Err(_) => true,
+    }
+}
+
+/// Wait until `busy` answers false, looking every `step` for up to `limit`.
+/// Returns whether it became idle. The daemon's schedule waits on its turns
+/// with it, and a terminal session on its own.
+pub async fn wait_until_idle(busy: impl Fn() -> bool, step: Duration, limit: Duration) -> bool {
+    let started = tokio::time::Instant::now();
+    while busy() {
+        if started.elapsed() >= limit {
+            return false;
+        }
+        tokio::time::sleep(step).await;
+    }
+    true
 }
 
 /// The declarations copy an on-demand check reads: a fresh fetch, unless a
@@ -752,6 +819,7 @@ impl Engine<'_> {
         for line in &ctx.history {
             append_history(&self.env, line)?;
         }
+        let (applying, live) = (ctx.mode.apply, ctx.live);
         let RunCtx {
             records,
             notices,
@@ -776,6 +844,12 @@ impl Engine<'_> {
                 state.items.retain(|id, _| seen.contains(id));
                 state.last_run = Some(run_at.clone());
                 state.last_source = source.clone();
+                if applying {
+                    state.last_applying_run = Some(ApplyingRun {
+                        at: run_at.clone(),
+                        live,
+                    });
+                }
             }
             for notice in notices {
                 if !state.notices.iter().any(|n| n.key == notice.key) {
@@ -1536,7 +1610,13 @@ impl Engine<'_> {
                 }
             }
         }
-        // 4. The choices are carried.
+        // 4. The choices are carried. A stub write that then fails (the lease
+        // is held, or the person edited the folder while the stub downloaded)
+        // leaves these pins in place, and that is harmless: they name only the
+        // replacement, which is installed by now, so the old skill keeps
+        // working with every choice it had, and the switch that lands later
+        // finds nothing more to pin
+        // (`a_switch_that_stops_after_pinning_leaves_the_old_skill_working`).
         let dir = self.env.root.join(&id);
         if let Some(sessions) = self.sessions {
             let current = crate::agents::skill_catalog::current().skills();
