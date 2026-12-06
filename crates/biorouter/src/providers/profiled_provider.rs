@@ -161,6 +161,12 @@ impl Provider for ProfiledProvider {
         self.inner.check_credentials().await
     }
 
+    async fn model_catalogue(
+        &self,
+    ) -> Result<Option<super::coding_agent::catalog::CatalogRead>, ProviderError> {
+        self.inner.model_catalogue().await
+    }
+
     async fn fetch_recommended_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
         self.inner.fetch_recommended_models().await
     }

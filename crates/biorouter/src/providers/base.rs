@@ -276,6 +276,16 @@ pub struct ProviderMetadata {
     /// almost all of them.
     #[serde(default)]
     pub institutions: Vec<AffiliationInstitution>,
+    /// The provider reads its model list from the account at run time (the
+    /// coding-agent CLIs, GitHub Copilot), so `known_models` is only its
+    /// fallback. Pickers ask `GET /config/providers/{name}/models` for such a
+    /// provider instead of trusting `known_models`, and `biorouter configure`
+    /// lists what the account offers.
+    ///
+    /// A capability, declared by the provider in its own module, so no surface
+    /// keeps a list of provider names that read their models live.
+    #[serde(default)]
+    pub live_model_catalogue: bool,
 }
 
 impl ProviderMetadata {
@@ -312,6 +322,7 @@ impl ProviderMetadata {
             tier: ProviderTier::default(),
             runs_locally: false,
             institutions: Vec::new(),
+            live_model_catalogue: false,
         }
     }
 
@@ -336,6 +347,7 @@ impl ProviderMetadata {
             tier: ProviderTier::default(),
             runs_locally: false,
             institutions: Vec::new(),
+            live_model_catalogue: false,
         }
     }
 
@@ -352,6 +364,7 @@ impl ProviderMetadata {
             tier: ProviderTier::default(),
             runs_locally: false,
             institutions: Vec::new(),
+            live_model_catalogue: false,
         }
     }
 
@@ -366,6 +379,13 @@ impl ProviderMetadata {
     /// there is nothing for a new provider to be forgotten from.
     pub fn with_tier(mut self, tier: ProviderTier) -> Self {
         self.tier = tier;
+        self
+    }
+
+    /// Declare that this provider reads its model list from the account at run
+    /// time. See [`Self::live_model_catalogue`].
+    pub fn with_live_model_catalogue(mut self) -> Self {
+        self.live_model_catalogue = true;
         self
     }
 
@@ -1049,6 +1069,16 @@ pub trait Provider: Send + Sync {
     }
 
     async fn fetch_supported_models(&self) -> Result<Option<Vec<String>>, ProviderError> {
+        Ok(None)
+    }
+
+    /// The account's model list with where it came from (live, cached, the
+    /// previous sign-in, or the bundled list) and why, for a provider that
+    /// declares [`ProviderMetadata::live_model_catalogue`] and keeps its answer
+    /// in the coding-agent catalog. `Ok(None)` for every other provider.
+    async fn model_catalogue(
+        &self,
+    ) -> Result<Option<super::coding_agent::catalog::CatalogRead>, ProviderError> {
         Ok(None)
     }
 

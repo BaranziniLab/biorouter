@@ -523,6 +523,8 @@ impl Provider for GithubCopilotProvider {
             )],
         )
         .with_unlisted_models()
+        // The account's own list, read from Copilot's models endpoint.
+        .with_live_model_catalogue()
     }
 
     fn get_name(&self) -> &str {

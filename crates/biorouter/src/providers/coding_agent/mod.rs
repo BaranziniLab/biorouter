@@ -55,6 +55,7 @@
 pub mod appserver;
 pub mod bridge;
 pub mod bridge_http;
+pub mod catalog;
 pub mod claude_stream;
 pub mod codex_stream;
 pub mod discovery;
@@ -62,6 +63,39 @@ pub mod effort;
 pub mod env;
 pub mod mirror;
 pub mod transcript;
+pub mod update;
+
+/// Shared by the catalog's and the updater's fake-CLI tests.
+#[cfg(all(test, unix))]
+pub(crate) mod test_support {
+    use std::io::Write;
+    use std::path::Path;
+
+    /// Write `body` to `path` as an executable script.
+    ///
+    /// ⚠ Written by a child `sh`, never with `fs::write` from this process: a
+    /// test on another thread that forks while this process holds the file open
+    /// for writing gives its child a copy of the descriptor, and an `exec` of
+    /// the file then fails with `ETXTBSY` on Linux (PR #377). A descriptor that
+    /// only ever existed in another process cannot be inherited here. Replaces
+    /// any file already at `path` with a new one (a new inode).
+    pub(crate) fn write_script(path: &Path, body: &str) {
+        let _ = std::fs::remove_file(path);
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh to write the fake CLI");
+        writer
+            .stdin
+            .take()
+            .expect("sh's stdin")
+            .write_all(body.as_bytes())
+            .expect("write the fake CLI");
+        assert!(writer.wait().expect("wait for sh").success());
+    }
+}
 
 pub use discovery::{
     codex_home, configured_command, probe, probe_all, probe_native_profile_auth, resolve_binary,
