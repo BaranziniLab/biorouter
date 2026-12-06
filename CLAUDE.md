@@ -1033,8 +1033,8 @@ compliance page is required reading before research data goes near either.
 - **Install/sign-in state is reported, not guessed:** `/coding_agents/status`
   (`routes/coding_agents.rs`) backs the AI agents rows of the provider catalog's Public tab
   (`settings/providers/ProviderCatalog.tsx`; the state machine and controls are
-  `onboarding/codingAgentControls.tsx`), on first run and in Settings, beside the Local tab's
-  `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
+  `onboarding/codingAgentControls.tsx`), on first run, on the provider page and in the Models
+  page's Chat models, beside the Local tab's `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with
@@ -1051,7 +1051,7 @@ compliance page is required reading before research data goes near either.
 
 The service under the Models page: every chat provider, coding agent, decision model and speech
 model with whether it is set up, where its key goes and its last check, and a check that each one
-answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
+answers. Design and what PRs 1 and 2 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
 
 - **Where.** `crates/biorouter/src/model_setup/` (`status.rs` the rows, `checks.rs` the steps and
   the job registry, `store.rs` results and changed-at markers under `<data>/models/checks/`,
@@ -1072,9 +1072,19 @@ answers. Design and what PR 1 built: [`docs/providers/model-setup.md`](docs/prov
   served person), and a private target also needs `HttpCaller::model_details_standing`. Reads need
   the secret only, with private rows and job details reduced (`reduce_for`, `reduce_job`). A job
   the page starts names no chat, so `GET /active_work` lists it only to private standing.
+- **The page** is `ui/desktop/src/components/models/` (`/models`, the last row of the sidebar's
+  Components list): In use, Chat models (the provider catalog in `page` mode), Decision models and
+  Speech models, each row with one status chip and one Check, and Check all through its popover.
+  Every `/models/*` request carries `userActionHeaders()`, or private rows come back reduced.
+  Settings' Models tab keeps only **Open Models** and the danger zone; `MODELS_PAGE_LINKS` in
+  `settingsSections.ts` redirects its old deep-link keys, and none may be dropped. ⚠ No sentence
+  may send a person to "Settings > Models" outside that danger zone: name the page ("Models > In
+  use", "Models > Chat models", "Models > Speech models"); `models/modelsCopyGuard.test.ts` fails
+  on a new one. Reference: [`docs/desktop-ui/models-page.md`](docs/desktop-ui/models-page.md).
 - **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
   --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
-  ignored `-p biorouter-server --test models_checks_live`.
+  ignored `-p biorouter-server --test models_checks_live`. The page: `cd ui/desktop && npx vitest
+  run src/components/models` (its browser test included).
 
 ### Artifact side panel (desktop)
 

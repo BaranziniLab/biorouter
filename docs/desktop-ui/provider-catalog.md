@@ -20,7 +20,30 @@ screen had no way past it at all: a user who wanted to look at the application b
 pasting an API key could not open it.
 
 Both are now `components/settings/providers/ProviderCatalog.tsx`, in `mode="settings"` or
-`mode="onboarding"`.
+`mode="onboarding"`. A third mode, `mode="page"`, is the Chat models section of the Models page
+(`/models`; [The Models page](models-page.md)), where people now set up and check their chat
+models; see "Page mode" below.
+
+## Page mode
+
+On the Models page the catalog behaves as it does in `settings` mode (the same tabs, rows, dialogs,
+default tab and host-managed rule), and draws what the page adds to each row through `decorateRow`
+(`ProviderRowDecoration`):
+
+- `line`: under the row's name, `ProviderLine`, the address the saved key goes to and a plain
+  warning line when it is not the provider's default;
+- `slot`: the row's status chip and its **Check**, always shown, in place of a coding agent's own
+  status pill (the chip says Signed out, so the pill would say it twice);
+- `below`: the inline **Check anyway** and **Cancel** when the row's line warns.
+
+Three more props serve the page. `onProviderSaved` reports a provider saved in the Configure
+dialog (after its candidate check) or a custom provider created or edited, and the page starts a
+check of it. `addCustomProviderRequest`, bumped by the page band's **Add custom provider…**, opens
+the dialog the list's last row opens. `localFooter` is drawn at the end of the Local tab: the
+page's **Downloaded models (n)** disclosure. The page is the only caller that passes them.
+
+`/configure-providers` still renders the catalog in `settings` mode. Its Back goes to `/models`
+when no `returnTo` was given.
 
 ## Information architecture
 
@@ -662,7 +685,7 @@ renders normally.
 
 | File | Role |
 |---|---|
-| `ui/desktop/src/components/settings/providers/ProviderCatalog.tsx` | The tabbed catalog; both modes; `defaultCatalogTab` |
+| `ui/desktop/src/components/settings/providers/ProviderCatalog.tsx` | The tabbed catalog; its three modes; `defaultCatalogTab` |
 | `ui/desktop/src/components/settings/providers/providerOrdering.ts` | Groups, sections, ordering, `institutionsForProvider` |
 | `ui/desktop/src/components/settings/providers/subcomponents/ProviderCard.tsx` | One row definition, click-to-configure or accordion |
 | `ui/desktop/src/components/settings/providers/copy.ts`, `providers.css` | The catalog's words (tests import them) and its row geometry |
@@ -698,5 +721,6 @@ suite here uses a `clickTab` helper that fires both.
 
 - [Privacy tiers](../security/privacy-tiers.md) — §14.5 owns the three group labels and their notes; SD-1 and SD-18 own the browser surface's behaviour.
 - [Settings visual vocabulary](settings-visual-vocabulary.md) — the row, section and InfoTip anatomy the catalog and the Models tab now share.
+- [The Models page](models-page.md): the page whose Chat models section is the catalog in `page` mode.
 - [Coding-agent providers](../providers/coding-agents/README.md) — what `claude_code` and `codex` are, and why both are `ProviderTier::Public`.
 - [Launching the dev GUI from a shell without a TTY](launching-the-dev-gui.md) — how to put this screen in front of you.

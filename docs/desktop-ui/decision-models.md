@@ -573,7 +573,12 @@ computer ([Installing a local decision model](../agent-loop/decision-models.md#i
 It is mounted at the top of the Monitors dialog when the model list was read and no listed model
 may read the chat, unless the chat's Crew grant no longer stands (installing cannot help there).
 In the model picker it is mounted in a quiet form when "Ollama decision models" is chosen, and
-shows something only when `tev1:0.8b` is not installed or Ollama is not running.
+shows something only when `tev1:0.8b` is not installed or Ollama is not running. On the Models
+page (`/models`, [The Models page](models-page.md)) the Decision models section's **Install…**
+opens it in place under the section heading, and an install that ends re-reads the page's rows.
+That section lists one row per installed decision model with its status chip and Check, and says
+that a chat's monitors are chosen in that chat's Monitors dialog: the page has no switch for
+which decision models a chat uses, because they count toward the chat's tier (DR-33).
 
 - **Its first sentence** says why: "This chat is private, so only a decision model on this
   computer may read it, and none is installed.", the same for a Crew chat ("This chat works under
@@ -928,6 +933,7 @@ gate dialog's browser tests save a picture.
   tool, phase gates and the decision chat, and the routes this page reads.
 - [The Chat summary rail](chat-summary-rail.md): where the summary appears and the rules its
   content keeps.
+- [The Models page](models-page.md): the Decision models section, its rows and Install….
 - [Privacy tiers](../security/privacy-tiers.md): Gate H, which refuses a public decision model
   for a private chat.
 - [The sidebar chat list](sidebar-chat-list.md): what moves a chat, which a decision's usage
