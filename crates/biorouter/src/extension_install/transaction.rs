@@ -2772,7 +2772,10 @@ mod tests {
                 path: archive.clone(),
             })
             .enabled(false)
-            .on_other_archive(read.clone(), other_archive(&asked, Err("the card was refused")))
+            .on_other_archive(
+                read.clone(),
+                other_archive(&asked, Err("the card was refused")),
+            )
             .while_pin_stands(Box::new(move || {
                 checked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 stands

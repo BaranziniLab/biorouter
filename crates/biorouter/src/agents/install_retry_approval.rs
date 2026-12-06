@@ -1210,7 +1210,11 @@ mod tests {
         let (_, ticket) = approvals.plan(&session, scope.clone());
         assert!(approvals.grant_stands(&ticket));
         let (_, success) = approvals.plan(&session, scope.clone());
-        approvals.settle(&success, &report(InstallState::Installed, Some(FIRST)), false);
+        approvals.settle(
+            &success,
+            &report(InstallState::Installed, Some(FIRST)),
+            false,
+        );
         assert!(!approvals.grant_stands(&ticket));
 
         // Another attempt that read other bytes ends it.
