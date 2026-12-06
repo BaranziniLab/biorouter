@@ -2538,6 +2538,190 @@ fn decision_axes_is_never_imported_by_name() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Model setup and Settings at the doors (agent-settings PR W).
+// ---------------------------------------------------------------------------
+
+/// The `person_tools` functions a door asks before it attaches an extension it
+/// was handed: each matches Model setup's and Settings' own platform clients by
+/// identity and leaves a person's own extension keyed `models` or `settings`
+/// alone.
+const PERSON_TOOLS_CONSULTS: &[&str] = &[
+    "attach_refusal",
+    "attach_refused_capability",
+    "attach_refused_capability_among",
+    "capability_of_client",
+    "leaves_to_persons_own",
+    "names_capability",
+];
+
+/// Production files that name `is_dictionary_name` and are not a door, each
+/// with the reason it consults no `person_tools` refusal.
+const DICTIONARY_NAME_NOT_A_DOOR: &[(&str, &str)] = &[(
+    "crates/biorouter/src/dictation/activation.rs",
+    "defines `is_dictionary_name` and the dictionary's own activation rules; it attaches \
+     nothing to a chat, so it has no person capability to refuse",
+)];
+
+/// Every door that keeps the dictionary out of a chat it was not switched on in
+/// (`is_dictionary_name`) also keeps Model setup and Settings out, by asking
+/// `person_tools` (design "Doors that could attach it to another chat"). The
+/// dictionary and the two person capabilities reach a chat by the same doors,
+/// so a new door written from a dictionary door's shape fails here until it
+/// asks `person_tools` as well, or until a row above says why it is not a door.
+///
+/// A consult counts only on a production line that also spells
+/// `person_tools::`, so a local variable that happens to be called
+/// `attach_refusal` (one exists) cannot stand in for the call.
+#[test]
+fn every_door_that_refuses_the_dictionary_also_asks_person_tools() {
+    let tree = scan_tree();
+    let mentions = |text: &str, ident: &str| {
+        let (calls, refs) = occurrences(text, ident);
+        calls + refs > 0
+    };
+    let mut naming = std::collections::BTreeSet::new();
+    let mut silent = Vec::new();
+    for (rel, lines) in &tree.production {
+        if !lines.iter().any(|(_, t)| mentions(t, "is_dictionary_name")) {
+            continue;
+        }
+        naming.insert(rel.clone());
+        if DICTIONARY_NAME_NOT_A_DOOR
+            .iter()
+            .any(|(file, _)| file == rel)
+        {
+            continue;
+        }
+        let asks = lines.iter().any(|(_, t)| {
+            t.contains("person_tools::") && PERSON_TOOLS_CONSULTS.iter().any(|c| mentions(t, c))
+        });
+        if !asks {
+            silent.push(rel.clone());
+        }
+    }
+    for (file, why) in DICTIONARY_NAME_NOT_A_DOOR {
+        assert!(
+            naming.contains(*file),
+            "{file} no longer names `is_dictionary_name` in production code; delete its row \
+             ({why})"
+        );
+    }
+    // Control: the walk found the doors it exists to check, not an empty tree.
+    for door in [
+        "crates/biorouter/src/agents/workspace_extension.rs",
+        "crates/biorouter/src/agents/subagent_tool.rs",
+        "crates/biorouter-server/src/routes/agent.rs",
+        "crates/biorouter-server/src/workspace/services.rs",
+        "crates/biorouter-acp/src/server.rs",
+    ] {
+        assert!(
+            naming.contains(door),
+            "control: {door} was expected to name `is_dictionary_name`; the census read \
+             {naming:#?}"
+        );
+    }
+    assert!(
+        silent.is_empty(),
+        "these files keep the dictionary out of a chat by `is_dictionary_name` but never ask \
+         `person_tools` (one of {PERSON_TOOLS_CONSULTS:?}, spelled through `person_tools::`), \
+         so Model setup and Settings could reach a chat through them. Ask `person_tools` there, \
+         or add a row to DICTIONARY_NAME_NOT_A_DOOR saying why the file is not a door: \
+         {silent:#?}"
+    );
+}
+
+/// Every place `biorouter-server` attaches an extension to an agent, per
+/// production file, by the method call it makes. A new attaching door fails
+/// here until a row says how it keeps Model setup and Settings out (they come
+/// to a chat only from that chat's own switch, with the person's proof) and how
+/// it leaves a person's own extension keyed `models` or `settings` alone.
+const SERVER_ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/agent.rs",
+        2,
+        "`load_settings_extension`, which loads an extension the person's configuration enables \
+         into the permission settings page's own listing agent (`PERMISSION_SETTINGS_SESSION_ID`), \
+         never a chat, to list its tools; and `agent_add_extension`, which refuses Model setup's and \
+         Settings' own clients without the person's proof (`unproven_person_capability_attach`, \
+         by `person_tools::capability_of_client`) and takes a person's own extension of any name",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/apps.rs",
+        1,
+        "`arm_extensions`, whose configs come only from `resolve_manifest_extension`: an app arms \
+         no platform extension outside `app_platform_tools`, so never the capabilities' clients, \
+         and arms a person's own extension keyed `models` or `settings` as itself",
+    ),
+    (
+        ".add_inprocess_server(",
+        "crates/biorouter-server/src/routes/apps.rs",
+        6,
+        "an app's own in-process servers (`datasql`, `files`, `compute`, `appcontrol` twice, \
+         `evidence`), fixed names that are never a person capability",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/crew.rs",
+        2,
+        "the task-scoped `crew` platform extension, for a Crew run and for a granted chat; a \
+         fixed config, never Model setup or Settings",
+    ),
+];
+
+#[test]
+fn the_server_attaches_extensions_only_where_this_census_says() {
+    let tree = scan_tree();
+    for needle in [".add_extension(", ".add_client(", ".add_inprocess_server("] {
+        let mut measured = BTreeMap::new();
+        for (rel, lines) in &tree.production {
+            if !rel.starts_with("crates/biorouter-server/src/") {
+                continue;
+            }
+            let hits: usize = lines.iter().map(|(_, t)| t.matches(needle).count()).sum();
+            if hits > 0 {
+                measured.insert(rel.clone(), hits);
+            }
+        }
+        let declared: BTreeMap<String, usize> = SERVER_ATTACH_SITES
+            .iter()
+            .filter(|(n, ..)| *n == needle)
+            .map(|(_, file, count, _)| (file.to_string(), *count))
+            .collect();
+        assert_eq!(
+            measured, declared,
+            "the places `biorouter-server` attaches an extension to an agent changed for \
+             `{needle}`. Add or grow a row in SERVER_ATTACH_SITES saying how the new door keeps \
+             Model setup and Settings out (by identity, `person_tools::capability_of_client`) \
+             and leaves a person's own extension of the same name alone"
+        );
+    }
+    // `Agent::add_extension(&agent, …)` would hide from the method-call count.
+    let mut qualified = Vec::new();
+    for (rel, lines) in &tree.production {
+        if !rel.starts_with("crates/biorouter-server/src/") {
+            continue;
+        }
+        for (ln, text) in lines {
+            for spelling in [
+                "Agent::add_extension",
+                "ExtensionManager::add_client",
+                "ExtensionManager::add_inprocess_server",
+            ] {
+                if text.contains(spelling) {
+                    qualified.push(format!("{rel}:{ln}: {}", text.trim()));
+                }
+            }
+        }
+    }
+    assert!(
+        qualified.is_empty(),
+        "attach an extension with a method call so the census above counts it: {qualified:#?}"
+    );
+}
+
 /// Design §2.1: the readers that ask "what model is this chat bound to" (the
 /// save checks, DR-16's raise comparators, the workflow seed) read the inner
 /// language model (`bound_model_tier`, `bound_model_provider`), never the slot.
