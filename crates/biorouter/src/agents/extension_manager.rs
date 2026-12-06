@@ -3688,6 +3688,45 @@ impl ExtensionManager {
             .collect()
     }
 
+    /// DR-26 for a model this chat is NOT bound to, from metadata alone: what a bind to a
+    /// model of `tier` and `affiliation` would warn about, over the enabled extensions that
+    /// model could see. For the card that offers to switch a chat (Models PR 4,
+    /// `model_setup::preview`), which must state the warning before the person decides and
+    /// must build no provider to do it.
+    ///
+    /// The same composition [`Self::cross_affiliation_warnings`] states (the shared
+    /// `cross_affiliation_findings`, then DR-27's `refusing_mismatches`), with the preview's
+    /// axes in place of a sampled capability, which a model nobody bound does not have. The
+    /// master switch is read once here: a card is not a tool-call path. The bind's own
+    /// notice, from the provider it builds, is returned with the switch, so a preview that
+    /// differs is still corrected.
+    pub async fn cross_affiliation_preview(
+        &self,
+        tier: crate::privacy::ProviderTier,
+        affiliation: Option<crate::privacy::ModelAffiliation>,
+    ) -> Vec<(String, String)> {
+        let enforce = crate::privacy::privacy_tiers_enabled();
+        let mut visible = Vec::new();
+        for (key, entry) in self.extensions.lock().await.iter() {
+            let class = crate::privacy::resolve_extension(key, Some(&entry.config));
+            if enforce && crate::privacy::refusal::privacy_refusal(key, class.tier, tier).is_some()
+            {
+                continue;
+            }
+            visible.push((key.clone(), class));
+        }
+        let found = crate::privacy::affiliation::cross_affiliation_findings(
+            enforce,
+            tier,
+            affiliation,
+            visible,
+        )
+        .into_iter()
+        .map(|(key, finding)| (key, finding.warning))
+        .collect();
+        crate::privacy::affiliation::refusing_mismatches(found)
+    }
+
     /// Get all tools from all clients with proper prefixing
     pub async fn get_prefixed_tools(
         &self,
@@ -4984,6 +5023,14 @@ impl ExtensionManager {
         let crew =
             crate::agents::crew_extension::authorize_dispatch(self, session_id, &prefixed_name)
                 .await?;
+        // Model setup: a `models__` tool this chat is not offered is refused here as well as
+        // left off its tool list, by the same rule.
+        if let Some(refusal) =
+            crate::agents::models_extension::dispatch_refusal(self, session_id, &prefixed_name)
+                .await
+        {
+            anyhow::bail!(refusal);
+        }
         Ok((prefixed_name, crew))
     }
 

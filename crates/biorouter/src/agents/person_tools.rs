@@ -451,16 +451,19 @@ mod tests {
         }
     }
 
-    /// Model setup and Settings are not offered yet, so neither is on for new chats whatever
-    /// the configuration holds: `/agent/start` asks the proof of every start that names one.
+    /// Settings is not offered yet, so it is not on for new chats whatever the configuration
+    /// holds: `/agent/start` asks the proof of every start that names it. Model setup is
+    /// offered since Models pull request 4.
     #[test]
     fn a_capability_not_yet_offered_is_never_on_for_new_chats() {
-        for capability in [PersonCapability::Models, PersonCapability::Settings] {
-            assert!(crate::agents::extension::is_not_yet_offered(
-                capability.extension_key()
-            ));
-            assert!(!capability.on_for_new_chats(), "{capability:?}");
-        }
+        assert!(!crate::agents::extension::is_not_yet_offered(
+            PersonCapability::Models.extension_key()
+        ));
+        let settings = PersonCapability::Settings;
+        assert!(crate::agents::extension::is_not_yet_offered(
+            settings.extension_key()
+        ));
+        assert!(!settings.on_for_new_chats(), "{settings:?}");
     }
 
     /// Each capability that asks the person itself says so, by name, to the permission

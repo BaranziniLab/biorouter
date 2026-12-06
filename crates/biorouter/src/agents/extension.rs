@@ -200,19 +200,19 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             client_factory: |ctx| Box::new(crate::agents::crew_extension::CrewClient::new(ctx)),
         });
 
-        // Model setup and Settings: the person's own capabilities, registered before their
-        // hosts exist (agent-settings pull request W) so the wiring every capability needs
-        // lands once. Off, and kept out of the configuration (`NOT_YET_OFFERED`), until Models
-        // pull request 4 and agent-settings S5 install their hosts. Neither is counted by the
+        // Model setup and Settings: the person's own capabilities. Neither is counted by the
         // delegation gate, and every agent door refuses both by name
-        // (`person_tools::attach_refusal`).
+        // (`person_tools::attach_refusal`). Model setup is on by default (Models design,
+        // decision 7) now that its host is installed (Models pull request 4); Settings stays
+        // off, and kept out of the configuration (`NOT_YET_OFFERED`), until agent-settings S5
+        // installs its host.
         map.insert(
             models_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: models_extension::EXTENSION_NAME,
                 description:
                     "Set up providers and models from a chat, each change on your approval",
-                default_enabled: false,
+                default_enabled: true,
                 client_factory: |ctx| Box::new(models_extension::ModelsClient::new(ctx)),
             },
         );
@@ -229,8 +229,8 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
     },
 );
 
-/// Capabilities registered in [`PLATFORM_EXTENSIONS`] whose hosts have not landed yet: Model
-/// setup (Models pull request 4) and Settings (agent-settings S5). The configuration never
+/// Capabilities registered in [`PLATFORM_EXTENSIONS`] whose hosts have not landed yet:
+/// Settings (agent-settings S5). Model setup left this list with Models pull request 4. The configuration never
 /// gains an entry for them (`config::extensions::inject_platform_extensions`), so no
 /// extension write saves them as `enabled: false`, which would outlive the day each turns on
 /// by default, and neither the desktop's Extensions page nor a composer lists a row that does
@@ -238,10 +238,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
 /// line here and adds the capability's row to the desktop's `capabilities.ts` in the same
 /// change: `capabilities.test.ts` reads this list, and requires a row for every registered
 /// capability not on it and none for one that is.
-pub const NOT_YET_OFFERED: &[&str] = &[
-    models_extension::EXTENSION_NAME,
-    settings_extension::EXTENSION_NAME,
-];
+pub const NOT_YET_OFFERED: &[&str] = &[settings_extension::EXTENSION_NAME];
 
 /// Whether the [`PLATFORM_EXTENSIONS`] entry `key` is [`NOT_YET_OFFERED`].
 pub fn is_not_yet_offered(key: &str) -> bool {
@@ -1071,16 +1068,18 @@ mod tests {
         // absent entry (`config::extensions::inject_platform_extensions`).
         assert!(PLATFORM_EXTENSIONS["dictionary"].default_enabled);
         assert!(!PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
-        // Off until their hosts land (Models pull request 4, agent-settings S5).
-        assert!(!PLATFORM_EXTENSIONS["models"].default_enabled);
+        // Model setup is on by default (Models decision 7); Settings is off until its host
+        // lands (agent-settings S5).
+        assert!(PLATFORM_EXTENSIONS["models"].default_enabled);
         assert!(!PLATFORM_EXTENSIONS["settings"].default_enabled);
     }
 
-    /// Model setup and Settings are capabilities like Crew, and both are held back from the
-    /// configuration until their hosts land. Every name in `NOT_YET_OFFERED` is registered and
-    /// off by default: a capability turned on by default has its host, so its line goes.
+    /// Model setup and Settings are capabilities like Crew. Settings is held back from the
+    /// configuration until its host lands; Model setup, whose host is installed, is offered.
+    /// Every name in `NOT_YET_OFFERED` is registered and off by default: a capability turned
+    /// on by default has its host, so its line goes.
     #[test]
-    fn model_setup_and_settings_are_capabilities_not_yet_offered() {
+    fn model_setup_and_settings_are_capabilities_and_only_settings_is_not_yet_offered() {
         for key in ["models", "settings"] {
             let config = ExtensionConfig::Platform {
                 name: key.to_string(),
@@ -1089,7 +1088,7 @@ mod tests {
                 available_tools: Vec::new(),
             };
             assert!(config.is_capability(), "{key}");
-            assert!(super::is_not_yet_offered(key), "{key}");
+            assert_eq!(super::is_not_yet_offered(key), key == "settings", "{key}");
         }
         for key in super::NOT_YET_OFFERED {
             let def = &PLATFORM_EXTENSIONS[key];
@@ -1100,7 +1099,7 @@ mod tests {
             );
         }
         for key in PLATFORM_EXTENSIONS.keys() {
-            if !["models", "settings"].contains(key) {
+            if *key != "settings" {
                 assert!(!super::is_not_yet_offered(key), "{key}");
             }
         }

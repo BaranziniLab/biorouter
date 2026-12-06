@@ -12757,6 +12757,18 @@ impl Agent {
         Self::withhold_browser_tools_where_unattended(session_type.as_ref(), tools);
     }
 
+    /// Model setup's two tools: offered only in a person's own chat with a host, and
+    /// `models__change` only where its cards can be approved. Dispatch, the tool and
+    /// `GET /agent/tools` ask the same rule (`ModelsToolStanding::offers`).
+    async fn offered_models_tools(&self, session_id: &str, tools: Vec<Tool>) -> Vec<Tool> {
+        crate::agents::models_extension::offered_models_tools(
+            &self.extension_manager,
+            session_id,
+            tools,
+        )
+        .await
+    }
+
     async fn list_tools_for(
         &self,
         session_id: &str,
@@ -12902,6 +12914,7 @@ impl Agent {
         }
 
         if matches!(audience, ToolAudience::Model) {
+            prefixed_tools = self.offered_models_tools(session_id, prefixed_tools).await;
             match crate::crew::manager() {
                 Ok(crew) => {
                     // AO-12: which Crew tools this chat is offered (a granted chat its two
