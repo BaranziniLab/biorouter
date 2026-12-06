@@ -57,7 +57,8 @@ fn system_command(program: &str) -> std::process::Command {
 /// `reasoning_effort` in templates, the Gated-DeltaNet normalization fix, the
 /// Gemma 4 required-tool grammar fix, the n-gram draft fix at temperature > 0,
 /// and `-hf` skipping `dflash-`/`eagle3-` draft files); b12977 carries all of
-/// them.
+/// them. b12977 also tightened the `-hf` tag match (#31620), which is why a
+/// catalog model now names its file with `--hf-file`.
 pub const LLAMA_SERVER_BUILD: &str = "b12977";
 /// Default port the managed sidecar listens on (loopback only).
 pub const LLAMACPP_DEFAULT_PORT: u16 = 11543;
@@ -232,21 +233,45 @@ enum LaunchSource {
     /// the same names on 2026-09-19).
     CachedFile(PathBuf),
     /// Not cached anywhere yet: let llama.cpp's `-hf` downloader fetch it.
-    HuggingFace(String),
+    /// `file` is the catalog's pinned file name, passed as `--hf-file` so the
+    /// downloader fetches that exact file instead of searching the repository
+    /// for the spec's quant (see [`LaunchSource::hugging_face`]).
+    HuggingFace { spec: String, file: Option<String> },
 }
 
 impl LaunchSource {
+    /// The `-hf` download for `source`, naming the catalog's pinned file when
+    /// there is one.
+    ///
+    /// llama.cpp b12977 matches a quant tag only as a whole token (#31620:
+    /// `(^|[-./])TAG[.-]`, where `_` is not a boundary), so the Gemma 4 spec
+    /// `google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0`, whose one model file is
+    /// `gemma-4-31B_q4_0-it.gguf`, no longer resolves by tag at all ("no GGUF
+    /// files found in repository"). `--hf-file` selects a repository file by
+    /// its exact path and has done so since before b11429, so a catalog model
+    /// downloads the file the catalog pinned whatever the tag rule becomes. A
+    /// raw spec has no pinned file and keeps the tag search.
+    fn hugging_face(source: &ModelSource) -> Self {
+        Self::HuggingFace {
+            spec: source.hf_spec.clone(),
+            file: source
+                .expected_file
+                .as_ref()
+                .map(|expected| expected.file_name.clone()),
+        }
+    }
+
     fn model_path(&self) -> Option<String> {
         match self {
             Self::OllamaBlob(path) | Self::CachedFile(path) => Some(path.display().to_string()),
-            Self::HuggingFace(_) => None,
+            Self::HuggingFace { .. } => None,
         }
     }
 
     fn source_name(&self) -> &'static str {
         match self {
             Self::OllamaBlob(_) => "ollama",
-            Self::CachedFile(_) | Self::HuggingFace(_) => "huggingface",
+            Self::CachedFile(_) | Self::HuggingFace { .. } => "huggingface",
         }
     }
 }
@@ -554,6 +579,15 @@ fn is_model_gguf_name(file_name: &str) -> bool {
 /// `TAG[.-]` match (case-insensitive): `Qwen3.8-27B-Q4_K_M.gguf` and
 /// `gemma-4-31B_q4_0-it.gguf` match `Q4_K_M` and `Q4_0` respectively, and
 /// `...-Q4_K_M-00001-of-00002.gguf` matches as the first part of a split.
+///
+/// This is b11429's rule, kept on purpose. b12977 (#31620) also asks for a
+/// token boundary before the tag (`(^|[-./])TAG[.-]`, where `_` is none), so
+/// its `-hf` search no longer finds the Gemma 4 file; catalog models now name
+/// their file with `--hf-file` instead ([`LaunchSource::hugging_face`]). This
+/// lookup only reads files already in the cache, and it must still find that
+/// file there, or every launch would go back to the network and the status
+/// would read "not downloaded" for a model on disk. The looser rule can also
+/// take a `BF16` file for a raw `:F16` spec, which the stricter one avoids.
 fn gguf_name_matches_quant(file_name: &str, quant: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
     let quant = quant.to_ascii_lowercase();
@@ -1413,7 +1447,8 @@ async fn live_context_size(port: u16) -> Option<usize> {
 ///
 /// 1. the catalog's own Hugging Face file, already in the cache, by path (`-m`);
 /// 2. a GGUF from Ollama's store under any of the model's Ollama tags (`-m`);
-/// 3. otherwise `-hf`, which downloads it into the cache.
+/// 3. otherwise `-hf`, which downloads it into the cache (with `--hf-file`
+///    naming the exact file for a catalog model).
 ///
 /// The first launch after a download therefore no longer contacts Hugging Face
 /// at all: `-hf` re-resolves the repository's `main` on every launch, so an
@@ -1433,7 +1468,7 @@ fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource 
         .ollama_candidates()
         .find_map(|name| ollama_model_blob_path_in_dir(cache_dir, name))
         .map(LaunchSource::OllamaBlob)
-        .unwrap_or_else(|| LaunchSource::HuggingFace(source.hf_spec.clone()))
+        .unwrap_or_else(|| LaunchSource::hugging_face(source))
 }
 
 /// The size check that is cheap enough to run on every launch. A different
@@ -1480,7 +1515,13 @@ fn build_args(
         LaunchSource::OllamaBlob(path) | LaunchSource::CachedFile(path) => {
             vec!["-m".to_string(), path.display().to_string()]
         }
-        LaunchSource::HuggingFace(hf_spec) => vec!["-hf".to_string(), hf_spec.to_string()],
+        LaunchSource::HuggingFace { spec, file } => {
+            let mut args = vec!["-hf".to_string(), spec.to_string()];
+            if let Some(file) = file {
+                args.extend(["--hf-file".to_string(), file.to_string()]);
+            }
+            args
+        }
     };
     args.extend([
         "--alias".to_string(),
@@ -2665,7 +2706,7 @@ impl LlamaSidecar {
             &binary,
             &cache_dir,
             &model,
-            LaunchSource::HuggingFace(source.hf_spec),
+            LaunchSource::hugging_face(&source),
             port,
             ctx_size,
         )?;
@@ -2683,7 +2724,7 @@ impl LlamaSidecar {
     async fn retry_partial_huggingface_download_once(&self) -> Result<bool> {
         let mut inner = self.inner.lock().await;
         if inner.partial_download_restart_attempted
-            || !matches!(inner.launch_source, Some(LaunchSource::HuggingFace(_)))
+            || !matches!(inner.launch_source, Some(LaunchSource::HuggingFace { .. }))
         {
             return Ok(false);
         }
@@ -2724,7 +2765,7 @@ impl LlamaSidecar {
             &binary,
             &cache_dir,
             &model,
-            LaunchSource::HuggingFace(source.hf_spec),
+            LaunchSource::hugging_face(&source),
             port,
             ctx_size,
         )?;
@@ -2934,7 +2975,10 @@ mod tests {
     }
 
     fn hf(spec: &str) -> LaunchSource {
-        LaunchSource::HuggingFace(spec.to_string())
+        LaunchSource::HuggingFace {
+            spec: spec.to_string(),
+            file: None,
+        }
     }
 
     /// The desktop packages the build `fetch-llama-server.js` downloads, and the
@@ -3355,6 +3399,67 @@ mod tests {
         let cached = snapshot.join("gemma-4-31B_q4_0-it.gguf");
         std::fs::write(&cached, b"GGUF").unwrap();
         assert_eq!(launch_source_for(&source), LaunchSource::CachedFile(cached));
+    }
+
+    /// A catalog model downloads the exact file the catalog pins, by name.
+    /// From b12977 llama.cpp matches the `-hf` tag only as a whole token
+    /// (#31620), so `:Q4_0` alone no longer finds `gemma-4-31B_q4_0-it.gguf`
+    /// and every first Gemma 4 launch would fail with "no GGUF files found".
+    #[test]
+    fn catalog_models_download_their_pinned_file_by_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tmp_path = tmp.path().to_string_lossy().into_owned();
+        let _guard = env_lock::lock_env([
+            ("OLLAMA_MODELS", Some(tmp_path.as_str())),
+            ("LLAMACPP_ENABLE_THINKING", None),
+            ("LLAMACPP_PARALLEL", None),
+            ("LLAMACPP_EXTRA_ARGS", None),
+        ]);
+        for (name, spec, file) in [
+            (
+                "gemma4-31b",
+                "google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0",
+                "gemma-4-31B_q4_0-it.gguf",
+            ),
+            (
+                "qwen3.8-27b",
+                "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M",
+                "Qwen3.8-27B-Q4_K_M.gguf",
+            ),
+        ] {
+            let (_, source) = crate::providers::llamacpp::resolve_chat_model_source(name).unwrap();
+            let launch = launch_source_for(&source);
+            assert_eq!(
+                launch,
+                LaunchSource::HuggingFace {
+                    spec: spec.to_string(),
+                    file: Some(file.to_string()),
+                },
+                "{name}"
+            );
+            let args = build_args(&launch, name, 12345, 65_536, &options());
+            let at = args.iter().position(|arg| arg == "-hf").unwrap();
+            assert_eq!(
+                &args[at..at + 4],
+                ["-hf", spec, "--hf-file", file],
+                "{name}: {args:?}"
+            );
+        }
+    }
+
+    /// A raw `owner/repo:QUANT` spec pins no file, so llama.cpp's own tag
+    /// search picks it, as it always has.
+    #[test]
+    fn raw_specs_leave_the_file_to_the_tag_search() {
+        let _guard = env_lock::lock_env([
+            ("LLAMACPP_ENABLE_THINKING", None::<&str>),
+            ("LLAMACPP_PARALLEL", None),
+            ("LLAMACPP_EXTRA_ARGS", None),
+        ]);
+        let source = ModelSource::huggingface("owner/repo:Q4_K_M");
+        assert_eq!(LaunchSource::hugging_face(&source), hf("owner/repo:Q4_K_M"));
+        let args = build_args(&hf("owner/repo:Q4_K_M"), "raw", 12345, 65_536, &options());
+        assert!(!args.iter().any(|arg| arg == "--hf-file"), "{args:?}");
     }
 
     #[test]

@@ -161,8 +161,10 @@ pub struct CatalogEntry {
     /// [`ModelSource::ollama_gguf_names`]).
     #[serde(skip)]
     pub ollama_gguf_names: &'static [&'static str],
-    /// The file `hf_spec` resolves to, with the size and SHA-256 it had when
-    /// the catalog was pinned (measured 2026-10-09 via the Hugging Face API).
+    /// The repository file a launch downloads for `hf_spec`, named with
+    /// `--hf-file` so llama.cpp's tag search never decides it, with the size
+    /// and SHA-256 it had when the catalog was pinned (measured 2026-10-09 via
+    /// the Hugging Face API).
     #[serde(skip)]
     pub gguf_file: &'static str,
     #[serde(skip)]
@@ -1666,8 +1668,11 @@ mod tests {
         }
     }
 
-    /// The pinned file name is what llama.cpp's `TAG[.-]` match picks for the
-    /// spec's quant, so the expected size describes the file `-hf` fetches.
+    /// The pinned file name is the spec's quant under b11429's `TAG[.-]` rule,
+    /// which the sidecar's own cache lookup still uses, so a downloaded copy is
+    /// found on disk and launched with `-m`. The download itself names the
+    /// file with `--hf-file`, because b12977's stricter tag rule no longer
+    /// matches `gemma-4-31B_q4_0-it.gguf` for `:Q4_0`.
     fn gguf_name_is_the_specs_quant(entry: &CatalogEntry) -> bool {
         let quant = entry
             .hf_spec
