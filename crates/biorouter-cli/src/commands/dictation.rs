@@ -47,9 +47,11 @@ pub const STATUS_SCHEMA: u32 = 1;
 pub const AGENT_SHELL_ENV: &str = "BIOROUTER_TERMINAL";
 
 /// MSG-INSTALL-SHELL.
-pub const MSG_INSTALL_SHELL: &str = "Install the speech model yourself: run this in a terminal, or use Models > Speech models.";
+pub const MSG_INSTALL_SHELL: &str =
+    "Install the speech model yourself: run this in a terminal, or use Models > Speech models.";
 /// The same refusal for `remove` and `use`, which an agent may not run either (P-7).
-pub const MSG_CHANGE_SHELL: &str = "Change speech models yourself: run this in a terminal, or use Models > Speech models.";
+pub const MSG_CHANGE_SHELL: &str =
+    "Change speech models yourself: run this in a terminal, or use Models > Speech models.";
 
 /// MSG-OFFLINE with `<folder>` filled in: the one sentence the daemon's install job prints
 /// too, from one place.
