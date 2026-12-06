@@ -11201,8 +11201,8 @@
         },
         {
           "version": "1.5.0",
-          "date": "2026-12-05",
-          "note": "Published the public gptr bridge as a named prerelease, with both the stable and versioned BRXT assets.",
+          "date": "2026-12-06",
+          "note": "Released with gptr 1.5.0 as gptr.brxt on gptr's own v1.5.0 release, which is GitHub Latest; the bundle's name and entry point are gptr (the bridge prereleases started gptragent).",
           "origin": "in-house",
           "licence": "Apache-2.0"
         }
@@ -11215,10 +11215,9 @@
         "gptr"
       ],
       "release": {
-        "tag": "bridge-v1.5.0",
+        "tag": "v1.5.0",
         "asset": "gptr.brxt",
-        "sha256": "aa5dcb09bf686758788773955be997839fc406b72e696ea13dd2b11e06dca696",
-        "legacy_tag": "Named bridge prereleases use bridge-vX.Y.Z to preserve the legacy GitHub Latest route."
+        "sha256": "7cf1d5ee4643c622868b22d90c439580c24562abe78e54aff8e8e8a6251d4307"
       },
       "contributors": [
         {

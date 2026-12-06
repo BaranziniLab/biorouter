@@ -136,7 +136,7 @@
         "gptr"
       ],
       "github": "https://github.com/Broccolito/gptr",
-      "download": "https://github.com/Broccolito/gptr/releases/download/bridge-v1.5.0/gptr.brxt",
+      "download": "https://github.com/Broccolito/gptr/releases/download/v1.5.0/gptr.brxt",
       "filename": "gptr.brxt",
       "license": "Apache-2.0",
       "privacy": "public",
