@@ -44,6 +44,8 @@ import {
 import * as catalogCheck from './check-catalog.mjs';
 import { CURATED_BY, DEFAULT_SIMILARITY_THRESHOLD, creditLine, lookalikeScores, ruleD1, ruleD3 } from './lib/catalog-rules.mjs';
 import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCredits } from './lib/credits.mjs';
+import { additionCommits } from './lib/app-skill-addition.mjs';
+import { withoutCrossKindBaseline } from './lib/mirror-baseline.mjs';
 import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
@@ -925,6 +927,73 @@ test('check-catalog rejects a held row in the mirror without an upstream checkou
   }
 });
 
+// ---- cross-kind baseline entries (lib/mirror-baseline.mjs) --------------------
+// biorouter-skills accepts some failures between its catalog and the app
+// catalogs it pins (cross_kind entries). The mirror leaves them out, and the
+// check here has to pass on the app's own catalogs.
+
+test('the cross-kind projection keeps a catalog without such entries byte for byte', () => {
+  assert.equal(withoutCrossKindBaseline(catalogText(2)), catalogText(2));
+  const loose = '{"format": 2, "baseline_violations": [{"rule": "D1", "subject": "job:x", "wp": "WP-99"}], "items": []}\n';
+  assert.equal(withoutCrossKindBaseline(loose), loose);
+  const both = { format: 2, baseline_violations: [
+    { rule: 'D1', subject: 'job:x', wp: 'WP-99' },
+    { rule: 'G1', subject: 'owner:x.y', wp: 'WP-98', cross_kind: true },
+  ], items: [] };
+  assert.equal(
+    withoutCrossKindBaseline(JSON.stringify(both)),
+    `${JSON.stringify({ ...both, baseline_violations: [both.baseline_violations[0]] }, null, 2)}\n`
+  );
+});
+
+test('sync and the mirror comparison leave out the cross-kind baseline entries of a skills commit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'cross-kind-baseline-'));
+  try {
+    const { repo, commit } = skillsRepo(root);
+    const landing = landingCopy(root);
+    for (const f of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', f), join(landing, 'catalog', f));
+    const own = { rule: 'D1', subject: 'job:fixture.own', wp: 'WP-99', note: 'a failure inside the skills catalog' };
+    const cross = { rule: 'G1', subject: 'owner:fixture.cross', wp: 'W19-G1-OWNER', cross_kind: true, note: 'jobs.json at the pinned app commit has no owner' };
+    const upstream = { format: 2, description: 'test', done_work_packages: [], baseline_violations: [own, cross], items: [] };
+    const upstreamText = `${JSON.stringify(upstream, null, 2)}\n`;
+    const sha = commit({ 'catalog.json': upstreamText, 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'one cross-kind entry');
+    const s = sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
+    assert.equal(s.status, 0, s.stderr);
+    const mirrorPath = join(landing, 'catalog/skills.json');
+    const mirror = readFileSync(mirrorPath, 'utf8');
+    assert.equal(mirroredBytes(mirror), `${JSON.stringify({ ...upstream, baseline_violations: [own] }, null, 2)}\n`);
+
+    const mirrorErrors = () => {
+      const r = spawnSync(
+        process.execPath,
+        [join(SCRIPTS, 'check-catalog.mjs'), '--json', '--catalog', join(landing, 'catalog'), '--skills-repo', repo],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+      );
+      assert.ok(r.status === 0 || r.status === 1, r.stderr);
+      return JSON.parse(r.stdout).errors.filter((e) => e.rule === 'mirror').map((e) => e.subject);
+    };
+    assert.deepEqual(mirrorErrors(), []);
+    // A mirror that kept the upstream bytes, cross-kind entry and all, is not what sync writes.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${upstreamText.slice(2)}`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+    // Nor is one that dropped an entry that is not cross-kind.
+    writeFileSync(mirrorPath, `{\n  "source_commit": "${sha}",\n${JSON.stringify({ ...upstream, baseline_violations: [] }, null, 2).slice(2)}\n`);
+    assert.deepEqual(mirrorErrors(), [`${repo} catalog.json at ${sha}`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the check accepts no cross-kind failure: a skill-owned required job that jobs.json leaves unowned fails G1', () => {
+  const catalogs = clone(CATALOGS);
+  const job = catalogs.jobs.required.find((r) => r.owner &&
+    catalogs.skills.items.some((s) => s.id === r.owner && s.status === 'active' && s.job === r.job));
+  assert.ok(job, 'a required job is owned by an active skill');
+  job.owner = null;
+  job.planned = 'fixture';
+  assert.ok(failsAt(check({ catalogs }), 'G1', `owner:${job.job}`));
+});
+
 // ---- PV16: the extension repositories (opt-in, --remote-repos) ---------------
 // The fixtures under fixtures/pv16/ are what the BRXT adapter kit's renderer
 // (brxt_kit/provenance.py) writes for three synthetic rows
@@ -1249,9 +1318,10 @@ test('a pinned app addition copies only its row and verifies both source catalog
   };
   const baseCommit = commit({ 'catalog.json': serialize(base), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'base');
   const addCommit = commit({ 'catalog.json': serialize(supplement) }, 'addition with unrelated changes');
-  const pin = { format: 1, id, commit: addCommit, version: added.version, sha256 };
+  const pin = { id, commit: addCommit, version: added.version, sha256 };
   const pinFile = join(dir, 'app-skill-addition.json');
-  writeFileSync(pinFile, serialize(pin));
+  const writePins = (...pins) => writeFileSync(pinFile, serialize({ format: 2, additions: pins }));
+  writePins(pin);
   const syncBase = (sha = baseCommit) => sync('--skills-repo', repo, '--commit', sha, '--mirror-only', '--landing-dir', landing);
   const run = syncBase();
   assert.equal(run.status, 0, run.stderr);
@@ -1296,21 +1366,128 @@ test('a pinned app addition copies only its row and verifies both source catalog
   rmSync(missingSupplement);
   assert.match(mirrorErrors(checkRemote()).at(0)?.message ?? '', /HTTP 404/);
 
-  const heldOverlap = catalogCheck.compareMirror('base', serialize(base), mirror, [id], pin, serialize(supplement));
+  const heldOverlap = catalogCheck.compareMirror('base', serialize(base), mirror, [id], [pin], new Map([[addCommit, serialize(supplement)]]));
   assert.match(heldOverlap.find((error) => error.subject === `addition:${id}`)?.message ?? '', /held by the app/);
 
   const baseCollision = syncBase(addCommit);
   assert.equal(baseCollision.status, 1);
   assert.match(baseCollision.stderr, /already in the base catalog/);
-  writeFileSync(pinFile, serialize({ ...pin, sha256: 'b'.repeat(64) }));
+  writePins({ ...pin, sha256: 'b'.repeat(64) });
   const wrongHash = syncBase();
   assert.equal(wrongHash.status, 1);
   assert.match(wrongHash.stderr, /matching the pinned release/);
-  writeFileSync(pinFile, serialize({ ...pin, commit: 'main' }));
+  writePins({ ...pin, commit: 'main' });
   const mutablePin = syncBase();
   assert.equal(mutablePin.status, 1);
-  assert.match(mutablePin.stderr, /must pin one skill/);
+  assert.match(mutablePin.stderr, /must pin each skill by id, commit, version and SHA-256/);
+  writePins({ ...pin, note: 'an extra key' });
+  assert.match(syncBase().stderr, /must pin each skill by id, commit, version and SHA-256/);
+  writePins(pin, pin);
+  const twice = syncBase();
+  assert.equal(twice.status, 1);
+  assert.match(twice.stderr, /pins fixture-app-addition twice/);
+  for (const doc of [{ format: 1, ...pin }, { format: 2, additions: [] }, { format: 2, additions: [pin], description: 'x' }]) {
+    writeFileSync(pinFile, serialize(doc));
+    const refused = syncBase();
+    assert.equal(refused.status, 1, JSON.stringify(doc));
+    assert.match(refused.stderr, /must be \{"format": 2, "additions": \[\.\.\.\]\} with at least one pinned skill/);
+  }
   assert.equal(readFileSync(mirrorPath, 'utf8'), mirror);
+});
+
+test('several pinned additions keep file order, read each commit once and link credits to their own commit', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'app-skill-additions-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { repo, commit } = skillsRepo(root);
+  const landing = landingCopy(root);
+  const dir = join(landing, 'catalog');
+  for (const name of ['extensions.json', 'jobs.json']) cpSync(join(LANDING, 'catalog', name), join(dir, name));
+
+  const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
+  const row = (id, version, hex) => ({
+    id,
+    display_name: id,
+    category: 'core',
+    status: 'active',
+    source: { origin: 'in-house' },
+    licence: 'MIT',
+    version,
+    release: { tag: `skill-${id}`, asset: `${id}.zip`, sha256: hex.repeat(64) },
+  });
+  const baseRow = row('fixture-base', '1.0.0', 'a');
+  const first = row('fixture-first', '1.0.1', 'b');
+  const second = row('fixture-second', '2.0.0', 'c');
+  const third = row('fixture-third', '1.2.0', 'd');
+  const base = { format: 2, description: 'base', items: [baseRow] };
+  // One later commit carries the first row; a second carries the other two, a
+  // changed base row and an unpublished row that is not pinned.
+  const early = { format: 2, description: 'early', items: [baseRow, first] };
+  const late = {
+    format: 2,
+    description: 'late',
+    items: [{ ...baseRow, licence: 'Apache-2.0' }, { ...first, version: '1.0.2' }, second, third, row('fixture-unpinned', '0.1.0', 'e')],
+  };
+  const baseCommit = commit({ 'catalog.json': serialize(base), 'scripts/lib/catalog-rules.mjs': RULES_TEXT }, 'base');
+  const earlyCommit = commit({ 'catalog.json': serialize(early) }, 'early');
+  const lateCommit = commit({ 'catalog.json': serialize(late) }, 'late');
+  const pin = (r, sha) => ({ id: r.id, commit: sha, version: r.version, sha256: r.release.sha256 });
+  // File order, not commit order: the late pair comes first, and the early row last.
+  const pins = [pin(third, lateCommit), pin(first, earlyCommit), pin(second, lateCommit)];
+  writeFileSync(join(dir, 'app-skill-addition.json'), serialize({ format: 2, additions: pins }));
+  const run = sync('--skills-repo', repo, '--commit', baseCommit, '--mirror-only', '--landing-dir', landing);
+  assert.equal(run.status, 0, run.stderr);
+  const mirrorPath = join(dir, 'skills.json');
+  const mirror = readFileSync(mirrorPath, 'utf8');
+  assert.equal(mirror, serialize({ source_commit: baseCommit, ...base, items: [baseRow, third, first, second] }));
+
+  const catalogs = loadCatalogs(dir);
+  assert.deepEqual(catalogs.skills.appAdditions, pins);
+  assert.deepEqual(additionCommits(pins), [lateCommit, earlyCommit]);
+  const credits = buildCredits(catalogs);
+  assert.equal(credits.skills_commit, baseCommit);
+  assert.deepEqual(credits.skills[baseRow.id], buildCredits({ skills: { source_commit: baseCommit, ...base } }).skills[baseRow.id]);
+  for (const [r, sha] of [[first, earlyCommit], [second, lateCommit], [third, lateCommit]]) {
+    assert.ok(credits.skills[r.id].record.includes(`/blob/${sha}/`), r.id);
+  }
+
+  const remoteDir = join(root, 'remote-catalogs');
+  mkdirSync(remoteDir);
+  for (const [sha, doc] of [[baseCommit, base], [earlyCommit, early], [lateCommit, late]]) {
+    writeFileSync(join(remoteDir, `${sha}.json`), serialize(doc));
+  }
+  const args = ['--json', '--catalog', dir];
+  const checkLocal = () => spawnSync(
+    process.execPath, [join(SCRIPTS, 'check-catalog.mjs'), ...args, '--skills-repo', repo],
+    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+  );
+  const checkRemote = () => cliWithFakeFetchEnv({ PV16_FAKE_FETCH_CATALOGS: remoteDir }, 'mirror', ...args, '--remote');
+  const mirrorErrors = (result) => {
+    assert.ok(result.stdout, result.stderr);
+    return JSON.parse(result.stdout).errors.filter((error) => error.rule === 'mirror');
+  };
+  assert.deepEqual(mirrorErrors(checkLocal()), []);
+  const remote = checkRemote();
+  assert.deepEqual(mirrorErrors(remote), []);
+  const requested = remote.urls.filter((url) => url.endsWith('/catalog.json')).map((url) => url.split('/').at(-2));
+  assert.deepEqual(requested, [baseCommit, lateCommit, earlyCommit], 'the base, then each addition commit once');
+
+  // A row moved out of file order no longer matches what the pins give.
+  writeFileSync(mirrorPath, serialize({ source_commit: baseCommit, ...base, items: [baseRow, first, third, second] }));
+  for (const checkSource of [checkLocal, checkRemote]) {
+    assert.match(mirrorErrors(checkSource()).at(0)?.message ?? '', /skills\.json differs/);
+  }
+  writeFileSync(mirrorPath, mirror);
+
+  // An unreadable commit fails each addition pinned to it, and nothing else.
+  rmSync(join(remoteDir, `${lateCommit}.json`));
+  const missing = mirrorErrors(checkRemote());
+  assert.deepEqual(missing.map((e) => e.subject).sort(), [`addition:${second.id}`, `addition:${third.id}`]);
+  assert.ok(missing.every((e) => /HTTP 404/.test(e.message)));
+
+  // Pinning a version the commit does not carry names that addition.
+  const stale = catalogCheck.compareMirror('base', serialize(base), mirror, [], [pin(first, lateCommit)], new Map([[lateCommit, serialize(late)]]));
+  assert.equal(stale.at(0)?.subject, `addition:${first.id}`);
+  assert.match(stale.at(0)?.message ?? '', /must have one active row matching the pinned release/);
 });
 
 // A default run (no --skills-repo, no --remote) has one check on the added row:
@@ -1332,13 +1509,18 @@ function pinnedCatalog(t) {
   cpSync(join(LANDING, 'catalog'), dir, { recursive: true });
   const serialize = (doc) => `${JSON.stringify(doc, null, 2)}\n`;
   const skills = JSON.parse(readFileSync(join(dir, 'skills.json'), 'utf8'));
-  const committed = CATALOGS.skills.appAddition;
+  const pins = CATALOGS.skills.appAdditions ?? [];
+  const committed = pins[0];
   const row = skills.items.find((r) => (committed
     ? r.id === committed.id
     : r.status === 'active' && r.version && r.release?.sha256 && r.release.tag === `skill-${r.id}` && r.release.asset === `${r.id}.zip`));
   assert.ok(row, 'the committed skills catalog has an active row with a release to pin');
-  const pin = committed ?? { format: 1, id: row.id, commit: skills.source_commit, version: row.version, sha256: row.release.sha256 };
-  const writePin = (p) => writeFileSync(join(dir, 'app-skill-addition.json'), serialize(p));
+  const pin = committed ?? { id: row.id, commit: skills.source_commit, version: row.version, sha256: row.release.sha256 };
+  // The other committed pins stay as they are; only this one changes.
+  const writePin = (p) => writeFileSync(
+    join(dir, 'app-skill-addition.json'),
+    serialize({ format: 2, additions: committed ? pins.map((x) => (x.id === pin.id ? p : x)) : [p] })
+  );
   const writeRows = (...rows) => {
     const items = skills.items.flatMap((r) => (r.id === pin.id ? rows : [r]));
     writeFileSync(join(dir, 'skills.json'), serialize({ ...skills, items }));
@@ -1356,7 +1538,7 @@ const otherHex = (hex) => `${hex[0] === '0' ? '1' : '0'}${hex.slice(1)}`;
 test('the default check passes an addition whose committed mirror row matches its pin', (t) => {
   const { dir, pin } = pinnedCatalog(t);
   const catalogs = loadCatalogs(dir);
-  assert.deepEqual(catalogs.skills.appAddition, pin);
+  assert.deepEqual(catalogs.skills.appAdditions.find((a) => a.id === pin.id), pin);
   assert.deepEqual(check({ catalogs }).errors.map((e) => `[${e.rule}] ${e.subject}: ${e.message}`), []);
 });
 
@@ -1408,7 +1590,7 @@ test('PV16 is opt-in: a default run fetches nothing, --remote fetches only the m
   assert.deepEqual(plain.urls, []);
   const remote = cliWithFakeFetch('mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.urls.length, CATALOGS.skills.appAddition ? 3 : 2);
+  assert.equal(remote.urls.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length);
   assert.ok(remote.urls.every((u) => u.startsWith('https://raw.githubusercontent.com/BaranziniLab/biorouter-skills/')));
   assert.doesNotMatch(remote.stdout, /PV16/);
 });
@@ -1713,7 +1895,7 @@ test('--released-private reads the GitHub API with GITHUB_TOKEN or GH_TOKEN, and
   // The mirror on raw.githubusercontent.com never gets it.
   const remote = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'mirror', '--remote');
   assert.equal(remote.status, 0, remote.stdout + remote.stderr);
-  assert.equal(remote.auth.length, CATALOGS.skills.appAddition ? 3 : 2);
+  assert.equal(remote.auth.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length);
   assert.ok(remote.auth.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), remote.auth.join('\n'));
   // A 403 fails the run, and nothing it prints quotes the token.
   const denied = cliWithFakeFetchEnv({ GITHUB_TOKEN: FAKE_TOKEN }, 'forbidden', '--released-private');
@@ -1885,7 +2067,7 @@ test('the released floor check sends the GitHub token with its API reads only', 
         assert.equal(run.status, 1, run.stdout + run.stderr);
         assert.deepEqual(run.auth.filter(isApi), [`${LATEST_RELEASE_URL} ${mark}`]);
         const others = run.auth.filter((line) => !isApi(line));
-        assert.equal(others.length, CATALOGS.skills.appAddition ? 3 : 2, run.auth.join('\n'));
+        assert.equal(others.length, 2 + additionCommits(CATALOGS.skills.appAdditions).length, run.auth.join('\n'));
         assert.ok(others.every((line) => line.startsWith('https://raw.githubusercontent.com/') && line.endsWith(' none')), others.join('\n'));
         assert.ok(!(run.stdout + run.stderr).includes(FAKE_TOKEN));
       }
