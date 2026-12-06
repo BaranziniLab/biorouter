@@ -240,7 +240,9 @@ test('an extension entry links its NOTICE at its release tag and has no full rec
 test('an extension built from a folder of its repository links the NOTICE in that folder', () => {
   // gptr Agent lives in the gptr package repository from 1.3.1, under mcp-bridge/;
   // that tag has no NOTICE at the repository root.
-  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { gptr: 'mcp-bridge/NOTICE', gptragent: 'mcp-bridge/NOTICE' });
+  // The gptragent row and its entry left with its listing (owner decision 2026-12-06).
+  assert.deepEqual({ ...EXTENSION_NOTICE_PATHS }, { gptr: 'mcp-bridge/NOTICE' });
+  assert.equal(buildCredits(CATALOGS).extensions.gptragent, undefined);
   const row = CATALOGS.extensions.items.find((r) => r.id === 'gptr');
   assert.equal(row.repository, 'Broccolito/gptr');
   assert.equal(
@@ -249,7 +251,7 @@ test('an extension built from a folder of its repository links the NOTICE in tha
   );
   // Every other extension keeps its NOTICE at the root, at its own release tag.
   for (const [id, entry] of Object.entries(buildCredits(CATALOGS).extensions)) {
-    if (id === 'gptr' || id === 'gptragent' || entry.licence_files === null) continue;
+    if (id === 'gptr' || entry.licence_files === null) continue;
     assert.match(entry.licence_files, /^https:\/\/github\.com\/[^/]+\/[^/]+\/blob\/[^/]+\/NOTICE$/, id);
   }
 });

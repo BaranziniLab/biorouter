@@ -5061,43 +5061,6 @@
       "licence_files": "https://github.com/BaranziniLab/biorouter-public-bio-databases/blob/v0.2.1/NOTICE",
       "record": null
     },
-    "gptragent": {
-      "status": "superseded_by:gptr",
-      "origin": "in-house",
-      "line": "Made by the Baranzini Lab (Wanjun Gu, UCSF).",
-      "summary": "Original work of the Baranzini Lab.",
-      "licence": "Apache-2.0",
-      "sources": [
-        {
-          "name": "gptr",
-          "url": "https://github.com/Broccolito/gptr",
-          "pin": "version >=1.0",
-          "licence": "Apache-2.0",
-          "credit": "Baranzini Lab (Wanjun Gu, UCSF)",
-          "people": [],
-          "use": [
-            "dependency"
-          ],
-          "what": "the person's own gptr R package, reached over its MCP endpoint; not bundled",
-          "owner": "lab",
-          "via": []
-        }
-      ],
-      "ideas": [],
-      "data_and_services": [],
-      "people": [
-        {
-          "name": "Wanjun Gu",
-          "affiliation": "Baranzini Lab, UCSF",
-          "role": "author"
-        }
-      ],
-      "written_for_biorouter": [],
-      "earlier": [],
-      "moved_to": "gptr",
-      "licence_files": "https://github.com/Broccolito/gptr/blob/v1.3.1/mcp-bridge/NOTICE",
-      "record": null
-    },
     "gptr": {
       "status": "active",
       "origin": "in-house",
