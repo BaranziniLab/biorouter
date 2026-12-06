@@ -790,6 +790,35 @@
       "license": "Apache-2.0 AND MIT AND BSD-3-Clause"
     },
     {
+      "id": "sql-duckdb-analytics",
+      "name": "SQL and DuckDB Analytics",
+      "category": "Core",
+      "type": "User-invocable · /sql-duckdb-analytics",
+      "description": "Answer questions about local Parquet, CSV, TSV, JSON and Excel files with DuckDB SQL: read a file's shape first, run one read-only query at a time inside a locked sandbox, send large results to a file, and read the query plan when it is slow. Includes portable SQL patterns and notes for T-SQL users working with OMOP and CDW exports.",
+      "tags": [
+        "SQL",
+        "DuckDB",
+        "Parquet"
+      ],
+      "keywords": [
+        "sql-duckdb-analytics",
+        "duckdb",
+        "sql",
+        "parquet",
+        "csv",
+        "excel",
+        "query-plan",
+        "file-conversion",
+        "t-sql",
+        "omop",
+        "cdw",
+        "read-only"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-sql-duckdb-analytics/sql-duckdb-analytics.zip",
+      "filename": "sql-duckdb-analytics.zip",
+      "license": "Apache-2.0 AND MIT"
+    },
+    {
       "id": "statistical-modeling-bayes",
       "name": "Statistical Modeling and Bayes",
       "category": "Core",
@@ -2843,6 +2872,34 @@
       ],
       "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-spreadsheet-audit/spreadsheet-audit.zip",
       "filename": "spreadsheet-audit.zip",
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "office-toolkit",
+      "name": "Office Toolkit",
+      "category": "Core",
+      "type": "Auto-applied",
+      "description": "Read-only checks of Word, Excel, PowerPoint and PDF files before they are opened, edited or shared: macros, ActiveX, embedded objects, external links and templates, fields and formulas that call out, tracked changes, comments, hidden content, properties and package damage. The redline check compares tracked changes and supported Word content. The PDF check lists JavaScript, actions, embedded files, forms, encryption and unapplied redactions. Starts no program and contacts no network.",
+      "tags": [
+        "Office",
+        "PDF",
+        "Document Safety"
+      ],
+      "keywords": [
+        "office-toolkit",
+        "docx",
+        "xlsx",
+        "pptx",
+        "pdf",
+        "macros",
+        "external-links",
+        "tracked-changes",
+        "redline",
+        "hidden-content",
+        "document-safety"
+      ],
+      "download": "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-office-toolkit/office-toolkit.zip",
+      "filename": "office-toolkit.zip",
       "license": "Apache-2.0"
     },
     {

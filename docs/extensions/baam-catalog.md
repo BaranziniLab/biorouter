@@ -1,7 +1,7 @@
 # The BAAM catalog
 
 > **What this is.** How the tracking system behind BAAM (the Biorouter AI Agent Marketplace) works: the catalog files in `landing/catalog/`, the files generated from them (the declarations channel among them), the checks that hold them to the page, and how to add, update, merge, retire or rename an extension or a skill.
-> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04. 66 extension rows (28 active) and 186 skill rows (174 active), both catalogs in format 2.
+> **Status:** Current. Added 2026-11-22 with the BAAM refresh; provenance records added 2026-11-28; the declarations channel added 2026-12-03; the released floor check added 2026-12-04; several pinned skill additions added 2026-12-05. 67 extension rows (28 active) and 199 skill rows (186 active), both catalogs in format 2.
 > **Audience:** anyone who changes a BAAM card, releases an extension or a skill, or reviews such a change.
 
 ## Why there is a catalog

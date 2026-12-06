@@ -21573,6 +21573,153 @@
       "moved_to": null,
       "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/4e01ff2cbc95c6656038e2da5d2394197f0ddf9e/literature-landscape-review/LICENSE-UPSTREAM",
       "record": "https://github.com/BaranziniLab/biorouter-skills/blob/4e01ff2cbc95c6656038e2da5d2394197f0ddf9e/README.md#provenance-and-credits"
+    },
+    "office-toolkit": {
+      "status": "active",
+      "origin": "adapted",
+      "line": "Adapted from Anthropic Agent Skills (docx and xlsx validators) by Anthropic, PBC (Apache-2.0) and 1 more.",
+      "summary": "Includes text or code from the sources below, changed for Biorouter. Their licences and copyright lines ship with it.",
+      "licence": "Apache-2.0",
+      "sources": [
+        {
+          "name": "Anthropic Agent Skills (docx and xlsx validators)",
+          "url": "https://github.com/anthropics/skills",
+          "pin": "commit e4bb5d9",
+          "licence": "Apache-2.0",
+          "credit": "Anthropic, PBC",
+          "people": [
+            "Peter Lai",
+            "Keith Lazuka"
+          ],
+          "use": [
+            "code"
+          ],
+          "what": "the package, Word and PowerPoint checks of the validators, the redline comparison of redlining.py and the cached error scan of recalc.py, rewritten for the Python standard library on an in-memory package in scripts/_ooxml.py, scripts/office_check.py and scripts/redline_check.py",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "AIPOCH Open Science (pptx-generation)",
+          "url": "https://github.com/aipoch/open-science",
+          "pin": "commit d50562b",
+          "licence": "Apache-2.0",
+          "credit": "AIPOCH",
+          "people": [
+            "cyj1116"
+          ],
+          "use": [
+            "code"
+          ],
+          "what": "the off-slide shape, small font and placeholder text checks of lint_pptx, rewritten for the Python standard library on the slide XML in scripts/office_check.py",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [
+        {
+          "name": "OpenWork workbook reader (different-ai/openwork)",
+          "url": "https://github.com/different-ai/openwork",
+          "credit": "Different AI, Inc.",
+          "people": [
+            "ben",
+            "Pooja Gosika",
+            "Suvrakamal Das",
+            "Jalil"
+          ],
+          "what": "the idea of hard caps on sheets, cells and output while a workbook is read, the report of hidden sheets and the 31-character sheet name limit, behind the limits and sheet checks of scripts/office_check.py",
+          "cite": null
+        },
+        {
+          "name": "PDF skill of anthropics/skills",
+          "url": "https://github.com/anthropics/skills",
+          "credit": "Anthropic, PBC",
+          "people": [
+            "Keith Lazuka",
+            "ant-andi"
+          ],
+          "what": "the idea of listing a PDF's form fields before it is filled, behind the form field count of scripts/pdf_check.py",
+          "cite": null
+        },
+        {
+          "name": "inspect_pdf of aipoch/open-science (pdf-generation)",
+          "url": "https://github.com/aipoch/open-science",
+          "credit": "AIPOCH",
+          "people": [
+            "cyj1116"
+          ],
+          "what": "the idea of reporting encryption, the form field count and fonts without an embedded program, behind those checks of scripts/pdf_check.py",
+          "cite": null
+        }
+      ],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "adapted it for Biorouter and wrote its PDF check, tests and SKILL.md"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": null,
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/046149b7a0d64a45780b32dd5bc0ef6ff44620e1/office-toolkit/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/046149b7a0d64a45780b32dd5bc0ef6ff44620e1/README.md#provenance-and-credits"
+    },
+    "sql-duckdb-analytics": {
+      "status": "active",
+      "origin": "adapted",
+      "line": "Adapted from duckdb-skills (read-file, query, convert-file) by Stichting DuckDB Foundation (MIT) and 1 more.",
+      "summary": "Includes text or code from the sources below, changed for Biorouter. Their licences and copyright lines ship with it.",
+      "licence": "Apache-2.0 AND MIT",
+      "sources": [
+        {
+          "name": "duckdb-skills (read-file, query, convert-file)",
+          "url": "https://github.com/duckdb/duckdb-skills",
+          "pin": "commit 7feda8e",
+          "licence": "MIT",
+          "credit": "Stichting DuckDB Foundation",
+          "people": [
+            "Carlo Piovesan",
+            "guillesd"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "skills/read-file, skills/query and skills/convert-file at 7feda8e: the read-the-shape-first routine, the size check before printing, the Friendly SQL shortcut list, the allowed-folder and locked-configuration settings and the format conversion table, rewritten in new wording for local files only as this item's SKILL.md and references, with no upstream SKILL.md copied",
+          "owner": "external",
+          "via": []
+        },
+        {
+          "name": "sql-queries and write-query",
+          "url": "https://github.com/anthropics/knowledge-work-plugins",
+          "pin": "commit 5e504ae",
+          "licence": "Apache-2.0",
+          "credit": "Anthropic PBC",
+          "people": [
+            "Matt Piccolella"
+          ],
+          "use": [
+            "text"
+          ],
+          "what": "data/skills/sql-queries and data/skills/write-query at 5e504ae: the request breakdown, one CTE per step, filter early, the window-function and conditional-count patterns and the dialect difference list, rewritten in new wording for DuckDB over local files and for T-SQL users as references/sql-patterns.md and references/tsql-notes-omop-cdw.md",
+          "owner": "external",
+          "via": []
+        }
+      ],
+      "ideas": [],
+      "data_and_services": [],
+      "people": [
+        {
+          "name": "Wanjun Gu",
+          "affiliation": "Baranzini Lab, UCSF",
+          "role": "adapted it for Biorouter"
+        }
+      ],
+      "written_for_biorouter": [],
+      "earlier": [],
+      "moved_to": null,
+      "licence_files": "https://github.com/BaranziniLab/biorouter-skills/blob/046149b7a0d64a45780b32dd5bc0ef6ff44620e1/sql-duckdb-analytics/LICENSE-UPSTREAM",
+      "record": "https://github.com/BaranziniLab/biorouter-skills/blob/046149b7a0d64a45780b32dd5bc0ef6ff44620e1/README.md#provenance-and-credits"
     }
   }
 }

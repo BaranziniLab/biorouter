@@ -324,8 +324,8 @@
     {
       "job": "python.sql-duckdb-analytics",
       "why": "SQL analytics on local files with DuckDB",
-      "owner": null,
-      "planned": "next round, native skill"
+      "owner": "sql-duckdb-analytics",
+      "planned": null
     },
     {
       "job": "julia.live-session",

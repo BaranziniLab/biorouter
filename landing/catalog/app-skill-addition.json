@@ -6,6 +6,18 @@
       "commit": "4e01ff2cbc95c6656038e2da5d2394197f0ddf9e",
       "version": "1.0.1",
       "sha256": "06628927a0299661104fad151ccf3958f3abea30519b06e3bb58982e57363244"
+    },
+    {
+      "id": "office-toolkit",
+      "commit": "046149b7a0d64a45780b32dd5bc0ef6ff44620e1",
+      "version": "1.0.0",
+      "sha256": "5bda00176db8e2af1edb965ed3c6c803284460c92249c38ac25fdaf3d811d10d"
+    },
+    {
+      "id": "sql-duckdb-analytics",
+      "commit": "046149b7a0d64a45780b32dd5bc0ef6ff44620e1",
+      "version": "1.0.1",
+      "sha256": "165142efab4f5c402b3a2ca5d25dbfe9a2d0cc2851a4d619b23d73c4af803e10"
     }
   ]
 }
