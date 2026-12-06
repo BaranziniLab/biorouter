@@ -354,7 +354,8 @@ only, which is what the dispatch endpoint needs; `GITHUB_TOKEN` may start the ru
   of the two runs replaces the earlier one. The run that goes ahead deploys the newest `main`.
 - Never re-run a failed `deploy` in place. The rerun uploads a second `github-pages` artifact
   into the same run and `deploy-pages` refuses a run with two (all three such reruns on
-  2026-12-05 and 2026-12-06 UTC failed that way). Dispatch the workflow instead, leaving `retry_attempt` at 0.
+  2026-12-05 and 2026-12-06 UTC failed that way). Dispatch the workflow instead, leaving
+  `retry_attempt` at 0.
 
 ## Required checks and the gate jobs
 
