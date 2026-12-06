@@ -37,4 +37,5 @@ export const KEY_PASTE_COPY = {
     'A message is saved in the chat and its exports, and the model reads it. Ask the chat to ' +
     'set up the provider and type the key into its card instead.',
   sendAnyway: 'Send anyway',
+  saveAnyway: 'Save anyway',
 } as const;

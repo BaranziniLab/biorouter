@@ -2464,6 +2464,31 @@ export default function ChatInput({
     }
   };
 
+  // Models PR 4, decision 8: a message holding a provider key shape waits for the person's
+  // Send anyway, on every way the composer sends what it holds: Send and Enter, the queue a
+  // send joins while a turn runs, and a steer (Cmd/Ctrl+Enter). The text they allowed is
+  // remembered, so a changed message asks again, and Send anyway repeats the send it held
+  // (`keyPasteHeldSteerRef` says whether that was a steer).
+  const [keyPasteWarning, setKeyPasteWarning] = useState<string | null>(null);
+  const keyPasteAllowedRef = useRef<string | null>(null);
+  const keyPasteHeldSteerRef = useRef(false);
+  useEffect(() => {
+    setKeyPasteWarning(null);
+  }, [displayValue]);
+
+  /** True, with the warning raised, when `text` holds a key shape the person has not allowed. */
+  const holdForKeyShape = useCallback((text: string, steering: boolean): boolean => {
+    const shape = apiKeyShapeIn(text);
+    if (shape && keyPasteAllowedRef.current !== text) {
+      keyPasteHeldSteerRef.current = steering;
+      setKeyPasteWarning(shape);
+      return true;
+    }
+    keyPasteAllowedRef.current = null;
+    setKeyPasteWarning(null);
+    return false;
+  }, []);
+
   // Helper function to handle interruption and queue logic when loading
   // Every path that stops a running turn goes through `stopAck.trigger` rather
   // than calling `onStop` directly, so the hard interrupt is confirmed the same
@@ -2474,6 +2499,10 @@ export default function ChatInput({
   const handleInterruptionAndQueue = () => {
     if (!isLoading || !hasSubmittableContent) {
       return false;
+    }
+    // A queued message is sent later without the composer, so its key shape is asked now.
+    if (holdForKeyShape(displayValue.trim(), false)) {
+      return true;
     }
 
     const imageAttachments: UserAttachment[] = currentModelSupportsVision
@@ -2669,6 +2698,9 @@ export default function ChatInput({
     if (!text || pastedImages.length > 0 || allDroppedFiles.length > 0) {
       return false;
     }
+    if (holdForKeyShape(text, true)) {
+      return true;
+    }
     steerText(text, undefined, mapDictatedSpans(releaseComposerText('steer'), displayValue, text));
     setDisplayValue('');
     setValue('');
@@ -2680,6 +2712,7 @@ export default function ChatInput({
     allDroppedFiles.length,
     steerText,
     releaseComposerText,
+    holdForKeyShape,
   ]);
 
   /** BR-61: send a queued message into the running turn without stopping it. */
@@ -2789,14 +2822,6 @@ export default function ChatInput({
         pastedImages.some((img) => img.filePath && !img.error && !img.isLoading)) ||
       allDroppedFiles.some(canSendDroppedFile));
 
-  // Models PR 4, decision 8: a message holding a provider key shape waits for the person's
-  // Send anyway. The text they allowed is remembered, so a changed message asks again.
-  const [keyPasteWarning, setKeyPasteWarning] = useState<string | null>(null);
-  const keyPasteAllowedRef = useRef<string | null>(null);
-  useEffect(() => {
-    setKeyPasteWarning(null);
-  }, [displayValue]);
-
   const performSubmit = useCallback(
     (text?: string) => {
       const validPastedImages = pastedImages.filter(
@@ -2852,13 +2877,9 @@ export default function ChatInput({
 
       let textToSend = text ?? displayValue.trim();
 
-      const keyShape = apiKeyShapeIn(textToSend);
-      if (keyShape && keyPasteAllowedRef.current !== textToSend) {
-        setKeyPasteWarning(keyShape);
+      if (holdForKeyShape(textToSend, false)) {
         return;
       }
-      keyPasteAllowedRef.current = null;
-      setKeyPasteWarning(null);
 
       // Append non-image file paths to the text prompt
       if (nonImageFilePaths.length > 0) {
@@ -2994,6 +3015,7 @@ export default function ChatInput({
       openCrew,
       setLocalDroppedFiles,
       takeBack,
+      holdForKeyShape,
     ]
   );
 
@@ -3710,7 +3732,7 @@ export default function ChatInput({
               className="h-auto px-0 text-supporting"
               onClick={() => {
                 keyPasteAllowedRef.current = displayValue.trim();
-                performSubmit();
+                latestEnterRef.current(keyPasteHeldSteerRef.current);
               }}
             >
               {KEY_PASTE_COPY.sendAnyway}
