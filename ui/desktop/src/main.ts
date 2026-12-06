@@ -4430,7 +4430,7 @@ function deliverPendingAnywhereSettings(win: BrowserWindow) {
   )
     return;
   anywhereSettingsPendingNavigation.delete(win.id);
-  win.webContents.send('set-view', 'settings', 'dictation');
+  win.webContents.send('set-view', 'models', 'dictation');
 }
 
 async function openAnywhereSettings() {
@@ -4705,7 +4705,7 @@ async function startAnywhere(
       reason: availability === 'no-model' ? 'no-model' : 'policy',
     });
     if (availability === 'no-model' && !quiet?.(generation))
-      void showAnywhereReview('Set up a speech model in Settings > Models > Speech models.');
+      void showAnywhereReview('Set up a speech model in Models > Speech models.');
     return false;
   }
   if (frontAsked) {
@@ -5949,7 +5949,7 @@ ipcMain.handle('dictation:open-mic-settings', async (event) => {
   return true;
 });
 
-// Settings > Models > Speech models: Show in Finder, or Show in Explorer (DD-66). Only for a
+// Models > Speech models: Show in Finder, or Show in Explorer (DD-66). Only for a
 // window whose daemon this app started, because an external backend's folder is on another
 // computer. The renderer's `status.models_dir` is a hint and nothing more: main derives this
 // account's folder itself, by the daemon's rule, and creates and opens that folder only when the
@@ -9048,7 +9048,8 @@ function buildApplicationMenu() {
         {
           label: 'Switch Model…',
           click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'settings', 'models');
+            // The Models page (models page design PR 2), where the default model is changed.
+            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'models');
           },
         },
         {

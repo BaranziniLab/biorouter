@@ -128,7 +128,7 @@ export function institutionLabel(institution: AffiliationInstitution): string {
 }
 
 /** `"A"`, `"A and B"`, `"A, B and C"` — a list a person reads, mirroring `join_and`. */
-function joinAnd(parts: string[]): string {
+export function joinAnd(parts: string[]): string {
   if (parts.length === 0) return '';
   if (parts.length === 1) return parts[0];
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;

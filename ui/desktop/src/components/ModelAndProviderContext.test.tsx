@@ -550,7 +550,7 @@ describe('ModelAndProviderProvider announces the binding it just wrote', () => {
   });
 
   /**
-   * The app-wide picker (Settings → Models, Settings → Providers) passes
+   * The app-wide picker (Models > In use, the provider page) passes
    * `sessionId = null` and writes no row at all — which is exactly why an
    * existing chat goes on running its own model after such a switch, and why the
    * composer must say so. Nothing to announce here either.
@@ -595,7 +595,7 @@ describe('ModelAndProviderProvider user-proof refusal', () => {
     "switch it to 'llamacpp' did not come from the model picker, so the chat is unchanged and " +
     'still on its current model. Do not retry — the same call will be refused again. If this ' +
     'task genuinely needs a private model, stop and ask the user to switch this chat to a ' +
-    'private model first — in the desktop app under Settings > Models, or with the model chip ' +
+    'private model first — in the desktop app under Models > In use, or with the model chip ' +
     'in the composer.';
 
   beforeEach(() => {

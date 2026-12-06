@@ -559,7 +559,7 @@ biorouter crew tasks start methods --input ./prompt.txt --allow-posting
 - In a Private workspace, the model must be approved for the workspace's institution, or run locally. See [Agents and chat access](agents-and-chat-access.md).
 - The result ends with a line naming the shared files and the remote work folder files it read, or saying it read none.
 
-The model for Crew tasks is the one the desktop's **Settings** > **Models** > **Crew tasks** row sets, kept for every workspace on this computer:
+The model for Crew tasks is the one the desktop's **Models** > **In use** > **Crew tasks** row sets, kept for every workspace on this computer:
 
 - `defaults show` prints it and where it comes from, such as `Crew tasks start on gpt-5.5 (versa_azure).` or `Crew tasks use your default model for new chats: …`.
 - `defaults set --provider PROVIDER --model MODEL` sets it, and prints ``Crew tasks now start on gpt-5.5 (versa_azure), unless a task names another model.``

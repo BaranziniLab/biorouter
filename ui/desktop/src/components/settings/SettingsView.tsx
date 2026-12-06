@@ -194,8 +194,8 @@ export default function SettingsView({
           rows you are looking at, and the rows explain themselves. The body is the CHAT measure
           (760px), the edge Home, the transcript and the composer share: Settings is a column of
           labelled rows, and width beyond the measure only separates each control from the
-          label it names. The tab names are pinned by daemon copy ("Settings > Models",
-          "Settings > App > Privacy"); never rename them. */}
+          label it names. The tab names are pinned by daemon copy ("Settings > App > Privacy",
+          "Settings > App > Usage"); never rename them. */}
       <Tabs
         ref={tabsRef}
         value={activeTab}

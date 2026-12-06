@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ModelSettingsButtons from './models/subcomponents/ModelSettingsButtons';
+import ModelsSection from './models/ModelsSection';
 import ResetProviderSection from './reset_provider/ResetProviderSection';
 import { DefaultWorkerModelRow } from './models/subcomponents/DefaultWorkerModelRow';
-import { defaultWorkerModelCopy } from './models/copy';
+import { defaultWorkerModelCopy, modelsPageLinkCopy } from './models/copy';
 import ConfigSettings from './config/ConfigSettings';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import {
@@ -103,7 +104,7 @@ afterEach(() => {
   resetProviderSetupAccessForTests();
 });
 
-describe('Settings > Models — Switch models', () => {
+describe('Models > In use — Switch models', () => {
   /**
    * ⚠ Fails against today's code: the button carries no `disabled` and there is
    * no note to find, so a browser user opens the dialog and meets the 409.
@@ -120,14 +121,20 @@ describe('Settings > Models — Switch models', () => {
 
   /**
    * ⚠ **Deliberately still enabled.** Storing a provider's API key is not a
-   * capability write and does not 409, so disabling this too would remove a
-   * capability the browser actually has. The block belongs on the step that is
-   * genuinely refused, and this asserts the change did not over-reach.
+   * capability write and does not 409, so disabling the way to the provider
+   * catalog too would remove a capability the browser actually has. The block
+   * belongs on the step that is genuinely refused, and this asserts the change
+   * did not over-reach. The catalog is the Models page's Chat models section now
+   * (models page design PR 2), reached from Settings by Open Models.
    */
-  it('leaves "Configure providers" reachable, because keys still save', () => {
+  it('leaves the way to the provider catalog reachable, because keys still save', () => {
     browser();
-    render(<ModelSettingsButtons setView={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Configure providers' })).toBeEnabled();
+    const setView = vi.fn();
+    render(<ModelsSection setView={setView} />);
+    const open = screen.getByRole('button', { name: modelsPageLinkCopy.openName });
+    expect(open).toBeEnabled();
+    fireEvent.click(open);
+    expect(setView).toHaveBeenCalledWith('models');
   });
 
   /** The control: passes before and after. */
@@ -149,7 +156,7 @@ describe('Settings > Models — Switch models', () => {
  */
 const RESET_BUTTON = 'Reset provider and model';
 
-describe('Settings > Models — Reset provider and model', () => {
+describe('Settings, Models tab — Reset provider and model', () => {
   /**
    * ⚠ Fails against today's code, which offers the button on every surface.
    * Worth its own case rather than folding into the picker's: this one reaches
@@ -173,7 +180,7 @@ describe('Settings > Models — Reset provider and model', () => {
   });
 });
 
-describe('Settings > Models — Default worker model', () => {
+describe('Models > In use — Default worker model', () => {
   /**
    * The control that is NOT host-managed. The default worker model is not a
    * capability key: a subagent always runs at its chat's privacy tier, and a
@@ -287,7 +294,7 @@ describe('Settings > Configuration editor', () => {
   });
 });
 
-describe('Settings > Models in a browser the daemon admits to provider setup (SD-18)', () => {
+describe('The model controls in a browser the daemon admits to provider setup (SD-18)', () => {
   beforeEach(async () => {
     browser();
     mocks.getProviderSetupAccess.mockResolvedValue({ data: { allowed: true } });

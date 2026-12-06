@@ -81,7 +81,7 @@ export const DICTIONARY_MESSAGES = {
   'MSG-EXPORT-SAVED': 'Saved <file> to <folder>.',
   'MSG-EXPORT-WRITE-FAILED': 'The file could not be written to <folder>. Nothing was saved.',
   // The dictation history (DD-96): the Dictionary page's **History** tab and the **Dictation
-  // history** group in Settings > Models > Speech models. MSG-HISTORY-HOST-TIER to
+  // history** group in Models > Speech models. MSG-HISTORY-HOST-TIER to
   // MSG-HISTORY-NOT-FOUND are also the daemon's own sentences in `routes/dictation_history.rs`.
   'MSG-HISTORY-HELP':
     'Biorouter keeps the text of each dictation, never its audio, on the computer that transcribed it, up to the 5,000 most recent.',
@@ -208,7 +208,7 @@ export const DICTIONARY_LABELS = {
   userGroupEmpty: 'Terms you add show here.',
   reviewAll: 'Review all…',
   /**
-   * The dictionary's options, in **Settings > Models > Speech models** (owner, 2026-11-19:
+   * The dictionary's options, in **Models > Speech models** (owner, 2026-11-19:
    * they left the Dictionary page). The `*Hint` lines are the select menu's muted second lines.
    */
   agentSettings: {
@@ -421,7 +421,7 @@ export const DICTIONARY_LABELS = {
     },
   },
   /**
-   * The **Dictation history** group at the end of **Settings > Models > Speech models** (id
+   * The **Dictation history** group at the end of **Models > Speech models** (id
    * `settings-dictation-history`, deep link `dictation-history`), beside the dictionary's own rows.
    */
   historySettings: {

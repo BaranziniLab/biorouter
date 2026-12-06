@@ -24,7 +24,7 @@ vi.mock('../../api', async () => ({
 
 /**
  * The **Edit your dictionary** links (DD-67): the setup popover offers it once a model is
- * ready, and **Settings > Models > Speech models** always does unless managed policy turns the
+ * ready, and **Models > Speech models** always does unless managed policy turns the
  * dictionary off. Both change the hash route to `/dictionary`, which also opens the sidebar's
  * Components group by the current route rule.
  */

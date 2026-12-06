@@ -146,7 +146,8 @@ fn assert_refused(output: &Output, sentence: &str) {
     );
 }
 
-const MSG_INSTALL_SHELL: &str = "Install the speech model yourself: run this in a terminal, or use Settings > Models > Speech models.";
+const MSG_INSTALL_SHELL: &str =
+    "Install the speech model yourself: run this in a terminal, or use Models > Speech models.";
 
 #[test]
 fn install_refuses_in_an_agent_shell_even_with_yes() {
@@ -165,7 +166,8 @@ fn install_refuses_in_an_agent_shell_even_with_yes() {
     ] {
         assert_refused(&run(root.path(), &args, &agent), MSG_INSTALL_SHELL);
     }
-    let change = "Change speech models yourself: run this in a terminal, or use Settings > Models > Speech models.";
+    let change =
+        "Change speech models yourself: run this in a terminal, or use Models > Speech models.";
     assert_refused(
         &run(root.path(), &["remove", "--yes", SMALL_EN], &agent),
         change,

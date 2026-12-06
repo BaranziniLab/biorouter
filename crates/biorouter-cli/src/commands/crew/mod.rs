@@ -8725,7 +8725,7 @@ fn task_full_access_sentence(server: &str, hosted: Option<&str>) -> String {
 }
 
 /// `defaults show|set|clear` (OW-11): the model Crew tasks start on, kept in the shared
-/// configuration as `CREW_TASK_MODEL`, which the desktop's Settings › Models › Crew tasks row
+/// configuration as `CREW_TASK_MODEL`, which the desktop's Models › In use › Crew tasks row
 /// writes too.
 async fn defaults(api: &Api, command: DefaultsCommand) -> Result<Reply> {
     match command {

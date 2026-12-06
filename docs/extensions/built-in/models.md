@@ -36,7 +36,7 @@ A chat on a public model reads private providers by name and state only: no addr
 | `switch_chat` | The new model, its tier, any institution warning, and a line saying that Biorouter Copilot's and the Biorouter Browser's permission in this chat ends. | The new model answers your next message. A switch a private chat may not make is refused with the same sentence the model menu shows. |
 | `set_default` | The model new chats start on. | Saved for new chats; open chats keep their model. |
 | `set_worker` | The model subagents run on unless a spawn names another, or `clear: true` for the chat's own model. | Saved as the default worker model. |
-| `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Settings > Models > Crew tasks does. |
+| `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Models > In use > Crew task model does. |
 | `remove_provider_key` | The provider and what stops working without its key. | The provider's saved keys are removed from the credential store. |
 
 A model name the agent passes must be one word of at most 200 characters, with no spaces, brackets, commas or quotes; anything else opens no card. One card is open at a time in a chat, and a second change asked for while it is open is refused. If an address changes while a card is open, nothing is changed and the agent says so. If you stop the chat while a card is open, the card closes and nothing is changed. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.

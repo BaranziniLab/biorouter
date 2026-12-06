@@ -595,7 +595,7 @@ fn local_withheld_notice(withheld: usize) -> String {
          strength of what you can see. If the current chat is itself on a private model it \
          can read them with retrieve_memories(category=\"*\", is_global=false); on a public model \
          that call returns the rest and says how many it withheld, and the user would have to \
-         move the chat to a private model (Settings > Models, or the model chip in the composer) \
+         move the chat to a private model (Models > In use, or the model chip in the composer) \
          to see them.\n"
     )
 }
@@ -621,7 +621,7 @@ fn read_withheld_note(withheld: usize) -> String {
          a private (institutional or self-hosted) model, and this chat is not on one. Their \
          categories, tags and contents are not shown and must not be guessed at. Say so rather \
          than presenting the rest as everything; the user can move this chat to a private model \
-         (Settings > Models, or the model chip in the composer) to read them."
+         (Models > In use, or the model chip in the composer) to read them."
     )
 }
 

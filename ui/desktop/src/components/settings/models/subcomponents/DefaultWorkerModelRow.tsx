@@ -59,7 +59,7 @@ const failureText = (failure: unknown) =>
   failure instanceof Error && failure.message ? failure.message : String(failure);
 
 /**
- * Settings › Models › Default model › **Default worker model**: the model a subagent runs on when
+ * Models › In use › **Default worker model**: the model a subagent runs on when
  * the agent names none. "Same as the chat’s model" while it is unset, which is how subagents ran
  * before the setting existed; else the model with its tier mark. **Change…** opens a picker of the
  * configured chat providers with "Same as the chat’s model" first.

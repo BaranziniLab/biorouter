@@ -49,7 +49,7 @@ These variables are needed when using custom endpoints, enterprise deployments, 
 
 ### Default worker model
 
-These variables choose the default worker model: the model a [subagent](../agent-loop/subagents.md#model-control) runs on when the agent names none, typically a lighter or more token-efficient model than the chat's own. Both must be set for it to apply; with either unset, subagents run on the chat's model. A model the agent names for a subagent always wins. The desktop app sets them from **Settings > Models > Default model > Default worker model**, and `biorouter configure` from Settings, then Default Worker Model.
+These variables choose the default worker model: the model a [subagent](../agent-loop/subagents.md#model-control) runs on when the agent names none, typically a lighter or more token-efficient model than the chat's own. Both must be set for it to apply; with either unset, subagents run on the chat's model. A model the agent names for a subagent always wins. The desktop app sets them from **Models > In use > Default worker model**, and `biorouter configure` from Settings, then Default Worker Model.
 
 | Variable | Purpose | Values | Default |
 |----------|---------|---------|---------|
@@ -72,8 +72,7 @@ These variables control biorouter's planning functionality.
 ### Local model providers
 
 The two local providers read these from the environment or from `config.yaml`, and an
-environment variable wins. The provider's settings form (**Settings** > **Models** > **Configure
-providers**) shows only some of them: `OLLAMA_HOST`, `OLLAMA_TIMEOUT` and `OLLAMA_NUM_CTX` for
+environment variable wins. The provider's settings form (**Models** > **Chat models**) shows only some of them: `OLLAMA_HOST`, `OLLAMA_TIMEOUT` and `OLLAMA_NUM_CTX` for
 Ollama, and `LLAMACPP_PORT`, `LLAMACPP_CONTEXT_SIZE`, `LLAMACPP_TIMEOUT`,
 `LLAMACPP_ENABLE_THINKING`, `LLAMACPP_EXTERNAL_HOST` and `LLAMACPP_HF_TOKEN` for Llama Server.
 Set the rest in `config.yaml` or the environment. The form keeps `LLAMACPP_HF_TOKEN` in the

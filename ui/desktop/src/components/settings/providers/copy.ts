@@ -160,6 +160,24 @@ export const providerSetupCopy = {
   ollamaHostHelp:
     'The host address tells Biorouter where to connect; it does not start Ollama. Open Ollama on the computer at that address, then choose Check again.',
   completeCliSetup: 'Complete CLI setup before choosing a model.',
+  /**
+   * The live check could not reach the address (`CheckProviderResponse.unreachable`): the
+   * provider was down, too slow, failed on its own side or was limiting requests, so the check
+   * says nothing about the key. Nothing is saved yet; the person decides (models page design,
+   * PR 2 item 3).
+   */
+  unreachableTitle: (name: string) => `Couldn’t reach ${name}`,
+  unreachable: (name: string) =>
+    `${name} did not answer, so the key was not checked and nothing was saved. Save it anyway, or try again.`,
+  /** The error class the daemon names, as a word: `network`, `server`, `rate_limit`. */
+  unreachableClass: (cls: string) =>
+    cls === 'rate_limit'
+      ? 'It is limiting requests right now.'
+      : cls === 'server'
+        ? 'It failed on its own side.'
+        : 'It could not be reached.',
+  saveAnyway: 'Save anyway',
+  tryAgainAction: 'Try again',
   editCommandPath: 'Edit command path',
   goBack: 'Go back',
   loadingValues: 'Loading configuration values…',

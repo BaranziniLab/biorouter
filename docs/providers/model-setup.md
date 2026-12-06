@@ -9,10 +9,11 @@
 > After each setup, Biorouter runs a real check.
 > **Status:** Proposed (revision 4, 2026-12-05: the third review's findings fixed; see "Changes in
 > revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10 and added
-> local Clef). PR 1, the check service, its routes and the CLI, is built, and so is PR 4, the
-> chat tools; what each does differently from this text is in "What PR 1 built" and "What PR 4
-> built" near the end. PR 3's extractions are built and recorded in
-> [privacy tiers](../security/privacy-tiers.md). PRs 2, 5 and 6 are not built.
+> local Clef). PR 1, the check service, its routes and the CLI, PR 2, the Models page, and PR 4,
+> the chat tools, are built; what each does differently from this text is in "What PR 1 built",
+> "What PR 2 built" and "What PR 4 built" near the end, and the page itself is described in
+> [The Models page](../desktop-ui/models-page.md). PR 3's extractions are built and recorded in
+> [privacy tiers](../security/privacy-tiers.md). PRs 5 and 6 are not built.
 > Line numbers below were read at d178166e0 and drift as the code moves.
 > **Audience:** The maintainer who will approve the plan, and the agents who will build it in the
 > six pull requests listed at the end.
@@ -582,7 +583,8 @@ The page is `ui/desktop/src/components/models/ModelsView.tsx`, on `MainPanelLayo
 
 The header band holds:
 
-- one primary button, **Check all**, which becomes **Stop** while its job runs;
+- one primary button, **Check all**, which becomes **Stop** while any job the page started runs,
+  and stops every one of them;
 - a `⋯` menu with **Add custom provider…** and **Open provider documentation**.
 
 ### Sections
@@ -632,7 +634,8 @@ door by door").
    - A line says a chat's monitors are chosen in that chat's Monitors dialog. That choice stays
      there because of DR-33.
 4. **Speech models.**
-   - `SpeechModelSection` unchanged, with its link to the Dictionary page.
+   - `SpeechModelSection`, with its link to the Dictionary page; each installed model's row has its
+     chip and **Check**.
 
 ### One status vocabulary
 
@@ -1976,7 +1979,7 @@ before and after, with the census anchors intact.
     and posts only after Check anyway; a row without a warning line posts at once;
   - on a browser surface whose operator is Public, a private row shows the app and
     `biorouter models check` line and no Check button;
-  - **Stop** cancels through `/models/checks/{id}/cancel`;
+  - **Stop** cancels every running page job through `/models/checks/{id}/cancel`;
   - a provider modal save ends in a check job for that provider;
   - a `models` change on the catalog feed re-reads without a reload;
   - on a browser surface, install rows show the command and no button.
@@ -2688,6 +2691,42 @@ PR 1 is the service under every surface: `crates/biorouter/src/model_setup/` (`m
 - **No chat starts a check yet.** `CheckJobs::start` takes the chat's session id, which PR 4's
   tools pass; in PR 1 every job names no chat.
 
+## What PR 2 built
+
+PR 2 is the page: `ui/desktop/src/components/models/`, the sidebar row and route, the provider
+catalog's `page` mode, the provider dialog's check before a save, Settings' Models tab slimmed to
+its link row and danger zone, the redirects, and the copy sweep with its guard
+(`modelsCopyGuard.test.ts`). [The Models page](../desktop-ui/models-page.md) describes it. Where it
+differs from the text above:
+
+- **One Check per row, and the fix through the chip.** A set-up row has one **Check**; a row that
+  is not set up keeps the catalog's Configure. **Fix…**, **Details…** and **Sign in…** are not row
+  buttons: the chip's readout card holds the failed or warned step's fix and **Check again**.
+- **A check after a save asks nothing more.** The provider dialog shows `ProviderLine` and its
+  warning beside the address field the person saved, so the check job the save starts does not
+  confirm the address again. A row's own Check still asks when its line warns.
+- **Decision model Install… opens the existing install panel in place**, the one the Monitors
+  dialog and the model picker mount. Rows for decision models that are not installed (Clef) are
+  PR 6.
+- **Speech model rows carry their chip and Check** through `SpeechModelSection`'s `rowSlot`, drawn
+  only on an installed model with no download running. A model that is not installed shows
+  **Install** and no chip, as Check all lists only installed (set-up) speech targets.
+- **The page keeps a list of its check jobs.** A row's Check, a Check again or a dialog's save
+  during Check all starts a second job beside the first, as the daemon allows; Stop cancels every
+  running job, and a row shows the newest job that holds it.
+- **The Model setup capability switch** in Settings › Chat › Capabilities comes with the
+  `models` capability, in PR 4.
+- **The Baseten decision key** is pointed at Models › Chat models, where the Baseten provider row
+  is, since the Decision models section lists installed models and the key belongs to the
+  provider.
+- **The copy guard reads the tracked tree with `git grep`** and allows, beside the danger zone and
+  the records, the dated release reviews under `docs/releases/`, test fixtures (exported
+  transcripts) and this file, which quotes the old place to say what changed.
+- **The sweep also covers the arrow spelling, `Settings → Models`**, which the counts above did
+  not measure: the website pages, the landing pages (`download.html`, `faq.html`,
+  `local-models.html`, `landing-site-content.md`), several provider and security docs and some
+  code comments used it. The guard knows it too.
+
 ## What PR 4 built
 
 PR 4 is the `models` capability in a chat: `agents/models_extension.rs` (the two tools, their
@@ -2757,6 +2796,7 @@ guide is [Model setup](../extensions/built-in/models.md). Where it differs from 
 
 ## Related documentation
 
+- [The Models page](../desktop-ui/models-page.md)
 - [Model setup (built-in capability)](../extensions/built-in/models.md)
 - [Provider catalog](../desktop-ui/provider-catalog.md)
 - [Decision models (desktop)](../desktop-ui/decision-models.md)

@@ -26,7 +26,7 @@ import { SettingSelect, type SettingSelectOption } from '../SettingSelect';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 
 /**
- * The dictionary's rows in **Settings > Models > Speech models** (owner, 2026-11-19: the
+ * The dictionary's rows in **Models > Speech models** (owner, 2026-11-19: the
  * Dictionary page keeps the words, and Settings keeps how they are found). One group at the
  * end of the section, which the deep link `dictionary` scrolls to:
  *

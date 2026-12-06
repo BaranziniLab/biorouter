@@ -3,7 +3,7 @@
  * custom-extension flow with a real MCP server.
  *
  * ⚠ **This drives the SEED's configured provider; it does not choose one.** The
- * spec used to walk Databricks onboarding — Settings → Models → "Reset provider
+ * spec used to walk Databricks onboarding — the danger zone of Settings' Models tab, "Reset provider
  * and model", then the provider grid, then Launch. That walk cannot pass here on
  * its own terms: it *starts* by unconfiguring the working provider, and then
  * needs a Databricks host and token that the seed does not carry and that no

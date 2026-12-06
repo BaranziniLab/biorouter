@@ -8,7 +8,7 @@ import { answer, listing, scan, settings } from '../../dictionary/dictionaryTest
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 
 /**
- * The dictionary's rows in **Settings > Models > Speech models** (owner, 2026-11-19), rendered
+ * The dictionary's rows in **Models > Speech models** (owner, 2026-11-19), rendered
  * with a fake daemon: what each row offers, what it sends, and when it refuses before the click.
  * They moved here from the Dictionary page's foot, so these are that page's settings tests,
  * kept with the controls.
