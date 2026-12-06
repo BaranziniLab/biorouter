@@ -95,7 +95,7 @@ rebuild first. It stops once 120 GiB is free. Every number is a flag.
 |---|---|---|
 | 80 GiB or more | nothing; `lane_room` in the log says how many more 40 GB lanes fit | none |
 | under 80 (tier 1) | Homebrew, pip and npm download caches, skipped while brew, pip or npm runs; `target/*/deps/*.o` older than 6 h | a download; debug symbols of old binaries |
-| under 60 (tier 2) | also: incremental dirs idle 60 min with no `-working` session; single-link test binaries older than 6 h that no running command names; with `--docker`, dangling images and build cache older than 7 days; with `--retire-idle-hours`, whole idle targets under a `--retire-root` that nothing uses | a slower next build; a relink; a full rebuild |
+| under 60 (tier 2) | also: incremental dirs idle 60 min with no `-working` session; single-link test binaries older than 6 h that no running command names; with `--docker`, dangling images and build cache unused for 7 days (on the containerd image store, which ignores that filter, all unused build cache no image shares); with `--retire-idle-hours`, whole idle targets under a `--retire-root` that nothing uses | a slower next build; a relink; a full rebuild |
 | under 40 (tier 3) | the same with shorter ages (`.o` 1 h, incremental 20 min, test binaries 3 h), then `ALERT disk` and exit 3 | as above |
 
 A profile where cargo holds `.cargo-lock`, or where a build tool has its working directory, gets

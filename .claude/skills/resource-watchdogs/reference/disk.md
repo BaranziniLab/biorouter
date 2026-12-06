@@ -100,8 +100,23 @@ any fix is reverted.
   `debian:bookworm-slim`), BioRouterBench images (`biorouterbench-*`, `bb*-local`, pinned for
   reproducibility), a running Crew lab container, or small identity volumes.
 - **Safe without asking:** `docker image prune -f` (dangling only) and
-  `docker builder prune -a -f --filter until=168h` (build cache older than 7 days). The guard runs
-  only these, with `--docker`. A builder prune freed 15.8 GB on 2026-10-25.
+  `docker builder prune -a -f --filter until=168h` (build cache unused for 7 days). A builder prune
+  freed 15.8 GB on 2026-10-25.
+- **The containerd image store ignores that filter.** Docker 29.5.3 here uses it (`docker info`
+  shows driver-type `io.containerd.snapshotter.v1`). On 2026-12-05 and 06 every filtered builder
+  prune (`until=168h`, and one with an `id=` filter) freed 0 B, while `docker builder prune -f`
+  freed 5.9 GB. That plain prune removes every unused record no image shares, whatever its age,
+  recent ones too. It never touches volumes, images or records a running build holds. Leave `-a`
+  off it: `-a` adds records shared with images, whose space the images keep, and the Dockerfile
+  frontend, which the next build downloads again.
+- **What the guard runs with `--docker`:** the image prune and the filtered builder prune. Then it
+  reads `docker system df -v`, and if the filtered prune freed nothing, at least 1 GiB
+  (`--docker-fallback-gib`) of cache unused for 7 days is still reclaimable, and no docker build is
+  running, it runs `docker builder prune -f`. Each log line says which prune ran and what it freed.
+  It runs nothing else, and nothing on containers or volumes.
+- **`docker system df` counts only cache no image shares as reclaimable,** which is what a builder
+  prune can free. `docker buildx du` also counts cache shared with images. After the 2026-12-06
+  prune, 24 records (2.2 GB) stayed, all shared, and `docker system df` reported 0 B reclaimable.
 - **By hand, under the 2026-11-17 approval:** your own campaign's test containers stopped for more
   than a day, its unused test images older than three days, and its ad-hoc test volumes, matched
   against the names your campaign gave them. Anything you cannot prove is yours: ask.
