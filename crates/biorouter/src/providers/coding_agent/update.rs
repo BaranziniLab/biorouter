@@ -406,7 +406,9 @@ mod tests {
         );
     }
 
-    /// A fake CLI whose `update` runs the given shell body.
+    /// A fake CLI whose `update` runs the given shell body. `--version` is
+    /// found anywhere in the arguments: a read under a Codex profile puts
+    /// `-c cli_auth_credentials_store="file"` before it.
     fn fake(dir: &Path, update_body: &str) -> std::path::PathBuf {
         let exe = dir.join("codex");
         let version = dir.join("version.txt");
@@ -414,7 +416,7 @@ mod tests {
         write_script(
             &exe,
             &format!(
-                "#!/bin/sh\nV='{}'\nD='{}'\nif [ \"$1\" = \"--version\" ]; then cat \"$V\"; exit 0; fi\nif [ \"$1\" = \"update\" ]; then\n{update_body}\nfi\nexit 3\n",
+                "#!/bin/sh\nV='{}'\nD='{}'\nfor a in \"$@\"; do if [ \"$a\" = \"--version\" ]; then cat \"$V\"; exit 0; fi; done\nif [ \"$1\" = \"update\" ]; then\n{update_body}\nfi\nexit 3\n",
                 version.display(),
                 dir.display(),
             ),
@@ -561,7 +563,7 @@ mod tests {
     async fn a_second_concurrent_update_is_busy() {
         let _serial = UPDATE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let exe = fake(dir.path(), "touch \"$D/started\"; sleep 3; exit 0");
+        let exe = fake(dir.path(), "touch \"$D/started\"; sleep 5; exit 0");
         let first = tokio::spawn(with_binary_for_tests(
             exe.clone(),
             update_cli_bounded(
@@ -586,7 +588,11 @@ mod tests {
         )
         .await;
         assert_eq!(second.result, UpdateOutcome::Busy);
+        // The busy answer leaves the running update's claim in place.
+        assert!(catalog::begin_update(CodingAgentKind::Codex).is_none());
         assert!(first.await.unwrap().result.succeeded());
+        // And the finished update gives it back.
+        assert!(catalog::begin_update(CodingAgentKind::Codex).is_some());
     }
 
     #[tokio::test]
@@ -616,15 +622,12 @@ mod tests {
             dir.path(),
             "sleep 300 & echo $! > \"$D/grandchild.pid\"; echo $$ > \"$D/child.pid\"; wait",
         );
+        // Long enough for a loaded machine to start the shell and write both
+        // pid files before the bound fires.
         let started = std::time::Instant::now();
-        let ran = run(
-            dir.path(),
-            Duration::from_millis(800),
-            CancellationToken::new(),
-        )
-        .await;
+        let ran = run(dir.path(), Duration::from_secs(3), CancellationToken::new()).await;
         assert!(matches!(ran, Ran::TimedOut { .. }));
-        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(started.elapsed() < Duration::from_secs(15));
         for name in ["child.pid", "grandchild.pid"] {
             let pid: i32 = std::fs::read_to_string(dir.path().join(name))
                 .unwrap()

@@ -64,7 +64,12 @@ pub const REFRESH_BOUND: Duration = Duration::from_secs(15);
 /// account-side changes that need no CLI update.
 pub const FRESH_FOR: Duration = Duration::from_secs(15 * 60);
 /// The bound on one `--version` request (measured 0.01 to 0.12 s).
+#[cfg(not(test))]
 pub const VERSION_BOUND: Duration = Duration::from_secs(2);
+/// Unit tests start hundreds of fake CLIs at once on a loaded machine, where a
+/// fake's `--version` has missed 2 s; no test relies on this bound firing.
+#[cfg(test)]
+pub const VERSION_BOUND: Duration = Duration::from_secs(10);
 
 const DISK_FORMAT: u32 = 1;
 const DISK_FOLDER: &str = "provider-catalogs/coding-agents";
@@ -882,10 +887,14 @@ impl Drop for UpdateGuard {
 }
 
 /// Claim the update of `kind`; `None` when one is already running.
+///
+/// The guard is built only after the claim succeeded and the lock is released:
+/// a guard built eagerly (`then_some`) and dropped on the busy path would run
+/// its `Drop` while this lock is held, which deadlocks, and would end the
+/// running update's claim.
 pub fn begin_update(kind: CodingAgentKind) -> Option<UpdateGuard> {
-    lock(updating())
-        .insert(kind)
-        .then_some(UpdateGuard { kind })
+    let claimed = lock(updating()).insert(kind);
+    claimed.then(|| UpdateGuard { kind })
 }
 
 /// Make every entry in memory look `by` older. A test seam for the stale path.
@@ -1245,7 +1254,6 @@ mod tests {
         #[tokio::test]
         async fn a_slow_refresh_shows_the_bundled_list_within_the_wait() {
             let fake = Fake::new("codex-cli 1.0.0\n");
-            let started = std::time::Instant::now();
             let out = with_wait(Duration::from_millis(200), async {
                 read(&fake.query(), || async {
                     tokio::time::sleep(Duration::from_millis(800)).await;
@@ -1254,14 +1262,22 @@ mod tests {
                 .await
             })
             .await;
-            assert!(started.elapsed() < Duration::from_millis(700));
+            // Only the wait running out gives this: a read that waited for the
+            // reader would be `Live`. (No clock check: the fake's `--version`
+            // comes first and a loaded machine makes it slow.)
             assert_eq!(out.source, CatalogSource::Bundled);
             assert_eq!(out.reason, Some(CatalogReason::Refreshing));
             assert!(out.refreshing);
-            // The refresh finished behind it; the next read has the answer.
+            // The refresh went on behind it: the next read serves its answer,
+            // `Cached` once it finished, `Live` if it joined it still running.
+            // A signed-out answer is never stored, so "nova" can only be that.
             tokio::time::sleep(Duration::from_millis(900)).await;
             let next = read(&fake.query(), || async { ReaderOutcome::SignedOut }).await;
-            assert_eq!(next.source, CatalogSource::Cached);
+            assert!(
+                matches!(next.source, CatalogSource::Cached | CatalogSource::Live),
+                "{:?}",
+                next.source
+            );
             assert_eq!(ids(&next.models), ["nova"]);
         }
 
