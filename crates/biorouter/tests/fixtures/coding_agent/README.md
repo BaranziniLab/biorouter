@@ -55,7 +55,7 @@ each line with no pre-step.
 | `list-models-2.1.323.json` | local capture | Claude Code 2.1.323 | 1 |
 | `initialize-error.json` | local capture | Claude Code 2.1.337 | 1 |
 
-**`claude/initialize-*.json` and `claude/list-models-2.1.323.json` — the model list.**
+**`claude/initialize-*.json` and `claude/list-models-2.1.323.json`: the model list.**
 Captured on 2026-12-05 from throwaway installs of Claude Code 2.1.323 and 2.1.337 with isolated
 `CLAUDE_CONFIG_DIR` and `HOME` folders, by starting
 `claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources ""
@@ -72,7 +72,7 @@ checks every model-list fixture, Codex's too). Signed in, Fable's row carries th
 merged by `resolvedModel`, and `the_bundled_list_is_the_fixtures_resolved_rows` in
 `providers/claude_code.rs` holds the two together.
 
-**`claude/initialize-error.json` — a refused control request.**
+**`claude/initialize-error.json`: a refused control request.**
 The whole `control_response` frame Claude Code 2.1.337 wrote for a request with a subtype it does
 not know (`biorouter_unknown_subtype`, sent on purpose): `"subtype": "error"`, the request id, and
 the CLI's own `error` text. No measured CLI refuses `initialize` itself; this is the shape a CLI
@@ -186,7 +186,7 @@ Frame types: `system/init` 1, `system/status` 1, `assistant` 1, `result` 1.
 | `model-list-0.174.0-signed-in.json` | local capture | codex-cli 0.174.0 | 1 |
 | `model-list-0.174.0-signed-out.json` | local capture | codex-cli 0.174.0 | 1 |
 
-**`codex/model-list-0.174.0-*.json` — the `model/list` result, signed in and signed out.**
+**`codex/model-list-0.174.0-*.json`: the `model/list` result, signed in and signed out.**
 Captured on 2026-12-05 from a throwaway install of codex-cli 0.174.0 with an isolated
 `CODEX_HOME`, by sending `initialize`, `initialized` and `model/list` (`includeHidden: false`) to
 `codex app-server`. Unlike the NDJSON cells, each file is one pretty-printed JSON object: the
