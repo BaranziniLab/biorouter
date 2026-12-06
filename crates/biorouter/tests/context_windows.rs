@@ -164,6 +164,14 @@ async fn every_advertised_model_has_its_own_declared_window() {
 /// OpenAI API provider, so it keeps the API window and Codex states its own.
 const CODEX: &str = "codex";
 
+/// Claude Code states its own window for the ids its CLI runs at less than the
+/// registry's (`CLAUDE_CODE_WINDOWS` in `claude_code.rs`): a plain
+/// `claude-sonnet-4-6` runs at 200,000 there and at 1,000,000 on the Anthropic
+/// API, and plain Fable 5.2 is held at 200,000 until a real turn measures it.
+/// Every other id it lists declares its registry window, which
+/// `claude_code_context_window` falls back to.
+const CLAUDE_CODE: &str = "claude_code";
+
 // A second way a provider states a window of its own: a model only its live
 // catalog lists (Baseten's daily feed can add slugs between releases) has no
 // registry row, so the provider budgets with the catalog's window for it
@@ -179,6 +187,8 @@ async fn provider_declared_windows_match_the_registry() {
         .filter_map(|(provider, model, declared)| {
             let resolved = if provider == CODEX {
                 biorouter::providers::codex::CODEX_CONTEXT_WINDOW
+            } else if provider == CLAUDE_CODE {
+                biorouter::providers::claude_code::claude_code_context_window(model)
             } else if let Some(stated) = live_catalog::stated_window(provider, model) {
                 stated
             } else {
