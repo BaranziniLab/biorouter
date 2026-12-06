@@ -78,7 +78,10 @@ fn the_registry_round_trips_through_its_types() {
     }
     for (written, read) in source_settings.iter().zip(typed_settings) {
         if written != read {
-            differing.push(format!("{}:\n  written {written}\n  read    {read}", written["id"]));
+            differing.push(format!(
+                "{}:\n  written {written}\n  read    {read}",
+                written["id"]
+            ));
         }
     }
     assert!(
@@ -185,12 +188,18 @@ fn without_test_items(source: &str) -> String {
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
     let mut cursor = 0;
-    while let Some(found) = source.get(cursor..).and_then(|rest| rest.find("#[cfg(test)]")) {
+    while let Some(found) = source
+        .get(cursor..)
+        .and_then(|rest| rest.find("#[cfg(test)]"))
+    {
         let start = cursor + found;
         out.push_str(source.get(cursor..start).unwrap_or_default());
         let mut position = start + "#[cfg(test)]".len();
         // The item ends at its first `;` (a `use` or `mod x;`) or its matching `}`.
-        let Some(offset) = source.get(position..).and_then(|rest| rest.find(['{', ';'])) else {
+        let Some(offset) = source
+            .get(position..)
+            .and_then(|rest| rest.find(['{', ';']))
+        else {
             cursor = source.len();
             break;
         };

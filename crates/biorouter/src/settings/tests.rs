@@ -436,7 +436,10 @@ async fn a_keyed_family_with_a_full_key_page_fits_in_a_page() {
         .collect();
     for entry in registry.settings.iter().filter(|entry| entry.is_keyed()) {
         let text = describe_entry(registry, entry, &defaults(entry), &keys);
-        assert!(text.contains(&format!("Keys ({PAGE_SIZE} of 40)")), "{text}");
+        assert!(
+            text.contains(&format!("Keys ({PAGE_SIZE} of 40)")),
+            "{text}"
+        );
         let tokens = counter.count_tokens(&text);
         eprintln!("describe {} with 40 keys: {tokens} tokens", entry.id);
         assert!(tokens < 700, "{tokens} tokens for {}", entry.id);
