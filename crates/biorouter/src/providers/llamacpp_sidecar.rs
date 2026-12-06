@@ -230,7 +230,7 @@ enum LaunchSource {
     /// The Hugging Face fallback, already in the cache, loaded with `-m` so the
     /// launch needs no network and cannot silently re-download when the
     /// repository's `main` moves (ggml-org re-uploaded its Qwen3.8 GGUFs under
-    /// the same names on 2026-09-19).
+    /// the same names on 2026-09-19, 2026-11-08 and 2026-12-01).
     CachedFile(PathBuf),
     /// Not cached anywhere yet: let llama.cpp's `-hf` downloader fetch it.
     /// `file` is the catalog's pinned file name, passed as `--hf-file` so the
@@ -1473,8 +1473,9 @@ fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource 
 }
 
 /// The size check that is cheap enough to run on every launch. A different
-/// size means the repository's file changed since the catalog pinned it; it is
-/// still a valid GGUF, so it is used, but the log says so.
+/// size means the copy on disk is another upload of that file name, older or
+/// newer than the one the catalog pins (ggml-org's Qwen3.8 file has had four);
+/// it is still a valid GGUF, so it is used, but the log says so.
 fn cached_file_matches(path: &Path, expected: &ExpectedGguf) -> bool {
     std::fs::metadata(path).is_ok_and(|m| m.len() == expected.size_bytes)
 }
@@ -1483,8 +1484,8 @@ fn warn_if_unexpected_file(path: &Path, expected: Option<&ExpectedGguf>) {
     if let Some(expected) = expected {
         if !cached_file_matches(path, expected) {
             tracing::warn!(
-                "{} is not the {} the catalog pins ({} bytes, sha256 {}); the repository's file \
-                 has changed since. Using it anyway.",
+                "{} is not the {} the catalog pins ({} bytes, sha256 {}); the repository has \
+                 replaced that file under the same name. Using it anyway.",
                 path.display(),
                 expected.file_name,
                 expected.size_bytes,
