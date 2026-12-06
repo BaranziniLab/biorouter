@@ -2712,8 +2712,12 @@ differs from the text above:
   is, since the Decision models section lists installed models and the key belongs to the
   provider.
 - **The copy guard reads the tracked tree with `git grep`** and allows, beside the danger zone and
-  the records, test fixtures (exported transcripts) and this file, which quotes the old place to
-  say what changed.
+  the records, the dated release reviews under `docs/releases/`, test fixtures (exported
+  transcripts) and this file, which quotes the old place to say what changed.
+- **The sweep also covers the arrow spelling, `Settings → Models`**, which the counts above did
+  not measure: the website pages, the landing pages (`download.html`, `faq.html`,
+  `local-models.html`, `landing-site-content.md`), several provider and security docs and some
+  code comments used it. The guard knows it too.
 
 ## Related documentation
 

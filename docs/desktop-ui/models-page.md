@@ -151,18 +151,19 @@ Links into the old sections keep working:
 
 ## The copy rule
 
-Every sentence that sent a person to Settings' Models tab (written with `>`, with `›`, in HTML
-or in bold Markdown) for a model, a provider key, the default worker, Crew tasks or a speech model
-now names its place on the page: **Models > In use**, **Models > Chat models**,
+Every sentence that sent a person to Settings' Models tab (written with `>`, `›` or `→`, as an
+HTML entity or in bold Markdown) for a model, a provider key, the default worker, Crew tasks or a
+speech model now names its place on the page: **Models > In use**, **Models > Chat models**,
 **Models > Decision models** or **Models > Speech models**. That covers the daemon's refusal texts,
-the CLI's hints, the interface, the docs, the website and CLAUDE.md.
+the CLI's hints, the interface, the docs, the website, the landing pages and CLAUDE.md.
 
 `components/models/modelsCopyGuard.test.ts` runs `git grep` over the tracked tree and fails on any
 line that names the old place, except:
 
 - a line about the danger zone, which stayed in the tab (the line itself or the line before it
   says "danger zone");
-- the records of what shipped, `docs/history/` and `docs/releases/notes/`;
+- the records of what shipped: `docs/history/`, `docs/releases/notes/` and the dated release
+  reviews (`docs/releases/v<version>-*.md`);
 - test fixtures, which hold exported transcripts;
 - the design of the move, `docs/providers/model-setup.md`.
 
