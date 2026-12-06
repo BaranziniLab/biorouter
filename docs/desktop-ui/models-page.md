@@ -19,8 +19,8 @@ route is `models` in `App.tsx`, and `View` gains `'models'` in `utils/navigation
 `components/models/ModelsView.tsx` sits on `MainPanelLayout` and `PageHeader`, like Skills and
 Knowledge. The 44px band holds:
 
-- **Check all**, the one primary button, which becomes **Stop** while the check the page started
-  runs;
+- **Check all**, the one primary button, which becomes **Stop** while any check the page started
+  runs, and Stop stops every one of them;
 - a `⋯` menu with **Add custom provider…** (the catalog's own dialog) and **Open provider
   documentation**.
 
@@ -33,7 +33,7 @@ Each section is a `SettingSection` over rows that read apart by air and the hove
 | **In use** | New chats (the default model), Default worker model and Crew task model, each with **Change…** | `InUseSection.tsx`, which mounts the rows moved from Settings unchanged |
 | **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory` | `ChatModelsSection.tsx` |
 | **Decision models** | One row per installed decision model, **Install…** (which opens `DecisionModelInstall` in place) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
-| **Speech models** | `SpeechModelSection`, unchanged, with its link to the Dictionary page | `settings/models/SpeechModelSection.tsx` |
+| **Speech models** | `SpeechModelSection` with its link to the Dictionary page; each installed model's row carries its chip and **Check** (the section's `rowSlot`), and a model that is not installed has **Install** in their place | `settings/models/SpeechModelSection.tsx` |
 
 Decision models are counted toward a chat's tier (DR-33), so which ones a chat uses stays in that
 chat. The section offers no switch.
@@ -75,7 +75,7 @@ Every row's chip (`ModelStatusChip.tsx`) is a `StatusPill`: words plus a glyph i
 |---|---|
 | Not set up | the idle dot |
 | Not checked | the info dot |
-| Checking… | the live dot; the row's progress, from the page's job, names the step |
+| Checking… | the live dot; the row's progress, from the newest of the page's jobs that holds the row, names the step |
 | Works | the success dot |
 | Limited | the warning dot |
 | Signed out | the warning dot (a coding agent installed but not signed in) |
@@ -108,10 +108,18 @@ scrolls inside a short window.
 ## Where the rows come from
 
 `useModelChecks.ts` is the page's one source of truth. It reads `GET /models/status`, then reads it
-again when the catalog feed reports a `models` change (or a truncated feed), when the page's own
-job ends, and every 2 s while a row shows Checking… for a check the page did not start (a chat's
-or a terminal's). The page's job is read back every 750 ms until it ends. A newer read always wins
-over an older one.
+again when the catalog feed reports a `models` change (or a truncated feed), when one of the
+page's own jobs ends, and every 2 s while a row shows Checking… for a check the page did not start
+(a chat's or a terminal's). A newer read always wins over an older one.
+
+The page keeps a **list** of the jobs it started, not one. The daemon runs jobs side by side, so a
+row's **Check**, a **Check again** or a provider dialog's save while Check all runs starts a second
+job beside the first. Each running job is read back every 750 ms until it ends; a row shows the
+progress of the newest job that holds it; the band shows **Stop** while any job runs, and Stop
+cancels every running job. If one of them could not be stopped, the band's error note says so and
+**Stop** stays while that job runs. The ended jobs are kept for their results, the newest eight of them.
+With one slot, a row's Check during Check all replaced the first job: its other rows lost their
+Checking… chips, and Stop cancelled only the second job while the first went on sending keys.
 
 ⚠ Every `/models/*` request carries `userActionHeaders()`. Without the proof a private row comes
 back **reduced**: no address, no Check, and in place of the address the line "Check it from the
@@ -191,7 +199,6 @@ the rows come from") and Check all lists it under Left out.
 - **Setting up a model from a chat** and the **Model setup** capability switch in Settings › Chat
   › Capabilities are PR 4.
 - **Clef 27B and Clef-Flash 9B** rows in Decision models are PR 6.
-- **Speech model rows have no chip** yet; Check all still lists them.
 
 ## Files
 
@@ -206,7 +213,7 @@ the rows come from") and Check all lists it under Left out.
 | `ui/desktop/src/components/models/ProviderLine.tsx`, `addressLine.ts` | Where a key goes, for a saved row and for a typed address |
 | `ui/desktop/src/components/models/tierWords.ts` | A row's tier and institution in a few words |
 | `ui/desktop/src/components/models/CheckAllPopover.tsx` | Check all's list, cost line and Left out |
-| `ui/desktop/src/components/models/useModelChecks.ts` | Status reads, the page's job and its progress |
+| `ui/desktop/src/components/models/useModelChecks.ts` | Status reads, the page's jobs and their progress |
 | `ui/desktop/src/components/models/copy.ts`, `models.css` | The page's words (tests import them) and its geometry |
 | `ui/desktop/src/components/settings/providers/modal/subcomponents/handlers/unreachable.ts` | `UnreachableProviderError` |
 | `ui/desktop/src/components/settings/models/ModelsSection.tsx` | Settings' Models tab: the link row and the danger zone |

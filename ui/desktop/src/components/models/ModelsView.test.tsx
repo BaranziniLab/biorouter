@@ -2,7 +2,14 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CheckJobView, ModelRow, ProviderDetails, RowState } from '../../api';
+import type {
+  CheckJobView,
+  ModelRow,
+  ProviderDetails,
+  RowState,
+  TargetPhase,
+  TargetProgress,
+} from '../../api';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 import ModelsView, { savedProviderTarget } from './ModelsView';
 import { checkAllCopy, decisionModelsCopy, modelsPageCopy, rowCopy, statusWords } from './copy';
@@ -49,8 +56,18 @@ vi.mock('./InUseSection', () => ({
   default: () => <section id="settings-default-model">IN-USE</section>,
 }));
 
+/** Speech models, reduced to the slot the page hands each installed model's row. */
 vi.mock('../settings/models/SpeechModelSection', () => ({
-  default: () => <section id="settings-dictation">SPEECH-MODELS</section>,
+  default: ({ rowSlot }: { rowSlot?: (modelId: string) => React.ReactNode }) => (
+    <section id="settings-dictation">
+      SPEECH-MODELS
+      {['base.en', 'small.en'].map((id) => (
+        <div key={id} data-testid={`speech-row-${id}`}>
+          {rowSlot?.(id)}
+        </div>
+      ))}
+    </section>
+  ),
 }));
 
 vi.mock('../settings/models/LocalModelInventory', () => ({
@@ -148,6 +165,34 @@ const PROXY = row({
     note: 'Sends your key to proxy.example.org, not api.anthropic.com.',
   },
 });
+
+/** An installed speech model's row: the daemon names its target `dictation` with the model. */
+const SPEECH = row({
+  id: 'speech/base.en',
+  display_name: 'Whisper base.en',
+  local: true,
+  tier: 'private',
+  destination: null,
+  target: { kind: 'speech', provider: 'dictation', model: 'base.en' },
+});
+
+/** A target's progress in a job: `running` while it is checked, `done` with a passed check. */
+function progress(target: ModelRow['target'], phase: TargetPhase): TargetProgress {
+  return {
+    target,
+    phase,
+    result:
+      phase === 'done'
+        ? {
+            target,
+            outcome: 'passed',
+            started_at: '2026-12-06T00:00:00Z',
+            checked_at: '2026-12-06T00:00:01Z',
+            steps: [],
+          }
+        : null,
+  } as TargetProgress;
+}
 
 function job(overrides: Partial<CheckJobView> = {}): CheckJobView {
   return {
@@ -551,6 +596,167 @@ describe('the Models page', () => {
     await screen.findByTestId('model-chip-chat/openai');
     expect(screen.getByText('LOCAL-MODELS')).toBeInTheDocument();
     expect(mocks.catalogProps?.initialTab).toBe('local');
+  });
+
+  it('keeps Check all running beside a row’s Check, and Stop stops both', async () => {
+    // The daemon runs jobs side by side (`POST /models/checks` starts a new one each time). The
+    // page once kept one job: a row's Check during Check all replaced it, the other rows lost
+    // their Checking… chips, and Stop cancelled only the newest while the first went on.
+    const user = userEvent.setup();
+    answer([OPENAI, PROXY]);
+    const all = job({
+      id: 'job-all',
+      targets: [progress(OPENAI.target, 'done'), progress(PROXY.target, 'running')],
+    });
+    const one = job({ id: 'job-one', targets: [progress(OPENAI.target, 'running')] });
+    mocks.startChecks
+      .mockResolvedValueOnce({ data: { job: all, left_out: [] } })
+      .mockResolvedValueOnce({ data: { job: one, left_out: [] } });
+    mocks.checkJob.mockImplementation(async ({ path }: { path: { id: string } }) => ({
+      data: path.id === 'job-all' ? all : one,
+    }));
+    mocks.cancelCheckJob.mockImplementation(async ({ path }: { path: { id: string } }) => ({
+      data: { ...(path.id === 'job-all' ? all : one), done: true, stopped: true },
+    }));
+    renderPage();
+    await screen.findByTestId('model-chip-chat/openai');
+
+    await user.click(screen.getByTestId('models-check-all'));
+    await user.click(await screen.findByTestId('models-check-all-confirm'));
+    await screen.findByTestId('models-stop');
+    // OpenAI is done in Check all, so its Check is offered again while Anthropic is checked.
+    expect(screen.getByTestId('model-chip-chat/openai')).toHaveAttribute('data-state', 'works');
+    expect(screen.getByTestId('model-chip-chat/anthropic')).toHaveAttribute(
+      'data-state',
+      'checking'
+    );
+
+    await user.click(screen.getByTestId('model-check-chat/openai'));
+    await waitFor(() => expect(mocks.startChecks).toHaveBeenCalledTimes(2));
+    // Both jobs show: OpenAI's new one, and Check all's Anthropic, still Checking….
+    await waitFor(() =>
+      expect(screen.getByTestId('model-chip-chat/openai')).toHaveAttribute('data-state', 'checking')
+    );
+    expect(screen.getByTestId('model-chip-chat/anthropic')).toHaveAttribute(
+      'data-state',
+      'checking'
+    );
+    // Both jobs are read back.
+    await waitFor(
+      () => {
+        const read = mocks.checkJob.mock.calls.map(([options]) => options.path.id);
+        expect(read).toEqual(expect.arrayContaining(['job-all', 'job-one']));
+      },
+      { timeout: 3000 }
+    );
+
+    await user.click(screen.getByTestId('models-stop'));
+    await waitFor(() => expect(mocks.cancelCheckJob).toHaveBeenCalledTimes(2));
+    const stopped = mocks.cancelCheckJob.mock.calls.map(([options]) => options.path.id);
+    expect(stopped.sort()).toEqual(['job-all', 'job-one']);
+    for (const [options] of mocks.cancelCheckJob.mock.calls) {
+      expect(options.headers).toEqual(PROOF);
+    }
+    await waitFor(() => expect(screen.queryByTestId('models-stop')).toBeNull());
+    expect(screen.getByTestId('models-check-all')).toBeInTheDocument();
+  });
+
+  it('says so when one of the page’s jobs could not be stopped, and keeps Stop for it', async () => {
+    const user = userEvent.setup();
+    const all = job({ id: 'job-all', targets: [progress(PROXY.target, 'running')] });
+    const one = job({ id: 'job-one', targets: [progress(OPENAI.target, 'running')] });
+    mocks.startChecks
+      .mockResolvedValueOnce({ data: { job: all, left_out: [] } })
+      .mockResolvedValueOnce({ data: { job: one, left_out: [] } });
+    mocks.checkJob.mockImplementation(async ({ path }: { path: { id: string } }) => ({
+      data: path.id === 'job-all' ? all : one,
+    }));
+    mocks.cancelCheckJob.mockImplementation(async ({ path }: { path: { id: string } }) => {
+      if (path.id === 'job-all') throw 'The daemon could not stop it.';
+      return { data: { ...one, done: true, stopped: true } };
+    });
+    renderPage();
+    await screen.findByTestId('model-chip-chat/openai');
+    await user.click(screen.getByTestId('models-check-all'));
+    await user.click(screen.getByTestId('models-check-all-item-chat/openai'));
+    await user.click(await screen.findByTestId('models-check-all-confirm'));
+    await screen.findByTestId('models-stop');
+    await user.click(screen.getByTestId('model-check-chat/openai'));
+    await waitFor(() => expect(mocks.startChecks).toHaveBeenCalledTimes(2));
+
+    await user.click(screen.getByTestId('models-stop'));
+    expect(await screen.findByTestId('models-action-error')).toHaveTextContent(
+      'The daemon could not stop it.'
+    );
+    expect(mocks.cancelCheckJob).toHaveBeenCalledTimes(2);
+    // The job that did not stop is still the page's, so Stop is still there for it.
+    expect(screen.getByTestId('models-stop')).toBeInTheDocument();
+  });
+
+  it('gives an installed speech model a chip and Check, and shows what Check all found', async () => {
+    const user = userEvent.setup();
+    const unset = { ...SPEECH, id: 'speech/small.en', state: 'not_set_up' as const };
+    unset.target = { kind: 'speech', provider: 'dictation', model: 'small.en' };
+    answer([OPENAI, SPEECH, unset]);
+    const running = job({
+      id: 'job-speech',
+      targets: [progress(OPENAI.target, 'running'), progress(SPEECH.target, 'running')],
+    });
+    const finished = job({
+      id: 'job-speech',
+      done: true,
+      targets: [progress(OPENAI.target, 'done'), progress(SPEECH.target, 'done')],
+    });
+    mocks.startChecks.mockResolvedValueOnce({ data: { job: running, left_out: [] } });
+    mocks.checkJob.mockResolvedValue({ data: finished });
+    renderPage();
+
+    const speechRow = await screen.findByTestId('speech-row-base.en');
+    expect(within(speechRow).getByTestId('model-chip-speech/base.en')).toHaveAttribute(
+      'data-state',
+      'not_checked'
+    );
+    expect(within(speechRow).getByTestId('model-check-speech/base.en')).toHaveAccessibleName(
+      rowCopy.checkName('Whisper base.en')
+    );
+    // A speech model that is not installed has Install on its own row, and no chip.
+    expect(
+      within(screen.getByTestId('speech-row-small.en')).queryByTestId(/model-chip/)
+    ).toBeNull();
+
+    // Check all lists the installed speech model, and its row shows the check run and its result.
+    await user.click(screen.getByTestId('models-check-all'));
+    expect(await screen.findByTestId('models-check-all-item-speech/base.en')).toBeChecked();
+    expect(screen.queryByTestId('models-check-all-item-speech/small.en')).toBeNull();
+    await user.click(screen.getByTestId('models-check-all-confirm'));
+    await waitFor(() =>
+      expect(mocks.startChecks).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { targets: ['chat/openai', 'speech/base.en'] } })
+      )
+    );
+    expect(within(speechRow).getByTestId('model-chip-speech/base.en')).toHaveAttribute(
+      'data-state',
+      'checking'
+    );
+    await waitFor(
+      () =>
+        expect(within(speechRow).getByTestId('model-chip-speech/base.en')).toHaveAttribute(
+          'data-state',
+          'works'
+        ),
+      { timeout: 3000 }
+    );
+  });
+
+  it('checks a speech model from its own row', async () => {
+    answer([OPENAI, SPEECH]);
+    renderPage();
+    fireEvent.click(await screen.findByTestId('model-check-speech/base.en'));
+    await waitFor(() =>
+      expect(mocks.startChecks).toHaveBeenCalledWith(
+        expect.objectContaining({ headers: PROOF, body: { targets: ['speech/base.en'] } })
+      )
+    );
   });
 
   it('says the daemon’s words when a check cannot start', async () => {

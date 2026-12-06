@@ -1075,6 +1075,8 @@ answers. Design and what PRs 1 and 2 built: [`docs/providers/model-setup.md`](do
 - **The page** is `ui/desktop/src/components/models/` (`/models`, the last row of the sidebar's
   Components list): In use, Chat models (the provider catalog in `page` mode), Decision models and
   Speech models, each row with one status chip and one Check, and Check all through its popover.
+  The page keeps a list of the check jobs it started (a row's Check during Check all is a second
+  job, which the daemon runs beside the first), and Stop cancels every running one.
   Every `/models/*` request carries `userActionHeaders()`, or private rows come back reduced.
   Settings' Models tab keeps only **Open Models** and the danger zone; `MODELS_PAGE_LINKS` in
   `settingsSections.ts` redirects its old deep-link keys, and none may be dropped. ⚠ No sentence

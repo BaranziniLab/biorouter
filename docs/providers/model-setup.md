@@ -582,7 +582,8 @@ The page is `ui/desktop/src/components/models/ModelsView.tsx`, on `MainPanelLayo
 
 The header band holds:
 
-- one primary button, **Check all**, which becomes **Stop** while its job runs;
+- one primary button, **Check all**, which becomes **Stop** while any job the page started runs,
+  and stops every one of them;
 - a `⋯` menu with **Add custom provider…** and **Open provider documentation**.
 
 ### Sections
@@ -632,7 +633,8 @@ door by door").
    - A line says a chat's monitors are chosen in that chat's Monitors dialog. That choice stays
      there because of DR-33.
 4. **Speech models.**
-   - `SpeechModelSection` unchanged, with its link to the Dictionary page.
+   - `SpeechModelSection`, with its link to the Dictionary page; each installed model's row has its
+     chip and **Check**.
 
 ### One status vocabulary
 
@@ -1975,7 +1977,7 @@ before and after, with the census anchors intact.
     and posts only after Check anyway; a row without a warning line posts at once;
   - on a browser surface whose operator is Public, a private row shows the app and
     `biorouter models check` line and no Check button;
-  - **Stop** cancels through `/models/checks/{id}/cancel`;
+  - **Stop** cancels every running page job through `/models/checks/{id}/cancel`;
   - a provider modal save ends in a check job for that provider;
   - a `models` change on the catalog feed re-reads without a reload;
   - on a browser surface, install rows show the command and no button.
@@ -2704,8 +2706,12 @@ differs from the text above:
 - **Decision model Install… opens the existing install panel in place**, the one the Monitors
   dialog and the model picker mount. Rows for decision models that are not installed (Clef) are
   PR 6.
-- **Speech model rows have no chip.** `SpeechModelSection` is unchanged; Check all still lists
-  the speech targets the status route reports.
+- **Speech model rows carry their chip and Check** through `SpeechModelSection`'s `rowSlot`, drawn
+  only on an installed model with no download running. A model that is not installed shows
+  **Install** and no chip, as Check all lists only installed (set-up) speech targets.
+- **The page keeps a list of its check jobs.** A row's Check, a Check again or a dialog's save
+  during Check all starts a second job beside the first, as the daemon allows; Stop cancels every
+  running job, and a row shows the newest job that holds it.
 - **The Model setup capability switch** in Settings › Chat › Capabilities comes with the
   `models` capability, in PR 4.
 - **The Baseten decision key** is pointed at Models › Chat models, where the Baseten provider row

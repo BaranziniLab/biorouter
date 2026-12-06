@@ -52,7 +52,7 @@ export function savedProviderTarget(providerName: string, rows: readonly ModelRo
  * - **Chat models**: the provider catalog in page mode, each row with its chip, Check and the
  *   address its key goes to; the downloaded local files behind a disclosure in the Local tab.
  * - **Decision models**: installed decision models and Install….
- * - **Speech models**: `SpeechModelSection`, unchanged.
+ * - **Speech models**: `SpeechModelSection`, each installed model with its chip and Check.
  *
  * A link by a key of Settings' old Models tab arrives as `?section=<key>` and scrolls to and washes
  * that section, as Settings does.
@@ -69,6 +69,10 @@ export default function ModelsView() {
   const allRows = useMemo(() => rows ?? [], [rows]);
   const decisionRows = useMemo(
     () => allRows.filter((row) => row.target.kind === 'decision'),
+    [allRows]
+  );
+  const speechRows = useMemo(
+    () => allRows.filter((row) => row.target.kind === 'speech'),
     [allRows]
   );
 
@@ -129,6 +133,24 @@ export default function ModelsView() {
       };
     },
     [allRows, progressFor, onCheck, confirming, onConfirm, onCancelConfirm]
+  );
+
+  // An installed speech model's chip and Check, as every other row has: Check all lists the
+  // speech targets the daemon reports, so their results need somewhere to show.
+  const speechSlot = useCallback(
+    (modelId: string) => {
+      const row = speechRows.find((candidate) => candidate.target.model === modelId);
+      if (!row || row.state === 'not_set_up') return null;
+      return (
+        <ModelRowSlot
+          row={row}
+          progress={progressFor(row)}
+          onCheck={onCheck}
+          confirming={confirming === row.id}
+        />
+      );
+    },
+    [speechRows, progressFor, onCheck, confirming]
   );
 
   // A deep link by an old Settings key: scroll to its section and wash it, as Settings does.
@@ -250,9 +272,9 @@ export default function ModelsView() {
                 onCancelConfirm={onCancelConfirm}
                 onInstalled={() => void checks.refresh()}
               />
-              {/* Local dictation's speech models, moved from Settings' Models tab unchanged, with
-                  their link to the Dictionary page. */}
-              <SpeechModelSection />
+              {/* Local dictation's speech models, moved from Settings' Models tab, with their link
+                  to the Dictionary page; an installed model's row carries its chip and Check. */}
+              <SpeechModelSection rowSlot={speechSlot} />
             </div>
           </ReadableContent>
         </ScrollArea>
