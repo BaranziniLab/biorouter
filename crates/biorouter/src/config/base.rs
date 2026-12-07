@@ -2261,7 +2261,15 @@ impl Config {
         let raw = values
             .get(key)
             .ok_or_else(|| ConfigError::NotFound(key.to_string()))?;
+        Self::from_stored_value(raw)
+    }
 
+    /// A value as [`Self::get_persisted_param`] reads it from `config.yaml`: as stored, or,
+    /// when that fails and it is text, as the text parses. A check that judges what a write
+    /// will do reads the written value through this, so it sees what the reader will see.
+    pub(crate) fn from_stored_value<T: for<'de> Deserialize<'de>>(
+        raw: &serde_yaml::Value,
+    ) -> Result<T, ConfigError> {
         match serde_yaml::from_value::<T>(raw.clone()) {
             Ok(parsed) => Ok(parsed),
             // The env branch above repairs `"11543"` into a number before

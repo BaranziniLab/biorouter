@@ -6049,6 +6049,10 @@ mod moved_setting_config_tests {
         let allow = json!({ "allow_project_hooks": true });
         if std::env::var_os("BIOROUTER_ALLOW_PROJECT_HOOKS").is_none() {
             assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &unproven).is_some());
+            // Nor the section written as text, which the hooks loader parses to the same
+            // mapping when it reads `config.yaml` back.
+            let as_text = json!("{\"allow_project_hooks\": true}");
+            assert!(moved_setting_refusal(&unset, "hooks", Some(&as_text), &unproven).is_some());
         }
         assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &proven).is_none());
         // A setting that is free both ways, and every other key, are untouched.

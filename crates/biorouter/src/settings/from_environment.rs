@@ -105,6 +105,10 @@ const HOOKS_SECTION: &str = "hooks";
 /// Whether writing `to` as the `hooks` section (or removing it, when `to` is `None`) would
 /// let project hooks run where they do not now. Asked through the reader's own rule
 /// (`hooks::user_allows_project_hooks`), so the section counts only when it decides.
+///
+/// The written value is read the way the hooks loader will read it back from `config.yaml`
+/// (`Config::from_stored_value`), which also takes the section written as text that parses
+/// to a mapping, such as `"{\"allow_project_hooks\": true}"`.
 fn hooks_section_allows_project_hooks(config: &Config, to: Option<&Value>) -> bool {
     let allowed = |section: bool| {
         let global = HooksConfig {
@@ -116,7 +120,8 @@ fn hooks_section_allows_project_hooks(config: &Config, to: Option<&Value>) -> bo
         })
     };
     let after = to
-        .and_then(|value| serde_json::from_value::<HooksConfig>(value.clone()).ok())
+        .and_then(|value| serde_yaml::to_value(value).ok())
+        .and_then(|stored| Config::from_stored_value::<HooksConfig>(&stored).ok())
         .is_some_and(|hooks| hooks.allow_project_hooks);
     !allowed(project_hooks_when_unset(config)) && allowed(after)
 }
@@ -365,6 +370,41 @@ mod tests {
         // With the top-level switch stored, the section decides nothing.
         let (_dir, pinned) = config_with("BIOROUTER_ALLOW_PROJECT_HOOKS: false\n");
         assert!(!loosening_needs_person(&pinned, "hooks", Some(&on)));
+    }
+
+    /// The written `hooks` section is judged as the hooks loader reads it back from the file,
+    /// so a section written as text that parses to a mapping is not waved through. Each value
+    /// is written to a real `config.yaml` and read back by the reader itself.
+    #[test]
+    fn the_hooks_section_is_judged_as_its_reader_reads_it() {
+        if std::env::var_os(PROJECT_HOOKS_KEY).is_some() || std::env::var_os("HOOKS").is_some() {
+            return;
+        }
+        for value in [
+            json!({ "allow_project_hooks": true }),
+            json!({ "allow_project_hooks": false }),
+            json!("{\"allow_project_hooks\": true}"),
+            json!(" {\"allow_project_hooks\": true} "),
+            json!("{\"allow_project_hooks\": false}"),
+            json!({ "allow_project_hooks": "true" }),
+            json!("allow_project_hooks: true"),
+            json!(true),
+            json!(5),
+            json!([{ "allow_project_hooks": true }]),
+        ] {
+            let (_dir, config) = config_with("{}\n");
+            let judged = loosening_needs_person(&config, "hooks", Some(&value));
+            config.set_param("hooks", &value).unwrap();
+            assert_eq!(
+                judged,
+                project_hooks_when_unset(&config),
+                "the gate and the reader disagree on {value}"
+            );
+        }
+        // The case that reached the file unjudged: the reader allows project hooks.
+        let (_dir, config) = config_with("{}\n");
+        let text = json!("{\"allow_project_hooks\": true}");
+        assert!(loosening_needs_person(&config, "hooks", Some(&text)));
     }
 
     #[test]
