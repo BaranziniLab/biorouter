@@ -1334,7 +1334,8 @@ fn the_scan_sees_keys_read_through_helpers() {
         WORKSPACE_SOURCE
             .files
             .iter()
-            .position(|(file, _)| file.ends_with(shown))
+            // A scanned path has the platform's separator, and the names below use `/`.
+            .position(|(file, _)| file.replace('\\', "/").ends_with(shown))
             .expect("the file is scanned")
     };
     for (name, file) in [
