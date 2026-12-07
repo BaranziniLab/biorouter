@@ -456,17 +456,18 @@ pub(crate) async fn probe_resolved(
             (version, auth)
         }
     };
-    availability(kind, path.as_deref(), version, auth, home.is_some())
+    availability(kind, path.as_deref(), version, auth, home)
 }
 
 /// The availability record for what a probe found, with the sign-in command a
-/// person runs for this CLI or, for a named profile, for that profile.
+/// person runs for this CLI or, for an account, for that account (`home` is its
+/// folder, and the command names the account's own id).
 pub(crate) fn availability(
     kind: CodingAgentKind,
     path: Option<&Path>,
     version: Option<String>,
     auth: AuthState,
-    profile: bool,
+    home: Option<&Path>,
 ) -> AgentAvailability {
     AgentAvailability {
         kind,
@@ -475,13 +476,12 @@ pub(crate) fn availability(
         path: path.map(|p| p.to_string_lossy().into_owned()),
         version,
         auth,
-        login_command: if profile {
-            format!(
-                "biorouter models profile login {}@<alias>",
-                kind.provider_id()
-            )
-        } else {
-            kind.login_command().to_string()
+        login_command: match home {
+            Some(home) => format!(
+                "biorouter models profile login {}",
+                account_for_folder(home).unwrap_or_else(|| format!("{}@<alias>", kind.provider_id()))
+            ),
+            None => kind.login_command().to_string(),
         },
         install_hint: kind.install_hint().to_string(),
     }
@@ -501,6 +501,16 @@ async fn run_probe(
     exe: &Path,
     args: &[&str],
     profile: Option<(CodingAgentKind, &Path)>,
+) -> Option<std::process::Output> {
+    run_probe_within(exe, args, profile, PROBE_TIMEOUT).await
+}
+
+/// [`run_probe`] with its own time limit.
+async fn run_probe_within(
+    exe: &Path,
+    args: &[&str],
+    profile: Option<(CodingAgentKind, &Path)>,
+    limit: Duration,
 ) -> Option<std::process::Output> {
     let mut cmd = tokio::process::Command::new(exe);
     if let Some((kind, home)) = profile {
@@ -527,17 +537,14 @@ async fn run_probe(
     // LAST, after every env write. See the ordering warning on the function.
     super::env::configure_subscription_child(&mut cmd);
 
-    match tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await {
+    match tokio::time::timeout(limit, cmd.output()).await {
         Ok(Ok(out)) => Some(out),
         Ok(Err(e)) => {
             tracing::debug!("coding-agent probe {:?} failed to spawn: {e}", exe);
             None
         }
         Err(_) => {
-            tracing::warn!(
-                "coding-agent probe {:?} timed out after {PROBE_TIMEOUT:?}",
-                exe
-            );
+            tracing::warn!("coding-agent probe {:?} timed out after {limit:?}", exe);
             None
         }
     }
@@ -739,6 +746,265 @@ pub fn codex_home() -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".codex")))
         .unwrap_or_else(|| PathBuf::from(".codex"))
+}
+
+// ---------------------------------------------------------------------------
+// One account at a time (provider accounts design, change 4). Below PR 5's
+// functions; the spawning rules of the module header hold here too.
+// ---------------------------------------------------------------------------
+
+/// How long one account's probe may take.
+pub const ACCOUNT_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Said when Claude Code read a folder other than the one Biorouter gave it.
+pub const OTHER_FOLDER: &str = "Claude Code used a different folder than Biorouter gave it.";
+
+/// What one probe of one account's folder found. Never logged: the address in
+/// `auth` is the person's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountReading {
+    pub auth: AuthState,
+    /// The folder Claude Code says it read (`configDirectory`), when it says.
+    pub config_directory: Option<PathBuf>,
+    /// The ChatGPT workspace a Codex sign-in is in, which tells a personal and a
+    /// team workspace of one login apart.
+    pub workspace: Option<String>,
+}
+
+impl AccountReading {
+    fn of(auth: AuthState) -> Self {
+        Self {
+            auth,
+            config_directory: None,
+            workspace: None,
+        }
+    }
+}
+
+/// The stored account (`provider@slug`) whose folder is `home`, if any.
+pub fn account_for_folder(home: &Path) -> Option<String> {
+    let wanted = std::path::absolute(home).ok()?;
+    crate::providers::provider_profiles::list_profiles()
+        .ok()?
+        .into_iter()
+        .find(|profile| profile.native_home().as_deref() == Some(wanted.as_path()))
+        .map(|profile| profile.selector())
+}
+
+/// Whether two spellings of a folder are the same folder: equal once made
+/// absolute, or once both are resolved where they exist.
+pub fn same_folder(a: &Path, b: &Path) -> bool {
+    let absolute = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    if absolute(a) == absolute(b) {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Whether an account's folder holds nothing a vendor CLI wrote: it is absent,
+/// or holds only what Biorouter puts there (the empty `anthropic` folder and the
+/// sign-out marker). Such a folder reads signed out, and has nothing to sign
+/// out, without a spawn. A sign-in writes its own files (`.claude.json`,
+/// `auth.json`) into the folder.
+pub fn folder_never_signed_in(home: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return !home.exists();
+    };
+    entries.flatten().all(|entry| {
+        let name = entry.file_name();
+        name == "anthropic" || name == super::super::codex::SIGNED_OUT_MARKER
+    })
+}
+
+/// Read one account's folder: is it signed in, with a plan or an API key, and
+/// as whom. A folder nobody signed in to reads signed out without a spawn
+/// ([`folder_never_signed_in`]).
+///
+/// Claude Code: `claude auth status` with the account's environment. A
+/// `configDirectory` that is not the account's folder reads
+/// [`AuthState::Indeterminate`] ([`OTHER_FOLDER`]).
+///
+/// Codex: `codex login status` under a throwaway home for the state, then, for a
+/// plan sign-in, `account/read` over `codex app-server` for the address, plan
+/// and workspace. When `account/read` cannot answer, the state stands with no
+/// address.
+pub async fn probe_account(kind: CodingAgentKind, home: &Path) -> AccountReading {
+    let Some(exe) = resolve_configured(kind) else {
+        return AccountReading::of(AuthState::NotInstalled);
+    };
+    if folder_never_signed_in(home) {
+        return AccountReading::of(AuthState::SignedOut);
+    }
+    match kind {
+        CodingAgentKind::ClaudeCode => probe_claude_account(&exe, home).await,
+        CodingAgentKind::Codex => probe_codex_account(&exe, home).await,
+    }
+}
+
+/// `claude auth status` for one account, with its own folder checked.
+pub async fn probe_claude_account(exe: &Path, home: &Path) -> AccountReading {
+    let profile = Some((CodingAgentKind::ClaudeCode, home));
+    let Some(out) = run_probe_within(exe, &["auth", "status"], profile, ACCOUNT_PROBE_TIMEOUT).await
+    else {
+        return AccountReading::of(AuthState::Indeterminate {
+            detail: "could not run `claude auth status`".into(),
+        });
+    };
+    let mut reading = parse_claude_account(&out.stdout, out.status.code());
+    if let Some(dir) = &reading.config_directory {
+        if !same_folder(dir, home) {
+            reading.auth = AuthState::Indeterminate {
+                detail: OTHER_FOLDER.into(),
+            };
+        }
+    }
+    reading
+}
+
+/// [`parse_claude_auth`], plus the folder the CLI says it read.
+pub fn parse_claude_account(stdout: &[u8], exit_code: Option<i32>) -> AccountReading {
+    let config_directory = serde_json::from_slice::<serde_json::Value>(stdout)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("configDirectory")
+                .and_then(serde_json::Value::as_str)
+                .filter(|dir| !dir.trim().is_empty())
+                .map(PathBuf::from)
+        });
+    AccountReading {
+        auth: parse_claude_auth(stdout, exit_code),
+        config_directory,
+        workspace: None,
+    }
+}
+
+async fn probe_codex_account(exe: &Path, home: &Path) -> AccountReading {
+    let auth = probe_codex_auth(exe, Some(home)).await;
+    if !auth.is_subscription() {
+        return AccountReading::of(auth);
+    }
+    match codex_account_read(exe, home).await {
+        Some(read) => match parse_account_read(&read) {
+            Some(reading) if reading.auth.is_subscription() => reading,
+            // `login status` said a plan; `account/read` disagreed. Keep the
+            // state the login reported, with no address.
+            _ => AccountReading::of(auth),
+        },
+        None => AccountReading::of(auth),
+    }
+}
+
+/// `account/read {"refreshToken": false}` over `codex app-server`, under a
+/// throwaway home that links only the account's `auth.json`. `None` when the
+/// CLI could not answer within [`ACCOUNT_PROBE_TIMEOUT`].
+async fn codex_account_read(exe: &Path, home: &Path) -> Option<serde_json::Value> {
+    let isolated = super::super::codex::isolated_codex_home(home).ok()?;
+    let mut cmd = tokio::process::Command::new(exe);
+    super::env::select_native_profile(&mut cmd, CodingAgentKind::Codex, isolated.path());
+    cmd.arg("app-server");
+    let mut search = SearchPaths::builder().with_npm().with_node_runtimes();
+    if let Some(dir) = exe.parent() {
+        search = search.with_leading_dir(dir);
+    }
+    if let Ok(path) = search.path() {
+        cmd.env("PATH", path);
+    }
+    // LAST, after every env write, as in `run_probe`.
+    super::env::configure_subscription_child(&mut cmd);
+    let server = super::appserver::AppServer::spawn_with_home(cmd, Some(isolated))
+        .await
+        .ok()?;
+    let read = tokio::time::timeout(ACCOUNT_PROBE_TIMEOUT, async {
+        server
+            .request(
+                "initialize",
+                serde_json::json!({
+                    "clientInfo": { "name": "biorouter", "version": env!("CARGO_PKG_VERSION") },
+                    "capabilities": { "experimentalApi": true }
+                }),
+            )
+            .await
+            .ok()?;
+        server
+            .request("account/read", serde_json::json!({ "refreshToken": false }))
+            .await
+            .ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    server.shutdown().await;
+    read
+}
+
+/// The answer of Codex's `account/read`: `account` is `null`, a ChatGPT sign-in
+/// (`{type: "chatgpt", email, planType, workspaceName}`), an API key, or a cloud
+/// provider's key. `None` for an answer of another shape.
+pub fn parse_account_read(value: &serde_json::Value) -> Option<AccountReading> {
+    let account = value.get("account")?;
+    if account.is_null() {
+        return Some(AccountReading::of(AuthState::SignedOut));
+    }
+    let text = |key: &str| {
+        account
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    match account.get("type").and_then(serde_json::Value::as_str)? {
+        "chatgpt" => Some(AccountReading {
+            auth: AuthState::SignedInSubscription {
+                plan: text("planType"),
+                account: text("email"),
+            },
+            config_directory: None,
+            workspace: text("workspaceName"),
+        }),
+        "apiKey" | "amazonBedrock" | "gcp" => {
+            Some(AccountReading::of(AuthState::SignedInWithApiKey))
+        }
+        _ => None,
+    }
+}
+
+/// The folder proof Codex allows before a sign-out (Codex names no folder in its
+/// status): `codex login status` with `CODEX_HOME` at an empty throwaway folder
+/// must read "Not logged in". A CLI that ignored `CODEX_HOME` would read the
+/// person's own sign-in there.
+pub async fn codex_honours_its_home(exe: &Path) -> bool {
+    let Ok(empty) = tempfile::Builder::new()
+        .prefix("biorouter-codex-canary-")
+        .tempdir()
+    else {
+        return false;
+    };
+    let profile = Some((CodingAgentKind::Codex, empty.path()));
+    let Some(out) =
+        run_probe_within(exe, &["login", "status"], profile, ACCOUNT_PROBE_TIMEOUT).await
+    else {
+        return false;
+    };
+    parse_codex_auth(&out.stdout, &out.stderr, out.status.code()) == AuthState::SignedOut
+}
+
+/// Run the vendor's own sign-out under one account's folder: `claude auth
+/// logout`, or `codex -c cli_auth_credentials_store="file" logout` with
+/// `CODEX_HOME` at the folder itself. `true` when it exited 0. Its output is
+/// never read: it may name the account.
+pub async fn run_account_logout(kind: CodingAgentKind, exe: &Path, home: &Path) -> bool {
+    let args: &[&str] = match kind {
+        CodingAgentKind::ClaudeCode => &["auth", "logout"],
+        CodingAgentKind::Codex => &["logout"],
+    };
+    run_probe_within(exe, args, Some((kind, home)), Duration::from_secs(30))
+        .await
+        .is_some_and(|out| out.status.success())
 }
 
 #[cfg(test)]
@@ -1142,5 +1408,71 @@ mod windows_shim_tests {
                 resolved.display()
             ),
         }
+    }
+
+    #[test]
+    fn account_read_answers_parse_into_states() {
+        let chatgpt = serde_json::json!({"account": {"type": "chatgpt", "email": "ada@example.com", "planType": "pro", "workspaceName": "Lab"}});
+        let reading = parse_account_read(&chatgpt).unwrap();
+        assert_eq!(
+            reading.auth,
+            AuthState::SignedInSubscription {
+                plan: Some("pro".into()),
+                account: Some("ada@example.com".into())
+            }
+        );
+        assert_eq!(reading.workspace.as_deref(), Some("Lab"));
+        let signed_out = serde_json::json!({"account": null});
+        assert_eq!(parse_account_read(&signed_out).unwrap().auth, AuthState::SignedOut);
+        for kind in ["apiKey", "amazonBedrock", "gcp"] {
+            let key = serde_json::json!({"account": {"type": kind}});
+            assert_eq!(
+                parse_account_read(&key).unwrap().auth,
+                AuthState::SignedInWithApiKey
+            );
+        }
+        assert!(parse_account_read(&serde_json::json!({})).is_none());
+        assert!(parse_account_read(&serde_json::json!({"account": {"type": "other"}})).is_none());
+    }
+
+    #[test]
+    fn claude_status_names_the_folder_it_read() {
+        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"/tmp/account"}"#;
+        let reading = parse_claude_account(out, Some(0));
+        assert_eq!(reading.config_directory.as_deref(), Some(Path::new("/tmp/account")));
+        assert!(reading.auth.is_subscription());
+        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max"}"#;
+        assert_eq!(parse_claude_account(out, Some(0)).config_directory, None);
+    }
+
+    #[test]
+    fn two_spellings_of_one_folder_are_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("a");
+        std::fs::create_dir(&inner).unwrap();
+        assert!(same_folder(&inner, &dir.path().join("a/../a")));
+        assert!(!same_folder(&inner, dir.path()));
+    }
+
+    #[test]
+    fn a_folder_that_is_no_account_keeps_the_placeholder() {
+        let dir = tempfile::tempdir().unwrap();
+        let availability = availability(
+            CodingAgentKind::ClaudeCode,
+            None,
+            None,
+            AuthState::SignedOut,
+            Some(dir.path()),
+        );
+        assert_eq!(
+            availability.login_command,
+            "biorouter models profile login claude_code@<alias>"
+        );
+        let main = availability_for_main();
+        assert_eq!(main.login_command, CodingAgentKind::ClaudeCode.login_command());
+    }
+
+    fn availability_for_main() -> AgentAvailability {
+        availability(CodingAgentKind::ClaudeCode, None, None, AuthState::SignedOut, None)
     }
 }

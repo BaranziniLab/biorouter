@@ -67,9 +67,26 @@ impl ProviderProfile {
 
     pub fn native_home(&self) -> Option<PathBuf> {
         native_provider(&self.provider)
-            .then(|| profile_root().join("native").join(self.id.to_string()))
+            .then(|| native_folder(&profile_root(), self.id))
             .and_then(|path| std::path::absolute(path).ok())
     }
+}
+
+/// Where an account's own folder is (P-12). On Windows a new account's folder is in the local
+/// data folder, because `%APPDATA%` roams and a refresh token copied to a second machine breaks
+/// both; an account whose folder already exists in the config folder keeps it. `root` is the
+/// store's root, so a test's store keeps its folders beside it.
+fn native_folder(root: &Path, id: Uuid) -> PathBuf {
+    let in_config = root.join("native").join(id.to_string());
+    #[cfg(windows)]
+    {
+        if root == profile_root() && !in_config.exists() {
+            return Paths::in_local_data_dir("provider_profiles")
+                .join("native")
+                .join(id.to_string());
+        }
+    }
+    in_config
 }
 
 fn native_provider(provider: &str) -> bool {
@@ -460,6 +477,40 @@ impl<'a> ProfileStore<'a> {
         Ok(profile)
     }
 
+    /// The cleaned `name` when the provider has no account or named main account of that name
+    /// yet. A card asks this before its candidate check; [`Self::create`] asks again under the
+    /// lock, so a name taken in between is still refused.
+    fn available_name(
+        &self,
+        provider: &str,
+        provider_display: &str,
+        name: &str,
+    ) -> Result<String, ProfileError> {
+        let name = clean_account_name(name)?;
+        let _lock = self.read_lock()?;
+        let names = self.read_names()?;
+        let profiles = self.list()?;
+        if Self::name_in_use(&names, &profiles, provider, &name, None) {
+            return Err(name_taken(provider_display, &name));
+        }
+        Ok(name)
+    }
+
+    /// Save `values` to the account `drawn` names, refused with [`ProfileError::Changed`]
+    /// when its id or settings moved since `drawn` was read (a card drawn before an edit or a
+    /// removal and re-creation never writes over the newer account).
+    fn save_unchanged(
+        &self,
+        drawn: &ProviderProfile,
+        config_keys: &[ConfigKey],
+        values: ProfileValues,
+    ) -> Result<ProviderProfile, ProfileError> {
+        let (settings, credentials) = Self::prepare(&drawn.provider, config_keys, values)?;
+        let _lock = self.lock()?;
+        self.current(drawn)?;
+        self.save_locked(&drawn.provider, &drawn.alias, settings, credentials)
+    }
+
     /// Rename a stored account (`provider@slug`) or a provider's main account (a bare provider
     /// id). Only the stored name changes: the id, the slug, the folder and the settings digest
     /// stay, so old chats, the default and the worker setting still name the account (P-2).
@@ -588,9 +639,10 @@ impl<'a> ProfileStore<'a> {
         if !native_provider(&profile.provider) {
             return Ok(None);
         }
-        let parent = self.root.join("native");
-        ensure_private_dir(&parent)?;
-        let home = parent.join(profile.id.to_string());
+        let home = native_folder(&self.root, profile.id);
+        if let Some(parent) = home.parent() {
+            ensure_private_dir(parent)?;
+        }
         ensure_private_dir(&home)?;
         Ok(Some(std::path::absolute(home)?))
     }
@@ -784,6 +836,12 @@ pub fn delete_profile(selector: &str) -> Result<(), ProfileError> {
     ProfileStore::new(Config::global()).delete(selector)
 }
 
+/// Whether the account is the default, worker or Crew task model, which removal refuses. Asked
+/// before a removal signs anything out, so a refused removal changes nothing.
+pub fn account_in_use(selector: &str) -> Result<bool, ProfileError> {
+    Ok(Config::global().is_provider_default(selector)?)
+}
+
 /// Add an account the person named. `provider_display` is the provider's display name, for the
 /// refusal of a name the provider already has.
 pub fn create_account(
@@ -800,6 +858,25 @@ pub fn create_account(
         config_keys,
         values,
     )
+}
+
+/// The cleaned `name` if the provider has no account of that name yet: see
+/// `ProfileStore::available_name`.
+pub fn available_account_name(
+    provider: &str,
+    provider_display: &str,
+    name: &str,
+) -> Result<String, ProfileError> {
+    ProfileStore::new(Config::global()).available_name(provider, provider_display, name)
+}
+
+/// Save `values` to the account `drawn` names, only if it is still the account that was read.
+pub fn save_account_unchanged(
+    drawn: &ProviderProfile,
+    config_keys: &[ConfigKey],
+    values: BTreeMap<String, String>,
+) -> Result<ProviderProfile, ProfileError> {
+    ProfileStore::new(Config::global()).save_unchanged(drawn, config_keys, values)
 }
 
 /// Rename a stored account (`provider@slug`) or name a provider's main account (its id).

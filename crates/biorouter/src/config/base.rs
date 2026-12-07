@@ -2539,7 +2539,7 @@ impl Config {
             .map_err(Into::into)
     }
 
-    fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
+    pub(crate) fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
         let saved_file = SavedFile::read(&self.config_path)?;
         let saved: Option<Mapping> = saved_file
             .bytes()

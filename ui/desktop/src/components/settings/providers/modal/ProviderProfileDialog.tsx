@@ -13,12 +13,14 @@ import { errorMessage } from '../../../../utils/conversionUtils';
 import { userActionHeaders } from '../../../../utils/userAction';
 import { ModalShell } from '../../../ModalShell';
 import { Button } from '../../../ui/button';
-import { CopyField } from '../../../ui/copy-field';
 import { Field } from '../../../ui/field';
 import { Input } from '../../../ui/input';
 import { SecretInput } from '../../../ui/secret-input';
 import { HostManagedModelNote } from '../../../privacy/HostManagedModelNote';
 import { SecureStorageNotice } from './subcomponents/SecureStorageNotice';
+import { AccountSignIn } from '../../../onboarding/AccountSignIn';
+import { accountSignInCopy } from '../../../onboarding/copy';
+import { removeAccount } from '../../../onboarding/codingAgentStatus';
 import {
   ACCOUNT_NAME_RULE,
   accountDisplayName,
@@ -72,6 +74,8 @@ export function ProviderProfileDialog({
   const [error, setError] = useState<string>();
   const [nameError, setNameError] = useState<string>();
   const [removing, setRemoving] = useState(false);
+  // A Claude Code or Codex removal whose sign-out could not finish: "Remove anyway" is offered.
+  const [removeAnyway, setRemoveAnyway] = useState(false);
   const [busy, setBusy] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   // The candidate check could not reach the address: the next Save goes ahead without it.
@@ -101,8 +105,8 @@ export function ProviderProfileDialog({
     };
   }, [target, isNew]);
 
-  const loginCommand =
-    profile && provider.native ? `biorouter models profile login ${profile.selector}` : null;
+  // A Claude Code or Codex account signs in through its own terminal sign-in, not a key.
+  const native = Boolean(provider.native);
   const keys = provider.config_keys;
   // A field the account has no value for shows the default the first setup shows. The default is
   // not saved (decision P-3): the account then follows the provider's own default.
@@ -207,6 +211,9 @@ export function ProviderProfileDialog({
       setDraft({});
       setUnreachable(false);
       onChange();
+      // A new Claude Code or Codex account has nothing to check yet: the dialog body becomes its
+      // sign-in, which reads the account itself.
+      if (native) return;
       const ready = await onCheck(data.selector);
       setHasModelAccess(ready);
       if (ready && !provider.native) {
@@ -219,6 +226,20 @@ export function ProviderProfileDialog({
 
   const remove = () => {
     if (!profile || hostManaged) return;
+    if (native) {
+      // Signed out first, under the account's own folder, then removed. A sign-out that could not
+      // finish is said, with "Remove anyway".
+      void run(async () => {
+        const result = await removeAccount(profile.selector, removeAnyway);
+        if (!result.removed) {
+          setRemoveAnyway(result.mayRemoveAnyway);
+          throw result.message || 'Could not remove the account.';
+        }
+        onRemoved();
+        onClose();
+      }, 'Could not remove the account.');
+      return;
+    }
     void run(async () => {
       await deleteProviderProfile({
         path: { provider: profile.provider, alias: profile.alias },
@@ -241,9 +262,10 @@ export function ProviderProfileDialog({
 
   const configuredSecrets = profile?.configured_secrets ?? [];
   const editable = !busy && !hostManaged;
-  const removalConsequence = provider.native
-    ? 'This removes the account from Biorouter. Its terminal sign-in files stay on the host.'
+  const removalConsequence = native
+    ? 'Biorouter signs it out on this computer first, then deletes its folder. Chats on it will ask you to choose another model.'
     : 'This removes the settings and credentials saved for this account.';
+  const vendor = accountSignInCopy.vendor(provider.provider);
   return (
     <ModalShell
       data-setting-id="elsewhere.providers"
@@ -259,7 +281,9 @@ export function ProviderProfileDialog({
           ? `Remove ${accountName(profile)}?`
           : profile
             ? `Configure ${accountName(profile)}`
-            : `Add ${providerName} account`
+            : native
+              ? accountSignInCopy.addTitle(providerName)
+              : `Add ${providerName} account`
       }
       titleClassName={removing ? 'text-text-danger' : undefined}
       subtitle={removing ? removalConsequence : undefined}
@@ -284,6 +308,7 @@ export function ProviderProfileDialog({
             onClick={() => {
               if (removing) {
                 setRemoving(false);
+                setRemoveAnyway(false);
                 setError(undefined);
               } else {
                 onClose();
@@ -294,11 +319,11 @@ export function ProviderProfileDialog({
           </Button>
           {removing ? (
             <Button variant="destructive" disabled={!editable} onClick={remove}>
-              Remove account
+              {removeAnyway ? accountSignInCopy.removeAnyway : 'Remove account'}
             </Button>
           ) : (
             <>
-              {profile && !hasModelAccess && (
+              {profile && !hasModelAccess && !native && (
                 <Button variant="secondary" disabled={busy} onClick={check}>
                   {provider.native ? 'Check sign-in' : 'Check account'}
                 </Button>
@@ -310,7 +335,11 @@ export function ProviderProfileDialog({
               )}
               {!hostManaged && (!profile || settingsChanged || nameChanged) && (
                 <Button type="submit" form={formId} disabled={!editable}>
-                  {unreachable ? 'Save anyway' : 'Save'}
+                  {unreachable
+                    ? 'Save anyway'
+                    : native && !profile
+                      ? accountSignInCopy.addAndSignIn
+                      : 'Save'}
                 </Button>
               )}
             </>
@@ -331,7 +360,9 @@ export function ProviderProfileDialog({
             <Input
               required={!profile || Boolean(profile.name)}
               value={name}
-              placeholder={profile ? profile.alias : 'Lab'}
+              placeholder={
+                profile ? profile.alias : native ? accountSignInCopy.namePlaceholder : 'Lab'
+              }
               disabled={!editable}
               onChange={(event) => {
                 setName(event.target.value);
@@ -377,19 +408,29 @@ export function ProviderProfileDialog({
           />
           {difference && <p className="text-supporting text-text-muted">{difference}</p>}
           {keys.some((key) => key.secret) && <SecureStorageNotice />}
-          {loginCommand && (
-            <div className="space-y-1.5">
-              <p className="text-supporting text-text-muted">
-                Sign in from a terminal on the Biorouter host.
-              </p>
-              <CopyField value={loginCommand} label={loginCommand} />
-            </div>
+          {native && !profile && (
+            <p className="text-supporting text-text-muted">{accountSignInCopy.addLine(vendor)}</p>
+          )}
+          {native && profile && (
+            <AccountSignIn
+              account={profile.selector}
+              name={accountName(profile)}
+              provider={provider.provider}
+              onStatus={(status) => setHasModelAccess(status.state === 'signed_in')}
+            />
           )}
         </form>
       )}
       {error && (
         <p role="alert" className="py-2 text-supporting text-text-danger">
           {error}
+        </p>
+      )}
+      {removing && removeAnyway && (
+        <p className="py-1 text-supporting text-text-muted">
+          {provider.provider === 'codex'
+            ? accountSignInCopy.removeAnywayLineCodex
+            : accountSignInCopy.removeAnywayLine}
         </p>
       )}
     </ModalShell>

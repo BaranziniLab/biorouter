@@ -887,7 +887,7 @@ impl CodexProvider {
                         Some(&self.command),
                         None,
                         auth,
-                        self.profile_home.is_some(),
+                        self.profile_home.as_deref(),
                     ),
                 );
                 return ReaderOutcome::Refused(refusal_text(refusal));
@@ -2542,7 +2542,7 @@ impl Provider for CodexProvider {
                 Some(&self.command),
                 None,
                 auth,
-                self.profile_home.is_some(),
+                self.profile_home.as_deref(),
             ),
         ))
     }

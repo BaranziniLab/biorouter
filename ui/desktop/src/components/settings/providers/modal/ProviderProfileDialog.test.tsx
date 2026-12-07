@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   userActionHeaders: vi.fn(),
   checkProvider: vi.fn(),
   getSetupFields: vi.fn(),
+  fetchAccountStatus: vi.fn(),
+  removeAccount: vi.fn(),
 }));
 
 vi.mock('../../../../api', async (importOriginal) => ({
@@ -30,6 +32,22 @@ vi.mock('../../../../api', async (importOriginal) => ({
 vi.mock('../../../../utils/userAction', () => ({
   userActionHeaders: mocks.userActionHeaders,
 }));
+
+vi.mock('../../../onboarding/codingAgentStatus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../onboarding/codingAgentStatus')>()),
+  fetchAccountStatus: mocks.fetchAccountStatus,
+  removeAccount: mocks.removeAccount,
+}));
+
+const codexAccount = (state: string, over: Record<string, unknown> = {}) => ({
+  account: 'codex@work',
+  provider: 'codex',
+  displayName: 'Codex (work)',
+  main: false,
+  state,
+  loginCommand: 'biorouter models profile login codex@work',
+  ...over,
+});
 
 const openai: ProviderProfileProvider = {
   provider: 'openai',
@@ -202,7 +220,10 @@ describe('provider profile configuration', () => {
     ).toBeInTheDocument();
   });
 
-  it('rechecks the native alias after directing sign-in to its own terminal command', async () => {
+  it('shows a native account its own sign-in, and offers a model once it reads signed in', async () => {
+    mocks.fetchAccountStatus
+      .mockResolvedValueOnce(codexAccount('not_signed_in'))
+      .mockResolvedValueOnce(codexAccount('signed_in', { hint: 'a…@example.com', plan: 'plus' }));
     showDialog({
       provider: { provider: 'codex', native: true, config_keys: [] },
       providerName: 'Codex',
@@ -210,12 +231,91 @@ describe('provider profile configuration', () => {
     });
 
     expect(screen.getByText('biorouter models profile login codex@work')).toBeInTheDocument();
+    expect(await screen.findByText('Not signed in')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Choose model' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Check sign-in' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(await screen.findByText('Signed in as a…@example.com · Plus')).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Choose model' }));
 
-    expect(mocks.onCheck).toHaveBeenCalledWith('codex@work');
+    expect(mocks.fetchAccountStatus).toHaveBeenCalledWith('codex@work');
+    expect(mocks.onCheck).not.toHaveBeenCalled();
     expect(mocks.onChoose).toHaveBeenCalledWith('codex@work');
+  });
+
+  it('adds a Claude Code account with one name field, then shows its sign-in', async () => {
+    mocks.upsertProviderProfile.mockResolvedValue({
+      data: {
+        provider: 'claude_code',
+        alias: 'lab',
+        name: 'Lab',
+        selector: 'claude_code@lab',
+        configured_secrets: [],
+        settings: {},
+        reduced: false,
+      },
+    });
+    mocks.fetchAccountStatus.mockResolvedValue({
+      ...codexAccount('not_signed_in'),
+      account: 'claude_code@lab',
+      provider: 'claude_code',
+      displayName: 'Claude Code (Lab)',
+    });
+    showDialog({
+      provider: { provider: 'claude_code', native: true, config_keys: [] },
+      providerName: 'Claude Code',
+      takenNames: [],
+    });
+
+    expect(
+      screen.getByRole('dialog', { name: 'Add another Claude Code account' })
+    ).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('For example, Lab')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Biorouter keeps this account in its own folder. You sign in on Claude's own page."
+      )
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Lab' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add and sign in' }));
+
+    expect(
+      await screen.findByText('biorouter models profile login claude_code@lab')
+    ).toBeInTheDocument();
+    expect(mocks.upsertProviderProfile).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { provider: 'claude_code', name: 'Lab', values: {} } })
+    );
+    expect(mocks.onCheck).not.toHaveBeenCalled();
+  });
+
+  it('offers Remove anyway when a native account could not be signed out', async () => {
+    mocks.fetchAccountStatus.mockResolvedValue(codexAccount('signed_in'));
+    mocks.removeAccount
+      .mockResolvedValueOnce({
+        removed: false,
+        message: 'Codex did not confirm the sign-out.',
+        mayRemoveAnyway: true,
+      })
+      .mockResolvedValueOnce({ removed: true });
+    showDialog({
+      provider: { provider: 'codex', native: true, config_keys: [] },
+      providerName: 'Codex',
+      initialProfile: { ...work, provider: 'codex', selector: 'codex@work' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove account' }));
+    expect(await screen.findByText('Codex did not confirm the sign-out.')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'The sign-in may keep working until it ends; you can end it from your ChatGPT account settings.'
+      )
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove anyway' }));
+
+    await waitFor(() => expect(mocks.onClose).toHaveBeenCalled());
+    expect(mocks.removeAccount).toHaveBeenNthCalledWith(1, 'codex@work', false);
+    expect(mocks.removeAccount).toHaveBeenNthCalledWith(2, 'codex@work', true);
+    expect(mocks.deleteProviderProfile).not.toHaveBeenCalled();
   });
 
   it('confirms removal and sends the exact profile identity', async () => {

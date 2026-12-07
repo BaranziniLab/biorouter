@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   previewProviderSecret: vi.fn(),
   removeConfig: vi.fn(),
   readConfig: vi.fn(),
+  codingAgentAccounts: vi.fn(),
+  signOutProviderAccount: vi.fn(),
 }));
 
 vi.mock('../../../api', async (importOriginal) => ({
@@ -53,6 +55,9 @@ vi.mock('../../../api', async (importOriginal) => ({
   previewProviderSecret: mocks.previewProviderSecret,
   removeConfig: mocks.removeConfig,
   readConfig: mocks.readConfig,
+  // The account rows' state line (Claude Code and Codex accounts), from the daemon's cache.
+  codingAgentAccounts: mocks.codingAgentAccounts,
+  signOutProviderAccount: mocks.signOutProviderAccount,
 }));
 // The configure modal asks which provider is bound before offering "Remove".
 vi.mock('../../ModelAndProviderContext', () => ({
@@ -218,6 +223,7 @@ beforeEach(() => {
   mocks.read.mockResolvedValue(null);
   mocks.listProviderProfiles.mockResolvedValue({});
   mocks.getSetupFields.mockResolvedValue({ data: { difference: null } });
+  mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts: [] } });
   __resetDisclosureStoreForTests();
   mocks.fetchCodingAgentStatus.mockResolvedValue({ agents: [] });
   mocks.getPrivacyDisclosure.mockResolvedValue({
@@ -1986,7 +1992,15 @@ describe('ProviderCatalog — account menu', () => {
       main_names: mainNames,
     },
   });
-  const rows = () => [provider('codex', {}, 'Codex'), provider('codex@lab', {}, 'Codex (Lab)')];
+  // The daemon serves an account row with its provider's own description, as here.
+  const described = (row: ProviderDetails) => ({
+    ...row,
+    metadata: { ...row.metadata, description: 'Runs on your ChatGPT plan through the Codex CLI.' },
+  });
+  const rows = () => [
+    described(provider('codex', {}, 'Codex')),
+    described(provider('codex@lab', {}, 'Codex (Lab)')),
+  ];
 
   const openMenu = async (user: ReturnType<typeof userEvent.setup>, selector: string) => {
     await user.click(await screen.findByTestId(`provider-row-menu-${selector}`));
@@ -2032,7 +2046,9 @@ describe('ProviderCatalog — account menu', () => {
     render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
     await openMenu(user, 'codex@lab');
     await user.click(await screen.findByRole('menuitem', { name: catalogCopy.addAccount }));
-    expect(await screen.findByRole('dialog', { name: 'Add Codex account' })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('dialog', { name: 'Add another Codex account' })
+    ).toBeInTheDocument();
   });
 
   it('renames in place: Escape cancels, a refused name keeps the field open, Enter saves', async () => {
@@ -2104,6 +2120,124 @@ describe('ProviderCatalog — account menu', () => {
       expect(mocks.renameProviderAccount).toHaveBeenCalledWith(
         expect.objectContaining({ body: { target: 'codex', name: 'Home' } })
       )
+    );
+  });
+
+  it('signs a stored account out after a confirmation, and never a main account', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts: [] } });
+    mocks.signOutProviderAccount.mockResolvedValue({
+      data: {
+        account: 'codex@lab',
+        provider: 'codex',
+        displayName: 'Codex (Lab)',
+        main: false,
+        state: 'not_signed_in',
+        loginCommand: 'biorouter models profile login codex@lab',
+      },
+    });
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+
+    await openMenu(user, 'codex');
+    expect(screen.queryByRole('menuitem', { name: catalogCopy.signOut })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: catalogCopy.signIn })).toBeNull();
+    await user.keyboard('{Escape}');
+
+    await openMenu(user, 'codex@lab');
+    expect(await screen.findByRole('menuitem', { name: catalogCopy.signIn })).toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.signOut }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sign Codex (Lab) out?' });
+    expect(
+      within(dialog).getByText(
+        'Signs Codex (Lab) out on this computer. Chats on it stop until you sign in again.'
+      )
+    ).toBeInTheDocument();
+    expect(mocks.signOutProviderAccount).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+
+    await waitFor(() =>
+      expect(mocks.signOutProviderAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { provider: 'codex', alias: 'lab' },
+          headers: { 'X-User-Action': 'test-key' },
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'Sign Codex (Lab) out?' })).toBeNull()
+    );
+    expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  });
+
+  it("shows a stored account's state and a same-account warning on its row", async () => {
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    mocks.codingAgentAccounts.mockResolvedValue({
+      data: {
+        accounts: [
+          {
+            account: 'codex@lab',
+            provider: 'codex',
+            displayName: 'Codex (Lab)',
+            main: false,
+            state: 'signed_in',
+            hint: 'a…@example.com',
+            plan: 'plus',
+            sameAccountAs: 'Codex',
+            loginCommand: 'biorouter models profile login codex@lab',
+          },
+        ],
+      },
+    });
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+    expect(
+      await screen.findByText('Signed in as a…@example.com · Plus · Same account as Codex.')
+    ).toBeInTheDocument();
+    expect(mocks.codingAgentAccounts).toHaveBeenCalledWith(
+      expect.objectContaining({ headers: { 'X-User-Action': 'test-key' } })
+    );
+  });
+
+  it('offers Remove anyway when a removal could not sign the account out', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts: [] } });
+    mocks.deleteProviderProfile
+      .mockResolvedValueOnce({
+        error: 'Codex did not confirm the sign-out.',
+        response: { ok: false, status: 424 },
+      })
+      .mockResolvedValueOnce({ response: { ok: true, status: 204 } });
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+
+    await openMenu(user, 'codex@lab');
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.removeAccount }));
+    const dialog = await screen.findByRole('dialog', {
+      name: catalogCopy.removeTitle('Codex (Lab)'),
+    });
+    await user.click(within(dialog).getByRole('button', { name: catalogCopy.removeConfirm }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Codex did not confirm the sign-out.'
+    );
+    expect(
+      within(dialog).getByText(
+        'The sign-in may keep working until it ends; you can end it from your ChatGPT account settings.'
+      )
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove anyway' }));
+
+    await waitFor(() =>
+      expect(mocks.deleteProviderProfile).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          path: { provider: 'codex', alias: 'lab' },
+          query: { anyway: true },
+        })
+      )
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: catalogCopy.removeTitle('Codex (Lab)') })
+      ).toBeNull()
     );
   });
 

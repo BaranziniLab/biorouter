@@ -216,7 +216,14 @@ pub enum ModelStepRequest {
     },
     /// Sign in to a coding agent: the vendor's own command, in the person's own terminal.
     #[serde(rename_all = "camelCase")]
-    SignIn { agent: ModelSignInAgent },
+    SignIn {
+        agent: ModelSignInAgent,
+        /// A stored account (`claude_code@lab`), for a sign-in into that account's own
+        /// folder. `None` is the main account. Never run: the app builds the command from
+        /// this id itself, after checking it is an account id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        account: Option<String>,
+    },
 }
 
 /// What an install step card installs: a closed list.
@@ -290,9 +297,11 @@ impl ModelStepRequest {
             Self::Install { target, .. } => target.id(),
             Self::SignIn {
                 agent: ModelSignInAgent::ClaudeCode,
+                ..
             } => "claude_code",
             Self::SignIn {
                 agent: ModelSignInAgent::Codex,
+                ..
             } => "codex",
         }
     }
@@ -2987,11 +2996,33 @@ mod tests {
                 .collect();
             steps.push(ModelStepRequest::SignIn {
                 agent: ModelSignInAgent::ClaudeCode,
+                account: None,
             });
             steps.push(ModelStepRequest::SignIn {
                 agent: ModelSignInAgent::Codex,
+                account: None,
+            });
+            steps.push(ModelStepRequest::SignIn {
+                agent: ModelSignInAgent::ClaudeCode,
+                account: Some("claude_code@lab".into()),
             });
             steps
+        }
+
+        /// A sign-in card saved before accounts existed has no `account` and still parses.
+        #[test]
+        fn an_older_sign_in_card_parses_as_the_main_account() {
+            let old = serde_json::json!({"kind": "signIn", "agent": "codex"});
+            let step: ModelStepRequest = serde_json::from_value(old).unwrap();
+            assert_eq!(
+                step,
+                ModelStepRequest::SignIn {
+                    agent: ModelSignInAgent::Codex,
+                    account: None
+                }
+            );
+            let json = serde_json::to_value(&step).unwrap();
+            assert!(json.get("account").is_none());
         }
 
         fn keys(value: &serde_json::Value, found: &mut BTreeSet<String>) {
@@ -3031,6 +3062,7 @@ mod tests {
                 "downloadUrl",
                 "commandForServer",
                 "agent",
+                "account",
             ]
             .into_iter()
             .map(str::to_owned)

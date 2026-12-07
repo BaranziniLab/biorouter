@@ -29,7 +29,7 @@ use biorouter::config::Config;
 use biorouter::conversation::message::ProviderCardLine;
 use biorouter::conversation::tool_preview::ToolPreview;
 use biorouter::model_setup::checks::{CheckJobView, TargetPhase, TargetProgress};
-use biorouter::model_setup::credentials::{self, CardOutcome};
+use biorouter::model_setup::credentials::{self, CardOutcome, CardTarget};
 use biorouter::model_setup::destinations::{self, Destination};
 use biorouter::model_setup::preview::PreviewAxes;
 use biorouter::model_setup::status::ModelRow;
@@ -43,6 +43,9 @@ use biorouter::pending_user_action::{
 use biorouter::permission::tool_risk::ToolRisk;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::base::{ProviderMetadata, ProviderType};
+use biorouter::providers::coding_agent::accounts::{self, SignOut};
+use biorouter::providers::coding_agent::discovery::CodingAgentKind;
+use biorouter::providers::provider_profiles::{self, parse_profile_selector};
 use serde_json::{json, Map, Value};
 
 use crate::routes::crew_tools::{within_call, within_the_bridge};
@@ -81,6 +84,17 @@ pub(crate) const CODING_AGENT_HAS_NO_KEY: &str = "Claude Code and Codex sign in 
 /// reaches first.
 pub(crate) const OLLAMA_CLOUD_LINE: &str =
     "Ollama sends this model to ollama.com, so it is public.";
+/// Said when `remove_provider_key` names an account (fix H2): an account's key is removed with
+/// the account.
+pub(crate) const THAT_IS_AN_ACCOUNT: &str = "That is an account. Use remove_account to remove it.";
+/// Said when `add_account` names an account rather than a provider.
+pub(crate) const ADD_ACCOUNT_TAKES_A_PROVIDER: &str =
+    "add_account takes a provider id, such as openai or claude_code, not an account id.";
+/// Said when `sign_out` names something that is not a stored Claude Code or Codex account.
+pub(crate) const SIGN_OUT_TAKES_AN_ACCOUNT: &str =
+    "sign_out takes a stored Claude Code or Codex account id (claude_code@lab), from models__read accounts.";
+/// Said when `remove_account` names a provider's own setup rather than a stored account.
+pub(crate) const REMOVE_TAKES_AN_ACCOUNT: &str = "remove_account takes a stored account id (provider@name), from models__read accounts. A provider's own key is removed with remove_provider_key.";
 /// Said on a card for a private provider sent to an address that is not its own.
 pub(crate) const MOVED_ADDRESS_LINE: &str =
     "Its address is not the provider's own, so it is public.";
@@ -232,8 +246,150 @@ impl Known {
         }
     }
 
+    /// Claude Code or Codex, the main account or a stored one: told by the provider the id
+    /// names, so `claude_code@lab` is a coding agent everywhere a card decides.
     fn is_coding_agent(&self) -> bool {
-        matches!(self.metadata.name.as_str(), "claude_code" | "codex")
+        matches!(base_provider(&self.metadata.name), "claude_code" | "codex")
+    }
+}
+
+/// The provider an id names: itself, or an account's provider (`openai@work` is `openai`).
+fn base_provider(id: &str) -> &str {
+    parse_profile_selector(id)
+        .ok()
+        .flatten()
+        .map_or(id, |(provider, _)| provider)
+}
+
+/// Whether `id` names a stored account (`provider@slug`).
+fn is_account(id: &str) -> bool {
+    matches!(parse_profile_selector(id), Ok(Some(_)))
+}
+
+/// What a closed or refused provider card tells the model. Never the person's typed values:
+/// only the card's own fixed sentences.
+fn not_saved(outcome: UserActionOutcome, rejected: Option<String>, stopped: bool) -> anyhow::Error {
+    let mut message = match outcome {
+        _ if stopped => "Nothing was saved: the chat was stopped.".to_string(),
+        UserActionOutcome::Denied { .. } | UserActionOutcome::Cancelled => {
+            "The person closed the card. Nothing was saved.".to_string()
+        }
+        // The card's own fixed sentence; any other failure reason may carry what the person
+        // typed, so it is never read to the model.
+        UserActionOutcome::Failed { reason } if reason == credentials::ADDRESS_CHANGED => {
+            format!("Nothing was saved. {}", credentials::ADDRESS_CHANGED)
+        }
+        other => format!("Nothing was saved: the card {}.", other.refusal_detail()),
+    };
+    if let Some(rejected) = rejected {
+        message.push(' ');
+        message.push_str(&rejected);
+    }
+    anyhow!(message)
+}
+
+/// The card line for an account that does not exist yet: where its key goes by the account's
+/// own defaults, never the first setup's address.
+fn new_account_line(known: &Known, account_metadata: &ProviderMetadata) -> ProviderCardLine {
+    let keys: Vec<destinations::ResolvedKey> = account_metadata
+        .config_keys
+        .iter()
+        .filter(|key| {
+            !key.secret
+                && credentials::kind_of(key)
+                    == biorouter::conversation::message::SecretFieldKind::Address
+        })
+        .filter(|key| !key.name.ends_with("_COMMAND") && !key.name.ends_with("_PATH"))
+        .map(|key| destinations::ResolvedKey {
+            name: key.name.clone(),
+            declared_default: key.default.clone(),
+            current: None,
+        })
+        .collect();
+    let key_names = account_metadata
+        .config_keys
+        .iter()
+        .filter(|key| key.secret)
+        .map(|key| key.name.clone())
+        .collect();
+    let mut line = known.line_from(destinations::judge(&keys, None, key_names, None));
+    line.display_name = account_metadata.display_name.clone();
+    line
+}
+
+/// The settings that start new chats, subagents and Crew tasks on `account`, as card lines.
+fn uses_of(account: &str) -> Vec<String> {
+    use biorouter::agents::default_worker::WORKER_PROVIDER_KEY;
+    let config = Config::global();
+    let names = |key: &str| config.get_param::<String>(key).ok();
+    let mut lines = Vec::new();
+    if names("BIOROUTER_PROVIDER").as_deref() == Some(account) {
+        lines.push("New chats start on it.".to_string());
+    }
+    if names(WORKER_PROVIDER_KEY).as_deref() == Some(account) {
+        lines.push("Subagents run on it by default.".to_string());
+    }
+    if config
+        .get_param::<Value>("CREW_TASK_MODEL")
+        .ok()
+        .and_then(|value| value["provider"].as_str().map(str::to_string))
+        .as_deref()
+        == Some(account)
+    {
+        lines.push("Crew tasks start on it.".to_string());
+    }
+    lines
+}
+
+/// Which settings name `account`, for the sentence that refuses its removal.
+fn in_use_words(account: &str) -> Vec<&'static str> {
+    use biorouter::agents::default_worker::WORKER_PROVIDER_KEY;
+    let config = Config::global();
+    let names = |key: &str| config.get_param::<String>(key).ok();
+    let mut words = Vec::new();
+    if names("BIOROUTER_PROVIDER").as_deref() == Some(account) {
+        words.push("the default model");
+    }
+    if names(WORKER_PROVIDER_KEY).as_deref() == Some(account) {
+        words.push("the worker model");
+    }
+    if config
+        .get_param::<Value>("CREW_TASK_MODEL")
+        .ok()
+        .and_then(|value| value["provider"].as_str().map(str::to_string))
+        .as_deref()
+        == Some(account)
+    {
+        words.push("the Crew task model");
+    }
+    words
+}
+
+/// "a", "a and b", "a, b and c".
+fn joined(words: &[&str]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// A stored Claude Code or Codex account, or the sentence every door gives for a main account
+/// or anything else. Asked before any card is drawn.
+fn stored_agent_account(account: &str) -> Result<CodingAgentKind> {
+    match parse_profile_selector(account) {
+        Ok(Some((provider, _))) => {
+            let kind = CodingAgentKind::from_provider_id(provider)
+                .ok_or_else(|| anyhow!(SIGN_OUT_TAKES_AN_ACCOUNT))?;
+            provider_profiles::get_profile(account)
+                .map_err(|error| anyhow!("{account}: {error}"))?;
+            Ok(kind)
+        }
+        Ok(None) => match CodingAgentKind::from_provider_id(account) {
+            Some(kind) => bail!(accounts::AccountError::MainAccount(kind.display_name()).to_string()),
+            None => bail!(SIGN_OUT_TAKES_AN_ACCOUNT),
+        },
+        Err(_) => bail!(SIGN_OUT_TAKES_AN_ACCOUNT),
     }
 }
 
@@ -383,6 +539,10 @@ impl ChatModelsHost {
             "install_decision_model" => self.install_decision_model(call).await,
             "install_speech_model" => self.install_speech_model(call).await,
             "select_speech_model" => self.select_speech_model(call).await,
+            "add_account" => self.add_account(call, standing).await,
+            "rename_account" => self.rename_account(call).await,
+            "sign_out" => self.sign_out(call).await,
+            "remove_account" => self.remove_account(call).await,
             other => bail!(
                 "models__change has no action {other}. Its actions: {}.",
                 tool_host::CHANGE_ACTIONS.join(", ")
@@ -411,16 +571,21 @@ impl ChatModelsHost {
         if ttl.is_zero() {
             bail!(NO_TIME_LEFT);
         }
+        // An account's card writes that account and nothing else (fix H1).
+        let target =
+            CardTarget::for_provider(provider).map_err(|error| anyhow!("{provider}: {error}"))?;
         let parked = credentials::park_provider_card(
             &call.session_id,
             &known.metadata,
             known.provider_type,
             known.line(),
+            target,
         );
         match parked.wait(ttl, Some(&call.cancel)).await {
             CardOutcome::Saved {
                 configured_keys,
                 unchecked,
+                ..
             } => {
                 let target = CheckTarget::chat(provider, model.as_deref());
                 let check = self.run_check(call, vec![target], standing).await?;
@@ -431,29 +596,208 @@ impl ChatModelsHost {
                 }))
             }
             CardOutcome::NotSaved { outcome, rejected } => {
-                let mut message = match outcome {
-                    _ if call.cancel.is_cancelled() => {
-                        "Nothing was saved: the chat was stopped.".to_string()
-                    }
-                    UserActionOutcome::Denied { .. } | UserActionOutcome::Cancelled => {
-                        "The person closed the card. Nothing was saved.".to_string()
-                    }
-                    // The card's own fixed sentence; any other failure reason may carry
-                    // what the person typed, so it is never read to the model.
-                    UserActionOutcome::Failed { reason }
-                        if reason == credentials::ADDRESS_CHANGED =>
-                    {
-                        format!("Nothing was saved. {}", credentials::ADDRESS_CHANGED)
-                    }
-                    other => format!("Nothing was saved: the card {}.", other.refusal_detail()),
-                };
-                if let Some(rejected) = rejected {
-                    message.push(' ');
-                    message.push_str(&rejected);
-                }
-                bail!(message)
+                Err(not_saved(outcome, rejected, call.cancel.is_cancelled()))
             }
         }
+    }
+
+    /// `add_account {provider, name}`. A key provider: the provider card with a Name field
+    /// first, the account minted at the submit from the typed name. Claude Code or Codex: an
+    /// approval card, then the account and its folder, then the sign-in step card.
+    async fn add_account(&self, call: &ModelsToolCall, standing: DetailStanding) -> Result<Value> {
+        let provider = tool_host::param_str(&call.params, "provider")?
+            .trim()
+            .to_string();
+        if is_account(&provider) {
+            bail!(ADD_ACCOUNT_TAKES_A_PROVIDER);
+        }
+        let name = provider_profiles::clean_account_name(tool_host::param_str(
+            &call.params,
+            "name",
+        )?)
+        .map_err(|error| anyhow!(error.to_string()))?;
+        let known = known(&provider).await?;
+        let metadata = biorouter::providers::provider_profile_metadata(&provider)
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "{} cannot hold a second account.",
+                    known.metadata.display_name
+                )
+            })?;
+        let display = metadata.display_name.clone();
+        let name = provider_profiles::available_account_name(&provider, &display, &name)
+            .map_err(|error| anyhow!(error.to_string()))?;
+        if let Some(kind) = CodingAgentKind::from_provider_id(&provider) {
+            let vendor = match kind {
+                CodingAgentKind::ClaudeCode => "Claude's",
+                CodingAgentKind::Codex => "OpenAI's",
+            };
+            self.approve(
+                call,
+                format!("Add a {display} account named {name}."),
+                vec![format!(
+                    "Biorouter keeps it in its own folder; you sign in next, on {vendor} own page."
+                )],
+            )
+            .await?;
+            let profile = provider_profiles::create_account(
+                &provider,
+                &display,
+                &name,
+                &metadata.config_keys,
+                Default::default(),
+            )
+            .map_err(|error| anyhow!(error.to_string()))?;
+            provider_profiles::provision_native_home(&profile)
+                .map_err(|error| anyhow!(error.to_string()))?;
+            let account = profile.selector();
+            accounts::invalidate(&account);
+            let sign_in = match self.sign_in_account(call, &account).await {
+                Ok(answer) => answer,
+                Err(error) => json!({"not_signed_in": error.to_string()}),
+            };
+            return Ok(json!({"account": account, "name": name, "sign_in": sign_in}));
+        }
+        let target = CardTarget::NewAccount {
+            provider: provider.clone(),
+            suggested_name: name,
+        };
+        if credentials::card_fields_for(&metadata, &target).len() <= 1 {
+            bail!("{display} needs no key or setting here, so it has no second account.");
+        }
+        let ttl = within_call(credentials::CARD_TTL);
+        if ttl.is_zero() {
+            bail!(NO_TIME_LEFT);
+        }
+        let line = new_account_line(&known, &metadata);
+        let parked = credentials::park_provider_card(
+            &call.session_id,
+            &metadata,
+            known.provider_type,
+            line,
+            target,
+        );
+        match parked.wait(ttl, Some(&call.cancel)).await {
+            CardOutcome::Saved {
+                configured_keys,
+                unchecked,
+                account: Some(account),
+            } => {
+                let check = self
+                    .run_check(call, vec![CheckTarget::chat(&account, None)], standing)
+                    .await?;
+                Ok(json!({
+                    "account": account,
+                    "name": provider_profiles::account_label_for(&account),
+                    "saved": configured_keys,
+                    "saved_without_a_check": unchecked,
+                    "check": check,
+                }))
+            }
+            CardOutcome::Saved { .. } => bail!("The account could not be read back after it was saved."),
+            CardOutcome::NotSaved { outcome, rejected } => {
+                Err(not_saved(outcome, rejected, call.cancel.is_cancelled()))
+            }
+        }
+    }
+
+    /// `rename_account {account, name}`: an account's name, or a main account's, after a card
+    /// that shows the new name in full.
+    async fn rename_account(&self, call: &ModelsToolCall) -> Result<Value> {
+        let account = tool_host::param_str(&call.params, "account")?
+            .trim()
+            .to_string();
+        let name = provider_profiles::clean_account_name(tool_host::param_str(
+            &call.params,
+            "name",
+        )?)
+        .map_err(|error| anyhow!(error.to_string()))?;
+        let known = known(&account).await?;
+        let provider = base_provider(&account).to_string();
+        let plain = biorouter::providers::provider_profile_metadata(&provider)
+            .await
+            .map(|metadata| metadata.display_name)
+            .unwrap_or_else(|_| known.metadata.display_name.clone());
+        self.approve(
+            call,
+            format!("Rename {} to {name}.", known.metadata.display_name),
+            vec![format!("New name: {name}")],
+        )
+        .await?;
+        provider_profiles::rename_account(&account, &plain, &name)
+            .map_err(|error| anyhow!(error.to_string()))?;
+        Ok(json!({"account": account, "name": name}))
+    }
+
+    /// `sign_out {account}`: a stored Claude Code or Codex account only. Proves the folder, then
+    /// runs the vendor's own sign-out under it.
+    async fn sign_out(&self, call: &ModelsToolCall) -> Result<Value> {
+        let account = tool_host::param_str(&call.params, "account")?
+            .trim()
+            .to_string();
+        stored_agent_account(&account)?;
+        let known = known(&account).await?;
+        let mut lines = vec!["Chats on it stop until you sign in again.".to_string()];
+        lines.extend(uses_of(&account));
+        self.approve(
+            call,
+            format!("Sign {} out on this computer.", known.metadata.display_name),
+            lines,
+        )
+        .await?;
+        let row = accounts::sign_out(&account)
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        Ok(json!({
+            "account": row.account,
+            "state": row.state,
+            "plan": row.plan,
+            "account_hint": row.hint,
+        }))
+    }
+
+    /// `remove_account {account}`: a stored account only. Refused while it is the default, worker
+    /// or Crew task model; a Claude Code or Codex account is signed out first.
+    async fn remove_account(&self, call: &ModelsToolCall) -> Result<Value> {
+        let account = tool_host::param_str(&call.params, "account")?
+            .trim()
+            .to_string();
+        if !is_account(&account) {
+            if let Some(kind) = CodingAgentKind::from_provider_id(&account) {
+                bail!(accounts::AccountError::MainAccount(kind.display_name()).to_string());
+            }
+            bail!(REMOVE_TAKES_AN_ACCOUNT);
+        }
+        let known = known(&account).await?;
+        let display = known.metadata.display_name.clone();
+        let in_use = in_use_words(&account);
+        if !in_use.is_empty() {
+            bail!(
+                "{display} is {}. Choose another before removing it. Nothing was changed.",
+                joined(&in_use)
+            );
+        }
+        let chats = self
+            .state
+            .session_manager()
+            .count_sessions_on_provider(&account)
+            .await
+            .unwrap_or(0);
+        let mut lines = Vec::new();
+        if known.is_coding_agent() {
+            lines.push("Signs it out on this computer first, then removes its folder.".to_string());
+        } else {
+            lines.push("Removes its saved key and settings.".to_string());
+        }
+        lines.push(format!(
+            "Chats on it ({chats}) will ask you to choose another model."
+        ));
+        self.approve(call, format!("Remove {display}."), lines).await?;
+        accounts::remove_account(&account, SignOut::First)
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        Ok(json!({"removed": account}))
     }
 
     /// Start one check job for `targets` in this chat, wait for it (bounded by the call's
@@ -677,6 +1021,9 @@ impl ChatModelsHost {
     async fn remove_provider_key(&self, call: &ModelsToolCall) -> Result<Value> {
         use biorouter::agents::default_worker::WORKER_PROVIDER_KEY;
         let provider = tool_host::param_str(&call.params, "provider")?;
+        if is_account(provider.trim()) {
+            bail!(THAT_IS_AN_ACCOUNT);
+        }
         let known = known(provider).await?;
         let secrets: Vec<String> = known
             .metadata
@@ -991,6 +1338,52 @@ mod tests {
                 name
             ),
             "Checking llamacpp: waiting for the chat's reply to finish"
+        );
+    }
+
+    /// `claude_code@lab` is a coding agent wherever a card decides; an account of a key
+    /// provider is not.
+    #[test]
+    fn an_account_is_told_by_its_provider() {
+        let mut known = known_private("claude_code@lab", "Claude Code (Lab)", &[]);
+        assert!(known.is_coding_agent());
+        known.metadata.name = "codex@team".to_string();
+        assert!(known.is_coding_agent());
+        known.metadata.name = "openai@work".to_string();
+        assert!(!known.is_coding_agent());
+        assert_eq!(base_provider("openai@work"), "openai");
+        assert_eq!(base_provider("openai"), "openai");
+        assert!(is_account("openai@work"));
+        assert!(!is_account("openai"));
+    }
+
+    /// Fix H2, and the main-account refusal, both before any card: neither needs a card host.
+    #[test]
+    fn a_main_account_or_an_account_key_is_refused_by_name() {
+        assert_eq!(
+            stored_agent_account("claude_code").unwrap_err().to_string(),
+            "Biorouter does not sign out your main Claude Code account. It is yours to sign out, in your own terminal."
+        );
+        assert_eq!(
+            stored_agent_account("codex").unwrap_err().to_string(),
+            "Biorouter does not sign out your main Codex account. It is yours to sign out, in your own terminal."
+        );
+        assert_eq!(
+            stored_agent_account("openai@work").unwrap_err().to_string(),
+            SIGN_OUT_TAKES_AN_ACCOUNT
+        );
+        assert_eq!(
+            THAT_IS_AN_ACCOUNT,
+            "That is an account. Use remove_account to remove it."
+        );
+    }
+
+    #[test]
+    fn uses_are_joined_in_a_sentence() {
+        assert_eq!(joined(&["the default model"]), "the default model");
+        assert_eq!(
+            joined(&["the default model", "the worker model", "the Crew task model"]),
+            "the default model, the worker model and the Crew task model"
         );
     }
 }

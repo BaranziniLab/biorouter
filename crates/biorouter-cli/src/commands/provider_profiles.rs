@@ -5,12 +5,16 @@ use std::io::IsTerminal;
 use anyhow::{bail, Context, Result};
 use biorouter::config::Config;
 use biorouter::providers::base::ConfigKey;
+use biorouter::model_setup::{reduce_address, AddressStanding};
+use biorouter::providers::coding_agent::accounts::{
+    self, AccountError, AccountState, AccountStatus, SignOut,
+};
 use biorouter::providers::coding_agent::{
     configure_native_profile_terminal, discovery::resolve_configured, CodingAgentKind,
 };
 use biorouter::providers::provider_profile_metadata;
 use biorouter::providers::provider_profiles::{
-    account_names, clean_account_name, create_account, delete_profile, get_profile, list_profiles,
+    account_names, clean_account_name, create_account, get_profile, list_profiles,
     parse_profile_selector, profile_config_keys, provision_native_home, rename_account,
     save_profile, ProfileError, ProviderProfile,
 };
@@ -48,8 +52,16 @@ pub(crate) enum ProfileCommand {
         #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Remove a saved provider profile
+    /// Remove a saved provider profile (a Claude Code or Codex account is signed out first)
     Remove {
+        #[arg(value_name = "PROVIDER@ALIAS")]
+        selector: String,
+        /// Remove a Claude Code or Codex account even though it could not be signed out
+        #[arg(long)]
+        anyway: bool,
+    },
+    /// Sign a Claude Code or Codex account out on this computer
+    Logout {
         #[arg(value_name = "PROVIDER@ALIAS")]
         selector: String,
     },
@@ -69,7 +81,7 @@ pub(crate) enum ProfileCommand {
 
 pub(crate) async fn handle_profile(command: ProfileCommand) -> Result<()> {
     match command {
-        ProfileCommand::List { format } => list(format),
+        ProfileCommand::List { format } => list(format).await,
         ProfileCommand::Set {
             selector,
             stdin,
@@ -86,7 +98,12 @@ pub(crate) async fn handle_profile(command: ProfileCommand) -> Result<()> {
         ProfileCommand::Rename { target, name } => {
             rename(needs_terminal::in_agent_shell(), &target, &name).await
         }
-        ProfileCommand::Remove { selector } => remove(needs_terminal::in_agent_shell(), &selector),
+        ProfileCommand::Remove { selector, anyway } => {
+            remove(needs_terminal::in_agent_shell(), &selector, anyway).await
+        }
+        ProfileCommand::Logout { selector } => {
+            logout(needs_terminal::in_agent_shell(), &selector).await
+        }
         ProfileCommand::Login { selector } => login(&selector),
         ProfileCommand::Exec { selector, args } => exec(&selector, args),
     }
@@ -100,11 +117,47 @@ struct ProfileSummary {
     /// The name the person gave the account, if any.
     name: Option<String>,
     is_default: bool,
+    /// A Claude Code or Codex account's sign-in, read now. The address is whole only at a
+    /// person's terminal; in an agent's shell it is the hint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sign_in: Option<AccountStatus>,
 }
 
-fn list(format: TextOrJson) -> Result<()> {
+/// "signed in as a…@example.com · max", for a row of `list`.
+fn sign_in_words(status: &AccountStatus) -> String {
+    let who = status.address.as_ref().or(status.hint.as_ref());
+    let mut words = match status.state {
+        AccountState::SignedIn => match who {
+            Some(who) => format!("signed in as {who}"),
+            None => "signed in".to_string(),
+        },
+        AccountState::SignedInApiKey => "signed in with an API key".to_string(),
+        AccountState::NotSignedIn => "not signed in".to_string(),
+        AccountState::NotInstalled => "not installed".to_string(),
+        AccountState::NotChecked | AccountState::Unknown => "sign-in unknown".to_string(),
+    };
+    if let Some(plan) = status.plan.as_ref().filter(|_| status.state == AccountState::SignedIn) {
+        words.push_str(&format!(" · {plan}"));
+    }
+    if let Some(other) = &status.same_account_as {
+        words.push_str(&format!(" (same account as {other})"));
+    }
+    words
+}
+
+async fn list(format: TextOrJson) -> Result<()> {
     let default = Config::global().get_biorouter_provider().ok();
     let names = account_names();
+    let standing = if needs_terminal::in_agent_shell() {
+        AddressStanding::Other
+    } else {
+        AddressStanding::Person
+    };
+    let sign_ins: BTreeMap<String, AccountStatus> = accounts::list_for_page()
+        .await
+        .into_iter()
+        .map(|row| (row.account.clone(), reduce_address(row, standing)))
+        .collect();
     let summaries: Vec<_> = list_profiles()?
         .into_iter()
         .map(|profile| {
@@ -112,6 +165,7 @@ fn list(format: TextOrJson) -> Result<()> {
             ProfileSummary {
                 is_default: default.as_deref() == Some(&selector),
                 name: names.of(&profile).map(str::to_string),
+                sign_in: sign_ins.get(&selector).cloned(),
                 selector,
                 provider: profile.provider,
                 alias: profile.alias,
@@ -129,7 +183,12 @@ fn list(format: TextOrJson) -> Result<()> {
                 .map(|name| format!("  {name}"))
                 .unwrap_or_default();
             let suffix = if profile.is_default { " (default)" } else { "" };
-            print_line(format!("{}{name}{suffix}", profile.selector));
+            let sign_in = profile
+                .sign_in
+                .as_ref()
+                .map(|status| format!("  {}", sign_in_words(status)))
+                .unwrap_or_default();
+            print_line(format!("{}{name}{suffix}{sign_in}", profile.selector));
         }
     }
     for (provider, name) in &names.main {
@@ -221,6 +280,8 @@ async fn set(agent_shell: bool, selector: &str, stdin: bool, name: Option<&str>)
         None => print_line(format!("Saved {selector}.")),
     }
     if CodingAgentKind::from_provider_id(provider).is_some() {
+        // The folder exists from the start, so the account reads "not signed in", never unknown.
+        provision_native_home(&profile)?;
         print_line(format!(
             "Sign in with `biorouter models profile login {selector}`."
         ));
@@ -314,12 +375,20 @@ fn prompt_one(
     Ok(())
 }
 
-fn remove(agent_shell: bool, selector: &str) -> Result<()> {
+/// Remove an account through the one removal every door uses: a Claude Code or Codex account
+/// is signed out first, then its definition, folder and name go.
+async fn remove(agent_shell: bool, selector: &str, anyway: bool) -> Result<()> {
     refuse_in_agent_shell(agent_shell)?;
-    match delete_profile(selector) {
-        Err(ProfileError::InUse) => {
+    let sign_out = if anyway { SignOut::Skip } else { SignOut::First };
+    match accounts::remove_account(selector, sign_out).await {
+        Err(AccountError::Profile(ProfileError::InUse)) => {
             bail!(
                 "Choose a different default, worker or Crew task model before removing {selector}."
+            );
+        }
+        Err(error) if error.may_remove_anyway() => {
+            bail!(
+                "{error} To remove {selector} without signing it out, run `biorouter models profile remove {selector} --anyway`. The sign-in may keep working until it ends; you can end it from the vendor's account settings."
             );
         }
         result => result?,
@@ -327,6 +396,18 @@ fn remove(agent_shell: bool, selector: &str) -> Result<()> {
     print_line(format!("Removed {selector}."));
     Ok(())
 }
+
+/// Sign a stored Claude Code or Codex account out with the vendor's own command, under the
+/// account's folder. A main account is refused: it is the person's to sign out.
+async fn logout(agent_shell: bool, selector: &str) -> Result<()> {
+    refuse_in_agent_shell(agent_shell)?;
+    let status = accounts::sign_out(selector).await?;
+    print_line(format!("{}: {}.", status.display_name, sign_in_words(&status)));
+    Ok(())
+}
+
+/// Said when `login` runs in a terminal marked as an agent's shell.
+const LOGIN_IN_AGENT_SHELL: &str = "This terminal is marked as an agent's shell (BIOROUTER_TERMINAL is set). If Biorouter itself was started from an agent's shell, quit it and start it from the Dock or your own terminal.";
 
 fn get_native_profile(selector: &str) -> Result<(ProviderProfile, CodingAgentKind)> {
     let profile = match get_profile(selector) {
@@ -341,16 +422,13 @@ fn get_native_profile(selector: &str) -> Result<(ProviderProfile, CodingAgentKin
 }
 
 fn login(selector: &str) -> Result<()> {
-    needs_terminal::require(
-        !needs_terminal::in_agent_shell(),
-        "Sign in to the provider profile yourself on this computer.",
-    )?;
+    needs_terminal::require(!needs_terminal::in_agent_shell(), LOGIN_IN_AGENT_SHELL)?;
     let (profile, kind) = get_native_profile(selector)?;
     let args: &[&str] = match kind {
         CodingAgentKind::ClaudeCode => &["auth", "login"],
         CodingAgentKind::Codex => &["login"],
     };
-    run_native(&profile, kind, args.iter().copied().map(OsString::from))
+    run_native_in(&profile, kind, args.iter().copied().map(OsString::from), true)
 }
 
 fn exec(selector: &str, args: Vec<OsString>) -> Result<()> {
@@ -359,21 +437,33 @@ fn exec(selector: &str, args: Vec<OsString>) -> Result<()> {
         "Open the provider profile from your own terminal.",
     )?;
     let (profile, kind) = get_native_profile(selector)?;
-    run_native(&profile, kind, args)
+    run_native_in(&profile, kind, args, false)
 }
 
-fn run_native(
+/// Run the account's vendor CLI with its folder selected. A sign-in (`login`) runs from the
+/// account folder as its working folder, so a project's `.claude` or `.codex` settings in the
+/// person's current folder cannot reach it, and clears the sign-out marker so a refreshed token
+/// is saved again.
+fn run_native_in(
     profile: &ProviderProfile,
     kind: CodingAgentKind,
     args: impl IntoIterator<Item = OsString>,
+    sign_in: bool,
 ) -> Result<()> {
     let home = provision_native_home(profile)?.context("The profile has no native account home")?;
+    if sign_in {
+        accounts::clear_signed_out_marker(&home)
+            .context("Could not prepare the account's folder")?;
+    }
     let executable = resolve_configured(kind).ok_or_else(|| {
         anyhow::anyhow!("{}. {}", kind.not_installed_summary(), kind.install_hint())
     })?;
     let mut command =
         configure_native_profile_terminal(tokio::process::Command::new(executable), kind, &home);
     command.args(args);
+    if sign_in {
+        command.current_dir(&home);
+    }
 
     #[cfg(unix)]
     {
@@ -394,7 +484,7 @@ fn run_native(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_values, place_of, remove, rename, set};
+    use super::{logout, parse_values, place_of, remove, rename, set, LOGIN_IN_AGENT_SHELL};
     use crate::commands::needs_terminal::NeedsTerminal;
     use biorouter::providers::base::ConfigKey;
     use biorouter::providers::provider_profiles::{account_names, get_profile, ProfileError};
@@ -411,7 +501,9 @@ mod tests {
             set(true, "openai@agent-shell-test", true, None).await,
             rename(true, "claude_code", "Agent shell test").await,
             rename(true, selector, "Agent shell test").await,
-            remove(true, selector),
+            remove(true, selector, false).await,
+            remove(true, selector, true).await,
+            logout(true, selector).await,
         ];
         for refusal in refusals {
             let error = refusal.unwrap_err();
@@ -447,7 +539,10 @@ mod tests {
             .await
             .unwrap();
         let renamed = account_names();
-        remove(false, &profile.selector()).unwrap();
+        let folder = profile.native_home().unwrap();
+        assert!(folder.is_dir(), "a Claude Code account gets its folder at once");
+        remove(false, &profile.selector(), false).await.unwrap();
+        assert!(!folder.exists(), "removal deletes the account's folder");
         assert!(
             refused
                 .unwrap_err()
@@ -463,6 +558,24 @@ mod tests {
         assert!(!account_names()
             .accounts
             .contains_key(&profile.id.to_string()));
+    }
+
+    /// A main account is never signed out or removed from the terminal, and nothing runs.
+    #[tokio::test]
+    async fn a_main_account_is_refused_by_logout_and_remove() {
+        for refused in [
+            logout(false, "claude_code").await,
+            logout(false, "codex").await,
+            remove(false, "claude_code", false).await,
+        ] {
+            let error = refused.unwrap_err().to_string();
+            assert!(
+                error.contains("It is yours to sign out, in your own terminal")
+                    || error.contains("provider@alias"),
+                "{error}"
+            );
+        }
+        assert!(LOGIN_IN_AGENT_SHELL.contains("BIOROUTER_TERMINAL"));
     }
 
     /// The terminal places a field where the desktop does: by the annotation the

@@ -3193,6 +3193,12 @@ impl SessionManager {
         self.storage.count_all_sessions().await
     }
 
+    /// How many saved chats are bound to `provider` (a provider id or an account's
+    /// `provider@slug`), for the line a removal's confirmation shows.
+    pub async fn count_sessions_on_provider(&self, provider: &str) -> Result<u64> {
+        self.storage.count_sessions_on_provider(provider).await
+    }
+
     pub async fn get_insights_excluding(&self, excluded_ids: &[String]) -> Result<SessionInsights> {
         self.storage.get_insights(excluded_ids).await
     }
@@ -9338,6 +9344,16 @@ impl SessionStorage {
         let count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions")
             .fetch_one(pool)
             .await?;
+        Ok(count as u64)
+    }
+
+    async fn count_sessions_on_provider(&self, provider: &str) -> Result<u64> {
+        let pool = self.pool().await?;
+        let count =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE provider_name = ?")
+                .bind(provider)
+                .fetch_one(pool)
+                .await?;
         Ok(count as u64)
     }
 

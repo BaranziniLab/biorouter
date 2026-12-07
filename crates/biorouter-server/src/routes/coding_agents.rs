@@ -34,6 +34,8 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use utoipa::{IntoParams, ToSchema};
 
+use biorouter::model_setup::{reduce_address, AddressStanding};
+use biorouter::providers::coding_agent::accounts::{self, AccountError, AccountStatus};
 use biorouter::providers::coding_agent::catalog::{self, CatalogRead};
 use biorouter::providers::coding_agent::discovery::{self, AgentAvailability, CodingAgentKind};
 use biorouter::providers::coding_agent::update::{self, UpdateReport};
@@ -71,18 +73,99 @@ pub struct CodingAgentUpdateResponse {
     pub report: UpdateReport,
 }
 
+/// Who may see an account's full address and folder: the person, on a request
+/// carrying the user-action proof. Everyone else gets the hint.
+fn address_standing(headers: &HeaderMap) -> AddressStanding {
+    match user_action_proof(headers) {
+        UserActionProof::Proven => AddressStanding::Person,
+        _ => AddressStanding::Other,
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/coding_agents/status",
     responses(
-        (status = 200, description = "Install and sign-in state for each coding-agent CLI", body = CodingAgentStatusResponse)
+        (status = 200, description = "Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint", body = CodingAgentStatusResponse)
     ),
 )]
-async fn coding_agents_status() -> Json<CodingAgentStatusResponse> {
+async fn coding_agents_status(headers: HeaderMap) -> Json<CodingAgentStatusResponse> {
     let probed_at = std::time::Instant::now();
     let agents = discovery::probe_all().await;
     refresh_stale_catalogs(&agents, probed_at);
+    for agent in &agents {
+        accounts::record_main(agent.kind, &agent.auth);
+    }
+    let standing = address_standing(&headers);
+    let agents = agents
+        .into_iter()
+        .map(|agent| reduce_address(agent, standing))
+        .collect();
     Json(CodingAgentStatusResponse { agents })
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodingAgentAccountsResponse {
+    pub accounts: Vec<AccountStatus>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/coding_agents/accounts",
+    responses(
+        (status = 200, description = "Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds", body = CodingAgentAccountsResponse)
+    ),
+)]
+async fn coding_agent_accounts(headers: HeaderMap) -> Json<CodingAgentAccountsResponse> {
+    let standing = address_standing(&headers);
+    let accounts = accounts::list_for_page()
+        .await
+        .into_iter()
+        .map(|row| reduce_address(row, standing))
+        .collect();
+    Json(CodingAgentAccountsResponse { accounts })
+}
+
+#[utoipa::path(
+    get,
+    path = "/coding_agents/accounts/{account}/status",
+    params(
+        ("account" = String, Path, description = "A stored account (`claude_code@lab`), or a main account's provider id")
+    ),
+    responses(
+        (status = 200, description = "That one account's state, read now (a reading under two seconds old is reused)", body = AccountStatus),
+        (status = 404, description = "Not a Claude Code or Codex account")
+    ),
+)]
+async fn coding_agent_account_status(
+    headers: HeaderMap,
+    Path(account): Path<String>,
+) -> Result<Json<AccountStatus>, ErrorResponse> {
+    let standing = address_standing(&headers);
+    let row = accounts::probe_status(&account)
+        .await
+        .map_err(|error| account_error(&account, error))?;
+    Ok(Json(reduce_address(row, standing)))
+}
+
+/// An account route's refusal: an id that names no account is 404; the rest
+/// are 409 with the sentence.
+pub(crate) fn account_error(account: &str, error: AccountError) -> ErrorResponse {
+    let status = match &error {
+        AccountError::NotAnAccount
+        | AccountError::Profile(biorouter::providers::provider_profiles::ProfileError::NotFound)
+        | AccountError::Profile(
+            biorouter::providers::provider_profiles::ProfileError::InvalidSelector,
+        ) => {
+            return not_a_coding_agent(account);
+        }
+        _ => StatusCode::CONFLICT,
+    };
+    ErrorResponse {
+        status,
+        message: error.to_string(),
+    }
 }
 
 /// Start a list refresh, not awaited, for every installed and signed-in CLI
@@ -237,6 +320,11 @@ async fn coding_agent_update(
 pub fn routes(state: std::sync::Arc<crate::state::AppState>) -> Router {
     Router::new()
         .route("/coding_agents/status", get(coding_agents_status))
+        .route("/coding_agents/accounts", get(coding_agent_accounts))
+        .route(
+            "/coding_agents/accounts/{account}/status",
+            get(coding_agent_account_status),
+        )
         .route(
             "/coding_agents/{provider}/catalog",
             get(coding_agent_catalog),

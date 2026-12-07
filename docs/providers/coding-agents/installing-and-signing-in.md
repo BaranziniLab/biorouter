@@ -137,6 +137,22 @@ than telling you to log in when you already are.
 > billing, the `anthropic` and `openai` providers do that properly, with usage accounting that
 > reconciles.
 
+## Another account
+
+The steps above set up your **main** account: the Claude Code or Codex setup in your own home
+folder, which you also use outside BioRouter. To add a second one, such as a lab plan beside a
+personal one, open the `⋯` menu on the provider's row on the Models page and choose
+**Add another account**. Give it a name and choose **Add and sign in**. BioRouter keeps the
+account in a folder of its own and shows a **Sign in** button: it opens a terminal window inside
+BioRouter that runs `biorouter models profile login <account>`, which runs the vendor's own
+sign-in for that folder only, in your browser. Where the button cannot work (a browser connected to
+`biorouter serve`, or an external backend), the command shows as text for a terminal on the
+computer running BioRouter.
+
+The main account keeps no Sign in or Sign out button: you sign it in and out yourself, as above.
+Naming, signing out, removing and where each account's sign-in is stored are covered in
+[Several accounts](../several-accounts.md).
+
 ## Updating the CLI
 
 Each installed agent's row has an **Update** button. It runs the vendor's own updater
@@ -156,7 +172,9 @@ Anthropic's terms are explicit that third-party developers may not offer Claude.
 requests through Free, Pro, or Max plan credentials on behalf of their users, and OpenAI's
 position on third-party use of a ChatGPT plan could not be confirmed from any first-party source.
 BioRouter therefore surfaces the vendor's own command for you to run, and the credential stays
-between you and the vendor. It is never seen, stored, brokered, proxied or transmitted by
+between you and the vendor. For an account you add in BioRouter, the same command is what runs
+when you click **Sign in**: BioRouter starts it in its own terminal, and you still sign in on the
+vendor's own page. It is never seen, stored, brokered, proxied or transmitted by
 BioRouter. The signed-out message says so in as many words, and a test pins that sentence so it
 cannot be edited away. The full reasoning, with the terms quoted, is on
 [the compliance page](compliance.md).
@@ -229,6 +247,8 @@ provider under a three-second budget.
 
 - [How the coding-agent providers work](how-it-works.md) — what happens after the card goes green,
   including how the binary is located and how the run is kept on your subscription.
+- [Several accounts](../several-accounts.md): a second Claude Code or Codex account beside your
+  main one, signed in from the app.
 - [Compliance: vendor terms, BAA and PHI](compliance.md) — the terms behind the sign-in policy,
   and the hard rule that no protected health information may reach either provider.
 - [What the child agent may not do](child-agent-isolation.md) — what the spawned CLI is and is not

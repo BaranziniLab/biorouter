@@ -203,7 +203,17 @@ A provider can hold several accounts, and each one has a name the person chooses
   main account adds nothing. A usage limit or a rejected sign-in names the account the same way:
   "Claude Code (Lab): You've hit your limit".
 - **Removal.** The confirmation says what stops working. The default, worker and Crew task models
-  refuse it until they are changed, and the daemon's sentence shows in the dialog.
+  refuse it until they are changed, and the daemon's sentence shows in the dialog. A Claude Code
+  or Codex account is signed out first; when that cannot finish, the dialog offers **Remove
+  anyway** (the route's 424, `may_remove_anyway`).
+- **Claude Code and Codex accounts** also get **Sign in** and **Sign out…** in the menu, and their
+  row reads the account's state ("Signed in as a…@example.com · Max", "Same account as Claude
+  Code.") from `GET /coding_agents/accounts`. The sign-in body (`onboarding/AccountSignIn.tsx`) is
+  shared by the account dialog, the row and a chat's sign-in card. Its **Sign in** opens a dialog
+  holding a terminal whose program is `biorouter models profile login <account>`, started by main
+  with no shell (`terminal:sign-in`); the dialog reads that one account every 3 seconds for at
+  most 15 minutes. A main account has neither item. Guide:
+  [Several accounts](../providers/several-accounts.md).
 - **Where the names live.** `<config>/provider_profiles/names.json`, beside the account files and
   under the same lock. An older Biorouter never reads it and shows the account's id, as before.
 

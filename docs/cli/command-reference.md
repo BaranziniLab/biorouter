@@ -229,12 +229,19 @@ provider with case folded: "You already have a Claude Code account named Lab." `
 account's name beside its alias.
 
 Use `biorouter models profile remove <provider@alias>` to remove a profile. Removal is refused
-while the account is the default, worker or Crew task model; choose a different one first. If a
+while the account is the default, worker or Crew task model; choose a different one first. A Claude
+Code or Codex account is signed out first, then its folder goes too; if the sign-out cannot finish,
+`remove <provider@alias> --anyway` removes it without signing out. If a
 chat needs a removed profile, choose an account for the chat before continuing. Local model
 providers such as Ollama and Llama Server are selected by their provider and model names.
 
-`set`, `rename` and `remove` refuse to run in a chat's shell: change accounts yourself in a
-terminal on this computer.
+`logout <provider@alias>` signs a Claude Code or Codex account out with the vendor's own command,
+after checking that the CLI uses the account's folder. `logout` and `remove` refuse a bare
+`claude_code` or `codex`: the main account is yours to sign out. `list` shows each Claude Code and
+Codex account's sign-in state; the full address shows only at your own terminal.
+
+`set`, `rename`, `logout` and `remove` refuse to run in a chat's shell: change accounts yourself in
+a terminal on this computer. See [Several accounts](../providers/several-accounts.md).
 
 `models local` works on the shared model store directly, so it needs no running app or daemon.
 `local list` labels each downloaded model with the copy Llama Server would start from: the

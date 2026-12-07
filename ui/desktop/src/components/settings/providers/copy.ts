@@ -65,10 +65,13 @@ export const catalogCopy = {
   /** One sentence: what stops working. The default, worker and Crew task model refuse it. */
   removeMessage: (native: boolean) =>
     native
-      ? 'Chats on it will ask you to choose another model. Its terminal sign-in files stay on this computer.'
+      ? 'Chats on it will ask you to choose another model. It is signed out on this computer first.'
       : 'Chats on it will ask you to choose another model, and its saved key is deleted.',
   removeConfirm: 'Remove account',
   removeFailed: 'Could not remove the account.',
+  /** A Claude Code or Codex account row's sign-in and sign-out (Change 4). */
+  signIn: 'Sign in',
+  signOut: 'Sign out…',
   renameFailed: 'Could not rename the account.',
 } as const;
 

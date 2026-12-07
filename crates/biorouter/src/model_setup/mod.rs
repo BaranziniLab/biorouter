@@ -329,6 +329,7 @@ pub fn changed(target: &CheckTarget, reason: &str) {
     store.mark_target(&target.id());
     if target.kind == TargetKind::CodingAgent {
         store.mark_names(&[target.base_provider().to_string()]);
+        crate::providers::coding_agent::accounts::invalidate_all();
     }
     CatalogEvents::global().publish_models_changed();
 }
@@ -380,6 +381,51 @@ pub fn reduce_for(mut row: status::ModelRow, standing: DetailStanding) -> status
     row
 }
 
+/// Who may see a Claude Code or Codex account's full address and its folder:
+/// the person, on a request carrying the user-action proof (their own Models
+/// page and Settings) or at their own terminal. Everyone else, private standing
+/// or not, gets the hint (P-4). Separate from [`DetailStanding`], which is about
+/// tier: a Public account's address is still the person's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddressStanding {
+    Person,
+    Other,
+}
+
+/// A row that may carry an account's address or folder.
+pub trait AddressRow {
+    /// Keep the hint; drop the full address and the folder.
+    fn keep_only_the_hint(&mut self);
+}
+
+impl AddressRow for crate::providers::coding_agent::accounts::AccountStatus {
+    fn keep_only_the_hint(&mut self) {
+        crate::providers::coding_agent::accounts::AccountStatus::keep_only_the_hint(self);
+    }
+}
+
+impl AddressRow for crate::providers::coding_agent::AgentAvailability {
+    fn keep_only_the_hint(&mut self) {
+        if let crate::providers::coding_agent::AuthState::SignedInSubscription {
+            account: Some(address),
+            ..
+        } = &mut self.auth
+        {
+            *address = crate::providers::coding_agent::accounts::account_hint(address)
+                .unwrap_or_default();
+        }
+    }
+}
+
+/// A row as `standing` may see it. Runs before [`reduce_for`], which still
+/// withholds a private row's details on top.
+pub fn reduce_address<R: AddressRow>(mut row: R, standing: AddressStanding) -> R {
+    if standing == AddressStanding::Other {
+        row.keep_only_the_hint();
+    }
+    row
+}
+
 /// A job as `standing` may see it: each private target's steps, fix line and
 /// model withheld, as [`reduce_for`] withholds them from a row. `map` says
 /// which targets are private ([`KeyMap::tier`]).
@@ -424,6 +470,55 @@ pub fn reduce_check(mut check: checks::ModelCheck) -> checks::ModelCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `Other` keeps the hint and drops the address and the folder on a Public
+    /// row too; `Person` keeps both.
+    #[test]
+    fn only_the_person_sees_an_accounts_address_and_folder() {
+        use crate::providers::coding_agent::accounts::{account_hint, AccountState, AccountStatus};
+        use crate::providers::coding_agent::{AgentAvailability, AuthState, CodingAgentKind};
+        let row = AccountStatus {
+            account: "claude_code@lab".into(),
+            provider: "claude_code".into(),
+            display_name: "Claude Code (Lab)".into(),
+            name: Some("Lab".into()),
+            main: false,
+            state: AccountState::SignedIn,
+            plan: Some("max".into()),
+            address: Some("ada@example.com".into()),
+            hint: account_hint("ada@example.com"),
+            same_account_as: None,
+            checked_at: None,
+            folder: Some("/example/native/1".into()),
+            detail: None,
+            login_command: "biorouter models profile login claude_code@lab".into(),
+        };
+        let person = reduce_address(row.clone(), AddressStanding::Person);
+        assert_eq!(person.address.as_deref(), Some("ada@example.com"));
+        assert!(person.folder.is_some());
+        let other = reduce_address(row, AddressStanding::Other);
+        assert_eq!(other.address, None);
+        assert_eq!(other.folder, None);
+        assert_eq!(other.hint.as_deref(), Some("a…@example.com"));
+
+        let main = AgentAvailability {
+            kind: CodingAgentKind::ClaudeCode,
+            provider_id: "claude_code".into(),
+            display_name: "Claude Code".into(),
+            path: None,
+            version: None,
+            auth: AuthState::SignedInSubscription {
+                plan: Some("max".into()),
+                account: Some("ada@example.com".into()),
+            },
+            login_command: "claude auth login".into(),
+            install_hint: String::new(),
+        };
+        let reduced = reduce_address(main, AddressStanding::Other);
+        let text = serde_json::to_string(&reduced).unwrap();
+        assert!(!text.contains("ada@example.com"));
+        assert!(text.contains("a…@example.com"));
+    }
 
     #[test]
     fn target_ids_round_trip() {

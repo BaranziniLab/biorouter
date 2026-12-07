@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use axum::{
-    extract::Path,
+    extract::{Path, Query},
     http::{HeaderMap, StatusCode},
     routing::{delete, get, post},
     Json, Router,
@@ -15,9 +15,11 @@ use biorouter::providers::{
     },
     providers,
 };
-use biorouter_server::auth::is_provider_choice_proven;
+use biorouter::model_setup::{reduce_address, AddressStanding};
+use biorouter::providers::coding_agent::accounts::{self, AccountError, AccountStatus, SignOut};
+use biorouter_server::auth::{is_provider_choice_proven, user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::routes::session_reach::http_caller;
 
@@ -217,6 +219,9 @@ pub async fn upsert_provider_profile(
             ))
         }
     };
+    // A Claude Code or Codex account gets its folder at once, so it reads "Not signed in"
+    // rather than unknown before anyone signs in.
+    provider_profiles::provision_native_home(&profile).map_err(profile_error)?;
     Ok(Json(ProviderProfile::from_stored(
         profile,
         &provider_profiles::account_names(),
@@ -251,28 +256,89 @@ pub async fn rename_provider_account(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize, IntoParams)]
+pub struct RemoveProviderAccountQuery {
+    /// Remove a Claude Code or Codex account without signing it out, after a removal that
+    /// could not sign it out ("Remove anyway").
+    #[serde(default)]
+    anyway: bool,
+}
+
+/// An account action's refusal. A sign-out that could not finish is 424, so the page can offer
+/// "Remove anyway"; a main account and an account in use are 409.
+fn account_error(error: AccountError) -> RouteError {
+    let message = error.to_string();
+    let status = match error {
+        AccountError::Profile(profile) => profile_error(profile).0,
+        AccountError::NotAnAccount => StatusCode::BAD_REQUEST,
+        AccountError::MainAccount(_) => StatusCode::CONFLICT,
+        ref error if error.may_remove_anyway() => StatusCode::FAILED_DEPENDENCY,
+        _ => StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, message)
+}
+
 #[utoipa::path(
     delete,
     path = "/config/provider_profiles/{provider}/{alias}",
     params(
         ("provider" = String, Path, description = "Base provider ID"),
-        ("alias" = String, Path, description = "Account alias")
+        ("alias" = String, Path, description = "Account alias"),
+        RemoveProviderAccountQuery
     ),
     responses(
-        (status = 204, description = "Provider account removed"),
+        (status = 204, description = "Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name"),
         (status = 403, description = "This action requires a person", body = String),
         (status = 404, description = "The profile does not exist", body = String),
-        (status = 409, description = "The profile is the default, worker or Crew task model", body = String)
+        (status = 409, description = "The profile is the default, worker or Crew task model", body = String),
+        (status = 424, description = "The account could not be signed out; it may be removed anyway", body = String)
     )
 )]
 pub async fn delete_provider_profile(
     headers: HeaderMap,
     Path((provider, alias)): Path<(String, String)>,
+    Query(query): Query<RemoveProviderAccountQuery>,
 ) -> Result<StatusCode, RouteError> {
     require_person(&headers)?;
     let selector = format!("{provider}@{alias}");
-    provider_profiles::delete_profile(&selector).map_err(profile_error)?;
+    let sign_out = if query.anyway {
+        SignOut::Skip
+    } else {
+        SignOut::First
+    };
+    accounts::remove_account(&selector, sign_out)
+        .await
+        .map_err(account_error)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[utoipa::path(
+    post,
+    path = "/config/provider_profiles/{provider}/{alias}/sign_out",
+    params(
+        ("provider" = String, Path, description = "`claude_code` or `codex`"),
+        ("alias" = String, Path, description = "Account alias")
+    ),
+    responses(
+        (status = 200, description = "The account after the vendor's own sign-out ran under its folder", body = AccountStatus),
+        (status = 403, description = "This action requires a person", body = String),
+        (status = 404, description = "The account does not exist", body = String),
+        (status = 409, description = "A main account, which Biorouter never signs out", body = String),
+        (status = 424, description = "The sign-out could not be confirmed", body = String)
+    )
+)]
+pub async fn sign_out_provider_account(
+    headers: HeaderMap,
+    Path((provider, alias)): Path<(String, String)>,
+) -> Result<Json<AccountStatus>, RouteError> {
+    require_person(&headers)?;
+    let selector = format!("{provider}@{alias}");
+    let row = accounts::sign_out(&selector).await.map_err(account_error)?;
+    let standing = match user_action_proof(&headers) {
+        UserActionProof::Proven => AddressStanding::Person,
+        _ => AddressStanding::Other,
+    };
+    Ok(Json(reduce_address(row, standing)))
 }
 
 pub fn routes() -> Router {
@@ -288,5 +354,9 @@ pub fn routes() -> Router {
         .route(
             "/config/provider_profiles/{provider}/{alias}",
             delete(delete_provider_profile),
+        )
+        .route(
+            "/config/provider_profiles/{provider}/{alias}/sign_out",
+            post(sign_out_provider_account),
         )
 }

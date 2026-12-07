@@ -11,9 +11,40 @@ import ModelStepCard from './ModelStepCard';
 import { modelStepCopy } from './ModelStepCard.copy';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 
-const mocks = vi.hoisted(() => ({
-  dismissModelStep: vi.fn(),
-  agents: null as unknown,
+const mocks = vi.hoisted(() => {
+  class FakeTerminal {
+    cols = 80;
+    rows = 14;
+    options: Record<string, unknown> = {};
+    open = vi.fn();
+    loadAddon = vi.fn();
+    focus = vi.fn();
+    dispose = vi.fn();
+    write = vi.fn();
+    onData = vi.fn(() => ({ dispose: vi.fn() }));
+  }
+  return {
+    dismissModelStep: vi.fn(),
+    agents: null as unknown,
+    Terminal: FakeTerminal,
+    fetchAccountStatus: vi.fn(),
+    runInTerminal: vi.fn(),
+  };
+});
+
+vi.mock('@xterm/xterm', () => ({ Terminal: mocks.Terminal }));
+vi.mock('@xterm/addon-fit', () => ({
+  FitAddon: class {
+    fit = vi.fn();
+  },
+}));
+vi.mock('../onboarding/codingAgentStatus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../onboarding/codingAgentStatus')>()),
+  fetchAccountStatus: mocks.fetchAccountStatus,
+}));
+vi.mock('../../utils/terminalRunChannel', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/terminalRunChannel')>()),
+  runInTerminal: mocks.runInTerminal,
 }));
 
 vi.mock('../../api', async (importOriginal) => ({
@@ -53,16 +84,36 @@ const MAIN_CODEX = {
 let installDependency: ReturnType<typeof vi.fn>;
 let checkDependencies: ReturnType<typeof vi.fn>;
 let openExternal: ReturnType<typeof vi.fn>;
+let startAccountSignIn: ReturnType<typeof vi.fn>;
+let accountSignInLine: ReturnType<typeof vi.fn>;
 
 /** A window whose main process started the daemon (`local`) or not, answering `deps`. */
 function desktop(local: boolean, deps: unknown[]) {
   installDependency = vi.fn(async () => ({ started: true }));
   checkDependencies = vi.fn(async () => deps);
   openExternal = vi.fn(async () => undefined);
+  startAccountSignIn = vi.fn(async () => ({
+    success: true,
+    sessionId: 'pane-1',
+    cwd: '/Users/someone',
+    backend: 'pty',
+    line: 'shown only',
+  }));
+  accountSignInLine = vi.fn(async (account: string) => ({
+    available: true,
+    line: `/Applications/Biorouter.app/bin/biorouter models profile login ${account}`,
+  }));
   window.electron = {
     checkDependencies,
     installDependency,
     openExternal,
+    startAccountSignIn,
+    accountSignInLine,
+    disposeTerminalSession: vi.fn(async () => ({ success: true })),
+    resizeTerminalSession: vi.fn(async () => ({ success: true })),
+    writeTerminalSession: vi.fn(async () => ({ success: true })),
+    onTerminalData: vi.fn(() => () => {}),
+    onTerminalExit: vi.fn(() => () => {}),
     on: vi.fn(() => () => {}),
   } as unknown as typeof window.electron;
   vi.stubGlobal('appConfig', {
@@ -74,6 +125,22 @@ function desktop(local: boolean, deps: unknown[]) {
 beforeEach(() => {
   mocks.dismissModelStep.mockReset().mockResolvedValue({ data: { status: 'dismissed' } });
   mocks.agents = null;
+  mocks.fetchAccountStatus.mockReset().mockResolvedValue({
+    account: 'claude_code@lab',
+    provider: 'claude_code',
+    displayName: 'Claude Code (Lab)',
+    main: false,
+    state: 'not_signed_in',
+    loginCommand: 'biorouter models profile login claude_code@lab',
+  });
+  mocks.runInTerminal.mockReset();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    }
+  );
   resetStreamedCrewStepsForTests();
   desktop(true, [MAIN_CODEX]);
 });
@@ -353,6 +420,55 @@ describe('a model step card', () => {
     expect(screen.queryByTestId('agent-body')).toBeNull();
     expect(screen.getByText(modelStepCopy.runItYourself)).toBeInTheDocument();
     expect(view.container.textContent).toContain('claude auth login');
+  });
+
+  it('a sign-in card for an account names it, shows its command, and signs in by its id alone', async () => {
+    const view = render(
+      standalone(streamed({ kind: 'signIn', agent: 'claude_code', account: 'claude_code@lab' }))
+    );
+    expect(
+      await screen.findByText(modelStepCopy.signInTitle('Claude Code (Lab)'))
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        '/Applications/Biorouter.app/bin/biorouter models profile login claude_code@lab'
+      )
+    ).toBeInTheDocument();
+    expect(accountSignInLine).toHaveBeenCalledWith('claude_code@lab');
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign in' }));
+
+    await waitFor(() => expect(startAccountSignIn).toHaveBeenCalled());
+    expect(startAccountSignIn.mock.calls[0][0]).toBe('claude_code@lab');
+    expect(mocks.runInTerminal).not.toHaveBeenCalled();
+    expect(mocks.fetchAccountStatus).toHaveBeenCalledWith('claude_code@lab');
+    expectNoInput(view.container);
+  });
+
+  it('a sign-in card for an account on a daemon elsewhere shows the command and no button', async () => {
+    desktop(false, []);
+    render(standalone(streamed({ kind: 'signIn', agent: 'codex', account: 'codex@work' })));
+    expect(
+      await screen.findByText('biorouter models profile login codex@work')
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+    expect(accountSignInLine).not.toHaveBeenCalled();
+  });
+
+  it('a sign-in card whose account is not an account id draws fixed words and runs nothing', () => {
+    render(
+      standalone(streamed({ kind: 'signIn', agent: 'codex', account: 'codex@lab; rm -rf ~' }))
+    );
+    expect(screen.getByText(modelStepCopy.unknownTitle)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('rm -rf');
+    expect(accountSignInLine).not.toHaveBeenCalled();
+    expect(mocks.fetchAccountStatus).not.toHaveBeenCalled();
+  });
+
+  it('an account sign-in card read back from a transcript draws one fixed line', () => {
+    render(standalone(card({ kind: 'signIn', agent: 'codex', account: 'codex@work' })));
+    expect(screen.getByTestId('model-step-ended')).toHaveTextContent(modelStepCopy.notWaiting);
+    expect(screen.queryAllByRole('button')).toEqual([]);
+    expect(mocks.fetchAccountStatus).not.toHaveBeenCalled();
   });
 
   it('a step this app does not know draws fixed words', () => {

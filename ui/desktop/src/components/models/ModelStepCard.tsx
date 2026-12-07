@@ -10,6 +10,8 @@ import { openInBrowser } from '../../utils/openInBrowser';
 import { Button } from '../ui/button';
 import { InfoTip } from '../ui/info-tip';
 import { CommandBlock, CodingAgentBody, useCodingAgents } from '../onboarding/codingAgentControls';
+import { AccountSignIn, cliName } from '../onboarding/AccountSignIn';
+import { isSignInAccount } from '../../utils/accountSignIn';
 import { EmbeddedTerminal } from '../crew/onboarding/parts';
 import { sanitizeDisplayText } from '../crew/identity/displayText';
 import {
@@ -220,11 +222,76 @@ function InstallStep({ sessionId, id, step }: { sessionId: string; id: string; s
  * card shows only the command to run there.
  */
 function SignInStep({ sessionId, id, step }: { sessionId: string; id: string; step: SignIn }) {
+  // A card for a stored account signs that account in, into its own folder. The id is checked
+  // here and again by main, which builds the command itself; the card never runs what it carries.
+  const account = (step as SignIn & { account?: string | null }).account;
+  if (account) {
+    return isSignInAccount(account) ? (
+      <AccountSignInStep sessionId={sessionId} id={id} account={account} />
+    ) : (
+      <Frame kind="signIn" title={modelStepCopy.unknownTitle}>
+        <Line>{modelStepCopy.unknownLead}</Line>
+      </Frame>
+    );
+  }
+  return <MainSignInStep sessionId={sessionId} id={id} step={step} />;
+}
+
+/**
+ * A sign-in card for a stored Claude Code or Codex account: the account's name, the exact command
+ * and the shared sign-in body, whose **Sign in** sends main only the account id.
+ */
+function AccountSignInStep({
+  sessionId,
+  id,
+  account,
+}: {
+  sessionId: string;
+  id: string;
+  account: string;
+}) {
+  const provider = account.slice(0, account.indexOf('@'));
+  const [name, setName] = useState<string | null>(null);
+  const [signedIn, setSignedIn] = useState(false);
+  const { seen, dismiss, said, acting } = useDismiss(sessionId, id);
+  const shown = name ?? modelStepCopy.accountFallback(cliName(provider), account);
+  return (
+    <Frame
+      kind="signIn"
+      title={modelStepCopy.signInTitle(shown)}
+      helpLabel={modelStepCopy.signInHelpLabel}
+      help={modelStepCopy.signInHelp}
+    >
+      {signedIn ? (
+        <Line status>{modelStepCopy.signedIn}</Line>
+      ) : (
+        <AccountSignIn
+          account={account}
+          name={shown}
+          provider={provider}
+          onStatus={(status) => {
+            setName(sanitizeDisplayText(status.displayName) || null);
+            setSignedIn(status.state === 'signed_in');
+          }}
+        />
+      )}
+      {acting && !signedIn ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <NotNow disabled={seen === 'dismissing'} onClick={() => void dismiss()} />
+        </div>
+      ) : null}
+      {said ? <Line status>{said}</Line> : null}
+    </Frame>
+  );
+}
+
+/** The main account's sign-in card: the coding agent's own signed-out body. */
+function MainSignInStep({ sessionId, id, step }: { sessionId: string; id: string; step: SignIn }) {
   const controls = useCodingAgents(() => {});
   const { seen, dismiss, said, acting } = useDismiss(sessionId, id);
   const here = installsOnTheDaemonsComputer();
   const agent = controls.agents?.find((candidate) => candidate.kind === step.agent);
-  const name = agent?.displayName ?? (step.agent === 'codex' ? 'Codex' : 'Claude Code');
+  const name = agent?.displayName ?? cliName(step.agent);
   const signedIn = agent?.auth.state === 'signed_in_subscription';
 
   let body: ReactNode;

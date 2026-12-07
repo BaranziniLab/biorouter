@@ -17,6 +17,7 @@ use crate::daemon_client::CrewClient;
 use anyhow::Result;
 use biorouter::conversation::message::{ModelSignInAgent, ModelStepRequest};
 use biorouter::providers::coding_agent::discovery::CodingAgentKind;
+use biorouter::providers::provider_profiles::{account_label_for, parse_profile_selector};
 use biorouter::system::DependencyStatus;
 use serde_json::json;
 use std::io::{IsTerminal, Write};
@@ -43,6 +44,13 @@ pub(crate) trait StepHost {
     async fn ask(&self, question: &str) -> Result<Option<Zeroizing<String>>>;
     /// Run `command` with this terminal's input and output; `Ok(true)` when it exited 0.
     async fn run(&self, command: &str) -> Result<bool>;
+    /// Whether this terminal is an agent's own shell (`BIOROUTER_TERMINAL`), where a sign-in
+    /// is refused.
+    fn agent_shell(&self) -> bool;
+    /// Run the sign-in with this terminal's input and output: the vendor's own command for the
+    /// main account, or this CLI's `models profile login <account>` for a stored account.
+    /// `Ok(true)` when it exited 0.
+    async fn sign_in(&self, kind: CodingAgentKind, account: Option<&str>) -> Result<bool>;
     /// Dismiss the card.
     async fn dismiss(&self) -> Result<()>;
     /// One line for the person, on the chat's notice channel.
@@ -69,6 +77,35 @@ impl StepHost for StepSurface<'_> {
 
     async fn run(&self, command: &str) -> Result<bool> {
         let mut child = shell(command);
+        child
+            .stdin(std::process::Stdio::inherit())
+            .stdout(std::process::Stdio::inherit())
+            .stderr(std::process::Stdio::inherit());
+        Ok(child.status().await?.success())
+    }
+
+    fn agent_shell(&self) -> bool {
+        crate::commands::needs_terminal::in_agent_shell()
+    }
+
+    async fn sign_in(&self, kind: CodingAgentKind, account: Option<&str>) -> Result<bool> {
+        let mut child = match account {
+            Some(account) => {
+                // Only a stored account of this agent: the id comes from the card, so it is
+                // checked here and passed as one argument, never through a shell.
+                let provider = parse_profile_selector(account)
+                    .ok()
+                    .flatten()
+                    .map(|(provider, _)| provider);
+                if provider != Some(kind.provider_id()) {
+                    anyhow::bail!("{account} is not a {} account.", kind.display_name());
+                }
+                let mut child = tokio::process::Command::new(std::env::current_exe()?);
+                child.args(["models", "profile", "login", account]);
+                child
+            }
+            None => shell(kind.login_command()),
+        };
         child
             .stdin(std::process::Stdio::inherit())
             .stdout(std::process::Stdio::inherit())
@@ -119,7 +156,10 @@ fn shell(command: &str) -> tokio::process::Command {
 pub(crate) fn heading(step: &ModelStepRequest) -> String {
     match step {
         ModelStepRequest::Install { display_name, .. } => format!("Install {display_name}"),
-        ModelStepRequest::SignIn { agent } => format!("Sign in to {}", agent.display_name()),
+        ModelStepRequest::SignIn { agent, account } => format!(
+            "Sign in to {}",
+            account_display(agent.display_name(), account.as_deref())
+        ),
     }
 }
 
@@ -130,6 +170,22 @@ pub(crate) const INSTALLED: &str =
 pub(crate) const NOT_INSTALLED: &str = "Nothing was installed, so the chat carries on without it.";
 /// Said while the chat waits for the person to take a step elsewhere.
 pub(crate) const WAITING: &str = "The chat waits until Biorouter finds it, for up to 15 minutes.";
+
+/// Said once a sign-in the person ran here exited 0.
+pub(crate) const SIGNED_IN: &str = "The sign-in finished. The chat carries on once Biorouter sees it.";
+/// Said once the person declined, or a sign-in failed.
+pub(crate) const NOT_SIGNED_IN: &str = "Nothing was signed in, so the chat carries on without it.";
+
+/// "Claude Code (Lab)" for a stored account, "Claude Code" for the main one.
+fn account_display(agent: &str, account: Option<&str>) -> String {
+    match account {
+        Some(account) => {
+            let label = account_label_for(account).unwrap_or_else(|| account.to_string());
+            format!("{agent} ({label})")
+        }
+        None => agent.to_string(),
+    }
+}
 
 fn coding_agent(agent: ModelSignInAgent) -> CodingAgentKind {
     match agent {
@@ -142,13 +198,8 @@ fn coding_agent(agent: ModelSignInAgent) -> CodingAgentKind {
 /// a person is at this terminal.
 pub(crate) async fn take(host: &impl StepHost, step: &ModelStepRequest) -> Result<()> {
     match step {
-        ModelStepRequest::SignIn { agent } => {
-            let kind = coding_agent(*agent);
-            host.say(&format!(
-                "Sign in to {} in another terminal on this computer: run {}. {WAITING}",
-                kind.display_name(),
-                kind.login_command()
-            ))
+        ModelStepRequest::SignIn { agent, account } => {
+            sign_in(host, coding_agent(*agent), account.as_deref()).await
         }
         ModelStepRequest::Install { target, .. } => {
             let Some(status) = host.status(target.spec_name()).await else {
@@ -189,6 +240,48 @@ pub(crate) async fn take(host: &impl StepHost, step: &ModelStepRequest) -> Resul
                     ))
                 }
             }
+        }
+    }
+}
+
+/// Ask, then run the sign-in on y; anything else dismisses the card. Where no person can answer
+/// (no terminal, or an agent's shell), print the command for another terminal.
+async fn sign_in(host: &impl StepHost, kind: CodingAgentKind, account: Option<&str>) -> Result<()> {
+    let display = account_display(kind.display_name(), account);
+    let command = match account {
+        Some(account) => format!("biorouter models profile login {account}"),
+        None => kind.login_command().to_string(),
+    };
+    if !host.terminal() || host.agent_shell() {
+        return host.say(&format!(
+            "Sign in to {display} in another terminal on this computer: run {command}. {WAITING}"
+        ));
+    }
+    host.say(&format!(
+        "Signing in to {display} runs this here, and opens the vendor's sign-in page in your browser:"
+    ))?;
+    host.say(&format!("  {command}"))?;
+    let typed = host
+        .ask(&format!("Sign in to {display} now? [y/N] "))
+        .await
+        .unwrap_or(None);
+    let yes = typed
+        .as_ref()
+        .map(|typed| typed.trim())
+        .is_some_and(|typed| typed.eq_ignore_ascii_case("y") || typed.eq_ignore_ascii_case("yes"));
+    if !yes {
+        let _ = host.dismiss().await;
+        return host.say(NOT_SIGNED_IN);
+    }
+    match host.sign_in(kind, account).await {
+        Ok(true) => host.say(SIGNED_IN),
+        Ok(false) => {
+            let _ = host.dismiss().await;
+            host.say(&format!("The sign-in did not finish. {NOT_SIGNED_IN}"))
+        }
+        Err(error) => {
+            let _ = host.dismiss().await;
+            host.say(&format!("The sign-in could not start: {error}. {NOT_SIGNED_IN}"))
         }
     }
 }
@@ -239,6 +332,7 @@ mod tests {
         terminal: bool,
         typed: Option<&'static str>,
         exits_ok: bool,
+        agent_shell: bool,
         ran: Mutex<Vec<String>>,
         dismissed: Mutex<usize>,
         said: Mutex<Vec<String>>,
@@ -251,6 +345,7 @@ mod tests {
                 terminal: true,
                 typed,
                 exits_ok: true,
+                agent_shell: false,
                 ran: Mutex::default(),
                 dismissed: Mutex::default(),
                 said: Mutex::default(),
@@ -285,6 +380,19 @@ mod tests {
 
         async fn run(&self, command: &str) -> Result<bool> {
             self.ran.lock().unwrap().push(command.to_string());
+            Ok(self.exits_ok)
+        }
+
+        fn agent_shell(&self) -> bool {
+            self.agent_shell
+        }
+
+        async fn sign_in(&self, kind: CodingAgentKind, account: Option<&str>) -> Result<bool> {
+            self.ran.lock().unwrap().push(format!(
+                "sign in {} {}",
+                kind.provider_id(),
+                account.unwrap_or("main")
+            ));
             Ok(self.exits_ok)
         }
 
@@ -407,26 +515,53 @@ mod tests {
         assert!(host.said().contains("could not tell"));
     }
 
-    /// A sign-in prints the vendor's own command for another terminal, and runs nothing.
+    /// Where no person can answer here, a sign-in prints the vendor's own command and runs
+    /// nothing: not at a terminal, and not in an agent's shell.
     #[tokio::test]
     async fn a_sign_in_prints_the_vendors_command() {
-        let host = Host::new(None, Some("y"));
-        take(
-            &host,
-            &ModelStepRequest::SignIn {
-                agent: ModelSignInAgent::Codex,
-            },
-        )
-        .await
-        .unwrap();
-        assert!(host.ran().is_empty());
-        assert_eq!(host.dismissed(), 0);
-        assert!(host.said().contains("codex login"));
+        let mut host = Host::new(None, Some("y"));
+        host.terminal = false;
+        let step = ModelStepRequest::SignIn {
+            agent: ModelSignInAgent::Codex,
+            account: None,
+        };
+        take(&host, &step).await.unwrap();
+        let mut shell = Host::new(None, Some("y"));
+        shell.agent_shell = true;
+        take(&shell, &step).await.unwrap();
+        for host in [&host, &shell] {
+            assert!(host.ran().is_empty());
+            assert_eq!(host.dismissed(), 0);
+            assert!(host.said().contains("codex login"));
+        }
         assert_eq!(
             heading(&ModelStepRequest::SignIn {
-                agent: ModelSignInAgent::ClaudeCode
+                agent: ModelSignInAgent::ClaudeCode,
+                account: None
             }),
             "Sign in to Claude Code"
         );
+    }
+
+    /// At a person's terminal, y runs the sign-in (an account's through this CLI's own login
+    /// verb); anything else dismisses the card and runs nothing.
+    #[tokio::test]
+    async fn a_sign_in_asks_then_runs_on_yes() {
+        let step = ModelStepRequest::SignIn {
+            agent: ModelSignInAgent::ClaudeCode,
+            account: Some("claude_code@step-test".into()),
+        };
+        let host = Host::new(None, Some("y"));
+        take(&host, &step).await.unwrap();
+        assert_eq!(host.ran(), vec!["sign in claude_code claude_code@step-test"]);
+        assert!(host
+            .said()
+            .contains("biorouter models profile login claude_code@step-test"));
+        assert!(host.said().contains(SIGNED_IN));
+        let declined = Host::new(None, Some("n"));
+        take(&declined, &step).await.unwrap();
+        assert!(declined.ran().is_empty());
+        assert_eq!(declined.dismissed(), 1);
+        assert!(declined.said().contains(NOT_SIGNED_IN));
     }
 }

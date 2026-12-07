@@ -18,7 +18,7 @@ use biorouter::model_setup::destinations::{
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
-use biorouter::providers::coding_agent::discovery::CodingAgentKind;
+use biorouter::providers::coding_agent::discovery::{AuthState, CodingAgentKind};
 use biorouter::providers::create_with_default_model;
 use biorouter::providers::errors::ProviderError;
 use biorouter::providers::pricing::{resolved_provider_model_pricing, ProviderModelPricing};
@@ -1746,12 +1746,28 @@ async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
     let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
     let kind = CodingAgentKind::from_provider_id(provider)?;
     let home = get_profile(selector).ok()?.native_home()?;
-    let login = || format!("Sign in with biorouter models profile login {selector}.");
-    if !home.is_dir() {
+    let login = || format!("Not signed in. Sign in with biorouter models profile login {selector}.");
+    if biorouter::providers::coding_agent::discovery::folder_never_signed_in(&home) {
         return Some(login());
     }
     let auth = biorouter::providers::coding_agent::probe_native_profile_auth(kind, &home).await;
-    (!auth.is_subscription()).then(login)
+    match auth {
+        AuthState::SignedInSubscription { .. } => None,
+        AuthState::SignedInWithApiKey => Some(format!(
+            "Signed in with an API key. {} accounts in Biorouter use your {} plan; sign out and sign in with your plan.",
+            kind.display_name(),
+            match kind {
+                CodingAgentKind::ClaudeCode => "Claude",
+                CodingAgentKind::Codex => "ChatGPT",
+            }
+        )),
+        AuthState::NotInstalled => Some(format!(
+            "{} is not installed on this computer.",
+            kind.display_name()
+        )),
+        AuthState::Indeterminate { detail } => Some(detail),
+        AuthState::SignedOut => Some(login()),
+    }
 }
 
 #[utoipa::path(
