@@ -122,7 +122,8 @@ export interface OrderedProviderGroup {
   sections: OrderedProviderSection[];
   /**
    * The decision-model providers this tab's tier would hold (`ollama_decision`
-   * under Local, `baseten_decision` under Public), by display name. They are in
+   * and `llamacpp_decision` under Local, `baseten_decision` under Public), by
+   * display name. They are in
    * no section and in {@link providers} nowhere: see {@link getOrderedProviderGroups}.
    */
   decisionProviders: ProviderDetails[];

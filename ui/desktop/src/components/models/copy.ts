@@ -46,7 +46,32 @@ export const decisionModelsCopy = {
   monitorsLine: 'A chat’s monitors are chosen in that chat’s Monitors dialog.',
   empty: 'No decision models installed.',
   dialogTitle: 'Install a decision model',
+  /** A Clef model on Llama Server that has its image projector. */
+  readsImages: 'Reads images',
+  delete: 'Delete',
+  confirmDelete: {
+    title: 'Delete this decision model?',
+    message: (model: string, size: string) =>
+      `${model}’s files${size ? `, about ${size},` : ''} are deleted. Download on its row gets them again.`,
+    confirm: 'Delete',
+    cancel: 'Cancel',
+  },
+  deleteFailed: 'Could not delete the decision model',
+  /** A Clef file found not to match its published digest; the daemon's sentence sits in the InfoTip. */
+  fileMismatch: 'Its files do not match the published ones',
+  downloadAgain: 'Download again',
+  downloadAgainFailed: 'Could not download the decision model again',
+  /** A Clef model on Llama Server that is not on this computer yet: its row's one action. */
+  notDownloaded: 'Not downloaded',
+  partlyDownloaded: 'Partly downloaded',
+  download: (size: string) => `Download (${size})`,
+  downloadName: (model: string, size: string) => `Download ${model}, about ${size}`,
+  downloadFailed: 'Could not start the download',
+  more: (model: string) => `More actions for ${model}`,
 } as const;
+
+/** The provider of the Clef decision models on the bundled Llama Server. */
+export const LLAMACPP_DECISION_PROVIDER = 'llamacpp_decision';
 
 /** The status chip's word for each row state (one vocabulary, design "One status vocabulary"). */
 export const statusWords: Record<RowState, string> = {

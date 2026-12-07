@@ -3,6 +3,7 @@ import {
   decideArguments,
   decideQuestionKind,
   isDecisionProvider,
+  isUnmeteredDecisionProvider,
   MARKER_PARTS_SHOWN,
   markerItemsByImportance,
   markerParts,
@@ -35,6 +36,8 @@ describe('decision providers', () => {
   it('names the decision providers and nothing else', () => {
     expect(isDecisionProvider('baseten_decision')).toBe(true);
     expect(isDecisionProvider('ollama_decision')).toBe(true);
+    expect(isDecisionProvider('llamacpp_decision')).toBe(true);
+    expect(isDecisionProvider('llamacpp')).toBe(false);
     expect(isDecisionProvider('ollama')).toBe(false);
     expect(isDecisionProvider('baseten')).toBe(false);
     expect(isDecisionProvider(null)).toBe(false);
@@ -655,5 +658,14 @@ describe('a decide call’s own arguments', () => {
     expect(args.questions[0].instructions).toBe('Which MS course is described?');
     // A null field is an absent one, as serde reads an `Option`.
     expect(decideQuestionKind({ type: null, options: null, levels: ['a'] })).toBe('score');
+  });
+});
+
+describe('isUnmeteredDecisionProvider', () => {
+  it('is true for the local decision providers only', () => {
+    expect(isUnmeteredDecisionProvider('ollama_decision')).toBe(true);
+    expect(isUnmeteredDecisionProvider('llamacpp_decision')).toBe(true);
+    expect(isUnmeteredDecisionProvider('baseten_decision')).toBe(false);
+    expect(isUnmeteredDecisionProvider(null)).toBe(false);
   });
 });

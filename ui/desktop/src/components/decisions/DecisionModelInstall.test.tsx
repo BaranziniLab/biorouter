@@ -36,6 +36,9 @@ function status(overrides: Partial<DecisionInstallStatus> = {}): DecisionInstall
         note: 'small and fast',
         isDefault: true,
         installed: false,
+        runtime: 'ollama',
+        suitability: null,
+        readsImages: false,
       },
       {
         model: 'clef-flash:latest',
@@ -44,6 +47,9 @@ function status(overrides: Partial<DecisionInstallStatus> = {}): DecisionInstall
         note: 'larger, also reads images',
         isDefault: false,
         installed: false,
+        runtime: 'ollama',
+        suitability: null,
+        readsImages: false,
       },
     ],
     ollama: {
@@ -350,5 +356,129 @@ describe('DecisionModelInstall', () => {
     expect(DECISION_INSTALL_COPY.downloaded('tev1:0.8b', '412 MB', '1.5 GB')).toBe(
       'Downloading tev1:0.8b… 412 MB of 1.5 GB'
     );
+  });
+});
+
+describe('DecisionModelInstall: the Clef models on Llama Server', () => {
+  const clef = (
+    model: string,
+    displayName: string,
+    approxSize: string,
+    suitability: { status: 'suitable' | 'below_minimum'; message: string },
+    installed = false
+  ) => ({
+    model,
+    displayName,
+    approxSize,
+    note: 'reads images',
+    isDefault: false,
+    installed,
+    runtime: 'llama_server' as const,
+    suitability,
+    readsImages: true,
+  });
+  const withClef = (overrides: Partial<DecisionInstallStatus> = {}) => {
+    const base = status();
+    return status({
+      offers: [
+        ...base.offers,
+        clef('clef-flash-9b', 'Clef-Flash 9B', '7.4 GB', {
+          status: 'suitable',
+          message: 'Fits this computer beside the chat model.',
+        }),
+        clef('clef-27b', 'Clef 27B', '20.2 GB', {
+          status: 'below_minimum',
+          message: 'Needs about 32 GiB of GPU memory; this computer has 16 GiB.',
+        }),
+      ],
+      ...overrides,
+    });
+  };
+
+  it('offers one Download each, with what it is in the InfoTip and a line only when it hardly fits', async () => {
+    mocks.fetch.mockResolvedValue(read(withClef()));
+    render(<DecisionModelInstall pollIntervalMs={5} />);
+    const flash = await screen.findByRole('button', { name: 'Download Clef-Flash 9B' });
+    expect(screen.getByRole('button', { name: 'Download Clef 27B' })).toBeInTheDocument();
+    // The Ollama install is still the default offer.
+    expect(screen.getByTestId('decision-install-start')).toHaveTextContent('Install tev1:0.8b');
+    expect(screen.getByRole('button', { name: 'About Clef-Flash 9B' })).toHaveAccessibleDescription(
+      'About 7.4 GB, runs in Llama Server on this computer. Reads images. Fits this computer beside the chat model.'
+    );
+    expect(screen.queryByTestId('decision-install-local-fit-clef-flash-9b')).toBeNull();
+    expect(screen.getByTestId('decision-install-local-fit-clef-27b')).toHaveTextContent(
+      'Needs about 32 GiB of GPU memory; this computer has 16 GiB.'
+    );
+    // Nothing downloads until the person presses Download.
+    expect(mocks.start).not.toHaveBeenCalled();
+    mocks.start.mockResolvedValue(
+      withClef({
+        job: job('downloading', {
+          model: 'clef-flash-9b',
+          completedBytes: 1_000_000_000,
+          totalBytes: 7_357_011_552,
+        }),
+      })
+    );
+    fireEvent.click(flash);
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledWith('clef-flash-9b'));
+    expect(await screen.findByTestId('decision-install-progress-text')).toHaveTextContent(
+      'Downloading Clef-Flash 9B… 1.0 GB of 7.4 GB'
+    );
+    // One install at a time: the Download buttons leave while it runs.
+    expect(screen.queryByTestId('decision-install-local')).toBeNull();
+  });
+
+  it('says it is checking and starting the model while the files are hashed', async () => {
+    mocks.fetch.mockResolvedValue(
+      read(withClef({ job: job('verifying', { model: 'clef-27b', totalBytes: 1 }) }))
+    );
+    render(<DecisionModelInstall pollIntervalMs={5} />);
+    expect(await screen.findByTestId('decision-install-progress-text')).toHaveTextContent(
+      'Checking Clef 27B and starting it…'
+    );
+  });
+
+  it('offers Llama Server models even where Ollama is not running, and none once installed', async () => {
+    mocks.fetch.mockResolvedValue(
+      read(
+        withClef({
+          ollama: {
+            baseUrl: 'http://127.0.0.1:11434/',
+            state: 'not_running',
+            version: null,
+            message: 'Ollama is not running on this computer.',
+          },
+        })
+      )
+    );
+    const { unmount } = render(<DecisionModelInstall quiet pollIntervalMs={5} />);
+    expect(await screen.findByRole('button', { name: 'Download Clef 27B' })).toBeInTheDocument();
+    expect(screen.getByTestId('decision-install-get-ollama')).toBeInTheDocument();
+    unmount();
+
+    const installed = withClef();
+    installed.offers = installed.offers.map((offer) => ({ ...offer, installed: true }));
+    mocks.fetch.mockResolvedValue(read(installed));
+    render(<DecisionModelInstall quiet pollIntervalMs={5} />);
+    await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('decision-install-local')).toBeNull();
+  });
+
+  it('shows the daemon sentence when no Llama Server is bundled, and retries the same model', async () => {
+    mocks.fetch.mockResolvedValue(read(withClef()));
+    mocks.start.mockRejectedValue(
+      new DecisionRequestError('refused', 409, 'Llama Server is not part of this installation.')
+    );
+    render(<DecisionModelInstall pollIntervalMs={5} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download Clef 27B' }));
+    expect(await screen.findByTestId('decision-install-error')).toHaveTextContent(
+      'Llama Server is not part of this installation.'
+    );
+    mocks.start.mockClear();
+    fireEvent.click(
+      within(screen.getByTestId('decision-model-install')).getByTestId('decision-install-retry')
+    );
+    await waitFor(() => expect(mocks.start).toHaveBeenCalledWith('clef-27b'));
   });
 });

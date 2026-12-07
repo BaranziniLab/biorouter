@@ -1150,7 +1150,17 @@ describe('requests carry the person’s proof', () => {
     const read = await fetchDecisionInstall();
     expect(read.missing).toBe(false);
     expect(read.data).toMatchObject({
-      offers: [{ model: 'tev1:0.8b', isDefault: true, installed: false }],
+      // An older daemon names no runtime: what it offers is Ollama's.
+      offers: [
+        {
+          model: 'tev1:0.8b',
+          isDefault: true,
+          installed: false,
+          runtime: 'ollama',
+          suitability: null,
+          readsImages: false,
+        },
+      ],
       ollama: { state: 'running', version: '0.40.15' },
       job: null,
     });
