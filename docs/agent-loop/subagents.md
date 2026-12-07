@@ -120,6 +120,8 @@ Two things it is not:
 
 If nobody answers, nothing is quietly allowed: the call is refused, the child is told the approval expired, and it carries on without it.
 
+A subagent that runs on Claude Code or Codex is the one exception for now: its tool calls reach Biorouter through its bridge, which shows the card in the subagent's own tab only. Open the subagent from the side panel to answer it.
+
 **Folder access works the same way.** When a subagent's file operation needs a folder outside its working folder, its folder card is shown in its own tab and in the chat you are watching, as one decision. Until 2026-11-10 that card waited only in the child's own session, so a background subagent's request sat unseen until it expired. A denial ends the child's call with "Folder authorization required for <folder>. … Access was not approved." and an unanswered card with "… The request expired before anyone answered it, so access was not given."
 
 A **direct** subagent may also use the folders you allowed with **Allow for this session** in the chat that started it, when both are at the same privacy tier. They are the same grants, so revoking one in the parent ends it for the subagent too. A grandchild does not inherit them, a grant you give in a subagent's own card stays on that subagent, and an "Allow once" never carries over. The inherited folders are not listed in the subagent's own working-folder card. See [External folder access](../security/folder-access.md#subagents).
@@ -426,6 +428,8 @@ The spawn tool has three fields for this, and the agent names an extension by th
 The changes apply to that one subagent; the chat and its other subagents keep their own setup. Workspace Control and Crew are never added or removed this way: a subagent is never given Workspace Control, and Crew comes only from a Crew grant or a Crew task. A name that matches nothing refuses the spawn, nothing is started, and the agent is told the names it can use.
 
 Whatever is added or inherited, the subagent's own privacy tier is checked after everything above (see [A child cannot change the privacy tier](#a-child-cannot-change-the-privacy-tier)); only a preset, below, comes after it.
+
+All of this is the same whichever model runs the subagent or its chat. A subagent on Claude Code or Codex starts with its chat's extensions and capabilities as a subagent on any other model does, calls them as tools over its own bridge (its own shell, editor and sub-agents stay off), and keeps them when you steer it or type in its tab. A Claude Code or Codex chat's subagents start from the chat's extensions too, and the three fields above work there as everywhere. Both models are public, so a private chat cannot run a subagent on either one, and a public chat's private extensions are left out of such a subagent with a note to the agent. See [the tool bridge](../providers/coding-agents/tool-bridge.md#a-subagent-holds-what-a-subagent-on-any-other-model-holds).
 
 ### Presets: a reviewer, an allowlist, a verifier
 
