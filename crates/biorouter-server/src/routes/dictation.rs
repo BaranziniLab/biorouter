@@ -3102,8 +3102,15 @@ impl SpeechModelChanger<'_> {
     /// [`model_change_refusal`] and, for an install, the browser lock, for a request; nothing
     /// for an approved card, whose proof a person gave.
     fn refusal(&self, installing: bool) -> Option<Refusal> {
-        let SpeechModelChanger::Request(headers) = self else {
-            return None;
+        let headers = match self {
+            SpeechModelChanger::Request(headers) => headers,
+            SpeechModelChanger::ApprovedCard(proven) => {
+                tracing::info!(
+                    card = proven.request_id(),
+                    "a speech model change a person allowed on a chat's card"
+                );
+                return None;
+            }
         };
         if let Some(refusal) = model_change_refusal(headers) {
             return Some(refusal);
