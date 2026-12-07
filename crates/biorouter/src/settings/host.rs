@@ -272,6 +272,10 @@ pub struct UndoOutcome {
     pub entry: JournalEntry,
 }
 
+/// One change that passed `SettingsHost::validate`: its entry, its key for a keyed family, and
+/// the value asked for.
+type Validated = (&'static Entry, Option<String>, Value);
+
 /// One parsed, validated change.
 struct Planned<'r> {
     entry: &'r Entry,
@@ -668,10 +672,7 @@ impl SettingsHost {
     /// Validate every change of a call before anything applies: 1 to [`MAX_CHANGES`] of them,
     /// each a known id (with a key for a keyed family), asked for once, with a value its entry
     /// takes and its store can hold. `Err` is the whole answer, ending "nothing changed".
-    fn validate(
-        &self,
-        changes: &[ChangeAsked],
-    ) -> Result<Vec<(&'static Entry, Option<String>, Value)>, String> {
+    fn validate(&self, changes: &[ChangeAsked]) -> Result<Vec<Validated>, String> {
         if changes.is_empty() || changes.len() > MAX_CHANGES {
             return Err(format!("Send 1 to {MAX_CHANGES} changes; nothing changed."));
         }
