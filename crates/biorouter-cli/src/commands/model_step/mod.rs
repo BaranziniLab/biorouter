@@ -161,6 +161,14 @@ pub(crate) async fn take(host: &impl StepHost, step: &ModelStepRequest) -> Resul
                     status.display_name
                 ));
             }
+            // A version check that did not answer did not show the tool is missing: offering to
+            // install what may already be here would be the wrong ask.
+            if status.timed_out {
+                return host.say(&format!(
+                    "Biorouter could not tell whether {} is installed here: its version check did not answer in time. {WAITING}",
+                    status.display_name
+                ));
+            }
             match (&status.install_command, &status.download_url) {
                 (Some(command), _) if status.requires_sudo || !host.terminal() => host.say(
                     &format!(
@@ -383,6 +391,18 @@ mod tests {
         take(&host, &install_codex()).await.unwrap();
         assert!(host.ran().is_empty());
         assert!(host.said().contains("already installed"));
+    }
+
+    /// A version check that timed out offers no install: the tool may already be here.
+    #[tokio::test]
+    async fn a_timed_out_probe_offers_no_install() {
+        let mut status = codex(false, false, Some(SPEC));
+        status.timed_out = true;
+        let host = Host::new(Some(status), Some("y"));
+        take(&host, &install_codex()).await.unwrap();
+        assert!(host.ran().is_empty());
+        assert_eq!(host.dismissed(), 0);
+        assert!(host.said().contains("could not tell"));
     }
 
     /// A sign-in prints the vendor's own command for another terminal, and runs nothing.

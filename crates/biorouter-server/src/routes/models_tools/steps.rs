@@ -220,6 +220,14 @@ impl ChatModelsHost {
                 "version": status.version,
             }));
         }
+        // A version check that did not answer did not show the tool is missing, and a card
+        // offering to install what may already be here would be the wrong ask.
+        if status.timed_out {
+            bail!(
+                "Biorouter could not tell whether {} is installed: its version check did not answer in time. Nothing was installed. Ask again in a moment.",
+                status.display_name
+            );
+        }
         if let Some(progress) = &call.progress {
             progress.say(
                 format!("Waiting for {} to be installed", status.display_name),
