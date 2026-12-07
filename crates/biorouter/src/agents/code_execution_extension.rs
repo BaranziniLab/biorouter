@@ -350,15 +350,16 @@ fn person_tool_script_refusal(
 
 /// The person capability whose read or change tool `tool_name` (prefixed) is in the chat
 /// `extension_manager` serves (`ExtensionManager::person_tool`). With no manager there is no
-/// chat, nothing a script calls can be dispatched, and only Crew's tools, which go by name, are
-/// one.
+/// chat and nothing a script calls can be dispatched; Crew's two tools are then taken to be
+/// Crew's, as before, which only refuses.
 async fn person_tool_of(
     extension_manager: Option<&std::sync::Weak<crate::agents::ExtensionManager>>,
     tool_name: &str,
 ) -> Option<crate::agents::person_tools::PersonCapability> {
+    use crate::agents::person_tools::{tool_in_chat, PersonCapability};
     match extension_manager.and_then(std::sync::Weak::upgrade) {
         Some(manager) => manager.person_tool(tool_name).await,
-        None => crate::agents::person_tools::tool_in_chat(tool_name, &[]),
+        None => tool_in_chat(tool_name, &[PersonCapability::Crew]),
     }
 }
 
