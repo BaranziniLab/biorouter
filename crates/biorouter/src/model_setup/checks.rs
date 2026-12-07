@@ -10,7 +10,9 @@
 //!   counted site; a speech model's goes through the dictation service.
 //! - A result never holds a configuration value. Its sentences are Biorouter's
 //!   own and its class is a [`ProviderErrorKind`] wire code; a provider's
-//!   response body and error text are never copied.
+//!   response body and error text are never copied. The one thing read from
+//!   that text is when a plan's usage limit resets, kept only when it reads as
+//!   a time ([`UsageLimit`]).
 //! - [`CheckJobs`] runs checks in the daemon: at most four targets at once, a
 //!   second request for a target joins the one running, and a target is
 //!   cancelled when no caller is left waiting on it.
@@ -427,12 +429,125 @@ fn class_fix(class: ProviderErrorKind, display: &str, place: Place) -> String {
 }
 
 fn provider_failure<T>(error: &ProviderError, display: &str, place: Place) -> Answer<T> {
+    // A plan's usage limit has no class of its own: it is a limit that lifts
+    // with time, so it is a rate limit, but "wait a minute" would be wrong for
+    // a weekly one. Name the limit, and when it resets when the text says so.
+    if let Some(limit) = UsageLimit::read(&error.to_string()) {
+        return fail(
+            format!("The account hit its {}.", limit.limit),
+            Some(ProviderErrorKind::RateLimit),
+            Some(limit.fix(display)),
+        );
+    }
     let class = error.kind();
     fail(
         class_sentence(class),
         Some(class),
         Some(class_fix(class, display, place)),
     )
+}
+
+/// A plan's usage limit, as a coding agent's command line reports it: "You've
+/// hit your weekly limit, resets Dec 10 at 8am (America/Los_Angeles)" from
+/// Claude Code, "You've hit your usage limit ... try again at Dec 9th, 2026
+/// 11:26 PM" from Codex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageLimit {
+    /// Biorouter's own name for the limit, never the vendor's words.
+    limit: &'static str,
+    /// When it resets: Biorouter's verb around the vendor's time, kept only
+    /// when that time reads as one ([`reset_time`]).
+    resets: Option<String>,
+}
+
+impl UsageLimit {
+    /// The plan limit `text` reports, or `None` when it reports none.
+    fn read(text: &str) -> Option<Self> {
+        // ASCII lowering keeps every byte where it was, so an offset found in
+        // `lower` is an offset in `text`.
+        let lower = text.to_ascii_lowercase();
+        for (at, word) in lower.match_indices(" limit") {
+            let before = &lower[..at];
+            let qualifier = before
+                .rsplit(char::is_whitespace)
+                .next()
+                .unwrap_or_default()
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+            let limit = match qualifier {
+                "usage" => "usage limit",
+                "weekly" => "weekly limit",
+                "daily" => "daily limit",
+                "monthly" => "monthly limit",
+                "session" => "session limit",
+                "5-hour" | "five-hour" => "5-hour limit",
+                _ => continue,
+            };
+            let after = &lower[at + word.len()..];
+            let reported = before.contains("hit your")
+                || before.contains("reached your")
+                || after.starts_with(" reached")
+                || after.starts_with(" has been reached")
+                || after.starts_with(" was reached");
+            if !reported {
+                continue;
+            }
+            return Some(Self {
+                limit,
+                resets: reset_time(&text[at..]),
+            });
+        }
+        None
+    }
+
+    fn fix(&self, display: &str) -> String {
+        match &self.resets {
+            Some(resets) => format!("{display}'s {} {resets}. Check again then.", self.limit),
+            None => format!(
+                "{display}'s {} is reached. Check again once it resets.",
+                self.limit
+            ),
+        }
+    }
+}
+
+/// When a usage limit resets, read from the text after the limit's name:
+/// "resets Dec 10 at 8am (America/Los_Angeles)", "resets at Dec 9th, 2026
+/// 11:26 PM". The vendor's time is kept only when it reads as one: short,
+/// with a digit, in the characters a date and a time zone use, and with no
+/// word long enough to be a key, so nothing else in an error can ride along.
+fn reset_time(rest: &str) -> Option<String> {
+    const MARKERS: [(&str, &str); 6] = [
+        ("resets at ", "resets at"),
+        ("resets ", "resets"),
+        ("reset at ", "resets at"),
+        ("try again at ", "resets at"),
+        ("try again after ", "resets after"),
+        ("try again in ", "resets in"),
+    ];
+    let lower = rest.to_ascii_lowercase();
+    let (start, verb) = MARKERS
+        .iter()
+        .filter_map(|(marker, verb)| lower.find(marker).map(|at| (at, at + marker.len(), *verb)))
+        .min_by_key(|(at, ..)| *at)
+        .map(|(_, start, verb)| (start, verb))?;
+    let value = &rest[start..];
+    let end = [
+        value.find(|c: char| matches!(c, '\n' | '|' | ';' | '·' | '∙')),
+        value.find(". "),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(value.len());
+    let time = value[..end].trim().trim_end_matches('.').trim();
+    let reads_as_a_time = !time.is_empty()
+        && time.len() <= 64
+        && time.chars().any(|c| c.is_ascii_digit())
+        && time
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ,:/()_+-".contains(c))
+        && time.split_whitespace().all(|word| word.len() <= 24);
+    reads_as_a_time.then(|| format!("{verb} {time}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2327,5 +2442,113 @@ mod tests {
             super::super::status::state_for(true, false, Some(&check)),
             super::super::status::RowState::SignedOut
         );
+    }
+
+    /// Recorded 2026-12-06 from `claude -p` on an account at its weekly limit.
+    const CLAUDE_WEEKLY_LIMIT: &str =
+        "You've hit your weekly limit, resets Dec 10 at 8am (America/Los_Angeles)";
+    /// Recorded the same day from `codex exec`, as the receipt quotes it.
+    const CODEX_USAGE_LIMIT: &str =
+        "You've hit your usage limit ... try again at Dec 9th, 2026 11:26 PM";
+    /// The same Codex limit with the sentence in the middle that the receipt
+    /// elides: links and an upgrade offer, none of which may be repeated.
+    const CODEX_USAGE_LIMIT_WHOLE: &str = "You've hit your usage limit. Upgrade to Pro \
+         (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to \
+         purchase more credits or try again at Dec 9th, 2026 11:26 PM.";
+
+    fn failed(error: ProviderError, display: &str) -> Fail {
+        match provider_failure::<()>(&error, display, Place::Chat) {
+            Err(fail) => fail,
+            Ok(_) => panic!("a provider error is a failed step"),
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_names_the_limit_and_when_it_resets() {
+        assert_eq!(
+            UsageLimit::read(CLAUDE_WEEKLY_LIMIT),
+            Some(UsageLimit {
+                limit: "weekly limit",
+                resets: Some("resets Dec 10 at 8am (America/Los_Angeles)".into()),
+            })
+        );
+        for text in [CODEX_USAGE_LIMIT, CODEX_USAGE_LIMIT_WHOLE] {
+            assert_eq!(
+                UsageLimit::read(text),
+                Some(UsageLimit {
+                    limit: "usage limit",
+                    resets: Some("resets at Dec 9th, 2026 11:26 PM".into()),
+                }),
+                "{text}"
+            );
+        }
+
+        let claude = failed(
+            ProviderError::RequestFailed(CLAUDE_WEEKLY_LIMIT.into()),
+            "Claude Code",
+        );
+        assert_eq!(claude.sentence, "The account hit its weekly limit.");
+        assert_eq!(claude.class, Some(ProviderErrorKind::RateLimit));
+        assert_eq!(
+            claude.fix.as_deref(),
+            Some(
+                "Claude Code's weekly limit resets Dec 10 at 8am (America/Los_Angeles). Check \
+                 again then."
+            )
+        );
+
+        let codex = failed(
+            ProviderError::ExecutionError(CODEX_USAGE_LIMIT_WHOLE.into()),
+            "Codex",
+        );
+        assert_eq!(codex.sentence, "The account hit its usage limit.");
+        assert_eq!(
+            codex.fix.as_deref(),
+            Some("Codex's usage limit resets at Dec 9th, 2026 11:26 PM. Check again then.")
+        );
+        assert!(
+            !codex.fix.unwrap().contains("http"),
+            "nothing but the time is kept from the vendor's text"
+        );
+    }
+
+    #[test]
+    fn a_usage_limit_with_no_time_still_names_the_limit() {
+        let limit = UsageLimit::read("Claude AI usage limit reached|1787288400").unwrap();
+        assert_eq!(limit.limit, "usage limit");
+        assert_eq!(limit.resets, None);
+        assert_eq!(
+            limit.fix("Claude Code"),
+            "Claude Code's usage limit is reached. Check again once it resets."
+        );
+
+        // A "time" that does not read as one is left out rather than repeated.
+        let odd = UsageLimit::read(
+            "You've hit your weekly limit, resets sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )
+        .unwrap();
+        assert_eq!(odd.limit, "weekly limit");
+        assert_eq!(odd.resets, None);
+    }
+
+    #[test]
+    fn other_errors_are_not_usage_limits() {
+        for text in [
+            "Rate limit exceeded",
+            "HTTP 429 Too Many Requests",
+            "The request exceeds the context limit of the model",
+            "Your credit balance is too low",
+            "the Codex turn failed",
+            "the usage limit for this chat is set in Settings",
+        ] {
+            assert_eq!(UsageLimit::read(text), None, "{text}");
+        }
+        // And they keep their own class and sentence.
+        let quota = failed(
+            ProviderError::RequestFailed("Your credit balance is too low".into()),
+            "Anthropic",
+        );
+        assert_eq!(quota.class, Some(ProviderErrorKind::Quota));
+        assert_eq!(quota.sentence, class_sentence(ProviderErrorKind::Quota));
     }
 }
