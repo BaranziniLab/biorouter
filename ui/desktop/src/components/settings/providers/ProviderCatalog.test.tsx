@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   getCustomProvider: vi.fn(),
   listProviderProfiles: vi.fn(),
   renameProviderAccount: vi.fn(),
+  getSetupFields: vi.fn(),
   deleteProviderProfile: vi.fn(),
   updateCustomProvider: vi.fn(),
   createCustomProvider: vi.fn(),
@@ -43,6 +44,8 @@ vi.mock('../../../api', async (importOriginal) => ({
   getCustomProvider: mocks.getCustomProvider,
   listProviderProfiles: mocks.listProviderProfiles,
   renameProviderAccount: mocks.renameProviderAccount,
+  // The account form reads its one difference line (a second account's own key) from it.
+  getSetupFields: mocks.getSetupFields,
   deleteProviderProfile: mocks.deleteProviderProfile,
   updateCustomProvider: mocks.updateCustomProvider,
   createCustomProvider: mocks.createCustomProvider,
@@ -214,6 +217,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.read.mockResolvedValue(null);
   mocks.listProviderProfiles.mockResolvedValue({});
+  mocks.getSetupFields.mockResolvedValue({ data: { difference: null } });
   __resetDisclosureStoreForTests();
   mocks.fetchCodingAgentStatus.mockResolvedValue({ agents: [] });
   mocks.getPrivacyDisclosure.mockResolvedValue({
