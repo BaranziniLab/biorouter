@@ -11350,7 +11350,10 @@ decision_settings:
             let error = resolve_child_extension_changes(
                 &params,
                 &[builtin_extension("todo")],
-                Some(crate::privacy::CallCapability::public_enforced()),
+                Some(crate::privacy::CallCapability::for_test(
+                    ProviderTier::Public,
+                    true,
+                )),
                 &[],
                 &HashSet::new(),
             )
