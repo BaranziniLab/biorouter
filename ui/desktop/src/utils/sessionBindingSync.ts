@@ -131,6 +131,20 @@ type AppModelSelectionListener = () => void;
 
 const appSelectionListeners = new Set<AppModelSelectionListener>();
 
+/**
+ * Run before every listener above, whatever order they subscribed in. A window's
+ * `ConfigContext` forgets the config answers it reuses here: its listeners re-read the
+ * pair from the daemon, and a reused answer would hand them the value the nudge was
+ * sent to replace. A provider's effects subscribe after its children's, so an ordinary
+ * listener could not be relied on to run first.
+ */
+const appSelectionInvalidations = new Set<AppModelSelectionListener>();
+
+function notifyAppSelectionListeners(): void {
+  for (const invalidate of [...appSelectionInvalidations]) invalidate();
+  for (const listener of [...appSelectionListeners]) listener();
+}
+
 // ── Cross-window broadcast ────────────────────────────────────────────────
 // Same mechanism and same channel shape as `sessionNameSync`: BroadcastChannel
 // reaches every React subtree in this renderer AND every other BrowserWindow of
@@ -150,7 +164,7 @@ function getChannel(): BroadcastChannel | null {
       | null
       | undefined;
     if (data && (data as { kind?: unknown }).kind === APP_MODEL_SELECTION_MESSAGE.kind) {
-      for (const listener of [...appSelectionListeners]) listener();
+      notifyAppSelectionListeners();
       return;
     }
     const change = data as SessionBindingChange | null | undefined;
@@ -219,6 +233,19 @@ export function subscribeAppModelSelectionChanges(listener: () => void): () => v
  * is what settles a race with another window's write.
  */
 export function announceAppModelSelection(): void {
-  for (const listener of [...appSelectionListeners]) listener();
+  notifyAppSelectionListeners();
   getChannel()?.postMessage({ ...APP_MODEL_SELECTION_MESSAGE });
+}
+
+/**
+ * Be told of every app model selection announcement BEFORE any listener of
+ * {@link subscribeAppModelSelectionChanges}. For dropping cached reads only: the callback
+ * must not read anything itself. Returns the unsubscribe.
+ */
+export function subscribeAppModelSelectionInvalidation(invalidate: () => void): () => void {
+  getChannel();
+  appSelectionInvalidations.add(invalidate);
+  return () => {
+    appSelectionInvalidations.delete(invalidate);
+  };
 }
