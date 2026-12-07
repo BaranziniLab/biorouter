@@ -213,28 +213,7 @@ pub fn tier_for(
         _ => entry.static_tier(from, to),
     };
     match tier {
-        Tier::Card | Tier::CardAndOsAuth => {
-            if process.acp {
-                return Decision::because(Tier::Refused, ACP_REFUSAL);
-            }
-            if !process.cards {
-                return Decision::because(
-                    Tier::Refused,
-                    format!(
-                        "This needs your approval on a card, which can't be shown here. Change it in {place}."
-                    ),
-                );
-            }
-            if tier == Tier::CardAndOsAuth && !process.os_auth {
-                return Decision::because(
-                    Tier::Refused,
-                    format!(
-                        "This needs your computer's sign-in, which can't be asked for here. Change it in {place} on the computer Biorouter runs on."
-                    ),
-                );
-            }
-            return Decision::of(tier);
-        }
+        Tier::Card | Tier::CardAndOsAuth => return card_here(tier, process, place),
         Tier::Person | Tier::Delegated => return person(),
         Tier::Refused => {
             return Decision::because(Tier::Refused, format!("Change it in {place}."));
@@ -252,6 +231,32 @@ pub fn tier_for(
 
     // 9. Everything else.
     Decision::of(Tier::Direct)
+}
+
+/// A card tier (steps 5 to 7) where this process can meet it, or the refusal that says why it
+/// cannot: ACP takes no card, a keyless served page cannot show one, and a host that cannot
+/// raise the computer's sign-in cannot meet a card that needs it.
+fn card_here(tier: Tier, process: &Process<'_>, place: &str) -> Decision {
+    if process.acp {
+        return Decision::because(Tier::Refused, ACP_REFUSAL);
+    }
+    if !process.cards {
+        return Decision::because(
+            Tier::Refused,
+            format!(
+                "This needs your approval on a card, which can't be shown here. Change it in {place}."
+            ),
+        );
+    }
+    if tier == Tier::CardAndOsAuth && !process.os_auth {
+        return Decision::because(
+            Tier::Refused,
+            format!(
+                "This needs your computer's sign-in, which can't be asked for here. Change it in {place} on the computer Biorouter runs on."
+            ),
+        );
+    }
+    Decision::of(tier)
 }
 
 /// Where a setting is changed when this host lacks its store.

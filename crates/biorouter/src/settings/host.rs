@@ -593,66 +593,24 @@ impl SettingsHost {
         offered_tool: &(dyn Fn(&str) -> bool + Sync),
         cancel: Option<&CancellationToken>,
     ) -> SetOutcome {
-        if changes.is_empty() || changes.len() > MAX_CHANGES {
-            return SetOutcome {
-                text: format!("Send 1 to {MAX_CHANGES} changes; nothing changed."),
-                applied: Vec::new(),
-            };
-        }
-        // Validate every change before anything applies.
-        let mut seen = BTreeSet::new();
-        let mut parsed = Vec::with_capacity(changes.len());
-        for change in changes {
-            let (entry, key) = match self.address(&change.id) {
-                Ok(found) => found,
-                Err(refusal) => {
-                    return SetOutcome {
-                        text: format!("{refusal} Nothing changed."),
-                        applied: Vec::new(),
-                    }
-                }
-            };
-            let address = match &key {
-                Some(key) => format!("{}[{key}]", entry.id),
-                None => entry.id.clone(),
-            };
-            if !seen.insert(address.clone()) {
+        let parsed = match self.validate(changes) {
+            Ok(parsed) => parsed,
+            Err(text) => {
                 return SetOutcome {
-                    text: format!("{address} is asked for twice; nothing changed."),
+                    text,
                     applied: Vec::new(),
-                };
-            }
-            if let Some(value_type) = &entry.value_type {
-                if !value_type.accepts(&change.value) {
-                    let takes = values_text(entry)
-                        .map(|values| format!(" It takes {values}."))
-                        .unwrap_or_default();
-                    return SetOutcome {
-                        text: format!(
-                            "That is not a value {} takes.{takes} Nothing changed.",
-                            entry.label
-                        ),
-                        applied: Vec::new(),
-                    };
                 }
             }
-            if let Some(refusal) = appliers::store_refusal(entry, &change.value) {
-                return SetOutcome {
-                    text: format!("{refusal} Nothing changed."),
-                    applied: Vec::new(),
-                };
-            }
-            parsed.push((entry, key, change.value.clone()));
-        }
+        };
         // Every tier is decided against the live value read at the start of the call.
+        let mut done = Progress::default();
         let mut plans = Vec::with_capacity(parsed.len());
-        let mut lines: Vec<String> = Vec::new();
         for (entry, key, to) in parsed {
             let from = match self.read(session_id, entry, key.as_deref()).await {
                 Ok(value) => value,
                 Err(_) if !self.stores.writes(&entry.store) => Value::Null,
                 Err(refusal) => {
-                    lines.push(format!("{}: {refusal}", entry.label));
+                    done.lines.push(format!("{}: {refusal}", entry.label));
                     continue;
                 }
             };
@@ -665,59 +623,16 @@ impl SettingsHost {
                 decision,
             });
         }
-        let several = plans.len() > 1;
-        let mut direct = Vec::new();
-        let mut carded = Vec::new();
-        for plan in plans {
-            // "Already so" only where this host could have made the change: a pointer, the
-            // person's own setting or a refusal answers with its reason whatever the values.
-            if same(&plan.from, &plan.to)
-                && matches!(
-                    plan.decision.tier,
-                    Tier::Direct | Tier::Card | Tier::CardAndOsAuth
-                )
-            {
-                lines.push(format!(
-                    "{} is already {}.",
-                    label_of(&plan),
-                    shown_text(plan.entry, &plan.to)
-                ));
-                continue;
-            }
-            match plan.decision.tier {
-                Tier::Direct => direct.push(plan),
-                Tier::Card => carded.push(plan),
-                Tier::CardAndOsAuth if several => lines.push(format!(
-                    "{}: Ask for this change on its own.",
-                    label_of(&plan)
-                )),
-                Tier::CardAndOsAuth => carded.push(plan),
-                Tier::Person | Tier::Delegated | Tier::Refused => lines.push(format!(
-                    "{}: {}",
-                    label_of(&plan),
-                    plan.decision.reason.clone().unwrap_or_default()
-                )),
-            }
-        }
+        let (direct, carded) = sort_plans(plans, &mut done.lines);
 
-        let mut applied: Vec<JournalEntry> = Vec::new();
-        let mut rows: Vec<CatalogExtensionChange> = Vec::new();
-        let mut mode_moved: Option<BioRouterMode> = None;
-        for plan in &direct {
-            match self
-                .apply_one(session_id, plan, Standing::Agent, Approved::None)
-                .await
-            {
-                Ok((journal, row)) => {
-                    lines.push(applied_line(plan, &journal));
-                    rows.extend(row);
-                    mode_moved = mode_moved.or(mode_of(plan));
-                    applied.push(journal);
-                }
-                Err(refusal) => lines.push(format!("{}: {refusal}", label_of(plan))),
-            }
-        }
-
+        self.apply_all(
+            session_id,
+            &direct,
+            Standing::Agent,
+            Approved::None,
+            &mut done,
+        )
+        .await;
         if !carded.is_empty() {
             match self.with_card(session_id, &carded, cancel).await {
                 Ok(standing) => {
@@ -729,32 +644,89 @@ impl SettingsHost {
                     } else {
                         Approved::Card
                     };
-                    for plan in &carded {
-                        match self.apply_one(session_id, plan, standing, approved).await {
-                            Ok((journal, row)) => {
-                                lines.push(applied_line(plan, &journal));
-                                rows.extend(row);
-                                mode_moved = mode_moved.or(mode_of(plan));
-                                applied.push(journal);
-                            }
-                            Err(refusal) => lines.push(format!("{}: {refusal}", label_of(plan))),
-                        }
-                    }
+                    self.apply_all(session_id, &carded, standing, approved, &mut done)
+                        .await;
                 }
                 Err(refusal) => {
                     let names: Vec<String> = carded.iter().map(label_of).collect();
-                    lines.push(format!("Not applied ({}): {refusal}", names.join(", ")));
+                    done.lines
+                        .push(format!("Not applied ({}): {refusal}", names.join(", ")));
                 }
             }
         }
 
-        self.finish(session_id, &applied, rows).await;
-        if let Some(mode) = mode_moved {
+        self.finish(session_id, &done.applied, done.rows).await;
+        if let Some(mode) = done.mode_moved {
             self.surroundings.set_chat_mode(session_id, mode).await;
         }
         SetOutcome {
-            text: lines.join("\n"),
-            applied,
+            text: done.lines.join("\n"),
+            applied: done.applied,
+        }
+    }
+
+    /// Validate every change of a call before anything applies: 1 to [`MAX_CHANGES`] of them,
+    /// each a known id (with a key for a keyed family), asked for once, with a value its entry
+    /// takes and its store can hold. `Err` is the whole answer, ending "nothing changed".
+    fn validate(
+        &self,
+        changes: &[ChangeAsked],
+    ) -> Result<Vec<(&'static Entry, Option<String>, Value)>, String> {
+        if changes.is_empty() || changes.len() > MAX_CHANGES {
+            return Err(format!("Send 1 to {MAX_CHANGES} changes; nothing changed."));
+        }
+        let mut seen = BTreeSet::new();
+        let mut parsed = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (entry, key) = self
+                .address(&change.id)
+                .map_err(|refusal| format!("{refusal} Nothing changed."))?;
+            let address = match &key {
+                Some(key) => format!("{}[{key}]", entry.id),
+                None => entry.id.clone(),
+            };
+            if !seen.insert(address.clone()) {
+                return Err(format!("{address} is asked for twice; nothing changed."));
+            }
+            if let Some(value_type) = &entry.value_type {
+                if !value_type.accepts(&change.value) {
+                    let takes = values_text(entry)
+                        .map(|values| format!(" It takes {values}."))
+                        .unwrap_or_default();
+                    return Err(format!(
+                        "That is not a value {} takes.{takes} Nothing changed.",
+                        entry.label
+                    ));
+                }
+            }
+            if let Some(refusal) = appliers::store_refusal(entry, &change.value) {
+                return Err(format!("{refusal} Nothing changed."));
+            }
+            parsed.push((entry, key, change.value.clone()));
+        }
+        Ok(parsed)
+    }
+
+    /// Apply `plans` with one standing, recording each applied change and each refusal in
+    /// `done`.
+    async fn apply_all(
+        &self,
+        session_id: &str,
+        plans: &[Planned<'_>],
+        standing: Standing,
+        approved: Approved,
+        done: &mut Progress,
+    ) {
+        for plan in plans {
+            match self.apply_one(session_id, plan, standing, approved).await {
+                Ok((journal, row)) => {
+                    done.lines.push(applied_line(plan, &journal));
+                    done.rows.extend(row);
+                    done.mode_moved = done.mode_moved.or(mode_of(plan));
+                    done.applied.push(journal);
+                }
+                Err(refusal) => done.lines.push(format!("{}: {refusal}", label_of(plan))),
+            }
         }
     }
 
@@ -892,41 +864,9 @@ impl SettingsHost {
             key: original.key.clone(),
             from: live,
             to: original.before.clone(),
-            decision: decision.clone(),
+            decision,
         };
-        let (standing, approved) = match (decision.tier, by) {
-            (Tier::Direct, UndoBy::Chat) => (Standing::Agent, Approved::None),
-            (Tier::Direct, UndoBy::ToolRow(person)) => {
-                (Standing::PersonApproved(person), Approved::ToolRow)
-            }
-            (Tier::Direct, UndoBy::ToolRowWithoutProof) => (Standing::Agent, Approved::ToolRow),
-            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRow(person)) => {
-                (Standing::PersonApproved(person), Approved::ToolRow)
-            }
-            (Tier::Card | Tier::CardAndOsAuth, UndoBy::Chat) => {
-                let standing = self
-                    .with_card(session_id, std::slice::from_ref(&plan), cancel)
-                    .await?;
-                let approved = if decision.tier == Tier::CardAndOsAuth {
-                    Approved::CardAndOsAuth
-                } else {
-                    Approved::Card
-                };
-                (standing, approved)
-            }
-            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRowWithoutProof) => {
-                return Err(format!(
-                    "Undoing this needs your approval, which this page can't give. Change it \
-                     in {}.",
-                    self.registry.place_of(entry).unwrap_or("Settings")
-                ))
-            }
-            _ => {
-                return Err(decision
-                    .reason
-                    .unwrap_or_else(|| "Change it in Settings.".into()))
-            }
-        };
+        let (standing, approved) = self.undo_standing(session_id, &plan, by, cancel).await?;
         let row = self.write(session_id, &plan, &plan.to, standing).await?;
         let journal = JournalEntry {
             change_id: new_change_id(),
@@ -936,7 +876,7 @@ impl SettingsHost {
             key: plan.key.clone(),
             before: plan.from.clone(),
             after: plan.to.clone(),
-            tier: decision.tier,
+            tier: plan.decision.tier,
             approved,
             undoes: Some(change_id.to_string()),
         };
@@ -957,6 +897,50 @@ impl SettingsHost {
             ),
             entry: journal,
         })
+    }
+
+    /// Who writes an Undo's reverse, and how it was approved: the chat's own standing for a
+    /// direct reverse, a card for a chat's reverse that needs one, and the person's click on the
+    /// tool row, which is the approval. `Err` is the sentence that says why nothing changed.
+    async fn undo_standing(
+        &self,
+        session_id: &str,
+        plan: &Planned<'_>,
+        by: UndoBy,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<(Standing, Approved), String> {
+        let tier = plan.decision.tier;
+        match (tier, by) {
+            (Tier::Direct, UndoBy::Chat) => Ok((Standing::Agent, Approved::None)),
+            (Tier::Direct, UndoBy::ToolRow(person)) => {
+                Ok((Standing::PersonApproved(person), Approved::ToolRow))
+            }
+            (Tier::Direct, UndoBy::ToolRowWithoutProof) => Ok((Standing::Agent, Approved::ToolRow)),
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRow(person)) => {
+                Ok((Standing::PersonApproved(person), Approved::ToolRow))
+            }
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::Chat) => {
+                let standing = self
+                    .with_card(session_id, std::slice::from_ref(plan), cancel)
+                    .await?;
+                let approved = if tier == Tier::CardAndOsAuth {
+                    Approved::CardAndOsAuth
+                } else {
+                    Approved::Card
+                };
+                Ok((standing, approved))
+            }
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRowWithoutProof) => Err(format!(
+                "Undoing this needs your approval, which this page can't give. Change it \
+                 in {}.",
+                self.registry.place_of(plan.entry).unwrap_or("Settings")
+            )),
+            _ => Err(plan
+                .decision
+                .reason
+                .clone()
+                .unwrap_or_else(|| "Change it in Settings.".into())),
+        }
     }
 
     /// The calling chat's own changes, newest first: never another chat's, never a chat id,
@@ -1025,6 +1009,60 @@ impl Drop for OpenCard<'_> {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.session_id);
     }
+}
+
+/// What one `set` call has done so far: the model's lines, the changes that applied, the
+/// capability rows they moved and the approval mode, when it moved.
+#[derive(Default)]
+struct Progress {
+    lines: Vec<String>,
+    applied: Vec<JournalEntry>,
+    rows: Vec<CatalogExtensionChange>,
+    mode_moved: Option<BioRouterMode>,
+}
+
+/// Sort a call's decided plans into the direct ones and the ones one card approves. Every
+/// other plan answers with a line in `lines`: already so, ask for it on its own, or the
+/// decision's reason.
+fn sort_plans<'r>(
+    plans: Vec<Planned<'r>>,
+    lines: &mut Vec<String>,
+) -> (Vec<Planned<'r>>, Vec<Planned<'r>>) {
+    let several = plans.len() > 1;
+    let mut direct = Vec::new();
+    let mut carded = Vec::new();
+    for plan in plans {
+        // "Already so" only where this host could have made the change: a pointer, the
+        // person's own setting or a refusal answers with its reason whatever the values.
+        if same(&plan.from, &plan.to)
+            && matches!(
+                plan.decision.tier,
+                Tier::Direct | Tier::Card | Tier::CardAndOsAuth
+            )
+        {
+            lines.push(format!(
+                "{} is already {}.",
+                label_of(&plan),
+                shown_text(plan.entry, &plan.to)
+            ));
+            continue;
+        }
+        match plan.decision.tier {
+            Tier::Direct => direct.push(plan),
+            Tier::Card => carded.push(plan),
+            Tier::CardAndOsAuth if several => lines.push(format!(
+                "{}: Ask for this change on its own.",
+                label_of(&plan)
+            )),
+            Tier::CardAndOsAuth => carded.push(plan),
+            Tier::Person | Tier::Delegated | Tier::Refused => lines.push(format!(
+                "{}: {}",
+                label_of(&plan),
+                plan.decision.reason.clone().unwrap_or_default()
+            )),
+        }
+    }
+    (direct, carded)
 }
 
 fn label_of(plan: &Planned<'_>) -> String {
