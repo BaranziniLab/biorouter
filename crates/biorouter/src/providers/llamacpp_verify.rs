@@ -99,8 +99,14 @@ fn save(dir: &Path, record: &VerifiedRecord) -> std::io::Result<()> {
     std::fs::rename(&temporary, &path)
 }
 
+/// A path's record key, built from its components so that two spellings of
+/// one path (a `/` beside a `\` on Windows, a `.` or a doubled separator) share
+/// one record.
 fn key(path: &Path) -> String {
-    path.to_string_lossy().into_owned()
+    path.components()
+        .collect::<PathBuf>()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// The size and modification time a record is keyed on.
@@ -497,6 +503,39 @@ mod tests {
             FileVerdict::Warned(_)
         ));
         assert_eq!(ollama_blob_digest(&root.path().join("model.gguf")), None);
+    }
+
+    /// A file recorded under one spelling of its path is found under another:
+    /// the sidecar records a download under the path it read from the cache,
+    /// and a caller may name the same file with a `/` where Windows wrote a
+    /// `\` (as CI's Windows leg did), or with a `.` component.
+    #[test]
+    fn one_file_has_one_record_however_its_path_is_spelled() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("snapshots").join("rev");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = write(&folder, "model.gguf", b"GGUF a download");
+        record_download(root.path(), &path).unwrap();
+
+        let slashed = root.path().join("snapshots/rev").join("model.gguf");
+        let dotted = root
+            .path()
+            .join("snapshots")
+            .join(".")
+            .join("rev")
+            .join("model.gguf");
+        for spelling in [&slashed, &dotted] {
+            assert_eq!(
+                recorded_origin(root.path(), spelling),
+                Some(FileOrigin::Downloaded),
+                "{}",
+                spelling.display()
+            );
+            assert!(recorded(root.path(), spelling).is_some());
+        }
+
+        forget(root.path(), &dotted).unwrap();
+        assert!(load(root.path()).files.is_empty());
     }
 
     #[test]
