@@ -8,18 +8,21 @@ import type { CodingAgentStatusResponse } from './codingAgentStatus';
  * without loading the status module a test may replace with a mock. The rules for
  * reading and refilling it live in `codingAgentControls.tsx`.
  */
-let shared: { status: Promise<CodingAgentStatusResponse>; startedAt: number } | null = null;
-
-export function sharedCodingAgentStatus(): {
+export interface SharedCodingAgentStatus {
   status: Promise<CodingAgentStatusResponse>;
+  /** When the probe behind `status` started (`Date.now()`). */
   startedAt: number;
-} | null {
+  /** Whether `status` has resolved. */
+  answered: boolean;
+}
+
+let shared: SharedCodingAgentStatus | null = null;
+
+export function sharedCodingAgentStatus(): SharedCodingAgentStatus | null {
   return shared;
 }
 
-export function shareCodingAgentStatus(
-  next: { status: Promise<CodingAgentStatusResponse>; startedAt: number } | null
-): void {
+export function shareCodingAgentStatus(next: SharedCodingAgentStatus | null): void {
   shared = next;
 }
 

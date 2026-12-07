@@ -26,6 +26,7 @@ import {
   resetSharedCodingAgentStatusForTests,
   shareCodingAgentStatus,
   sharedCodingAgentStatus,
+  type SharedCodingAgentStatus,
 } from './sharedCodingAgentStatus';
 import './onboarding.css';
 import { StatusPill, type PillTone } from './StatusPill';
@@ -52,19 +53,29 @@ import { useViewPrimaryVariant } from './viewPrimary';
 export const CODING_AGENT_STATUS_REUSE_MS = 30_000;
 
 /**
- * Start a probe and share it. A failed probe is not kept: the status it replaced, if any,
- * is shared again, and with none the next reader probes.
+ * Start a probe and share it. A failed probe is not kept: the status it replaced is shared
+ * again when that one had answered, and otherwise nothing is, so the next reader probes.
  */
 function probeCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
   const previous = sharedCodingAgentStatus();
-  const probe: Promise<CodingAgentStatusResponse> = fetchCodingAgentStatus().catch(
-    (error: unknown) => {
-      if (sharedCodingAgentStatus()?.status === probe) shareCodingAgentStatus(previous);
-      throw error;
-    }
-  );
-  shareCodingAgentStatus({ status: probe, startedAt: Date.now() });
-  return probe;
+  const entry: SharedCodingAgentStatus = {
+    status: fetchCodingAgentStatus().then(
+      (status) => {
+        entry.answered = true;
+        return status;
+      },
+      (error: unknown) => {
+        if (sharedCodingAgentStatus() === entry) {
+          shareCodingAgentStatus(previous?.answered ? previous : null);
+        }
+        throw error;
+      }
+    ),
+    startedAt: Date.now(),
+    answered: false,
+  };
+  shareCodingAgentStatus(entry);
+  return entry.status;
 }
 
 /** The shared status, probing once if no surface has probed yet. A failed probe is not kept. */

@@ -700,6 +700,45 @@ describe('a catalog mount reads a recent status; a re-check probes', () => {
     expect(mockFetchStatus).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps no failed probe, even one that failed while a later probe was out', async () => {
+    const first = (() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, fail) => {
+        reject = fail;
+      });
+      return { promise, reject };
+    })();
+    const second = (() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, fail) => {
+        reject = fail;
+      });
+      return { promise, reject };
+    })();
+    mockFetchStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const early = render(<ProbeHost mountProbe="recent" />);
+    const late = render(<ProbeHost />);
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+
+    first.reject(new Error('the CLI hung'));
+    second.reject(new Error('the CLI hung again'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('agents').map((line) => line.textContent)).toEqual([
+        'the CLI hung',
+        'the CLI hung again',
+      ])
+    );
+    early.unmount();
+    late.unmount();
+
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps the earlier status when a later probe fails', async () => {
     respondWith(claude({ state: 'signed_in_subscription' }));
     const first = render(<ProbeHost mountProbe="recent" />);
