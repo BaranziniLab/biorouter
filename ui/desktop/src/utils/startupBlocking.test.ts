@@ -41,6 +41,11 @@ const STARTUP_PATH_MODULES = [
   // bundled MinGit tree. It was on the startup path from the day it was
   // written and this list never named it.
   'utils/winShims.ts',
+  // Run on every IPC call and every half second from before the first window: a
+  // blocking call in either would be the very stall they exist to report.
+  'utils/ipcActivity.ts',
+  'utils/ipcActivityInstall.ts',
+  'utils/mainThreadWatchdog.ts',
 ];
 
 // `spawnSync` et al. block the event loop until the child exits.
@@ -202,7 +207,12 @@ describe('test files that reach Electron must mock it', () => {
    * So the rule is checked at the source: a test importing one of these modules
    * pulls in `electron` transitively and has to mock it.
    */
-  const REACHES_ELECTRON = ['./dependencyChecker', './logger', './mainThreadWatchdog'];
+  const REACHES_ELECTRON = [
+    './dependencyChecker',
+    './logger',
+    './mainThreadWatchdog',
+    './ipcActivityInstall',
+  ];
 
   const testFiles = readdirSync(path.join(SRC, 'utils')).filter((f) => /\.test\.tsx?$/.test(f));
 
