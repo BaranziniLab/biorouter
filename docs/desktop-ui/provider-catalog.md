@@ -20,7 +20,30 @@ screen had no way past it at all: a user who wanted to look at the application b
 pasting an API key could not open it.
 
 Both are now `components/settings/providers/ProviderCatalog.tsx`, in `mode="settings"` or
-`mode="onboarding"`.
+`mode="onboarding"`. A third mode, `mode="page"`, is the Chat models section of the Models page
+(`/models`; [The Models page](models-page.md)), where people now set up and check their chat
+models; see "Page mode" below.
+
+## Page mode
+
+On the Models page the catalog behaves as it does in `settings` mode (the same tabs, rows, dialogs,
+default tab and host-managed rule), and draws what the page adds to each row through `decorateRow`
+(`ProviderRowDecoration`):
+
+- `line`: under the row's name, `ProviderLine`, the address the saved key goes to and a plain
+  warning line when it is not the provider's default;
+- `slot`: the row's status chip and its **Check**, always shown, in place of a coding agent's own
+  status pill (the chip says Signed out, so the pill would say it twice);
+- `below`: the inline **Check anyway** and **Cancel** when the row's line warns.
+
+Three more props serve the page. `onProviderSaved` reports a provider saved in the Configure
+dialog (after its candidate check) or a custom provider created or edited, and the page starts a
+check of it. `addCustomProviderRequest`, bumped by the page band's **Add custom provider…**, opens
+the dialog the list's last row opens. `localFooter` is drawn at the end of the Local tab: the
+page's **Downloaded models (n)** disclosure. The page is the only caller that passes them.
+
+`/configure-providers` still renders the catalog in `settings` mode. Its Back goes to `/models`
+when no `returnTo` was given.
 
 ## Information architecture
 
@@ -545,6 +568,18 @@ panel both render (its suite is `codingAgentControls.test.tsx`). A fix to the
 `signed_in_with_api_key` copy therefore cannot land on one screen and not the other. The
 words of first run are in `onboarding/copy.ts`, which the tests import.
 
+Every installed agent's panel also carries an **Update** button (`UpdateButton` in
+`codingAgentControls.tsx`), in each state where the CLI was found. It sends
+`POST /coding_agents/{provider}/update` with `userActionHeaders()`, shows the daemon's one-line
+summary under the row (`role="status"`), then re-reads the status. In a `biorouter serve` browser
+(`isBrowserSurface()`) it is disabled, with the reason in its tooltip, because the daemon cannot
+check a person's proof there. The model menu reads a coding agent's list from
+`GET /coding_agents/{provider}/catalog` (`listModelsForProvider` in
+`settings/models/modelInterface.ts`, shared by the model menu, the default worker picker and
+Crew's task picker), and shows the catalog's one-line note under the model field when the list is
+not the account's own. See
+[the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
+
 - **An institutional gateway's row is the selector** (FR-R1-6, FR-S-6). A Versa row that is not
   set up opens `InstitutionalSetupCard` in place for its own gateway (`INSTITUTIONAL_SETUP_FLAVOR`,
   the form's own table of the rows it sets up); a configured one is chosen on a click like any
@@ -662,7 +697,7 @@ renders normally.
 
 | File | Role |
 |---|---|
-| `ui/desktop/src/components/settings/providers/ProviderCatalog.tsx` | The tabbed catalog; both modes; `defaultCatalogTab` |
+| `ui/desktop/src/components/settings/providers/ProviderCatalog.tsx` | The tabbed catalog; its three modes; `defaultCatalogTab` |
 | `ui/desktop/src/components/settings/providers/providerOrdering.ts` | Groups, sections, ordering, `institutionsForProvider` |
 | `ui/desktop/src/components/settings/providers/subcomponents/ProviderCard.tsx` | One row definition, click-to-configure or accordion |
 | `ui/desktop/src/components/settings/providers/copy.ts`, `providers.css` | The catalog's words (tests import them) and its row geometry |
@@ -698,5 +733,6 @@ suite here uses a `clickTab` helper that fires both.
 
 - [Privacy tiers](../security/privacy-tiers.md) — §14.5 owns the three group labels and their notes; SD-1 and SD-18 own the browser surface's behaviour.
 - [Settings visual vocabulary](settings-visual-vocabulary.md) — the row, section and InfoTip anatomy the catalog and the Models tab now share.
+- [The Models page](models-page.md): the page whose Chat models section is the catalog in `page` mode.
 - [Coding-agent providers](../providers/coding-agents/README.md) — what `claude_code` and `codex` are, and why both are `ProviderTier::Public`.
 - [Launching the dev GUI from a shell without a TTY](launching-the-dev-gui.md) — how to put this screen in front of you.

@@ -1022,6 +1022,8 @@ pub mod knowledge;
 pub mod llamacpp;
 pub mod marketplace;
 pub mod memory;
+pub mod models;
+pub mod models_tools;
 pub mod ollama;
 pub mod provider_profiles;
 pub mod reply;
@@ -1096,6 +1098,7 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(biorouter_server::daemon_service::routes())
         .merge(biorouter_server::native_client::routes())
         .merge(llamacpp::routes(state.clone()))
+        .merge(models::routes(state.clone()))
         .merge(ollama::routes(state.clone()))
         .merge(dictation::routes(state.clone()))
         .merge(dictation_history::routes(state.clone()))

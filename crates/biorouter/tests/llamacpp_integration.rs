@@ -32,6 +32,7 @@ use biorouter::conversation::message::{Message, MessageContent};
 use biorouter::model::ModelConfig;
 use biorouter::providers::base::{Provider, Usage};
 use biorouter::providers::errors::ProviderError;
+use biorouter::providers::formats::text_tool_calls::is_recovered;
 use biorouter::providers::llamacpp::{resolve_chat_model_source, LlamaCppProvider, DEFAULT_MODEL};
 use biorouter::providers::llamacpp_sidecar::{current_api_key, global, SidecarState};
 use futures::StreamExt;
@@ -171,6 +172,18 @@ fn has_paris_weather_request(message: &Message) -> bool {
     })
 }
 
+/// True when every tool request in `message` came back as a structured call
+/// that llama-server parsed itself. The provider runs each reply through text
+/// recovery before a test sees it, so a whole-reply JSON call reaches
+/// `has_paris_weather_request` as a tool request too; without this check a
+/// build whose tool-call parser broke would still pass the tool tests.
+fn every_tool_request_is_structured(message: &Message) -> bool {
+    message.content.iter().all(|content| match content {
+        MessageContent::ToolRequest(request) => !is_recovered(request),
+        _ => true,
+    })
+}
+
 #[tokio::test]
 #[ignore = "spawns a real llama-server and may download a model"]
 async fn chat_completion_roundtrip() {
@@ -240,6 +253,11 @@ async fn tool_calling_emits_tool_request() {
         "expected a valid get_weather tool call for Paris, got: {:?}",
         message.content
     );
+    assert!(
+        every_tool_request_is_structured(&message),
+        "llama-server returned the call as text and Biorouter recovered it: {:?}",
+        message.content
+    );
 }
 
 /// A prompt the size of Biorouter's real first turn (~31k tokens with the
@@ -270,6 +288,11 @@ async fn a_bootstrap_sized_prompt_fits_and_still_calls_tools() {
     assert!(
         has_paris_weather_request(&message),
         "expected a valid get_weather tool call for Paris, got: {:?}",
+        message.content
+    );
+    assert!(
+        every_tool_request_is_structured(&message),
+        "llama-server returned the call as text and Biorouter recovered it: {:?}",
         message.content
     );
     let window = provider.get_model_config().context_limit.unwrap_or(0);
@@ -665,6 +688,34 @@ fn weather_request_requires_a_valid_call_for_paris() {
     assert!(!has_paris_weather_request(&Message::assistant().with_text(
         r#"{"name":"get_weather","arguments":{"location":"Paris"}}"#,
     )));
+}
+
+#[test]
+fn a_call_recovered_from_text_is_not_structured() {
+    let params = rmcp::model::CallToolRequestParams {
+        task: None,
+        name: "get_weather".into(),
+        arguments: Some(object!({ "location": "Paris" })),
+        meta: None,
+    };
+    let structured = Message::assistant().with_tool_request("weather", Ok(params.clone()));
+    assert!(every_tool_request_is_structured(&structured));
+    assert!(every_tool_request_is_structured(
+        &Message::assistant().with_text("no call at all")
+    ));
+
+    let mut marked = serde_json::Map::new();
+    marked.insert("recovered_from_text".to_string(), true.into());
+    let recovered = Message::assistant().with_content(MessageContent::ToolRequest(
+        biorouter::conversation::message::ToolRequest {
+            id: "call_recovered".to_string(),
+            tool_call: Ok(params),
+            metadata: Some(marked),
+            tool_meta: None,
+        },
+    ));
+    assert!(has_paris_weather_request(&recovered));
+    assert!(!every_tool_request_is_structured(&recovered));
 }
 
 #[test]

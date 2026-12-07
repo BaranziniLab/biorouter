@@ -526,6 +526,32 @@ pub struct PendingUserActions {
     endings: broadcast::Sender<CardEnded>,
     /// The cards that ended most recently, oldest first ([`Self::has_ended`]).
     ended: Mutex<RecentlyEnded>,
+    /// The [`ProvenApproval`]s [`Self::resolve_matching`] minted, by card id, until the parked
+    /// call that drew the card takes its own ([`PendingUserAction::wait_for_approval`]).
+    proven: Mutex<HashMap<String, ProvenApproval>>,
+}
+
+/// Evidence that a person allowed one proof-backed approval card: a `ToolApproval` carrying
+/// `requires_user_proof`, resolved Allowed under a [`DecisionAuthority`] whose
+/// `is_proven_person` holds.
+///
+/// ⚠ **Minted in one place, [`PendingUserActions::resolve_matching`]**, and nowhere else: the
+/// field is private, so no other module can write one, and
+/// `only_resolve_matching_mints_a_proven_approval` counts the literal. It names the card it
+/// answers, so a caller checks it against the card it parked before acting on it. Model
+/// setup's `switch_chat` turns one into Gate A's standing
+/// (`BindStanding::from_approved_card`), which is why it can never come from anywhere a
+/// model could reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvenApproval {
+    request_id: String,
+}
+
+impl ProvenApproval {
+    /// The id of the card the person allowed.
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
 }
 
 /// The IDs of the last [`ENDED_MEMORY`] cards that ended.
@@ -545,6 +571,7 @@ impl Default for PendingUserActions {
             entries: Mutex::default(),
             endings: broadcast::channel(CARD_ENDINGS_CAPACITY).0,
             ended: Mutex::default(),
+            proven: Mutex::default(),
         }
     }
 }
@@ -945,8 +972,23 @@ impl PendingUserActions {
         let Some(tx) = entry.tx.take() else {
             return ResolveOutcome::Unknown;
         };
+        // The one place a `ProvenApproval` is minted: a proof-backed approval a proven person
+        // allowed. Recorded before the waiter is released, so the call that parked the card
+        // finds it the moment its wait returns.
+        let proven = (outcome.is_allowed()
+            && authority.is_proven_person()
+            && matches!(
+                &entry.request,
+                UserActionRequest::ToolApproval(approval) if approval.requires_user_proof
+            ))
+        .then(|| ProvenApproval {
+            request_id: id.to_owned(),
+        });
         let removed = entries.remove(id);
         drop(entries);
+        if let Some(proven) = proven {
+            self.proven_lock().insert(id.to_owned(), proven);
+        }
         // Before the waiter is released, so the end is announced ahead of anything the call
         // does next.
         if let Some(removed) = removed {
@@ -956,8 +998,21 @@ impl PendingUserActions {
             Ok(()) => ResolveOutcome::Delivered,
             // The waiter went away between the lookup and the send — the turn
             // ended. Nothing to do and nothing to blame.
-            Err(_) => ResolveOutcome::Unknown,
+            Err(_) => {
+                self.proven_lock().remove(id);
+                ResolveOutcome::Unknown
+            }
         }
+    }
+
+    fn proven_lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, ProvenApproval>> {
+        self.proven.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The session a live card was parked in, its home: `Some(None)` for an unscoped card,
+    /// `None` when nothing waits on `id`.
+    pub(crate) fn home_session_of(&self, id: &str) -> Option<Option<String>> {
+        self.lock().get(id).map(|entry| entry.session_id.clone())
     }
 
     /// "Allow for this session" on a card that offered it: resolve the card
@@ -1261,17 +1316,39 @@ impl PendingUserAction {
     /// tell "denied" from "the machinery broke" would have to invent a policy
     /// for the difference, and the fail-safe policy is the same either way.
     pub async fn wait(
-        mut self,
+        self,
         ttl: Duration,
         cancel: Option<&CancellationToken>,
     ) -> UserActionOutcome {
+        self.settle(ttl, cancel).await.0
+    }
+
+    /// [`Self::wait`], and the [`ProvenApproval`] the person's Allow minted when this card was
+    /// a proof-backed approval a proven surface allowed. `None` for every other outcome and
+    /// every other card.
+    pub async fn wait_for_approval(
+        self,
+        ttl: Duration,
+        cancel: Option<&CancellationToken>,
+    ) -> (UserActionOutcome, Option<ProvenApproval>) {
+        self.settle(ttl, cancel).await
+    }
+
+    async fn settle(
+        mut self,
+        ttl: Duration,
+        cancel: Option<&CancellationToken>,
+    ) -> (UserActionOutcome, Option<ProvenApproval>) {
         if self.declined {
-            return UserActionOutcome::Cancelled;
+            return (UserActionOutcome::Cancelled, None);
         }
         let Some(rx) = self.rx.take() else {
-            return UserActionOutcome::Failed {
-                reason: "this request was already awaited".to_string(),
-            };
+            return (
+                UserActionOutcome::Failed {
+                    reason: "this request was already awaited".to_string(),
+                },
+                None,
+            );
         };
 
         let mut rx = rx;
@@ -1303,7 +1380,10 @@ impl PendingUserAction {
             _ => CardEnding::Withdrawn,
         };
         self.registry.forget(&self.id, ending);
-        outcome
+        // Taken whatever the outcome, so a minted approval never outlives its call.
+        let proven = self.registry.proven_lock().remove(&self.id);
+        let proven = proven.filter(|_| matches!(outcome, UserActionOutcome::Approved { .. }));
+        (outcome, proven)
     }
 }
 
@@ -1596,9 +1676,131 @@ mod tests {
                 label: "Passcode".to_string(),
                 description: None,
                 required: true,
+                hint: None,
             }],
             destination: SecretDestination::Keyring,
         })
+    }
+
+    fn proof_backed(tool: &str) -> UserActionRequest {
+        UserActionRequest::ToolApproval(ToolApprovalRequest {
+            tool_name: tool.to_string(),
+            arguments: serde_json::Map::new(),
+            prompt: Some("Switch this chat?".to_string()),
+            risk: None,
+            preview: None,
+            requires_user_proof: true,
+        })
+    }
+
+    /// A person's Allow on a proof-backed card, from a proven door, mints one
+    /// `ProvenApproval` naming that card, and the parked call takes it.
+    #[tokio::test]
+    async fn a_proven_approval_names_the_request_it_answers() {
+        let registry = Arc::new(PendingUserActions::default());
+        let parked = registry.park(Some("sess-p"), None, proof_backed("models__change"));
+        let id = parked.id().to_string();
+        assert_eq!(
+            registry.resolve_in_session(
+                "sess-p",
+                &id,
+                UserActionOutcome::Approved {
+                    permission: Permission::AllowOnce
+                },
+                DecisionAuthority::from_user_action_proof(),
+            ),
+            ResolveOutcome::Delivered
+        );
+        let (outcome, proven) = parked.wait_for_approval(Duration::from_secs(5), None).await;
+        assert!(outcome.is_allowed());
+        assert_eq!(proven.expect("a proven approval").request_id(), id);
+        assert!(registry.proven_lock().is_empty(), "taken, not left behind");
+    }
+
+    /// Nothing is minted for a denial, for a card that asks no proof, or for an
+    /// answer from a door that cannot prove a person (which is refused anyway).
+    #[tokio::test]
+    async fn no_proven_approval_without_a_proven_allow_of_a_proof_backed_card() {
+        let registry = Arc::new(PendingUserActions::default());
+
+        let denied = registry.park(Some("s"), None, proof_backed("models__change"));
+        let id = denied.id().to_string();
+        registry.resolve_in_session(
+            "s",
+            &id,
+            UserActionOutcome::Denied {
+                permission: Permission::DenyOnce,
+            },
+            DecisionAuthority::from_user_action_proof(),
+        );
+        assert_eq!(
+            denied
+                .wait_for_approval(Duration::from_secs(5), None)
+                .await
+                .1,
+            None
+        );
+
+        let plain = registry.park(Some("s"), None, approval("developer__shell"));
+        let id = plain.id().to_string();
+        registry.resolve_in_session(
+            "s",
+            &id,
+            UserActionOutcome::Approved {
+                permission: Permission::AllowOnce,
+            },
+            DecisionAuthority::from_user_action_proof(),
+        );
+        assert_eq!(
+            plain
+                .wait_for_approval(Duration::from_secs(5), None)
+                .await
+                .1,
+            None
+        );
+
+        let unproven = registry.park(Some("s"), None, proof_backed("models__change"));
+        let id = unproven.id().to_string();
+        assert_eq!(
+            registry.resolve_in_session(
+                "s",
+                &id,
+                UserActionOutcome::Approved {
+                    permission: Permission::AllowOnce,
+                },
+                DecisionAuthority::unproven(),
+            ),
+            ResolveOutcome::Unproven
+        );
+        assert!(registry.proven_lock().is_empty());
+        drop(unproven);
+    }
+
+    /// Census: the one `ProvenApproval { .. }` literal in the tree is the one in
+    /// `resolve_matching`. Its field is private, so no other module could write one;
+    /// this keeps a second minting site in this module from appearing unseen.
+    #[test]
+    fn only_resolve_matching_mints_a_proven_approval() {
+        let source = include_str!("pending_user_action.rs");
+        let production = source.split("\nmod tests {").next().unwrap_or_default();
+        let literals = production.matches("ProvenApproval {").count()
+            - production.matches("struct ProvenApproval {").count()
+            - production.matches("impl ProvenApproval {").count();
+        assert_eq!(
+            literals, 1,
+            "a ProvenApproval is minted outside resolve_matching"
+        );
+        let start = production
+            .find("    fn resolve_matching(")
+            .expect("resolve_matching is defined");
+        let body = production.get(start..).unwrap_or_default();
+        let end = body.find("\n    }\n").unwrap_or(body.len());
+        assert!(
+            body.get(..end)
+                .unwrap_or_default()
+                .contains("ProvenApproval {"),
+            "the one ProvenApproval literal is not inside resolve_matching"
+        );
     }
 
     #[tokio::test]

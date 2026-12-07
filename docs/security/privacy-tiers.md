@@ -564,6 +564,22 @@ this section is the ledger.
   a public model, the private extensions enabled in that chat. Finding 13's install-state oracle
   is unchanged: the catalogue still names no private extension a public caller merely has
   installed, and a refusal still answers a private name and an absent one alike.
+- **Gate A's HTTP body and DR-26's bind composition each have one function (models tab, PR 3,
+  2026-12, after this ledger was written).** Nothing any caller is answered changed.
+  - `POST /agent/update_provider` reads its request's proof into a `BindStanding`, whose only
+    constructor is `BindStanding::from_headers`, called with the route's own `user_action_proof`
+    and `is_user_action` reads. It then runs Gate A's body in `routes::agent::bind_chat_provider`,
+    which measures DR-16's raise from `raise_baseline` before it consults the standing (SD-12),
+    binds through `Agent::update_provider` and returns DR-26's notice.
+  - `privacy::affiliation::cross_affiliation_findings` takes a model's tier and affiliation and a
+    chat's connectors and returns every mismatch, sorted by key. `ExtensionManager::extension_reach`
+    marks from it through `CallCapability::cross_affiliation_findings`, so Gate E's marks and
+    `cross_affiliation_warnings` are one set, and a caller with only metadata asks the same
+    function.
+  - Censuses: `bind_standing_is_built_only_from_the_routes_headers` and
+    `only_the_provider_routes_adopt` in `privacy_guard_wiring.rs`, a `cross_affiliation_findings`
+    row in `privacy_capability.rs`, and `the_extracted_bind_measures_the_raise_before_the_standing`
+    in `routes/agent.rs`. `privacy_ar15_is_retired.rs` follows the gate into the extracted body.
 
 ### Did not ship
 
@@ -3389,7 +3405,7 @@ The first button is the one-click fix: the wall is a repair prompt, not a dead e
 
 > `ucsfomopagent` is a private extension: it reaches UCSF clinical data, so only private models may
 > call it. This session is running on `anthropic` (public). Ask the user to switch this chat to a
-> private model — Settings → Models, or the model chip in the composer — and then try again. This
+> private model — Models > In use, or the model chip in the composer — and then try again. This
 > is a data-protection boundary set by the Biorouter marketplace, not something to work around: do
 > not retry with a different tool name, through code execution, or through a resource read.
 
@@ -3417,7 +3433,7 @@ states the disjunction — a private extension, or a name that is not installed 
 > public model a private extension — one that reaches data held inside the institution — and a name
 > that is not installed here are the same answer, and Biorouter does not say which
 > `nonexistent_ext` is. If it is a private extension, ask the user to switch this chat to a private
-> model (Settings > Models, or the model chip in the composer) and try again; if it is not
+> model (Models > In use, or the model chip in the composer) and try again; if it is not
 > installed, no model will reach it. …
 
 ⚠ **Answering "no such extension" for the absent branch would be an existence oracle.** A public

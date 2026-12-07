@@ -61,7 +61,7 @@ beforeEach(() => {
 });
 
 /**
- * F2, the verbatim repro (measured 2026-09-08): Settings → Models → Claude Code
+ * F2, the verbatim repro (measured 2026-09-08): Settings' Models tab, as it was then, → Claude Code
  * / claude-opus-5, open a chat whose `privacy_tier` is `private` and send. The
  * turn answers from Versa — `restore_provider_from_session` binds the row's own
  * provider — while the composer names claude-opus-5 and sizes its gauge to

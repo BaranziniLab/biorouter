@@ -109,12 +109,16 @@ A row has an `id`, `used_by` (the catalog items that need it) and `stores` (path
 name a whole folder of ordinary files. The format also has a `token_commands` field; the app
 parses it with its row and keeps it, and it refuses nothing.
 
-The catalog holds the three rows that were names in the guard's code until this change: an
+The catalog holds the rows that were names in the guard's code until this change: an
 extension's records of the sessions it serves, an MCP server's key file and a command line tool's
 token file, each with the same glob the guard compiled in before. The guard's code names none of
 them. Each row makes the guard refuse a read of every store it lists, so the file carries only
-these three, whose stores the compiled floor already refused, and a row for any other store is a
-new refusal that only the owner may decide to add. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
+rows whose stores the compiled floor already refused, and a row for any other store is a new
+refusal that only the owner may decide to add. The catalog check's `credentials-approved` rule
+(`landing/scripts/check-catalog.mjs`) holds the file to the rows the owner approved, by a digest of
+each row's `stores` and `token_commands`, and refuses an added or removed row, or a changed store or
+token command, until the owner decides. A row's `id` and `used_by` refuse nothing, so renaming a row
+or changing which items need it needs no decision. `secret_guard/declared.rs` builds the set in force synchronously at the guard's first use in
 every process, before any scan and with no call: the rows of the `declarations.json` embedded in the
 build, and the rows of the last good copy the daemon saved,
 `<state>/marketplace/declarations-last-good.json`, when one is there. A CLI session, a
@@ -515,6 +519,11 @@ A command is read the way the shell will read it, by the resolver under
   `find -exec`, `xargs` and `sudo`), `eval`, here-documents, command substitutions, and the
   strings code hands to a shell (`os.system("…")`, backquotes, AppleScript's
   `do shell script "…"`). Path literals inside code (`python -c "open('…')"`) are judged too.
+  Since 2026-12-05 a Windows host also reads a path written with `\` in code
+  (`open(r"C:\Users\me\.aws\credentials")`, `%USERPROFILE%\.aws\credentials`,
+  `~\.ssh\id_rsa`) as its `/` spelling and judges it by the same rules, while a regular
+  expression, a string escape or LaTeX that puts at most one name after a `\` is not read
+  as a path, and a unix host, where `\` is part of a file name, reads such code as before.
   The refusal names the path inside the script and what it resolves to:
   `bash -c 'cat ~/.aws/credentials'` is refused as `~/.aws/credentials`, resolved under `HOME`,
   not as the whole script joined to the working directory. When the script cannot be read far
@@ -835,11 +844,12 @@ boundary against a determined adversary — the same ruling that governs
   through some other service (`launchctl`). The operating system's own grant still decides what
   the app may do.
 - **Windows shells**: `\` is read as a path separator (not a POSIX escape), so a native
-  `C:\Users\…\.aws\credentials` — bare, quoted, or after `cd` — is resolved and matched. What is
-  *not* modelled is PowerShell's own `$env:` expansion and `Set-Location`, and a backslash path that
-  appears only inside a non-shell **code literal** (`python -c "open('C:\\…')"`): the code-literal
-  scanner keys on `/`, so a `\`-only path there is missed. The output redactor is the backstop for
-  that residue — it withholds the credential bytes from the result whatever the path spelling.
+  `C:\Users\…\.aws\credentials`, bare, quoted, or after `cd`, is resolved and matched, and since
+  2026-12-05 so is one inside a non-shell **code literal** (`python -c "open(r'C:\…')"`). What is
+  *not* modelled is PowerShell's own `$env:` expansion and `Set-Location`, and a code literal
+  that reads as an escape rather than a path: one name after a single `\` (`\.env`, the root of
+  the current drive) or a one-letter part (`\d\.env`). The output redactor is the backstop for
+  that residue: it withholds the credential bytes from the result whatever the path spelling.
 
 ## Tests
 

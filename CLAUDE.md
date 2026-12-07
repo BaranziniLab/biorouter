@@ -426,8 +426,12 @@ what did not" section first**; the rest of that document is the design, not the 
   a tier this way, and a keyless daemon refuses it without `serve --allow-public-decision-models`
   (SD-16). ⚠ A basis never outlives a turn run with the master switch off: Gate B clears it first
   (`retire_public_basis_for_unenforced_turn`), so re-enabling ratchets such a chat by its model.
-- **Eight gates.** A — bind (`Agent::update_provider`). B — turn (top of `Agent::reply`;
-  repair-first, and where the ratchet fires). C — dispatch
+- **Eight gates.** A — bind (`Agent::update_provider`; the HTTP route's half, DR-16's raise
+  check, is `routes::agent::bind_chat_provider`, handed a `BindStanding` that only
+  `BindStanding::from_headers` makes, from the route's own header reads, or
+  `BindStanding::from_approved_card` from a `ProvenApproval` for Model setup's `switch_chat`
+  card, called only by `bind_chat_from_approved_card`). B — turn (top of
+  `Agent::reply`; repair-first, and where the ratchet fires). C — dispatch
   (`ExtensionManager::dispatch_tool_call`, the one choke point every tool call passes through, plus
   its resource/prompt siblings). D — `chatrecall` SEARCH (a SQL predicate in both builders) and
   LOAD. E — discovery (`filter_tools`). F — the two extension channels that are not tool calls.
@@ -622,8 +626,10 @@ prompt both catalog models made structured tool calls reliably.
   Qwen publishes no GGUF), 19 GB, **the default on every memory tier** — and
   `gemma4-31b` — Gemma 4 31B, Google's own QAT `google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0`,
   18 GB. Both dense, 262k native window, 32 GiB minimum / 48 GiB recommended.
-  Each entry pins its GGUF file name, byte size and SHA-256 (measured
-  2026-10-09), its Ollama tags (the bare manifest-list tag plus the GGUF-only
+  Each entry pins its GGUF file name, byte size and SHA-256 (Gemma 4 read
+  2026-10-09, Qwen3.8 refreshed 2026-12-06 to ggml-org's 2026-12-01 upload;
+  only the size is checked, and a mismatch is logged, never refused), its
+  Ollama tags (the bare manifest-list tag plus the GGUF-only
   `qwen3.8:27b-q4_K_M` / `gemma4:31b-it-q4_K_M`), its thinking control, vendor
   sampling and `--spec-type`. Unlisted models are still accepted as raw
   `owner/repo:QUANT` HF specs (strictly validated). ⚠ This block described a
@@ -649,7 +655,11 @@ prompt both catalog models made structured tool calls reliably.
   followed — an Apple Silicon pull of the bare tag is MLX safetensors, which is
   not loadable and counts as not downloaded); only then `-hf`, which downloads
   into the Ollama model store (`LLAMA_CACHE` = `OLLAMA_MODELS` or
-  `~/.ollama/models`). Port 11543, q8_0 KV cache.
+  `~/.ollama/models`). A catalog model's `-hf` also passes `--hf-file` with
+  the pinned file name: from b12977 llama.cpp matches the quant tag only as a
+  whole token (#31620), so `:Q4_0` alone no longer finds Gemma 4's
+  `gemma-4-31B_q4_0-it.gguf`. A raw spec still relies on the tag search.
+  Port 11543, q8_0 KV cache.
 - **Context window:** `default_context_size()` is 128k at ≥48 GiB of
   GPU-addressable memory (unified memory on Apple Silicon, VRAM on a discrete
   GPU, system RAM on a CPU-only machine), else 64k. **There is no 32k tier**:
@@ -744,18 +754,39 @@ prompt both catalog models made structured tool calls reliably.
   **Orphan reaping:** statics never drop, so `kill_on_drop` cannot cover
   process exit; spawns are recorded in `<data>/llamacpp/run/<ppid>.pid` and
   the next `ensure()` in any Biorouter process kills children of dead parents.
-- **Pinned build:** `LLAMA_SERVER_BUILD = "b11429"` in the sidecar must match
-  `LLAMA_BUILD` in `ui/desktop/scripts/fetch-llama-server.js`, which downloads
+- **Pinned build:** `LLAMA_SERVER_BUILD = "b12977"` in the sidecar must match
+  `LLAMA_BUILD` in `ui/desktop/scripts/fetch-llama-server.js` (a sidecar test,
+  `the_desktop_fetch_script_pins_the_same_build`, fails when they differ), which downloads
   per-platform archives at package time into `src/bin/llamacpp/` and checks
   each against its pinned SHA-256 (`ASSET_SHA256`, plus the LICENSE) before
   extracting — an asset with no pinned digest is refused, so a bump must add the
   digests from `gh api repos/ggml-org/llama.cpp/releases/tags/<build>`. Builds:
   mac arm64 = Metal, mac x64 = CPU only, win = Vulkan with CPU fallback via ggml
   dynamic backends, linux = CPU; CUDA stays opt-in via
-  `BIOROUTER_LLAMACPP_BIN`. b11429 (2026-10-05) is the first build with every
-  fix the two models need (Qwen3 tool parser, `reasoning_effort` in templates,
-  the Gemma 4 required-tool grammar fix, `-hf` skipping draft files). Bump the
-  pin deliberately and smoke-test — llama.cpp releases multiple times a day
+  `BIOROUTER_LLAMACPP_BIN`. b12977 (2026-12-04, llama.cpp v1.1.1) is the first
+  named release with the two fixes local decision models need (non-causal
+  prompts batched with `--parallel` above 1, #32713; Clef-Flash on ARM CPUs,
+  #32962). The pin before it, b11429 (2026-10-05), was the first build with
+  every fix the two catalog models need (Qwen3 tool parser, `reasoning_effort`
+  in templates, the Gemma 4 required-tool grammar fix, `-hf` skipping draft
+  files), and b12977 carries them all. Measured on b12977 (2026-12-06, M4
+  Max): the integration suite passed 11 of 11 for both models from an empty
+  cache through `-hf <spec> --hf-file <file>`, the survey passed all seven
+  checks for both, and the staged binary loads every library from its own
+  folder; the speed figures above are b11429's. ⚠ ggml-org has replaced
+  `Qwen3.8-27B-Q4_K_M.gguf` under the same name three times (2026-09-19,
+  2026-11-08, 2026-12-01), always from the same weights and tokenizer. The
+  2026-12-01 conversion fuses `attn_qkv`+`attn_gate` and
+  `ssm_beta`+`ssm_alpha`, which b11429 cannot load (`tensor
+  'blk.0.ssm_beta.weight' not found`), so on that pin a fresh download of the
+  default model never starts. b12977 loads both layouts, and `MODEL_CATALOG`
+  now pins the 2026-12-01 file (19,403,678,976 bytes), the one a download
+  fetches and the live runs used. A copy of an older upload still launches
+  and logs that it is not the pinned upload; a future SHA-256 check must decide
+  what such a copy gets. Uploads, digests and what changed:
+  [`docs/providers/llama-server/model-catalog.md`](docs/providers/llama-server/model-catalog.md#qwen38s-uploads).
+  Bump the pin
+  deliberately and smoke-test, because llama.cpp releases multiple times a day
   with no semver.
 - **Linux floor:** llama-server needs glibc ≥ 2.35-ish plus `libssl3` and
   `libgomp1` (declared in the deb/rpm maker configs in `forge.config.ts`) —
@@ -783,9 +814,13 @@ prompt both catalog models made structured tool calls reliably.
   reuse `ollama pull qwen3.8:27b-q4_K_M`; `LLAMACPP_TEST_MODEL=gemma4-31b` or a
   raw spec switches it):
   `BIOROUTER_LLAMACPP_BIN=ui/desktop/src/bin/llamacpp/llama-server cargo test -p biorouter --test llamacpp_integration -- --ignored --test-threads=1`
-  (11 tests, 450 s for Qwen3.8 on 2026-10-10). ⚠ Its tool tests (and the
-  survey's) accept any `ToolRequest`, and replies pass through text recovery
-  first, so a whole-reply JSON call passes too. The binary leaves its last
+  (11 tests, 450 s for Qwen3.8 on 2026-10-10 at b11429; on 2026-12-06 at
+  b12977, 484 s for Qwen3.8 and 564 s for Gemma 4 from an empty cache, downloads
+  included). Replies pass through text recovery first; its two tool tests refuse
+  a call carrying the `recovered_from_text` marker, a check first run live in a
+  second b12977 run the same day (cached files, 11 of 11: 372 s for Qwen3.8,
+  466 s for Gemma 4). The survey's tool rows still accept a whole-reply JSON
+  call. The binary leaves its last
   sidecar running at exit — statics never drop — and the next Biorouter
   process's `ensure()` reaps it. Checklist:
   [`docs/providers/llama-server/model-catalog-qa-checklist.md`](docs/providers/llama-server/model-catalog-qa-checklist.md).
@@ -1033,8 +1068,33 @@ compliance page is required reading before research data goes near either.
 - **Install/sign-in state is reported, not guessed:** `/coding_agents/status`
   (`routes/coding_agents.rs`) backs the AI agents rows of the provider catalog's Public tab
   (`settings/providers/ProviderCatalog.tsx`; the state machine and controls are
-  `onboarding/codingAgentControls.tsx`), on first run and in Settings, beside the Local tab's
-  `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` / `CODEX_COMMAND` override discovery.
+  `onboarding/codingAgentControls.tsx`), on first run, on the provider page and in the Models
+  page's Chat models, beside the Local tab's `LlamaServerInlineCard`. `CLAUDE_CODE_COMMAND` /
+  `CODEX_COMMAND` override discovery.
+- **Each picker is the CLI's own list, read once per CLI and shared** (`coding_agent/catalog.rs`):
+  Codex's account `model/list`, and Claude Code's answer to the stream-json `initialize` control
+  request (`list_models` when refused; no user message, never the `account` object;
+  `claude_code/model_list.rs`), listed by each row's plain `resolvedModel`, never the
+  `claude-fable-5-2[1m]` value. Keyed by the binary's file identity plus profile home and re-checked
+  against `--version` on every read, one request per key at a time, pickers wait at most 3 s, a
+  signed-out answer is never stored, a refresh that did not list (signed out, refused, failed) is
+  remembered in memory for `NOT_LISTED_FOR` (60 s) per key and version so neither a picker nor
+  `GET /coding_agents/status` (`catalog::needs_refresh`) starts a child per request, and the
+  bundled fallbacks (`BUNDLED_MODELS` in `codex.rs`, default `gpt-6.2-sol`, and in
+  `claude_code.rs`, default `claude-opus-5-5`) are pinned to
+  `tests/fixtures/coding_agent/{codex/model-list-0.174.0,claude/initialize-2.1.337}-*.json`. A Claude
+  id the CLI stopped listing goes in `CLAUDE_CODE_LEGACY_MODELS`, so it still runs. Claude Code
+  sizes a chat with `claude_code_context_window`: its own `CLAUDE_CODE_WINDOWS` first (only ever
+  below the registry; plain `claude-fable-5-2` is held at 200,000 until a real turn measures it),
+  then the shared registry, then 200,000.
+  A provider opts in with `ProviderMetadata::live_model_catalogue`; never branch on a provider's
+  name. Codex Normal effort is the row's own `defaultReasoningEffort` (`effort.rs`).
+- ⚠ **Updating a CLI always needs a person.** `POST /coding_agents/{provider}/update`, the Settings
+  **Update** button and `extensionmanager__update_coding_agent_cli` run `coding_agent/update.rs`
+  (the vendor's `update`, 5 minute bound, process group killed on Stop). The route asks the
+  user-action proof; the tool parks a `requires_user_proof` card, so Auto mode, "Always allow" and
+  a coding-agent child's bridge cannot grant it; `biorouter serve` withholds the tool and disables
+  the button. Keep all three behind that proof.
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with
@@ -1042,10 +1102,123 @@ compliance page is required reading before research data goes near either.
   than offering a bind `from_env` would refuse. Sign-in is deliberately NOT part of it: learning
   it spawns the CLI, and `GET /config/providers` runs for every provider. See
   [`docs/desktop-ui/provider-catalog.md`](docs/desktop-ui/provider-catalog.md).
-- **Tests:** `cargo test -p biorouter --lib providers::coding_agent`,
-  `cargo test -p biorouter-server --test tool_bridge_routes`, and
-  `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor
+- **Tests:** `cargo test -p biorouter --lib -- providers::coding_agent providers::codex
+  providers::claude_code` (the `--` is required: cargo takes one filter before it and rejects a
+  second), `cargo test -p biorouter --test provider_model_refresh_claude_code` (a fake `claude`;
+  the ignored `--test claude_code_model_list_live` asks the real one, and its
+  `one_turn_reports_the_window_of_the_default_model` is the one real turn that measures the
+  default model's window),
+  `cargo test -p biorouter-server --test tool_bridge_routes`,
+  `cargo test -p biorouter-server --test coding_agent_update_keyed` (its own binary: it installs a
+  user-action digest), and `onboarding/codingAgentControls.test.tsx`. The live end-to-end tests need the real vendor
   CLIs installed and signed in.
+
+### Model setup and checks (`model_setup`)
+
+The service under the Models page: every chat provider, coding agent, decision model and speech
+model with whether it is set up, where its key goes and its last check, and a check that each one
+answers. Design and what PRs 1, 2 and 4 built: [`docs/providers/model-setup.md`](docs/providers/model-setup.md).
+
+- **Where.** `crates/biorouter/src/model_setup/` (`status.rs` the rows, `checks.rs` the steps and
+  the job registry, `store.rs` results and changed-at markers under `<data>/models/checks/`,
+  `destinations.rs` the one "where does this key go" rule, which `/config/upsert` also asks),
+  routes in `routes/models.rs` (`GET /models/status`, `POST /models/checks`,
+  `GET /models/checks/{id}` and its cancel), and `biorouter models status` / `check` in
+  `commands/model_checks.rs`.
+- **Results never hold a value**: Biorouter's own sentences and an error class
+  (`ProviderErrorKind::wire_code`), nothing a provider wrote. `results_never_hold_a_config_value`.
+- **A stored result goes stale on a Biorouter write.** `model_setup::observe_config_writes()` is
+  registered at `biorouterd agent` and CLI start (`the_cli_registers_the_observer`) and marks each
+  written key's name; a target reads the names `KeyMap::reads` gives. A local download, delete or
+  install calls `model_setup::changed`, and only the files `only_listed_writers_call_changed`
+  lists may. A hand edit of `config.yaml` marks nothing, so the result keeps its age.
+- **One provider constructor**: `checks::build_for_check`, the Gate H row
+  `model_checks_build_providers_in_one_place` in `privacy_guard_wiring.rs` counts.
+- **Who may check.** Starting or stopping a check asks `provider_choice_proof` (SD-22 admits the
+  served person), and a private target also needs `HttpCaller::model_details_standing`. Reads need
+  the secret only, with private rows and job details reduced (`reduce_for`, `reduce_job`). A job
+  the page starts names no chat, so `GET /active_work` lists it only to private standing.
+- **The page** is `ui/desktop/src/components/models/` (`/models`, the last row of the sidebar's
+  Components list): In use, Chat models (the provider catalog in `page` mode), Decision models and
+  Speech models, each row with one status chip and one Check, and Check all through its popover.
+  The page keeps a list of the check jobs it started (a row's Check during Check all is a second
+  job, which the daemon runs beside the first), and Stop cancels every running one.
+  Every `/models/*` request carries `userActionHeaders()`, or private rows come back reduced.
+  Settings' Models tab keeps only **Open Models** and the danger zone; `MODELS_PAGE_LINKS` in
+  `settingsSections.ts` redirects its old deep-link keys, and none may be dropped. ⚠ No sentence
+  may send a person to "Settings > Models" outside that danger zone: name the page ("Models > In
+  use", "Models > Chat models", "Models > Speech models"); `models/modelsCopyGuard.test.ts` fails
+  on a new one. Reference: [`docs/desktop-ui/models-page.md`](docs/desktop-ui/models-page.md).
+- **Tests:** `cargo test -p biorouter --lib model_setup`, `-p biorouter-server --test models_routes
+  --test models_checks_no_user_key`, `-p biorouter-cli --test models_cli`, and with real keys the
+  ignored `-p biorouter-server --test models_checks_live`. The page: `cd ui/desktop && npx vitest
+  run src/components/models` (its browser test included).
+
+**From a chat (PR 4): the `models` capability.** User guide:
+[`docs/extensions/built-in/models.md`](docs/extensions/built-in/models.md).
+
+- **Two tools, `models__read` and `models__change`** (`agents/models_extension.rs`, on by default).
+  `PersonCapability::Models.offer` decides both from one `ModelsToolStanding` sampled per reader:
+  a person's own chat, an installed host (`model_setup::tool_host::install`), and for the change
+  tool a host that changes AND `user_proof_available()`. The roster filter (`ToolAudience::Model`
+  in `agent.rs`) and the dispatch refusal (`authorize_requested_tool`) read the same standing, so
+  a `serve` page and a terminal chat read only, and `POST /agent/call_tool` is refused
+  (`direct_person_tool_refusal`). The CLI's `build_session` installs `ReadOnlyHost`;
+  `biorouterd` installs `routes::models_tools::ChatModelsHost` beside Crew's.
+- **No read sends a request, and every change is a card** (decision 10 reversed: no destination
+  standing). The host parks a `ToolApprovalRequest` with `requires_user_proof` naming the
+  provider, its tier and institution and the address its key goes to, one card per chat at a time
+  (`OPEN_CARDS`), and re-reads the address snapshot after Allow (`ADDRESS_CHANGED_WHILE_OPEN`).
+  Results for a public or bridged caller go through `reduce_for` / `reduce_job` / `reduce_check`
+  (`tool_host::detail_standing`), and its `models` read of a private provider is the id and
+  display name only. A model name the model passes goes through `tool_host::card_model_name`
+  (one word, at most 200 characters) before any card text is built.
+- ⚠ **`ProvenApproval` is minted only in `PendingUserActions::resolve_matching`**, for an allow a
+  proven surface gave; `wait_for_approval` hands it back beside the outcome. `switch_chat` needs
+  it to call `bind_chat_from_approved_card`, the only caller of `BindStanding::from_approved_card`;
+  the `privacy_guard_wiring` census counts both, so a second door fails it.
+- **The provider credential card** is `SecretDestination::Provider`, built only by
+  `model_setup::credentials::park_provider_card`, which records the card in a registry bound to
+  the chat and provider; `POST /action-required/secrets` refuses a provider card that registry
+  does not hold. Its fields carry a `SecretFieldHint` (a key is masked and never prefilled, an
+  address or setting is shown in clear and prefilled). The key is checked with the provider
+  before it is saved (`build_for_check`, its Gate H row now counts `credentials.rs`): a refusal
+  answers `rejected`, an address that does not answer `unreachable`, and only the second takes
+  `saveAnyway`. `extension_install::ExtensionDestination` has no provider arm, so an extension's
+  spec cannot carry one.
+- **The DR-26 preview reads metadata and equals the bind**: `model_setup::preview::preview_axes`
+  builds no provider, resolves each address with the provider's own function and asks its own tier
+  predicate. `the_preview_axes_match_the_built_instance` builds every catalog provider and fails on
+  a difference, so a new private provider needs its arm there.
+  `ExtensionManager::cross_affiliation_preview` (two rows in `privacy_capability.rs`'s site
+  table, and one call each in `privacy_guard_wiring`'s `resolve_extension` and `privacy_refusal`
+  rows) gives the `switch_chat` card the warnings the bind would give. Every card that names a
+  model (`switch_chat`, `set_default`, `set_worker`, `set_crew_task_model`, each `check` target)
+  states the previewed tier through `Known::model_card`, never the provider's declared one, so
+  an Ollama cloud tag reads Public.
+- **A check's tool row draws the page's `ModelCheckList`**, running and finished
+  (`models/ModelCheckToolSummary.tsx`, mounted in `ToolCallWithResponse.tsx`).
+  `ModelsClient::register_dispatch` mints a progress token per dispatch, and `run_check` sends
+  `ToolProgress::say` lines ("Checking 2 of 4: Versa API Azure, reply") whose `progress` is a
+  rising counter with no total and whose `_meta` carries one entry per model under
+  `CHECK_PROGRESS_META` (one string in `tool_host.rs` and in the renderer; they move together).
+- **The composer and the message editor warn on a key shape** (`utils/apiKeyShape.ts`) with
+  **Send anyway**; the person decides. Every composer send path asks (`holdForKeyShape` in
+  `ChatInput.tsx`: Send, the queue a send joins while a turn runs, the steer chord), and so does
+  an edit to a queued message (`MessageQueue.tsx`).
+- **`set_default` writes through `write_default_provider` and adopts nothing**: it moves neither
+  SD-12's launch pin nor SD-10's served standing, and `only_the_provider_routes_adopt` pins it
+  as that function's second caller.
+- **Tests:** `cargo test -p biorouter --lib -- model_setup models_extension pending_user_action
+  person_tools`, `-p biorouter-server --lib routes::models_tools`, `-p biorouter --test
+  privacy_guard_wiring --test privacy_capability`, `-p biorouter-server --test models_tools`
+  (its own binary: the digest, the host and the pending actions are process-global),
+  `--test models_read_no_user_key` (keyless, its own binary), and the
+  vitest files
+  `SecretRequestCard.test.tsx`, `ChatInput.keyPaste.test.tsx`,
+  `ChatInput.keyPasteSteer.test.tsx`, `UserMessage.keyPaste.test.tsx`,
+  `utils/apiKeyShape.test.ts`, `ToolCallWithResponse.modelCheck.test.tsx` and
+  `modelCheckToolRow.browser.test.tsx`.
 
 ### Artifact side panel (desktop)
 
@@ -2018,6 +2191,31 @@ deleted, not kept in step.
   the display name lives in the plugin manifest's `interface` block, and package
   identity was resolved before the single-skill collapse. A fixture is a
   statement about what you *think* the world looks like.
+- **One function writes, under one lease.** `skill_package::install_in` is the
+  only code that replaces a folder in a skills root, and it holds that folder's
+  lease (`skill_package/lease.rs`); `remove` takes the same lease. An update
+  that races a person's install or removal loses, never the person.
+
+**BAAM skills update themselves; nothing else is touched.** Reference:
+[`docs/extensions/skill-updates.md`](docs/extensions/skill-updates.md). A skill
+installed from BAAM (Browse, Add skill with a BAAM address, the agent tool, the
+CLI, or a copy whose digest BAAM publishes) gets `.biorouter-receipt.json`, and
+the engine (`skill_package/update.rs`) compares its digest with the declarations'
+`skills` map and applies a newer release with a backup in `skill-backups/` beside
+the root. The version only blocks a downgrade. A copy the person edited is held
+and named once per surface (Update, or Keep my version). A folder from before
+receipts is adopted only on positive evidence that it is BAAM's, with a backup;
+a person's own skill and any other root are never touched; a retired skill keeps working,
+and a superseded one switches replacement first, then becomes its stub. An
+interactive `biorouter session` makes the daemon's run in process, but only at
+the daemon's cadence (`update::scheduled_run_due`, from `lastApplyingRun` and the
+claim in `state.json`). Neither moves a skill folder while a turn of its own process
+runs: a run looks again immediately before each move (`InstallOptions::turns`) and
+leaves the rest for when the turn ends. ⚠ It cannot see a turn in another Biorouter
+process. ⚠ The
+person routes (`/skills/updates/apply|settings|restore|notices/claim`) ask what
+package removal asks (`shell::package_removal_allowed`; SD-21 on `serve`), and
+`updateSkills` is withheld wherever no person can approve it.
 
 Tests: `cargo test -p biorouter --lib -- skill`,
 `cargo test -p biorouter-server --lib -- routes::skills`,
@@ -2078,7 +2276,7 @@ and the capability itself by [`docs/extensions/built-in/workspace.md`](docs/exte
   `agents/subagent_execution_tool/`, `agents/subagent_handle.rs`.
 - **Which model a subagent runs on** (owner, 2026-11-11): a provider or model the spawn names, else
   the default worker model (`BIOROUTER_WORKER_PROVIDER` / `BIOROUTER_WORKER_MODEL`, both or
-  neither; `agents/default_worker.rs`, Settings > Models > Default worker model), else the chat's
+  neither; `agents/default_worker.rs`, Models > In use > Default worker model), else the chat's
   model. Every child, the default's included, passes the one `subagent_tool::judge_child`
   (R4, DR-19, DR-31), and a default those rules refuse runs the child on the chat's model with a
   note to the parent; it never fails a spawn. It replaced lead/worker mode: `providers::create`
@@ -2216,7 +2414,9 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   control still asks `user_action_proof`, and `/agent/update_provider` does not read it, so an
   open chat keeps its model in a browser. After an admitted write, SD-12's pin takes the value
   the ROUTE wrote (`launch::adopt_person_choice`, never a re-read of `config.yaml`) and SD-10's
-  standing follows the new tier (`auth::adopt_served_operator_capability`). The page asks
+  standing follows the new tier (`auth::adopt_served_operator_capability`). `/config/set_provider`'s
+  write half, `write_default_provider`, adopts nothing, and `only_the_provider_routes_adopt` holds
+  adoption to upsert, remove and set_provider. The page asks
   `GET /config/provider_setup` first; `utils/providerSetupAccess.ts`'s `providersAreHostManaged()`
   is what provider controls ask (not `isBrowserSurface()`), and it fails closed. Residual,
   accepted: a shell that reads the token from the daemon's environment and forges the headers
@@ -2259,7 +2459,8 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   `/agent/cancel` and `/interrupt` require the proof unconditionally, so Stop and mid-turn
   steering cannot work on a keyless daemon. ⚠ `privacy_ar15_is_retired.rs`'s closure scan took
   the FIRST `TierRaiseNeedsUser` in `routes/agent.rs`, which from `eb594ded` was the new-chat gate
-  and not AR-15's — it now starts at `update_agent_provider`.
+  and not AR-15's — it now starts at `update_agent_provider`, and follows the route's
+  `BindStanding` into `bind_chat_provider`, where Gate A's body lives since the models tab's PR 3.
 - **A control that can never work here says so, before it is touched** (SD-8). The same
   `Stdio::null()` that closes SD-1 means NO approval carrying `requires_user_proof` can ever
   be granted on a `serve` daemon — for anyone, always. So `confirm_tool_action` answers a
@@ -2746,7 +2947,7 @@ These are pluggable MCP extensions distributed via the marketplace; each lives i
 | **Playwright for Biorouter** (`biorouter-playwright`) | Browser automation via Microsoft's `@playwright/mcp` (navigate, extract, fill forms); no vision model needed, needs Node.js. | https://github.com/BaranziniLab/biorouter-playwright | |
 | **CodeGraph for Biorouter** (`biorouter-codegraph`) | Code knowledge graph of one project (explore, symbol lookup, search, callers) on upstream CodeGraph 1.6.4, about 30 languages; never indexes `$HOME`. | https://github.com/Broccolito/biorouter-codegraph | Broccolito org. |
 | **BiorOffice** | Create/read/edit Word/Excel/PowerPoint from chat (built on OfficeCLI 1.0.163, no MS Office needed); ships four bundled office skills. | https://github.com/BaranziniLab/biorouter-office | Moved from the Broccolito org in 1.1.0; the old URL redirects. |
-| **gptr** | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/gptr | Local extension id **`gptr`** (tools `gptr__sessions`, `gptr__inspect`, `gptr__r`), renamed from `gptragent` on 2026-11-28. `gptragent` is still recognised: BAAM now lists `gptr` (its old `gptragent` row is superseded) but still serves the legacy `gptragent.brxt` bundle until the gptr-named bundle and the entry point prerequisite land, an existing directory and launch command remain usable, and current clients project a sole configuration to `gptr`. **Public** under both ids (owner decision 63, 2026-12-05): any model can use it, and a chat that holds private data uses it on a private model. A chat that already used it stays private (the ratchet is permanent). It left the closed private set in `build-registry.mjs`, and because the learned private sets only grow, the daemon and the renderer each carry a compiled retraction list (`RETRACTED_PRIVATE_EXTENSIONS` in `privacy/registry_live.rs`, `RETRACTED_PRIVATE_EXTENSION_KEYS` in `baam/privateSet.ts`, pinned together by a test). Builds older than that decision still treat it as private. The bridge lives in the gptr repository (through 0.1.2 it was Broccolito/GptrAgent, now archived) and ships with gptr's releases under gptr's version (1.3.1, asset `gptragent.brxt`). Needs gptr 1.0.0 or later (plan mode needs 1.2.0 or later, recording 1.3.0). |
+| **gptr** | Works inside an R session the person already has open, through the gptr package (inspect, analyse, plot, fix objects in memory). | https://github.com/Broccolito/gptr | Local extension id **`gptr`** (tools `gptr__sessions`, `gptr__inspect`, `gptr__r`), renamed from `gptragent` on 2026-11-28. `gptragent` is still recognised: BAAM now lists `gptr` (its old `gptragent` listing was removed on the owner's decision of 2026-12-06, while the compiled rename and both retraction lists stay, so existing installs keep working) and installs `gptr.brxt` from gptr's own `v1.5.0` release (GitHub Latest), whose name and entry point are `gptr`; an existing directory and launch command remain usable, and current clients project a sole configuration to `gptr`. An install of the bridge at 1.4.0 or older starts `gptragent`, so the updater refuses the new bundle (it changes the entry point) and the install needs a reinstall; an install of the earlier `bridge-v1.5.0` prerelease already reports 1.5.0, so the updater leaves it on those bytes until a reinstall. **Public** under both ids (owner decision 63, 2026-12-05): any model can use it, and a chat that holds private data uses it on a private model. A chat that already used it stays private (the ratchet is permanent). It left the closed private set in `build-registry.mjs`, and because the learned private sets only grow, the daemon and the renderer each carry a compiled retraction list (`RETRACTED_PRIVATE_EXTENSIONS` in `privacy/registry_live.rs`, `RETRACTED_PRIVATE_EXTENSION_KEYS` in `baam/privateSet.ts`, pinned together by a test). It is public from the Biorouter release after 1.94.9; 1.94.9 and earlier still treat it as private and give its tools only to private models. The bridge lives in the gptr repository (through 0.1.2 it was Broccolito/GptrAgent, now archived) and ships with gptr's releases under gptr's version (1.5.0, asset `gptr.brxt` on tag `v1.5.0`). Needs gptr 1.0.0 or later (plan mode needs 1.2.0 or later, recording 1.3.0). |
 | **BioMCP for Biorouter** (`biorouter-biomcp`) | Entity-centred biomedical search with BioMCP 0.9.3 (genes, variants, drugs, trials across ClinVar, MyVariant, ClinicalTrials.gov, OncoKB and more); replaces ClinicalVariantAgent. | https://github.com/BaranziniLab/biorouter-biomcp | Each data source's own terms apply. |
 | **Open Computer Use for Biorouter** (`biorouter-open-computer-use`) | Fallback desktop control on Open Computer Use 1.1.5 where the built-in Biorouter Copilot does not work (for example Linux with at-spi2-core older than 2.52). | https://github.com/BaranziniLab/biorouter-open-computer-use | Needs Biorouter 1.94.6 or later. |
 

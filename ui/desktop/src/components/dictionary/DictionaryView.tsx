@@ -97,7 +97,7 @@ async function copyTerm(entry: DictionaryEntryView): Promise<void> {
  * only, with **Export…** and deleting still allowed. The page holds the words alone (owner,
  * 2026-11-19): how they are found (**Agent's terms**, **Suggest dictionary words from my
  * chats**, **Suggest words from my messages** and **Find words in my recent chats**) is in
- * **Settings > Models > Speech models** (`DictionarySettingsRows`), which the band's quiet
+ * **Models > Speech models** (`DictionarySettingsRows`), which the band's quiet
  * **Dictionary settings** icon opens. When the person's own Keep and Dismiss counts show most
  * suggestions were dismissed, one note at the top of the list offers to turn suggestions off.
  *

@@ -1267,6 +1267,57 @@ enum ModelsCommand {
         #[command(subcommand)]
         command: DecisionModelCommand,
     },
+
+    /// Every model Biorouter can use, whether it is set up, and its last check
+    #[command(
+        about = "Show every chat, decision and speech model: set up or not, where its key goes, \
+                 and its last check"
+    )]
+    Status {
+        #[arg(
+            long = "format",
+            value_name = "FORMAT",
+            default_value = "text",
+            value_parser = clap::builder::PossibleValuesParser::new(["text", "json"])
+        )]
+        format: String,
+    },
+
+    /// Check that models answer, with a short request to each
+    #[command(
+        about = "Check that models answer: a short request to each, step by step",
+        long_about = "Sends a short request to each model named (an id from `biorouter models \
+                      status`, or a provider name such as openai), or to every model that is set \
+                      up when none is named, and prints each step as it lands. A check sends the \
+                      saved key to the provider, so the address each key goes to is printed \
+                      first, and a target whose address is not the provider's default, or that \
+                      sends another provider's key, is asked about (y/N) unless --yes. Exits 1 \
+                      when any check failed."
+    )]
+    Check {
+        /// Target ids from `biorouter models status`, or provider names. None: every set-up model.
+        #[arg(value_name = "TARGET")]
+        targets: Vec<String>,
+
+        /// Send without asking, even to an address that is not the provider's default.
+        #[arg(long = "yes", short = 'y')]
+        yes: bool,
+    },
+
+    /// Set up a provider: type its key at a hidden prompt, then check it
+    #[command(
+        about = "Set up a provider: type its key at a hidden prompt, then check it",
+        long_about = "Asks for the provider's key at a hidden prompt (the same entry as \
+                      `biorouter configure --provider <provider> --secret-stdin`), saves it once \
+                      the provider accepts it, then checks the provider's models as `biorouter \
+                      models check <provider>` does. This is where a chat in the terminal sends \
+                      you: a key is never typed into a chat."
+    )]
+    Setup {
+        /// The provider's name, as `biorouter models providers` lists it.
+        #[arg(value_name = "PROVIDER")]
+        provider: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2062,7 +2113,76 @@ enum SkillCommand {
 
     /// List installed skills with their enabled/disabled state
     #[command(about = "List installed skills and their enabled state")]
-    List {},
+    List {
+        #[arg(
+            long = "backups",
+            help = "Also list the copies kept when BAAM skills were updated, switched or restored"
+        )]
+        backups: bool,
+    },
+
+    /// Bring skills installed from BAAM up to date
+    #[command(
+        about = "Check BAAM for skill updates, apply clean ones, and review the rest",
+        long_about = "Check BAAM for skill updates and apply clean ones at once. A skill you \
+                      changed, or one whose update failed, is listed and asked about, defaulting \
+                      to no; a copy of your version is kept when it is replaced. Skills you \
+                      installed from anywhere else are never touched.",
+        group(clap::ArgGroup::new("restore_or_delete").multiple(false).args(["restore", "delete_backups"]))
+    )]
+    Update {
+        #[arg(help = "Skill folder names to review; omit for every BAAM skill")]
+        ids: Vec<String>,
+        #[arg(long = "check", help = "Report only: change nothing")]
+        check: bool,
+        #[arg(
+            long = "yes",
+            short = 'y',
+            help = "Answer yes for every waiting skill (a copy of your version is still kept)"
+        )]
+        yes: bool,
+        #[arg(
+            long = "stop",
+            value_name = "ID",
+            help = "Stop automatic updates for this skill",
+            conflicts_with_all = ["resume", "restore", "delete_backups", "history", "check"]
+        )]
+        stop: Option<String>,
+        #[arg(
+            long = "resume",
+            value_name = "ID",
+            help = "Resume automatic updates for this skill",
+            conflicts_with_all = ["stop", "restore", "delete_backups", "history", "check"]
+        )]
+        resume: Option<String>,
+        #[arg(
+            long = "restore",
+            value_name = "ID",
+            help = "Put back a kept copy of this skill (the newest unless --backup names one); its automatic updates stop",
+            conflicts_with_all = ["stop", "resume", "delete_backups", "history", "check"]
+        )]
+        restore: Option<String>,
+        #[arg(
+            long = "delete-backups",
+            value_name = "ID",
+            help = "Delete the kept copies of this skill (only the one --backup names, if given); the skill itself is not touched",
+            conflicts_with_all = ["stop", "resume", "restore", "history", "check"]
+        )]
+        delete_backups: Option<String>,
+        #[arg(
+            long = "backup",
+            value_name = "NAME",
+            requires = "restore_or_delete",
+            help = "Which kept copy --restore puts back or --delete-backups deletes, as `skill list --backups` names it"
+        )]
+        backup: Option<String>,
+        #[arg(
+            long = "history",
+            help = "Print the update history, newest first (for the named skills, if any)",
+            conflicts_with_all = ["stop", "resume", "restore", "delete_backups", "check", "yes"]
+        )]
+        history: bool,
+    },
 
     /// Re-enable a disabled skill (or bundle) without reinstalling it
     #[command(about = "Enable a skill (remove it from the disabled list)")]
@@ -4093,6 +4213,15 @@ async fn handle_models_subcommand(command: ModelsCommand) -> Result<()> {
                 crate::commands::decision_pull::handle_models_decision_pull(model).await
             }
         },
+        ModelsCommand::Status { format } => {
+            crate::commands::model_checks::handle_models_status(&format).await
+        }
+        ModelsCommand::Check { targets, yes } => {
+            crate::commands::model_checks::handle_models_check(targets, yes).await
+        }
+        ModelsCommand::Setup { provider } => {
+            crate::commands::model_checks::handle_models_setup(provider).await
+        }
     }
 }
 
@@ -4325,7 +4454,31 @@ async fn handle_skill_subcommand(command: SkillCommand) -> Result<()> {
             force,
             install_as,
         } => skill::handle_install(source, force, install_as).await,
-        SkillCommand::List {} => skill::handle_list().await,
+        SkillCommand::List { backups } => skill::handle_list(backups).await,
+        SkillCommand::Update {
+            ids,
+            check,
+            yes,
+            stop,
+            resume,
+            restore,
+            delete_backups,
+            backup,
+            history,
+        } => {
+            skill::handle_update(skill::UpdateArgs {
+                ids,
+                check,
+                yes,
+                stop,
+                resume,
+                restore,
+                delete_backups,
+                backup,
+                history,
+            })
+            .await
+        }
         SkillCommand::Enable { name } => skill::handle_enable(name).await,
         SkillCommand::Disable { name } => skill::handle_disable(name).await,
         SkillCommand::Remove { slug } => skill::handle_remove(slug).await,
@@ -4936,6 +5089,62 @@ mod cli_tests {
             "gpt-5.5",
         ])
         .is_ok());
+    }
+
+    #[test]
+    fn models_status_and_check_parse() {
+        let check = |argv: &[&str]| -> Option<(Vec<String>, bool)> {
+            match Cli::try_parse_from(argv).ok()?.command {
+                Some(Command::Models {
+                    command: ModelsCommand::Check { targets, yes },
+                }) => Some((targets, yes)),
+                _ => None,
+            }
+        };
+        assert_eq!(
+            check(&["biorouter", "models", "check"]),
+            Some((Vec::new(), false))
+        );
+        assert_eq!(
+            check(&[
+                "biorouter",
+                "models",
+                "check",
+                "--yes",
+                "chat/openai",
+                "speech/base.en"
+            ]),
+            Some((
+                vec!["chat/openai".to_string(), "speech/base.en".to_string()],
+                true
+            ))
+        );
+        assert!(matches!(
+            Cli::try_parse_from(["biorouter", "models", "status", "--format", "json"])
+                .unwrap()
+                .command,
+            Some(Command::Models {
+                command: ModelsCommand::Status { .. }
+            })
+        ));
+    }
+
+    #[test]
+    fn models_setup_takes_one_provider_and_no_key() {
+        match Cli::try_parse_from(["biorouter", "models", "setup", "openai"])
+            .unwrap()
+            .command
+        {
+            Some(Command::Models {
+                command: ModelsCommand::Setup { provider },
+            }) => assert_eq!(provider, "openai"),
+            _ => panic!("`models setup openai` did not parse as Setup"),
+        }
+        // The key is typed at a hidden prompt, never passed on the command line.
+        assert!(Cli::try_parse_from(["biorouter", "models", "setup"]).is_err());
+        assert!(
+            Cli::try_parse_from(["biorouter", "models", "setup", "openai", "sk-test"]).is_err()
+        );
     }
 
     #[test]

@@ -1043,6 +1043,45 @@ pub fn gate_cross_affiliation(
     }
 }
 
+/// DR-26's bind-surface composition: every one of `connectors` that a model with
+/// these axes crosses an institutional boundary to reach, as `(extension key,
+/// finding)`, sorted by key. Models tab, PR 3, extracted it from
+/// `ExtensionManager` so the manager and a caller holding only a model's axes
+/// and a chat's connectors (PR 4's metadata preview, which builds no provider
+/// and samples no capability) ask one function.
+///
+/// Each pair is [`gate_cross_affiliation`]'s answer, so its three guards hold for
+/// the whole set: nothing with the master switch off, nothing for a public model
+/// and nothing for a public extension. That is also why it needs no tier filter
+/// of its own: the only extensions Gate E withholds are private ones from a
+/// public model, and a public model has no findings. The manager still passes
+/// only the extensions Gate E lets the capability see.
+///
+/// Mode-blind, like the gate: it is the resolution, and a caller that states the
+/// findings as a refusal-spelling warning narrows them with
+/// [`refusing_mismatches`]. Sorted, so a list of them and a log line naming them
+/// agree across runs whatever order the connectors arrive in (the manager's come
+/// from a `HashMap`).
+pub fn cross_affiliation_findings<I>(
+    enforced: bool,
+    model_tier: super::ProviderTier,
+    model: Option<ModelAffiliation>,
+    connectors: I,
+) -> Vec<(String, CrossAffiliation)>
+where
+    I: IntoIterator<Item = (String, super::ExtensionClassification)>,
+{
+    let mut found: Vec<(String, CrossAffiliation)> = connectors
+        .into_iter()
+        .filter_map(|(key, class)| {
+            gate_cross_affiliation(enforced, model_tier, model, &key, &class)
+                .map(|finding| (key, finding))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
 /// The same warning for a **private** model that stated no affiliation at all.
 ///
 /// ⚠ **This arm exists because `None` must not short-circuit to compatible.**
@@ -1948,6 +1987,68 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// The bind surface's whole composition (models tab, PR 3): one model against
+    /// a chat's connectors. It keeps exactly the pairs the gate finds, each
+    /// carrying the gate's own finding, in key order whatever order the
+    /// connectors arrive in, and the gate's guards hold for the whole set.
+    #[test]
+    fn the_findings_are_the_gates_answers_in_key_order() {
+        use super::super::{ExtensionClassification, ProviderTier};
+        let private = |owners: &[&str]| ExtensionClassification {
+            tier: ProviderTier::Private,
+            affiliation: allowlist(owners),
+        };
+        let connectors = || {
+            vec![
+                ("zeta_ucsf".to_string(), private(&["ucsf"])),
+                (
+                    "developer".to_string(),
+                    ExtensionClassification {
+                        tier: ProviderTier::Public,
+                        affiliation: ExtensionAffiliation::Any,
+                    },
+                ),
+                ("alpha_ucsf".to_string(), private(&["ucsf"])),
+                ("stanford_data".to_string(), private(&["stanford"])),
+            ]
+        };
+        let stanford = Some(bound("stanford"));
+
+        let found = cross_affiliation_findings(true, ProviderTier::Private, stanford, connectors());
+        let keys: Vec<&str> = found.iter().map(|(key, _)| key.as_str()).collect();
+        assert_eq!(keys, ["alpha_ucsf", "zeta_ucsf"]);
+        for (key, finding) in &found {
+            assert_eq!(
+                Some(finding),
+                gate_cross_affiliation(
+                    true,
+                    ProviderTier::Private,
+                    stanford,
+                    key,
+                    &private(&["ucsf"])
+                )
+                .as_ref()
+            );
+        }
+
+        // The master opt-out, a public model and a local model find nothing.
+        assert!(
+            cross_affiliation_findings(false, ProviderTier::Private, stanford, connectors())
+                .is_empty()
+        );
+        assert!(
+            cross_affiliation_findings(true, ProviderTier::Public, stanford, connectors())
+                .is_empty()
+        );
+        assert!(cross_affiliation_findings(
+            true,
+            ProviderTier::Private,
+            Some(ModelAffiliation::Local),
+            connectors()
+        )
+        .is_empty());
     }
 
     // ------------------------------------------------- The mark (Gate E, DR-26)

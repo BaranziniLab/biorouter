@@ -1198,6 +1198,7 @@ impl Provider for SlowSummarizer {
             tier: Default::default(),
             runs_locally: false,
             institutions: Vec::new(),
+            live_model_catalogue: false,
         }
     }
 

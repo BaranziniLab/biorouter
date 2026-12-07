@@ -759,7 +759,7 @@ grep -o 'avx2\|fma\|f16c\|bmi2' /proc/cpuinfo | sort -u
 `BIOROUTER_DICTATION_WORKER` (env only) names another worker binary that speaks protocol 1. That is how a CUDA or Vulkan worker, or the O-11 helper, would arrive later without callers changing. A desk check of a later Vulkan worker for Windows and Linux [R upstream source and issue trackers] set these rules for it:
 
 1. It is a separate, dynamically linked executable with its own ggml library set, built from whisper.cpp's vendored ggml. `GGML_BACKEND_DL` requires shared ggml [R upstream `ggml/src/CMakeLists.txt`], so it cannot load into the static engine.
-2. It never shares a folder or a pin with `llama-server`. `llama-server` b11429 carries ggml 0.26.0 and the pin carries 0.28.0; both declare backend API version 3, so the loader would accept them, but the operation numbering differs, so graphs would compute the wrong operations with no error [R upstream headers].
+2. It never shares a folder or a pin with `llama-server`. `llama-server` b12977 carries ggml 1.2.0 (b11429, the pin before it, carried 0.26.0) and the whisper.cpp pin carries 0.28.0; all of them declare backend API version 3, so the loader would accept them, but the operation numbering differs (ggml 1.2.0 no longer has `GGML_OP_ADD1`, for one), so graphs would compute the wrong operations with no error [R upstream headers].
 3. It loads backend modules from an explicit path, never with `ggml_backend_load_all()`, which also searches the current directory [R upstream].
 4. It allows only discrete GPUs by default, because on integrated GPUs the decode steps were slower than the CPU in public reports [R], and it falls back to the CPU on any device error.
 
@@ -986,7 +986,7 @@ No speech model is part of an install or an update; a person chooses to install 
 
 | Surface | How a person opts in | Authority |
 |---|---|---|
-| S1 to S4 desktop app | The microphone's setup popover (**Install**) or **Settings > Models > Speech models**; or `biorouter dictation install` | The desktop holds the user action proof |
+| S1 to S4 desktop app | The microphone's setup popover (**Install**) or **Models > Speech models**; or `biorouter dictation install` | The desktop holds the user action proof |
 | S5 to S7 `serve` | The browser's Settings; or `biorouter dictation install` on the host | The daemon secret on a keyless daemon, unless `biorouter serve --no-dictation-install`, `BIOROUTER_DICTATION_BROWSER_INSTALL=false` or managed policy forbids it (O-2, decided by the owner on 2026-11-05) |
 | S8 CLI package on a server | `sudo -u biorouter -H biorouter dictation install`, or `sudo biorouter dictation install --system` | A person at a terminal |
 | S9 to S11, S19 terminal | `biorouter dictation install`, `/dictate install` | A terminal confirmation, or `--yes` without a terminal; refused when `BIOROUTER_TERMINAL=1` even with `--yes` (MSG-INSTALL-SHELL) |
@@ -1005,7 +1005,7 @@ Agents never install (DD-20, P-7): no tool installs, removes or selects a model,
 
 "Installation location" is read as Biorouter's own per user data folder for the account that runs Biorouter, plus an administrator's system folder on servers (DD-19, O-1, decided by the owner on 2026-11-05). Inside the app is impossible on macOS, where writing into the signed bundle breaks its seal and every update replaces the bundle [I], and in the Linux packages, where `/usr` belongs to the package manager. On Windows it is possible: beside Squirrel's versioned `app-<version>` folder, which each update replaces while the folder around it survives, or in the folder where a person unpacked the zip. But an uninstall deletes the first, and the zip has no fixed location [I from Squirrel's layout, not measured]. The per user data folder behaves the same way on every OS, and the desktop app and the CLI share one copy there.
 
-Where speech models go, per OS and deployment (O-1). In every case the folder is created by the installer, shown with the account in **Settings > Models > Speech models** (**Model folder** row) and printed by `biorouter dictation status`.
+Where speech models go, per OS and deployment (O-1). In every case the folder is created by the installer, shown with the account in **Models > Speech models** (**Model folder** row) and printed by `biorouter dictation status`.
 
 | Deployment | Account that owns the files | Folder | How a person installs |
 |---|---|---|---|

@@ -10,7 +10,7 @@
 //
 // The catalogs are the tracking system of docs/extensions/baam-catalog.md:
 // extensions.json (every BAAM extension, active or not), skills.json (a mirror
-// of biorouter-skills catalog.json at source_commit, with app holds and any pinned addition)
+// of biorouter-skills catalog.json at source_commit, with app holds and any pinned additions)
 // and jobs.json (the job vocabulary, Biorouter's own jobs and the gap list).
 // extensions.json and skills.json are in provenance format 2 ("format": 2);
 // jobs.json stays format 1. This check reads them, the committed
@@ -48,6 +48,22 @@
 //   credentials    landing/catalog/credentials.json passes the floors, names
 //                  no key the app would ignore, and its used_by names extension
 //                  or skill rows (retired rows included)
+//   credentials-approved
+//                  every credentials row is one the owner approved: its digest
+//                  (credentialRowDigest, a SHA-256 over the row's stores and
+//                  token_commands as declarations.json publishes them, so its
+//                  id, its used_by, a source-only key or the source's key order
+//                  does not move it) is in APPROVED_CREDENTIAL_ROWS, and every
+//                  approved digest matches a row. Each row is a refusal in the
+//                  secret guard of released apps, so a new row adds a refusal
+//                  and a removed one lowers a refusal the guard already had; a
+//                  changed store or token command does both and reports both.
+//                  Each is an owner decision, after which the digest the
+//                  failure prints is added to (or removed from)
+//                  APPROVED_CREDENTIAL_ROWS. Renaming a row or changing its
+//                  used_by, which only says which items need it, refuses
+//                  nothing and needs no decision. Digests rather than ids, so
+//                  the rule names no item
 //   declarations   from the CLI, the committed landing/declarations.json loads
 //                  in the app with no row dropped, and is byte-equal to what
 //                  the catalogs build
@@ -89,7 +105,7 @@
 // makes no request. No dependencies.
 
 import { heldIdsMissingUpstream, readHeldIds } from './lib/app-holds.mjs';
-import { pinnedSkillRow, projectSkillsCatalog, readSkillsCatalog } from './lib/app-skill-addition.mjs';
+import { additionCommits, pinnedSkillRow, projectSkillsCatalog, readSkillsCatalog } from './lib/app-skill-addition.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -136,10 +152,13 @@ import {
   CREDENTIALS_FILE,
   DECLARATIONS_PATH,
   buildDeclarations,
+  credentialRowDigest,
+  credentialRowRefusal,
   credentialsSourceFailures,
   isPlainVersion,
   parseDeclarations,
   serializeDeclarations,
+  skillReleaseAddress,
 } from './lib/declarations.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -236,9 +255,70 @@ export function registryKeyFailures(registry) {
 }
 
 /**
- * credentials and declarations. declarationsText: undefined skips the
- * committed-copy half (build-registry.mjs compares it itself); null means the
- * file is absent.
+ * credentials-approved: the credentials rows the owner approved, one digest
+ * each (credentialRowDigest in lib/declarations.mjs, a SHA-256 over the row's
+ * stores and token_commands as declarations.json publishes them). Each row
+ * makes the secret guard of released apps refuse a read of every store it
+ * lists, and the app keeps its token commands for refusals to come, so
+ * credentials.json carries only the rows whose stores the guard's compiled
+ * floor already refused before they moved to data
+ * (docs/extensions/baam-catalog.md#declarations). Adding a row adds a refusal
+ * and removing or weakening one lowers a refusal: both are the owner's
+ * decision, and after it the digest the check prints is added here or taken
+ * out. A row's id and used_by refuse nothing, so they are not in the digest:
+ * used_by changes whenever an item that needs the row is added or removed, and
+ * that needs no decision. Digests rather than ids, so this list names no item.
+ */
+export const APPROVED_CREDENTIAL_ROWS = Object.freeze([
+  '9c4989b83e0321d1c12433709c31e302a9c13253800a8af4e297cdf39893b206',
+  '13e0f8a677b9738ac52d6d20edcc6bcea768529e907783f555cd0f50931ed94c',
+  'a51bfc26bd5bd00f714f277b1b5b1961a8ac566c621d81a689ea4cd2ca5c8027',
+]);
+
+/**
+ * credentials-approved: every credentials row's digest is in `approved`, and
+ * every approved digest matches a row, so a changed store or token command
+ * reports both. A row the floors refuse is left to the credentials rule: the
+ * build never publishes it, so it has no published form to digest. Subjects:
+ * unapproved:<id>, the id as the data gives it, and unmatched:<digest>.
+ */
+export function credentialsApprovalFailures(credentials, approved = APPROVED_CREDENTIAL_ROWS) {
+  const out = [];
+  const want = new Set(approved);
+  const found = new Set();
+  const rows = Array.isArray(credentials?.rows) ? credentials.rows : [];
+  for (const row of rows) {
+    if (credentialRowRefusal(row) !== null) continue;
+    const digest = credentialRowDigest(row);
+    found.add(digest);
+    if (want.has(digest)) continue;
+    out.push(
+      failure(
+        'credentials-approved',
+        `unapproved:${row.id}`,
+        `credentials row ${row.id} (digest ${digest}) is not an approved row. Each credentials row is a refusal in released apps: their secret guard refuses a read of every store it lists, so a new or changed row needs an owner decision. After the decision, add ${digest} to APPROVED_CREDENTIAL_ROWS in landing/scripts/check-catalog.mjs (docs/extensions/baam-catalog.md#declarations)`
+      )
+    );
+  }
+  for (const digest of want) {
+    if (found.has(digest)) continue;
+    out.push(
+      failure(
+        'credentials-approved',
+        `unmatched:${digest}`,
+        `the approved credentials row digest ${digest} matches no row of ${CREDENTIALS_FILE}. A removed or changed row lowers a refusal the secret guard of released apps already had, which needs an owner decision. After the decision, take ${digest} out of APPROVED_CREDENTIAL_ROWS in landing/scripts/check-catalog.mjs; a changed row also reports its new digest`
+      )
+    );
+  }
+  return out;
+}
+
+/**
+ * credentials, credentials-approved and declarations. declarationsText:
+ * undefined skips the committed-copy half (build-registry.mjs compares it
+ * itself); null means the file is absent. The approval runs either way, so
+ * build-registry.mjs, which passes no declarationsText, refuses an unapproved
+ * row before it writes anything.
  */
 export function declarationFailures(catalogs, declarationsText) {
   const out = [];
@@ -249,6 +329,7 @@ export function declarationFailures(catalogs, declarationsText) {
     const ids = new Set([...(extCat?.items ?? []), ...(skillCat?.items ?? [])].map((r) => r.id));
     for (const f of credentialsSourceFailures(credentials, ids)) out.push(failure('credentials', f.subject, f.message));
   }
+  out.push(...credentialsApprovalFailures(credentials));
   if (declarationsText === undefined) return out;
   if (declarationsText === null) {
     out.push(failure('declarations', 'missing', `${DECLARATIONS_PATH} is missing; run node landing/scripts/build-registry.mjs`));
@@ -264,7 +345,7 @@ export function declarationFailures(catalogs, declarationsText) {
   }
   let built = null;
   try {
-    built = serializeDeclarations(buildDeclarations({ extensions: extCat, credentials }));
+    built = serializeDeclarations(buildDeclarations({ extensions: extCat, credentials, skills: skillCat }));
   } catch {
     // The row and credentials rules above already name what the build refuses.
   }
@@ -680,11 +761,11 @@ export function checkCatalogs({
       JSON.stringify(jobs.generic_words) !== JSON.stringify([...DEFAULT_GENERIC_WORDS]))) {
     raw.push(failure('jobs', 'rules-drift', 'jobs.json similarity_threshold, component_similarity_threshold or generic_words differ from landing/scripts/lib/catalog-rules.mjs; change both together'));
   }
-  if (skillCat?.appAddition) {
+  for (const addition of skillCat?.appAdditions ?? []) {
     try {
-      pinnedSkillRow(skillCat, skillCat.appAddition);
+      pinnedSkillRow(skillCat, addition);
     } catch (e) {
-      raw.push(failure('mirror', `addition:${skillCat.appAddition.id}`, e.message));
+      raw.push(failure('mirror', `addition:${addition.id}`, e.message));
     }
   }
   const extRows = extCat?.items ?? [];
@@ -742,6 +823,37 @@ export function checkCatalogs({
     if (e.download !== want) f('download', `the card downloads ${e.download}, the catalog names ${want}`);
     if ((r.summary ?? '') !== e.description) f('summary', 'summary differs from the card description (run the catalog sync in docs/extensions/baam-catalog.md)');
     if (!sameList(r.keywords, e.tags)) f('keywords', 'keywords differ from the card tags');
+  }
+
+  // Skill releases: the update channel (docs/extensions/skill-updates.md).
+  // The app downloads a BAAM skill only from skillReleaseAddress(id) and only
+  // when the asset's SHA-256 is the declarations row's, so every row with a
+  // release must sit at that address, and a superseded row must point at
+  // something a person can switch to: an active row, or a skill Biorouter ships.
+  const builtinSkills = new Set(builtins?.skills ?? []);
+  for (const r of skillRows) {
+    const f = (sub, msg) => raw.push(failure('skill-release', `${sub}:${r.id}`, `skill ${r.id}: ${msg}`, [`skill:${r.id}`]));
+    const rel = r.release;
+    if (!rel) {
+      f('missing', 'has no release; every BAAM skill is updated from its release');
+      continue;
+    }
+    if (rel.tag !== `skill-${r.id}`) f('tag', `release.tag is "${rel.tag}", it must be "skill-${r.id}"`);
+    if (rel.asset !== `${r.id}.zip`) f('asset', `release.asset is "${rel.asset}", it must be "${r.id}.zip"`);
+    if (!SHA256.test(rel.sha256 ?? '')) f('sha', 'release.sha256 is not a lowercase SHA-256');
+    if (!isPlainVersion(r.version)) f('version', `version "${r.version}" is not a plain MAJOR.MINOR.PATCH version`);
+    const target = statusTarget(String(r.status ?? ''));
+    if (target.startsWith('builtin:')) {
+      if (!builtinSkills.has(target.slice('builtin:'.length))) f('replacement', `is superseded by ${target}, which Biorouter does not ship`);
+    } else if (target) {
+      const next = skillRows.find((x) => x.id === target);
+      if (!next || next.status !== 'active') f('replacement', `is superseded by ${target}, which is not an active skill, so the app could not switch to it`);
+    }
+  }
+  for (const s of registry?.skills ?? []) {
+    if (s.download !== skillReleaseAddress(s.id)) {
+      raw.push(failure('skill-release', `download:${s.id}`, `the registry downloads ${s.id} from ${s.download}, not ${skillReleaseAddress(s.id)}`, [`skill:${s.id}`]));
+    }
   }
 
   // Registry ↔ catalog: skills.
@@ -939,18 +1051,19 @@ export function mirroredBytes(skillsJsonText) {
 
 /**
  * skills.json against catalog.json at source_commit with app holds and any
- * pinned addition applied. A held id upstream does not list is its own failure, subject
+ * pinned additions applied. A held id upstream does not list is its own failure, subject
  * `hold:<id>`, because a hold on nothing leaves the mirror equal to upstream
- * and so passes the comparison while holding nothing back.
+ * and so passes the comparison while holding nothing back. `supplementals` maps
+ * each addition commit to catalog.json at that commit.
  */
-export function compareMirror(label, upstream, local, held = [], addition = null, supplemental = null) {
+export function compareMirror(label, upstream, local, held = [], additions = [], supplementals = new Map()) {
   const out = heldIdsMissingUpstream(upstream, held).map((id) =>
     failure('mirror', `hold:${id}`, `landing/catalog/app-holds.json holds "${id}", which ${label} does not list; correct the id or delete the hold`));
   let expected;
   try {
-    expected = projectSkillsCatalog(upstream, held, addition, supplemental);
+    expected = projectSkillsCatalog(upstream, held, additions, supplementals);
   } catch (e) {
-    out.push(failure('mirror', `addition:${addition?.id ?? 'invalid'}`, e.message));
+    out.push(failure('mirror', `addition:${e.additionId ?? 'invalid'}`, e.message));
     return out;
   }
   if (expected !== mirroredBytes(local)) {
@@ -1535,22 +1648,36 @@ async function main(argv) {
   }
   const skillsText = readFileSync(join(dir, 'skills.json'), 'utf8');
   const rulesText = readFileSync(join(REPO_ROOT, RULES_PATH), 'utf8');
-  const { source_commit: commit, appAddition: addition } = catalogs.skills;
+  const { source_commit: commit, appAdditions: additions = [] } = catalogs.skills;
+  // catalog.json at each addition commit that `read` returns; one it cannot read
+  // (it throws) fails every addition pinned to that commit.
+  const readSupplementals = async (read) => {
+    const supplementals = new Map();
+    for (const sha of additionCommits(additions)) {
+      try {
+        supplementals.set(sha, await read(sha));
+      } catch (e) {
+        for (const a of additions.filter((x) => x.commit === sha)) {
+          res.errors.push(failure('mirror', `addition:${a.id}`, e.message));
+        }
+      }
+    }
+    return supplementals;
+  };
   const repo = opt('--skills-repo');
   if (repo) {
     if (!existsSync(join(repo, '.git'))) throw new Error(`${repo} is not a git checkout`);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER });
     const upstream = git('show', `${commit}:catalog.json`);
-    let supplemental = null;
-    if (addition) {
+    const supplementals = await readSupplementals(async (sha) => {
       try {
-        supplemental = git('show', `${addition.commit}:catalog.json`);
+        return git('show', `${sha}:catalog.json`);
       } catch {
-        res.errors.push(failure('mirror', `addition:${addition.id}`, `${repo} has no catalog.json at ${addition.commit}`));
+        throw new Error(`${repo} has no catalog.json at ${sha}`);
       }
-    }
-    if (!addition || supplemental !== null) {
-      res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held, addition, supplemental));
+    });
+    if (supplementals.size === additionCommits(additions).length) {
+      res.errors.push(...compareMirror(`${repo} catalog.json at ${commit}`, upstream, skillsText, held, additions, supplementals));
     }
     let upstreamRules = null;
     try {
@@ -1574,9 +1701,13 @@ async function main(argv) {
       return null;
     };
     const upstream = await fetchCatalog(commit, 'remote');
-    const supplemental = addition ? await fetchCatalog(addition.commit, `addition:${addition.id}`) : null;
-    if (upstream !== null && (!addition || supplemental !== null)) {
-      res.errors.push(...compareMirror(catalogUrl(commit), upstream, skillsText, held, addition, supplemental));
+    const supplementals = await readSupplementals(async (sha) => {
+      const resp = await fetch(catalogUrl(sha));
+      if (!resp.ok) throw new Error(`could not fetch ${catalogUrl(sha)}: HTTP ${resp.status}`);
+      return resp.text();
+    });
+    if (upstream !== null && supplementals.size === additionCommits(additions).length) {
+      res.errors.push(...compareMirror(catalogUrl(commit), upstream, skillsText, held, additions, supplementals));
     }
     const rulesUrl = `https://raw.githubusercontent.com/${SKILLS_REPO}/${commit}/${SKILLS_RULES_PATH}`;
     const rulesResp = await fetch(rulesUrl);

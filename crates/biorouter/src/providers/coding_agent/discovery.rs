@@ -30,7 +30,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Which vendor CLI. Kept as an enum rather than a string so the match arms that
 /// differ (and there are several — the auth probe especially) cannot silently
 /// fall through for a new variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum CodingAgentKind {
     ClaudeCode,
@@ -169,6 +169,25 @@ impl CodingAgentKind {
 
     pub const fn all() -> [Self; 2] {
         [Self::ClaudeCode, Self::Codex]
+    }
+
+    /// The arguments of the vendor's own updater, run by
+    /// [`super::update::update_cli`] only after a person approved it.
+    ///
+    /// Both CLIs ship one (`codex update`, `claude update`) and both decide for
+    /// themselves how they were installed (npm, Homebrew, the native installer).
+    /// Biorouter never runs a package manager on their behalf.
+    pub const fn update_args(self) -> &'static [&'static str] {
+        &["update"]
+    }
+
+    /// The command a person types to update the CLI themselves, quoted in the
+    /// hints and in the update action's failure sentence.
+    pub const fn update_command(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude update",
+            Self::Codex => "codex update",
+        }
     }
 }
 
@@ -411,7 +430,11 @@ pub async fn probe_native_profile_auth(kind: CodingAgentKind, home: &Path) -> Au
     }
 }
 
-async fn probe_auth(kind: CodingAgentKind, exe: &Path, home: Option<&Path>) -> AuthState {
+pub(crate) async fn probe_auth(
+    kind: CodingAgentKind,
+    exe: &Path,
+    home: Option<&Path>,
+) -> AuthState {
     match kind {
         CodingAgentKind::ClaudeCode => probe_claude_auth(exe, home).await,
         CodingAgentKind::Codex => probe_codex_auth(exe, home).await,
@@ -431,7 +454,18 @@ pub(crate) async fn probe_resolved(
             (version, auth)
         }
     };
+    availability(kind, path.as_deref(), version, auth, home.is_some())
+}
 
+/// The availability record for what a probe found, with the sign-in command a
+/// person runs for this CLI or, for a named profile, for that profile.
+pub(crate) fn availability(
+    kind: CodingAgentKind,
+    path: Option<&Path>,
+    version: Option<String>,
+    auth: AuthState,
+    profile: bool,
+) -> AgentAvailability {
     AgentAvailability {
         kind,
         provider_id: kind.provider_id().to_string(),
@@ -439,7 +473,7 @@ pub(crate) async fn probe_resolved(
         path: path.map(|p| p.to_string_lossy().into_owned()),
         version,
         auth,
-        login_command: if home.is_some() {
+        login_command: if profile {
             format!(
                 "biorouter models profile login {}@<alias>",
                 kind.provider_id()
@@ -514,6 +548,70 @@ async fn probe_version(exe: &Path, profile: Option<(CodingAgentKind, &Path)>) ->
         .next()
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
+}
+
+/// The CLI's own `--version` line, under `bound`, for the model catalog.
+///
+/// The catalog compares it as opaque text with the line its entry was recorded
+/// under, so an update made anywhere (npm, Homebrew, the vendor's updater, a
+/// symlink swap) shows on the next read even when the file Biorouter resolved
+/// is a shim whose own identity did not move. Never parsed.
+///
+/// The child gets the same `PATH` a turn's child gets (npm, the Node version
+/// managers and the CLI's own folder first), because `codex` is a
+/// `#!/usr/bin/env node` shim that never starts without `node` on it.
+///
+/// `None` means "cannot tell" (spawn failure, timeout, empty output), never
+/// "changed".
+pub async fn version_line(
+    kind: CodingAgentKind,
+    exe: &Path,
+    profile_home: Option<&Path>,
+    bound: Duration,
+) -> Option<String> {
+    let mut cmd = tokio::process::Command::new(exe);
+    if let Some(home) = profile_home {
+        super::env::select_native_profile(&mut cmd, kind, home);
+    }
+    cmd.arg("--version")
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let mut search = SearchPaths::builder().with_npm().with_node_runtimes();
+    if let Some(dir) = exe.parent() {
+        search = search.with_leading_dir(dir);
+    }
+    if let Ok(path) = search.path() {
+        cmd.env("PATH", path);
+    }
+    // LAST, after every env write, as in `run_probe`.
+    super::env::configure_subscription_child(&mut cmd);
+    let out = match tokio::time::timeout(bound, cmd.output()).await {
+        Ok(Ok(out)) => out,
+        Ok(Err(error)) => {
+            tracing::debug!(
+                "coding-agent version request {:?} failed to spawn: {error}",
+                exe
+            );
+            return None;
+        }
+        Err(_) => {
+            tracing::debug!(
+                "coding-agent version request {:?} timed out after {bound:?}",
+                exe
+            );
+            return None;
+        }
+    };
+    if !out.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .map(|line| line.trim().to_string())
+        .filter(|line| !line.is_empty())
 }
 
 /// `claude auth status` emits JSON on stdout by default (there is a `--text`

@@ -43,8 +43,8 @@
 //       BASE_FOLDERS) are never names, whatever the number of rows that use
 //       one; the segments inside a tool's own folder (`credentials`,
 //       `auth.json`) are not names either, nor are flag names. A name read
-//       from a credentials row that is one of the ordinary English words in
-//       ORDINARY_WORDS is not read (see "Ordinary words" below). See
+//       from a credentials row that is the id of a row marked
+//       `id_is_ordinary_word` is not read (see "Ordinary words" below). See
 //       anchorSegments below.
 //
 // How a name matches. Source is split into words at every character that is
@@ -55,9 +55,9 @@
 // and "Example MCP", and `example` matches `ExampleClient` but not
 // `examples`. At one place the longest name wins, so with the names `example`
 // and `exampleagent` in the catalog, `EXAMPLEAgent` counts once, as
-// `exampleagent`. All the names in this file are invented (ORDINARY_WORDS
-// below holds ordinary English words, which are not names). Which spellings
-// count depends on the name:
+// `exampleagent`. All the names in this file are invented, and it spells no
+// ordinary word a credentials row marks (that word is read from the catalog).
+// Which spellings count depends on the name:
 //
 //   * Extension and credential names (proper names of connectors, tools and
 //     services): any case and any of the joins above.
@@ -87,23 +87,30 @@
 // that is also an English word) stay in the baseline as recorded exceptions.
 //
 // Ordinary words. One narrow exception to that, for credentials.json only: a
-// credentials row's id, used_by entry, program or store anchor that is one of
-// the ordinary English words in ORDINARY_WORDS is not read as a name, because
-// the harness uses that word for its own features and nearly every hit on it
-// is the harness's own word. Measured on 2026-12-05, the one word listed made
-// 199 hits in 21 files: 193 in 19 files were the harness's own use of the word
-// (a dialog, a panel place, "multi-modal"), and 6 were in the secret guard's
-// test data. A store whose anchor is such a word has no anchor (the segments
-// after it are the tool's own layout, so they are not read either). The cost
-// is that the census cannot see that word in harness code; an extension or
-// skill that carries the same word still makes it a name, under the rules
-// above. A word joins the list only when a credentials row needs it, with its
-// measured hits in review, and only when it is an ordinary English word the
-// harness itself uses; a name that is only a product's name never joins it.
+// row may carry `"id_is_ordinary_word": true`, which says its id is an
+// ordinary English word the harness also uses for its own features. That word
+// is the catalog's to spell, never this file's: the census reads it from the
+// mark, and a credentials row's id, used_by entry, program or store anchor
+// that is the word (by comparison key) is not read as a name, because nearly
+// every hit on it is the harness's own word. Measured on 2026-12-05, the one
+// marked word made 199 hits in 21 files: 193 in 19 files were the harness's
+// own use of the word (a dialog, a panel place, a compound with it), and 6
+// were in the secret guard's test data. A store whose anchor is such a word has
+// no anchor (the segments after it are the tool's own layout, so they are not
+// read either). The cost is that the census cannot see that word in harness
+// code; an extension or skill that carries the same word still makes it a
+// name, under the rules above. A row gains the mark only with its measured hits
+// in review, and only when its id is an ordinary English word the harness
+// itself uses; a name that is only a product's name never carries it. The
+// source check (landing/scripts/lib/declarations.mjs) accepts only `true`, and
+// the build never copies the mark into landing/declarations.json.
 //
 // Allowed paths (never reported):
 //   crates/biorouter/src/privacy/registry_private.rs   generated from the catalog
 //   crates/biorouter/src/config/extension_renames.json the rename table is data
+//   crates/biorouter/src/agents/skill_package/legacy_trees.json
+//       a closed table of release digests by skill id, written by
+//       scripts/write-skill-legacy-trees.py from the skills repository's history
 //   any non-Rust file under a builtin_skills/ folder   built-in skill content
 // landing/** is outside the scanned crates already. Binary files (a NUL byte
 // in the first 8 KiB) are not read.
@@ -136,6 +143,7 @@ export const DEFAULT_BASELINE = 'scripts/harness-decoupling-baseline.json';
 const ALLOWED_FILES = new Map([
   ['crates/biorouter/src/privacy/registry_private.rs', 'generated from the catalog'],
   ['crates/biorouter/src/config/extension_renames.json', 'the rename table is data'],
+  ['crates/biorouter/src/agents/skill_package/legacy_trees.json', 'the table of releases from before the marker is data'],
 ]);
 
 /** Why a path is never reported, or null when it is scanned. */
@@ -212,6 +220,15 @@ const GLOB_CHARS = /[*?[\]{}]/;
  * and its `Roaming` and `Local`. None is ever a store's anchor, whatever the
  * number of rows that use it. These are operating system folder names, not
  * catalog names.
+ *
+ * Every shared folder of the declarations floor (`shared_folders` in
+ * landing/scripts/lib/declarations-cases.json) is here, which a test holds:
+ * a folder the floor treats as shared by many tools is never one tool's name.
+ * This set holds more, `bin` and `Caches`, because it answers another
+ * question. The floor asks whether a store glob's anchor is specific enough to
+ * declare; the census asks which segment names the tool, and it reads the
+ * paths of programs too (`**\/.local/bin/exampletool`), where `bin` sits before
+ * the tool's own name, and caches under macOS's `Library/Caches`.
  */
 export const BASE_FOLDERS = new Set(
   [
@@ -231,12 +248,22 @@ export const BASE_FOLDERS = new Set(
   ].map((folder) => keyOf(folder))
 );
 
+/** The source-only key that marks a credentials row's id as an ordinary word. */
+export const ORDINARY_WORD_MARK = 'id_is_ordinary_word';
+
 /**
- * Ordinary English words that a credentials row may carry and that the
- * harness uses for its own features: read from credentials.json, they are not
- * names (see "Ordinary words" in the header). By comparison key.
+ * The ordinary words of the credentials rows, by comparison key: the id of
+ * every row marked `id_is_ordinary_word: true` (see "Ordinary words" in the
+ * header). Any other value marks nothing here; the source check refuses it.
  */
-export const ORDINARY_WORDS = new Set(['modal']);
+export function ordinaryWordsOf(rows) {
+  return new Set(
+    arrayOf(rows)
+      .filter((row) => row?.[ORDINARY_WORD_MARK] === true && typeof row.id === 'string')
+      .map((row) => keyOf(row.id))
+      .filter((key) => key.length > 0)
+  );
+}
 
 /** A glob or path segment without leading dots or a final file extension. */
 function plainSegment(segment) {
@@ -326,8 +353,9 @@ export function catalogNames(root) {
       const anchors = anchorSegments(rows);
       // An ordinary word read from a credentials row is not a name (see
       // "Ordinary words" in the header); it is listed by --list-names.
+      const ordinaryWords = ordinaryWordsOf(rows);
       const addCredential = (spelling, origin) => {
-        if (typeof spelling === 'string' && ORDINARY_WORDS.has(keyOf(spelling))) {
+        if (typeof spelling === 'string' && ordinaryWords.has(keyOf(spelling))) {
           ordinary.push({ spelling: spelling.trim(), origin });
           return;
         }

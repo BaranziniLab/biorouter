@@ -1099,6 +1099,12 @@ fn system_prompt_file_mode(setting: Option<&str>) -> (SystemPromptFileMode, Opti
 #[allow(clippy::too_many_lines)]
 pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
     let config = Config::global();
+    // Model setup in a terminal chat reads only (Models PR 4): its change tool needs a card a
+    // person answers with proof, which this in-process session has no surface for, so the
+    // model names `biorouter models setup <provider>` instead.
+    biorouter::model_setup::tool_host::install(std::sync::Arc::new(
+        biorouter::model_setup::tool_host::ReadOnlyHost,
+    ));
     // #31: `--no-session` gets a private per-run store so it can never write
     // to — or contend on — the shared sessions.db.
     let mut ephemeral_store_dir: Option<tempfile::TempDir> = None;
@@ -1767,6 +1773,22 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
             Some(&provider_for_display),
             privacy,
             decision_reason,
+        );
+    }
+    // BAAM skills follow their releases for a person who only uses the
+    // terminal too (docs/extensions/skill-updates.md): one dim line about any
+    // skill that waits for them, then the daemon's run, in process and silent,
+    // at the daemon's cadence and between this session's turns.
+    // Not for `--no-session`, whose private store must stay the only one it
+    // writes, and not for scripted runs.
+    if session_config.interactive
+        && !session_config.no_session
+        && !session_config.quiet
+        && session_config.output_format == "text"
+    {
+        crate::commands::skill::start_session_skill_updates(
+            session_manager.clone(),
+            session.agent.clone(),
         );
     }
     session

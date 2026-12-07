@@ -14,7 +14,11 @@ export const ProjectHintsRow = () => {
 
   return (
     <>
-      <SettingRow label={projectCopy.hints} help={projectCopy.hintsHelp}>
+      <SettingRow
+        data-setting-id="elsewhere.project_hints"
+        label={projectCopy.hints}
+        help={projectCopy.hintsHelp}
+      >
         <Button
           type="button"
           variant="secondary"

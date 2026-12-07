@@ -177,7 +177,7 @@ The Linux desktop packages (.deb and .rpm) need Debian 12, Ubuntu 22.04, Fedora 
 
 ### After you install
 1. Open the app: from Applications, the Start menu or the app launcher
-2. Connect a model: pick a provider on the Welcome screen, or later in Settings → Models. Llama Server, on the Local tab, needs no account or key. UCSF users pick Versa API Azure or Versa API Bedrock on the Institutional tab
+2. Connect a model: pick a provider on the Welcome screen, or later in Models › Chat models. Llama Server, on the Local tab, needs no account or key. UCSF users pick Versa API Azure or Versa API Bedrock on the Institutional tab
 3. Ask a question
 4. Link to the Getting started page of the docs
 

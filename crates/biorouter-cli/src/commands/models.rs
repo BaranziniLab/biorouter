@@ -483,6 +483,10 @@ pub async fn handle_models_local_rm(model: String) -> Result<()> {
     }
 
     let deleted = llamacpp_sidecar::delete_model_cache(&source.hf_spec)?;
+    biorouter::model_setup::changed(
+        &biorouter::model_setup::CheckTarget::chat("llamacpp", None),
+        "a Llama Server model was deleted",
+    );
     if deleted {
         println!(
             "  {} removed the Hugging Face cache for {}",
@@ -580,6 +584,10 @@ pub async fn handle_models_local_pull(requested: String) -> Result<()> {
     // Foreground-wait for readiness so `pull` is scriptable: it returns only
     // once the model is fully downloaded and the server answered /health.
     let ready = sidecar.wait_ready(Duration::from_secs(3600)).await;
+    biorouter::model_setup::changed(
+        &biorouter::model_setup::CheckTarget::chat("llamacpp", None),
+        "a Llama Server model was pulled",
+    );
 
     // Leave the machine clean: `pull` pre-populates the shared on-disk model
     // cache (which the desktop daemon also reads), it is not meant to leave a

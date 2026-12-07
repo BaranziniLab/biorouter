@@ -653,6 +653,31 @@ const EXPECTED: &[Site] = &[
                `#[cfg(test)]` block from production, and a filter that tried would \
                blind the census to production too",
     },
+    // ------------------------------------------- DR-26's bind-surface composition
+    // (models tab, PR 3): a model's mismatches with a whole set of connectors, in
+    // one function, so the manager's statement and PR 4's metadata preview cannot
+    // compose it two ways. It asks the gate above for each pair (unprefixed, inside
+    // `privacy/affiliation.rs`, so not counted there); what is counted is who asks
+    // it for a set.
+    Site {
+        needle: "affiliation::cross_affiliation_findings",
+        file: "crates/biorouter/src/privacy/capability.rs",
+        count: 1,
+        what: "`CallCapability::cross_affiliation_findings`, the composition with the three \
+               model axes taken off one sample. `ExtensionManager::extension_reach` marks \
+               from it, so Gate E's marks and `cross_affiliation_warnings`' statement are \
+               one set. A caller of the free function that holds axes and no capability \
+               (PR 4's metadata preview) is a new row",
+    },
+    Site {
+        needle: "affiliation::cross_affiliation_findings",
+        file: "crates/biorouter/src/agents/extension_manager.rs",
+        count: 1,
+        what: "`ExtensionManager::cross_affiliation_preview`, PR 4's metadata preview for the \
+               card that offers to switch a chat: a model nobody bound has axes and no \
+               capability, so it asks the free function with the preview's tier and \
+               affiliation over the same visible connectors `extension_reach` reads",
+    },
     // ------------------------------------------------------- DR-27's narrowing
     // (Task 52). The mixing policy is read in exactly one function, and this is
     // the census of who asks it. It decides whether a resolved mismatch is
@@ -677,6 +702,14 @@ const EXPECTED: &[Site] = &[
                the same sentence `/agent/add_extension` logs from the other end and so \
                must go quiet in `open` with it. The RESOLUTION it is built on stays \
                mode-blind",
+    },
+    Site {
+        needle: "affiliation::refusing_mismatch",
+        file: "crates/biorouter/src/agents/extension_manager.rs",
+        count: 1,
+        what: "`ExtensionManager::cross_affiliation_preview`, the same bind-time statement \
+               read before the bind for PR 4's switch card, which must go quiet in `open` \
+               exactly as the statement it previews does",
     },
     // ------------------------------------------------ the `biorouter-mcp` crate
     // boundary. That crate cannot depend on `biorouter`, so no `CallCapability`

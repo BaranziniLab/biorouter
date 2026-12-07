@@ -358,6 +358,29 @@ impl CallCapability {
             class,
         )
     }
+
+    /// [`Self::cross_affiliation`] for a whole set of connectors at once, sorted
+    /// by key: the shared composition
+    /// [`affiliation::cross_affiliation_findings`] with this capability's three
+    /// model axes, taken off its one sample. `ExtensionManager::extension_reach`
+    /// marks from it, so Gate E's marks and the bind statement are one set.
+    /// Mode-blind, like [`Self::cross_affiliation`].
+    ///
+    /// [`affiliation::cross_affiliation_findings`]: super::affiliation::cross_affiliation_findings
+    pub fn cross_affiliation_findings<I>(
+        &self,
+        connectors: I,
+    ) -> Vec<(String, super::affiliation::CrossAffiliation)>
+    where
+        I: IntoIterator<Item = (String, ExtensionClassification)>,
+    {
+        super::affiliation::cross_affiliation_findings(
+            self.enforced,
+            self.tier,
+            self.affiliation,
+            connectors,
+        )
+    }
 }
 
 #[cfg(test)]

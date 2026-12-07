@@ -598,6 +598,10 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // any route is mounted so no request is served against `standard` on a
     // machine whose user chose `strict`.
     biorouter::privacy::load_mixing_policy_from_record();
+    // A configuration write drops the stored model check result of every
+    // target that reads the key, whichever door wrote it. Registered before
+    // the migrations below, so a setting they move counts as a change.
+    biorouter::model_setup::observe_config_writes();
     // Lead/worker mode is retired: carry an old setup onto the chat model and
     // the default worker model before anything reads the default provider,
     // and before `install_user_action_proof` pins the capability keys this
@@ -657,6 +661,9 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // AO-12: a chat's person tools (`crew__read`, `crew__change`) run through the same
     // functions as the Crew routes. Without this the `crew` extension does not offer them.
     crate::routes::crew_tools::install(app_state.clone());
+    // Models PR 4: a chat's Model setup tools (`models__read`, `models__change`). Without
+    // this the `models` extension offers neither.
+    crate::routes::models_tools::install(app_state.clone());
     crate::workspace::services::restore_job_watches(app_state.clone()).await;
 
     let cors = CorsLayer::new()
@@ -755,6 +762,12 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // background, so no request waits on it. Until it answers, the last good
     // copy on disk or the copy this release embeds stands.
     biorouter::marketplace_declarations::spawn_refresh();
+
+    // BAAM skills follow their published releases (docs/extensions/skill-updates.md):
+    // the leftover repair now, the first run once the fetch above is in, then
+    // every 24 hours, deferring while a turn runs. Every daemon, the desktop's
+    // and `biorouter serve`'s alike, so a skill stays current with nobody there.
+    biorouter_server::skill_updates::spawn(app_state.clone());
 
     // QA 2026-09-10, F2 — the same problem for `schedule.json`. A schedule
     // another process writes (`biorouter schedule add` when it cannot reach this
@@ -887,11 +900,12 @@ fn daemon_restores_job_observations_after_registering_services() {
     let startup = crate::routes::body_of(include_str!("agent.rs"), "pub async fn run(");
     let workspace = startup.find("install_workspace_services(").unwrap();
     let crew = startup.find("crew_tools::install(").unwrap();
+    let models = startup.find("models_tools::install(").unwrap();
     let restore = startup
         .find("restore_job_watches(app_state.clone()).await")
         .unwrap();
     let router = startup.find("let cors").unwrap();
-    assert!(workspace < restore && crew < restore && restore < router);
+    assert!(workspace < restore && crew < restore && models < restore && restore < router);
 }
 
 /// The keyless-startup report, on every platform (unlike the `unix`-only module

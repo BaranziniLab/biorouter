@@ -52,4 +52,20 @@ describe('extension command catalog', () => {
     expect(items).toHaveLength(CAPABILITIES.length);
     expect(items.every((item) => item.builtIn)).toBe(true);
   });
+
+  it('offers the person’s own extension named models in place of Model setup', () => {
+    const items = extensionReferenceItems([
+      { type: 'stdio', name: 'models', description: 'Theirs', cmd: 'fixture', args: [] },
+    ]);
+    expect(items).toHaveLength(CAPABILITIES.length);
+    expect(items.filter((item) => item.relativePath === 'models')).toEqual([
+      expect.objectContaining({ name: 'ext:models', builtIn: false, extra: 'Theirs' }),
+    ]);
+    expect(items.some((item) => item.name === 'ext:Model setup')).toBe(false);
+
+    const ours = extensionReferenceItems([{ type: 'platform', name: 'models', description: '' }]);
+    expect(ours.filter((item) => item.relativePath === 'models')).toEqual([
+      expect.objectContaining({ name: 'ext:Model setup', builtIn: true }),
+    ]);
+  });
 });

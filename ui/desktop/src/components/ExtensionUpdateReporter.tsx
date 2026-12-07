@@ -11,9 +11,14 @@
  *
  * Renders nothing. It exists to turn those events into a toast, and to give a
  * failed update the same "Debug with Biorouter" way out that a failed install has.
+ *
+ * A second source reports BAAM skill updates (`useSkillUpdateNotices`): it reads
+ * the daemon over HTTP rather than this Electron channel, so a served browser
+ * gets it too, and the daemon remembers which notices each surface has shown.
  */
 import { useEffect } from 'react';
 import { toastError, toastService, toastWarning } from '../toasts';
+import { useSkillUpdateNotices } from './skills/skillUpdateNotices';
 
 /**
  * OP-P0-11: the sentence an update notice adds for the updated extensions whose
@@ -30,6 +35,7 @@ function unpinnedUpdateNote(names: string[]): string {
 }
 
 export default function ExtensionUpdateReporter() {
+  useSkillUpdateNotices();
   useEffect(() => {
     // Optional-chained deliberately. This sits in the app shell, so a host that
     // does not provide the channel — headless/browser mode, a partially stubbed

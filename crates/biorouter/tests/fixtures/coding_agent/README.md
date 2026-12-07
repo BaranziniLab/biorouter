@@ -50,6 +50,34 @@ each line with no pre-step.
 | `turn-tools.ndjson` | bb `claude-code/turn-tools` | Claude Code 2.1.238 (Agent SDK 0.3.197) | 37 |
 | `turn-tool-error.ndjson` | bb `claude-code/approval-deny` | Claude Code 2.1.238 (Agent SDK 0.3.197) | 27 |
 | `auth-failure.ndjson` | bb `claude-code/auth-failure` | Claude Code 2.1.238 (Agent SDK 0.3.197) | 4 |
+| `initialize-2.1.337-signed-in.json` | local capture | Claude Code 2.1.337 | 1 |
+| `initialize-2.1.337-signed-out.json` | local capture | Claude Code 2.1.337 | 1 |
+| `list-models-2.1.323.json` | local capture | Claude Code 2.1.323 | 1 |
+| `initialize-error.json` | local capture | Claude Code 2.1.337 | 1 |
+
+**`claude/initialize-*.json` and `claude/list-models-2.1.323.json`: the model list.**
+Captured on 2026-12-05 from throwaway installs of Claude Code 2.1.323 and 2.1.337 with isolated
+`CLAUDE_CONFIG_DIR` and `HOME` folders, by starting
+`claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources ""
+--strict-mcp-config --tools "" --no-session-persistence` and writing the `initialize` or
+`list_models` control request; no user message was sent. Like the Codex `model-list` cells, each
+file is one pretty-printed JSON object holding only `{"models": [...]}`, the rows of the control
+response, never the whole frame. The `initialize` answer also carries commands, agents, output
+styles and, signed in, an `account` object with the email address and organization; all of those
+were dropped before committing, and no file contains an `@`
+(`model_list_fixtures_hold_no_account_values` in `tests/provider_model_refresh_claude_code.rs`
+checks every model-list fixture, Codex's too). Signed in, Fable's row carries the value
+`claude-fable-5-2[1m]`; signed out, `fable`. Both resolve to `claude-fable-5-2`. The 2.1.323
+`list_models` answer gives the same four models. Biorouter's bundled Claude Code list is these rows
+merged by `resolvedModel`, and `the_bundled_list_is_the_fixtures_resolved_rows` in
+`providers/claude_code.rs` holds the two together.
+
+**`claude/initialize-error.json`: a refused control request.**
+The whole `control_response` frame Claude Code 2.1.337 wrote for a request with a subtype it does
+not know (`biorouter_unknown_subtype`, sent on purpose): `"subtype": "error"`, the request id, and
+the CLI's own `error` text. No measured CLI refuses `initialize` itself; this is the shape a CLI
+that did would answer with, and the fake `claude` in the integration test replays it, with its own
+request id, to exercise the fall-back to `list_models`.
 
 **`claude/turn-text.ndjson` — a plain text answer, streamed.**
 Captured locally on 2026-08-21 from a scratch cwd with:
@@ -155,6 +183,19 @@ Frame types: `system/init` 1, `system/status` 1, `assistant` 1, `result` 1.
 | `turn-tools.ndjson` | bb `codex/turn-tools` | codex-cli 0.149.0 | 59 |
 | `turn-usage-two-requests.ndjson` | bb `codex/turn-tools` (projection) | codex-cli 0.149.0 | 6 |
 | `turn-failed.ndjson` | bb `codex/auth-failure` | codex-cli 0.149.0 | 25 |
+| `model-list-0.174.0-signed-in.json` | local capture | codex-cli 0.174.0 | 1 |
+| `model-list-0.174.0-signed-out.json` | local capture | codex-cli 0.174.0 | 1 |
+
+**`codex/model-list-0.174.0-*.json`: the `model/list` result, signed in and signed out.**
+Captured on 2026-12-05 from a throwaway install of codex-cli 0.174.0 with an isolated
+`CODEX_HOME`, by sending `initialize`, `initialized` and `model/list` (`includeHidden: false`) to
+`codex app-server`. Unlike the NDJSON cells, each file is one pretty-printed JSON object: the
+`result` of the `model/list` response (`data` and `nextCursor`), not the whole stream. Every
+account and path field was removed before committing, and neither file contains an `@`. Signed in,
+the answer is eight rows with `gpt-6.2-sol` as `isDefault`; Biorouter's bundled Codex list is
+those rows, and `the_bundled_list_is_the_fixtures_visible_rows` in `providers/codex.rs` holds the
+two together. Signed out, the CLI answers too, with the same eight plus four older models that carry
+an `upgrade` pointer; Biorouter never stores that answer.
 
 **`codex/turn-text.ndjson` — agent-message deltas.**
 From bb's `codex/plan-mode` cell. It is sourced from the plan-mode lane for one reason: across

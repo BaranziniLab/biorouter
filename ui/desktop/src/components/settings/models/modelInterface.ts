@@ -1,4 +1,7 @@
-import type { ModelInfo, ProviderDetails, ProviderMetadata } from '../../../api';
+import { codingAgentCatalog } from '../../../api';
+import type { CatalogRead, ModelInfo, ProviderDetails, ProviderMetadata } from '../../../api';
+import { AGENT_COMMAND_CONFIG } from '../../onboarding/codingAgentStatus';
+import { agentCopy } from '../../onboarding/copy';
 
 export default interface Model {
   id?: number; // Make `id` optional to allow user-defined models
@@ -131,61 +134,155 @@ export interface ProviderModelsResult {
   provider: ProviderDetails;
   models: string[] | null;
   error: string | null;
+  /**
+   * For a coding agent read through `GET /coding_agents/{provider}/catalog`: the
+   * read itself, so a picker can say where the list came from and mark rows.
+   */
+  catalog?: CatalogRead | null;
 }
 
 /**
- * Fetches models for all active providers in parallel.
- * Curated catalogues keep unsupported live models out and put their available
- * declared default first. Live lists retain the provider's own priority order.
- * Coding-agent account catalogues take precedence over bundled fallback models.
+ * Does this provider read its model list from the account at run time (the
+ * coding-agent CLIs, GitHub Copilot)? The provider declares it in its metadata,
+ * so no surface keeps a list of provider names.
  */
-export async function fetchModelsForProviders(
-  activeProviders: ProviderDetails[],
-  getProviderModelsFunc: (providerName: string) => Promise<string[]>
-): Promise<ProviderModelsResult[]> {
-  const modelPromises = activeProviders.map(async (p) => {
-    const providerName = p.name;
-    const knownModels = p.metadata.known_models?.map((m) => m.name) || [];
-    const defaultIndex = knownModels.indexOf(p.metadata.default_model);
-    const declaredModels =
-      defaultIndex > 0
-        ? [
-            knownModels[defaultIndex],
-            ...knownModels.slice(0, defaultIndex),
-            ...knownModels.slice(defaultIndex + 1),
-          ]
-        : knownModels;
-    const baseProvider = providerName.split('@', 1)[0];
-    const usesAccountCatalogue = baseProvider === 'codex' || baseProvider === 'github_copilot';
+export function usesLiveCatalogue(provider: ProviderDetails): boolean {
+  return provider.metadata?.live_model_catalogue === true;
+}
 
-    // When a curated known_models list exists, use it exclusively so only
-    // tested/supported models are shown (live API includes old deprecated models).
-    if (declaredModels.length > 0 && !usesAccountCatalogue) {
-      return { provider: p, models: declaredModels, error: null };
-    }
+/** `codex` and `codex@work` both run the Codex CLI. */
+function isCodingAgentProvider(providerName: string): boolean {
+  const base = providerName.split('@', 1)[0];
+  return Object.prototype.hasOwnProperty.call(AGENT_COMMAND_CONFIG, base);
+}
 
+/** A coding agent's list with where it came from: the daemon's shared catalog. */
+export async function readCodingAgentCatalog(providerName: string): Promise<CatalogRead> {
+  const { data } = await codingAgentCatalog({
+    path: { provider: providerName },
+    throwOnError: true,
+  });
+  return data as CatalogRead;
+}
+
+/**
+ * The one line a picker shows when a coding agent's list is not the account's
+ * own, or `null` when it is. Worded as `biorouter configure` words it.
+ */
+export function codingAgentCatalogNote(
+  agentName: string,
+  read: CatalogRead,
+  displayModel: (id: string) => string = (id) => id
+): string | null {
+  const whose =
+    read.source === 'previous'
+      ? agentCopy.catalogLastSignIn
+      : read.source === 'bundled'
+        ? agentCopy.catalogBuiltIn
+        : null;
+  switch (read.reason) {
+    case 'signed_out':
+      return whose ? agentCopy.catalogSignedOut(agentName, whose) : null;
+    case 'did_not_answer':
+      return whose ? read.detail || agentCopy.catalogDidNotAnswer(agentName, whose) : null;
+    case 'refreshing':
+      return whose ? agentCopy.catalogRefreshing(agentName, whose) : null;
+    case 'owner_default_not_offered':
+      return read.ownerDefault
+        ? agentCopy.catalogDefaultNotOffered(displayModel(read.ownerDefault), agentName)
+        : null;
+    default:
+      return null;
+  }
+}
+
+/** The models declared in the provider's metadata, its default first. */
+function declaredModelsOf(p: ProviderDetails): string[] {
+  const knownModels = p.metadata?.known_models?.map((m) => m.name) || [];
+  const defaultIndex = knownModels.indexOf(p.metadata?.default_model);
+  return defaultIndex > 0
+    ? [
+        knownModels[defaultIndex],
+        ...knownModels.slice(0, defaultIndex),
+        ...knownModels.slice(defaultIndex + 1),
+      ]
+    : knownModels;
+}
+
+/**
+ * One provider's models, as every picker shows them (the model menu, the
+ * default worker, Crew task and Crew pickers, the knowledge ingest picker).
+ *
+ * - A coding agent that reads its list live: the catalog route, in its order,
+ *   with the read. The declared list when the route fails or lists nothing.
+ * - Another live provider (GitHub Copilot): the account's list from the models
+ *   route, kept as it is even when empty; on an error only its default.
+ * - Any other provider with a curated list: that list, so only tested models
+ *   show. Without one: the models route.
+ */
+export async function listModelsForProvider(
+  p: ProviderDetails,
+  getProviderModelsFunc: (providerName: string) => Promise<string[]>,
+  readCatalog: (providerName: string) => Promise<CatalogRead> = readCodingAgentCatalog
+): Promise<ProviderModelsResult> {
+  const providerName = p.name;
+  const declaredModels = declaredModelsOf(p);
+  const live = usesLiveCatalogue(p);
+
+  if (live && isCodingAgentProvider(providerName)) {
     try {
-      const models = await getProviderModelsFunc(providerName);
-      if (baseProvider === 'codex' && !models?.length) {
-        return { provider: p, models: declaredModels, error: null };
-      }
-      return { provider: p, models: models || [], error: null };
+      const read = await readCatalog(providerName);
+      const models = (read.models ?? []).map((row) => row.id).filter(Boolean);
+      return {
+        provider: p,
+        models: models.length > 0 ? models : declaredModels,
+        error: null,
+        catalog: read,
+      };
     } catch (e: unknown) {
-      if (baseProvider === 'github_copilot') {
-        // Capability metadata also serves saved models; it is not an account catalogue.
-        return { provider: p, models: [p.metadata.default_model], error: null };
-      }
-      if (usesAccountCatalogue && declaredModels.length > 0) {
+      if (declaredModels.length > 0) {
         return { provider: p, models: declaredModels, error: null };
       }
-      const errorMessage = `Failed to fetch models for ${providerName}${e instanceof Error ? `: ${e.message}` : ''}`;
       return {
         provider: p,
         models: null,
-        error: errorMessage,
+        error: `Failed to fetch models for ${providerName}${e instanceof Error ? `: ${e.message}` : ''}`,
       };
     }
-  });
+  }
 
-  return await Promise.all(modelPromises);
+  // When a curated known_models list exists, use it exclusively so only
+  // tested/supported models are shown (live API includes old deprecated models).
+  if (declaredModels.length > 0 && !live) {
+    return { provider: p, models: declaredModels, error: null };
+  }
+
+  try {
+    const models = await getProviderModelsFunc(providerName);
+    return { provider: p, models: models || [], error: null };
+  } catch (e: unknown) {
+    if (live) {
+      // Capability metadata also serves saved models; it is not an account catalogue.
+      return { provider: p, models: [p.metadata?.default_model].filter(Boolean), error: null };
+    }
+    return {
+      provider: p,
+      models: null,
+      error: `Failed to fetch models for ${providerName}${e instanceof Error ? `: ${e.message}` : ''}`,
+    };
+  }
+}
+
+/**
+ * Fetches models for all active providers in parallel, through
+ * {@link listModelsForProvider}.
+ */
+export async function fetchModelsForProviders(
+  activeProviders: ProviderDetails[],
+  getProviderModelsFunc: (providerName: string) => Promise<string[]>,
+  readCatalog: (providerName: string) => Promise<CatalogRead> = readCodingAgentCatalog
+): Promise<ProviderModelsResult[]> {
+  return await Promise.all(
+    activeProviders.map((p) => listModelsForProvider(p, getProviderModelsFunc, readCatalog))
+  );
 }

@@ -2,7 +2,7 @@
 //! none (owner, 2026-11-11).
 //!
 //! A chat runs on its own model. A person may also choose a default worker
-//! model in Settings > Models, typically a lighter or more token-efficient one,
+//! model in Models > In use, typically a lighter or more token-efficient one,
 //! and subagents use it unless the agent names a provider or a model of its
 //! own. Nothing is set by default, and then a subagent runs on the chat's model,
 //! exactly as it did before this setting existed.

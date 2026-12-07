@@ -176,7 +176,20 @@ fn requested_extensions(
             if biorouter::dictation::activation::is_dictionary_name(name) {
                 return Err(biorouter::dictation::activation::ENABLE_REFUSAL.to_string());
             }
-            lookup(name).ok_or_else(|| format!("unknown extension '{name}'"))
+            // Model setup and Settings come only to the person's own chat, never from an agent.
+            // By identity: a name an extension of the person's own answers to (what this door
+            // resolves it to, or their configuration) is theirs and resolves as any name does.
+            let found = lookup(name);
+            if let Some(refusal) =
+                biorouter::agents::person_tools::attach_refused_capability_among(name, found.iter())
+                    .and(biorouter::agents::person_tools::attach_refused_capability(
+                        name,
+                    ))
+                    .and_then(biorouter::agents::person_tools::PersonCapability::attach_refusal)
+            {
+                return Err(refusal.to_string());
+            }
+            found.ok_or_else(|| format!("unknown extension '{name}'"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     biorouter::workflow::runtime::keep_machine_wide_capabilities(&mut configs, &machine_wide());
@@ -1037,6 +1050,79 @@ mod tests {
         let _ = state.take_extension_loading_task(&started).await;
         let _ = state.agent_manager.remove_session(&started).await;
         let _ = state.session_manager().delete_session(&started).await;
+    }
+
+    /// Model setup and Settings come only to the person's own chat: a new chat that names
+    /// either, in any spelling, is refused with the capability's sentence before a chat is
+    /// made, and no chat is started. Compared whole, because without the refusal this
+    /// configuration has no entry for either and the answer would be "unknown extension".
+    #[tokio::test]
+    async fn start_session_refuses_a_new_chat_that_names_model_setup_or_settings() {
+        use biorouter::agents::person_tools::{MODELS_ATTACH_REFUSAL, SETTINGS_ATTACH_REFUSAL};
+        let state = crate::state::AppState::new().await.unwrap();
+        let services = ServerWorkspaceServices::new(state.clone());
+        let temp = tempfile::TempDir::new().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+
+        for (spelling, refusal) in [
+            ("models", MODELS_ATTACH_REFUSAL),
+            ("Model setup", MODELS_ATTACH_REFUSAL),
+            ("MODELS", MODELS_ATTACH_REFUSAL),
+            ("settings", SETTINGS_ATTACH_REFUSAL),
+            (" Settings ", SETTINGS_ATTACH_REFUSAL),
+        ] {
+            let err = services
+                .start_session(
+                    temp.path().to_path_buf(),
+                    Some(vec![spelling.to_string()]),
+                    Vec::new(),
+                    KbPrimaryChoice::Auto,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err, refusal, "{spelling:?}");
+        }
+        assert!(
+            user_chats_in(&state, &dir).await.is_empty(),
+            "a refused start still created a chat"
+        );
+    }
+
+    /// The same refusal at the resolution step itself, with a lookup that finds the built-in
+    /// clients: the refusal is their identity, not a missing entry.
+    #[test]
+    fn requested_extensions_refuses_model_setup_and_settings_by_identity() {
+        let found = |name: &str| {
+            Some(ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            })
+        };
+        use biorouter::agents::person_tools::PERSON_ONLY;
+        for capability in PERSON_ONLY {
+            let name = capability.extension_key();
+            let refusal = capability.attach_refusal().expect("refused at every door");
+            let err =
+                requested_extensions(Some(vec![name.to_string()]), found, Vec::new).unwrap_err();
+            assert_eq!(err, refusal, "{name}");
+        }
+        let kept = requested_extensions(Some(vec!["todo".to_string()]), found, Vec::new).unwrap();
+        assert_eq!(kept.len(), 1);
+
+        // By identity: where the name resolves to an extension of the person's own (stdio,
+        // http), it is theirs, keeps its name and is not refused.
+        let theirs =
+            |name: &str| Some(ExtensionConfig::stdio(name, "their-server", "mine", 30_u64));
+        for capability in PERSON_ONLY {
+            let name = capability.extension_key();
+            let kept = requested_extensions(Some(vec![name.to_string()]), theirs, Vec::new)
+                .unwrap_or_else(|error| panic!("{name} was refused: {error}"));
+            assert_eq!(kept.len(), 1, "{name}");
+            assert!(matches!(kept[0], ExtensionConfig::Stdio { .. }), "{name}");
+            assert_eq!(kept[0].key(), name);
+        }
     }
 
     /// `start_session` kicks off an EAGER extension load in a background task

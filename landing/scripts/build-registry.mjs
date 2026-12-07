@@ -1642,7 +1642,7 @@ if (IS_REAL_RUN || CATALOG !== null) {
     ? structuredClone({ extensions: catalogs.extensions, skills: catalogs.skills })
     : null;
   const declarationsInput = IS_REAL_RUN
-    ? structuredClone({ extensions: catalogs.extensions, credentials: catalogs.credentials })
+    ? structuredClone({ extensions: catalogs.extensions, credentials: catalogs.credentials, skills: catalogs.skills })
     : null;
   const res = checkCatalogs({
     registry,

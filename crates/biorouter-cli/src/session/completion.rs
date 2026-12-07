@@ -167,6 +167,8 @@ pub(super) fn extension_reference_names(enabled: impl IntoIterator<Item = String
     names.extend(
         biorouter::agents::extension::PLATFORM_EXTENSIONS
             .keys()
+            // Registered before their hosts land, and offering nothing until then.
+            .filter(|name| !biorouter::agents::extension::is_not_yet_offered(name))
             .map(|name| name.to_string()),
     );
     names.sort();
@@ -939,5 +941,22 @@ mod tests {
                 "{id}"
             );
         }
+    }
+
+    /// Model setup and Settings are registered before their hosts land and offer nothing
+    /// until then, so the catalogue does not suggest them.
+    #[test]
+    fn catalog_leaves_out_capabilities_not_yet_offered() {
+        let names = extension_reference_names(Vec::<String>::new());
+        for id in biorouter::agents::extension::NOT_YET_OFFERED {
+            assert!(
+                !names.iter().any(|name| {
+                    biorouter::agents::extension_manager::resolve_bundled_extension(name)
+                        .is_some_and(|target| target.key() == *id)
+                }),
+                "{id} is suggested: {names:?}"
+            );
+        }
+        assert!(names.contains(&"crew".to_string()));
     }
 }

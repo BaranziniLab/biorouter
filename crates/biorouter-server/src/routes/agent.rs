@@ -20,6 +20,7 @@ use biorouter::config::{BioRouterMode, Config};
 use biorouter::decision::save::LoweringConsent;
 use biorouter::decision::settings::DecisionSettings;
 use biorouter::model::ModelConfig;
+use biorouter::pending_user_action::ProvenApproval;
 use biorouter::permission::{grade_tool, SmartApproveConfig};
 use biorouter::privacy::decision_axes::TierEffect;
 use biorouter::privacy::refusal::PrivacyRefusal;
@@ -596,6 +597,106 @@ fn raise_baseline(current: ProviderTier, proof: UserActionProof) -> ProviderTier
     }
 }
 
+/// Issue #56 DR-16's evidence of who asked for a bind, and nothing else.
+///
+/// [`bind_chat_provider`] runs Gate A's body for its caller and decides nothing
+/// about whether a person is present: it is handed that answer, and this is the
+/// only shape the answer can take. The fields are private and
+/// [`Self::from_headers`] is the only constructor. It takes the two reads
+/// `update_agent_provider` makes of its own request, `user_action_proof` (the
+/// three-way answer [`raise_baseline`] measures from) and `is_user_action` (the
+/// yes or no the refusal asks), both of the one `X-User-Action` header, exactly
+/// as the route read them before the extraction. There is no `Default`: a
+/// standing nobody read would be a proof nobody gave.
+///
+/// The second constructor, [`Self::from_approved_card`], takes a
+/// [`ProvenApproval`]: the record `resolve_matching` mints only when a proven
+/// person allowed a proof-backed card (Models PR 4's `switch_chat` card), which
+/// is the same evidence the header proof is. Its one caller is
+/// [`bind_chat_from_approved_card`], which only the Model setup host calls.
+///
+/// `privacy_guard_wiring.rs`'s `bind_standing_is_built_only_from_the_routes_headers`
+/// counts both constructors and their one caller each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BindStanding {
+    proof: UserActionProof,
+    user_action: bool,
+}
+
+impl BindStanding {
+    /// The standing of `POST /agent/update_provider`'s request, from the two
+    /// reads that route makes of its own headers.
+    pub(crate) fn from_headers(proof: UserActionProof, user_action: bool) -> Self {
+        Self { proof, user_action }
+    }
+
+    /// The standing of a bind a person allowed on a proof-backed card in their
+    /// chat. Consumes the approval, so one approval binds once.
+    pub(crate) fn from_approved_card(approval: ProvenApproval) -> Self {
+        drop(approval);
+        Self {
+            proof: UserActionProof::Proven,
+            user_action: true,
+        }
+    }
+
+    /// The three-way proof, for [`raise_baseline`] (SD-12).
+    fn proof(self) -> UserActionProof {
+        self.proof
+    }
+
+    /// Whether the request proved a person asked (DR-16).
+    fn is_user_action(self) -> bool {
+        self.user_action
+    }
+}
+
+/// How [`bind_chat_provider`] refused, typed so a caller other than the route
+/// can tell the cases apart. [`IntoResponse`] answers exactly what
+/// `update_agent_provider` answered before the extraction.
+#[derive(Debug)]
+pub(crate) enum ChatBindRefusal {
+    /// `providers::create` could not build the provider: 400, plain text.
+    Create(String),
+    /// DR-16: the bind raises this chat's capability to Private and the
+    /// standing carries no proof a person asked: 409, plain text.
+    RaiseNeedsUser(String),
+    /// `Agent::update_provider` refused (Gate A, a Crew chat's fixed model, or
+    /// anything else), classified by [`classify_provider_bind_failure`].
+    Bind(ProviderBindFailure),
+}
+
+/// A bind refusal as one sentence, for a caller that answers in words rather
+/// than with a response (the Model setup host's `switch_chat`).
+pub(crate) fn bind_refusal_text(refusal: &ChatBindRefusal) -> String {
+    match refusal {
+        ChatBindRefusal::Create(message) | ChatBindRefusal::RaiseNeedsUser(message) => {
+            message.clone()
+        }
+        ChatBindRefusal::Bind(ProviderBindFailure::Privacy(_)) => {
+            "This chat holds private content, so it can't move to a public model. Nothing was changed."
+                .to_string()
+        }
+        ChatBindRefusal::Bind(ProviderBindFailure::Crew(_, body)) => body["error"]
+            .as_str()
+            .unwrap_or("A Crew chat keeps the model its access set.")
+            .to_string(),
+        ChatBindRefusal::Bind(ProviderBindFailure::Internal(message)) => {
+            format!("The chat could not switch models: {message}")
+        }
+    }
+}
+
+impl IntoResponse for ChatBindRefusal {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            Self::Create(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+            Self::RaiseNeedsUser(message) => (StatusCode::CONFLICT, message).into_response(),
+            Self::Bind(failure) => failure.into_response(),
+        }
+    }
+}
+
 /// The standing a request has to let a chat that records NO model be restored
 /// onto the configured default — issue #56, DR-16, reached through a restore
 /// rather than through `/agent/start`.
@@ -1097,7 +1198,7 @@ pub struct RestartAgentResponse {
         (status = 200, description = "Agent started successfully. A workflow that declares `decision_settings` or an `orchestration_plan` has had them applied to the new chat before anything was sent in it, and so have the request's own `decision_settings`. `tierEffect` says when they made the chat public (DR-33).", body = StartedSession),
         (status = 400, description = "Bad request. For a workflow that declares monitors or a phase plan, also: those blocks are malformed, and the message reads \"The workflow was not started: <sentence>\". No chat is left behind.", body = ErrorResponse),
         (status = 401, description = "Unauthorized - invalid secret key"),
-        (status = 403, description = "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.", body = ErrorResponse),
+        (status = 403, description = "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.", body = ErrorResponse),
         (status = 422, description = "The request's own `decision_settings` cannot run for this chat (the save check's sentence), or the workflow's monitors or phase gates are valid but cannot run for this chat: a decision model it may not use (its privacy tier, an institution, a Crew grant), one that is not there, or one that cannot take the question. The message reads \"The workflow was not started: <sentence>\", and the chat was discarded.", body = ErrorResponse),
         (status = 409, description = "The workflow's or the request's decision models would make this chat, which runs on a private model, public, and the request did not say `accept_public_decision_models: true` (DR-33): the body is a `PublicDecisionConfirmation` (`code` = `needsPublicDecisionConfirmation`, `message` = the question) and the chat was discarded. Or: the workflow declares a phase plan, which runs only in the Autonomous approval mode, and Biorouter is in another (the message reads \"The workflow was not started: <sentence>\" and the chat was discarded). Or: the configured provider is private and this daemon will not bind it to a new chat as things stand (SD-12). Either the daemon holds a user-action key and the request carried no proof it came from the user; or it holds none but its launcher declared it would send one, so the missing key is a fault rather than a deployment where no proof can exist; or it holds none and a capability-deciding configuration key has changed since it started, in which case the message names the key and asks for a restart. A daemon with no user-action key, launched without that declaration, binds the provider it was launched with and needs no proof.", body = ErrorResponse),
         (status = 500, description = "Internal server error", body = ErrorResponse)
@@ -1285,6 +1386,27 @@ async fn start_new_chat(
         crate::routes::dictionary::admit_dictionary_attach(&headers)
             .await
             .map_err(|(status, message)| ErrorResponse { status, message })?;
+    }
+
+    // Model setup and Settings at the new-chat door: a start that names either, in the
+    // overrides or in a workflow's own extension list, is the person's act exactly as
+    // `POST /agent/add_extension` is, asked before any chat exists. Without it a caller
+    // holding only the daemon secret, which an agent's shell can read, would start a person's
+    // own chat that carries the capability. One the person has on for new chats is not asked
+    // again: a start that names nothing gets it then, and the desktop's Home names every
+    // enabled extension, which a keyless `serve` page cannot prove.
+    if let Some(refusal) = unproven_person_capability_start(
+        extension_overrides.iter().flatten().chain(
+            original_workflow
+                .as_ref()
+                .and_then(|workflow| workflow.extensions.as_deref())
+                .into_iter()
+                .flatten(),
+        ),
+        &headers,
+        biorouter::agents::person_tools::PersonCapability::on_for_new_chats,
+    ) {
+        return Err(refusal);
     }
 
     // Always create new sessions with the same human-friendly placeholder.
@@ -2115,6 +2237,13 @@ async fn permission_editor_tools(
             listed,
         )
         .await;
+        // Model setup's tools, by the rule the model's list follows.
+        listed = biorouter::agents::models_extension::offered_models_tools(
+            &agent.extension_manager,
+            &session_id,
+            listed,
+        )
+        .await;
     }
     let mut tools: Vec<ToolInfo> = listed
         .into_iter()
@@ -2360,12 +2489,65 @@ async fn update_agent_provider(
         .with_context_limit(payload.context_limit)
         .with_request_params(payload.request_params);
 
-    let new_provider = create(&payload.provider, model_config).await.map_err(|e| {
-        (
-            StatusCode::BAD_REQUEST,
-            format!("Failed to create {} provider: {}", &payload.provider, e),
-        )
-            .into_response()
+    // DR-16's evidence of who asked, read from this request's own headers here,
+    // in the route, and nowhere below it: `bind_chat_provider` never sees a
+    // header. `BindStanding::from_headers` is its only constructor and this is
+    // its only call (`privacy_guard_wiring.rs` counts both).
+    let standing =
+        BindStanding::from_headers(user_action_proof(&headers), is_user_action(&headers));
+    bind_chat_provider(
+        &agent,
+        &payload.session_id,
+        &payload.provider,
+        model_config,
+        standing,
+    )
+    .await
+    .map_err(IntoResponse::into_response)
+}
+
+/// Gate A's body for a switch a person allowed on the Model setup host's
+/// `switch_chat` card (Models PR 4): [`bind_chat_provider`] with
+/// [`BindStanding::from_approved_card`]. Only `routes::models_tools` calls it.
+pub(crate) async fn bind_chat_from_approved_card(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+    provider: &str,
+    model_config: ModelConfig,
+    approval: ProvenApproval,
+) -> Result<String, ChatBindRefusal> {
+    bind_chat_provider(
+        agent,
+        session_id,
+        provider,
+        model_config,
+        BindStanding::from_approved_card(approval),
+    )
+    .await
+}
+
+/// Gate A's HTTP body, extracted from `update_agent_provider` with no change in
+/// behaviour (models tab, PR 3), so a second caller binds a chat's model through
+/// exactly the checks the model picker's route runs.
+///
+/// In order: build the provider; take its affiliation (DR-26); measure DR-16's
+/// raise from [`raise_baseline`], which reads the standing's three-way proof
+/// (SD-12), and only then ask the standing whether a person asked; bind through
+/// `Agent::update_provider` (Gate A, a Crew chat's fixed model, the Biorouter
+/// Copilot and Biorouter Browser revocations); and return DR-26's
+/// cross-institution notice for the model just bound, empty when there is
+/// nothing to say. The caller has already authorized control of the chat and
+/// found its agent, and this function reads no header and no session row.
+/// `the_extracted_bind_measures_the_raise_before_the_standing` pins the order.
+pub(crate) async fn bind_chat_provider(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+    provider: &str,
+    model_config: ModelConfig,
+    standing: BindStanding,
+) -> Result<String, ChatBindRefusal> {
+    let new_provider = create(provider, model_config).await.map_err(|e| {
+        ChatBindRefusal::Create(format!("Failed to create {provider} provider: {e}"))
     })?;
 
     // Issue #56 DR-26, taken from the provider this route CREATED rather than
@@ -2406,35 +2588,31 @@ async fn update_agent_provider(
     // incoming side is the plain instance `create` built.
     let current = agent.bound_model_tier().await;
     // SD-12's other half — see `raise_baseline`.
-    let baseline = raise_baseline(current, user_action_proof(&headers));
+    let baseline = raise_baseline(current, standing.proof());
     // DR-15's master opt-out, read INSIDE the gate. A direct read, not a
     // `CallCapability`: a provider raise over HTTP is not a tool call and has no
     // admitted capability to inherit.
     if biorouter::privacy::privacy_tiers_enabled()
         && raise_needs_user_action(baseline, new_provider.tier())
-        && !is_user_action(&headers)
+        && !standing.is_user_action()
     {
-        return Err((
-            StatusCode::CONFLICT,
+        return Err(ChatBindRefusal::RaiseNeedsUser(
             PrivacyRefusal::TierRaiseNeedsUser {
-                requested: payload.provider.clone(),
+                requested: provider.to_owned(),
             }
             .to_string(),
-        )
-            .into_response());
+        ));
     }
 
     // Issue #56 Gate A (P3). A privacy refusal is a 409 with a body the GUI
     // renders a repair card from, not a 500 with a sentence: collapsing it to
     // the generic error is what let the renderer report a refused switch as a
     // green success toast.
-    if let Err(e) = agent
-        .update_provider(new_provider, &payload.session_id)
-        .await
-    {
-        return Err(
-            classify_provider_bind_failure(&e, available_private_providers().await).into_response(),
-        );
+    if let Err(e) = agent.update_provider(new_provider, session_id).await {
+        return Err(ChatBindRefusal::Bind(classify_provider_bind_failure(
+            &e,
+            available_private_providers().await,
+        )));
     }
 
     // Issue #56 DR-26 at the BIND surface, and the whole of what this route was
@@ -2456,7 +2634,7 @@ async fn update_agent_provider(
     // every machine with DR-27's `open` policy. A caller must treat an empty body
     // as "nothing to say" and never as "the daemon did not answer".
     Ok(agent
-        .cross_affiliation_notice(&payload.session_id, model_affiliation)
+        .cross_affiliation_notice(session_id, model_affiliation)
         .await)
 }
 
@@ -2483,6 +2661,45 @@ fn add_extension_tier_refusal(
     }
 }
 
+/// `/agent/add_extension`'s refusal of Model setup or Settings without the person's proof: the
+/// capability's sentence and a 403, or `None` for any other extension, or with the proof.
+///
+/// By identity: only `config` that IS the capability's own platform client is asked
+/// (`person_tools::capability_of_client`). A person's own stdio, http or marketplace extension
+/// keyed `models` or `settings` is theirs and keeps the rules any extension has.
+fn unproven_person_capability_attach(
+    config: &ExtensionConfig,
+    headers: &axum::http::HeaderMap,
+) -> Option<ErrorResponse> {
+    let capability = biorouter::agents::person_tools::capability_of_client(config)?;
+    if is_user_action(headers) {
+        return None;
+    }
+    Some(ErrorResponse {
+        status: StatusCode::FORBIDDEN,
+        message: capability.unproven_add_refusal()?.to_string(),
+    })
+}
+
+/// `/agent/start`'s refusal of a new chat that attaches Model setup or Settings, in its
+/// overrides or in a workflow's own extension list, without the person's proof: the first
+/// such config's [`unproven_person_capability_attach`] refusal, by identity as that is. A
+/// capability `on_for_new_chats` answers true for passes, because a start that names nothing
+/// gets it then (`PersonCapability::on_for_new_chats`, never true while it is not yet offered).
+fn unproven_person_capability_start<'a>(
+    named: impl IntoIterator<Item = &'a ExtensionConfig>,
+    headers: &axum::http::HeaderMap,
+    on_for_new_chats: impl Fn(biorouter::agents::person_tools::PersonCapability) -> bool,
+) -> Option<ErrorResponse> {
+    named.into_iter().find_map(|config| {
+        let capability = biorouter::agents::person_tools::capability_of_client(config)?;
+        if on_for_new_chats(capability) {
+            return None;
+        }
+        unproven_person_capability_attach(config, headers)
+    })
+}
+
 #[utoipa::path(
     post,
     path = "/agent/add_extension",
@@ -2499,7 +2716,9 @@ fn add_extension_tier_refusal(
         (status = 403, description = "Refused by a privacy or subagent-control boundary: the named \
                                       chat is private/absent, or is a subagent, and the request \
                                       carried no proof it came from the user; or the extension is \
-                                      the Dictionary and the person did not ask (DD-56)"),
+                                      the Dictionary and the person did not ask (DD-56); or the \
+                                      extension is Model setup or Settings and the request \
+                                      carried no proof it came from the user"),
         (status = 409, description = "Refused by a privacy boundary (issue #56, DR-16): a \
                                       private extension cannot be attached to a chat running on \
                                       a public model"),
@@ -2544,6 +2763,14 @@ async fn agent_add_extension(
         crate::routes::dictionary::admit_dictionary_attach(&headers)
             .await
             .map_err(|(status, message)| ErrorResponse { status, message })?;
+    }
+    // Model setup and Settings act for the person in their own chat, so attaching either is
+    // the person's act: the chat's own switch carries the proof, and a caller holding only the
+    // daemon secret, which an agent's shell can read, is refused. By identity: a person's own
+    // extension keyed `models` or `settings` is not the capability. The agent doors refuse
+    // the capability outright (`person_tools::attach_refusal`).
+    if let Some(refusal) = unproven_person_capability_attach(&request.config, &headers) {
+        return Err(refusal);
     }
     let agent = state.get_agent(request.session_id.clone()).await?;
 
@@ -4086,9 +4313,25 @@ pub(crate) const DIRECT_PERSON_TOOL_REFUSAL: &str = "crew__read and crew__change
 /// read wait on a card only a chat's turn can show. This route has no turn and no surface for
 /// a card (a card parked beneath it is declined at once), and it dispatches as Public and
 /// enforced, so it is refused here, whatever the chat, before anything is dispatched.
-fn direct_person_tool_refusal(tool_name: &str) -> Option<CallToolResponse> {
-    biorouter::crew::tool_host::PersonTool::from_name(tool_name).map(|_| CallToolResponse {
-        content: vec![Content::text(DIRECT_PERSON_TOOL_REFUSAL)],
+///
+/// Model setup's and Settings' tools (`models__read`, `models__change`, `settings__read`,
+/// `settings__change`) are refused for the same reasons, each with its own sentence: their
+/// cards need a turn, and their reads are shaped by the capability a turn admits. Only theirs:
+/// `own` is the capabilities whose key the chat holds through their own client
+/// (`ExtensionManager::own_person_clients`), so an extension of the person's own that serves a
+/// `settings__change` is reached here as any extension is. With `own` empty this is Crew's rule,
+/// which needs no chat.
+fn direct_person_tool_refusal(
+    tool_name: &str,
+    own: &[biorouter::agents::person_tools::PersonCapability],
+) -> Option<CallToolResponse> {
+    use biorouter::agents::person_tools::{tool_in_chat, PersonCapability};
+    let sentence = match tool_in_chat(tool_name, own)? {
+        PersonCapability::Crew => DIRECT_PERSON_TOOL_REFUSAL,
+        capability => capability.direct_call_refusal()?,
+    };
+    Some(CallToolResponse {
+        content: vec![Content::text(sentence)],
         structured_content: None,
         is_error: true,
         _meta: None,
@@ -4199,7 +4442,7 @@ async fn call_tool(
     headers: HeaderMap,
     Json(payload): Json<CallToolRequest>,
 ) -> Result<Json<CallToolResponse>, StatusCode> {
-    if let Some(refusal) = direct_person_tool_refusal(&payload.name) {
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &[]) {
         return Ok(Json(refusal));
     }
     let job_session = if payload.background.is_some()
@@ -4258,6 +4501,12 @@ async fn call_tool(
                 .await?
         }
     };
+    // Model setup's and Settings' tools are told from a person's own extension keyed like one by
+    // the client this chat runs, so theirs waits for the agent.
+    let own = agent.extension_manager.own_person_clients().await;
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &own) {
+        return Ok(Json(refusal));
+    }
 
     // Captured before `payload.name` is moved: the classifier below needs it,
     // and this route is the one catalog-mutating door that never persisted.
@@ -4494,6 +4743,157 @@ mod new_session_provider_binding_tests {
             .delete_session(&started.id)
             .await
             .unwrap();
+    }
+
+    fn start_request(working_dir: &str, overrides: Vec<ExtensionConfig>) -> StartAgentRequest {
+        StartAgentRequest {
+            working_dir: working_dir.to_string(),
+            provider: None,
+            model: None,
+            workflow: None,
+            workflow_id: None,
+            workflow_deeplink: None,
+            extension_overrides: Some(overrides),
+            decision_settings: None,
+            accept_public_decision_models: false,
+        }
+    }
+
+    /// The new chats a test's working directory left behind.
+    async fn chats_in(state: &Arc<AppState>, working_dir: &str) -> Vec<String> {
+        state
+            .session_manager()
+            .list_sessions_by_types_including_empty(&[SessionType::User])
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|session| session.working_dir.as_path() == std::path::Path::new(working_dir))
+            .map(|session| session.id)
+            .collect()
+    }
+
+    /// The handler, by identity: a new chat that names a person's own stdio extension keyed
+    /// `settings` and another keyed `models`, with no proof, starts, and its roster keeps both
+    /// under their own names and kinds. Neither is Model setup or Settings.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_new_chat_naming_a_persons_own_settings_or_models_needs_no_proof() {
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let working_dir = "/tmp/biorouter-new-chat-persons-own-settings";
+        let theirs = vec![
+            ExtensionConfig::stdio("settings", "their-settings-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-models-server", "mine", 30_u64),
+        ];
+        let started = with_config_overrides(
+            provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND")),
+            start_agent(
+                State(Arc::clone(&state)),
+                HeaderMap::new(),
+                Json(start_request(working_dir, theirs.clone())),
+            ),
+        )
+        .await
+        .expect("a person's own extension keyed settings or models was refused")
+        .0;
+
+        let session = state
+            .session_manager()
+            .get_session(&started.id, false)
+            .await
+            .unwrap();
+        let roster = EnabledExtensionsState::from_extension_data(&session.extension_data)
+            .expect("the new chat's roster")
+            .extensions;
+        for own in &theirs {
+            assert!(
+                roster.contains(own),
+                "{own:?} was dropped or renamed: {roster:?}"
+            );
+        }
+
+        let _ = state.agent_manager.remove_session(&started.id).await;
+        state
+            .session_manager()
+            .delete_session(&started.id)
+            .await
+            .unwrap();
+    }
+
+    /// The handler, the other side: a proof-less new chat that names the built-in platform
+    /// Settings (or Model setup) is refused with the capability's sentence, before any chat
+    /// exists, and starts with the person's proof. The person has it off for new chats here, by
+    /// their own saved entry, so the answer does not depend on which capabilities are offered
+    /// or on by default.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_proof_less_new_chat_naming_the_built_in_settings_is_refused() {
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        for capability in biorouter::agents::person_tools::PERSON_ONLY {
+            let key = capability.extension_key();
+            let sentence = capability
+                .unproven_add_refusal()
+                .expect("asks the person's proof");
+            let working_dir = format!("/tmp/biorouter-new-chat-built-in-{key}");
+            let built_in = ExtensionConfig::Platform {
+                name: key.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            };
+            let saved = biorouter::config::ExtensionEntry {
+                enabled: false,
+                config: built_in.clone(),
+            };
+            let mut off_for_new_chats =
+                provider_overrides("codex", "gpt-5.5", Some("CODEX_COMMAND"));
+            off_for_new_chats.insert(
+                "EXTENSIONS".to_string(),
+                serde_json::json!({ key: saved }).to_string(),
+            );
+            let refused = with_config_overrides(
+                off_for_new_chats.clone(),
+                start_agent(
+                    State(Arc::clone(&state)),
+                    HeaderMap::new(),
+                    Json(start_request(&working_dir, vec![built_in.clone()])),
+                ),
+            )
+            .await
+            .expect_err("a proof-less start attached the built-in capability");
+            assert_eq!(refused.status, StatusCode::FORBIDDEN, "{key}");
+            assert_eq!(refused.message, sentence, "{key}");
+            assert!(
+                chats_in(&state, &working_dir).await.is_empty(),
+                "the refused start left a chat"
+            );
+
+            let mut proven = HeaderMap::new();
+            proven.insert(
+                "X-User-Action",
+                TEST_USER_ACTION_KEY
+                    .parse()
+                    .expect("a header-safe test key"),
+            );
+            let started = with_config_overrides(
+                off_for_new_chats,
+                start_agent(
+                    State(Arc::clone(&state)),
+                    proven,
+                    Json(start_request(&working_dir, vec![built_in])),
+                ),
+            )
+            .await
+            .expect("the person's own start attaches it")
+            .0;
+            let _ = state.agent_manager.remove_session(&started.id).await;
+            state
+                .session_manager()
+                .delete_session(&started.id)
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4849,8 +5249,9 @@ mod new_session_provider_binding_tests {
             assert_eq!(raise_baseline(current, Proven), current);
             assert_eq!(raise_baseline(current, Unproven), current);
         }
-        // The composition `update_agent_provider` asks. Sideways onto a private
-        // model is a raise only where no proof can be checked.
+        // The composition `bind_chat_provider` asks for `update_agent_provider`.
+        // Sideways onto a private model is a raise only where no proof can be
+        // checked.
         let sideways = |proof| {
             raise_needs_user_action(
                 raise_baseline(ProviderTier::Private, proof),
@@ -4860,6 +5261,62 @@ mod new_session_provider_binding_tests {
         assert!(sideways(NoKeyInstalled));
         assert!(!sideways(Unproven));
         assert!(!sideways(Proven));
+    }
+
+    /// Models tab, PR 3 moved Gate A's body out of `update_agent_provider` into
+    /// `bind_chat_provider`, which takes the request's standing as a value. The
+    /// order inside it is part of SD-12: the raise is measured from
+    /// `raise_baseline`, the standing's first use, which reads only its three-way
+    /// proof, and only then does the standing's yes or no decide the refusal,
+    /// all before the bind. An edit that consulted the standing first, or
+    /// measured the raise from the live binding, would still compile and pass
+    /// every behavioural test of the route. Comment lines are dropped first, so
+    /// prose can neither satisfy nor break the scan.
+    #[test]
+    fn the_extracted_bind_measures_the_raise_before_the_standing() {
+        let source = include_str!("agent.rs");
+        let signature = format!("async fn bind_chat{}(", "_provider");
+        let code: String = crate::routes::body_of(source, &signature)
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let squashed: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+        let at = |needle: &str| {
+            squashed
+                .find(needle)
+                .unwrap_or_else(|| panic!("`{needle}` is not in the extracted bind:\n{code}"))
+        };
+        let current = at("letcurrent=agent.bound_model_tier().await;");
+        let baseline = at("letbaseline=raise_baseline(current,standing.proof());");
+        let first_use = at("standing.");
+        let raise = at("raise_needs_user_action(baseline,new_provider.tier())");
+        let asked = at("&&!standing.is_user_action()");
+        let refusal = at("PrivacyRefusal::TierRaiseNeedsUser");
+        let bound = at(".update_provider(new_provider,");
+        assert!(
+            current < baseline,
+            "the raise is measured before the chat's live binding is read"
+        );
+        assert!(
+            baseline < first_use && first_use < raise,
+            "the standing is consulted before `raise_baseline` measures the raise from its proof"
+        );
+        assert_eq!(
+            squashed.matches("standing.").count(),
+            2,
+            "the extracted bind reads its standing somewhere other than `raise_baseline` and the \
+             refusal"
+        );
+        assert_eq!(
+            squashed.matches("raise_baseline(").count(),
+            1,
+            "the extracted bind measures a raise from something other than one `raise_baseline`"
+        );
+        assert!(
+            raise < asked && asked < refusal && refusal < bound,
+            "the refusal of an unproven raise no longer comes before the bind, in that order"
+        );
     }
 }
 
@@ -7355,6 +7812,15 @@ mod cross_affiliation_notice_route_tests {
         format!("cross_affiliation{}(", "_notice")
     }
 
+    /// Gate A's extracted body (models tab, PR 3), assembled for the same reason.
+    fn bind_name() -> String {
+        format!("bind_chat{}", "_provider")
+    }
+
+    fn bind_signature() -> String {
+        format!("async fn {}(", bind_name())
+    }
+
     /// The handler's return type, read from its own signature.
     ///
     /// ⚠ A whole-file `contains` would not do: several handlers in this file
@@ -7379,24 +7845,52 @@ mod cross_affiliation_notice_route_tests {
     /// Two claims, and the second is the one a refactor breaks: the handler asks
     /// for the notice, and it **returns** it. A version that computed it and
     /// dropped it on the floor is the exact defect being repaired, one layer up.
+    ///
+    /// Since PR 3 of the models tab the notice is composed in `bind_chat_provider`,
+    /// Gate A's body, which the route calls as its final expression. So the
+    /// claims hold across both: the extracted body asks for the notice and returns
+    /// it, and the route returns the extracted body's result rather than a value
+    /// of its own.
     #[test]
     fn the_bind_route_hands_back_the_warning_it_used_to_only_log() {
         let handler = crate::routes::body_of(SOURCE, "async fn update_agent_provider");
+        let bind = crate::routes::body_of(SOURCE, &bind_signature());
         assert!(
-            handler.contains(&notice()),
+            bind.contains(&notice()),
             "`/agent/update_provider` no longer asks for DR-26's bind statement. Binding a \
              model covered by another institution's agreements into a chat holding this \
              institution's connectors is the mismatch the ruling exists to state, and this \
              route is the one the model picker calls."
         );
-        // The signature, not the body: a handler that returns `()` cannot carry
-        // the statement however carefully it composed it.
-        let signature = returns("async fn update_agent_provider(");
+        // The route hands back what the extracted body returned: the call is the
+        // route's last expression, after its last statement, and nothing follows
+        // it but the mapping of a refusal to its response.
+        let call = format!("{}(", bind_name());
+        let at_call = handler
+            .find(&call)
+            .expect("`/agent/update_provider` no longer runs Gate A's extracted body");
+        let last_statement = handler.rfind(';').unwrap_or(0);
         assert!(
-            signature.contains("-> Result<String,"),
-            "`/agent/update_provider` no longer returns a body, so the warning it composes \
-             cannot reach the user, which is the state this fix found it in: {signature}"
+            at_call > last_statement
+                && handler
+                    .trim_end()
+                    .ends_with(".map_err(IntoResponse::into_response)"),
+            "`/agent/update_provider` no longer returns the extracted body's result, so the \
+             warning it composes cannot reach the user"
         );
+        // The signatures, not the bodies: a handler that returns `()` cannot carry
+        // the statement however carefully it composed it.
+        for signature in [
+            "async fn update_agent_provider(".to_string(),
+            bind_signature(),
+        ] {
+            let returned = returns(&signature);
+            assert!(
+                returned.contains("-> Result<String,"),
+                "`{signature}` no longer returns a body, so the warning it composes cannot \
+                 reach the user, which is the state this fix found it in: {returned}"
+            );
+        }
     }
 
     /// The USER's enable surface, and the one the ruling names most directly.
@@ -7446,13 +7940,21 @@ mod cross_affiliation_notice_route_tests {
     ///
     /// So: exactly one binding of the affiliation per handler, and the notice
     /// call reads that binding.
+    ///
+    /// Since PR 3 of the models tab the bind's provider is created in
+    /// `bind_chat_provider`, so that is where its one binding lives; the route
+    /// holds no provider and binds the affiliation zero times.
     #[test]
     fn each_route_keys_the_notice_on_the_provider_it_holds_itself() {
         let bind = format!("let model_{} =", "affiliation");
-        for name in [
-            "async fn update_agent_provider",
-            "async fn agent_add_extension",
-        ] {
+        let route = crate::routes::body_of(SOURCE, "async fn update_agent_provider");
+        assert_eq!(
+            route.matches(&bind).count(),
+            0,
+            "`update_agent_provider` binds a model affiliation of its own beside the one \
+             Gate A's extracted body takes off the provider it created"
+        );
+        for name in [bind_signature().as_str(), "async fn agent_add_extension"] {
             let handler = crate::routes::body_of(SOURCE, name);
             let bindings = handler.matches(&bind).count();
             assert_eq!(
@@ -7581,7 +8083,7 @@ mod gate_c_call_tool_tests {
         assert!(response.is_error);
         let text = text_of(&response);
         assert!(text.contains("ucsfomopagent"), "{text}");
-        assert!(text.contains("Settings"), "{text}");
+        assert!(text.contains("Models > In use"), "{text}");
     }
 
     /// Every OTHER refusal `dispatch_tool_call` raises is an `ErrorData` too, so
@@ -7662,30 +8164,229 @@ mod gate_c_call_tool_tests {
     /// chat's standing or dispatches anything. The worker tools keep their own refusal.
     #[test]
     fn a_direct_person_tool_call_is_refused_for_every_chat() {
+        use biorouter::agents::person_tools::PERSON_ONLY;
         for tool in ["crew__read", "crew__change"] {
-            let refused = super::direct_person_tool_refusal(tool).expect("refused");
+            let refused = super::direct_person_tool_refusal(tool, &[]).expect("refused");
             assert!(refused.is_error);
             assert_eq!(text_of(&refused), super::DIRECT_PERSON_TOOL_REFUSAL);
+        }
+        for capability in PERSON_ONLY {
+            for tool in [capability.read_tool(), capability.change_tool()] {
+                let refused =
+                    super::direct_person_tool_refusal(tool, &[capability]).expect("refused");
+                assert!(refused.is_error, "{tool}");
+                assert_eq!(
+                    Some(text_of(&refused).as_str()),
+                    capability.direct_call_refusal(),
+                    "{tool}"
+                );
+                // A chat that does not hold the capability's own client: the tool, if there is
+                // one, is an extension of the person's own.
+                assert!(
+                    super::direct_person_tool_refusal(tool, &[]).is_none(),
+                    "{tool}"
+                );
+            }
         }
         for other in [
             "crew__request",
             "crew__connections",
             "todo__write",
             "crew__",
+            "models__",
+            "settings__other",
         ] {
             assert!(
-                super::direct_person_tool_refusal(other).is_none(),
+                super::direct_person_tool_refusal(other, &PERSON_ONLY).is_none(),
                 "{other}"
             );
         }
         let source = include_str!("agent.rs");
         let handler = crate::routes::body_of(source, "async fn call_tool");
         let refusal = handler
-            .find("direct_person_tool_refusal(&payload.name)")
-            .expect("the person-tool refusal");
+            .find("direct_person_tool_refusal(&payload.name, &[])")
+            .expect("Crew's refusal, before anything is read of the chat");
         let standing = handler.find("is_scoped_session(").expect("standing");
+        let own = handler
+            .find("direct_person_tool_refusal(&payload.name, &own)")
+            .expect("Model setup's and Settings' refusal, by the chat's own clients");
+        let background = handler
+            .find("start_direct_background_tool(")
+            .expect("background");
         let dispatch = handler.find("dispatch_direct_tool(").expect("dispatch");
-        assert!(refusal < standing && standing < dispatch);
+        assert!(refusal < standing && standing < own && own < background && background < dispatch);
+    }
+}
+
+#[cfg(test)]
+mod person_capability_attach_tests {
+    //! `/agent/add_extension` attaches Model setup or Settings only on the person's proof,
+    //! which the chat's own switch carries; a caller holding only the daemon secret is refused
+    //! with the capability's sentence. Every other name, the Dictionary's included, keeps its
+    //! own rules.
+
+    use super::unproven_person_capability_attach;
+    use crate::routes::session::diverge_tests::{
+        install_test_user_action_key, TEST_USER_ACTION_KEY,
+    };
+    use axum::http::{HeaderMap, StatusCode};
+    use biorouter::agents::person_tools::{
+        MODELS_UNPROVEN_ADD_REFUSAL, SETTINGS_UNPROVEN_ADD_REFUSAL,
+    };
+    use biorouter::agents::ExtensionConfig;
+
+    #[test]
+    fn model_setup_and_settings_attach_only_on_the_persons_proof() {
+        install_test_user_action_key();
+        let secret_only = HeaderMap::new();
+        let mut forged = HeaderMap::new();
+        forged.insert("X-User-Action", "not-the-key".parse().unwrap());
+        let mut proven = HeaderMap::new();
+        proven.insert("X-User-Action", TEST_USER_ACTION_KEY.parse().unwrap());
+
+        for (name, sentence) in [
+            ("models", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("Models", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+            (" Settings ", SETTINGS_UNPROVEN_ADD_REFUSAL),
+        ] {
+            let config = platform(name);
+            for headers in [&secret_only, &forged] {
+                let refused = unproven_person_capability_attach(&config, headers).expect("refused");
+                assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
+                assert_eq!(refused.message, sentence, "{name}");
+            }
+            assert!(
+                unproven_person_capability_attach(&config, &proven).is_none(),
+                "{name}: the person's own switch attaches it"
+            );
+        }
+        for other in ["developer", "todo", "crew", "dictionary"] {
+            assert!(
+                unproven_person_capability_attach(&platform(other), &secret_only).is_none(),
+                "{other} keeps its own rules"
+            );
+        }
+        // By identity: a person's own extension keyed `models` or `settings`, of any kind, is
+        // theirs and is not asked; nor is a platform config no client answers to.
+        for theirs in [
+            ExtensionConfig::stdio("settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("Settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::streamable_http(
+                "models",
+                "https://example.invalid/mcp",
+                "mine",
+                30_u64,
+            ),
+            platform("Model setup"),
+        ] {
+            assert!(
+                unproven_person_capability_attach(&theirs, &secret_only).is_none(),
+                "{theirs:?} was taken for the capability"
+            );
+        }
+    }
+
+    fn platform(name: &str) -> biorouter::agents::ExtensionConfig {
+        biorouter::agents::ExtensionConfig::Platform {
+            name: name.to_string(),
+            description: String::new(),
+            bundled: None,
+            available_tools: Vec::new(),
+        }
+    }
+
+    /// `/agent/start` asks the same proof of a new chat that names Model setup or Settings, in
+    /// any spelling and among other names, before any chat exists; a forged proof is no proof.
+    /// A capability the person has on for new chats passes, as a start naming nothing gets it,
+    /// and a start that names neither is never asked.
+    #[test]
+    fn a_new_chat_names_model_setup_or_settings_only_on_the_persons_proof() {
+        use super::unproven_person_capability_start;
+        install_test_user_action_key();
+        let secret_only = HeaderMap::new();
+        let mut forged = HeaderMap::new();
+        forged.insert("X-User-Action", "not-the-key".parse().unwrap());
+        let mut proven = HeaderMap::new();
+        proven.insert("X-User-Action", TEST_USER_ACTION_KEY.parse().unwrap());
+        let off = |_| false;
+
+        for (name, sentence) in [
+            ("models", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("MODELS", MODELS_UNPROVEN_ADD_REFUSAL),
+            ("settings", SETTINGS_UNPROVEN_ADD_REFUSAL),
+            (" Settings ", SETTINGS_UNPROVEN_ADD_REFUSAL),
+        ] {
+            let named = [platform("developer"), platform(name), platform("todo")];
+            for headers in [&secret_only, &forged] {
+                let refused =
+                    unproven_person_capability_start(&named, headers, off).expect("refused");
+                assert_eq!(refused.status, StatusCode::FORBIDDEN, "{name}");
+                assert_eq!(refused.message, sentence, "{name}");
+            }
+            assert!(
+                unproven_person_capability_start(&named, &proven, off).is_none(),
+                "{name}: the person's own start attaches it"
+            );
+            assert!(
+                unproven_person_capability_start(&named, &secret_only, |_| true).is_none(),
+                "{name}: on for new chats, a start naming nothing gets it anyway"
+            );
+        }
+        let others = [
+            platform("developer"),
+            platform("crew"),
+            platform("dictionary"),
+            platform("todo"),
+        ];
+        assert!(unproven_person_capability_start(&others, &secret_only, off).is_none());
+        assert!(unproven_person_capability_start(std::iter::empty(), &secret_only, off).is_none());
+        let theirs = [
+            ExtensionConfig::stdio("settings", "their-server", "mine", 30_u64),
+            ExtensionConfig::stdio("models", "their-server", "mine", 30_u64),
+        ];
+        assert!(unproven_person_capability_start(&theirs, &secret_only, off).is_none());
+    }
+
+    /// The new-chat check reads both lists a start attaches (the overrides and a workflow's
+    /// own extensions) and runs before the chat is created, so a refused start leaves no chat
+    /// behind; the machine-wide answer it is given is the capability's own.
+    #[test]
+    fn the_new_chat_check_runs_before_a_chat_exists() {
+        let handler = crate::routes::body_of(include_str!("agent.rs"), "async fn start_new_chat");
+        let check = handler
+            .find("unproven_person_capability_start(")
+            .expect("the person capability check at the new-chat door");
+        let create = handler
+            .find(".create_session(")
+            .expect("the chat is created");
+        assert!(check < create);
+        let call = handler
+            .get(check..create)
+            .expect("the check precedes the chat");
+        assert!(call.contains("extension_overrides"), "{call}");
+        assert!(call.contains("workflow.extensions"), "{call}");
+        assert!(
+            call.contains("PersonCapability::on_for_new_chats"),
+            "{call}"
+        );
+    }
+
+    /// The check runs after the caller may address the chat and before an agent is fetched
+    /// (which creates one), so a refused request leaves no agent behind.
+    #[test]
+    fn the_check_runs_before_an_agent_is_fetched() {
+        let handler =
+            crate::routes::body_of(include_str!("agent.rs"), "async fn agent_add_extension");
+        let reach = handler
+            .find("authorize_agent_control(")
+            .expect("the reach gate");
+        let check = handler
+            .find("unproven_person_capability_attach(")
+            .expect("the person capability check");
+        let agent = handler.find("state.get_agent(").expect("the agent fetch");
+        assert!(reach < check && check < agent);
     }
 }
 
@@ -8764,6 +9465,168 @@ mod dictionary_script_route_tests {
         });
         let _ = state.agent_manager.remove_session(&session.id).await;
         let _ = state.session_manager().delete_session(&session.id).await;
+    }
+}
+
+#[cfg(test)]
+mod person_tool_route_tests {
+    //! `POST /agent/call_tool` and the tools of a capability that acts for the person. The
+    //! route has no turn to show a card in, so it refuses Model setup's and Settings' in a chat
+    //! that holds the capability's own client, and nothing reaches the client. An extension of
+    //! the person's own under the same key, whose tools carry the same names, is called as any
+    //! extension is.
+    //!
+    //! Driven through the real router and agent, with one client in place of both.
+
+    use super::*;
+    use axum::body::Body;
+    use axum::http::Request;
+    use biorouter::agents::mcp_client::{Error, McpClientTrait, McpMeta};
+    use biorouter::agents::person_tools::{PersonCapability, PERSON_ONLY};
+    use biorouter::agents::ExtensionConfig;
+    use rmcp::model::{CallToolResult, InitializeResult, JsonObject, ListToolsResult, Tool};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio_util::sync::CancellationToken;
+    use tower::ServiceExt;
+
+    /// What a call that reaches the client answers.
+    const RAN: &str = "the extension ran";
+
+    /// Serves a `read` and a `change` tool and counts the calls that reach it.
+    #[derive(Default)]
+    struct ReadAndChange {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl McpClientTrait for ReadAndChange {
+        async fn list_tools(
+            &self,
+            _next_cursor: Option<String>,
+            _cancel_token: CancellationToken,
+        ) -> Result<ListToolsResult, Error> {
+            Ok(ListToolsResult {
+                tools: ["read", "change"]
+                    .map(|name| Tool::new(name, "test tool", rmcp::object!({"type": "object"})))
+                    .into(),
+                next_cursor: None,
+                meta: None,
+            })
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            _arguments: Option<JsonObject>,
+            _meta: McpMeta,
+            _cancel_token: CancellationToken,
+        ) -> Result<CallToolResult, Error> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(CallToolResult::success(vec![Content::text(RAN)]))
+        }
+
+        fn get_info(&self) -> Option<&InitializeResult> {
+            None
+        }
+    }
+
+    fn own_client(capability: PersonCapability) -> ExtensionConfig {
+        ExtensionConfig::Platform {
+            name: capability.extension_key().to_string(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        }
+    }
+
+    fn persons_own(capability: PersonCapability) -> ExtensionConfig {
+        ExtensionConfig::stdio(capability.extension_key(), "their-server", "mine", 30_u64)
+    }
+
+    async fn call_tool(state: &Arc<AppState>, session_id: &str, name: &str) -> Value {
+        let body = serde_json::json!({
+            "session_id": session_id,
+            "name": name,
+            "arguments": {},
+        });
+        let response = routes(Arc::clone(state))
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/agent/call_tool")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{name}");
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn call_tool_tells_a_capability_from_a_persons_own_extension() {
+        let state = AppState::new().await.unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        for capability in PERSON_ONLY {
+            for (config, runs) in [
+                (persons_own(capability), true),
+                (own_client(capability), false),
+            ] {
+                let session = state
+                    .session_manager()
+                    .create_session(
+                        temp.path().to_path_buf(),
+                        "person tool route".into(),
+                        SessionType::User,
+                    )
+                    .await
+                    .unwrap();
+                // Session ids are reissued: never inherit an agent an earlier test left.
+                let _ = state.agent_manager.remove_session(&session.id).await;
+                let agent = state.get_agent(session.id.clone()).await.unwrap();
+                let client = Arc::new(ReadAndChange::default());
+                agent
+                    .extension_manager
+                    .add_client(
+                        capability.extension_key().to_string(),
+                        config.clone(),
+                        client.clone(),
+                        None,
+                        None,
+                    )
+                    .await;
+
+                for tool in [capability.read_tool(), capability.change_tool()] {
+                    let body = call_tool(&state, &session.id, tool).await;
+                    let expected = if runs {
+                        RAN
+                    } else {
+                        capability.direct_call_refusal().unwrap()
+                    };
+                    assert_eq!(
+                        body["content"][0]["text"], expected,
+                        "{tool} under {config:?}: {body}"
+                    );
+                    assert_eq!(
+                        body["is_error"],
+                        serde_json::json!(!runs),
+                        "{tool} under {config:?}: {body}"
+                    );
+                }
+                assert_eq!(
+                    client.calls.load(Ordering::SeqCst),
+                    if runs { 2 } else { 0 },
+                    "{config:?}"
+                );
+
+                let _ = state.agent_manager.remove_session(&session.id).await;
+                let _ = state.session_manager().delete_session(&session.id).await;
+            }
+        }
     }
 }
 

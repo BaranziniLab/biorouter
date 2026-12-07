@@ -7,6 +7,15 @@ import { CreditTip } from '../baam/CreditTip';
 import type { ItemCredit } from '../baam/credits';
 import { CREDITS_COPY } from '../baam/copy';
 import { SKILLS_COPY } from './copy';
+import {
+  UpdateVersion,
+  WaitingActions,
+  rowWaits,
+  updateMenuItems,
+  waitingLine,
+  type RowUpdateHandlers,
+  type RowUpdates,
+} from './SkillUpdateControls';
 
 interface SkillItemProps {
   skill: CatalogSkill;
@@ -26,6 +35,9 @@ interface SkillItemProps {
   credit?: ItemCredit | null;
   /** Open the skill's PROVENANCE.md in the side panel; omitted when it has none. */
   onShowProvenance?: () => void;
+  /** Its BAAM updates, for a skill in Biorouter's own root (`SkillUpdateControls`). */
+  updates?: RowUpdates | null;
+  updateHandlers?: RowUpdateHandlers;
 }
 
 /**
@@ -47,6 +59,8 @@ export default function SkillItem({
   onToggle,
   credit = null,
   onShowProvenance,
+  updates = null,
+  updateHandlers,
 }: SkillItemProps) {
   const titleId = useId();
   // ⚠ From the daemon, not from the hand-synced `BUILTIN_SKILL_NAMES` copy.
@@ -60,6 +74,7 @@ export default function SkillItem({
           { label: CREDITS_COPY.showProvenance, onSelect: onShowProvenance },
         ] satisfies RowActionItem[])
       : []),
+    ...(updateHandlers ? updateMenuItems(updates, updateHandlers) : []),
     ...(onDelete && !builtin
       ? ([
           { kind: 'separator' },
@@ -88,10 +103,18 @@ export default function SkillItem({
               {skill.name}
             </p>
             {builtin && <BuiltInBadge />}
+            <UpdateVersion name={skill.name} updates={updates} />
             <CreditTip credit={credit} name={skill.name} className="shrink-0" />
           </div>
-          <p className="truncate text-supporting text-text-muted">{skill.description}</p>
+          {/* A skill that waits for the person says why in place of its description: the
+              one line the row shows (docs/extensions/skill-updates.md). */}
+          <p className="truncate text-supporting text-text-muted">
+            {updates && rowWaits(updates) ? waitingLine(updates) : skill.description}
+          </p>
         </div>
+        {updateHandlers && (
+          <WaitingActions name={skill.name} updates={updates} handlers={updateHandlers} />
+        )}
         <RowActions menu={menu} menuLabel={SKILLS_COPY.moreActionsNamed(skill.name)} />
         {/* Named by the row's title, the same in both states: the state is the
             switch's `aria-checked`, not part of its name (spec 2.6). */}

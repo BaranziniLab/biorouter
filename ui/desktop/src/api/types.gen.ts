@@ -172,8 +172,8 @@ export type ActiveWorkItemDto = {
      */
     id: string;
     /**
-     * `background_job`, `subagent`, `foreground_command`, `detached_turn`,
-     * `job_watch`, or `scheduled_run`.
+     * `background_job`, `background_tool`, `subagent`, `foreground_command`,
+     * `detached_turn`, `job_watch`, `model_check`, or `scheduled_run`.
      */
     kind: string;
     /**
@@ -354,6 +354,13 @@ export type Answer = {
     type: 'score';
 };
 
+export type ApplySkillUpdatesRequest = {
+    /**
+     * Install folder names; empty applies every waiting item.
+     */
+    ids?: Array<string>;
+};
+
 /**
  * What the vendor CLI's credential store says right now.
  *
@@ -410,6 +417,58 @@ export type AuthorRequest = {
     contact?: string | null;
     metadata?: string | null;
 };
+
+/**
+ * The baam summary the catalog shows for a skill or bundle folder, from its
+ * receipt and the last run's state.
+ */
+export type BaamSummary = {
+    availableVersion?: string | null;
+    installId: string;
+    registryId: string;
+    shape: ReceiptShape;
+    state?: UpdateState | null;
+    updates: UpdatesMode;
+    version?: string | null;
+};
+
+/**
+ * One backup, as Settings and the CLI list it.
+ */
+export type BackupEntry = {
+    meta: BackupMeta;
+    /**
+     * Relative to the backup root: `<install id>/<timestamp>-<reason>`.
+     */
+    name: string;
+    /**
+     * Bytes on disk, symbolic links counted as their own size.
+     */
+    size: number;
+};
+
+/**
+ * `backup.json`.
+ */
+export type BackupMeta = {
+    from?: VersionDigest;
+    reason: BackupReason;
+    /**
+     * From the replaced tree's valid receipt, or the adoption evidence.
+     */
+    registryId?: string | null;
+    /**
+     * The tree matched its receipt's files when it was kept.
+     */
+    routine: boolean;
+    time: string;
+    to?: VersionDigest;
+};
+
+/**
+ * Why a tree was kept.
+ */
+export type BackupReason = 'update' | 'adopted' | 'switch' | 'changed' | 'restore' | 'replaced';
 
 /**
  * Which grant a browser operation needs.
@@ -615,6 +674,7 @@ export type CarriedPage = {
  * A directory of skills installed and removed as one unit.
  */
 export type CatalogBundle = {
+    baam?: BaamSummary | null;
     /**
      * Shipped with Biorouter, so the interface offers no Delete for it.
      *
@@ -679,6 +739,14 @@ export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' 
 
 export type CatalogChanged = {
     extensions?: Array<CatalogExtensionChange>;
+    /**
+     * Model setup changed: a provider, decision or speech model setting was
+     * written, or a local model was downloaded, installed or deleted. The
+     * Models page, the composer's model menu and Settings re-read
+     * `GET /models/status` on it. Published by `model_setup` (the Config write
+     * observer and `model_setup::changed`), never with a key's value.
+     */
+    models?: boolean;
     reason: CatalogChangeReason;
     /**
      * Monotonic per-daemon-process counter. A consumer that has applied a
@@ -713,7 +781,7 @@ export type CatalogDelta = {
     truncated?: boolean;
 };
 
-export type CatalogEntryChange = 'added' | 'removed' | 'updated' | 'enabled' | 'disabled';
+export type CatalogEntryChange = 'added' | 'removed' | 'updated' | 'enabled' | 'disabled' | 'updateAvailable' | 'updateFailed';
 
 export type CatalogExtensionChange = {
     /**
@@ -733,9 +801,74 @@ export type CatalogExtensionChange = {
 };
 
 /**
+ * One model the CLI offers, in the shape every surface shares.
+ */
+export type CatalogModel = {
+    /**
+     * Other names the CLI listed for the same id. Used only to find a typed
+     * alias's row; a typed alias is still sent as typed.
+     */
+    aliases?: Array<string>;
+    /**
+     * The CLI marks this row as its own default.
+     */
+    cliDefault?: boolean;
+    defaultEffort?: string | null;
+    displayName?: string | null;
+    efforts?: Array<string>;
+    /**
+     * The id sent to the CLI.
+     */
+    id: string;
+    /**
+     * The CLI names a newer model for this one. The row stays listed and is
+     * only marked older.
+     */
+    upgrade?: string | null;
+};
+
+/**
+ * What a read returns. The desktop and the CLI word `reason` themselves.
+ */
+export type CatalogRead = {
+    /**
+     * The id the CLI marks as its own default, when the list says.
+     */
+    cliDefault?: string | null;
+    /**
+     * A one-line reason the CLI's account cannot be used (an API-key sign-in),
+     * written by the provider. Never CLI output.
+     */
+    detail?: string | null;
+    /**
+     * In picker order: see [`ordered`].
+     */
+    models: Array<CatalogModel>;
+    /**
+     * Biorouter's default for this provider.
+     */
+    ownerDefault?: string | null;
+    reason?: CatalogReason | null;
+    /**
+     * A refresh is running behind this answer.
+     */
+    refreshing?: boolean;
+    /**
+     * `false` when the refresh found the CLI signed out, `true` for a list
+     * that came from a signed-in answer, `None` when nothing says either.
+     */
+    signedIn?: boolean | null;
+    source: CatalogSource;
+    versionLine?: string | null;
+};
+
+export type CatalogReason = 'refreshing' | 'did_not_answer' | 'signed_out' | 'owner_default_not_offered';
+
+/**
  * One skill, as the interface and the model both see it.
  */
 export type CatalogSkill = {
+    baam?: BaamSummary | null;
     /**
      * Shipped with Biorouter, so the interface offers no Delete for it.
      */
@@ -809,6 +942,8 @@ export type CatalogSkillChange = {
      */
     sourceExtensionKey?: string | null;
 };
+
+export type CatalogSource = 'live' | 'cached' | 'previous' | 'bundled';
 
 /**
  * The serialisable catalog: what `GET /skills/catalog` returns and what the
@@ -911,6 +1046,20 @@ export type ChatUsageLimitOverride = {
     mode: UsageLimitMode;
 };
 
+/**
+ * A job, as a caller sees it.
+ */
+export type CheckJobView = {
+    /**
+     * Every target ended, or the job was stopped.
+     */
+    done: boolean;
+    id: string;
+    started_at: string;
+    stopped: boolean;
+    targets: Array<TargetProgress>;
+};
+
 export type CheckModelBody = {
     model: ModelRef;
 };
@@ -942,6 +1091,43 @@ export type CheckProviderRequest = {
 };
 
 /**
+ * What [`check_provider`] answers with a 200.
+ */
+export type CheckProviderResponse = {
+    /**
+     * The error class when `unreachable` is set: a `ProviderErrorKind` wire
+     * code (`network`, `server` or `rate_limit`).
+     */
+    class?: string | null;
+    /**
+     * With `live` set: the provider could not be reached, did not answer in
+     * time, failed on its own side or is limiting requests, so the check says
+     * nothing about the credentials. The app offers to save anyway or try
+     * again. `false` when the credentials were not rejected, and always without
+     * `live`.
+     */
+    unreachable: boolean;
+};
+
+/**
+ * One thing a check can run against.
+ */
+export type CheckTarget = {
+    kind: TargetKind;
+    /**
+     * The model, when the target names one: always for a decision or speech
+     * model; for a chat provider only when a caller asked for a model other
+     * than the one a check would use now.
+     */
+    model?: string | null;
+    /**
+     * The provider id (`versa_azure`, `claude_code`, `baseten_decision`), or
+     * `dictation` for a speech model.
+     */
+    provider: string;
+};
+
+/**
  * One chunk's result in a batch. Exactly one of `decisions` and `error` is
  * set; a failed chunk never fails the batch.
  */
@@ -950,6 +1136,10 @@ export type ChunkOutcome = {
     chunkId: string;
     decisions?: Array<Decision> | null;
     error?: string | null;
+};
+
+export type ClaimSkillNoticesRequest = {
+    surface: NoticeSurface;
 };
 
 export type ClusterMode = 'public' | 'private';
@@ -963,6 +1153,14 @@ export type CodingAgentKind = 'claude_code' | 'codex';
 
 export type CodingAgentStatusResponse = {
     agents: Array<AgentAvailability>;
+};
+
+export type CodingAgentUpdateResponse = {
+    report: UpdateReport;
+    /**
+     * One plain sentence saying what happened.
+     */
+    summary: string;
 };
 
 export type CommandType = 'Builtin' | 'Workflow';
@@ -2472,6 +2670,18 @@ export type DecodeWorkflowResponse = {
     workflow: Workflow;
 };
 
+export type DeleteSkillBackupsRequest = {
+    /**
+     * One backup's name as `GET /skills/updates` lists it; omit to delete
+     * every saved copy of the skill.
+     */
+    backup?: string | null;
+    /**
+     * The install folder name, installed or removed.
+     */
+    id: string;
+};
+
 export type DeleteWorkflowRequest = {
     id: string;
 };
@@ -2497,6 +2707,42 @@ export type DeleteWorkspaceRequest = {
      * The workspace to delete: the connection's own, or nothing is sent.
      */
     workspace_id: string;
+};
+
+/**
+ * Where a target's key would go now. Never a key's value: `key_names` are
+ * names only, and `host` is an address the configuration names.
+ */
+export type Destination = {
+    default: DestinationDefault;
+    /**
+     * The address requests go to, without a scheme (`api.openai.com`), or
+     * `None` for a target that sends nowhere a person names (a coding agent's
+     * own CLI, a speech model).
+     */
+    host?: string | null;
+    /**
+     * The secrets the target sends, by name.
+     */
+    key_names: Array<string>;
+    /**
+     * One plain line, or none: "Sends your key to X, not Y." for an address
+     * that is not the default, or "Sends the key saved for Anthropic." for a
+     * custom provider whose key belongs to another provider.
+     */
+    note?: string | null;
+};
+
+/**
+ * Whether the address a target resolves to is the one its provider declares.
+ */
+export type DestinationDefault = {
+    kind: 'default';
+} | {
+    default_host?: string | null;
+    kind: 'not_default';
+} | {
+    kind: 'no_declared_default';
 };
 
 export type DetectProviderRequest = {
@@ -4153,9 +4399,36 @@ export type HistoryEntry = {
     timestamp: string;
 };
 
+/**
+ * One line of `updates.jsonl`.
+ */
+export type HistoryLine = {
+    /**
+     * The backup this change kept, relative to the backup root.
+     */
+    backup?: string | null;
+    /**
+     * The published digest the run compared against.
+     */
+    digest?: string | null;
+    door?: string | null;
+    from?: VersionDigest;
+    reason?: string | null;
+    registryId?: string | null;
+    result: HistoryResult;
+    skill: string;
+    time: string;
+    to?: VersionDigest;
+};
+
 export type HistoryQuery = {
     limit?: number;
 };
+
+/**
+ * What the history records about one change.
+ */
+export type HistoryResult = 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'restored' | 'kept' | 'heldChanged' | 'heldNewer' | 'waitingForBaam' | 'failed' | 'retired' | 'stopped' | 'resumed';
 
 /**
  * A key this computer read from a server.
@@ -4365,6 +4638,13 @@ export type ImportRequest = {
      * Branch, tag or commit. Overrides a ref in the URL.
      */
     reference?: string | null;
+    /**
+     * A BAAM skill's registry id: its release is fetched from the pinned
+     * address, checked against the digest BAAM publishes, and installed with
+     * a receipt so it is kept up to date. Not combined with `url`,
+     * `filePath` or `planId`.
+     */
+    registryId?: string | null;
     /**
      * `https://github.com/owner/repo`, a `/tree/<ref>` URL, or a direct
      * archive URL on an allowed host.
@@ -4830,6 +5110,14 @@ export type KbTierResponse = {
 
 export type KillJobResponse = {
     message: string;
+};
+
+/**
+ * A row Check all left out, and why.
+ */
+export type LeftOut = {
+    id: string;
+    reason: string;
 };
 
 export type LintBody = {
@@ -5531,6 +5819,27 @@ export type MessageProvenance = {
 
 export type ModelCacheStatus = 'downloaded' | 'partial' | 'not_downloaded';
 
+/**
+ * One check's result: the record every kind shares.
+ */
+export type ModelCheck = {
+    checked_at: string;
+    /**
+     * One sentence naming the setting or command that fixes the first failed
+     * or warned step.
+     */
+    fix?: string | null;
+    /**
+     * The model the check used. A row whose model now differs reads Not
+     * checked.
+     */
+    model?: string | null;
+    outcome: Outcome;
+    started_at: string;
+    steps: Array<StepResult>;
+    target: CheckTarget;
+};
+
 export type ModelConfig = {
     context_limit?: number | null;
     fast_model?: string | null;
@@ -5589,6 +5898,56 @@ export type ModelInfo = {
 export type ModelRef = {
     model: string;
     provider: string;
+};
+
+/**
+ * One row.
+ */
+export type ModelRow = {
+    destination?: Destination | null;
+    display_name: string;
+    /**
+     * The target's id ([`CheckTarget::id`]), which `POST /models/checks` takes.
+     */
+    id: string;
+    institutions?: Array<AffiliationInstitution>;
+    last_check?: ModelCheck | null;
+    /**
+     * Why Check all leaves this row out, when it does.
+     */
+    left_out_of_check_all?: string | null;
+    /**
+     * It runs on this computer.
+     */
+    local: boolean;
+    /**
+     * The model a check would use now. Withheld from a reduced row.
+     */
+    model?: string | null;
+    /**
+     * The names of the required keys that are not saved, for Not set up.
+     */
+    needs_keys?: Array<string>;
+    /**
+     * Private details were withheld from this caller ([`super::reduce_for`]).
+     */
+    reduced?: boolean;
+    state: RowState;
+    target: CheckTarget;
+    tier: ProviderTier;
+    /**
+     * Why a row that was set up still cannot run (a coding agent's CLI that
+     * does not resolve).
+     */
+    unavailable?: string | null;
+};
+
+/**
+ * Every row, in the page's section order: chat providers and coding agents,
+ * then decision models, then speech models.
+ */
+export type ModelStatus = {
+    rows: Array<ModelRow>;
 };
 
 /**
@@ -5781,6 +6140,25 @@ export type NewDevice = {
      */
     fingerprint: string;
 };
+
+/**
+ * What a notice is about.
+ */
+export type NoticeKind = 'changed' | 'failed';
+
+/**
+ * Which surfaces have shown a notice.
+ */
+export type NoticeShown = {
+    desktop?: boolean;
+    served?: boolean;
+    terminal?: boolean;
+};
+
+/**
+ * Which surface shows a notice.
+ */
+export type NoticeSurface = 'desktop' | 'served' | 'terminal';
 
 export type ObserveEvent = {
     /**
@@ -6019,6 +6397,11 @@ export type OrchestrationSnapshot = {
 };
 
 /**
+ * How a check, or one step of it, came out.
+ */
+export type Outcome = 'passed' | 'warning' | 'failed' | 'skipped';
+
+/**
  * The part of an installed package's record the interface needs. The full
  * record lives beside the skills as `biorouter-package.json`; see
  * `crate::agents::skill_package`.
@@ -6124,6 +6507,11 @@ export type PersistedMessage = {
      */
     userVisible: boolean;
 };
+
+/**
+ * What a person can do about a waiting item.
+ */
+export type PersonAction = 'update' | 'switch';
 
 /**
  * A person's decision on a gate that stands (or closed the phase).
@@ -6574,6 +6962,31 @@ export type ProviderAffiliation = {
  */
 export type ProviderAffiliationKind = 'local' | 'institutions' | 'unstated';
 
+/**
+ * The provider line on a provider's credential card: who the key is for and where it goes,
+ * written by the daemon from the provider's registry entry and its configuration, never by
+ * a model.
+ */
+export type ProviderCardLine = {
+    displayName: string;
+    /**
+     * The address the key goes to now, without a scheme.
+     */
+    host?: string | null;
+    /**
+     * The institutions whose agreements cover it, by display name.
+     */
+    institutions?: Array<string>;
+    /**
+     * One plain line when the address is not the provider's default.
+     */
+    note?: string | null;
+    /**
+     * `private` or `public`.
+     */
+    tier: string;
+};
+
 export type ProviderDetails = {
     affiliation?: ProviderAffiliation | null;
     is_configured: boolean;
@@ -6660,6 +7073,17 @@ export type ProviderMetadata = {
      * A list of currently known models with their capabilities
      */
     known_models: Array<ModelInfo>;
+    /**
+     * The provider reads its model list from the account at run time (the
+     * coding-agent CLIs, GitHub Copilot), so `known_models` is only its
+     * fallback. Pickers ask `GET /config/providers/{name}/models` for such a
+     * provider instead of trusting `known_models`, and `biorouter configure`
+     * lists what the account offers.
+     *
+     * A capability, declared by the provider in its own module, so no surface
+     * keeps a list of provider names that read their models live.
+     */
+    live_model_catalogue?: boolean;
     /**
      * Link to the docs where models can be found
      */
@@ -6927,6 +7351,11 @@ export type Receipt = {
     state: string;
 };
 
+/**
+ * How the install folder relates to its release.
+ */
+export type ReceiptShape = 'bundle' | 'single' | 'component';
+
 export type RecoverContinuationAction = 'take_over' | 'abandon';
 
 export type RecoverContinuationRequest = {
@@ -6985,6 +7414,21 @@ export type RemovePackageRequest = {
      * two the Skills pane has always offered a Delete for.
      */
     sourceRoot?: string | null;
+};
+
+/**
+ * A package that was removed, and what its removal kept.
+ */
+export type RemovedPackage = PackageSummary & {
+    /**
+     * The saved copies of the person's own edits, which outlive the skill.
+     * Settings > Skills restores or deletes them.
+     */
+    keptSavedCopies: number;
+    /**
+     * The same in one line for a person, when there are any.
+     */
+    notice?: string | null;
 };
 
 export type Rename = {
@@ -7181,6 +7625,17 @@ export type RestoreResponse = {
     new_commit_sha: string;
 };
 
+export type RestoreSkillBackupRequest = {
+    /**
+     * A backup's name as `GET /skills/updates` lists it; omit for the newest.
+     */
+    backup?: string | null;
+    /**
+     * The install folder name.
+     */
+    id: string;
+};
+
 /**
  * A new file selection for a transfer (`POST /crew/transfers/{id}/resume`), or the cleanup
  * approval for a download's partial file (`DELETE /crew/transfers/{id}`).
@@ -7256,8 +7711,49 @@ export type RevokeFolderAccessRequest = {
 
 export type Role = string;
 
+/**
+ * A row's status chip.
+ */
+export type RowState = 'not_set_up' | 'not_checked' | 'checking' | 'works' | 'limited' | 'needs_attention' | 'signed_out';
+
 export type RunNowResponse = {
     session_id: string;
+};
+
+/**
+ * What a run did.
+ */
+export type RunReport = {
+    /**
+     * The run could act (a live copy, applying allowed).
+     */
+    acted: boolean;
+    /**
+     * Install ids changed by this run.
+     */
+    changed: Array<string>;
+    /**
+     * Skill names whose files changed, for the catalog event.
+     */
+    changedSkills: Array<string>;
+    /**
+     * A chat turn was running, so from there on the run changed nothing: what
+     * it left waits until the turn ends.
+     */
+    deferred?: boolean;
+    /**
+     * Any skill failed to update in this run.
+     */
+    failed: boolean;
+    items: Array<SkillUpdateItem>;
+    /**
+     * The notices this run made that no earlier run had made.
+     */
+    notices?: Array<SkillNotice>;
+    /**
+     * `live`, `lastGood` or `embedded`.
+     */
+    source: string;
 };
 
 /**
@@ -7506,7 +8002,33 @@ export type SecretDestination = {
 } | {
     extensionName: string;
     kind: 'extensionEnv';
+} | {
+    kind: 'provider';
+    line: ProviderCardLine;
+    provider: string;
 };
+
+/**
+ * A provider card field's display hint ([`SecretKeyRequest::hint`]).
+ */
+export type SecretFieldHint = {
+    /**
+     * The default the provider declares, for an address: a surface shows a warning line
+     * while the field names anything else.
+     */
+    defaultValue?: string | null;
+    kind: SecretFieldKind;
+    /**
+     * The value the field starts with: the configured setting, else the provider's default.
+     * Never set on a [`SecretFieldKind::Secret`] field.
+     */
+    value?: string | null;
+};
+
+/**
+ * What kind of field a provider card shows.
+ */
+export type SecretFieldKind = 'secret' | 'setting' | 'address';
 
 /**
  * One credential a [`ActionRequiredData::SecretRequest`] card asks for.
@@ -7516,6 +8038,7 @@ export type SecretKeyRequest = {
      * Optional help text: where to get the value, what format it takes.
      */
     description?: string | null;
+    hint?: SecretFieldHint | null;
     /**
      * The name it is stored under — an env var name, a keyring entry.
      */
@@ -8639,6 +9162,22 @@ export type SidecarStatus = {
 };
 
 /**
+ * Something said once per surface.
+ */
+export type SkillNotice = {
+    createdAt: string;
+    installId: string;
+    /**
+     * `<kind>:<install id>:<published digest>`, so each is said once per
+     * release.
+     */
+    key: string;
+    kind: NoticeKind;
+    shown?: NoticeShown;
+    text: string;
+};
+
+/**
  * One directory skills are discovered under, with its provenance.
  */
 export type SkillRoot = {
@@ -8706,6 +9245,108 @@ export type SkillState = {
     sessionViaBundle: boolean;
 };
 
+/**
+ * What a person's change answers.
+ */
+export type SkillUpdateChangeResponse = {
+    /**
+     * The saved copies deleted, for `backups/delete`.
+     */
+    deleted?: Array<string> | null;
+    overview: SkillUpdatesOverview;
+    report?: RunReport | null;
+    /**
+     * The backup put back, for `restore`.
+     */
+    restored?: string | null;
+};
+
+/**
+ * The answer to a check.
+ */
+export type SkillUpdateCheckResponse = {
+    /**
+     * A turn is running in this daemon and no person asked, so clean updates
+     * apply once it finishes, as the schedule would.
+     */
+    deferred: boolean;
+    overview: SkillUpdatesOverview;
+    report: RunReport;
+    /**
+     * A result under a minute old answered this check.
+     */
+    reused: boolean;
+};
+
+/**
+ * One folder's state after the last run.
+ */
+export type SkillUpdateItem = {
+    action?: PersonAction | null;
+    availableVersion?: string | null;
+    checkedAt: string;
+    /**
+     * The published digest the state was decided against.
+     */
+    digest?: string | null;
+    /**
+     * The folder name in Biorouter's skills root.
+     */
+    installId: string;
+    installedVersion?: string | null;
+    /**
+     * The folder has a valid receipt.
+     */
+    managed: boolean;
+    /**
+     * One sentence for the person, when there is something to say.
+     */
+    reason?: string | null;
+    registryId?: string | null;
+    shape?: ReceiptShape | null;
+    state: UpdateState;
+    updates?: UpdatesMode | null;
+};
+
+export type SkillUpdateSettingsRequest = {
+    /**
+     * The install folder name.
+     */
+    id: string;
+    /**
+     * The person chose to keep their own version of an edited skill. With
+     * `off`, the history records it as kept rather than stopped.
+     */
+    keep?: boolean;
+    updates: UpdatesMode;
+};
+
+/**
+ * Every managed or recognised folder's last state, with its backups and
+ * latest history line.
+ */
+export type SkillUpdateStatus = SkillUpdateItem & {
+    backups: Array<BackupEntry>;
+    latest?: HistoryLine | null;
+};
+
+/**
+ * The status every surface reads. No network.
+ */
+export type SkillUpdatesOverview = {
+    items: Array<SkillUpdateStatus>;
+    lastRun?: string | null;
+    /**
+     * How many items wait for a person.
+     */
+    needsYou: number;
+    /**
+     * Where the last run's declarations came from: `live`, `lastGood` or
+     * `embedded`.
+     */
+    source?: string | null;
+};
+
 export type SlashCommand = {
     command: string;
     command_type: CommandType;
@@ -8763,6 +9404,35 @@ export type StartAgentRequest = {
     workflow_deeplink?: string | null;
     workflow_id?: string | null;
     working_dir: string;
+};
+
+/**
+ * What `POST /models/checks` takes.
+ */
+export type StartChecksRequest = {
+    /**
+     * Check every row Check all offers: every set-up row it does not leave
+     * out. Without private standing, private rows are left out and named in
+     * `left_out`.
+     */
+    all?: boolean;
+    /**
+     * Target ids from `GET /models/status` (`chat/openai`, `agent/claude_code`,
+     * `decision/<provider>/<model>`, `speech/<model>`). A bare provider name
+     * is read as that chat provider.
+     */
+    targets?: Array<string>;
+};
+
+/**
+ * What `POST /models/checks` answers.
+ */
+export type StartChecksResponse = {
+    job: CheckJobView;
+    /**
+     * Rows Check all left out for this caller.
+     */
+    left_out?: Array<LeftOut>;
 };
 
 /**
@@ -8824,6 +9494,24 @@ export type SteerOutcome = 'unanswered';
  * What an accepted steer is waiting behind. See [`AgentEvent::SteerWaiting`].
  */
 export type SteerWaitReason = 'tool' | 'approval' | 'delegation';
+
+/**
+ * One step of a check.
+ */
+export type StepResult = {
+    /**
+     * The error class, a [`ProviderErrorKind`] wire code, when the step failed
+     * for a reason that has one.
+     */
+    class?: string | null;
+    elapsed_ms: number;
+    name: string;
+    outcome: Outcome;
+    /**
+     * One line, Biorouter's own words.
+     */
+    sentence: string;
+};
 
 export type StopAgentRequest = {
     session_id: string;
@@ -8921,6 +9609,12 @@ export type SubmitSecretsRequest = {
      */
     id: string;
     /**
+     * A provider card only: the person pressed **Save anyway** after the provider's
+     * address could not be reached, so the values are saved without the candidate check.
+     * A provider that answered and refused the key is never saved anyway.
+     */
+    saveAnyway?: boolean;
+    /**
      * What the user typed, keyed by the card's key names.
      */
     values?: {
@@ -8999,6 +9693,38 @@ export type SystemNotificationContent = {
 };
 
 export type SystemNotificationType = 'thinkingMessage' | 'inlineMessage';
+
+/**
+ * What kind of model a target is, which decides the steps its check runs.
+ */
+export type TargetKind = 'chat' | 'coding_agent' | 'decision' | 'speech';
+
+/**
+ * Where one target stands within a job.
+ */
+export type TargetPhase = 'queued' | 'waiting' | 'running' | 'done' | 'stopped';
+
+/**
+ * One target of a job, as a caller sees it.
+ */
+export type TargetProgress = {
+    /**
+     * A line about the wait, or about the result: [`WAITING_FOR_CHAT`] or
+     * [`SETTINGS_CHANGED`].
+     */
+    note?: string | null;
+    phase: TargetPhase;
+    result?: ModelCheck | null;
+    /**
+     * The step running now.
+     */
+    step?: string | null;
+    /**
+     * The steps finished so far.
+     */
+    steps?: Array<StepResult>;
+    target: CheckTarget;
+};
 
 export type TextContent = {
     _meta?: {
@@ -9243,6 +9969,32 @@ export type UpdateFromSessionRequest = {
     session_id: string;
 };
 
+/**
+ * What the update did.
+ */
+export type UpdateOutcome = {
+    after: string;
+    before?: string | null;
+    outcome: 'updated';
+} | {
+    outcome: 'unchanged';
+    outputTail: string;
+    version?: string | null;
+} | {
+    exitCode?: number | null;
+    outcome: 'failed';
+    outputTail: string;
+} | {
+    outcome: 'timed_out';
+    outputTail: string;
+} | {
+    outcome: 'cancelled';
+} | {
+    outcome: 'busy';
+} | {
+    outcome: 'not_installed';
+};
+
 export type UpdateProviderRequest = {
     context_limit?: number | null;
     model?: string | null;
@@ -9251,6 +10003,25 @@ export type UpdateProviderRequest = {
         [key: string]: unknown;
     } | null;
     session_id: string;
+};
+
+/**
+ * What a door reports back.
+ */
+export type UpdateReport = {
+    /**
+     * The command, as a person would type it.
+     */
+    command: string;
+    displayName: string;
+    kind: CodingAgentKind;
+    models?: CatalogRead | null;
+    /**
+     * The binary the updater ran as, when it was found.
+     */
+    path?: string | null;
+    providerId: string;
+    result: UpdateOutcome;
 };
 
 export type UpdateScheduleRequest = {
@@ -9276,6 +10047,11 @@ export type UpdateSessionUserWorkflowValuesRequest = {
 export type UpdateSessionUserWorkflowValuesResponse = {
     workflow: Workflow;
 };
+
+/**
+ * Where a skill stands, as every surface shows it.
+ */
+export type UpdateState = 'upToDate' | 'updated' | 'adopted' | 'adoptedUpdated' | 'switched' | 'updateListed' | 'superseded' | 'changedLocally' | 'switchWaiting' | 'newerThanBaam' | 'waitingForBaam' | 'failed' | 'retired' | 'notListed' | 'notInRelease' | 'notTracked' | 'stopped';
 
 /**
  * Body of `PUT /usage/limits`. A field left out keeps what is stored, `null`
@@ -9304,6 +10080,11 @@ export type UpdateWorkingDirRequest = {
     session_id: string;
     working_dir: string;
 };
+
+/**
+ * Whether the engine may update this folder on its own.
+ */
+export type UpdatesMode = 'auto' | 'off';
 
 export type UpsertConfigQuery = {
     /**
@@ -9656,6 +10437,14 @@ export type UsageTotals = {
     turns: number;
 };
 
+/**
+ * A version and archive digest, either side of a replacement.
+ */
+export type VersionDigest = {
+    sha256?: string | null;
+    version?: string | null;
+};
+
 export type Workflow = {
     activities?: Array<string> | null;
     author?: Author | null;
@@ -9949,7 +10738,7 @@ export type SubmitSecretsErrors = {
 
 export type SubmitSecretsResponses = {
     /**
-     * Names of the keys configured, or which required ones are still missing
+     * Names of the keys configured, which required ones are still missing, or, for a provider card, that the provider refused the key (`rejected`) or could not be reached (`unreachable`)
      */
     200: unknown;
 };
@@ -10048,7 +10837,7 @@ export type AgentAddExtensionErrors = {
      */
     401: unknown;
     /**
-     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56)
+     * Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56); or the extension is Model setup or Settings and the request carried no proof it came from the user
      */
     403: unknown;
     /**
@@ -10645,7 +11434,7 @@ export type StartAgentErrors = {
      */
     401: unknown;
     /**
-     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.
+     * The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.
      */
     403: ErrorResponse;
     /**
@@ -10948,6 +11737,75 @@ export type CodingAgentsStatusResponses = {
 
 export type CodingAgentsStatusResponse = CodingAgentsStatusResponses[keyof CodingAgentsStatusResponses];
 
+export type CodingAgentCatalogData = {
+    body?: never;
+    path: {
+        /**
+         * A coding-agent provider (`codex`, `claude_code`) or one of its profiles (`codex@work`)
+         */
+        provider: string;
+    };
+    query?: {
+        /**
+         * Ask the CLI again even when the list Biorouter holds is fresh.
+         */
+        refresh?: boolean;
+    };
+    url: '/coding_agents/{provider}/catalog';
+};
+
+export type CodingAgentCatalogErrors = {
+    /**
+     * Not a coding-agent provider, or one that does not read its list from the CLI
+     */
+    404: unknown;
+    /**
+     * The CLI cannot be started
+     */
+    409: unknown;
+};
+
+export type CodingAgentCatalogResponses = {
+    /**
+     * The models the CLI offers, where the list came from and why
+     */
+    200: CatalogRead;
+};
+
+export type CodingAgentCatalogResponse = CodingAgentCatalogResponses[keyof CodingAgentCatalogResponses];
+
+export type CodingAgentUpdateData = {
+    body?: never;
+    path: {
+        /**
+         * The coding-agent provider whose CLI to update (`codex`, `claude_code`; a profile updates the same CLI)
+         */
+        provider: string;
+    };
+    query?: never;
+    url: '/coding_agents/{provider}/update';
+};
+
+export type CodingAgentUpdateErrors = {
+    /**
+     * The user-action proof is required
+     */
+    403: unknown;
+    /**
+     * Not a coding-agent provider
+     */
+    404: unknown;
+};
+
+export type CodingAgentUpdateResponses = {
+    /**
+     * What the vendor's updater did, and the model list read after it
+     */
+    200: CodingAgentUpdateResponse;
+};
+
+export type CodingAgentUpdateResponse2 = CodingAgentUpdateResponses[keyof CodingAgentUpdateResponses];
+
 export type ReadAllConfigData = {
     body?: never;
     path?: never;
@@ -11011,10 +11869,12 @@ export type CheckProviderErrors = {
 
 export type CheckProviderResponses = {
     /**
-     * The provider could be built, and with `live` set its credentials were not rejected
+     * The provider could be built, and with `live` set its credentials were not rejected. `unreachable` says the provider gave no usable answer
      */
-    200: unknown;
+    200: CheckProviderResponse;
 };
+
+export type CheckProviderResponse2 = CheckProviderResponses[keyof CheckProviderResponses];
 
 export type CreateCustomProviderData = {
     body: UpdateCustomProviderRequest;
@@ -16695,6 +17555,109 @@ export type MemoryInventoryResponses = {
 
 export type MemoryInventoryResponse2 = MemoryInventoryResponses[keyof MemoryInventoryResponses];
 
+export type StartChecksData = {
+    body: StartChecksRequest;
+    path?: never;
+    query?: never;
+    url: '/models/checks';
+};
+
+export type StartChecksErrors = {
+    /**
+     * No target named, or an id that names no kind of target. Plain text
+     */
+    400: unknown;
+    /**
+     * The request carried neither the user-action proof nor the served person's (SD-22), or it named a private target and the caller has no private standing. Plain text naming where the check can run. Nothing was started
+     */
+    403: unknown;
+};
+
+export type StartChecksResponses = {
+    /**
+     * The check started; poll `GET /models/checks/{id}`
+     */
+    200: StartChecksResponse;
+};
+
+export type StartChecksResponse2 = StartChecksResponses[keyof StartChecksResponses];
+
+export type CheckJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job id from POST /models/checks
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/models/checks/{id}';
+};
+
+export type CheckJobErrors = {
+    /**
+     * No such job
+     */
+    404: unknown;
+};
+
+export type CheckJobResponses = {
+    /**
+     * The job's progress and results, private targets reduced for a caller without private standing
+     */
+    200: CheckJobView;
+};
+
+export type CheckJobResponse = CheckJobResponses[keyof CheckJobResponses];
+
+export type CancelCheckJobData = {
+    body?: never;
+    path: {
+        /**
+         * Job id from POST /models/checks
+         */
+        id: string;
+    };
+    query?: never;
+    url: '/models/checks/{id}/cancel';
+};
+
+export type CancelCheckJobErrors = {
+    /**
+     * The same refusal starting this check would get. Plain text. Nothing was stopped
+     */
+    403: unknown;
+    /**
+     * No such job
+     */
+    404: unknown;
+};
+
+export type CancelCheckJobResponses = {
+    /**
+     * This job stopped waiting; a target no other job waits on was stopped, and nothing it found is kept
+     */
+    200: CheckJobView;
+};
+
+export type CancelCheckJobResponse = CancelCheckJobResponses[keyof CancelCheckJobResponses];
+
+export type ModelsStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/models/status';
+};
+
+export type ModelsStatusResponses = {
+    /**
+     * Every chat provider, coding agent, decision model and speech model: whether it is set up, where its key goes and its last check. Never a value. A private row is reduced (address, model, step sentences and fix withheld) for a caller without private standing
+     */
+    200: ModelStatus;
+};
+
+export type ModelsStatusResponse = ModelsStatusResponses[keyof ModelsStatusResponses];
+
 export type OllamaContextWindowData = {
     body?: never;
     path?: never;
@@ -18877,7 +19840,7 @@ export type RemoveSkillPackageResponses = {
     /**
      * Removed
      */
-    200: PackageSummary;
+    200: RemovedPackage;
 };
 
 export type RemoveSkillPackageResponse = RemoveSkillPackageResponses[keyof RemoveSkillPackageResponses];
@@ -18957,6 +19920,299 @@ export type SetSessionSkillsResponses = {
 };
 
 export type SetSessionSkillsResponse = SetSessionSkillsResponses[keyof SetSessionSkillsResponses];
+
+export type SkillUpdatesStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/skills/updates';
+};
+
+export type SkillUpdatesStatusErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdatesStatusResponses = {
+    /**
+     * Where each BAAM skill's updates stand
+     */
+    200: SkillUpdatesOverview;
+};
+
+export type SkillUpdatesStatusResponse = SkillUpdatesStatusResponses[keyof SkillUpdatesStatusResponses];
+
+export type ApplySkillUpdatesData = {
+    body: ApplySkillUpdatesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/apply';
+};
+
+export type ApplySkillUpdatesErrors = {
+    /**
+     * BAAM's listing could not be reached, or the update failed
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type ApplySkillUpdatesResponses = {
+    /**
+     * Applied
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type ApplySkillUpdatesResponse = ApplySkillUpdatesResponses[keyof ApplySkillUpdatesResponses];
+
+export type DeleteSkillBackupsData = {
+    body: DeleteSkillBackupsRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/backups/delete';
+};
+
+export type DeleteSkillBackupsErrors = {
+    /**
+     * No such saved copy
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type DeleteSkillBackupsResponses = {
+    /**
+     * Deleted
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type DeleteSkillBackupsResponse = DeleteSkillBackupsResponses[keyof DeleteSkillBackupsResponses];
+
+export type CheckSkillUpdatesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/check';
+};
+
+export type CheckSkillUpdatesErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Another Biorouter is updating skills
+     */
+    409: unknown;
+};
+
+export type CheckSkillUpdatesResponses = {
+    /**
+     * Checked
+     */
+    200: SkillUpdateCheckResponse;
+};
+
+export type CheckSkillUpdatesResponse = CheckSkillUpdatesResponses[keyof CheckSkillUpdatesResponses];
+
+export type SkillUpdateHistoryData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * One skill's install folder name; omit for every skill.
+         */
+        skill?: string | null;
+    };
+    url: '/skills/updates/history';
+};
+
+export type SkillUpdateHistoryErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdateHistoryResponses = {
+    /**
+     * The history, newest first
+     */
+    200: Array<HistoryLine>;
+};
+
+export type SkillUpdateHistoryResponse = SkillUpdateHistoryResponses[keyof SkillUpdateHistoryResponses];
+
+export type SkillUpdateNoticesData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * `desktop`, `served` or `terminal`.
+         */
+        surface: NoticeSurface;
+    };
+    url: '/skills/updates/notices';
+};
+
+export type SkillUpdateNoticesErrors = {
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+};
+
+export type SkillUpdateNoticesResponses = {
+    /**
+     * Notices not yet shown there
+     */
+    200: Array<SkillNotice>;
+};
+
+export type SkillUpdateNoticesResponse = SkillUpdateNoticesResponses[keyof SkillUpdateNoticesResponses];
+
+export type ClaimSkillUpdateNoticesData = {
+    body: ClaimSkillNoticesRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/notices/claim';
+};
+
+export type ClaimSkillUpdateNoticesErrors = {
+    /**
+     * Not a surface this route claims for
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+};
+
+export type ClaimSkillUpdateNoticesResponses = {
+    /**
+     * The notices to show now
+     */
+    200: Array<SkillNotice>;
+};
+
+export type ClaimSkillUpdateNoticesResponse = ClaimSkillUpdateNoticesResponses[keyof ClaimSkillUpdateNoticesResponses];
+
+export type RestoreSkillBackupData = {
+    body: RestoreSkillBackupRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/restore';
+};
+
+export type RestoreSkillBackupErrors = {
+    /**
+     * No such backup
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type RestoreSkillBackupResponses = {
+    /**
+     * Restored
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type RestoreSkillBackupResponse = RestoreSkillBackupResponses[keyof RestoreSkillBackupResponses];
+
+export type SetSkillUpdateSettingsData = {
+    body: SkillUpdateSettingsRequest;
+    path?: never;
+    query?: never;
+    url: '/skills/updates/settings';
+};
+
+export type SetSkillUpdateSettingsErrors = {
+    /**
+     * Nothing to stop or resume
+     */
+    400: unknown;
+    /**
+     * Unauthorized - invalid or missing secret key
+     */
+    401: unknown;
+    /**
+     * Needs the person at Biorouter (body = plain text)
+     */
+    403: unknown;
+    /**
+     * Not a skill Biorouter tracks from BAAM
+     */
+    404: unknown;
+    /**
+     * The skill is being updated right now
+     */
+    409: unknown;
+};
+
+export type SetSkillUpdateSettingsResponses = {
+    /**
+     * Saved
+     */
+    200: SkillUpdateChangeResponse;
+};
+
+export type SetSkillUpdateSettingsResponse = SetSkillUpdateSettingsResponses[keyof SetSkillUpdateSettingsResponses];
 
 export type StatusData = {
     body?: never;

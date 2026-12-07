@@ -145,3 +145,59 @@ export function resolveSettingsDeepLink(
   }
   return null;
 }
+
+/**
+ * The Models page's own sections, which Settings never held, by the key a link names them with.
+ * The settings registry names these keys too (`sections` in `registry.json`), so a chat can point
+ * a person at one.
+ */
+export const MODELS_PAGE_SECTIONS = {
+  chatModels: 'models-chat-models',
+  decisionModels: 'models-decision-models',
+} as const;
+
+/**
+ * The Models page (`/models`, models page design PR 2): the default model rows, local models and
+ * speech models moved there from the Models tab, and kept their DOM ids, so every deep-link key
+ * that named one still lands on it. {@link MODELS_PAGE_SECTIONS} are the page's own. Settings' Models tab keeps only the link to the page and the
+ * danger zone (`modelsDangerZone`, which is NOT here and stays in Settings).
+ *
+ * ⚠ Every key here is a key callers pass (see {@link SETTINGS_DEEP_LINKS}). Never drop
+ * one: a link to Settings with one of these keys is redirected by `SettingsRoute` (App.tsx) to
+ * {@link modelsPageRedirect}'s answer.
+ */
+export const MODELS_PAGE_LINKS: Readonly<Record<string, string | null>> = {
+  /** The old Models tab itself: the top of the page. */
+  models: null,
+  ...MODELS_PAGE_SECTIONS,
+  defaultModel: SETTINGS_SECTIONS.defaultModel.id,
+  localModels: SETTINGS_SECTIONS.localModels.id,
+  dictation: SETTINGS_SECTIONS.dictation.id,
+  dictionary: SETTINGS_SECTIONS.dictionary.id,
+  'dictation-history': SETTINGS_GROUPS['dictation-history'].id,
+};
+
+function isModelsPageKey(section: string): boolean {
+  return Object.prototype.hasOwnProperty.call(MODELS_PAGE_LINKS, section);
+}
+
+/**
+ * Where a Settings deep link goes now that its section lives on the Models page: `/models` for
+ * the old tab, `/models?section=<key>` for a section on it, or `null` for every key that still
+ * lands in Settings (the danger zone, the Chat and App tabs).
+ */
+export function modelsPageRedirect(section: string | null | undefined): string | null {
+  if (!section || !isModelsPageKey(section)) return null;
+  return MODELS_PAGE_LINKS[section] === null
+    ? '/models'
+    : `/models?section=${encodeURIComponent(section)}`;
+}
+
+/**
+ * The DOM id a `/models?section=<key>` link scrolls to and highlights on the Models page, or
+ * `null` for the top of the page and for a key the page does not hold.
+ */
+export function resolveModelsPageSection(section: string | null | undefined): string | null {
+  if (!section || !isModelsPageKey(section)) return null;
+  return MODELS_PAGE_LINKS[section];
+}

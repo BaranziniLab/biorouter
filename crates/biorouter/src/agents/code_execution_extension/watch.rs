@@ -434,7 +434,7 @@ impl WatchHost for LiveHost {
             return false;
         }
         match self.agent(session_id).await {
-            Some(agent) => mode_requires_approval(agent.config.biorouter_mode),
+            Some(agent) => mode_requires_approval(agent.mode()),
             None => true,
         }
     }
@@ -622,9 +622,15 @@ async fn background_check(
     stop: &CancellationToken,
 ) -> Option<CheckReading> {
     let (cap, manager) = host.check_context(&spec.session_id).await?;
-    if let Err(refusal) =
-        CodeExecutionClient::boundary_check(cap, &spec.session_id, &spec.plan.tool, &spec.admitted)
-            .await
+    let weak = Arc::downgrade(&manager);
+    if let Err(refusal) = CodeExecutionClient::boundary_check(
+        cap,
+        &spec.session_id,
+        &spec.plan.tool,
+        &spec.admitted,
+        Some(&weak),
+    )
+    .await
     {
         return Some(CheckReading {
             value: Err(refusal.error),
@@ -635,7 +641,6 @@ async fn background_check(
     // The executed-call records of a background check have no tool result to
     // ride on, so they are collected and dropped.
     let collected = Arc::new(Mutex::new(CollectedArtifacts::default()));
-    let weak = Arc::downgrade(&manager);
     let (value, reading) = CodeExecutionClient::dispatch_and_record(
         &spec.session_id,
         cap,

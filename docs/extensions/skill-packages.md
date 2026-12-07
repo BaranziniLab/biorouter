@@ -220,6 +220,37 @@ A duplicate component name is **fatal**, not a warning: a skill's identity is it
 frontmatter `name`, so of two components declaring `same-name` one would
 permanently shadow the other, silently.
 
+### One function writes, under one lease
+
+Every write to Biorouter's skills root goes through `install::install_in`: an
+import from any of the five callers, an automatic update, a switch to a
+replacement, a restore from a backup and a receipt written in place. It holds a
+per-folder lease (`skill_package/lease.rs`, an `fs2` lock beside the root) from
+the moment it looks at the destination until the swap is done, and removal
+takes the same lease, so an update and a person's remove of the same folder can
+never interleave. An install waits up to 10 seconds for the lease, which is why
+the HTTP route and the agent call it on a blocking thread. `install_in` also
+takes what the caller expects to find (`Expect::Receipt`, `Expect::Unmanaged`,
+`Expect::Absent` or `Expect::Anything`) and refuses with `InstallRefusal` when
+the folder changed since the caller looked. The replaced folder is kept as a
+backup under `skill-backups` beside the root when the caller asks for one, which
+an ordinary install into Biorouter's root does (reason `replaced`). See
+[Automatic updates for BAAM skills](skill-updates.md#applying-an-update).
+
+### A BAAM install carries a receipt
+
+A plan may carry a BAAM origin (`ImportPlan.baam`), and then `install_in` writes
+`.biorouter-receipt.json` into the install folder, last, with `create_new`. An
+install by registry id (`POST /skills/packages/install` with `registryId`, the
+Browse skills dialog, the agent's marketplace install) downloads only the
+pinned release address and checks the archive's SHA-256 against the digest BAAM
+publishes before the archive is opened. Every other source gets a receipt only
+when its archive's digest equals the published one for the id it plans as
+(`baam::recognise_by_digest`). The importer strips any file whose folded name is
+`.biorouter-receipt.json` from every package, so a package cannot bring its own.
+The receipt is what lets the update engine keep the skill current; a folder
+without one is never touched by it.
+
 ## Where a package may come from
 
 `ALLOWED_HOSTS` in `source.rs` — `biorouter.ucsf.edu`, `github.com`,
@@ -273,5 +304,6 @@ the size limit with files no skill uses (see "How large a source may be").
 ## Related documentation
 
 - [The skill catalog](skill-catalog.md) — what happens after an install: discovery, enablement, and per-chat state
+- [Automatic updates for BAAM skills](skill-updates.md) — the receipt a BAAM install writes, the lease every write holds, backups, and how those skills stay current
 - [Skills capability](built-in/skills.md) — the user-facing guide to skills
 - [Extensions, skills, and MCP agents](extensions-and-skills-guide.md) — the other things that can be installed

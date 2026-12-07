@@ -1,5 +1,5 @@
 /*
- * Settings > Models > Speech models (DD-66, PR-18). The rows reuse the Local models pattern in
+ * Models > Speech models (DD-66, PR-18). The rows reuse the Local models pattern in
  * `models.css` (`.br-local-model-actions`, `.br-local-model-busy`, `.br-local-model-installed`);
  * what is here is only what that section has no use for. Authored rather than new Tailwind
  * strings, for the reason `models.css` gives: a newly written utility can silently fail to

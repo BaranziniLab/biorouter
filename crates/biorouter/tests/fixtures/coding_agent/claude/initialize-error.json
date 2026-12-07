@@ -1,0 +1,9 @@
+{
+  "type": "control_response",
+  "response": {
+    "subtype": "error",
+    "request_id": "probe-3",
+    "error": "Unsupported control request subtype: biorouter_unknown_subtype",
+    "error_code": "unsupported_request"
+  }
+}

@@ -1,10 +1,13 @@
 // @vitest-environment node
 /**
- * The Models tab's rows, measured in a real layout engine (codex simplicity redesign, spec 3.13
- * and 5.7).
+ * The model rows, measured in a real layout engine (codex simplicity redesign, spec 3.13 and 5.7).
+ * They were Settings' Models tab; the default model rows (now the Models page's In use
+ * section), the local models and the speech models moved to the Models page unchanged (models page
+ * design PR 2), and the danger zone stayed in Settings. They are measured here as the tab laid them
+ * out, one section under the next, because their geometry did not move with them.
  *
  * jsdom lays nothing out and runs no CSS, so a component test can only say "this class is on this
- * node". The acceptance numbers for the tab are geometry: every Default model and Danger zone row
+ * node". The acceptance numbers for the rows are geometry: every Default model and Danger zone row
  * is one 40px line, a local model is two lines and 56px (a name over one facts line), the Local
  * models header stays the 24px every section header is (the 28px refresh button reaches into the
  * row padding instead of growing it), every trailing control (Change…, Reset…, Install and
@@ -16,7 +19,7 @@
  * View info gives focus back to the row's `⋯` on Escape (V4-03), and a right-click and mouse pick
  * opens it with focus on a body that draws no ring (V4-04).
  *
- * The real `ModelsSection` is bundled with esbuild (the daemon, config, toast and Ollama
+ * The real sections are bundled with esbuild (the daemon, config, toast and Ollama
  * dependencies stubbed), rendered by React in Chromium, and styled by the authored
  * `@ws WS-PRIMITIVES` blocks of `styles/main.css` plus `models.css`, with the token values read
  * from that file. Tailwind is not run, so only the utilities the measured boxes depend on are
@@ -28,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { build, type Plugin } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { withEveryApiExport } from '../../../test/browserApiStub';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const MAIN_CSS = readFileSync(resolve(here, '../../../styles/main.css'), 'utf8');
@@ -284,7 +288,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
   { filter: /\/SwitchModelModal$/, contents: `export const SwitchModelModal = () => null;` },
   {
     filter: /\/api$/,
-    contents: `
+    contents: withEveryApiExport(`
       const status = ${JSON.stringify(STATUS)};
       export const llamacppStatus = async () => ({ data: status });
       export const llamacppEnsure = async () => ({ data: status });
@@ -292,7 +296,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
       export const llamacppDelete = async () => ({ data: { deleted_fallback_cache: false, status } });
       export const getDictationHistorySettings = async () => ({ response: { ok: false, status: 404 } });
       export const changeDictationHistorySettings = async () => ({ response: { ok: false, status: 404 } });
-    `,
+    `),
   },
   {
     filter: /\/toasts$/,
@@ -318,7 +322,9 @@ const stubPlugin: Plugin = {
     for (const { filter, contents } of STUBS) {
       b.onResolve({ filter }, (args) =>
         // Only the specifiers the components under test import; the stub files do not exist.
-        args.importer.includes('/settings/') || args.importer.includes('/privacy/')
+        args.importer.includes('/settings/') ||
+        args.importer.includes('/privacy/') ||
+        args.importer.includes('/components/models/')
           ? { path: args.path, namespace: 'stub', pluginData: contents }
           : undefined
       );
@@ -335,7 +341,11 @@ const stubPlugin: Plugin = {
 const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import ModelsSection from './ModelsSection';
+import InUseSection from '../../models/InUseSection';
+import LocalModelInventory from './LocalModelInventory';
+import SpeechModelSection from './SpeechModelSection';
+import ResetProviderSection from '../reset_provider/ResetProviderSection';
+import { SettingSection } from '../../ui/setting-row';
 
 // The desktop bridge the Speech models folder row asks for its Show in Finder.
 (window as unknown as { electron: object }).electron = {
@@ -345,7 +355,14 @@ import ModelsSection from './ModelsSection';
 
 createRoot(document.getElementById('root')!).render(
   <div style={{ width: 712, padding: 16 }}>
-    <ModelsSection setView={() => {}} />
+    <section id="models">
+      <InUseSection setView={() => {}} />
+      <LocalModelInventory />
+      <SpeechModelSection />
+      <SettingSection id="settings-models-danger-zone" title="Danger zone">
+        <ResetProviderSection setView={() => {}} />
+      </SettingSection>
+    </section>
   </div>
 );
 `;
@@ -367,7 +384,7 @@ const near = (actual: number, expected: number, what: string) =>
     EPSILON
   );
 
-describe('the Models tab rows in a real layout engine (spec 3.13, 5.7)', () => {
+describe('the model rows in a real layout engine (spec 3.13, 5.7)', () => {
   let browser: Browser | null = null;
   let script = '';
   let css = '';
@@ -420,7 +437,7 @@ describe('the Models tab rows in a real layout engine (spec 3.13, 5.7)', () => {
       }));
     }, section);
 
-  it('draws the Model row’s value in the first commit and every frame after it, never a skeleton bar (V4-R7-1)', async (ctx) => {
+  it('draws the New chats row’s value in the first commit and every frame after it, never a skeleton bar (V4-R7-1)', async (ctx) => {
     if (!browser) return ctx.skip();
     // A tab switch mounts the section at once, and the daemon's two config reads land 100 to
     // 250 ms later. Here they land 600 ms later, so everything before that is the app's own.
@@ -471,7 +488,7 @@ describe('the Models tab rows in a real layout engine (spec 3.13, 5.7)', () => {
       const probe = await tab.evaluate(() => (window as unknown as { __probe: Probe }).__probe);
       const WORDS = 'GPT-5.6 Sol · Versa Azure';
 
-      // The first commit that has the Model row already holds the words and no skeleton.
+      // The first commit that has the New chats row already holds the words and no skeleton.
       const commits = probe.commits.slice(probe.commits.findIndex((sample) => sample.hasRow));
       expect(commits.length).toBeGreaterThan(0);
       expect(commits[0].pulse, 'a skeleton in the first commit').toBe(false);
@@ -494,18 +511,18 @@ describe('the Models tab rows in a real layout engine (spec 3.13, 5.7)', () => {
     }
   });
 
-  it('draws the Model, Default worker model, Crew tasks, Providers and Reset rows as one 40px line each', async (ctx) => {
+  it('draws the New chats, Default worker model, Crew tasks and Reset rows as one 40px line each', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
       const model = await rowsOf(tab, 'settings-default-model');
       // The default worker model (subagents) and Crew tasks (Crew design OW-11) sit under the
       // model new chats start on, which each follows until a model of its own is chosen.
+      // No Providers row: the Models page's Chat models section is the provider catalog itself.
       expect(model.map((row) => row.label)).toEqual([
-        'Model',
+        'New chats',
         'Default worker model',
         'Crew tasks',
-        'Providers',
       ]);
       for (const row of model) near(row.height, 40, `${row.label} row`);
       const danger = await rowsOf(tab, 'settings-models-danger-zone');

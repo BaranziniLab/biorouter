@@ -79,6 +79,12 @@ pub enum CatalogEntryChange {
     Updated,
     Enabled,
     Disabled,
+    /// A BAAM skill's update waits for a person, because they changed their
+    /// copy (docs/extensions/skill-updates.md). The row's id is the install
+    /// folder's name.
+    UpdateAvailable,
+    /// A BAAM skill's update failed in a way the person should know about.
+    UpdateFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -135,6 +141,13 @@ pub struct CatalogChanged {
     /// is stale after it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_id: Option<String>,
+    /// Model setup changed: a provider, decision or speech model setting was
+    /// written, or a local model was downloaded, installed or deleted. The
+    /// Models page, the composer's model menu and Settings re-read
+    /// `GET /models/status` on it. Published by `model_setup` (the Config write
+    /// observer and `model_setup::changed`), never with a key's value.
+    #[serde(default)]
+    pub models: bool,
 }
 
 /// What a client gets back from a poll.
@@ -235,6 +248,7 @@ impl CatalogEvents {
             extensions,
             skills,
             session_id,
+            models: false,
         };
         debug!(
             "catalog revision {revision}: {:?}, {} extension change(s)",
@@ -268,8 +282,38 @@ impl CatalogEvents {
             extensions: Vec::new(),
             skills: Vec::new(),
             session_id: Some(session_id.into()),
+            models: false,
         };
         debug!("catalog revision {revision}: session attachment state changed");
+        {
+            let mut buffer = self.buffer();
+            buffer.changes.push(change);
+            if buffer.changes.len() > BUFFER {
+                let dropped = buffer.changes.remove(0);
+                buffer.oldest = dropped.revision + 1;
+            } else if buffer.oldest == 0 {
+                buffer.oldest = revision;
+            }
+        }
+        self.notify.notify_waiters();
+        revision
+    }
+
+    /// Model setup changed (see [`CatalogChanged::models`]). Like
+    /// [`Self::publish_session_refresh`], it bypasses [`Self::publish`]'s
+    /// empty-change guard: the extension and skill inventory is unchanged, and
+    /// the models flag is the change.
+    pub fn publish_models_changed(&self) -> u64 {
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let change = CatalogChanged {
+            revision,
+            reason: CatalogChangeReason::Update,
+            extensions: Vec::new(),
+            skills: Vec::new(),
+            session_id: None,
+            models: true,
+        };
+        debug!("catalog revision {revision}: model setup changed");
         {
             let mut buffer = self.buffer();
             buffer.changes.push(change);
@@ -306,6 +350,16 @@ impl CatalogEvents {
             (CatalogChangeReason::Install, CatalogEntryChange::Added)
         };
         self.publish(reason, Vec::new(), skill_rows(skills, change), session_id)
+    }
+
+    /// A skill update run made notices for a person: `changed` names install
+    /// folders held because the person changed them, `failed` those whose
+    /// update failed. A surface that sees these rows claims its notices
+    /// (`POST /skills/updates/notices/claim`), so each is shown once there.
+    pub fn publish_skill_updates_waiting(&self, changed: &[String], failed: &[String]) -> u64 {
+        let mut rows = skill_rows(changed, CatalogEntryChange::UpdateAvailable);
+        rows.extend(skill_rows(failed, CatalogEntryChange::UpdateFailed));
+        self.publish(CatalogChangeReason::Update, Vec::new(), rows, None)
     }
 
     /// A skill package left the disk. `skills` names what went with it — its

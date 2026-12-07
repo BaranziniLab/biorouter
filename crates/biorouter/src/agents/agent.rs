@@ -56,7 +56,7 @@ use crate::agents::types::SessionConfig;
 use crate::agents::types::{FrontendTool, SharedProvider, ToolResultReceiver};
 use crate::checkpoint::{CheckpointConfig, CheckpointKind, CheckpointManager};
 use crate::config::permission::PermissionManager;
-use crate::config::{BioRouterMode, Config};
+use crate::config::{BioRouterMode, Config, ModeCell};
 use crate::context_mgmt::{
     check_if_compaction_needed, compact_messages, compact_messages_with_recovery,
     overflow_recovery_for_attempt, session_auto_compact_threshold,
@@ -788,7 +788,6 @@ pub struct ReplyContext {
     pub tools: Vec<Tool>,
     pub toolshim_tools: Vec<Tool>,
     pub system_prompt: String,
-    pub biorouter_mode: BioRouterMode,
     bridge_plan: Option<CodingAgentBridgePlan>,
     /// The transcript as it stood before the turn started — the snapshot the retry
     /// path restores from. A `Conversation` (not a `Vec<Message>`) so taking it is
@@ -1345,6 +1344,8 @@ const CODING_AGENT_BRIDGE_ALLOWED_SKILLS_TOOLS: &[&str] = &[
     "skills__importSkillPackage",
     "skills__removeSkillPackage",
     "skills__setSkillEnabled",
+    "skills__checkSkillUpdates",
+    "skills__updateSkills",
 ];
 
 const CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS: &[&str] = &[
@@ -1354,6 +1355,12 @@ const CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS: &[&str] = &[
     "extensionmanager__install_extension",
     "extensionmanager__delete_extension_package",
     "extensionmanager__remove_extension",
+    // A Claude Code or Codex chat may ask for its own CLI to be updated. The
+    // tool parks its proof-backed card on Biorouter's side after the call
+    // arrives, so neither the child's own approval nor its bypass mode can
+    // stand in for the person (`bridge.rs`,
+    // `update_bridge_cannot_approve_a_cli_update_without_a_person`).
+    "extensionmanager__update_coding_agent_cli",
 ];
 
 // Every Crew tool, by the owner's rulings: D3 (2026-11-06) gave a Claude Code or Codex chat
@@ -1378,6 +1385,25 @@ const CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS: &[&str] = &[
     "crew__change",
     "crew__connections",
     "crew__request",
+];
+
+// Model setup and Settings, as Crew's person tools: the list says only what may cross; the
+// chat's own roster decides what does (`person_tools::offer`), and both tools come only from
+// that roster, never from the registry (`person_tools::comes_only_from_the_chats_roster`).
+// Every change runs on Biorouter's side behind its own card. Settings lists no tool until its
+// host lands (agent-settings S5).
+//
+// By identity, like every policy here: a row takes effect only while the chat holds the trusted
+// built-in client itself (`ExtensionManager::is_bundled_target_enabled`). A person's own
+// extension keyed `models` or `settings` never uses it; its tools cross as any extension's do
+// (`enabled_coding_agent_bridge_extension_targets`).
+const CODING_AGENT_BRIDGE_ALLOWED_MODELS_TOOLS: &[&str] = &[
+    crate::agents::models_extension::READ_TOOL,
+    crate::agents::models_extension::CHANGE_TOOL,
+];
+const CODING_AGENT_BRIDGE_ALLOWED_SETTINGS_TOOLS: &[&str] = &[
+    crate::agents::settings_extension::READ_TOOL,
+    crate::agents::settings_extension::CHANGE_TOOL,
 ];
 
 const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
@@ -1460,6 +1486,16 @@ const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
         capability_name: "Crew",
         target_name: "crew",
         tools: CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS,
+    },
+    CodingAgentBridgePolicy {
+        capability_name: crate::agents::models_extension::LABEL,
+        target_name: crate::agents::models_extension::EXTENSION_NAME,
+        tools: CODING_AGENT_BRIDGE_ALLOWED_MODELS_TOOLS,
+    },
+    CodingAgentBridgePolicy {
+        capability_name: crate::agents::settings_extension::LABEL,
+        target_name: crate::agents::settings_extension::EXTENSION_NAME,
+        tools: CODING_AGENT_BRIDGE_ALLOWED_SETTINGS_TOOLS,
     },
 ];
 
@@ -4592,7 +4628,15 @@ pub struct AgentConfig {
     pub session_manager: Arc<SessionManager>,
     pub permission_manager: Arc<PermissionManager>,
     pub scheduler_service: Option<Arc<dyn SchedulerTrait>>,
-    pub biorouter_mode: BioRouterMode,
+    /// The approval mode this agent enforces. Read from the configuration once,
+    /// by whoever built the config, and changed afterwards only by
+    /// [`Agent::set_mode`]. Every tool call, and the system prompt, reads it
+    /// here at that moment; see [`ModeCell`] for why a clone is a copy.
+    ///
+    /// Crate-private: another crate reads it with [`Agent::mode`] and changes
+    /// it with [`Agent::set_mode`], the door that also tells Copilot and the
+    /// Browser.
+    pub(crate) biorouter_mode: ModeCell,
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
@@ -4620,7 +4664,7 @@ impl AgentConfig {
             session_manager,
             permission_manager,
             scheduler_service,
-            biorouter_mode,
+            biorouter_mode: ModeCell::new(biorouter_mode),
             allow_project_hooks: None,
         }
     }
@@ -6881,6 +6925,62 @@ impl Agent {
         self.folds_decision_axes.load(Ordering::SeqCst)
     }
 
+    /// The approval mode this agent enforces right now.
+    pub fn mode(&self) -> BioRouterMode {
+        self.config.biorouter_mode.get()
+    }
+
+    /// Change the approval mode this chat enforces, from its next tool call.
+    ///
+    /// Sets [`AgentConfig::biorouter_mode`], which the reply loop samples once
+    /// per tool batch and the coding-agent bridge and a script's call judge
+    /// sample once per call, and tells Biorouter Copilot and the Biorouter
+    /// Browser, which revoke every grant on a move to Chat mode. The next system
+    /// prompt this agent builds names the new mode too.
+    ///
+    /// It writes no configuration and reaches no other chat: a caller that also
+    /// wants new chats, scheduled runs and background watches to follow writes
+    /// `BIOROUTER_MODE` as well (see `every_reader_of_the_approval_mode_is_classified`
+    /// for what each reader of that key does with a change). Writing the key
+    /// also moves the desktop's file preview allowlist in every window, which
+    /// this call alone never does. Returns the mode it replaced.
+    ///
+    /// The only door: shipped code sets the cell nowhere else
+    /// (`only_agent_set_mode_changes_an_agents_mode`).
+    pub fn set_mode(&self, mode: BioRouterMode) -> BioRouterMode {
+        let previous = self.config.biorouter_mode.replace_mode(mode);
+        self.extension_manager.computer_use.set_mode(mode);
+        self.extension_manager.browser_use.set_mode(mode);
+        if previous != mode {
+            tracing::info!(from = ?previous, to = ?mode, "approval mode changed for this chat");
+        }
+        previous
+    }
+
+    /// The judge for the calls a Code Execution script makes in `session`, in
+    /// this agent's own inspector stack and its live mode.
+    ///
+    /// The one construction for an agent's scripts: `dispatch_tool_call` builds
+    /// it for an `execute_code` call and a direct background job
+    /// (`background_tool_job::direct`) for the job it starts. It holds a
+    /// [`crate::config::ModeHandle`], not the mode as it stands now, so a
+    /// [`Self::set_mode`] made while the script runs reaches its next call
+    /// (`a_mode_change_made_while_a_script_runs_reaches_its_next_call`).
+    pub(crate) fn script_call_gate(
+        &self,
+        session: &Session,
+    ) -> super::script_call_gate::ScriptCallGate {
+        super::script_call_gate::ScriptCallGate::new(
+            Arc::clone(&self.tool_inspection_manager),
+            self.config.biorouter_mode.handle(),
+            session.clone(),
+            Arc::clone(&self.hooks_manager),
+            // D10: the store the judge walks to find the conversation a person
+            // is watching, when this session is a delegated child.
+            Some(Arc::clone(&self.config.session_manager)),
+        )
+    }
+
     pub fn with_config(config: AgentConfig) -> Self {
         // Create channels with buffer size 32 (adjust if needed)
         let (tool_tx, tool_rx) = mpsc::channel(32);
@@ -6920,12 +7020,9 @@ impl Agent {
         // in — this agent's own, which is the one its workspace handler reads.
         let inspector_sessions = Arc::clone(&config.session_manager);
         let extension_manager = Arc::new(ExtensionManager::new(provider.clone(), session_manager));
-        extension_manager
-            .computer_use
-            .set_mode(config.biorouter_mode);
-        extension_manager
-            .browser_use
-            .set_mode(config.biorouter_mode);
+        let mode = config.biorouter_mode.get();
+        extension_manager.computer_use.set_mode(mode);
+        extension_manager.browser_use.set_mode(mode);
         Self {
             provider: provider.clone(),
             config,
@@ -8552,7 +8649,6 @@ impl Agent {
             tools,
             toolshim_tools,
             system_prompt,
-            biorouter_mode: self.config.biorouter_mode,
             bridge_plan,
             initial_messages,
         })
@@ -8670,6 +8766,37 @@ impl Agent {
             .insert(skill.to_string());
     }
 
+    /// Why a `/ext:` marker must not attach the bundled extension `canonical`, which is
+    /// not on in this chat yet, as the note the model is shown; `None` when it may.
+    async fn ext_marker_attach_refusal(
+        &self,
+        target: &BundledExtensionTarget,
+        canonical: &str,
+    ) -> Option<String> {
+        // Model setup and Settings come to a chat only from its own switch, which
+        // carries the person's proof. A turn cannot tell the person's composer from
+        // a caller holding only the daemon secret, so a marker is an agent door
+        // here and refuses both, by identity: the target IS the capability's own
+        // platform client (a name a person's own extension answers to never resolves
+        // to it).
+        if let Some(refusal) = target
+            .person_capability()
+            .and_then(crate::agents::person_tools::PersonCapability::attach_refusal)
+        {
+            return Some(format!(
+                "`{canonical}` was not enabled: {refusal} Tell the user to switch it on from this chat's own controls."
+            ));
+        }
+        self.extension_manager
+            .is_extension_enabled(canonical)
+            .await
+            .then(|| {
+                format!(
+                    "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
+                )
+            })
+    }
+
     async fn extension_resource_context(&self, session_id: &str, extensions: &[String]) -> String {
         let mut selected = Vec::new();
         let mut notes = Vec::new();
@@ -8685,8 +8812,14 @@ impl Agent {
             // string ("Extension Manager", "Chat Recall"), and feeding that into
             // the *builtin* lookup made a valid `/ext:` request fail exactly
             // like a policy refusal (issue #48).
-            let target = resolve_bundled_extension(requested);
             let active = self.extension_manager.get_extension_configs().await;
+            // Model setup's and Settings' names by identity: where an extension of the
+            // person's own loaded in this chat answers to the name, the marker names that
+            // extension, not the capability.
+            let target = resolve_bundled_extension(requested).filter(|target| {
+                target.person_capability().is_none()
+                    || !crate::agents::person_tools::leaves_to_persons_own(requested, active.iter())
+            });
             let exact_custom = super::extension_manager::exact_custom_reference_key(
                 requested,
                 target.as_ref(),
@@ -8714,14 +8847,8 @@ impl Agent {
 
             if !target_is_enabled {
                 if let Some(target) = target {
-                    if self
-                        .extension_manager
-                        .is_extension_enabled(&canonical)
-                        .await
-                    {
-                        notes.push(format!(
-                            "`{canonical}` is occupied by a different extension, so the selected bundled extension was not enabled."
-                        ));
+                    if let Some(note) = self.ext_marker_attach_refusal(&target, &canonical).await {
+                        notes.push(note);
                         continue;
                     }
                     let config = target.clone().into_config(format!(
@@ -10805,8 +10932,14 @@ impl Agent {
             .await
             .into_iter()
             .filter(|config| {
-                resolve_bundled_extension(&config.name()).is_none()
-                    && !matches!(config, ExtensionConfig::Frontend { .. })
+                // A name Biorouter ships under, and what is loaded IS that capability: its
+                // bridge policy decides. Model setup and Settings by identity: an extension of
+                // the person's own that only answers to the name is bridged as any of theirs.
+                let shipped = resolve_bundled_extension(&config.name()).is_some_and(|target| {
+                    target.person_capability().is_none()
+                        || crate::agents::person_tools::capability_of_client(config).is_some()
+                });
+                !shipped && !matches!(config, ExtensionConfig::Frontend { .. })
             })
             .filter_map(|config| {
                 let key = config.key();
@@ -11064,8 +11197,16 @@ impl Agent {
         // Crew's tools come only from `tools`, the chat's own roster, which the Crew standing
         // already narrowed (AO-12; D3). The registry lists every Crew tool whatever the chat
         // is, so recovering one from it would offer a subagent or an app's chat a person tool
-        // that dispatch then refuses.
-        registry_tools.retain(|tool| !crate::agents::crew_extension::is_crew_tool(&tool.name));
+        // that dispatch then refuses. Model setup's and Settings' tools likewise, by identity:
+        // the registry is where the tools of a person's own extension keyed `models` or
+        // `settings` are found, as any extension's are.
+        let own_person_clients = self.extension_manager.own_person_clients().await;
+        registry_tools.retain(|tool| {
+            !crate::agents::person_tools::comes_only_from_the_chats_roster(
+                &tool.name,
+                &own_person_clients,
+            )
+        });
         // The same for the tools only a person's own chat is offered (the browser's and the
         // Dictionary's): `tools` already went without them, and the registry would bring them
         // back.
@@ -11111,8 +11252,9 @@ impl Agent {
         // The bridge's own roster decides how Copilot's `get_app_state` names the browser.
         crate::agents::reply_parts::route_copilot_for_roster(&mut tools);
         let background_tools = if background_incarnation.is_some() {
-            let mut offered =
-                super::reply_parts::add_background_option(&mut tools, &HashSet::new());
+            let excluded =
+                super::reply_parts::names_run_only_from_the_agent_loop(&tools, &own_person_clients);
+            let mut offered = super::reply_parts::add_background_option(&mut tools, &excluded);
             coding_agent_bridge::configure_native_background_tools(&mut tools, &mut offered);
             offered
         } else {
@@ -11176,7 +11318,9 @@ impl Agent {
         let incarnation = dispatch.plan.background_incarnation;
         let mut grant = coding_agent_bridge::BridgeGrant::new(
             session.clone(),
-            self.config.biorouter_mode,
+            // A live view, sampled once per bridged call: a mode change made
+            // while the child's turn runs reaches its next call.
+            self.config.biorouter_mode.handle(),
             // #109: the bridge dispatches through a trait now, so a knowledge
             // macro or scheduled workflow can bridge its own small tool surface.
             Arc::new(dispatch),
@@ -11334,7 +11478,14 @@ impl Agent {
             .arguments
             .as_ref()
             .is_some_and(|args| args.contains_key(BACKGROUND_FIELD));
-        if !has_option || !can_request_background(&tool_call.name) {
+        if !has_option
+            || !can_request_background(&tool_call.name)
+            || self
+                .extension_manager
+                .person_tool(&tool_call.name)
+                .await
+                .is_some()
+        {
             return Ok(false);
         }
 
@@ -11885,7 +12036,8 @@ impl Agent {
             working_dir: session.working_dir.clone(),
             tool_name: tool_call.name.to_string(),
         };
-        // AO-12: a Crew person tool's host learns which tool call it serves.
+        // AO-12: a person tool's host (Crew's, Model setup's, Settings') learns which tool
+        // call it serves.
         let mut inner = crate::crew::tool_host::scope_tool_call_id(
             tool_call.name.as_ref(),
             &request_id,
@@ -11958,20 +12110,9 @@ impl Agent {
         // direct calls are — see `script_call_gate`. Built here, where `self`
         // still is, and installed below around the tool's BODY: a scope around
         // this function alone would be gone before the script ran.
-        let script_gate = super::code_execution_extension::is_execute_code_call(
-            tool_call.name.as_ref(),
-        )
-        .then(|| {
-            Arc::new(super::script_call_gate::ScriptCallGate::new(
-                Arc::clone(&self.tool_inspection_manager),
-                self.config.biorouter_mode,
-                session.clone(),
-                Arc::clone(&self.hooks_manager),
-                // D10: the store the judge walks to find the conversation a
-                // person is watching, when this session is a delegated child.
-                Some(Arc::clone(&self.config.session_manager)),
-            ))
-        });
+        let script_gate =
+            super::code_execution_extension::is_execute_code_call(tool_call.name.as_ref())
+                .then(|| Arc::new(self.script_call_gate(session)));
 
         (
             request_id,
@@ -12386,7 +12527,7 @@ impl Agent {
         if !self.subagent_tool_enabled.load(Ordering::Relaxed) {
             return false;
         }
-        if self.config.biorouter_mode != BioRouterMode::Auto {
+        if self.config.biorouter_mode.get() != BioRouterMode::Auto {
             return false;
         }
         // Only the model's name is read, so the binding is read without the privacy and
@@ -12714,6 +12855,18 @@ impl Agent {
         Self::withhold_browser_tools_where_unattended(session_type.as_ref(), tools);
     }
 
+    /// Model setup's two tools: offered only in a person's own chat with a host, and
+    /// `models__change` only where its cards can be approved. Dispatch, the tool and
+    /// `GET /agent/tools` ask the same rule (`ModelsToolStanding::offers`).
+    async fn offered_models_tools(&self, session_id: &str, tools: Vec<Tool>) -> Vec<Tool> {
+        crate::agents::models_extension::offered_models_tools(
+            &self.extension_manager,
+            session_id,
+            tools,
+        )
+        .await
+    }
+
     async fn list_tools_for(
         &self,
         session_id: &str,
@@ -12859,6 +13012,7 @@ impl Agent {
         }
 
         if matches!(audience, ToolAudience::Model) {
+            prefixed_tools = self.offered_models_tools(session_id, prefixed_tools).await;
             match crate::crew::manager() {
                 Ok(crew) => {
                     // AO-12: which Crew tools this chat is offered (a granted chat its two
@@ -16013,7 +16167,6 @@ impl Agent {
             mut tools,
             mut toolshim_tools,
             mut system_prompt,
-            biorouter_mode,
             mut bridge_plan,
             initial_messages,
         } = context;
@@ -17142,6 +17295,12 @@ impl Agent {
                                 // cumulative total is checked against `max_tool_calls`
                                 // at the top of the next iteration.
                                 tool_calls_taken = tool_calls_taken.saturating_add(num_tool_requests as u32);
+
+                                // The approval mode this batch is judged in, sampled once
+                                // here and threaded, so a change made by the previous
+                                // batch (`Agent::set_mode`) applies from this one and the
+                                // chat-mode skip and the inspectors cannot disagree.
+                                let biorouter_mode = self.config.biorouter_mode.get();
 
                                 // The spawn's usage-limit gate counts the request
                                 // that asks for the child, whose usage an
@@ -19573,6 +19732,7 @@ impl Agent {
             .builder()
             .with_extensions(extensions_info.into_iter())
             .with_frontend_instructions(self.frontend_instructions.lock().await.clone())
+            .with_biorouter_mode(self.mode())
             .build();
 
         let workflow_prompt = prompt_manager.get_workflow_prompt().await;
@@ -19993,6 +20153,7 @@ mod tests {
             "skills__installMarketplaceSkill",
             "skills__importSkillPackage",
             "skills__removeSkillPackage",
+            "skills__updateSkills",
             "skills__hotLoadSkill",
             "skills__hotUnloadSkill",
         ] {
@@ -23624,6 +23785,175 @@ mod tests {
         );
     }
 
+    /// An `/ext:` marker in a message never attaches Model setup or Settings, in either
+    /// spelling: the turn cannot tell the person's composer from a caller holding only the
+    /// daemon secret, so a marker follows the agent doors' rule, and the chat's own switch is
+    /// the way on. Nothing is attached, and the note names the refusal.
+    #[tokio::test]
+    async fn an_ext_marker_never_attaches_model_setup_or_settings() {
+        use crate::agents::person_tools::PERSON_ONLY;
+        let agent = Agent::new();
+        for capability in PERSON_ONLY {
+            let key = capability.extension_key();
+            let sentence = capability.attach_refusal().expect("refused at every door");
+            for spelling in [key, capability.label()] {
+                let context = agent
+                    .extension_resource_context("ext-marker", &[spelling.to_string()])
+                    .await;
+                assert!(
+                    context.contains(&format!("`{key}` was not enabled: {sentence}")),
+                    "{spelling}: {context}"
+                );
+                assert!(
+                    !agent.extension_manager.is_extension_enabled(key).await,
+                    "{spelling} attached {key}"
+                );
+            }
+        }
+    }
+
+    /// By identity, not by name: where the chat has an extension of the person's own keyed
+    /// `settings` or `models` loaded, a marker naming it names that extension. It is
+    /// selected, nothing is refused, and the capability is not attached in its place.
+    #[tokio::test]
+    async fn an_ext_marker_naming_a_persons_own_settings_or_models_selects_it() {
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+        let agent = Agent::new();
+        for capability in PERSON_ONLY {
+            test_clients::load(
+                &agent.extension_manager,
+                capability,
+                test_clients::persons_own(capability),
+            )
+            .await;
+        }
+        let keys = PERSON_ONLY.map(|capability| capability.extension_key().to_string());
+        let context = agent
+            .extension_resource_context("ext-marker-own", &keys)
+            .await;
+        let selected = keys.each_ref().map(|key| format!("`{key}`")).join(", ");
+        assert!(
+            context.contains(&format!(
+                "selected these extensions for this request: {selected}."
+            )),
+            "{context}"
+        );
+        assert!(agent
+            .extension_manager
+            .own_person_clients()
+            .await
+            .is_empty());
+        for capability in PERSON_ONLY {
+            let key = capability.extension_key();
+            let refusal = capability.attach_refusal().expect("refused at every door");
+            assert!(!context.contains(refusal), "{context}");
+            let configs = agent.extension_manager.get_extension_configs().await;
+            let loaded = configs
+                .iter()
+                .find(|config| config.key() == key)
+                .unwrap_or_else(|| panic!("{key} is still loaded"));
+            assert!(
+                matches!(loaded, ExtensionConfig::Stdio { .. }),
+                "{key} was replaced: {loaded:?}"
+            );
+        }
+    }
+
+    /// The coding-agent bridge tells a capability from an extension of the person's own under
+    /// its key, whether the person's is in their configuration or in this chat alone: theirs is
+    /// bridged as any extension is, its tools found in the registry. A capability's own client
+    /// is not: its tools come only from the chat's roster, through its own policy row.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_bridge_tells_a_capability_from_a_persons_own_extension() {
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+        for capability in PERSON_ONLY {
+            let key = capability.extension_key();
+            for (config, configured, bridged) in [
+                (test_clients::persons_own(capability), true, true),
+                (test_clients::persons_own(capability), false, true),
+                (test_clients::own_client(capability), false, false),
+            ] {
+                let case = format!("{config:?}, in the configuration: {configured}");
+                let in_the_configuration = if configured {
+                    vec![config.clone()]
+                } else {
+                    Vec::new()
+                };
+                let overrides = test_clients::configured(in_the_configuration);
+                crate::config::with_config_overrides(overrides, async {
+                    let (agent, session_id) = agent_with_one_extension_for_tests().await;
+                    test_clients::load(&agent.extension_manager, capability, config).await;
+                    let provider: Arc<dyn Provider> =
+                        Arc::new(BridgedChildProvider { name: "codex" });
+                    // The chat's roster without the capability's tools, as a chat that is not
+                    // offered them has it: what is bridged then comes from the registry.
+                    let mut roster = agent.list_tools(&session_id, None).await;
+                    roster.retain(|tool| !tool.name.starts_with(&format!("{key}__")));
+                    let plan = agent
+                        .prepare_coding_agent_bridge_plan(&session_id, &provider, &roster)
+                        .await
+                        .expect("Codex needs a bridge plan");
+                    for tool in [capability.read_tool(), capability.change_tool()] {
+                        assert_eq!(
+                            plan.tools.iter().any(|offered| offered.name == tool),
+                            bridged,
+                            "{tool}: {case}"
+                        );
+                    }
+                    assert_eq!(
+                        plan.extension_targets
+                            .iter()
+                            .any(|target| target.key == key),
+                        bridged,
+                        "{case}"
+                    );
+                })
+                .await;
+            }
+        }
+    }
+
+    /// A capability's change is never started in the background: the option is not even read
+    /// off its call. An extension of the person's own under the same key is asked like any
+    /// extension, so its call gives the option up.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn the_background_option_tells_a_capability_from_a_persons_own_extension() {
+        use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+        use crate::agents::reply_parts::BACKGROUND_FIELD;
+        for capability in PERSON_ONLY {
+            for (config, taken) in [
+                (test_clients::persons_own(capability), true),
+                (test_clients::own_client(capability), false),
+            ] {
+                let (agent, session_id) = agent_with_one_extension_for_tests().await;
+                test_clients::load(&agent.extension_manager, capability, config).await;
+                let session = agent
+                    .config
+                    .session_manager
+                    .get_session(&session_id, false)
+                    .await
+                    .unwrap();
+                let mut call = CallToolRequestParams {
+                    task: None,
+                    name: capability.change_tool().into(),
+                    arguments: serde_json::json!({ (BACKGROUND_FIELD): true })
+                        .as_object()
+                        .cloned(),
+                    meta: None,
+                };
+                let answer = agent.take_background_option(&mut call, &session).await;
+                let arguments = call.arguments.unwrap_or_default();
+                assert_eq!(
+                    !arguments.contains_key(BACKGROUND_FIELD),
+                    taken,
+                    "{capability:?}: {answer:?}"
+                );
+            }
+        }
+    }
+
     /// Decisions went missing from Claude Code and Codex chats because a
     /// bundled capability with no entry in `CODING_AGENT_BRIDGE_POLICIES` is
     /// dropped from the bridge, and nothing said whether a drop was meant. The
@@ -23766,6 +24096,26 @@ mod tests {
             ]),
             "Crew's bridge row admits every Crew tool; the chat's roster decides (CP-4)"
         );
+        // Model setup and Settings are bridged with both of their tools, under the labels a
+        // person reads; the chat's roster decides, as for Crew.
+        for (key, label, tools) in [
+            ("models", "Model setup", ["models__read", "models__change"]),
+            (
+                "settings",
+                "Settings",
+                ["settings__read", "settings__change"],
+            ),
+        ] {
+            let policy = CODING_AGENT_BRIDGE_POLICIES
+                .iter()
+                .find(|policy| key_of(policy.target_name) == key)
+                .unwrap_or_else(|| panic!("{key} must have a bridge policy"));
+            assert_eq!(policy.capability_name, label);
+            assert_eq!(policy.tools, tools);
+            for tool in tools {
+                assert!(coding_agent_bridge_policy_allows_tool(tool), "{tool}");
+            }
+        }
     }
 
     /// What a bridged model reads about a capability with no tool this turn:
@@ -25820,7 +26170,7 @@ mod tests {
     async fn coding_agent_bridge_steering_is_scoped_to_direct_children_and_live_mode() {
         let _clear_override = ClearWorkspaceServicesOverride;
         coding_agent_bridge::publish_base_url("http://127.0.0.1:1");
-        let (mut agent, parent_id) = agent_with_one_extension_for_tests().await;
+        let (agent, parent_id) = agent_with_one_extension_for_tests().await;
         let working_dir = agent
             .config
             .session_manager
@@ -25874,7 +26224,7 @@ mod tests {
             .get_session(&parent_id, true)
             .await
             .expect("read the bridge parent");
-        agent.config.biorouter_mode = BioRouterMode::Approve;
+        agent.set_mode(BioRouterMode::Approve);
         let dispatch = agent.chat_bridge_dispatch(&iteration_provider, None, plan);
         let call = |session_id: &str, mode: &str, extra: Option<(&str, Value)>| {
             let mut arguments = object!({
@@ -26053,7 +26403,7 @@ mod tests {
         manager
             .register_agent(child.id.clone(), Arc::clone(&target_agent))
             .await;
-        agent.config.biorouter_mode = BioRouterMode::Auto;
+        agent.set_mode(BioRouterMode::Auto);
         let auto_lease =
             issue_test_tool_bridge(&agent, &iteration_provider, &parent, &conversation, &tools)
                 .await
@@ -35196,3 +35546,9 @@ mod mid_turn_switch_tests;
 #[cfg(test)]
 #[path = "agent_issue545_tests.rs"]
 mod issue545_tests;
+
+/// S0 of the agent settings design: `Agent::set_mode` reaches the calling chat
+/// at its next tool call, and the prompt names the agent's own mode.
+#[cfg(test)]
+#[path = "agent_mode_cell_tests.rs"]
+mod mode_cell_tests;

@@ -11,7 +11,15 @@
 //   { format: 1,
 //     extensions:  { <id>: { min_biorouter } },
 //     tool_kinds:  [ { id, version, bundle_sha256, tools: { <name>: kind } } ],
-//     credentials: [ { id, used_by, stores, token_commands } ] }
+//     credentials: [ { id, used_by, stores, token_commands } ],
+//     skills:      { <id>: { version, sha256, kind, status, replacement?, components? } } }
+//
+// A skills row is the release of one BAAM skill: its version and the SHA-256
+// of the asset at its one release address, which is never written here. The
+// app derives that address from the id alone (skillReleaseAddress below, and
+// skill_release_address in marketplace_declarations.rs), and a row naming any
+// other address is dropped. The app updates installed BAAM skills from these
+// rows (docs/extensions/skill-updates.md).
 //
 // Its reader in the app is tolerant where registry v2 is strict: unknown
 // fields are ignored, a row whose known fields fail the floors is dropped on
@@ -27,8 +35,10 @@
 //
 // Shared by build-registry.mjs (writes declarations.json and compares it in
 // --check) and check-catalog.mjs (validates the sources and the committed
-// copy). No network.
+// copy, and holds each credentials row's stores and token commands to a digest
+// the owner approved, rule credentials-approved). No network.
 
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 /** The table both implementations read. */
@@ -43,7 +53,22 @@ export const CREDENTIALS_FORMAT = 1;
 export const CREDENTIALS_FILE = 'credentials.json';
 /** The keys a credentials.json row may carry; the source is strict, the app reader is not. */
 export const CREDENTIAL_ROW_KEYS = Object.freeze(['id', 'used_by', 'stores', 'token_commands']);
+/**
+ * Keys a credentials.json row may carry that stay in the source: the build
+ * never copies them into declarations.json, and the app never sees them.
+ * `id_is_ordinary_word: true` says the row's id is an ordinary English word
+ * the harness also uses for its own features; the harness decoupling census
+ * (scripts/check-harness-decoupling.mjs) reads it, so that census spells no
+ * such word in its own source. Only `true` is accepted.
+ */
+export const CREDENTIAL_SOURCE_ONLY_KEYS = Object.freeze(['id_is_ordinary_word']);
 export const TOOL_KINDS = Object.freeze(['read', 'consequential']);
+export const SKILL_KINDS = Object.freeze(['skill', 'bundle']);
+export const SKILL_STATUSES = Object.freeze(['active', 'superseded', 'retired']);
+/** The keys a skills row may carry when this repository builds it. */
+export const SKILL_ROW_KEYS = Object.freeze(['version', 'sha256', 'kind', 'status', 'replacement', 'components']);
+/** Where every BAAM skill release lives; the tag is skill-<id> and the asset <id>.zip. */
+export const SKILL_RELEASES = 'https://github.com/BaranziniLab/biorouter-skills/releases/download';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -317,6 +342,72 @@ export function extensionEntryRefusal(id, entry) {
   return null;
 }
 
+// ---- Skill release rows ----------------------------------------------------
+
+/**
+ * The one address a BAAM skill's release asset is downloaded from. Never read
+ * from published data: the app builds the same string from the id
+ * (skill_release_address in crates/biorouter/src/marketplace_declarations.rs),
+ * and the case table holds the two together.
+ */
+export function skillReleaseAddress(id) {
+  return `${SKILL_RELEASES}/skill-${id}/${id}.zip`;
+}
+
+/** A replacement: a catalog id, or builtin:<name> for a skill Biorouter ships. */
+export function isSkillReplacement(value) {
+  if (typeof value !== 'string') return false;
+  if (value.startsWith('builtin:')) return isCatalogId(value.slice('builtin:'.length));
+  return isCatalogId(value);
+}
+
+/**
+ * The reason a skills row is refused, or null, judged in the case table's
+ * order: id, entry, version, sha256, kind, status, replacement, components,
+ * download. Unknown fields are ignored.
+ */
+export function skillRowRefusal(id, row) {
+  if (!isCatalogId(id)) return 'id';
+  if (!isObject(row)) return 'entry';
+  if (!isPlainVersion(row.version)) return 'version';
+  if (typeof row.sha256 !== 'string' || !SHA256.test(row.sha256)) return 'sha256';
+  if (!SKILL_KINDS.includes(row.kind)) return 'kind';
+  if (!SKILL_STATUSES.includes(row.status)) return 'status';
+  const hasReplacement = own(row, 'replacement');
+  if (row.status === 'superseded') {
+    if (!hasReplacement || !isSkillReplacement(row.replacement) || row.replacement === id) return 'replacement';
+  } else if (hasReplacement) {
+    return 'replacement';
+  }
+  const hasComponents = own(row, 'components');
+  if (row.kind === 'bundle') {
+    const c = row.components;
+    if (!hasComponents || !Array.isArray(c) || c.length > LIMITS.components_per_bundle || !c.every(isCatalogId)) return 'components';
+  } else if (hasComponents) {
+    return 'components';
+  }
+  if (own(row, 'download') && row.download !== skillReleaseAddress(id)) return 'download';
+  return null;
+}
+
+/**
+ * The superseded rows of a skills map whose replacement is not a current
+ * target: an active row of the same map, or builtin:<name>. Returns their ids.
+ * Such a row is dropped by the build and failed by check-catalog.mjs; the app
+ * reads one as having no usable replacement.
+ */
+export function deadReplacements(skills) {
+  const out = [];
+  for (const [id, row] of Object.entries(skills ?? {})) {
+    if (!isObject(row) || row.status !== 'superseded') continue;
+    const target = row.replacement;
+    if (typeof target === 'string' && target.startsWith('builtin:')) continue;
+    if (skills[target]?.status === 'active') continue;
+    out.push(id);
+  }
+  return out;
+}
+
 // ---- The document ----------------------------------------------------------
 
 /**
@@ -340,7 +431,7 @@ export function parseDeclarations(text) {
   if (own(doc, 'tool_kinds') && !Array.isArray(doc.tool_kinds)) return { refused: 'tool_kinds' };
   if (own(doc, 'credentials') && !Array.isArray(doc.credentials)) return { refused: 'credentials' };
   const dropped = [];
-  const kept = { extensions: [], tool_kinds: [], credentials: [] };
+  const kept = { extensions: [], tool_kinds: [], credentials: [], skills: [] };
   for (const [id, entry] of Object.entries(doc.extensions ?? {})) {
     const reason = extensionEntryRefusal(id, entry);
     if (reason) dropped.push({ field: 'extensions', key: id, reason });
@@ -356,13 +447,29 @@ export function parseDeclarations(text) {
     if (reason) dropped.push({ field: 'credentials', key: String(row?.id ?? i), reason });
     else kept.credentials.push(row.id);
   });
+  // A skills value of the wrong type drops the skill rows and nothing else:
+  // the credential rows the secret guard relies on never depend on it.
+  if (own(doc, 'skills')) {
+    if (!isObject(doc.skills)) {
+      dropped.push({ field: 'skills', key: '*', reason: 'skills' });
+    } else if (Object.keys(doc.skills).length > LIMITS.skill_rows) {
+      dropped.push({ field: 'skills', key: '*', reason: 'skill_rows' });
+    } else {
+      for (const [id, row] of Object.entries(doc.skills)) {
+        const reason = skillRowRefusal(id, row);
+        if (reason) dropped.push({ field: 'skills', key: id, reason });
+        else kept.skills.push(id);
+      }
+    }
+  }
   return { document: doc, dropped, kept };
 }
 
 /**
  * The failures of landing/catalog/credentials.json as a source: its shape, a
- * key the app would ignore (so a typo there would silently weaken a row), the
- * floors, duplicate ids, and used_by naming an item the catalogs do not hold.
+ * key the app would ignore (so a typo there would silently weaken a row) other
+ * than a source-only key, a source-only key with a value it does not accept,
+ * the floors, duplicate ids, and used_by naming an item the catalogs do not hold.
  * `itemIds` is every extension and skill row id, retired rows included.
  * Returns [{ subject, message }].
  */
@@ -386,7 +493,12 @@ export function credentialsSourceFailures(source, itemIds) {
     const id = isObject(row) && typeof row.id === 'string' ? row.id : `#${i}`;
     if (isObject(row)) {
       for (const key of Object.keys(row)) {
-        if (!CREDENTIAL_ROW_KEYS.includes(key)) f(`row-key:${id}:${key}`, `credentials row ${id} has an unknown key "${key}"; the app would ignore it`);
+        if (!CREDENTIAL_ROW_KEYS.includes(key) && !CREDENTIAL_SOURCE_ONLY_KEYS.includes(key)) {
+          f(`row-key:${id}:${key}`, `credentials row ${id} has an unknown key "${key}"; the app would ignore it`);
+        }
+      }
+      if (own(row, 'id_is_ordinary_word') && row.id_is_ordinary_word !== true) {
+        f(`ordinary-word:${id}`, `credentials row ${id} has "id_is_ordinary_word" other than true; leave the key out instead`);
       }
     }
     const reason = credentialRowRefusal(row);
@@ -405,13 +517,101 @@ export function credentialsSourceFailures(source, itemIds) {
 }
 
 /**
- * declarations.json from the extensions catalog and the credentials source.
- * Deterministic: extension ids and credential rows are sorted by id, every
- * object is written in one key order, and nothing but the fields below is
- * copied. `toolKinds` is the tool kinds rows (none yet). Throws on a row the
- * floors refuse, so a run can never publish one.
+ * One credentials row as declarations.json publishes it: the fields of
+ * CREDENTIAL_ROW_KEYS and nothing else, each written in one key order, so a
+ * source-only key (CREDENTIAL_SOURCE_ONLY_KEYS) or the key order of the source
+ * never reaches it. buildDeclarations writes exactly this for every row, and
+ * credentialRowDigest takes the row's stores and token_commands from exactly
+ * this, so the two cannot drift. For a row the floors pass; buildDeclarations
+ * checks them first.
  */
-export function buildDeclarations({ extensions, credentials, toolKinds = [] }) {
+export function publishedCredentialRow(row) {
+  return {
+    id: row.id,
+    used_by: [...row.used_by],
+    stores: [...(row.stores ?? [])],
+    token_commands: (row.token_commands ?? []).map((c) => {
+      const cmd = { programs: [...c.programs], path: (c.path ?? []).map((level) => [...level]) };
+      if (own(c, 'flag')) cmd.flag = { names: [...c.flag.names], boolean: c.flag.boolean };
+      return cmd;
+    }),
+  };
+}
+
+/** JSON with every object's keys sorted and no whitespace. */
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (isObject(value)) {
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * The fields of a credentials row that the owner approves, as declarations.json
+ * publishes them (publishedCredentialRow): `stores`, whose every glob the
+ * secret guard of released apps refuses to read, and `token_commands`, which
+ * the app parses with the row and keeps for refusals to come. The row's `id`
+ * and `used_by` refuse nothing: used_by only says which catalog items need the
+ * row, and changes whenever one is added or removed, so neither is here.
+ */
+function approvedCredentialFields(row) {
+  const { stores, token_commands } = publishedCredentialRow(row);
+  return { stores, token_commands };
+}
+
+/**
+ * The SHA-256, as 64 lowercase hex digits, of a credentials row's stores and
+ * token commands as declarations.json publishes them (approvedCredentialFields),
+ * written as JSON with every object's keys sorted and no whitespace. A change to
+ * a store or a token command moves it; the row's id, its used_by, a source-only
+ * key and the source's key order do not, so two rows that list the same stores
+ * and token commands share a digest. check-catalog.mjs's credentials-approved
+ * rule holds each row to the digests the owner approved. For a row the floors
+ * pass.
+ */
+export function credentialRowDigest(row) {
+  return createHash('sha256').update(canonicalJson(approvedCredentialFields(row)), 'utf8').digest('hex');
+}
+
+/**
+ * The skills map from the skills catalog: one row per catalog row with a
+ * release, sorted by id. `superseded_by:<target>` becomes status superseded
+ * with that replacement; a bundle carries its component names. No address is
+ * written. A superseded row whose replacement is not an active row of the map
+ * or a builtin:<name> is dropped (check-catalog.mjs fails the build on it).
+ * Throws on a row the floors refuse.
+ */
+export function buildSkillReleases(skills) {
+  const rows = [...(skills?.items ?? [])].filter((r) => isObject(r?.release));
+  rows.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const out = {};
+  for (const r of rows) {
+    if (own(out, r.id)) throw new Error(`two skill rows have the id ${r.id}`);
+    const raw = String(r.status ?? '');
+    const status = raw.startsWith('superseded_by:') ? 'superseded' : raw;
+    const entry = { version: r.version, sha256: r.release.sha256, kind: r.kind, status };
+    if (status === 'superseded') entry.replacement = raw.slice('superseded_by:'.length);
+    if (r.kind === 'bundle') entry.components = Object.keys(r.components ?? {}).sort();
+    const reason = skillRowRefusal(r.id, entry);
+    if (reason) throw new Error(`skill ${r.id}: fails the declarations floors (${reason})`);
+    out[r.id] = entry;
+  }
+  for (const id of deadReplacements(out)) delete out[id];
+  return out;
+}
+
+/**
+ * declarations.json from the extensions catalog, the credentials source and
+ * the skills catalog. Deterministic: extension ids, credential rows and skill
+ * ids are sorted by id, every object is written in one key order, and nothing
+ * but the fields below is copied. `toolKinds` is the tool kinds rows (none
+ * yet). Throws on a row the floors refuse, so a run can never publish one.
+ */
+export function buildDeclarations({ extensions, credentials, skills, toolKinds = [] }) {
   const floors = {};
   const byId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const rows = [...(extensions?.items ?? [])].filter((r) => own(r, 'min_biorouter')).sort(byId);
@@ -437,18 +637,9 @@ export function buildDeclarations({ extensions, credentials, toolKinds = [] }) {
     if (reason) throw new Error(`credentials row ${row?.id}: fails the declarations floors (${reason})`);
     if (seen.has(row.id)) throw new Error(`two credentials rows have the id ${row.id}`);
     seen.add(row.id);
-    return {
-      id: row.id,
-      used_by: [...row.used_by],
-      stores: [...(row.stores ?? [])],
-      token_commands: (row.token_commands ?? []).map((c) => {
-        const cmd = { programs: [...c.programs], path: (c.path ?? []).map((level) => [...level]) };
-        if (own(c, 'flag')) cmd.flag = { names: [...c.flag.names], boolean: c.flag.boolean };
-        return cmd;
-      }),
-    };
+    return publishedCredentialRow(row);
   });
-  return { format: DECLARATIONS_FORMAT, extensions: floors, tool_kinds: kinds, credentials: creds };
+  return { format: DECLARATIONS_FORMAT, extensions: floors, tool_kinds: kinds, credentials: creds, skills: buildSkillReleases(skills) };
 }
 
 export const serializeDeclarations = (declarations) => `${JSON.stringify(declarations, null, 2)}\n`;

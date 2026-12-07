@@ -1,0 +1,286 @@
+/*
+ * The Models page (`/models`, models page design PR 2). Authored CSS, never new Tailwind
+ * utilities: a newly written utility can silently fail to generate under BIOROUTER_NO_HMR
+ * (CLAUDE.md, "Desktop shell geometry"). Failures are ink, never red (design.md 9.14): the words
+ * and the glyph carry them.
+ */
+
+/* ONE CHECK'S STEPS (`ModelCheckList`): a glyph, the step's name, its one line. Shared by a
+   row's readout card and the chat's check tool row. */
+.br-model-check {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.br-model-check__step {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+}
+
+.br-model-check__glyph {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--text-muted);
+}
+
+.br-model-check__step[data-outcome='passed'] .br-model-check__glyph,
+.br-model-check__step[data-outcome='failed'] .br-model-check__glyph,
+.br-model-check__step[data-outcome='warning'] .br-model-check__glyph {
+  color: var(--text-default);
+}
+
+.br-model-check__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.br-model-check__name {
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  font-weight: 500;
+  color: var(--text-default);
+  overflow-wrap: anywhere;
+}
+
+.br-model-check__sentence {
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* What to do about a checked model, under its steps in a chat's check row. */
+.br-model-check__fix {
+  margin: 0;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-default);
+  overflow-wrap: anywhere;
+}
+
+/* WHERE A KEY GOES (`ProviderLine`): the address in muted ink, then the warning line in the
+   default ink when the address is not the provider's own. One line each, wrapping long hosts. */
+.br-provider-line {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  text-align: left;
+}
+
+/* The tier words and the address share one muted line: "Private · UCSF · api.example.org". */
+.br-provider-line__where {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.br-provider-line__address {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.br-provider-line__warning {
+  color: var(--text-default);
+  overflow-wrap: anywhere;
+}
+
+/* A private row on a `serve` browser whose operator is Public: why it has no Check. */
+.br-model-row-note {
+  display: block;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+/* A ROW'S CHIP AND CHECK. In a provider row it sits between the name and the Configure action
+   (`ProviderCard`'s `pageSlot`), always shown, never revealed on hover. */
+.br-provider-page-slot,
+.br-model-row-slot {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+}
+
+.br-model-chip__failed {
+  color: var(--text-default);
+}
+
+.br-model-chip__glyph {
+  width: 12px;
+  height: 12px;
+}
+
+/* THE INLINE CONFIRM under a row whose line warns: the warning, then Cancel and Check anyway.
+   A filled box (`.br-fill-surface` on the element), so its buttons rest one step back. */
+.br-model-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 12px 8px;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--background-fill);
+}
+
+.br-model-confirm__who {
+  margin: 0;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.br-model-confirm__warning {
+  margin: 0;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-default);
+  overflow-wrap: anywhere;
+}
+
+.br-model-confirm__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* CHECK ALL'S POPOVER: wider than the primitive's 240px, so an address and its warning fit. */
+.br-check-all-popover {
+  width: min(340px, calc(100vw - 16px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+  padding: 12px;
+}
+
+.br-check-all-popover__title {
+  margin: 0 0 8px;
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  font-weight: var(--text-label--font-weight);
+  color: var(--text-default);
+}
+
+.br-check-all-popover__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.br-check-all-popover__item {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+}
+
+.br-check-all-popover__label {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+}
+
+.br-check-all-popover__name {
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  color: var(--text-default);
+}
+
+.br-check-all-popover__empty,
+.br-check-all-popover__cost,
+.br-check-all-popover__left-out {
+  margin: 10px 0 0;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+}
+
+.br-check-all-popover__left-out ul {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.br-check-all-popover__subhead {
+  margin: 0;
+  font-weight: 500;
+  color: var(--text-default);
+}
+
+.br-check-all-popover__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* THE DECISION MODELS LIST: the provider catalog's row geometry, without its toggle. */
+.br-models-rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.br-models-row {
+  display: flex;
+  flex-direction: column;
+}
+
+.br-models-row__main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.br-models-row__identity {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.br-models-row__name {
+  font-size: var(--text-label);
+  line-height: var(--text-label--line-height);
+  color: var(--text-default);
+  overflow-wrap: anywhere;
+}
+
+.br-models-empty,
+.br-models-footnote {
+  margin: 4px 12px;
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  color: var(--text-muted);
+}
+
+.br-models-decision-install {
+  margin: 4px 12px 8px;
+}
+
+/* The Downloaded models disclosure, at the end of the catalog's Local tab. */
+.br-models-downloaded {
+  margin-top: 8px;
+}

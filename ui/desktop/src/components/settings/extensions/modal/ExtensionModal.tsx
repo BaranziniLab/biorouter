@@ -435,6 +435,7 @@ export default function ExtensionModal({
   return (
     <>
       <ModalShell
+        data-setting-exempt="an extension's own configuration: Extension Manager owns it"
         open
         onOpenChange={(open) => {
           if (!open) handleClose();

@@ -40,7 +40,7 @@ describe('CapabilitiesSection', () => {
   it('shows all capabilities and uses their declared defaults while config loads', () => {
     render(<CapabilitiesSection />);
 
-    expect(screen.getAllByRole('switch')).toHaveLength(17);
+    expect(screen.getAllByRole('switch')).toHaveLength(18);
     expect(screen.getByRole('switch', { name: 'Auto Visualiser' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Code Execution' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Biorouter Copilot' })).toBeChecked();
@@ -48,6 +48,29 @@ describe('CapabilitiesSection', () => {
     expect(screen.getByRole('switch', { name: 'Chat Recall' })).not.toBeChecked();
     expect(screen.getByRole('switch', { name: 'Crew' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Decisions' })).toBeChecked();
+  });
+
+  it('has no Model setup switch while the person’s own extension is named models', () => {
+    mocks.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'models',
+        description: 'Their own',
+        cmd: 'node',
+        args: ['server.js'],
+        enabled: true,
+      },
+    ];
+    const { unmount } = render(<CapabilitiesSection />);
+    expect(screen.getAllByRole('switch')).toHaveLength(CAPABILITIES.length - 1);
+    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    unmount();
+
+    mocks.extensionsList = [
+      { type: 'platform', name: 'models', description: '', bundled: true, enabled: true },
+    ];
+    render(<CapabilitiesSection />);
+    expect(screen.getByRole('switch', { name: labelOf('models') })).toBeEnabled();
   });
 
   // Spec 2.6: a switch is named by its row's visible label, never by "Toggle …" and never by its
@@ -66,7 +89,7 @@ describe('CapabilitiesSection', () => {
   it('prints one line per row: the description is help, not a paragraph', () => {
     const { container } = render(<CapabilitiesSection />);
 
-    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(17);
+    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(18);
     expect(container.querySelectorAll('p')).toHaveLength(0);
     // Each row carries its explanation as an InfoTip, named after the row.
     expect(screen.getByRole('button', { name: 'About Developer' })).toBeInTheDocument();

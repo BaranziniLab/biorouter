@@ -268,6 +268,60 @@ pub struct SecretKeyRequest {
     /// Whether the request can be satisfied without this one.
     #[serde(default)]
     pub required: bool,
+    /// How a surface shows the field, for a provider's card
+    /// ([`SecretDestination::Provider`]). `None` on every other card, which shows each field
+    /// masked. A display hint only: the writer decides what is secret from the provider's own
+    /// declaration, never from this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hint: Option<SecretFieldHint>,
+}
+
+/// What kind of field a provider card shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SecretFieldKind {
+    /// A key or token: masked, never prefilled.
+    Secret,
+    /// A setting that is not an address (a region, a deployment name): shown in clear.
+    Setting,
+    /// Where requests and the key go (an endpoint, a host): shown in clear, prefilled with
+    /// the configured value or the provider's default, editable.
+    Address,
+}
+
+/// A provider card field's display hint ([`SecretKeyRequest::hint`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SecretFieldHint {
+    pub kind: SecretFieldKind,
+    /// The value the field starts with: the configured setting, else the provider's default.
+    /// Never set on a [`SecretFieldKind::Secret`] field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// The default the provider declares, for an address: a surface shows a warning line
+    /// while the field names anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_value: Option<String>,
+}
+
+/// The provider line on a provider's credential card: who the key is for and where it goes,
+/// written by the daemon from the provider's registry entry and its configuration, never by
+/// a model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderCardLine {
+    pub display_name: String,
+    /// `private` or `public`.
+    pub tier: String,
+    /// The institutions whose agreements cover it, by display name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub institutions: Vec<String>,
+    /// The address the key goes to now, without a scheme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// One plain line when the address is not the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Where the trusted surface must put the values it collects.
@@ -280,6 +334,19 @@ pub enum SecretDestination {
     /// An extension's own environment, keyed by extension name.
     #[serde(rename_all = "camelCase")]
     ExtensionEnv { extension_name: String },
+    /// A chat provider's settings: its keys in the credential store and its address and
+    /// other settings in the configuration (Models design, "The provider credential card").
+    ///
+    /// ⚠ Constructed in exactly one function,
+    /// `model_setup::credentials::park_provider_card`, which records the card in a registry
+    /// bound to the chat and the provider it was drawn for; the submit route refuses a
+    /// provider card that registry does not hold. An extension install's spec cannot carry it
+    /// (`extension_install::ExtensionDestination` has no such arm).
+    #[serde(rename_all = "camelCase")]
+    Provider {
+        provider: String,
+        line: ProviderCardLine,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]

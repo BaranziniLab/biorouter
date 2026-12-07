@@ -9,7 +9,8 @@ import {
 import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
 import { nameToKey } from '../extensions/utils';
 import { toggleExtensionDefault } from '../extensions';
-import { CAPABILITIES, CapabilityMeta } from './capabilities';
+import { CAPABILITIES, CapabilityMeta, yieldsToPersonsOwn } from './capabilities';
+import { settingIdForCapability } from '../../../settings/registry.generated';
 
 /** The extension key Biorouter Copilot kept for config compatibility. */
 const COPILOT_KEY = 'computercontroller';
@@ -67,7 +68,12 @@ function CapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
   const enabled = entry ? entry.enabled : meta.defaultEnabled;
 
   return (
-    <SettingRow label={meta.label} help={meta.description} controlId={`capability-${meta.key}`}>
+    <SettingRow
+      data-setting-id={settingIdForCapability(meta.key)}
+      label={meta.label}
+      help={meta.description}
+      controlId={`capability-${meta.key}`}
+    >
       <Switch checked={enabled} onCheckedChange={handleToggle} disabled={!entry || isToggling} />
     </SettingRow>
   );
@@ -86,7 +92,12 @@ function CopilotCapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
 
   return (
     <>
-      <SettingRow label={meta.label} help={meta.description} controlId={controlId}>
+      <SettingRow
+        data-setting-id={settingIdForCapability(meta.key)}
+        label={meta.label}
+        help={meta.description}
+        controlId={controlId}
+      >
         <SwitchWithLead
           lead={<CopilotSetupTrigger setup={setup} describedBy={settingLabelId(controlId)} />}
           checked={enabled}
@@ -130,7 +141,7 @@ export const CapabilitiesSection = () => {
   // scope (R-27), and a row is told apart by its rhythm and its hover fill.
   return (
     <>
-      {CAPABILITIES.map((meta) => {
+      {CAPABILITIES.filter((meta) => !yieldsToPersonsOwn(meta, extensionsList)).map((meta) => {
         const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
         return (
           <Item

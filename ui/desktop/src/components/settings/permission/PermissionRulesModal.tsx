@@ -103,6 +103,7 @@ export default function PermissionRulesModal({ isOpen, onClose }: PermissionRule
 
   return (
     <ModalShell
+      data-setting-id="approvals.tool_permission"
       open={isOpen}
       onOpenChange={(open) => !open && onClose()}
       size="lg"

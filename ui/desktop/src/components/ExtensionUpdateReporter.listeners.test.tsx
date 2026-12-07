@@ -23,6 +23,8 @@ vi.mock('../toasts', () => ({
   toastError: vi.fn(),
   toastService: { success: vi.fn() },
 }));
+// The BAAM skill notices read the daemon over HTTP, not this IPC channel.
+vi.mock('./skills/skillUpdateNotices', () => ({ useSkillUpdateNotices: () => {} }));
 
 import ExtensionUpdateReporter from './ExtensionUpdateReporter';
 

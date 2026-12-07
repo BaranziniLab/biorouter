@@ -764,7 +764,7 @@ test('product-docs: the landing and product pages match the provider screens and
     {
       'docs/getting-started/installation.md': swap(
         '**Desktop:** to change the model of a chat,',
-        '**Desktop:** Settings > Models > select a provider card > Configure or Launch. To change the model of a chat,'
+        '**Desktop:** Models > Chat models > select a provider card > Configure or Launch. To change the model of a chat,'
       ),
     },
     'product-docs',

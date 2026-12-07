@@ -58,7 +58,11 @@ export function ToolCallDetailsRow() {
   };
 
   return (
-    <SettingRow label={displayCopy.toolCallDetails} help={displayCopy.toolCallDetailsHelp}>
+    <SettingRow
+      data-setting-id="display.tool_call_details"
+      label={displayCopy.toolCallDetails}
+      help={displayCopy.toolCallDetailsHelp}
+    >
       <SegmentedControl<ResponseStyleKey>
         options={displayCopy.toolCallOptions.map((option) => ({
           value: option.key,

@@ -1,5 +1,5 @@
 /**
- * What **Settings > Models > Speech models** asks of the daemon, and what it is waiting for
+ * What **Models > Speech models** asks of the daemon, and what it is waiting for
  * (DD-66, PR-18).
  *
  * The `llamaServerStore` pattern, split in two. The status itself, an install's progress

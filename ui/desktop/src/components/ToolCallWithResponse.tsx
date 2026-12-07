@@ -59,6 +59,14 @@ import {
   summarizeDecideCall,
 } from './decisions/DecideToolSummary';
 import { DECIDE_TOOL_NAME } from './decisions/decisionWire';
+import {
+  ModelCheckToolSummary,
+  isModelCheckCall,
+  modelCheckMeta,
+  parseModelCheckProgress,
+  parseModelCheckResult,
+  summarizeModelCheckCall,
+} from './models/ModelCheckToolSummary';
 import { InfoTip } from './ui/info-tip';
 import { acceptTerms, keepTerms, undoAgentAdd } from './dictionary/useDictionary';
 import { openDictionaryPage } from './dictionary/navigation';
@@ -700,6 +708,7 @@ interface Progress {
   progressToken: string;
   total?: number;
   message?: string;
+  _meta?: unknown;
 }
 
 export type ToolCallSummaryInput = {
@@ -1190,6 +1199,29 @@ const summarizeSkillsCall = (toolName: string, args: Record<string, unknown>): s
     const source = namedArgument(args, ['file_path', 'url']);
     const label = source ? `skill package ${basename(source)}` : 'a skill package';
     return args.dry_run === true ? `Previewing installation of ${label}` : `Installing ${label}`;
+  }
+  // BAAM skill updates (docs/extensions/skill-updates.md).
+  if (toolName === 'checkSkillUpdates') {
+    return args.refresh === true
+      ? 'Checking BAAM for skill updates'
+      : 'Reading skill update status';
+  }
+  if (toolName === 'updateSkills') {
+    const count = countNamedArguments(args, 'ids');
+    const only = count === 1 && Array.isArray(args.ids) ? lineValue(args.ids[0]) : null;
+    const target = only ? `skill ${only}` : count > 1 ? `${count} skills` : 'waiting skills';
+    switch (args.action) {
+      case 'switch':
+        return `Switching ${target} to ${only ? 'its replacement' : 'their replacements'}`;
+      case 'stop':
+        return `Stopping automatic updates for ${target}`;
+      case 'resume':
+        return `Resuming automatic updates for ${target}`;
+      case 'restore':
+        return `Restoring the previous version of ${target}`;
+      default:
+        return `Updating ${target}`;
+    }
   }
   if (toolName === 'removeSkillPackage') {
     // `preflight_removal_targets` merges `name` into `names` the same way
@@ -1756,6 +1788,9 @@ function describeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown):
   if (toolName === 'workspace_orchestrate') return summarizeOrchestration(args);
   // One row per batch, counting what it asked of how many chunks (owner addendum A1).
   if (toolCall.name === DECIDE_TOOL_NAME) return summarizeDecideCall(args);
+  if (isModelCheckCall(toolCall.name, args)) {
+    return summarizeModelCheckCall(args, resultRecord(toolResult));
+  }
 
   const todoSummary = toolCall.name.startsWith('todo__')
     ? summarizeTodoCall(toolName, args, toolResult)
@@ -2045,7 +2080,6 @@ function ToolCallView({
   // follows the offer, so a refusal that lands AFTER the row mounted (the row
   // was running) still opens onto its accept control.
   const [openChoice, setOpenChoice] = React.useState<boolean | null>(null);
-  const isOpen = openChoice ?? acceptOffer !== null;
 
   // Executed sub-call telemetry (#28): what a coordinated execute_code step
   // actually ran, with exact inputs and per-call status. Shown alongside the
@@ -2214,8 +2248,24 @@ function ToolCallView({
           : 'done';
   const latestProgress = progressEntries[0]?.message;
   const latestLog = logs && logs.length > 0 ? logs[logs.length - 1] : undefined;
+  // A model check: one line per model in place of the progress bar and the result's
+  // JSON. The person asked for it on a card, so what it found shows without a click;
+  // a read of earlier checks stays closed.
+  const isModelCheck = isModelCheckCall(toolCall.name, toolCall.arguments);
+  const modelCheck = !isModelCheck
+    ? null
+    : loadingStatus === 'loading'
+      ? parseModelCheckProgress(progressEntries[0]?._meta)
+      : loadingStatus === 'success'
+        ? parseModelCheckResult(resultRecord(toolResponse?.toolResult))
+        : null;
+  const isOpen =
+    openChoice ??
+    (acceptOffer !== null || (modelCheck !== null && toolCall.name === 'models__change'));
+  // While a check runs, its line is the row's own label ("Checking 2 of 4: OpenAI, reply").
+  const modelCheckLine = isModelCheck && loadingStatus === 'loading' ? latestProgress : undefined;
   const liveDetail =
-    loadingStatus === 'loading' && (latestProgress || latestLog)
+    !modelCheckLine && loadingStatus === 'loading' && (latestProgress || latestLog)
       ? compactValue(latestProgress || latestLog, MAX_LIVE_DETAIL_LENGTH)
       : null;
 
@@ -2285,6 +2335,7 @@ function ToolCallView({
   const metaParts = [
     liveDetail,
     decideMeta,
+    modelCheck && loadingStatus === 'success' ? modelCheckMeta(modelCheck) : null,
     todoSidecarMeta(toolCall.arguments, loadingStatus),
     providerExecution === 'child' ? TOOL_ROW_COPY.notGated : null,
   ]
@@ -2414,9 +2465,10 @@ function ToolCallView({
       icon={glyph.Icon}
       glyph={glyph.kind}
       label={
-        operationError && !toolError
+        modelCheckLine ??
+        (operationError && !toolError
           ? `Operation failed · ${toolRowLabel(toolSummary, rowState)}`
-          : toolRowLabel(toolSummary, rowState)
+          : toolRowLabel(toolSummary, rowState))
       }
       meta={metaParts.length > 0 ? metaParts.join(' ') : undefined}
       running={loadingStatus === 'loading'}
@@ -2532,7 +2584,7 @@ function ToolCallView({
         ) : undefined
       }
     >
-      {decideBody ?? body}
+      {decideBody ?? (modelCheck ? <ModelCheckToolSummary view={modelCheck} /> : body)}
     </TranscriptRow>
   );
 }

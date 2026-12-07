@@ -23,12 +23,23 @@ import { reportInstallRun, type FailedRow } from './installReport';
 import { registryCredit, useMarketplaceCredits } from './credits';
 import { MarketplaceDialog, MarketplaceRow, MarketplaceSection } from './MarketplaceDialog';
 import { BROWSE_SKILLS_COPY, MARKETPLACE_COPY } from './copy';
+import { SKILL_UPDATES_COPY } from '../skills/copy';
 
 interface Props {
   onClose: () => void;
   onInstalled: () => void;
   /** Lowercased ids/names/folder-slugs of skills already on disk. */
   installedIds: Set<string>;
+  /**
+   * Lowercased registry ids the installed skills' receipts name (`CatalogSkill.baam`,
+   * `CatalogBundle.baam`): the match for a BAAM install, whatever its folder or display name.
+   * Name matching above stays for folders without a receipt.
+   */
+  installedRegistryIds?: Set<string>;
+  /** Lowercased registry id to install id, for each BAAM skill whose update waits for the person. */
+  waitingByRegistryId?: Map<string, string>;
+  /** Apply a waiting update, by install id (docs/extensions/skill-updates.md). */
+  onUpdate?: (installId: string) => void;
 }
 
 const CATEGORY_ORDER: SkillCategory[] = ['Core', 'Developer', 'Biomedical'];
@@ -36,7 +47,14 @@ const CATEGORY_LABELS: Record<SkillCategory, string> = BROWSE_SKILLS_COPY.catego
 
 type Filter = 'All' | SkillCategory;
 
-export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }: Props) {
+export default function BrowseSkillsModal({
+  onClose,
+  onInstalled,
+  installedIds,
+  installedRegistryIds,
+  waitingByRegistryId,
+  onUpdate,
+}: Props) {
   const [registry, setRegistry] = useState<BaamRegistry | null>(null);
   // Where each row came from, in the BAAM page's words; null until it arrives.
   const credits = useMarketplaceCredits();
@@ -69,7 +87,9 @@ export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }
   }, []);
 
   const isInstalled = (s: RegistrySkill) =>
-    installedIds.has(s.id.toLowerCase()) || installedIds.has(s.name.toLowerCase());
+    Boolean(installedRegistryIds?.has(s.id.toLowerCase())) ||
+    installedIds.has(s.id.toLowerCase()) ||
+    installedIds.has(s.name.toLowerCase());
 
   // ⚠ **A selection ends when its row is seen installed: withdrawn, not hidden.**
   // When another window (or the agent) installed a row this dialog had
@@ -290,6 +310,11 @@ export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }
             const installed = isInstalled(skill);
             // Never true for an installed row: see the withdrawal above.
             const checked = selected.has(skill.id);
+            // An installed row whose update waits for the person offers Update in place of
+            // the disabled Install.
+            const waitingId = installed
+              ? waitingByRegistryId?.get(skill.id.toLowerCase())
+              : undefined;
             return (
               <MarketplaceRow
                 key={skill.id}
@@ -314,6 +339,19 @@ export default function BrowseSkillsModal({ onClose, onInstalled, installedIds }
                 meta={skill.type}
                 description={skill.description}
                 credit={registryCredit(credits, 'skills', skill.id)}
+                trailing={
+                  waitingId && onUpdate ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={installing}
+                      aria-label={SKILL_UPDATES_COPY.updateNamed(skill.name)}
+                      onClick={() => onUpdate(waitingId)}
+                    >
+                      {SKILL_UPDATES_COPY.update}
+                    </Button>
+                  ) : undefined
+                }
               />
             );
           })}

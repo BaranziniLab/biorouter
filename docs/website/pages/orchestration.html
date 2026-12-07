@@ -19,7 +19,7 @@
 </ol>
 <p>To set the default worker model:</p>
 <ol class="steps">
-  <li><strong>Open the setting</strong> In <strong>Settings → Models</strong>, under <strong>Default model</strong>, find <strong>Default worker model</strong>. It reads “Same as the chat’s model” until you choose one.</li>
+  <li><strong>Open the setting</strong> In <strong>Models</strong>, under <strong>In use</strong>, find <strong>Default worker model</strong>. It reads “Same as the chat’s model” until you choose one.</li>
   <li><strong>Choose a model</strong> Choose <strong>Change…</strong>, then a model from <strong>Models for subagents</strong>. A lighter model saves tokens.</li>
 </ol>
 <p>In a terminal, run <code>biorouter configure</code>, choose <strong>Biorouter settings</strong>, then <strong>Default Worker Model</strong>. The setting is two keys, <code class="code-token">BIOROUTER_WORKER_PROVIDER</code> and <code class="code-token">BIOROUTER_WORKER_MODEL</code>, and counts only when both are set. It is read each time a subagent starts, so a change applies to the next one. The worker runs at the chat's reasoning effort.</p>

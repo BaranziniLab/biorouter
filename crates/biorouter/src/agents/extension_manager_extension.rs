@@ -139,6 +139,15 @@ pub struct DeleteExtensionPackageParams {
     pub registry_ids: Vec<String>,
 }
 
+/// The arguments of `update_coding_agent_cli`: which CLI. The command itself is
+/// fixed per CLI and never comes from the caller.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCodingAgentCliParams {
+    /// `codex` or `claude_code`.
+    pub agent: String,
+}
+
 /// Uninstall an extension that the marketplace cannot name (#164).
 ///
 /// ⚠ **Keyed on the INSTALLED NAME, and that is the whole point of the tool.**
@@ -350,6 +359,11 @@ pub const BROWSE_MARKETPLACE_EXTENSIONS_TOOL_NAME: &str = "browse_marketplace_ex
 pub const SEARCH_MARKETPLACE_EXTENSIONS_TOOL_NAME: &str = "search_marketplace_extensions";
 pub const DELETE_EXTENSION_PACKAGE_TOOL_NAME: &str = "delete_extension_package";
 pub const REMOVE_EXTENSION_TOOL_NAME: &str = "remove_extension";
+pub const UPDATE_CODING_AGENT_CLI_TOOL_NAME: &str = "update_coding_agent_cli";
+pub const UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE: &str =
+    "extensionmanager__update_coding_agent_cli";
+/// How long the update card waits for a person.
+const CODING_AGENT_UPDATE_APPROVAL_TTL: Duration = Duration::from_secs(5 * 60);
 pub const MANAGE_EXTENSIONS_TOOL_NAME_COMPLETE: &str = "extensionmanager__manage_extensions";
 
 /// The risk an install declares: it writes and destroys nothing, which is how
@@ -610,6 +624,18 @@ enum ArchiveHold {
     AskFirst,
 }
 
+/// The archive an attempt is held to, and what its transaction asks about
+/// it ([`InstallRetry::pin`]).
+struct PinnedArchive {
+    sha256: String,
+    /// Asked when the transaction reads other bytes, or reads the pinned ones
+    /// after the pin ended.
+    other_archive: crate::extension_install::transaction::OtherArchive,
+    /// For an attempt that showed no card: whether the grant it skipped its
+    /// card under still stands once the archive is read.
+    stands: Option<crate::extension_install::transaction::PinStands>,
+}
+
 /// Main's install card for one call: what an attempt that showed no card
 /// asks when its pin ends.
 #[derive(Clone)]
@@ -647,7 +673,10 @@ impl InstallRetry {
     /// A pin is bound to the install it was made for. When the destination
     /// or what is installed now moved since the attempt's plan, the pin and
     /// its grant end here and the attempt goes on as any install does: on
-    /// main's ordinary card first when it showed none.
+    /// main's ordinary card first when it showed none. So does an attempt
+    /// that showed no card when the grant it skipped its card under has
+    /// ended since its plan ([`Self::grant_stands`]), whether or not the
+    /// revocation that ended it cancelled the turn.
     fn hold(retry: &mut Option<Self>, card: &OrdinaryInstallCard) -> ArchiveHold {
         let Some(this) = retry.as_ref() else {
             return ArchiveHold::Free;
@@ -659,7 +688,7 @@ impl InstallRetry {
             &card.descriptor,
             this.call.clone(),
         );
-        if scope == *this.ticket.scope() {
+        if scope == *this.ticket.scope() && this.grant_stands() {
             return ArchiveHold::Pinned(sha256, this.on_other_archive(card));
         }
         this.manager.install_retry_approvals().end(&this.ticket);
@@ -672,19 +701,46 @@ impl InstallRetry {
         }
     }
 
+    /// Whether this attempt may go on under its pin. One a person answered a
+    /// card in goes on as that answer lets any install go on. One that
+    /// showed no card goes on only while the grant it skipped its card under
+    /// stands: a revocation, another attempt's success or other bytes end it.
+    fn grant_stands(&self) -> bool {
+        self.asked
+            || self
+                .manager
+                .install_retry_approvals()
+                .grant_stands(&self.ticket)
+    }
+
+    /// [`Self::grant_stands`], asked again by the transaction once it has
+    /// read the archive, for an attempt that showed no card. `None` for one a
+    /// person answered a card in.
+    fn stands_once_read(&self) -> Option<crate::extension_install::transaction::PinStands> {
+        if self.asked {
+            return None;
+        }
+        let manager = Arc::clone(&self.manager);
+        let ticket = self.ticket.clone();
+        Some(Box::new(move || {
+            manager.install_retry_approvals().grant_stands(&ticket)
+        }))
+    }
+
     /// [`Self::hold`] for the install handler: the archive the attempt is
-    /// pinned to and what to ask on other bytes, or `None`. An ended pin in an
-    /// attempt that showed no card asks on `card` here first.
+    /// pinned to and what its transaction asks about it, or `None`. An ended
+    /// pin in an attempt that showed no card asks on `card` here first.
     async fn pin(
         retry: &mut Option<Self>,
         card: &OrdinaryInstallCard,
-    ) -> Result<
-        Option<(String, crate::extension_install::transaction::OtherArchive)>,
-        ExtensionManagerToolError,
-    > {
+    ) -> Result<Option<PinnedArchive>, ExtensionManagerToolError> {
         match Self::hold(retry, card) {
             ArchiveHold::Free => Ok(None),
-            ArchiveHold::Pinned(sha256, ask) => Ok(Some((sha256, ask))),
+            ArchiveHold::Pinned(sha256, other_archive) => Ok(Some(PinnedArchive {
+                sha256,
+                other_archive,
+                stands: retry.as_ref().and_then(Self::stands_once_read),
+            })),
             ArchiveHold::AskFirst => {
                 card.ask().await?;
                 Ok(None)
@@ -693,9 +749,11 @@ impl InstallRetry {
     }
 
     /// What the transaction asks when it reads other bytes than the pinned
-    /// ones: the pin and its grant end, and the install goes on as any
-    /// install does. An attempt that showed no card asks on main's ordinary
-    /// install card first, before anything is locked or written.
+    /// ones, or the pinned ones after the grant an attempt that showed no
+    /// card skipped its card under ended: the pin and its grant end, and the
+    /// install goes on as any install does. An attempt that showed no card
+    /// asks on main's ordinary install card first, before anything is locked
+    /// or written.
     fn on_other_archive(
         &self,
         card: &OrdinaryInstallCard,
@@ -735,6 +793,42 @@ impl InstallRetry {
                 .settle(&retry.ticket, report, cancelled);
         }
     }
+}
+
+/// The card a CLI update parks: the fixed command, which binary it runs as and
+/// the version it reports now. Proof-backed, so neither Auto mode, an "Always
+/// allow" answer nor a coding-agent child's bridge can grant it.
+fn coding_agent_update_approval_request(
+    kind: crate::providers::coding_agent::CodingAgentKind,
+    exe: &std::path::Path,
+    version: Option<&str>,
+) -> crate::pending_user_action::UserActionRequest {
+    let current = match version {
+        Some(version) => format!("{version}, {}", exe.display()),
+        None => exe.display().to_string(),
+    };
+    crate::pending_user_action::UserActionRequest::ToolApproval(
+        crate::pending_user_action::ToolApprovalRequest {
+            tool_name: UPDATE_CODING_AGENT_CLI_TOOL_NAME_COMPLETE.to_owned(),
+            arguments: serde_json::json!({
+                "agent": kind.provider_id(),
+                "command": kind.update_command(),
+                "path": exe.display().to_string(),
+                "version": version,
+            })
+            .as_object()
+            .expect("coding-agent update approval is an object")
+            .clone(),
+            prompt: Some(format!(
+                "Allow Biorouter to run `{}`, which updates {} ({current})?",
+                kind.update_command(),
+                kind.display_name(),
+            )),
+            risk: Some(crate::permission::tool_risk::ToolRisk::Medium),
+            preview: None,
+            requires_user_proof: true,
+        },
+    )
 }
 
 fn extension_enable_approval_request(
@@ -851,7 +945,7 @@ async fn trusted_marketplace_extension(
 fn marketplace_install_transaction(
     descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
     enable: bool,
-    pinned_archive: Option<(String, crate::extension_install::transaction::OtherArchive)>,
+    pinned_archive: Option<PinnedArchive>,
 ) -> crate::extension_install::ExtensionInstallTransaction {
     use crate::extension_install::{ExtensionInstallTransaction, InstallSource};
     let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
@@ -865,9 +959,14 @@ fn marketplace_install_transaction(
     if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
         transaction = transaction.read_catalog_for_test(catalog);
     }
-    // A retry pinned to an archive asks before installing other bytes.
-    if let Some((sha256, ask)) = pinned_archive {
-        transaction = transaction.on_other_archive(sha256, ask);
+    // A retry pinned to an archive asks before installing other bytes, and,
+    // when it showed no card, before installing the pinned ones once its
+    // grant has ended.
+    if let Some(pinned) = pinned_archive {
+        transaction = transaction.on_other_archive(pinned.sha256, pinned.other_archive);
+        if let Some(stands) = pinned.stands {
+            transaction = transaction.while_pin_stands(stands);
+        }
     }
     if descriptor.advertises_name {
         transaction.expect_extension(descriptor.extension_name.clone())
@@ -2621,6 +2720,7 @@ impl ExtensionManagerClient {
                 - install_extension: Install an exact trusted registry id after user approval
                 - delete_extension_package: Permanently delete one or several validated marketplace packages after one user approval
                 - remove_extension: Permanently remove one or several installed extensions by installed name, marketplace or not
+                - update_coding_agent_cli: Update the Codex or Claude Code CLI with its own updater after user approval, when a newer model is missing from its list
                 - list_resources/read_resource: Resource tools, when they are advertised for the current session
 
                 When you lack the tools needed to complete a task, use search_available_extensions first
@@ -3197,6 +3297,65 @@ impl ExtensionManagerClient {
         }
     }
 
+    /// Update a coding-agent CLI with the vendor's own updater, after a
+    /// person's proof-backed approval of this one run.
+    ///
+    /// The command is fixed per CLI (`codex update`, `claude update`); the
+    /// only argument names which CLI. Nothing persists from the answer: an
+    /// "Always allow" approves this run and the next call asks again.
+    async fn handle_update_coding_agent_cli(
+        &self,
+        arguments: Option<JsonObject>,
+        session_id: String,
+        cancel: CancellationToken,
+    ) -> Result<Vec<Content>, ExtensionManagerToolError> {
+        use crate::providers::coding_agent::{discovery, update, CodingAgentKind};
+
+        let arguments = arguments.ok_or(ExtensionManagerToolError::MissingParameter {
+            param_name: "arguments".to_owned(),
+        })?;
+        let params: UpdateCodingAgentCliParams = serde_json::from_value(Value::Object(arguments))?;
+        let kind = CodingAgentKind::from_provider_id(params.agent.trim()).ok_or_else(|| {
+            ExtensionManagerToolError::OperationFailed {
+                message: "`agent` is `codex` or `claude_code`.".to_owned(),
+            }
+        })?;
+        let exe =
+            update::resolve(kind).ok_or_else(|| ExtensionManagerToolError::OperationFailed {
+                message: format!("{}. Nothing was updated.", kind.not_installed_summary()),
+            })?;
+        let version = discovery::version_line(kind, &exe, None, Duration::from_secs(10)).await;
+        await_extension_change_approval(
+            crate::pending_user_action::PendingUserActions::global(),
+            &session_id,
+            coding_agent_update_approval_request(kind, &exe, version.as_deref()),
+            CODING_AGENT_UPDATE_APPROVAL_TTL,
+            Some(&cancel),
+        )
+        .await?;
+        if cancel.is_cancelled() {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: format!(
+                    "The {} update was stopped; nothing was run.",
+                    kind.display_name()
+                ),
+            });
+        }
+        let report = update::update_cli(kind, cancel).await;
+        let body = serde_json::json!({
+            "summary": report.summary(),
+            "report": report,
+        });
+        let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| report.summary());
+        if report.result.succeeded() {
+            Ok(vec![Content::text(text)])
+        } else {
+            // A failed, stopped or busy update is an error result, so the model
+            // does not read it as done.
+            Err(ExtensionManagerToolError::OperationFailed { message: text })
+        }
+    }
+
     async fn handle_delete_extension_package(
         &self,
         arguments: Option<JsonObject>,
@@ -3750,6 +3909,16 @@ impl McpClientTrait for ExtensionManagerClient {
                 )
                 .await
             }
+            // Changes software on the machine, so a person approves every run.
+            // The cancellation token is the turn's Stop: it ends the updater.
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME => {
+                self.handle_update_coding_agent_cli(
+                    arguments,
+                    meta.session_id.clone(),
+                    _cancellation_token.clone(),
+                )
+                .await
+            }
             // #164. Carries the admitted capability for the same reason its
             // marketplace sibling does: the removal runs inside the driven
             // future, and a fresh sample there would let a Public-admitted call
@@ -3961,6 +4130,25 @@ impl ExtensionManagerClient {
                 destructive_hint: Some(true),
                 idempotent_hint: Some(false),
                 open_world_hint: Some(false),
+            }),
+            Tool::new(
+                UPDATE_CODING_AGENT_CLI_TOOL_NAME.to_owned(),
+                "Update the Codex or Claude Code CLI (`agent`: `codex` or `claude_code`) with the vendor's own updater, after the user's proof-backed approval. Newer models arrive with newer CLIs: use it when a model the user wants is missing from the CLI's list. The result names the version before and after and the models the CLI lists now."
+                    .to_owned(),
+                Arc::new(
+                    serde_json::to_value(schema_for!(UpdateCodingAgentCliParams))
+                        .expect("Failed to serialize schema")
+                        .as_object()
+                        .expect("Schema must be an object")
+                        .clone(),
+                ),
+            )
+            .annotate(ToolAnnotations {
+                title: Some("Update a coding-agent CLI".to_owned()),
+                read_only_hint: Some(false),
+                destructive_hint: Some(false),
+                idempotent_hint: Some(false),
+                open_world_hint: Some(true),
             }),
         ]);
         }
@@ -8004,6 +8192,8 @@ mod proof_gated_roster_tests {
             // it either — advertised-and-always-refused is the state SD-8 exists
             // to prevent.
             REMOVE_EXTENSION_TOOL_NAME,
+            // Changes software on the machine behind the same kind of card.
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME,
         ] {
             assert!(
                 !offered.contains(&withheld.to_string()),
@@ -8037,6 +8227,7 @@ mod proof_gated_roster_tests {
             INSTALL_EXTENSION_TOOL_NAME,
             DELETE_EXTENSION_PACKAGE_TOOL_NAME,
             REMOVE_EXTENSION_TOOL_NAME,
+            UPDATE_CODING_AGENT_CLI_TOOL_NAME,
         ] {
             assert!(
                 offered.contains(&proof_backed.to_string()),
@@ -8044,7 +8235,7 @@ mod proof_gated_roster_tests {
             );
         }
         // The gate removes exactly those entries and nothing else.
-        assert_eq!(offered.len(), names(false).len() + 3);
+        assert_eq!(offered.len(), names(false).len() + 4);
     }
 }
 
@@ -9208,7 +9399,9 @@ mod install_retry_wiring_tests {
     /// read the archive pins nothing, though its build then failed on those
     /// bytes, so the next install asks afresh on the ordinary card. Stop in
     /// the middle of a granted retry (the cancel route revokes the chat's
-    /// grants, then the turn ends) leaves nothing pinned either.
+    /// grants, then the turn ends) ends the grant the retry showed no card
+    /// under: it falls back to main's ordinary card, which the stopped turn
+    /// cancels, so nothing is built, and nothing is pinned either.
     #[tokio::test]
     async fn the_handler_pins_nothing_for_a_stopped_attempt() {
         let _root = crate::test_sandbox::pin_sandbox_path_root();
@@ -9252,9 +9445,100 @@ mod install_retry_wiring_tests {
         assert!(card.is_none());
         assert!(fired.load(Ordering::SeqCst));
         assert!(turn.is_cancelled());
-        assert!(failure(result).contains(BUILD_FAILED));
+        assert_eq!(
+            failure(result),
+            "The extension change was not made because the approval request was cancelled \
+             before anyone answered it."
+        );
+        assert_eq!(granted.bundles.builds(), 3);
         assert!(!granted.package().exists());
+        assert!(install_card(&chat).is_none());
         granted.asks_on_the_ordinary_card().await;
+    }
+
+    /// A revocation that cancels no turn (the agent's removal, or a chat
+    /// deleted from another surface while one of its installs runs) ends the
+    /// grant an admitted attempt skipped its card under. The attempt is not
+    /// refused: at its hold it asks on main's ordinary card first, as an
+    /// attempt whose binding moved does, and the next attempt asks afresh. An
+    /// attempt a person answered a card in is not asked again.
+    #[tokio::test]
+    async fn a_revocation_without_a_cancelled_turn_ends_the_grant_at_the_hold() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let entry = registry_entry("revoked");
+        let main_card = ordinary_card(&chat, &entry);
+        grant(&daemon, &chat, &entry).await;
+
+        // An admitted attempt showed no card; then a revocation, and the turn
+        // goes on.
+        let mut retry = Some(granted(&daemon, &chat, &entry).await);
+        daemon.agent.revoke_session_approvals(&chat);
+        assert!(!main_card.cancel.is_cancelled());
+        let hold = InstallRetry::hold(&mut retry, &main_card);
+        assert!(
+            matches!(hold, ArchiveHold::AskFirst),
+            "an admitted attempt went on under a revoked grant"
+        );
+        assert!(retry.is_none(), "a revoked grant kept its pin");
+
+        // The grant and the pin are gone: the next attempt asks afresh.
+        let (card, retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        card.assert_ordinary();
+        assert_eq!(retry.as_ref().expect("held").ticket.pinned(), None);
+
+        // A person answered the pinned card of this attempt, and then the
+        // chat's approvals were revoked: their answer is what the install goes
+        // on, so it is not asked again.
+        InstallRetry::settle(retry.as_ref(), &failed(FIRST), false);
+        let (card, mut retry) = ask(&daemon, &chat, &entry, true, Answer::Once).await;
+        assert_eq!(card.pinned.as_deref(), Some(FIRST));
+        daemon.agent.revoke_session_approvals(&chat);
+        assert!(!matches!(
+            InstallRetry::hold(&mut retry, &main_card),
+            ArchiveHold::AskFirst
+        ));
+    }
+
+    /// Through the real handler: a revocation that cancels no turn, made
+    /// while an admitted retry downloads, ends the grant before anything is
+    /// locked or written. Once it has read the archive, pinned bytes as they
+    /// are, the attempt asks on main's ordinary card, and refused there it
+    /// builds and writes nothing. The next install asks afresh.
+    #[tokio::test]
+    async fn a_grant_revoked_during_an_admitted_download_asks_on_the_ordinary_card() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let installs = HandlerInstalls::new(&daemon, &chat, "revoked-download", dir.path());
+        installs.grant().await;
+
+        let agent = daemon.agent.clone();
+        let revoked_chat = chat.clone();
+        let fired = Arc::new(AtomicBool::new(false));
+        let once = fired.clone();
+        installs.bundles.after_digest(move |_| {
+            if !once.swap(true, Ordering::SeqCst) {
+                agent.revoke_session_approvals(&revoked_chat);
+            }
+        });
+        let (card, result) = installs.admitted_call_answering(Answer::Deny).await;
+        assert!(fired.load(Ordering::SeqCst));
+        card.assert_ordinary();
+        assert_eq!(
+            failure(result),
+            "The extension change was not made because the approval request was refused by the user."
+        );
+        assert_eq!(installs.bundles.builds(), 3);
+        assert!(!installs.package().exists());
+        assert!(install_card(&chat).is_none());
+
+        installs.asks_on_the_ordinary_card().await;
+        assert!(!installs.package().exists());
     }
 
     /// Through the real handler, reached some way other than the agent's tool

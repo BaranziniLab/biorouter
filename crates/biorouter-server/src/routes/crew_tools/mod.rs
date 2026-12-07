@@ -427,7 +427,7 @@ tokio::task_local! {
 
 /// Run `call`, a person-tool call beginning now, with its deadline ([`CALL_DEADLINE`]): set
 /// when the call came over a coding agent's tool bridge, none otherwise.
-async fn within_the_bridge<T>(call: impl std::future::Future<Output = T>) -> T {
+pub(crate) async fn within_the_bridge<T>(call: impl std::future::Future<Output = T>) -> T {
     let deadline = biorouter::providers::coding_agent::bridge::bridged_call_budget()
         .map(|budget| Instant::now() + budget.saturating_sub(BRIDGE_MARGIN));
     CALL_DEADLINE.scope(deadline, call).await

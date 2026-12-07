@@ -485,11 +485,41 @@ pub fn resolve_ollama_base_url(host: &str) -> Result<Url> {
     resolve_host(host, 80)
 }
 
+/// Where a request for `model` sent to the Ollama server at `base_url` really goes when that
+/// server does not run it: the origin `/api/show` already named, else ollama.com. `None` when
+/// the model runs there, as far as this process knows. Sends nothing: it reads the name and the
+/// facts already cached, so a card's tier preview (`model_setup::preview`) may ask it.
+pub(crate) fn remote_origin_at(base_url: &str, model: &str) -> Option<String> {
+    let facts = MODEL_FACTS.lock().ok().and_then(|facts| {
+        facts
+            .get(&(base_url.to_string(), model.to_string()))
+            .cloned()
+    });
+    let remote =
+        super::utils::is_ollama_cloud_model(model) || facts.as_ref().is_some_and(|f| f.remote);
+    remote.then(|| {
+        facts
+            .and_then(|facts| facts.remote_origin)
+            .unwrap_or_else(|| OLLAMA_CLOUD_ORIGIN.to_string())
+    })
+}
+
+/// As if the server at `base_url` had said it serves `model` from ollama.com: a cloud model
+/// renamed with `ollama cp`, whose own name says nothing.
+#[cfg(test)]
+pub(crate) fn serve_remotely_for_test(base_url: &str, model: &str) {
+    let show = json!({"remote_model": "gpt-oss:120b", "remote_host": "https://ollama.com:443"});
+    MODEL_FACTS.lock().expect("the model facts").insert(
+        (base_url.to_string(), model.to_string()),
+        ModelFacts::from_show(&show),
+    );
+}
+
 /// Resolve a `custom_providers` file's `base_url` for an Ollama-engine
 /// provider. As [`resolve_ollama_base_url`], except that `http://host` with no
 /// port means 11434: that is what an Ollama-engine `base_url` has always meant
 /// here, and it is BioRouter's own field, not a value shared with Ollama.
-fn resolve_custom_base_url(base_url: &str) -> Result<Url> {
+pub(crate) fn resolve_custom_base_url(base_url: &str) -> Result<Url> {
     resolve_host(base_url, OLLAMA_DEFAULT_PORT)
 }
 
@@ -2049,18 +2079,7 @@ impl OllamaProvider {
     /// remotely](Self::serves_remotely): the origin of `/api/show`'s
     /// `remote_host`, else ollama.com, where Ollama's cloud models run.
     fn remote_origin(&self, model: &str) -> Option<String> {
-        let facts = MODEL_FACTS.lock().ok().and_then(|facts| {
-            facts
-                .get(&(self.resolved_base_url.clone(), model.to_string()))
-                .cloned()
-        });
-        let remote =
-            super::utils::is_ollama_cloud_model(model) || facts.as_ref().is_some_and(|f| f.remote);
-        remote.then(|| {
-            facts
-                .and_then(|facts| facts.remote_origin)
-                .unwrap_or_else(|| OLLAMA_CLOUD_ORIGIN.to_string())
-        })
+        remote_origin_at(&self.resolved_base_url, model)
     }
 
     // A cloud alternate or newly discovered remote alias must not inherit

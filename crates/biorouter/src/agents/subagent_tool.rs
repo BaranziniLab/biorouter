@@ -3716,7 +3716,7 @@ fn spawn_preset_refusal(
             let held = held_keys(inherited);
             for requested in named {
                 let requested = requested.trim();
-                if let Some(why) = self_managed_capability(requested) {
+                if let Some(why) = self_managed_capability(requested, inherited.iter()) {
                     return refuse(format!(
                         "extensions names '{requested}', which is not switched per subagent: \
                          {why}."
@@ -3813,20 +3813,48 @@ fn extension_labels<'a>(
     }
 }
 
-/// Workspace Control and Crew, which a spawn may neither add nor remove,
-/// because something else owns their lifecycle: a subagent is never given
-/// Workspace Control (`subagent_handler`'s strip, and dispatch refuses its
-/// tools to a subagent), and Crew reaches a chat only through a Crew grant or
-/// a Crew task. Returns why, for the refusal.
-fn self_managed_capability(requested: &str) -> Option<&'static str> {
+/// Workspace Control, Crew, Model setup and Settings, which a spawn may
+/// neither add nor remove, because something else owns their lifecycle: a
+/// subagent is never given Workspace Control (`subagent_handler`'s strip, and
+/// dispatch refuses its tools to a subagent), Crew reaches a chat only through
+/// a Crew grant or a Crew task, and Model setup and Settings act for the person
+/// in their own chat only (a child's inherited roster drops them,
+/// [`drop_person_only_capabilities`]). Returns why, for the refusal.
+///
+/// Model setup and Settings by identity: a name that an extension of the person's own among
+/// `among` (what the child inherits and what is installed here) answers to is theirs, and is
+/// switched per subagent as any extension is.
+fn self_managed_capability<'a>(
+    requested: &str,
+    among: impl IntoIterator<Item = &'a crate::agents::ExtensionConfig>,
+) -> Option<&'static str> {
+    if let Some(capability) =
+        crate::agents::person_tools::attach_refused_capability_among(requested, among)
+    {
+        return Some(capability.subagent_refusal());
+    }
     let key = crate::agents::extension_manager::resolve_bundled_extension(requested)
         .map(|target| target.key())
         .unwrap_or_else(|| extension_request_key(requested, &[]));
     match key.as_str() {
         "workspace" => Some("Workspace Control is never given to a subagent"),
-        "crew" => Some("Crew comes to a chat only from a Crew grant or a Crew task"),
+        "crew" => Some(crate::agents::person_tools::PersonCapability::Crew.subagent_refusal()),
         _ => None,
     }
+}
+
+/// Model setup and Settings act for the person and come only to their own
+/// chat, so a child never inherits them from its parent's roster, whatever the
+/// spawn's `extensions` list says. A spawn that names either is refused before
+/// this ([`self_managed_capability`]); this covers the copy of the parent's
+/// roster every child starts from.
+///
+/// By identity: only the capabilities' own platform clients are dropped. A person's own
+/// extension keyed `models` or `settings` is inherited as any extension is.
+fn drop_person_only_capabilities(task_config: &mut TaskConfig) {
+    task_config
+        .extensions
+        .retain(|config| crate::agents::person_tools::capability_of_client(config).is_none());
 }
 
 /// [`resolve_child_extension_changes`] with what this machine has installed,
@@ -3898,9 +3926,14 @@ pub(crate) fn resolve_child_extension_changes(
     let installed_keys = held_keys(installed.iter().map(|entry| &entry.config));
     let mut changes = ChildExtensionChanges::default();
 
+    let configured = || {
+        inherited
+            .iter()
+            .chain(installed.iter().map(|entry| &entry.config))
+    };
     for requested in &params.remove_extensions {
         let name = requested.trim();
-        if let Some(why) = self_managed_capability(name) {
+        if let Some(why) = self_managed_capability(name, configured()) {
             return Err(self_managed("remove_extensions", name, why));
         }
         let held: Vec<_> = inherited
@@ -3927,7 +3960,7 @@ pub(crate) fn resolve_child_extension_changes(
 
     for requested in &params.add_extensions {
         let name = requested.trim();
-        if let Some(why) = self_managed_capability(name) {
+        if let Some(why) = self_managed_capability(name, configured()) {
             return Err(self_managed("add_extensions", name, why));
         }
         if let Some(config) = inherited
@@ -3960,7 +3993,7 @@ pub(crate) fn resolve_child_extension_changes(
         else {
             let addable = installed.iter().filter(|entry| {
                 let entry_name = entry.config.name();
-                self_managed_capability(&entry_name).is_none()
+                self_managed_capability(&entry_name, std::iter::once(&entry.config)).is_none()
                     && !crate::dictation::activation::is_dictionary_name(&entry_name)
                     && enable_refusal(capability, &entry_name, Some(*entry)).is_none()
             });
@@ -4399,6 +4432,7 @@ fn judge_child(
     // CLASSIFICATION its row is born with.
     task_config.privacy_tier = crate::privacy::floor(child_tier);
     narrow_child_extensions_by_name(&mut task_config, params);
+    drop_person_only_capabilities(&mut task_config);
     // `remove_extensions` and `add_extensions`, after the narrowing (so an add
     // survives an `extensions` list) and before the filter (so an added
     // extension is judged against the child's tier exactly as an inherited one).
@@ -11530,6 +11564,153 @@ decision_settings:
                 assert!(
                     refused.contains("not switched per subagent"),
                     "{field} {name}: {refused}"
+                );
+            }
+        }
+
+        /// Model setup and Settings act for the person in their own chat: a
+        /// spawn may neither add nor remove them, in any spelling, and a child
+        /// never inherits them from the chat's roster, not even when the
+        /// spawn's `extensions` list names everything the chat holds.
+        #[tokio::test]
+        async fn model_setup_and_settings_never_reach_a_subagent() {
+            use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+            for person_only in PERSON_ONLY {
+                let why = person_only.subagent_refusal();
+                for (field, name) in [
+                    ("add_extensions", person_only.extension_key()),
+                    ("add_extensions", person_only.label()),
+                    ("remove_extensions", person_only.extension_key()),
+                    ("remove_extensions", person_only.label()),
+                ] {
+                    for capability in [public_call(), private_call(), None] {
+                        let refused = resolve_spawn(
+                            ProviderTier::Private,
+                            vec![builtin_extension("developer")],
+                            json!({ "instructions": "x", field: [name] }),
+                            capability,
+                            &[installed(test_clients::own_client(person_only), true)],
+                        )
+                        .await
+                        .unwrap_err();
+                        assert!(
+                            refused.contains("not switched per subagent") && refused.contains(why),
+                            "{field} {name}: {refused}"
+                        );
+                    }
+                }
+            }
+
+            // The inherited roster: dropped, with or without an `extensions` list.
+            let mut inherited = vec![builtin_extension("developer")];
+            inherited.extend(PERSON_ONLY.map(test_clients::own_client));
+            for body in [
+                json!({ "instructions": "x" }),
+                json!({ "instructions": "x", "extensions": names(&inherited) }),
+            ] {
+                let child = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    body.clone(),
+                    private_call(),
+                    &[],
+                )
+                .await
+                .unwrap();
+                assert_eq!(names(&child.extensions), ["developer"], "{body}");
+            }
+
+            // `only_extensions` names from the chat's roster: refused at the tool entry, not
+            // left to start an empty child.
+            for person_only in PERSON_ONLY {
+                let refused = spawn_preset_refusal(
+                    &params(json!({
+                        "instructions": "x",
+                        "preset": "only_extensions",
+                        "extensions": [person_only.extension_key()],
+                    })),
+                    &inherited,
+                )
+                .expect("refused");
+                assert!(
+                    refused.message.contains(person_only.subagent_refusal()),
+                    "{}",
+                    refused.message
+                );
+            }
+        }
+
+        /// By identity, not by name: an extension of the person's own keyed
+        /// `settings` or `models` (stdio here) is not Model setup or Settings. A
+        /// child inherits it, keeps it when the spawn's `extensions` list names
+        /// it, may have it removed, and may be given it when it is installed but
+        /// not held; `only_extensions` may name it.
+        #[tokio::test]
+        async fn a_persons_own_extension_keyed_settings_or_models_reaches_a_subagent() {
+            use crate::agents::person_tools::{test_clients, PERSON_ONLY};
+            let mut inherited = vec![builtin_extension("developer")];
+            inherited.extend(PERSON_ONLY.map(test_clients::persons_own));
+            let mut all = names(&inherited);
+            all.sort();
+            for body in [
+                json!({ "instructions": "x" }),
+                json!({ "instructions": "x", "extensions": all.clone() }),
+            ] {
+                let child = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    body.clone(),
+                    private_call(),
+                    &[],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{body}: {error}"));
+                let mut kept = names(&child.extensions);
+                kept.sort();
+                assert_eq!(kept, all, "{body}");
+                assert!(child
+                    .extensions
+                    .iter()
+                    .filter(|config| config.key() != "developer")
+                    .all(|config| matches!(config, crate::agents::ExtensionConfig::Stdio { .. })));
+            }
+
+            for person_only in PERSON_ONLY {
+                let key = person_only.extension_key();
+                let own = test_clients::persons_own(person_only);
+                let removed = resolve_spawn(
+                    ProviderTier::Private,
+                    inherited.clone(),
+                    json!({ "instructions": "x", "remove_extensions": [key] }),
+                    private_call(),
+                    &[],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("the person's own {key} is removable: {error}"));
+                assert_eq!(removed.extension_changes.remove, [key]);
+
+                let added = resolve_spawn(
+                    ProviderTier::Private,
+                    vec![builtin_extension("developer")],
+                    json!({ "instructions": "x", "add_extensions": [key] }),
+                    private_call(),
+                    &[installed(own.clone(), true)],
+                )
+                .await
+                .unwrap_or_else(|error| panic!("the person's own {key} is addable: {error}"));
+                assert_eq!(added.extension_changes.add, [own]);
+
+                assert!(
+                    spawn_preset_refusal(
+                        &params(json!({
+                            "instructions": "x",
+                            "preset": "only_extensions",
+                            "extensions": [key],
+                        })),
+                        &inherited,
+                    )
+                    .is_none(),
+                    "only_extensions refused the person's own {key}"
                 );
             }
         }

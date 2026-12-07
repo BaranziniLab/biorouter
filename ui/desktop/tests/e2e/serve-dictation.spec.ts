@@ -447,13 +447,14 @@ for (const [name, nativeFallback] of [
       await captureNothing(page, false, evidence, nativeFallback);
       await page.goto(`${origin}/#/dictionary`);
       await expect(page.getByTestId('dictionary-view')).toBeVisible();
-      await page.goto(`${origin}/#/settings`);
+      // Speech models live on the Models page (models page design PR 2), on a served page too.
+      await page.goto(`${origin}/#/models`);
       await expect(page.getByTestId('speech-models-section')).toBeVisible();
       if (!nativeFallback) {
         const secondOrigin = `http://localhost:${port}`;
         await context.grantPermissions(['microphone'], { origin: secondOrigin });
         await openShell(page, secondOrigin);
-        await page.goto(`${secondOrigin}/#/settings`);
+        await page.goto(`${secondOrigin}/#/models`);
         await expect(page.getByTestId('speech-models-section')).toBeVisible();
         const streamsBeforeTest = evidence.rates.length;
         const audioBeforeTest = evidence.audioRequestAt.length;

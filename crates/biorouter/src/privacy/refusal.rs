@@ -33,7 +33,20 @@ use rmcp::model::{ErrorCode, ErrorData};
 /// use it. Two audiences, one vocabulary.
 pub const ASK_THE_USER_TO_SWITCH: &str =
     "ask the user to switch this chat to a private model first, in the desktop app under \
-     Settings > Models, or with the model chip in the composer.";
+     Models > In use, or with the model chip in the composer.";
+
+/// The opening of [`ASK_THE_USER_TO_SWITCH`], up to the place in the app it names.
+///
+/// A reader of SAVED text (the bug report's failure extractor) keys on this, not
+/// on the whole sentence, because a transcript keeps the sentence its refusal was
+/// written with. The rest has changed twice: the first wording put a dash after
+/// "first" and the second a comma, both naming the Settings tab, and the Models
+/// page moved the place to "Models > In use". Every one of them starts with this,
+/// so a refusal stored under any of them still reads as deliberate.
+/// `ask_the_user_to_switch_starts_with_its_opening` pins the two together; a
+/// reword that changes the opening must keep the old opening readable.
+pub const ASK_THE_USER_TO_SWITCH_OPENING: &str =
+    "ask the user to switch this chat to a private model first";
 
 /// The substring that marks a refusal as *"this request carried no proof it came
 /// from the user"*, as opposed to any other failure of the same route.
@@ -803,7 +816,7 @@ pub fn withheld_extensions_note(withheld: &[String], lowered_by_decision: bool) 
     } else {
         (
             "this chat runs on a public model",
-            "switch this chat to a private model, in the desktop app under Settings > Models or \
+            "switch this chat to a private model, in the desktop app under Models > In use or \
              with the model chip in the composer; the extensions are offered from their next \
              message",
         )
@@ -850,7 +863,7 @@ pub fn turn_refusal(session: &Session) -> String {
         "This chat is private, so only a private model may run in it: one your institution \
          hosts, or one that runs on this machine. The model this chat is set to \
          (`{provider}`) is public, so \
-         {TURN_REFUSAL_MARKER}. Switch this chat to a private model (Settings > Models, or the \
+         {TURN_REFUSAL_MARKER}. Switch this chat to a private model (Models > In use, or the \
          model chip in the composer) and send it again. Nothing about the chat has been changed.",
         provider = session.provider_name.as_deref().unwrap_or("no model"),
     )
@@ -867,7 +880,7 @@ pub fn turn_refusal(session: &Session) -> String {
 pub const fn chatrecall_load_refusal() -> &'static str {
     "This chat history is private: it was created under a private model, so only a private \
      model may read it. This session is running on a public model. Ask the user \
-     to switch this chat to a private model (Settings > Models, or the model chip in the \
+     to switch this chat to a private model (Models > In use, or the model chip in the \
      composer) and try again. Do not retry with a different session id or through another tool; \
      the boundary is the same everywhere."
 }
@@ -983,7 +996,7 @@ pub fn privacy_refusal(
         format!(
             "`{extension}` is a private extension: it reaches data held inside the institution, \
              so only a private model may call it. This session is running on a public model. \
-             Ask the user to switch this chat to a private model (Settings > Models, or the \
+             Ask the user to switch this chat to a private model (Models > In use, or the \
              model chip in the composer) and then try again. This is a data-protection \
              boundary set by the Biorouter marketplace, not something to work around: do not \
              retry with a different tool name, through code execution, or through a resource \
@@ -1047,7 +1060,7 @@ pub fn private_or_absent_refusal(
              model. To a public model a private extension — one that reaches data held inside \
              the institution — and a name that is not installed here are the same answer, and \
              Biorouter does not say which `{extension}` is. If it is a private extension, ask \
-             the user to switch this chat to a private model (Settings > Models, or the model \
+             the user to switch this chat to a private model (Models > In use, or the model \
              chip in the composer) and try again; if it is not installed, no model will reach \
              it. This is a data-protection boundary set by the Biorouter marketplace, not \
              something to work around: do not retry with a different tool name, through code \
@@ -1341,6 +1354,19 @@ mod tests {
         assert!(named.contains("knowledge bases"), "{named}");
     }
 
+    /// The saved-text reader keys on the opening, so the sentence every refusal
+    /// ends on must start with it. A reword that moved only the sentence would
+    /// leave every refusal in a new transcript unlabelled in a bug report.
+    #[test]
+    fn ask_the_user_to_switch_starts_with_its_opening() {
+        assert!(
+            ASK_THE_USER_TO_SWITCH.starts_with(ASK_THE_USER_TO_SWITCH_OPENING),
+            "{ASK_THE_USER_TO_SWITCH}"
+        );
+        // It stops before the place, which is the part that moves.
+        assert!(!ASK_THE_USER_TO_SWITCH_OPENING.contains("Models"));
+    }
+
     /// Gate C's refusal, exercised the way `check_enable_allowed`'s four tests
     /// exercise it (`extension_manager_extension.rs`): no global config, no
     /// session, no provider — because the function is pure. Same register, too:
@@ -1361,7 +1387,7 @@ mod tests {
         assert!(m.contains("ucsfomopagent"), "{m}");
         assert!(m.contains("private"), "{m}");
         assert!(m.contains("marketplace"), "{m}"); // names the grantor (R11)
-        assert!(m.contains("Settings"), "{m}"); // names the human action
+        assert!(m.contains("Models > In use"), "{m}"); // names the human action
         assert!(m.contains("do not"), "{m}"); // forecloses the workaround
 
         // Deterministic: a model that sees a different string on retry
@@ -2430,7 +2456,7 @@ mod tests {
             note.contains("switch this chat to a private model"),
             "{note}"
         );
-        assert!(note.contains("Settings > Models"), "{note}");
+        assert!(note.contains("Models > In use"), "{note}");
         assert!(
             note.contains("not missing, uninstalled or broken"),
             "{note}"

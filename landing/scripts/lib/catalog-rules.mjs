@@ -524,7 +524,7 @@ export function applyBaseline(failures, baseline = [], done = []) {
 // and the row's `contributors: [{ name, affiliation, role }]`. Upstream:
 //
 //   { kind, repo, display, url, doi, path, commit, version, licence, licence_note,
-//     licence_file, copyright, copyright_note, credit, people, use, what, files,
+//     licence_file, copyright, copyright_note, credit, people, use, what, notice_what, files,
 //     via, upstream_notice, owner, taken, cite }
 //
 // An upstream's `path` names what it takes, one path or a comma-separated list;
@@ -532,7 +532,8 @@ export function applyBaseline(failures, baseline = [], done = []) {
 // commits and Co-authored-by trailers on the files, its CITATION.cff, its own
 // credit for a part), never the authors of other files beside them. Its
 // `licence_note` says what the licence grants where the copyright line seems to
-// say otherwise, and NOTICE prints it after that line.
+// say otherwise, and NOTICE prints it after that line. A shipped source can set
+// `notice_what` to true to print its `what` text under the item's name in NOTICE.
 //
 // `people_basis` records why each person in `people` is credited, one entry or
 // more per person (PV18 fails a person with none, and an entry for someone
@@ -1082,6 +1083,7 @@ function checkSource(u, ctx) {
   }
   if (!str(u?.credit)) p.push('no credit');
   if (!str(u?.what)) p.push('no what');
+  if (u?.notice_what !== undefined && (typeof u.notice_what !== 'boolean' || !shipped)) p.push('notice_what must be a boolean on a shipped source, or left out');
   if (!str(u?.licence)) p.push('no licence');
   if (u?.licence_note != null && !str(u.licence_note)) p.push('licence_note must be text, or left out');
   if (u?.licence_file != null && typeof u.licence_file !== 'boolean') p.push('licence_file must be false (no licence file at the pin) or left out');

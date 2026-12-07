@@ -1,4 +1,4 @@
-// Install a skill from a registry download URL.
+// Install a skill from BAAM by its registry id.
 //
 // ⚠ **Through the one import pipeline** (`/skills/packages/install`), not
 // through a renderer-side unzip-and-write. This function used to fetch the
@@ -7,15 +7,16 @@
 // multi-skill package got the same flattening a pasted repository URL did
 // (#115), and a partial write left a half-installed skill with no way to tell.
 //
-// The asset is downloaded to a temporary file first, exactly as before, because
-// the importer takes a path or a URL and the registry's asset URLs are already
-// on the allowed-host list either way — but the *interpretation* of what comes
-// back is now the daemon's single one.
+// It now names the registry id and nothing else. The daemon fetches the
+// release from its pinned address, checks it against the digest BAAM
+// publishes, and writes a receipt, which is what lets Biorouter keep the
+// skill up to date (docs/extensions/skill-updates.md). The main process no
+// longer downloads skill assets; `downloadRegistryAsset` stays for `.brxt`
+// extensions.
 
 import { installSkillPackage } from '../../api';
 import type { ImportKind, ImportResult } from '../../api';
 import { serverErrorText } from '../../schedule';
-import { readRegistryDownload } from '../../utils/registryDownloadResult';
 import type { RegistrySkill } from './registry';
 
 /** One unit the daemon installed. */
@@ -62,15 +63,9 @@ export function installFailureText(error: unknown, name: string): string {
 }
 
 export async function installRegistrySkill(skill: RegistrySkill): Promise<InstallResult> {
-  const dl = readRegistryDownload(
-    await window.electron.downloadRegistryAsset(skill.download),
-    `Could not download ${skill.name}`
-  );
-  if ('error' in dl) return { ok: false, name: skill.name, error: dl.error };
-
   try {
     const response = await installSkillPackage<true>({
-      body: { filePath: dl.path },
+      body: { registryId: skill.id },
       throwOnError: true,
     });
     const result = response.data as ImportResult;

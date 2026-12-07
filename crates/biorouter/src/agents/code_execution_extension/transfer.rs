@@ -196,12 +196,14 @@ impl PageCall {
             return Err(Failure::Admission);
         }
         let encoded = serde_json::to_string(&args).map_err(|_| Failure::Invalid)?;
+        let manager = Arc::downgrade(&self.manager);
         let admission = CodeExecutionClient::admit_sub_call(
             &self.session,
             self.cap,
             Some(&self.judge),
             &spec.tool,
             &encoded,
+            Some(&manager),
             stop,
         );
         let admitted = if cursor.is_some() {

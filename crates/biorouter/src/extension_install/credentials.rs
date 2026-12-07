@@ -68,11 +68,35 @@ use super::brxt::BrxtEnvVar;
 /// blocked on an HTTP response) passes its own.
 pub const DEFAULT_CREDENTIAL_TTL: Duration = Duration::from_secs(15 * 60);
 
+/// Where an extension install's credential card puts its values: the
+/// [`SecretDestination`] arms an install may name, and no other.
+///
+/// ⚠ Its own type, not `SecretDestination`, so an install's spec can never carry
+/// [`SecretDestination::Provider`]: a chat provider's card is minted only by
+/// `model_setup::credentials::park_provider_card`, bound to the chat and provider it was
+/// drawn for (`an_extension_install_card_cannot_carry_provider`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExtensionDestination {
+    Keyring,
+    ExtensionEnv { extension_name: String },
+}
+
+impl From<ExtensionDestination> for SecretDestination {
+    fn from(destination: ExtensionDestination) -> Self {
+        match destination {
+            ExtensionDestination::Keyring => SecretDestination::Keyring,
+            ExtensionDestination::ExtensionEnv { extension_name } => {
+                SecretDestination::ExtensionEnv { extension_name }
+            }
+        }
+    }
+}
+
 /// What the answering surface must do with the values it collects.
 #[derive(Debug, Clone)]
 pub struct CredentialSpec {
     /// Where the values go, as published on the card.
-    pub destination: SecretDestination,
+    pub destination: ExtensionDestination,
     /// The manifest's declaration for each key on the card. The `secret` flag
     /// here is what decides keyring-versus-config; see the module header.
     pub vars: Vec<BrxtEnvVar>,
@@ -117,6 +141,21 @@ pub enum SubmitOutcome {
     /// it rolls back rather than registering an extension that cannot
     /// authenticate.
     Failed { reason: String },
+    /// A provider card only: the provider did not accept the key. Nothing was saved and the
+    /// card stays open. `sentence` is Biorouter's own fixed words plus the error class, safe
+    /// to store; `detail` is the provider's own text, for the person at the card only, never
+    /// stored and never shown to a model.
+    Rejected {
+        sentence: String,
+        detail: Option<String>,
+    },
+    /// A provider card only: the address could not be reached. Nothing was saved and the card
+    /// stays open, offering **Save anyway** and **Try again**. `address` is the host the card
+    /// tried.
+    Unreachable {
+        sentence: String,
+        address: Option<String>,
+    },
 }
 
 impl CredentialRequests {
@@ -207,7 +246,7 @@ pub fn park_credentials(
     let request = UserActionRequest::Secrets(SecretsRequest {
         prompt,
         keys,
-        destination: spec.destination.clone(),
+        destination: spec.destination.clone().into(),
     });
 
     let parked = PendingUserActions::global().park(session_id, owner, request);
@@ -336,9 +375,26 @@ pub fn submit_credentials(id: &str, values: HashMap<String, String>) -> SubmitOu
     }
 }
 
+/// Answer any parked credential card from the trusted surface: a chat provider's card goes
+/// to its writer (`model_setup::credentials`, which checks the key before it saves it), every
+/// other card to [`submit_credentials`]. `save_anyway` is the person's **Save anyway** on a
+/// provider card whose address could not be reached; other cards ignore it.
+pub async fn submit_any_credentials(
+    id: &str,
+    values: HashMap<String, String>,
+    save_anyway: bool,
+) -> SubmitOutcome {
+    if crate::model_setup::credentials::is_provider_card(id) {
+        return crate::model_setup::credentials::submit_provider_card(id, values, save_anyway)
+            .await;
+    }
+    submit_credentials(id, values)
+}
+
 /// Dismiss a parked credential card without values.
 pub fn cancel_credentials(id: &str) -> bool {
     CredentialRequests::global().forget(id);
+    crate::model_setup::credentials::forget_card(id);
     PendingUserActions::global()
         .resolve_trusted_sessionless_secret(id, UserActionOutcome::Cancelled)
         == ResolveOutcome::Delivered
@@ -371,7 +427,7 @@ mod tests {
 
     fn spec(vars: Vec<BrxtEnvVar>) -> CredentialSpec {
         CredentialSpec {
-            destination: SecretDestination::ExtensionEnv {
+            destination: ExtensionDestination::ExtensionEnv {
                 extension_name: "spokeagent".to_string(),
             },
             vars,

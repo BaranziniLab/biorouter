@@ -44,6 +44,23 @@ vi.mock('../../toasts', () => ({
   },
 }));
 
+const mockCodingAgentUpdate = vi.fn();
+vi.mock('../../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api')>()),
+  codingAgentUpdate: (...args: unknown[]) => mockCodingAgentUpdate(...args),
+}));
+
+const mockIsBrowserSurface = vi.fn(() => false);
+vi.mock('../../utils/surface', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/surface')>()),
+  isBrowserSurface: () => mockIsBrowserSurface(),
+}));
+
+vi.mock('../../utils/userAction', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/userAction')>()),
+  userActionHeaders: async () => ({ 'X-User-Action': 'the-person' }),
+}));
+
 // The real dock wires xterm and the terminal:create IPC, neither of which exists
 // in jsdom. Every other suite in the repo mocks it the same way.
 vi.mock('../InAppTerminalDock', () => ({
@@ -512,5 +529,74 @@ describe('the agent version line has one shape', () => {
     const line = screen.getByTestId('coding-agent-version-claude_code').closest('p');
     expect(line).toHaveTextContent(/^Version 2\.1\.283 · Max plan · ada@example\.edu$/);
     expect(line).not.toHaveTextContent(/Plan:|Account:|\(Claude Code\)/);
+  });
+});
+
+describe('the Update button', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsBrowserSurface.mockReturnValue(false);
+  });
+
+  it('is offered only where the CLI was found', async () => {
+    respondWith(
+      claude({ state: 'not_installed' }),
+      codex({ state: 'signed_in_subscription' }, { path: '/opt/homebrew/bin/codex' })
+    );
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    expect(await screen.findByTestId('coding-agent-update-codex')).toBeEnabled();
+    expect(screen.queryByTestId('coding-agent-update-claude_code')).not.toBeInTheDocument();
+  });
+
+  it('sends the person’s proof, shows the daemon’s sentence and reads the status again', async () => {
+    respondWith(codex({ state: 'signed_out' }, { path: '/opt/homebrew/bin/codex' }));
+    mockCodingAgentUpdate.mockResolvedValue({
+      data: { summary: 'Updated to codex-cli 0.175.0.', report: {} },
+    });
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('coding-agent-update-codex'));
+
+    expect(await screen.findByTestId('coding-agent-update-outcome-codex')).toHaveTextContent(
+      'Updated to codex-cli 0.175.0.'
+    );
+    expect(mockCodingAgentUpdate).toHaveBeenCalledTimes(1);
+    expect(mockCodingAgentUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { provider: 'codex' },
+        headers: { 'X-User-Action': 'the-person' },
+      })
+    );
+    await waitFor(() => expect(mockFetchStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('says what went wrong when the daemon refuses', async () => {
+    respondWith(codex({ state: 'signed_out' }, { path: '/opt/homebrew/bin/codex' }));
+    mockCodingAgentUpdate.mockRejectedValue(
+      new Error('Only the person using Biorouter can update a coding-agent CLI.')
+    );
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    fireEvent.click(await screen.findByTestId('coding-agent-update-codex'));
+
+    expect(await screen.findByTestId('coding-agent-update-outcome-codex')).toHaveTextContent(
+      /update/i
+    );
+  });
+
+  it('is disabled in a served browser, with the reason, and never sends a request', async () => {
+    mockIsBrowserSurface.mockReturnValue(true);
+    respondWith(codex({ state: 'signed_in_subscription' }, { path: '/usr/bin/codex' }));
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    const button = await screen.findByTestId('coding-agent-update-codex');
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(mockCodingAgentUpdate).not.toHaveBeenCalled();
+    await userEvent.hover(button.parentElement as HTMLElement);
+    expect(
+      (await screen.findAllByText(agentCopy.updateUnavailableInBrowser)).length
+    ).toBeGreaterThan(0);
   });
 });

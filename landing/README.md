@@ -2,6 +2,8 @@
 
 The static site served at <https://biorouter.ucsf.edu/>. It is published from this folder, with no build step for the pages, by [`.github/workflows/deploy-landing.yml`](../.github/workflows/deploy-landing.yml) on every push to `main` that touches `landing/`, `docs/website/` or that workflow, and once a day. The daily run is there for the one file the deploy adds to this folder, `provider-catalogs/baseten.json` (see below). Only the files on an explicit list are published, not the whole folder (see "What is published" below).
 
+GitHub Pages sometimes refuses a deploy with "Deployment failed, try again later." even though nothing is wrong. The workflow then starts a fresh run of itself ten minutes later, at most twice, and that run deploys the newest `main`. Do not use "Re-run failed jobs" on a failed deploy: the rerun uploads a second site artifact into the same run and always fails. To deploy by hand, use Actions, Deploy landing site, Run workflow, and leave `retry_attempt` at 0.
+
 ## Pages
 
 | File | Page |

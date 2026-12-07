@@ -999,7 +999,7 @@ async fn authorize_poll(
     observation: &Observation,
 ) -> Result<(CallCapability, String), Poll> {
     let tool = observation.tool.as_str();
-    let mode = agent.config.biorouter_mode;
+    let mode = agent.mode();
     if matches!(
         mode,
         crate::config::BioRouterMode::Approve | crate::config::BioRouterMode::Chat
@@ -1046,9 +1046,15 @@ async fn authorize_poll(
     }
     let arguments = observation.arguments();
     let encoded = canonical(&arguments);
-    if CodeExecutionClient::boundary_check(capability, &session.id, tool, &encoded)
-        .await
-        .is_err()
+    if CodeExecutionClient::boundary_check(
+        capability,
+        &session.id,
+        tool,
+        &encoded,
+        Some(&Arc::downgrade(manager)),
+    )
+    .await
+    .is_err()
     {
         return Err(Poll::Reauthorize);
     }

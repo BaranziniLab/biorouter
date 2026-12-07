@@ -4,7 +4,7 @@
 > **Status:** Current.
 > **Audience:** People using Biorouter dictation.
 
-The Dictionary capability is on for new chats in a new configuration. A configuration that already saved it off keeps it off. At your first speech model install, **Suggest dictionary words from my chats** shows your choice beside **Install**, ticked. You can change it later in **Settings > Models > Speech models**, where the dictionary's options are; the settings icon in the Dictionary page's top bar, **Dictionary settings**, opens them. Existing chats keep their current tools.
+The Dictionary capability is on for new chats in a new configuration. A configuration that already saved it off keeps it off. At your first speech model install, **Suggest dictionary words from my chats** shows your choice beside **Install**, ticked. You can change it later in **Models > Speech models**, where the dictionary's options are; the settings icon in the Dictionary page's top bar, **Dictionary settings**, opens them. Existing chats keep their current tools.
 
 ## What the agent can do
 
@@ -21,7 +21,7 @@ The agent cannot add aliases, activate a suggestion, change your words, import o
 
 ## Your choices
 
-**Agent's terms** in **Settings > Models > Speech models** controls what an agent write does:
+**Agent's terms** in **Models > Speech models** controls what an agent write does:
 
 - **Add when I ask, suggest otherwise** is the default. A word in your latest message, or in an agent offer that your latest message directly answers, becomes active and awaits your review when the agent marks it requested by you. Other words are suggestions. The store checks whether the word was named, but does not judge whether your reply agreed with the offer.
 - **Wait for my review** keeps every agent word suggested until you accept it.

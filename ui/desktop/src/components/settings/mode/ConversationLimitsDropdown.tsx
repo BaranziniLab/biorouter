@@ -257,6 +257,7 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
   // `aria-describedby` beside the InfoTip's help.
   return (
     <SettingRow
+      data-setting-id="approvals.max_turns"
       label={approvalsCopy.maxTurns}
       help={approvalsCopy.maxTurnsHelp}
       className="br-max-turns-row"

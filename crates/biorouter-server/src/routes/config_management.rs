@@ -12,6 +12,9 @@ use biorouter::config::paths::Paths;
 use biorouter::config::ExtensionEntry;
 use biorouter::config::{Config, ConfigError, ConfigWriteFailure};
 use biorouter::model::ModelConfig;
+use biorouter::model_setup::destinations::{
+    declared_defaults, leaves_destination_unchanged, DestinationChange,
+};
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
@@ -198,6 +201,21 @@ pub struct CheckProviderRequest {
 /// How long [`check_provider`]'s live call may take. A check that cannot finish
 /// in time says nothing about the credentials, so it passes, as it did before.
 const LIVE_CHECK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What [`check_provider`] answers with a 200.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, ToSchema)]
+pub struct CheckProviderResponse {
+    /// With `live` set: the provider could not be reached, did not answer in
+    /// time, failed on its own side or is limiting requests, so the check says
+    /// nothing about the credentials. The app offers to save anyway or try
+    /// again. `false` when the credentials were not rejected, and always without
+    /// `live`.
+    pub unreachable: bool,
+    /// The error class when `unreachable` is set: a `ProviderErrorKind` wire
+    /// code (`network`, `server` or `rate_limit`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub class: Option<String>,
+}
 
 #[derive(Deserialize, ToSchema)]
 pub struct SetProviderRequest {
@@ -551,13 +569,6 @@ pub(super) async fn check_bundle_secret_write(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-/// What an HTTP config route is about to do to a key.
-enum DestinationChange<'a> {
-    Write(&'a Value),
-    Remove { is_secret: bool },
-}
-
 /// Why `/config/upsert` or `/config/remove` refuses to change `key`, or `None`
 /// when it may go ahead.
 ///
@@ -662,69 +673,9 @@ fn destination_refusal(key: &str, reader: RefusalReader) -> String {
     }
 }
 
-/// Every default a registered provider declares for `key` (`None` for one that
-/// declares the key with no default). `AWS_REGION` has two, and they differ.
-async fn declared_defaults(key: &str) -> Vec<Option<String>> {
-    get_providers()
-        .await
-        .into_iter()
-        .flat_map(|(metadata, _)| metadata.config_keys)
-        .filter(|declared| declared.name.eq_ignore_ascii_case(key))
-        .map(|declared| declared.default)
-        .collect()
-}
-
-/// Whether `change` leaves `key` resolving to what it resolves to now. Anything
-/// this cannot read counts as a move.
-///
-/// A write is unchanged when the key already resolves (environment or file) to
-/// that value, or resolves to nothing and the value is the default of every
-/// provider that declares the key. A removal is unchanged when there is nothing
-/// stored where it removes from, or what is stored there is that default.
-fn leaves_destination_unchanged(
-    config: &Config,
-    key: &str,
-    change: DestinationChange<'_>,
-    defaults: &[Option<String>],
-) -> bool {
-    let is_every_default = |value: &Value| {
-        !defaults.is_empty()
-            && defaults
-                .iter()
-                .all(|default| default.as_deref() == Some(setting_text(value).as_str()))
-    };
-    let stored = match change {
-        DestinationChange::Write(value) => {
-            return match config.get_param::<Value>(key) {
-                Ok(current) => setting_text(&current) == setting_text(value),
-                Err(ConfigError::NotFound(_)) => is_every_default(value),
-                Err(_) => false,
-            };
-        }
-        DestinationChange::Remove { is_secret: true } => config.get_secret::<Value>(key),
-        DestinationChange::Remove { is_secret: false } => match config.all_values() {
-            Ok(values) => values
-                .get(key)
-                .cloned()
-                .ok_or_else(|| ConfigError::NotFound(key.to_string())),
-            Err(error) => Err(error),
-        },
-    };
-    match stored {
-        Ok(value) => is_every_default(&value),
-        Err(ConfigError::NotFound(_)) => true,
-        Err(_) => false,
-    }
-}
-
-/// A setting's value as text, so `11543` and `"11543"` compare equal: the
-/// settings form writes a numeric-default key as a number, and an older save
-/// left it quoted.
-fn setting_text(value: &Value) -> String {
-    value
-        .as_str()
-        .map_or_else(|| value.to_string(), str::to_string)
-}
+// The destination rule (`DestinationChange`, `declared_defaults`,
+// `leaves_destination_unchanged`) lives in `biorouter::model_setup::destinations`,
+// so the Models page and the chat's cards apply the same answer these routes do.
 
 /// Why a value cannot be stored under `key`, for the few keys whose shape the
 /// daemon knows, or `None` when it may be written.
@@ -825,7 +776,7 @@ fn unknown_provider_refusal(key: &str, value: &Value, registered: &[String]) -> 
     };
     Some(format!(
         "{shown} is not a provider Biorouter can use, so {key} was not changed. Choose a \
-         provider in Settings > Models."
+         provider in Models > Chat models."
     ))
 }
 
@@ -1853,9 +1804,14 @@ pub async fn get_provider_models(
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-    let models_result = retry_operation(&RetryConfig::default(), || async {
-        provider.fetch_recommended_models().await
-    })
+    // A coding agent's list comes from the shared catalog: a picker waits at
+    // most `PICKER_WAIT` for a refresh, then shows the previous or bundled
+    // list while the refresh finishes behind it.
+    let models_result = biorouter::providers::coding_agent::catalog::with_picker_wait(
+        retry_operation(&RetryConfig::default(), || async {
+            provider.fetch_recommended_models().await
+        }),
+    )
     .await;
 
     match models_result {
@@ -2554,7 +2510,8 @@ fn custom_provider_move_refusal(
     request_body = CheckProviderRequest,
     responses(
         (status = 200, description = "The provider could be built, and with `live` set its \
-                                      credentials were not rejected"),
+                                      credentials were not rejected. `unreachable` says the \
+                                      provider gave no usable answer", body = CheckProviderResponse),
         (status = 400, description = "The provider could not be built from the saved (or \
                                       candidate) settings, or a candidate named a setting this \
                                       provider does not declare"),
@@ -2575,7 +2532,7 @@ pub async fn check_provider(
         live,
         candidate,
     }): Json<CheckProviderRequest>,
-) -> Result<(), (StatusCode, String)> {
+) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
     // A live check sends a credential to the provider's host, and a candidate
     // can name the host. So both need the proof of a person the other
     // credential writes need, on a daemon that holds a user-action key. A daemon
@@ -2645,7 +2602,7 @@ pub async fn check_provider(
             if let Some(error) = ollama.readiness(None).await.error {
                 return Err((StatusCode::UNPROCESSABLE_ENTITY, error));
             }
-            return Ok(());
+            return Ok(Json(CheckProviderResponse::default()));
         }
         let built = create_with_default_model(&provider)
             .await
@@ -2653,11 +2610,12 @@ pub async fn check_provider(
         if live && has_secret {
             // 422, not 401: a 401 from this daemon means its own secret was
             // wrong (`check_token`), and this is the provider's answer.
-            if let Some(refusal) = live_credential_refusal(&display_name, built.as_ref()).await {
-                return Err((StatusCode::UNPROCESSABLE_ENTITY, refusal));
-            }
+            return live_credential_answer(&display_name, built.as_ref(), LIVE_CHECK_TIMEOUT)
+                .await
+                .map(Json)
+                .map_err(|refusal| (StatusCode::UNPROCESSABLE_ENTITY, refusal));
         }
-        Ok(())
+        Ok(Json(CheckProviderResponse::default()))
     })
     .await
 }
@@ -2920,6 +2878,10 @@ fn candidate_overrides(
 /// gateway authenticates without running a model (T3-SH-3). Checking only the
 /// listing sent nothing for them, so a wrong Versa key was saved over the
 /// working one and shown Configured.
+///
+/// Tests only: `check_provider` reads [`live_credential_answer`], which also
+/// reports an unreachable provider.
+#[cfg(test)]
 async fn live_credential_refusal(
     display_name: &str,
     provider: &dyn biorouter::providers::base::Provider,
@@ -2927,17 +2889,36 @@ async fn live_credential_refusal(
     live_credential_refusal_within(display_name, provider, LIVE_CHECK_TIMEOUT).await
 }
 
+#[cfg(test)]
 async fn live_credential_refusal_within(
     display_name: &str,
     provider: &dyn biorouter::providers::base::Provider,
     timeout: std::time::Duration,
 ) -> Option<String> {
-    match tokio::time::timeout(timeout, provider.check_credentials()).await {
-        Ok(Err(ProviderError::Authentication(message))) => Some(format!(
-            "{display_name} rejected these credentials: {}",
-            message.trim()
+    live_credential_answer(display_name, provider, timeout)
+        .await
+        .err()
+}
+
+/// The live check's answer, from the one candidate check in core
+/// (`model_setup::checks::candidate`): the 200 body, or the sentence of a 422.
+/// The rejection sentence carries the provider's own message to the person
+/// who asked; it is never stored.
+async fn live_credential_answer(
+    display_name: &str,
+    provider: &dyn biorouter::providers::base::Provider,
+    timeout: std::time::Duration,
+) -> Result<CheckProviderResponse, String> {
+    use biorouter::model_setup::checks::{candidate, Candidate};
+    match candidate(provider, timeout).await {
+        Candidate::Accepted => Ok(CheckProviderResponse::default()),
+        Candidate::Rejected { message, .. } => Err(format!(
+            "{display_name} rejected these credentials: {message}"
         )),
-        _ => None,
+        Candidate::Unreachable { class } => Ok(CheckProviderResponse {
+            unreachable: true,
+            class: Some(class.wire_code().to_string()),
+        }),
     }
 }
 
@@ -2979,23 +2960,36 @@ pub async fn set_config_provider(
         ("BIOROUTER_PROVIDER", Some(provider.clone())),
         ("BIOROUTER_MODEL", Some(model.clone())),
     ];
-    create_with_default_model(&provider)
+    write_default_provider(provider, model)
         .await
-        .and_then(|_| {
-            // ⚠ ONE write, not two. `set_biorouter_provider` followed by
-            // `set_biorouter_model` left `config.yaml` holding the new provider
-            // beside the old model — measured at ~55 ms of `versa_azure` next
-            // to `gpt-6-astra` — and a chat started in that window binds a pair
-            // that was never chosen. The provider decides the session's privacy
-            // capability, so a mismatched pair is a privacy-relevant outcome,
-            // not only a cosmetic one.
-            Config::global()
-                .set_biorouter_provider_and_model(provider, model)
-                .map_err(|e| anyhow::anyhow!(e))
-        })
         .map_err(|err| (StatusCode::BAD_REQUEST, err.to_string()))?;
     adopt_person_provider_choice(&headers, &chosen).await;
     Ok(())
+}
+
+/// The write half of `/config/set_provider` (models tab, PR 3): check that
+/// `provider` can be built, then write `BIOROUTER_PROVIDER` and
+/// `BIOROUTER_MODEL` together, and nothing else.
+///
+/// ⚠ **It adopts nothing.** It never calls [`adopt_person_provider_choice`], so
+/// it moves neither SD-12's launch pin nor SD-10's served standing; the route
+/// does that afterwards, for a person `is_provider_choice_proven` admitted. It
+/// asks no proof either: whoever calls it has already decided the caller may
+/// write the default. `privacy_guard_wiring.rs`'s `only_the_provider_routes_adopt`
+/// counts its callers and holds it to writing.
+pub(crate) async fn write_default_provider(provider: String, model: String) -> anyhow::Result<()> {
+    create_with_default_model(&provider).await.and_then(|_| {
+        // ⚠ ONE write, not two. `set_biorouter_provider` followed by
+        // `set_biorouter_model` left `config.yaml` holding the new provider
+        // beside the old model — measured at ~55 ms of `versa_azure` next
+        // to `gpt-6-astra` — and a chat started in that window binds a pair
+        // that was never chosen. The provider decides the session's privacy
+        // capability, so a mismatched pair is a privacy-relevant outcome,
+        // not only a cosmetic one.
+        Config::global()
+            .set_biorouter_provider_and_model(provider, model)
+            .map_err(|e| anyhow::anyhow!(e))
+    })
 }
 
 /// SD-18 (owner ruling, 2026-11-14): after a provider route wrote capability
@@ -3793,8 +3787,8 @@ mod tests {
         // A value compares as text, however the form typed it: a numeric-default
         // key arrives as a number, and an older save left it quoted.
         assert_eq!(
-            setting_text(&Value::from(11543)),
-            setting_text(&Value::from("11543"))
+            biorouter::model_setup::destinations::setting_text(&Value::from(11543)),
+            biorouter::model_setup::destinations::setting_text(&Value::from("11543"))
         );
         // Ollama sends no credential; its host is a privacy capability key,
         // governed with the privacy master switch, not by this gate.
@@ -4349,6 +4343,46 @@ mod tests {
                 None
             );
         }
+    }
+
+    /// Models page PR 1: a provider that gives no usable answer passes as
+    /// before, and the 200 body now says it was unreachable, so the app can
+    /// offer to save anyway or try again.
+    #[tokio::test]
+    async fn an_unreachable_provider_is_said_in_the_body() {
+        let hangs = live_credential_answer(
+            "Anthropic",
+            &Listing(|| Err(ProviderError::ServerError("hang".to_string()))),
+            std::time::Duration::from_millis(100),
+        )
+        .await;
+        assert_eq!(
+            hangs,
+            Ok(CheckProviderResponse {
+                unreachable: true,
+                class: Some("network".to_string()),
+            })
+        );
+        let fails = live_credential_answer(
+            "Anthropic",
+            &Listing(|| Err(ProviderError::ServerError("503".to_string()))),
+            std::time::Duration::from_millis(200),
+        )
+        .await;
+        assert_eq!(
+            fails,
+            Ok(CheckProviderResponse {
+                unreachable: true,
+                class: Some("server".to_string()),
+            })
+        );
+        let accepted = live_credential_answer(
+            "Anthropic",
+            &Listing(|| Ok(None)),
+            std::time::Duration::from_millis(200),
+        )
+        .await;
+        assert_eq!(accepted, Ok(CheckProviderResponse::default()));
     }
 
     /// A provider with no model listing that can still be asked, as the Versa

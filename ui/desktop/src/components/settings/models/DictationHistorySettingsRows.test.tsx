@@ -16,7 +16,7 @@ import {
 } from '../settingsSections';
 
 /**
- * The dictation history's rows in **Settings > Models > Speech models** (DD-96), rendered with a
+ * The dictation history's rows in **Models > Speech models** (DD-96), rendered with a
  * fake daemon: what each row offers, what it sends, when it refuses before the click, and where
  * the deep link `dictation-history` lands.
  */

@@ -27,6 +27,7 @@ modules under `crates/biorouter/src/providers/`.
 | [Baseten provider](baseten.md) | The integration reference for the `baseten` declarative provider: the bundled catalog, the keyless feed that keeps its models and prices current between releases, the daily job that publishes that feed with a key held in a GitHub Environment, where Baseten appears in the app, its known limits, and the verification commands. Current, written 2026-10-19, revised 2026-10-20. |
 | [Content-filter refusals](content-filter-refusals.md) | What Biorouter says when Azure's or an OpenAI-compatible provider's content filter blocks a request or a reply (a policy refusal that names the flagged categories and is not retried), what the Responses route says, and why a filter that failed to run no longer ends the turn. Shared by Azure OpenAI, Versa API Azure, OpenAI and the custom providers on OpenAI's format. Current (November 2026). |
 | [Google Gemini provider](google.md) | Gemini 4 model defaults and thinking behavior, native GenerateContent signatures, tool identities, and fixture-based verification. Current, verified 2026-11-17. |
+| [Model setup](model-setup.md) | The Models page and chat-driven model setup: every chat provider, coding agent, decision model and speech model with whether it is set up, where its key goes and its last check; the check service (`model_setup`), its `/models/*` routes and `biorouter models status` and `check`; who may start a check (SD-22); and the plan for the page, the chat tools, installs and local decision models. Proposed; PR 1 (the check service, routes and CLI) built 2026-12-05. |
 | [OpenAI API models](openai.md) | Current flagship and optional model tiers, Responses tool support, output budgets, reasoning controls, and the separate Codex account catalogue. Current, verified 2026-11-17. |
 | [Stream faults, empty replies and streamed reasoning](stream-faults-and-empty-replies.md) | How the OpenAI-compatible decoder classifies an error inside a stream, the one corrective attempt an empty reply gets, and how OpenRouter's streamed `reasoning_details` fragments are merged before replay. Current, written 2026-11-19 (#542, #548). |
 | [Xiaomi MiMo provider](xiaomi-mimo.md) | The integration reference for the `xiaomi_mimo` provider — registry wiring, the `XIAOMI_MIMO_API_KEY` / `XIAOMI_MIMO_HOST` contract with its regional endpoints, every selection surface, and the verification commands. Current, written 2026-06-19 against v1.85.3. |
@@ -59,7 +60,8 @@ surfaces and checks can be compared line for line.
   `llamacpp_integration` suite and the `llamacpp_survey` harness verifies each model's
   availability, tool calling at the size of a real first turn, streaming and speed, and records
   the security invariants the sidecar must not regress. Both were rewritten on 2026-10-10 for
-  llama.cpp build b11429.
+  llama.cpp build b11429, updated on 2026-12-05 for build b12977, and run against it on
+  2026-12-06.
 - **[Local inference validation record](../history/local-inference-2026-10/local-inference-validation.md)**: the historical source-scoped local and
   live validation record for the local inference fix. The privacy-corrected code passes six compilation
   boundaries, 9,328 workspace tests, 21 local gates and five fresh-executable checks. Interim H1

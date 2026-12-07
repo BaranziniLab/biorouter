@@ -79,6 +79,17 @@ const KEYRING_CHUNK_UTF16_LIMIT: usize = 1000;
 const KEYRING_CHUNK_UTF16_LIMIT: usize = usize::MAX;
 const KEYRING_MAX_CHUNKS: usize = 64;
 
+/// What [`Config::env_shadow`] found winning over `config.yaml` for a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvShadow {
+    /// A provider profile's scoped value (the profile a request runs under).
+    ProviderProfile,
+    /// A task-local override, set while one task probes a provider.
+    TaskOverride,
+    /// The process environment the daemon or terminal started with.
+    Environment,
+}
+
 #[derive(Error, Debug)]
 pub enum ConfigError {
     #[error("Configuration value not found: {0}")]
@@ -232,6 +243,10 @@ pub struct Config {
     // A leaf lock: taken and released with nothing else acquired while it is
     // held, so it cannot join the `guard` → `values_read` → `values_cache` order.
     last_write_error: Mutex<WriteFailureRecord>,
+    // Told the NAMES of the keys a write changed, never their values: see
+    // `observe_writes`. Set once (the daemon and the CLI register
+    // `model_setup`'s observer on `Config::global()` at start).
+    write_observer: std::sync::OnceLock<ConfigWriteObserver>,
     // Test-only replacement for the OS credential store, so cache and
     // chunking behavior can be exercised without touching a real keyring
     // (which would show authorization prompts on macOS).
@@ -346,6 +361,10 @@ impl DefinitionChange<'_> {
     }
 }
 
+/// Told the names of the keys one configuration write changed, never their
+/// values. See [`Config::observe_writes`].
+pub type ConfigWriteObserver = std::sync::Arc<dyn Fn(&[String]) + Send + Sync>;
+
 enum SecretChange<'a> {
     Replace {
         key: &'a str,
@@ -426,6 +445,7 @@ impl Default for Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -949,6 +969,7 @@ impl Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -977,6 +998,7 @@ impl Config {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             #[cfg(test)]
             test_keyring_store: None,
             #[cfg(test)]
@@ -1769,9 +1791,72 @@ impl Config {
         staged
     }
 
+    /// Tell `observer` the names of the keys every later write to this
+    /// configuration changes, never their values: `config.yaml` writes
+    /// ([`Self::save_values`], the one choke point every setting write passes),
+    /// secret writes, and custom provider or provider profile definitions (by
+    /// the definition's file stem: the custom provider id, or the profile's
+    /// `provider@alias`). Returns false when an observer is already set; there
+    /// is one per configuration.
+    ///
+    /// ⚠ The observer runs inside the write, with this configuration's writer
+    /// lock held. It must not read or write this `Config` (that would deadlock)
+    /// and should do no more than record the names; `model_setup`'s observer
+    /// writes a changed-at marker per name and publishes a catalog change.
+    pub fn observe_writes(&self, observer: ConfigWriteObserver) -> bool {
+        self.write_observer.set(observer).is_ok()
+    }
+
+    fn notify_written(&self, mut names: Vec<String>) {
+        if names.is_empty() {
+            return;
+        }
+        names.sort();
+        names.dedup();
+        if let Some(observer) = self.write_observer.get() {
+            observer(&names);
+        }
+    }
+
+    /// The top-level keys whose value differs between `before` and `after`,
+    /// including keys only one of them holds.
+    fn changed_keys(before: &Mapping, after: &Mapping) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for (key, value) in after {
+            if before.get(key) != Some(value) {
+                names.extend(key.as_str().map(str::to_string));
+            }
+        }
+        for key in before.keys() {
+            if !after.contains_key(key) {
+                names.extend(key.as_str().map(str::to_string));
+            }
+        }
+        names
+    }
+
     fn save_values(&self, values: Mapping) -> Result<(), ConfigError> {
         #[cfg(test)]
         self.io_probe.note_config_write();
+
+        // What the file held before this write, read only when someone observes
+        // writes, so the observer can be told which keys changed. Best effort:
+        // a file that cannot be read or parsed counts as empty, which reports
+        // every key written as changed (a stale result dropped, never kept).
+        let before: Option<Mapping> = self.write_observer.get().map(|_| {
+            SavedFile::read(&self.config_path)
+                .ok()
+                .and_then(|saved| {
+                    saved
+                        .bytes()
+                        .and_then(|bytes| serde_yaml::from_slice::<Mapping>(bytes).ok())
+                })
+                .unwrap_or_default()
+        });
+        let changed = before
+            .as_ref()
+            .map(|before| Self::changed_keys(before, &values))
+            .unwrap_or_default();
 
         // Create backup before writing new config
         self.create_backup_if_needed()?;
@@ -1833,6 +1918,7 @@ impl Config {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .error = None;
+            self.notify_written(changed);
         }
 
         staged
@@ -2085,6 +2171,28 @@ impl Config {
         }
 
         self.get_persisted_param(key)
+    }
+
+    /// What wins over `config.yaml` for `key` right now, in [`Self::get_param`]'s order: a
+    /// provider profile's scoped value, then a task-local override, then the process
+    /// environment. `None` means a read of `key` comes from the file (or its default), so a
+    /// write to the file is what a reader sees.
+    ///
+    /// The settings registry asks this before it writes a `config` setting, and refuses
+    /// when a shadow wins, because the file would change while the value in force did not.
+    /// It mirrors `get_param`'s lookup on purpose; the tests below hold the two together.
+    pub fn env_shadow(key: &str) -> Option<EnvShadow> {
+        let env_key = key.to_uppercase();
+        if crate::providers::provider_profiles::scoped_value(&env_key, false).is_some() {
+            return Some(EnvShadow::ProviderProfile);
+        }
+        if override_lookup(&env_key).is_some() {
+            return Some(EnvShadow::TaskOverride);
+        }
+        if env::var(&env_key).is_ok() {
+            return Some(EnvShadow::Environment);
+        }
+        None
     }
 
     /// Reads the file used by destructive changes and older processes.
@@ -2548,9 +2656,22 @@ impl Config {
             _ => true,
         };
 
+        // The definition's file stem (a custom provider id, or a profile's
+        // `provider@alias`), reported to the write observer when the commit
+        // changes the file.
+        let definition_name = definition
+            .as_ref()
+            .filter(|change| change.replacement.is_some() || change.expected.is_some())
+            .filter(|change| change.replacement != change.expected)
+            .and_then(|change| change.path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned());
+
         let Some(secret) = secret else {
             return match write_definition() {
-                Ok(()) => Ok(None),
+                Ok(()) => {
+                    self.notify_written(definition_name.into_iter().collect());
+                    Ok(None)
+                }
                 Err(error) if restore_definition() => Err(error),
                 Err(_) => Err(ConfigError::IndeterminateSavedState),
             };
@@ -2564,6 +2685,10 @@ impl Config {
             }
             SavedSecrets::Keyring(entries) => Self::keyring_entries_values(entries)?,
         };
+        // The secret key reported to the write observer when its value changes.
+        // A profile's credentials are reported by the profile's definition name
+        // instead: their storage key names no provider.
+        let mut changed_secret: Option<String> = None;
         let previous = match secret {
             SecretChange::Replace {
                 key,
@@ -2572,6 +2697,9 @@ impl Config {
             } => {
                 if expected.is_some_and(|expected| values.get(key) != Some(expected)) {
                     return Ok(None);
+                }
+                if values.get(key) != replacement.as_ref() {
+                    changed_secret = Some(key.to_string());
                 }
                 match replacement {
                     Some(value) => values.insert(key.to_string(), value),
@@ -2603,6 +2731,7 @@ impl Config {
                 Self::select_file_storage_for_future_defaults();
             }
             *self.secrets_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(values);
+            self.notify_written(definition_name.into_iter().chain(changed_secret).collect());
             return Ok(previous);
         }
 
@@ -3777,6 +3906,44 @@ mod tests {
             sources.config_path().display()
         );
     }
+
+    /// `env_shadow` answers what `get_param` would read instead of the file: nothing while
+    /// only the file holds the key, the environment once a variable is set, and a task
+    /// override above both. The settings registry refuses a write the shadow would hide.
+    #[test]
+    #[serial]
+    fn env_shadow_names_what_get_param_reads_before_the_file() -> Result<(), ConfigError> {
+        let config = new_test_config();
+        let key = "biorouter_test_config_shadow_key";
+        config.set_param(key, "from_file")?;
+        assert_eq!(Config::env_shadow(key), None);
+        assert_eq!(config.get_param::<String>(key)?, "from_file");
+
+        let _env = TestEnvVar::set("BIOROUTER_TEST_CONFIG_SHADOW_KEY", "from_env");
+        assert_eq!(Config::env_shadow(key), Some(EnvShadow::Environment));
+        assert_eq!(config.get_param::<String>(key)?, "from_env");
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn env_shadow_puts_a_task_override_above_the_environment() {
+        let key = "BIOROUTER_TEST_CONFIG_SHADOW_OVERRIDE";
+        let _env = TestEnvVar::set(key, "from_env");
+        let overrides = HashMap::from([(key.to_string(), "from_override".to_string())]);
+        let (inside, read) = with_config_overrides(overrides, async {
+            let config = new_test_config();
+            (
+                Config::env_shadow(key),
+                config.get_param::<String>(key).unwrap(),
+            )
+        })
+        .await;
+        assert_eq!(inside, Some(EnvShadow::TaskOverride));
+        assert_eq!(read, "from_override");
+        assert_eq!(Config::env_shadow(key), Some(EnvShadow::Environment));
+    }
+
     #[test]
     fn test_basic_config() -> Result<(), ConfigError> {
         let config = new_test_config();
@@ -6402,6 +6569,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(std::sync::Arc::new(PanicsOnRead)),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6570,6 +6738,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(store.clone()),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6630,6 +6799,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(std::sync::Arc::new(NoSecretService)),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),
@@ -6671,6 +6841,7 @@ mod tests {
             values_cache: Mutex::new(ValuesCache::default()),
             values_read: Mutex::new(()),
             last_write_error: Mutex::new(WriteFailureRecord::default()),
+            write_observer: std::sync::OnceLock::new(),
             test_keyring_store: Some(store.clone()),
             io_faults: IoFaults::default(),
             io_probe: IoProbe::default(),

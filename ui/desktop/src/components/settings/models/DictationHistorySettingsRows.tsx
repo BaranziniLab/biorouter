@@ -18,7 +18,7 @@ import { Switch } from '../../ui/switch';
 import { SETTINGS_GROUP_IDS } from '../settingsSections';
 
 /**
- * The dictation history's rows in **Settings > Models > Speech models** (DD-96, "Settings" in
+ * The dictation history's rows in **Models > Speech models** (DD-96, "Settings" in
  * the history design). One group at the end of the section, after the dictionary's rows, which
  * the deep link `dictation-history` scrolls to:
  *
@@ -55,6 +55,7 @@ export default function DictationHistorySettingsRows({ status }: { status: Dicta
       data-testid="settings-dictation-history"
     >
       <SettingRow
+        data-setting-id="dictation.history"
         label={labels.keep}
         help={dictionaryMessage('MSG-HISTORY-HELP')}
         status={keep.reason ?? undefined}
@@ -71,6 +72,7 @@ export default function DictationHistorySettingsRows({ status }: { status: Dicta
       </SettingRow>
       {settings.keep_history ? (
         <SettingRow
+          data-setting-id="dictation.public_by_default"
           label={labels.publicByDefault}
           help={dictionaryMessage('MSG-HISTORY-PUBLIC-HELP')}
           status={publicByDefault.reason ?? undefined}

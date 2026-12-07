@@ -694,6 +694,14 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Unrelated,
                 what: "Imports the module and calls `http_caller` for the human Add route.",
             },
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::{http_caller, HttpCaller}`: the \
+                       MODULE's name. The Models routes name no chat; they resolve the caller \
+                       with `http_caller` and ask `model_details_standing`, each its own row",
+            },
         ],
     },
     Guard {
@@ -931,6 +939,16 @@ const REGISTRY: &[Guard] = &[
                 what: "`GET /active_work`, every running shell command and subagent prompt on \
                        the machine, each row shown by the chat it belongs to — resolved once for \
                        the whole list",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(4, 0, 1),
+                kind: SiteKind::Guard,
+                what: "The four Models routes (`GET /models/status`, `POST /models/checks`, \
+                       `GET /models/checks/{id}` and its cancel), each resolving the caller \
+                       once to ask `model_details_standing`: private rows and job details are \
+                       reduced, and a private target refused, for a caller without it. The \
+                       import names the function once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/knowledge.rs",
@@ -1415,6 +1433,23 @@ const REGISTRY: &[Guard] = &[
         ],
     },
     Guard {
+        ident: "model_details_standing",
+        defined_in: SESSION_REACH,
+        decides: "whether a caller may see a private model's details on the Models routes \
+                  and start or stop a check of a private model (SD-22): the user action \
+                  proof, a private provider stated in `X-Caller-Provider`, or a `serve` \
+                  daemon's Private operator tier (SD-10)",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/models.rs",
+            counts: c(1, 0, 0),
+            kind: SiteKind::Guard,
+            what: "`standing`, which every Models route asks once: reduced rows and job views \
+                   (`reduce_for`, `reduce_job`), Check all leaving private rows out, and the \
+                   refusal of a private target to start or cancel",
+        }],
+    },
+    Guard {
         ident: "lists_dictionary_entry",
         defined_in: SESSION_REACH,
         decides: "whether a caller may be shown a dictionary row of a tier (PR-16, DD-37): \
@@ -1644,9 +1679,12 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/extension_manager.rs",
-                counts: c(4, 0, 0),
+                counts: c(5, 0, 0),
                 kind: SiteKind::Guard,
-                what: "add / list / dispatch / tool-listing paths of the extension manager",
+                what: "add / list / dispatch / tool-listing paths of the extension manager, \
+                       and `cross_affiliation_preview` (Models PR 4), which resolves each \
+                       enabled extension to say what a switch to a model nobody bound yet \
+                       would warn about",
             },
             Site {
                 file: "crates/biorouter/src/agents/subagent_tool.rs",
@@ -2181,7 +2219,7 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/extension_manager.rs",
-                counts: c(2, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
                 what: "Gate E's two filters (the tool list and the extension listing), which \
                        only ask whether to hide and compose no sentence. It was FOUR until the \
@@ -2192,7 +2230,10 @@ const REGISTRY: &[Guard] = &[
                        `private_or_absent_refusal`, tracked in its own row. Moving it back \
                        would put the false claim back. It was THREE until DR-33: Gate C's \
                        dispatch refusal moved onto `privacy_refusal_explained`, so a chat made \
-                       public by a decision model is told why instead of to switch models",
+                       public by a decision model is told why instead of to switch models. It \
+                       is THREE again since Models PR 4: `cross_affiliation_preview` asks it, \
+                       as Gate E does, only to leave out the extensions a model of the \
+                       previewed tier would not see, and composes no sentence",
             },
             Site {
                 file: "crates/biorouter/src/agents/subagent_tool.rs",
@@ -2538,6 +2579,521 @@ fn decision_axes_is_never_imported_by_name() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Model setup and Settings at the doors (agent-settings PR W).
+// ---------------------------------------------------------------------------
+
+/// The `person_tools` functions a door asks before it attaches an extension it
+/// was handed: each matches Model setup's and Settings' own platform clients by
+/// identity and leaves a person's own extension keyed `models` or `settings`
+/// alone.
+const PERSON_TOOLS_CONSULTS: &[&str] = &[
+    "attach_refusal",
+    "attach_refused_capability",
+    "attach_refused_capability_among",
+    "capability_of_client",
+    "leaves_to_persons_own",
+    "names_capability",
+];
+
+/// A production function that names `is_dictionary_name`, with how often, and
+/// what it asks so that Model setup and Settings are kept out at the same door.
+struct DictionaryDoor {
+    file: &'static str,
+    /// The enclosing `fn`.
+    function: &'static str,
+    /// How often the function names `is_dictionary_name`.
+    sites: usize,
+    /// What it asks, and how often: one of [`PERSON_TOOLS_CONSULTS`], counted
+    /// only where it is spelled through `person_tools::`, or a helper of the same
+    /// file whose own body asks one of them.
+    asks: (&'static str, usize),
+}
+
+/// Every production use of `is_dictionary_name`, function by function. The
+/// counts are exact, so each of these fails the census until a row says so: a
+/// new site in a function already listed, a new function, and a door whose ask
+/// was removed, even while another door of the same file still asks.
+const DICTIONARY_DOORS: &[DictionaryDoor] = &[
+    // `workspace_set_tools {add_extensions}`.
+    DictionaryDoor {
+        file: "crates/biorouter/src/agents/workspace_extension.rs",
+        function: "resolve_added_extensions",
+        sites: 1,
+        asks: ("attach_refusal", 1),
+    },
+    // `workspace_open {new: {extensions}}`.
+    DictionaryDoor {
+        file: "crates/biorouter/src/agents/workspace_extension.rs",
+        function: "refuse_gated_new_session_extensions",
+        sites: 1,
+        asks: ("attach_refusal", 1),
+    },
+    // A spawn. Its first site refuses the name in `add_extensions`, its second leaves it out of
+    // the list of what could be added; `remove_extensions` asks as well.
+    DictionaryDoor {
+        file: "crates/biorouter/src/agents/subagent_tool.rs",
+        function: "resolve_child_extension_changes",
+        sites: 2,
+        asks: ("self_managed_capability", 3),
+    },
+    // `WorkspaceServices::start_session`.
+    DictionaryDoor {
+        file: "crates/biorouter-server/src/workspace/services.rs",
+        function: "requested_extensions",
+        sites: 1,
+        asks: ("attach_refused_capability_among", 1),
+    },
+    // `POST /agent/start`.
+    DictionaryDoor {
+        file: "crates/biorouter-server/src/routes/agent.rs",
+        function: "start_new_chat",
+        sites: 1,
+        asks: ("unproven_person_capability_start", 1),
+    },
+    // `POST /agent/add_extension`.
+    DictionaryDoor {
+        file: "crates/biorouter-server/src/routes/agent.rs",
+        function: "agent_add_extension",
+        sites: 1,
+        asks: ("unproven_person_capability_attach", 1),
+    },
+    // ACP's WebSocket server.
+    DictionaryDoor {
+        file: "crates/biorouter-acp/src/server.rs",
+        function: "run_ws",
+        sites: 1,
+        asks: ("capability_of_client", 1),
+    },
+];
+
+/// Production functions that name `is_dictionary_name` and are not a door, each
+/// with the reason it consults no `person_tools` refusal.
+const DICTIONARY_NAME_NOT_A_DOOR: &[(&str, &str, usize, &str)] = &[(
+    "crates/biorouter/src/dictation/activation.rs",
+    "is_dictionary_name",
+    1,
+    "defines `is_dictionary_name`; it attaches nothing to a chat, so it has no person capability \
+     to refuse",
+)];
+
+/// How often `text` names `ident`, called or not.
+fn times_named(text: &str, ident: &str) -> usize {
+    let (calls, refs) = occurrences(text, ident);
+    calls + refs
+}
+
+/// How often `body` asks `consult` (one of [`PERSON_TOOLS_CONSULTS`]), counting
+/// only the spelling through `person_tools::`, so a local variable that happens
+/// to be called `attach_refusal` (one exists) cannot stand in for the call.
+fn person_tools_asks(body: &str, consult: &str) -> usize {
+    body.split("person_tools::")
+        .skip(1)
+        .filter(|after| {
+            after
+                .strip_prefix(consult)
+                .is_some_and(|rest| !rest.starts_with(is_word))
+        })
+        .count()
+}
+
+/// Whether `body` asks any of [`PERSON_TOOLS_CONSULTS`].
+fn asks_person_tools(body: &str) -> bool {
+    PERSON_TOOLS_CONSULTS
+        .iter()
+        .any(|consult| person_tools_asks(body, consult) > 0)
+}
+
+/// [`function_text`] of `fn name`, whether or not it has generics.
+fn named_function_text(tree: &Tree, rel: &str, name: &str) -> String {
+    let plain = format!("fn {name}(");
+    let generic = format!("fn {name}<");
+    let has_generics = tree
+        .production
+        .get(rel)
+        .is_some_and(|lines| lines.iter().any(|(_, t)| t.contains(&generic)));
+    function_text(tree, rel, if has_generics { &generic } else { &plain })
+}
+
+/// Why `door` does not keep Model setup and Settings out as its row says, or
+/// `None`.
+fn door_fault(tree: &Tree, door: &DictionaryDoor) -> Option<String> {
+    let body = named_function_text(tree, door.file, door.function);
+    let (ask, times) = door.asks;
+    let direct = PERSON_TOOLS_CONSULTS.contains(&ask);
+    let found = if direct {
+        person_tools_asks(&body, ask)
+    } else {
+        times_named(&body, ask)
+    };
+    if found != times {
+        return Some(format!(
+            "{} `{}` asks `{ask}` {found} time(s), its row says {times}",
+            door.file, door.function
+        ));
+    }
+    if found == 0 || (!direct && !asks_person_tools(&named_function_text(tree, door.file, ask))) {
+        return Some(format!(
+            "{} `{}` asks `{ask}`, which asks nothing of `person_tools`",
+            door.file, door.function
+        ));
+    }
+    None
+}
+
+/// Every door that keeps the dictionary out of a chat it was not switched on in
+/// (`is_dictionary_name`) also keeps Model setup and Settings out, by asking
+/// `person_tools` (design "Doors that could attach it to another chat"). The
+/// dictionary and the two person capabilities reach a chat by the same doors,
+/// so a new door written from a dictionary door's shape fails here until it
+/// asks `person_tools` as well, or until a row says why it is not a door.
+///
+/// Door by door, never file by file: `routes/agent.rs`, `workspace_extension.rs`
+/// and `subagent_tool.rs` hold several doors each, and one that asks says
+/// nothing about the one beside it.
+#[test]
+fn every_door_that_refuses_the_dictionary_also_asks_person_tools() {
+    let tree = scan_tree();
+    let mut measured: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (rel, lines) in &tree.production {
+        let mut function = String::from("(outside a function)");
+        for (_, text) in lines {
+            if let Some(opened) = opened_fn(text) {
+                function = opened;
+            }
+            let sites = times_named(text, "is_dictionary_name");
+            if sites > 0 {
+                *measured.entry((rel.clone(), function.clone())).or_default() += sites;
+            }
+        }
+    }
+    let declared: BTreeMap<(String, String), usize> = DICTIONARY_DOORS
+        .iter()
+        .map(|door| (door.file, door.function, door.sites))
+        .chain(
+            DICTIONARY_NAME_NOT_A_DOOR
+                .iter()
+                .map(|(file, function, sites, _)| (*file, *function, *sites)),
+        )
+        .map(|(file, function, sites)| ((file.to_string(), function.to_string()), sites))
+        .collect();
+    assert_eq!(
+        measured, declared,
+        "the production uses of `is_dictionary_name` changed. A function that keeps the \
+         dictionary out of a chat keeps Model setup and Settings out beside it: ask \
+         `person_tools` there (one of {PERSON_TOOLS_CONSULTS:?}, spelled through \
+         `person_tools::`, or a helper of the file that does) for each site and give it a row in \
+         DICTIONARY_DOORS, or a row in DICTIONARY_NAME_NOT_A_DOOR saying why it is not a door"
+    );
+    let faults: Vec<String> = DICTIONARY_DOORS
+        .iter()
+        .filter_map(|door| door_fault(&tree, door))
+        .collect();
+    assert!(
+        faults.is_empty(),
+        "these doors keep the dictionary out of a chat but not Model setup and Settings as \
+         DICTIONARY_DOORS says they do: {faults:#?}"
+    );
+}
+
+/// The instrument, on code it must catch: in a file with two doors, the one that
+/// stopped asking is named while the other still asks.
+#[test]
+fn the_dictionary_door_census_catches_one_silent_door_of_several() {
+    let source = "\
+fn first(name: &str) -> bool {
+    is_dictionary_name(name) || crate::agents::person_tools::attach_refusal(name).is_some()
+}
+fn second(name: &str) -> bool {
+    let attach_refusal = is_dictionary_name(name);
+    attach_refusal
+}
+fn third(name: &str) -> bool {
+    is_dictionary_name(name) || helper(name)
+}
+fn helper<T>(name: T) -> bool {
+    false
+}
+fn fourth(name: &str) -> bool {
+    is_dictionary_name(name) || asking(name)
+}
+fn asking(name: &str) -> bool {
+    crate::agents::person_tools::attach_refused_capability_among(name, []).is_some()
+}
+";
+    let tree = Tree {
+        production: BTreeMap::from([(
+            "doors.rs".to_string(),
+            source
+                .lines()
+                .enumerate()
+                .map(|(index, text)| (index + 1, text.to_string()))
+                .collect(),
+        )]),
+        excluded_text: String::new(),
+    };
+    let fault = |function, asks| {
+        door_fault(
+            &tree,
+            &DictionaryDoor {
+                file: "doors.rs",
+                function,
+                sites: 1,
+                asks,
+            },
+        )
+    };
+    assert_eq!(fault("first", ("attach_refusal", 1)), None);
+    assert!(
+        fault("first", ("attach_refusal", 2)).is_some(),
+        "a second ask"
+    );
+    assert!(
+        fault("second", ("attach_refusal", 1)).is_some(),
+        "a local of the consult's name is not the call"
+    );
+    assert!(
+        fault("third", ("helper", 1)).is_some(),
+        "a helper that asks nothing"
+    );
+    assert_eq!(fault("fourth", ("asking", 1)), None);
+    assert!(
+        fault("asking", ("attach_refused_capability", 1)).is_some(),
+        "a consult whose name only begins another's is not asked"
+    );
+}
+
+/// The method calls that attach an extension to an agent, in any crate.
+const ATTACH_CALLS: &[&str] = &[
+    ".add_extension(",
+    ".add_extension_auto_injected(",
+    ".add_extension_with_origin(",
+    ".add_client(",
+    ".add_inprocess_server(",
+];
+
+/// Every place the workspace's crates attach an extension to an agent, per
+/// production file, by the method call it makes. A new attaching door fails
+/// here until a row says how it keeps Model setup and Settings out (they come
+/// to a chat only from that chat's own switch, with the person's proof) and how
+/// it leaves a person's own extension keyed `models` or `settings` alone.
+const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
+    // -- biorouter ----------------------------------------------------------
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/agent.rs",
+        3,
+        "`extension_resource_context`, the `/ext:` marker, after `ext_marker_attach_refusal` \
+         refused the capabilities' own clients and left a person's own extension its name; \
+         `load_extensions_from_session`, the chat's own saved roster, which a capability joins \
+         only at the doors counted here and loses when the chat is imported \
+         (`person_tools::drop_from_imported_chat`); and `Agent::add_extension` itself, which hands \
+         its caller's config to the manager",
+    ),
+    (
+        ".add_extension_auto_injected(",
+        "crates/biorouter/src/agents/agent.rs",
+        1,
+        "`ensure_spawn_extension`, the fixed `workspace` client",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/code_execution_extension/watch/durable.rs",
+        1,
+        "`open_saved_watch_supplier`, which reopens, without a turn, the extension a saved watch \
+         polls: one HTTP server the person's configuration still enables, or the bundled client \
+         that reports a transfer. No script and so no watch calls a capability's tool \
+         (`person_tool_script_refusal`)",
+    ),
+    (
+        ".add_extension_with_origin(",
+        "crates/biorouter/src/agents/extension_manager.rs",
+        2,
+        "the manager's own `add_extension` and `add_extension_auto_injected`, whose callers are \
+         counted here",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/extension_manager_extension.rs",
+        3,
+        "`restore_staged_package` and `restore_detached_attachment`, which put back what a failed \
+         deletion had just detached; and `attach_extension_to_session`, the agent's \
+         `manage_extensions`, after `check_enable_allowed` refused every bundled capability \
+         (`resolve_bundled_extension`, which leaves the name to a person's own extension)",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/subagent_handler.rs",
+        1,
+        "`load_granted_extensions`, a spawn's child, whose grant `judge_child` took the \
+         capabilities' own clients out of (`drop_person_only_capabilities`)",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/subagent_runtime_profile.rs",
+        1,
+        "`restore_subagent_runtime_profile`, the grant the same child was spawned with",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/agents/workspace_extension.rs",
+        1,
+        "`apply_extension_changes`, whose configs come only from `resolve_added_extensions`, a row \
+         of DICTIONARY_DOORS",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/extension_install/transaction.rs",
+        1,
+        "`attach`, the stdio server of a package just installed, never a platform client",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter/src/scheduler.rs",
+        1,
+        "`execute_job`, the workflow's own list or the person's enabled set, in a scheduled run. \
+         Nothing refuses the capabilities' clients here: a scheduled run is not a person's own \
+         chat (`person_chat::is_persons_chat`), so `person_tools::offer` lists them no tools",
+    ),
+    // -- biorouter-server ---------------------------------------------------
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/agent.rs",
+        2,
+        "`load_settings_extension`, which loads an extension the person's configuration enables \
+         into the permission settings page's own listing agent (`PERMISSION_SETTINGS_SESSION_ID`), \
+         never a chat, to list its tools; and `agent_add_extension`, which refuses Model setup's and \
+         Settings' own clients without the person's proof (`unproven_person_capability_attach`, \
+         by `person_tools::capability_of_client`) and takes a person's own extension of any name",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/apps.rs",
+        1,
+        "`arm_extensions`, whose configs come only from `resolve_manifest_extension`: an app arms \
+         no platform extension outside `app_platform_tools`, so never the capabilities' clients, \
+         and arms a person's own extension keyed `models` or `settings` as itself",
+    ),
+    (
+        ".add_inprocess_server(",
+        "crates/biorouter-server/src/routes/apps.rs",
+        6,
+        "an app's own in-process servers (`datasql`, `files`, `compute`, `appcontrol` twice, \
+         `evidence`), fixed names that are never a person capability",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-server/src/routes/crew.rs",
+        2,
+        "the task-scoped `crew` platform extension, for a Crew run and for a granted chat; a \
+         fixed config, never Model setup or Settings",
+    ),
+    // -- biorouter-acp ------------------------------------------------------
+    (
+        ".add_extension(",
+        "crates/biorouter-acp/src/server.rs",
+        3,
+        "`add_builtins`, the `--with-builtin` names of whoever started the server, which \
+         `run_ws` refuses for the capabilities' own clients before an agent is built (a row of \
+         DICTIONARY_DOORS); `with_config`, the person's enabled extensions, which the WebSocket \
+         server never loads; and `on_new_session`, a client's own stdio or http servers, never a \
+         platform client",
+    ),
+    // -- biorouter-cli ------------------------------------------------------
+    (
+        ".add_extension(",
+        "crates/biorouter-cli/src/commands/configure.rs",
+        1,
+        "`configure_tool_permissions_dialog`, one extension the person picked, into a hidden \
+         session that runs no turn, to list its tools",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-cli/src/commands/web.rs",
+        1,
+        "`create_agent` of `biorouter web`, the extensions the person has enabled for every chat, \
+         as any new chat of theirs starts with them",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-cli/src/session/builder.rs",
+        2,
+        "`offer_extension_debugging_help`, the fixed `developer` extension; and \
+         `load_extensions`, what the person at the terminal has enabled, named on the command \
+         line, listed in the workflow they ran or saved in the chat they resumed",
+    ),
+    (
+        ".add_extension(",
+        "crates/biorouter-cli/src/session/mod.rs",
+        2,
+        "`add_and_persist_extensions`, what the person types at the terminal (`/extension`, \
+         `/builtin` and the flags of the same names), their own act in their own chat; and \
+         `handle_input`, `/extension` calling the session's method of the same name, which ends \
+         there",
+    ),
+    (
+        ".add_client(",
+        "crates/biorouter-cli/src/scenario_tests/scenario_runner.rs",
+        1,
+        "the scenario tests' mock client, in a module `scenario_tests/mod.rs` declares \
+         `#[cfg(test)]`, which this scan cannot see from the file itself",
+    ),
+];
+
+#[test]
+fn every_crate_attaches_extensions_only_where_this_census_says() {
+    let tree = scan_tree();
+    for needle in ATTACH_CALLS {
+        let mut measured = BTreeMap::new();
+        for (rel, lines) in &tree.production {
+            let hits: usize = lines.iter().map(|(_, t)| t.matches(needle).count()).sum();
+            if hits > 0 {
+                measured.insert(rel.clone(), hits);
+            }
+        }
+        let declared: BTreeMap<String, usize> = ATTACH_SITES
+            .iter()
+            .filter(|(n, ..)| n == needle)
+            .map(|(_, file, count, _)| (file.to_string(), *count))
+            .collect();
+        assert_eq!(
+            measured, declared,
+            "the places that attach an extension to an agent changed for `{needle}`. Add or \
+             grow a row in ATTACH_SITES saying how the new door keeps Model setup and Settings \
+             out (by identity, `person_tools::capability_of_client`) and leaves a person's own \
+             extension of the same name alone"
+        );
+    }
+    for (needle, file, ..) in ATTACH_SITES {
+        assert!(
+            ATTACH_CALLS.contains(needle),
+            "{file}'s row counts `{needle}`, which is not one of ATTACH_CALLS, so nothing measures it"
+        );
+    }
+    // `Agent::add_extension(&agent, …)` would hide from the method-call count.
+    let mut qualified = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (ln, text) in lines {
+            for owner in ["Agent::", "ExtensionManager::", "Self::"] {
+                for call in ATTACH_CALLS {
+                    let method = call.trim_matches(['.', '(']);
+                    if text.split(owner).skip(1).any(|after| {
+                        after
+                            .strip_prefix(method)
+                            .is_some_and(|rest| !rest.starts_with(is_word))
+                    }) {
+                        qualified.push(format!("{rel}:{ln}: {}", text.trim()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        qualified.is_empty(),
+        "attach an extension with a method call so the census above counts it: {qualified:#?}"
+    );
+}
+
 /// Design §2.1: the readers that ask "what model is this chat bound to" (the
 /// save checks, DR-16's raise comparators, the workflow seed) read the inner
 /// language model (`bound_model_tier`, `bound_model_provider`), never the slot.
@@ -2566,9 +3122,11 @@ fn save_checks_and_raise_comparators_read_the_bound_model_tier() {
             None,
             "bound_model_tier",
         ),
+        // Gate A's HTTP body, extracted from `update_agent_provider` in PR 3 of
+        // the models tab; DR-16's raise comparator moved with it.
         (
             "crates/biorouter-server/src/routes/agent.rs",
-            Some("async fn update_agent_provider("),
+            Some("async fn bind_chat_provider("),
             "bound_model_tier()",
         ),
         (
@@ -3937,5 +4495,482 @@ fn private_standing_is_built_in_two_files() {
          before handing out private standing (file, enclosing fn). A new door must ask \
          `HttpCaller::dictation_standing` or the terminal rule instead of building a \
          `Standing` of its own."
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Models tab, PR 3: Gate A's HTTP body (`bind_chat_provider`) and the write half
+// of `/config/set_provider` (`write_default_provider`) can now be called from
+// outside their routes. Who may hand the first a standing, and who may adopt a
+// person's provider choice after the second, are counted here, so a new caller
+// is a design change that turns this binary red rather than a refactor nobody
+// notices.
+
+const AGENT_ROUTES: &str = "crates/biorouter-server/src/routes/agent.rs";
+const CONFIG_ROUTES: &str = "crates/biorouter-server/src/routes/config_management.rs";
+
+/// Every production mention of `ident` (call or bare reference), as (file,
+/// enclosing fn), with its definition in `defined_in` left out. The flag says
+/// whether that definition was seen, so a walk that read nothing cannot pass as
+/// a clean tree.
+fn mentions_by_enclosing_fn(
+    tree: &Tree,
+    ident: &str,
+    defined_in: &str,
+) -> (bool, Vec<(String, String)>) {
+    let mut defined = false;
+    let mut found = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (line_no, text)) in lines.iter().enumerate() {
+            let (calls, refs) = occurrences(text, ident);
+            if calls + refs == 0 {
+                continue;
+            }
+            if rel == defined_in && defines(text, ident) {
+                defined = true;
+                continue;
+            }
+            let within = lines[..=index]
+                .iter()
+                .rev()
+                .find_map(|(_, line)| opened_fn(line))
+                .unwrap_or_else(|| format!("no fn before line {line_no}"));
+            for _ in 0..calls + refs {
+                found.push((rel.clone(), within.clone()));
+            }
+        }
+    }
+    found.sort();
+    (defined, found)
+}
+
+/// **A bind's standing is the route's own reading of its headers** (models tab,
+/// PR 3; DR-16, SD-12).
+///
+/// `bind_chat_provider` runs Gate A's body for whoever calls it and decides
+/// nothing about who is asking: it is handed a `BindStanding`, and DR-16's
+/// refusal of an unproven raise is only as good as where that value came from.
+/// So:
+///
+/// 1. the type is named in `routes/agent.rs` and nowhere else;
+/// 2. `BindStanding::from_headers` is called once, in `update_agent_provider`,
+///    with that route's own `user_action_proof(&headers)` and
+///    `is_user_action(&headers)` reads;
+/// 3. there is no other way to make one: the `impl` has no second function that
+///    returns one, no struct literal is written outside `from_headers`, and the
+///    type derives no `Default`.
+///
+/// PR 4 adds `from_approved_card(ProvenApproval)` for the models host, and this
+/// test is where that second constructor is declared.
+#[test]
+fn bind_standing_is_built_only_from_the_routes_headers() {
+    let tree = scan_tree();
+
+    let mut elsewhere = Vec::new();
+    for (rel, lines) in &tree.production {
+        if rel == AGENT_ROUTES {
+            continue;
+        }
+        for (line_no, text) in lines {
+            let (calls, refs) = occurrences(text, "BindStanding");
+            if calls + refs > 0 {
+                elsewhere.push(format!("{rel}:{line_no}"));
+            }
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "`BindStanding` is named outside {AGENT_ROUTES}: {elsewhere:?}. A bind's standing is \
+         evidence of who asked; a new door that builds one needs its own constructor, \
+         declared here."
+    );
+
+    let lines = tree
+        .production
+        .get(AGENT_ROUTES)
+        .unwrap_or_else(|| panic!("{AGENT_ROUTES} is not in the production tree"));
+    let text: String = lines
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    // 2. The one call. `native_client::from_headers` is a different function
+    //    that shares the name, and is recognised by its path.
+    let mut defined = 0usize;
+    let mut callers: Vec<String> = Vec::new();
+    let mut strays: Vec<String> = Vec::new();
+    for (index, (line_no, line)) in lines.iter().enumerate() {
+        let (calls, refs) = occurrences(line, "from_headers");
+        if calls + refs == 0 {
+            continue;
+        }
+        if defines(line, "from_headers") {
+            defined += 1;
+            continue;
+        }
+        if line.contains("native_client::from_headers") {
+            continue;
+        }
+        if line.contains("BindStanding::from_headers(") && calls == 1 && refs == 0 {
+            let within = lines[..=index]
+                .iter()
+                .rev()
+                .find_map(|(_, l)| opened_fn(l))
+                .unwrap_or_else(|| format!("no fn before line {line_no}"));
+            callers.push(within);
+        } else {
+            strays.push(format!("{AGENT_ROUTES}:{line_no}"));
+        }
+    }
+    assert_eq!(
+        defined, 1,
+        "the scan did not see `BindStanding::from_headers` defined exactly once in \
+         {AGENT_ROUTES}. Either it moved, and this test must follow it, or the walk read \
+         nothing, which reports the same empty set as a clean tree."
+    );
+    assert!(
+        strays.is_empty(),
+        "`from_headers` is reached other than as `BindStanding::from_headers(` or \
+         `native_client::from_headers`: {strays:?}"
+    );
+    assert_eq!(
+        callers,
+        vec!["update_agent_provider".to_string()],
+        "`BindStanding::from_headers` is called outside `update_agent_provider`. Its two \
+         arguments are that request's own proof reads; anywhere else they are somebody \
+         else's request, or no request at all."
+    );
+    let route: String = function_text(&tree, AGENT_ROUTES, "fn update_agent_provider(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        route.contains(
+            "BindStanding::from_headers(user_action_proof(&headers),is_user_action(&headers))"
+        ),
+        "`update_agent_provider` no longer builds the standing from its own \
+         `user_action_proof(&headers)` and `is_user_action(&headers)`, so DR-16's refusal is \
+         keyed on something other than the request it refuses"
+    );
+
+    // 3. No other way to make one.
+    let impl_start = text
+        .find("impl BindStanding {")
+        .expect("`impl BindStanding` is no longer in routes/agent.rs");
+    let impl_text = {
+        let open = impl_start
+            + text
+                .get(impl_start..)
+                .and_then(|rest| rest.find('{'))
+                .expect("`impl BindStanding` has no body");
+        let mut depth = 0usize;
+        let mut end = text.len();
+        for (at, ch) in text.get(open..).unwrap_or_default().char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = open + at + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        text.get(impl_start..end).unwrap_or_default()
+    };
+    let makers: Vec<String> = impl_text
+        .lines()
+        .filter(|line| line.contains("-> Self") || line.contains("-> BindStanding"))
+        .filter_map(opened_fn)
+        .collect();
+    assert_eq!(
+        makers,
+        vec!["from_headers".to_string(), "from_approved_card".to_string()],
+        "`impl BindStanding` returns a standing from something other than `from_headers` and \
+         `from_approved_card`"
+    );
+    // 4. The second constructor (Models PR 4): built only from a `ProvenApproval`, which
+    //    `resolve_matching` alone mints, and only by `bind_chat_from_approved_card`, which
+    //    only the Model setup host calls.
+    let mut approved_callers: Vec<String> = Vec::new();
+    for (index, (_, line)) in lines.iter().enumerate() {
+        if line.contains("BindStanding::from_approved_card(") {
+            approved_callers.push(
+                lines[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|(_, l)| opened_fn(l))
+                    .unwrap_or_default(),
+            );
+        }
+    }
+    assert_eq!(
+        approved_callers,
+        vec!["bind_chat_from_approved_card".to_string()],
+        "`BindStanding::from_approved_card` is called outside `bind_chat_from_approved_card`"
+    );
+    let card_signature: String = function_text(&tree, AGENT_ROUTES, "fn from_approved_card(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        card_signature.contains("fnfrom_approved_card(approval:ProvenApproval)->Self"),
+        "`from_approved_card` no longer takes exactly one `ProvenApproval`"
+    );
+    let mut bind_callers: Vec<String> = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (_, line)) in lines.iter().enumerate() {
+            if line.contains("bind_chat_from_approved_card(")
+                && !defines(line, "bind_chat_from_approved_card")
+            {
+                bind_callers.push(format!(
+                    "{rel}::{}",
+                    lines[..=index]
+                        .iter()
+                        .rev()
+                        .find_map(|(_, l)| opened_fn(l))
+                        .unwrap_or_default()
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        bind_callers.len(),
+        1,
+        "`bind_chat_from_approved_card` has callers other than the Model setup host: \
+         {bind_callers:?}"
+    );
+    assert!(
+        bind_callers[0].starts_with("crates/biorouter-server/src/routes/models_tools/"),
+        "`bind_chat_from_approved_card` is called outside the Model setup host: {bind_callers:?}"
+    );
+    let literals = text.matches("BindStanding {").count()
+        - text.matches("struct BindStanding {").count()
+        - text.matches("impl BindStanding {").count();
+    assert_eq!(
+        literals, 0,
+        "a `BindStanding {{ .. }}` literal is written outside its constructor"
+    );
+    let from_headers = function_text(&tree, AGENT_ROUTES, "fn from_headers(");
+    let from_approved_card = function_text(&tree, AGENT_ROUTES, "fn from_approved_card(");
+    assert_eq!(
+        impl_text.matches("Self {").count(),
+        from_headers.matches("Self {").count() + from_approved_card.matches("Self {").count(),
+        "`impl BindStanding` writes a `Self {{ .. }}` literal outside its two constructors"
+    );
+    let at = text
+        .find("struct BindStanding {")
+        .expect("the struct definition");
+    // From the start of the definition's line upwards, over its attributes and
+    // its doc comment (blanked by the lexer) to the item before it.
+    let line_start = text
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .unwrap_or(0);
+    let attributes: Vec<&str> = text
+        .get(..line_start)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take_while(|line| {
+            let t = line.trim_start();
+            t.is_empty() || t.starts_with('#')
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        attributes.iter().any(|line| line.contains("derive(")),
+        "the scan found no attributes on `BindStanding`, so it cannot tell whether one \
+         derives `Default`"
+    );
+    assert!(
+        attributes.iter().all(|line| !line.contains("Default")),
+        "`BindStanding` derives `Default`, a standing nobody read: {attributes:?}"
+    );
+}
+
+/// **Only the three provider routes adopt a person's provider choice** (SD-18;
+/// models tab, PR 3).
+///
+/// After a provider route writes capability keys for a person it admitted,
+/// `adopt_person_provider_choice` moves SD-12's launch pin
+/// (`launch::adopt_person_choice`) and SD-10's served standing
+/// (`auth::adopt_served_operator_capability`) to that choice. Both are
+/// process-wide and both widen what a keyless daemon trusts, so they are pinned
+/// to the one function that asks `is_provider_choice_proven` first, and it to
+/// the three routes that wrote the keys: upsert, remove and set_provider.
+///
+/// `write_default_provider`, the write half of `set_config_provider`, adopts
+/// nothing, and has two callers: that route and PR 4's `set_default`, the
+/// models capability's card answered in a chat, which must move neither the
+/// pin nor the standing.
+#[test]
+fn only_the_provider_routes_adopt() {
+    const MODELS_TOOLS: &str = "crates/biorouter-server/src/routes/models_tools/mod.rs";
+    let tree = scan_tree();
+    let routes = |names: &[&str]| -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = names
+            .iter()
+            .map(|name| (CONFIG_ROUTES.to_string(), (*name).to_string()))
+            .collect();
+        out.sort();
+        out
+    };
+
+    let (defined, found) =
+        mentions_by_enclosing_fn(&tree, "adopt_person_provider_choice", CONFIG_ROUTES);
+    assert!(
+        defined,
+        "the scan did not see `adopt_person_provider_choice` defined in {CONFIG_ROUTES}"
+    );
+    assert_eq!(
+        found,
+        routes(&["remove_config", "set_config_provider", "upsert_config"]),
+        "`adopt_person_provider_choice` is called outside the three provider routes (file, \
+         enclosing fn). Adopting moves SD-12's launch pin and SD-10's served standing; a new \
+         caller is a new way for a keyless daemon to trust a provider, and needs a record."
+    );
+
+    for (ident, defined_in) in [
+        (
+            "adopt_person_choice",
+            "crates/biorouter-server/src/launch.rs",
+        ),
+        (
+            "adopt_served_operator_capability",
+            "crates/biorouter-server/src/auth.rs",
+        ),
+    ] {
+        let (defined, found) = mentions_by_enclosing_fn(&tree, ident, defined_in);
+        assert!(
+            defined,
+            "the scan did not see `{ident}` defined in {defined_in}"
+        );
+        assert_eq!(
+            found,
+            routes(&["adopt_person_provider_choice"]),
+            "`{ident}` is called outside `adopt_person_provider_choice`, which is the one \
+             function that asks `is_provider_choice_proven` before it moves anything"
+        );
+    }
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_default_provider", CONFIG_ROUTES);
+    assert!(
+        defined,
+        "the scan did not see `write_default_provider` defined in {CONFIG_ROUTES}"
+    );
+    let mut expected = routes(&["set_config_provider"]);
+    expected.push((MODELS_TOOLS.to_string(), "set_default".to_string()));
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "`write_default_provider` has a caller other than `/config/set_provider` and the \
+         models capability's `set_default`. Declare it here, and keep it from adopting: only \
+         the three routes above move the pin."
+    );
+    let set_default = function_text(&tree, MODELS_TOOLS, "fn set_default(");
+    assert!(
+        set_default.contains("write_default_provider") && !set_default.contains("adopt_"),
+        "the models capability's `set_default` must write through `write_default_provider` \
+         and adopt nothing: a card answered in a chat is not a provider route"
+    );
+    let write = function_text(&tree, CONFIG_ROUTES, "fn write_default_provider(");
+    assert!(
+        !write.contains("adopt_"),
+        "`write_default_provider` adopts; it must write the two keys and nothing else"
+    );
+}
+
+/// Gate H for model checks: a check builds a provider of the target it names,
+/// outside any chat, so it binds no session and folds into no tier. That holds
+/// only while every provider a check builds comes from ONE function,
+/// `model_setup::checks::build_for_check`, which builds what the Models page
+/// row names and nothing a model chose. This census counts its call sites and
+/// refuses a provider constructor anywhere else under `model_setup/`, so a
+/// second construction path (one that could build a provider for a chat, or
+/// from a name the model wrote) cannot appear unseen. It adds no
+/// `CallCapability::sample` site: a check is not a tool call.
+#[test]
+fn model_checks_build_providers_in_one_place() {
+    const CHECKS: &str = "crates/biorouter/src/model_setup/checks.rs";
+    const SIGNATURE: &str = "pub async fn build_for_check(";
+    let tree = scan_tree();
+
+    // The definition plus its four callers in checks.rs (the API chat path,
+    // Ollama, Llama Server and the coding agents), and the provider credential
+    // card's candidate check in credentials.rs, which builds the provider with
+    // the typed values overlaid before anything is saved (Models PR 4).
+    let measured: BTreeMap<String, usize> = tree
+        .production
+        .iter()
+        .filter_map(|(rel, lines)| {
+            let hits: usize = lines
+                .iter()
+                .map(|(_, t)| t.matches("build_for_check(").count())
+                .sum();
+            (hits > 0).then(|| (rel.clone(), hits))
+        })
+        .collect();
+    assert_eq!(
+        measured,
+        BTreeMap::from([
+            (CHECKS.to_string(), 5),
+            (
+                "crates/biorouter/src/model_setup/credentials.rs".to_string(),
+                1
+            ),
+        ]),
+        "the places a model check builds a provider changed. A new caller of \
+         `build_for_check` needs a reason here; a caller outside model_setup/ is a second \
+         door for checks, which the routes and the CLI must not grow"
+    );
+
+    let body = function_text(&tree, CHECKS, SIGNATURE);
+    let constructors = [
+        "create_with_default_model(",
+        "create_with_named_model(",
+        "providers::create(",
+        "::from_env(",
+    ];
+    // The control: the body holds the constructors this census looks for, so
+    // a scan that read nothing cannot pass.
+    for needle in [
+        "create_with_default_model(",
+        "providers::create(",
+        "::from_env(",
+    ] {
+        assert!(
+            body.contains(needle),
+            "`build_for_check` no longer contains `{needle}`; this census would be scanning \
+             for spellings nothing uses"
+        );
+    }
+    let mut offenders = Vec::new();
+    for (rel, lines) in &tree.production {
+        if !rel.starts_with("crates/biorouter/src/model_setup/") {
+            continue;
+        }
+        let text: String = lines
+            .iter()
+            .map(|(_, t)| t.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let outside = if rel == CHECKS {
+            text.replacen(&body, "", 1)
+        } else {
+            text
+        };
+        for needle in constructors {
+            if outside.contains(needle) {
+                offenders.push(format!("{rel}: {needle}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a provider is constructed under model_setup/ outside `build_for_check`: {offenders:?}"
     );
 }

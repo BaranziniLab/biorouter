@@ -93,9 +93,9 @@
   }
 
   /* Sidebar nav definition. Labels and order mirror AppSidebar.tsx:
-     primaryItems (Home, New chat), then the seven componentItems that sit behind
+     primaryItems (Home, New chat), then the eight componentItems that sit behind
      the `Components` disclosure, then settingsItem pinned to the footer. The
-     mockup shows the seven expanded, which is one click away in the app.
+     mockup shows the eight expanded, which is one click away in the app.
 
      There is no History row: History is reached from the Recents list, so the
      history screen below passes a key that matches nothing and no row lights
@@ -113,6 +113,7 @@
     { k: 'knowledge', label: 'Knowledge', icon: 'knowledge' },
     { k: 'dictionary', label: 'Dictionary', icon: 'dictionary' },
     { k: 'apps', label: 'Applications', icon: 'apps' },
+    { k: 'models', label: 'Models', icon: 'brain' },
     { sep: true },
     { k: 'settings', label: 'Settings', icon: 'settings' },
   ];

@@ -1565,8 +1565,12 @@ setChatWindowPredicate(isChatWindow);
 const copilotPermissionSettings = new CopilotPermissionSettings();
 const biorouterdClients = new Map<number, Client>();
 
-// The initiating window selects the owner of both the inventory and every byte written.
-setExtensionUpdateHost(() => {
+/**
+ * The daemon an update check acts on: the initiating window's, or the only one when no window has
+ * focus, with the proof of a person that daemon was started with. Shared by the extension updater
+ * and the skill check the same menu item starts, so both act on one daemon.
+ */
+function selectUpdateOwner(): { client: Client; id: string; proof: string } | undefined {
   const windows = BrowserWindow.getAllWindows().filter((win) => biorouterdClients.has(win.id));
   const targets = new Set(windows.map((win) => biorouterdClients.get(win.id)?.getConfig().baseUrl));
   const owner = BrowserWindow.getFocusedWindow() ?? (targets.size === 1 ? windows[0] : undefined);
@@ -1577,6 +1581,34 @@ setExtensionUpdateHost(() => {
     getUserActionKey(loadSettings())
   );
   if (!proof) return undefined;
+  return { client, id, proof };
+}
+
+/**
+ * "Check for Extension and Skill Updates": the extension updater, and a BAAM skill check on the
+ * same daemon (`POST /skills/updates/check`, docs/extensions/skill-updates.md). The proof makes it
+ * a person's check, so updates apply at once rather than waiting for a running chat. What changed
+ * reaches every window through the catalog's events and the notices the daemon keeps; a failure
+ * here is logged, because the daemon's own schedule checks again.
+ */
+function runExtensionAndSkillUpdateCheck(): void {
+  void runExtensionUpdateCheck();
+  const target = selectUpdateOwner();
+  if (!target) return;
+  void target.client
+    .post({
+      url: '/skills/updates/check',
+      headers: { 'X-User-Action': target.proof },
+      throwOnError: true,
+    })
+    .catch((error: unknown) => log.warn('[SkillUpdates] the check from the menu failed:', error));
+}
+
+// The initiating window selects the owner of both the inventory and every byte written.
+setExtensionUpdateHost(() => {
+  const target = selectUpdateOwner();
+  if (!target) return undefined;
+  const { client, id, proof } = target;
   return {
     id,
     notify(event) {
@@ -4430,7 +4462,7 @@ function deliverPendingAnywhereSettings(win: BrowserWindow) {
   )
     return;
   anywhereSettingsPendingNavigation.delete(win.id);
-  win.webContents.send('set-view', 'settings', 'dictation');
+  win.webContents.send('set-view', 'models', 'dictation');
 }
 
 async function openAnywhereSettings() {
@@ -4705,7 +4737,7 @@ async function startAnywhere(
       reason: availability === 'no-model' ? 'no-model' : 'policy',
     });
     if (availability === 'no-model' && !quiet?.(generation))
-      void showAnywhereReview('Set up a speech model in Settings > Models > Speech models.');
+      void showAnywhereReview('Set up a speech model in Models > Speech models.');
     return false;
   }
   if (frontAsked) {
@@ -5949,7 +5981,7 @@ ipcMain.handle('dictation:open-mic-settings', async (event) => {
   return true;
 });
 
-// Settings > Models > Speech models: Show in Finder, or Show in Explorer (DD-66). Only for a
+// Models > Speech models: Show in Finder, or Show in Explorer (DD-66). Only for a
 // window whose daemon this app started, because an external backend's folder is on another
 // computer. The renderer's `status.models_dir` is a hint and nothing more: main derives this
 // account's folder itself, by the daemon's rule, and creates and opens that folder only when the
@@ -8859,9 +8891,9 @@ function buildApplicationMenu() {
                 },
               },
               {
-                label: 'Check for Extension Updates',
+                label: 'Check for Extension and Skill Updates',
                 click() {
-                  runExtensionUpdateCheck();
+                  runExtensionAndSkillUpdateCheck();
                 },
               },
               { type: 'separator' as const },
@@ -9027,9 +9059,9 @@ function buildApplicationMenu() {
         },
         { type: 'separator' as const },
         {
-          label: 'Check for Extension Updates',
+          label: 'Check for Extension and Skill Updates',
           click() {
-            runExtensionUpdateCheck();
+            runExtensionAndSkillUpdateCheck();
           },
         },
       ],
@@ -9048,7 +9080,8 @@ function buildApplicationMenu() {
         {
           label: 'Switch Model…',
           click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'settings', 'models');
+            // The Models page (models page design PR 2), where the default model is changed.
+            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'models');
           },
         },
         {

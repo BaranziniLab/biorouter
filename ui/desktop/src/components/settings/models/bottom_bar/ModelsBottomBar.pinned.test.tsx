@@ -12,7 +12,7 @@ import { MODEL_COPY } from '../../../bottom_menu/copy';
 /**
  * Issue #56 / F2 — the chip states what runs in THIS chat.
  *
- * The measured defect: Settings → Models → Claude Code / claude-opus-5, then
+ * The measured defect: Settings' Models tab, as it was then, → Claude Code / claude-opus-5, then
  * send into a chat whose `privacy_tier` is `private`. The turn was served by
  * Versa — `restore_provider_from_session` binds the session row's own provider
  * — while this chip read `claude-opus-5`, the model that was not used, and the

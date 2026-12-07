@@ -63,6 +63,110 @@ fn the_limits_are_the_case_tables() {
         json!(MAX_EXACT_VERSION_CHARS)
     );
     assert_eq!(limits["document_bytes"], json!(MAX_DECLARATIONS_BYTES));
+    assert_eq!(limits["skill_rows"], json!(MAX_SKILL_ROWS));
+    assert_eq!(
+        limits["components_per_bundle"],
+        json!(MAX_COMPONENTS_PER_BUNDLE)
+    );
+}
+
+#[test]
+fn the_shared_case_table_holds_for_skill_rows_and_their_one_address() {
+    for case in group("skill_rows") {
+        let id = case["id"].as_str().unwrap();
+        assert_eq!(
+            skill_row(id, &case["row"]).err().map(str::to_owned),
+            expected(&case),
+            "{id} {}",
+            case["row"]
+        );
+    }
+    for case in group("skill_release_addresses") {
+        let id = case["id"].as_str().unwrap();
+        assert_eq!(skill_release_address(id), case["address"].as_str().unwrap());
+    }
+}
+
+fn skill(version: &str, status: &str, replacement: Option<&str>) -> Value {
+    let mut row =
+        json!({ "version": version, "sha256": DIGEST, "kind": "skill", "status": status });
+    if let Some(target) = replacement {
+        row["replacement"] = json!(target);
+    }
+    row
+}
+
+#[test]
+fn a_replacement_that_is_not_an_active_row_reads_as_retired() {
+    let bytes = serde_json::to_vec(&json!({
+        "format": 1,
+        "skills": {
+            "example-new": skill("2.0.0", "active", None),
+            "example-old": skill("1.1.0", "superseded", Some("example-new")),
+            "example-gone": skill("1.0.0", "retired", None),
+            "example-dead-end": skill("1.0.0", "superseded", Some("example-gone")),
+            "example-missing": skill("1.0.0", "superseded", Some("example-nowhere")),
+            "example-shipped": skill("1.1.1", "superseded", Some("builtin:develop-biorouter-skill")),
+        }
+    }))
+    .unwrap();
+    let declarations = Declarations::from_bytes(&bytes).unwrap();
+    let old = declarations.skill_release("example-old").unwrap();
+    assert_eq!(old.status, SkillReleaseStatus::Superseded);
+    assert_eq!(
+        old.replacement,
+        Some(SkillReplacement::Catalog("example-new".into()))
+    );
+    for id in ["example-dead-end", "example-missing"] {
+        let row = declarations.skill_release(id).unwrap();
+        assert_eq!(row.status, SkillReleaseStatus::Retired, "{id}");
+        assert_eq!(row.replacement, None, "{id}");
+    }
+    assert_eq!(
+        declarations
+            .skill_release("example-shipped")
+            .unwrap()
+            .replacement,
+        Some(SkillReplacement::Builtin("develop-biorouter-skill".into()))
+    );
+    assert_eq!(
+        declarations.skill_release("example-new").unwrap().address(),
+        "https://github.com/BaranziniLab/biorouter-skills/releases/download/skill-example-new/example-new.zip"
+    );
+}
+
+#[test]
+fn a_malformed_skills_value_drops_the_skill_rows_and_keeps_the_credentials() {
+    for skills in [json!([]), json!("x"), json!(7), Value::Null] {
+        let bytes = serde_json::to_vec(&json!({
+            "format": 1,
+            "credentials": [credential("example-cli", "**/.example-cli/token.json")],
+            "skills": skills,
+        }))
+        .unwrap();
+        let declarations = Declarations::from_bytes(&bytes).expect("never refused for skills");
+        assert!(declarations.skills.is_empty());
+        assert_eq!(ids(&declarations.credentials), ["example-cli"]);
+    }
+}
+
+#[test]
+fn only_a_recent_live_copy_counts_as_live() {
+    let at = |source, fetched_at| DeclarationsLoad {
+        declarations: Arc::new(Declarations::default()),
+        source,
+        fetched_at,
+    };
+    let day = std::time::Duration::from_secs(25 * 3600);
+    let now = SystemTime::now();
+    assert!(at(MarketplaceCatalogSource::Live, Some(now)).is_live_within(day));
+    assert!(!at(
+        MarketplaceCatalogSource::Live,
+        Some(now - std::time::Duration::from_secs(26 * 3600))
+    )
+    .is_live_within(day));
+    assert!(!at(MarketplaceCatalogSource::LastGood, Some(now)).is_live_within(day));
+    assert!(!at(MarketplaceCatalogSource::Embedded, None).is_live_within(day));
 }
 
 #[test]
@@ -133,6 +237,10 @@ fn the_shared_case_table_holds_for_documents() {
             assert_eq!(json!(extensions), kept["extensions"]);
             assert_eq!(json!(tool_kinds), kept["tool_kinds"]);
             assert_eq!(json!(ids(&declarations.credentials)), kept["credentials"]);
+            if let Some(skills) = kept.get("skills") {
+                let kept_skills: Vec<&String> = declarations.skills.keys().collect();
+                assert_eq!(json!(kept_skills), *skills, "{}", case["label"]);
+            }
         }
     }
 }
@@ -147,6 +255,10 @@ fn the_embedded_declarations_load_with_every_row() {
     assert_eq!(
         declarations.extensions.len(),
         document["extensions"].as_object().map_or(0, Map::len)
+    );
+    assert_eq!(
+        declarations.skills.len(),
+        document["skills"].as_object().map_or(0, Map::len)
     );
     assert_eq!(
         declarations.credentials,
@@ -270,6 +382,10 @@ async fn a_live_document_that_drops_a_row_keeps_every_embedded_row() {
     )
     .await;
     assert_eq!(load.source, MarketplaceCatalogSource::Live);
+    assert!(
+        load.fetched_at.is_some(),
+        "a live copy carries its fetch time"
+    );
     assert_eq!(ids(&load.declarations.credentials), ["example-cli"]);
     assert_eq!(
         std::fs::read(&cache).unwrap(),

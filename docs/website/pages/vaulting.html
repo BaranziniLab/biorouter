@@ -18,7 +18,7 @@
 <p>An environment variable named after a key, such as <code>OPENAI_API_KEY</code>, always wins over the stored value.</p>
 
 <h3 id="vaulting-saved-keys">Saved keys</h3>
-<p>A saved key is never shown again. In a provider's setup form (<strong>Settings → Models</strong>, then <strong>Manage…</strong>), a saved key shows as a fixed row of dots that carries nothing of the key. The pencil button beside it opens an empty field for a replacement, and <strong>Remove key</strong> deletes it. When you save a new key, Biorouter first checks it with the provider. A key the provider rejects is not saved, and the key you had keeps working. Key fields stay hidden as you type; the eye button in the field shows what you typed.</p>
+<p>A saved key is never shown again. In a provider's setup form (<strong>Models › Chat models</strong>), a saved key shows as a fixed row of dots that carries nothing of the key. The pencil button beside it opens an empty field for a replacement, and <strong>Remove key</strong> deletes it. When you save a new key, Biorouter first checks it with the provider. A key the provider rejects is not saved, and the key you had keeps working. Key fields stay hidden as you type; the eye button in the field shows what you typed.</p>
 <p>To save a provider key at a terminal without it appearing on screen, on the command line or in your shell history:</p>
 <pre>
 <code>biorouter configure --provider openai --secret-stdin</code></pre>

@@ -18,6 +18,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { PrivacyBadge } from '../../ui/PrivacyBadge';
 import { cn } from '../../../utils';
+import { listModelsForProvider } from '../../settings/models/modelInterface';
 import { agentCopy } from './copy';
 import { modelDisplay } from './presentation';
 import { modelDisplayName } from '../../bottom_menu/modelLabel';
@@ -82,24 +83,20 @@ export function ModelTierMarks({
   );
 }
 
-/** The models a provider offers: its curated list, else what the daemon reports for it. */
+/**
+ * The models a provider offers, exactly as the model menu lists them
+ * (`listModelsForProvider`): a coding agent's live list, a curated list, or what
+ * the daemon reports. A provider whose list cannot be read still takes a model
+ * typed by name.
+ */
 async function modelsOf(
   provider: ProviderDetails,
   getProviderModels: (name: string) => Promise<string[]>
 ): Promise<string[]> {
-  const known = (provider.metadata?.known_models ?? [])
-    .map((model) => model?.name)
-    .filter((name): name is string => typeof name === 'string' && name !== '');
-  if (known.length > 0 && !provider.name.startsWith('codex@')) return known;
-  try {
-    const listed = await getProviderModels(provider.name);
-    return (Array.isArray(listed) ? listed : []).filter(
-      (name): name is string => typeof name === 'string' && name !== ''
-    );
-  } catch {
-    // A provider whose list cannot be fetched still takes a model typed by name.
-    return known;
-  }
+  const result = await listModelsForProvider(provider, getProviderModels);
+  return (result.models ?? []).filter(
+    (name): name is string => typeof name === 'string' && name !== ''
+  );
 }
 
 export interface CrewModelPickerProps {

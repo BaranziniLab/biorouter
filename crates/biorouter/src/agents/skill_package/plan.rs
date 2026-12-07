@@ -142,6 +142,7 @@ pub fn plan_from_entries(
 
     Ok(ImportPlan {
         origin: None,
+        baam: None,
         kind: ImportKind::Bundle,
         id,
         display_name,
@@ -237,6 +238,7 @@ fn single_plan(
         .ok_or_else(|| anyhow::anyhow!("could not derive a folder name for this skill"))?;
     Ok(ImportPlan {
         origin: None,
+        baam: None,
         kind: ImportKind::Single,
         display_name: component.name.clone(),
         id,
@@ -462,6 +464,9 @@ fn keep_files(entries: &[Entry], directory: &str) -> Vec<(String, Vec<u8>)> {
     archive::entries_under(entries, directory)
         .into_iter()
         .filter(|entry| !MANIFEST_FILES.contains(&entry.name.as_str()))
+        // A package can never carry its own BAAM receipt, in any case or
+        // normalisation, at any depth (`receipt::is_receipt_name`).
+        .filter(|entry| !super::receipt::path_is_receipt(&entry.name))
         .filter(|entry| {
             // Never carry a nested package record into a component's directory:
             // the record install writes belongs at the package root, and a
@@ -487,6 +492,7 @@ fn keep_bundle_files(
     let mut files: Vec<(String, Vec<u8>)> = entries
         .iter()
         .filter(|entry| !MANIFEST_FILES.contains(&entry.name.as_str()))
+        .filter(|entry| !super::receipt::path_is_receipt(&entry.name))
         // ⚠ Compare the BASENAME, not the full archive path. `entry.name` is the
         // path as it sits in the archive, so an equality test against
         // `PACKAGE_RECORD_FILE` matches only a record at the archive ROOT — and

@@ -34,7 +34,7 @@
     "test-e2e:single": "npm run generate-api && npm run build:e2e && playwright test -g",
     "test:preview-panel": "node scripts/preview-panel-e2e.mjs",
     "lint": "eslint \"src/**/*.{ts,tsx}\" --fix --no-warn-ignored",
-    "lint:check": "npm run typecheck && eslint \"src/**/*.{ts,tsx}\" --max-warnings 0 --no-warn-ignored && npm run check:themes && npm run check:contrast && npm run check:tokens",
+    "lint:check": "npm run typecheck && eslint \"src/**/*.{ts,tsx}\" --max-warnings 0 --no-warn-ignored && npm run check:themes && npm run check:contrast && npm run check:tokens && npm run check:settings-registry",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",
     "test": "vitest",
@@ -48,6 +48,8 @@
     "check:tokens": "node scripts/check-token-mirrors.mjs",
     "themes": "node scripts/generate-themes.mjs",
     "check:themes": "node scripts/generate-themes.mjs --check",
+    "settings-registry": "node scripts/generate-settings-registry.mjs",
+    "check:settings-registry": "node scripts/generate-settings-registry.mjs --check",
     "cdp:viewport-check": "node scripts/cdp-viewport-check.mjs"
   },
   "dependencies": {

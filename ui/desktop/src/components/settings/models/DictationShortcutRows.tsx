@@ -1,5 +1,5 @@
 /**
- * The dictation keyboard rows of **Settings > Models > Speech models**.
+ * The dictation keyboard rows of **Models > Speech models**.
  *
  * - macOS: **Dictate with the fn key** (on by default): hold fn to talk, double-tap fn for
  *   hands-free. Under it while it is on, **Dictation key** (Automatic, fn, or a modifier plus fn,
@@ -127,6 +127,7 @@ function FnKeyChoiceRows({ view }: { view: FnKeyView }) {
   return (
     <>
       <SettingRow
+        data-setting-id="dictation.key"
         label={DICTATION_ACTIONS.dictationKey}
         help={dictationMessage('MSG-FN-KEY-HELP', { alt })}
         status={line ? <span data-testid="dictation-fn-key-status">{line}</span> : undefined}
@@ -148,6 +149,7 @@ function FnKeyChoiceRows({ view }: { view: FnKeyView }) {
       </SettingRow>
       {combination !== 'fn' && (
         <SettingRow
+          data-setting-id="dictation.fn_modifier"
           label={DICTATION_ACTIONS.keyHeldWithFn}
           help={dictationMessage('MSG-FN-MODIFIER-HELP')}
           data-testid="dictation-fn-modifier-row"
@@ -170,6 +172,7 @@ export function DictationShortcutRows() {
     const chord = getDictationShortcutText();
     return (
       <SettingRow
+        data-setting-exempt="shows the fixed in-app shortcut"
         label={DICTATION_ACTIONS.keyboardShortcut}
         help={dictationMessage('MSG-CHORD-HELP', { chord })}
         value={chord}
@@ -185,6 +188,7 @@ export function DictationShortcutRows() {
   return (
     <>
       <SettingRow
+        data-setting-id="dictation.fn_key"
         label={DICTATION_ACTIONS.dictateWithFn}
         help={dictationMessage('MSG-FN-HELP', { key: activeKeyLabel(view) })}
         data-testid="dictation-fn-row"
@@ -327,6 +331,7 @@ export function TypeIntoFrontAppRow() {
   return (
     <>
       <SettingRow
+        data-setting-id="dictation.type_into_front_app"
         label={DICTATION_ACTIONS.typeIntoFrontApp}
         help={dictationMessage('MSG-INSERT-HELP')}
         data-testid="dictation-insert-row"
@@ -359,6 +364,7 @@ export function FnOtherAppsRow() {
   if (!settings.enabled || !status.supported) return null;
   return (
     <SettingRow
+      data-setting-id="dictation.fn_other_apps"
       label={DICTATION_ACTIONS.useFnInOtherApps}
       help={dictationMessage('MSG-FN-OTHER-APPS', { key: activeKeyLabel(view) })}
       data-testid="dictation-fn-other-apps-row"

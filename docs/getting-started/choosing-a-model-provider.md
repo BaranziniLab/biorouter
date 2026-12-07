@@ -4,17 +4,17 @@
 > **Status:** Current source snapshot, checked against Biorouter's bundled provider definitions on 2026-11-18 and the official model documentation reviewed on 2026-11-17, with Baseten's primary model list checked on 2026-11-18. The dated UCSF gateway checks below are historical observations; this refresh made no new UCSF inference request. Account, deployment, region and installed-model availability remain provider-specific.
 > **Audience:** end users
 
-Biorouter connects to a wide range of LLM providers: commercial cloud APIs, institution-hosted services, and local models. You select and configure providers in the provider panel of the app: open **Settings** > **Models**, then choose **Manage…** on the **Providers** row.
+Biorouter connects to a wide range of LLM providers: commercial cloud APIs, institution-hosted services, and local models. You select and configure providers in the provider panel of the app: open **Models** in the sidebar, where **Chat models** lists every provider.
 
 **UCSF users:** For institution-managed access, start with **Versa API Azure** (`versa_azure`, the UCSF ChatGPT models) or **Versa API Bedrock** (`versa_bedrock`, the UCSF-hosted Anthropic models). The generic **Azure OpenAI** and **Amazon Bedrock** providers are the commercial ones, not the UCSF institutional ones. For fully local inference, use **Llama Server** or **Ollama**.
 
 > **Note.** These representative bundled lists change between releases. The authoritative definitions are the provider constants in `crates/biorouter/src/providers/` and the JSON files in `crates/biorouter/src/providers/declarative/`. The picker uses those definitions or the provider's own discovery path. A listed model still needs to be available to your account or endpoint.
 
-For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. Live Codex and GitHub Copilot lists use the account's reported priority instead. A saved selection remains selected, including a model no longer suggested for new chats.
+For a bundled list, new provider setup starts with its declared default and the picker moves that default first when it is in the available list and retains the other entries' order. GitHub Copilot's live list uses the account's reported priority instead. Codex's and Claude Code's live lists put Biorouter's default first when the CLI lists it, else the CLI's own default, then the CLI's order. A saved selection remains selected, including a model no longer suggested for new chats.
 
 ## Provider configuration panel
 
-Open **Settings** > **Models** and choose **Manage…** on the **Providers** row. Each provider row shows:
+Open **Models** in the sidebar. Each provider row under **Chat models** shows:
 
 - The provider's name, a one-line description, and **Configured** when it is set up.
 - A **Configure** button to enter API keys or credentials. It appears when you point at the row or tab to it, and choosing the row itself opens it too.
@@ -474,7 +474,7 @@ Provider id `claude_code`.
 
 Default model: `claude-opus-5-5`, which needs `claude` 2.1.280 or newer.
 
-The bundled list starts with `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-haiku-5-5`, then the optional `claude-fable-5-2` tier. Sonnet 5.5 needs Claude Code 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321. See [Anthropic and Claude Code models](../providers/anthropic-models.md) for access and usage-credit boundaries.
+The model picker is the list the `claude` CLI itself offers, read from its answer to the `initialize` control request without sending a prompt, and shared by every picker. When Claude Code does not list `claude-opus-5-5`, its own default comes first. Saved explicit choices stay selected. When the CLI is signed out, signed in with an API key, or does not answer, the picker shows the list from the last sign-in, else the built-in list read from `claude` 2.1.323 and 2.1.337: `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5` and `claude-haiku-5-5`. Sonnet 5.5 needs Claude Code 2.1.284, Haiku 5.5 needs 2.1.293 and Fable 5.2 needs 2.1.321; the **Update** button on the Claude Code row runs `claude update` for you. Fable 5.1, Sonnet 5 and Haiku 4.5 left the picker when the CLI stopped listing them and still run when a chat already uses one. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list), and [Anthropic and Claude Code models](../providers/anthropic-models.md) for access and usage-credit boundaries.
 
 #### Codex
 
@@ -482,7 +482,7 @@ The bundled list starts with `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-
 
 Provider id `codex`.
 
-The account's visible text-capable `model/list` catalogue supplies its preferred default and available models. Saved explicit choices stay selected. An unavailable or empty discovery result uses the verified bundled fallback: `gpt-6-astra` first, then `gpt-6-sol`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` and `gpt-5.6-luna`. Astra needs `codex-cli` 0.153.4 or newer; bundled Sol and Luna need 0.156.1.
+The model picker is the signed-in account's own `model/list`, read from the `codex` CLI and shared by every picker. Biorouter's default is `gpt-6.2-sol`; when the account does not list it, Codex's own default comes first. Saved explicit choices stay selected. When the CLI is signed out or does not answer, the picker shows the list from the last sign-in, else the built-in list read from `codex-cli` 0.174.0: `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gpt-6-astra`, `gpt-6-sol`, `gpt-6-luna` and `gpt-5.6-luna`. Newer models need a newer CLI; the **Update** button on the Codex row runs `codex update` for you. See [the live model list](../providers/coding-agents/how-it-works.md#the-live-model-list).
 
 API model availability and context do not establish Codex subscription availability or working context. See [coding-agent performance and limits](../providers/coding-agents/performance-and-limits.md#codex-model-and-reasoning-selection) for runtime default and effort selection.
 
@@ -500,7 +500,7 @@ Custom providers are stored in `~/.config/biorouter/config.yaml` and available i
 
 ## Switch providers and models
 
-**Desktop:** in a chat, choose the model chip under the message box, then pick a provider and model in **Switch models**. To set up a provider first, open **Settings** > **Models** > **Providers** > **Manage…**, and choose **Configure** on its row.
+**Desktop:** in a chat, choose the model chip under the message box, then pick a provider and model in **Switch models**. To set up a provider first, open **Models** > **Chat models**, and choose **Configure** on its row.
 
 **CLI:**
 

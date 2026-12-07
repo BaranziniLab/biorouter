@@ -42,7 +42,6 @@ use crate::catalog::{
 use crate::config::extensions::{
     name_to_key, remove_extension, set_extension_silent, ExtensionEntry,
 };
-use crate::conversation::message::SecretDestination;
 use crate::pending_user_action::UserActionOutcome;
 
 use super::brxt::{
@@ -189,14 +188,20 @@ impl InstallReport {
     }
 }
 
-/// What a pinned run asks when the archive it read is not the pinned one,
-/// given the SHA-256 it read ([`ExtensionInstallTransaction::on_other_archive`]).
-/// `Ok` installs those bytes as any install does; an error stops the run with
-/// its message, before anything is locked or written. `Sync` because a run
-/// holds its transaction across awaits that must stay `Send`.
+/// What a pinned run asks when the archive it read is not the pinned one, or
+/// is but the pin ended while the run read it ([`PinStands`]), given the
+/// SHA-256 it read ([`ExtensionInstallTransaction::on_other_archive`]). `Ok`
+/// installs those bytes as any install does; an error stops the run with its
+/// message, before anything is locked or written. `Sync` because a run holds
+/// its transaction across awaits that must stay `Send`.
 pub type OtherArchive = Box<
     dyn FnOnce(String) -> futures::future::BoxFuture<'static, anyhow::Result<()>> + Send + Sync,
 >;
+
+/// Whether a pinned run's pin still stands, asked once, when the archive it
+/// read is the pinned one, before anything is locked or written
+/// ([`ExtensionInstallTransaction::while_pin_stands`]).
+pub type PinStands = Box<dyn FnOnce() -> bool + Send + Sync>;
 
 /// The lowercase hex SHA-256 of the file at `path`, read in pieces.
 pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
@@ -251,6 +256,9 @@ pub struct ExtensionInstallTransaction {
     /// other bytes ([`Self::on_other_archive`]). Asked before anything is
     /// locked or written.
     pinned_archive: Option<(String, OtherArchive)>,
+    /// Whether that pin still stands once the pinned bytes are read
+    /// ([`Self::while_pin_stands`]). `None` holds the run to the bytes alone.
+    pin_stands: Option<PinStands>,
     /// The SHA-256 of the archive this run read, once it read one.
     archive_sha256: Option<String>,
     /// What the receipt records about the marketplace row, read from the
@@ -494,6 +502,7 @@ impl ExtensionInstallTransaction {
             attach_guard: None,
             expected_extension: None,
             pinned_archive: None,
+            pin_stands: None,
             archive_sha256: None,
             recorded: RecordedFacts::default(),
             registry_notice: None,
@@ -611,6 +620,16 @@ impl ExtensionInstallTransaction {
     /// written, and goes on with those bytes only when `ask` lets it.
     pub fn on_other_archive(mut self, sha256: impl Into<String>, ask: OtherArchive) -> Self {
         self.pinned_archive = Some((sha256.into(), ask));
+        self
+    }
+
+    /// Hold a pinned run ([`Self::on_other_archive`]) to its pin as well as to
+    /// its bytes: when the archive it read is the pinned one, it asks
+    /// `stands`, once, and when the pin has ended since, it asks the pin's
+    /// `ask` as it does for other bytes, before anything is locked or written.
+    /// A run with no pin never asks it.
+    pub fn while_pin_stands(mut self, stands: PinStands) -> Self {
+        self.pin_stands = Some(stands);
         self
     }
 
@@ -947,11 +966,18 @@ impl ExtensionInstallTransaction {
 
     /// A pinned run that read other bytes asks its caller, once, before a
     /// lease, a claim or a file exists ([`Self::on_other_archive`]). An
-    /// error stops the run there. The pinned bytes ask nothing.
+    /// error stops the run there. The pinned bytes ask nothing, unless the
+    /// pin has ended since ([`Self::while_pin_stands`]): then they ask as
+    /// other bytes do.
     async fn ask_about_other_archive(&mut self, read: &str) -> anyhow::Result<()> {
-        match self.pinned_archive.take() {
-            Some((pinned, ask)) if !pinned.eq_ignore_ascii_case(read) => ask(read.to_owned()).await,
-            _ => Ok(()),
+        let stands = self.pin_stands.take();
+        let Some((pinned, ask)) = self.pinned_archive.take() else {
+            return Ok(());
+        };
+        if !pinned.eq_ignore_ascii_case(read) || stands.is_some_and(|stands| !stands()) {
+            ask(read.to_owned()).await
+        } else {
+            Ok(())
         }
     }
 
@@ -1274,7 +1300,7 @@ impl ExtensionInstallTransaction {
                 ttl,
             } => {
                 let spec = CredentialSpec {
-                    destination: SecretDestination::ExtensionEnv {
+                    destination: super::credentials::ExtensionDestination::ExtensionEnv {
                         extension_name: manifest.name.clone(),
                     },
                     vars: unmet.to_vec(),
@@ -2717,6 +2743,66 @@ mod tests {
         assert_eq!(report.state, InstallState::Installed, "{report:?}");
         assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
         assert_eq!(*asked.lock().unwrap(), vec![read.clone(), read]);
+        assert_eq!(bundles.builds(), 1);
+        assert_eq!(local_bundles::installed_marker(&name), "read");
+
+        remove_extension(&name_to_key(&name));
+        let _ = std::fs::remove_dir_all(extensions_root().join(&name));
+    }
+
+    /// A pinned run held to its pin ([`ExtensionInstallTransaction::while_pin_stands`])
+    /// whose pin ended while it read the archive asks its caller on the pinned
+    /// bytes too, once, with the SHA-256 it read, before a lease, a claim, a
+    /// build or a package file exists. A pin that still stands reads on
+    /// without asking.
+    #[tokio::test]
+    async fn a_pinned_run_whose_pin_ended_asks_on_the_pinned_bytes() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("ended-pin-{}", uuid::Uuid::new_v4().simple());
+        let archive = dir.path().join("bundle.brxt");
+        local_bundles::write_bundle(&archive, &name, "read");
+        let read = archive_sha256(&archive).unwrap();
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let checked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = |stands: bool| {
+            let checked = std::sync::Arc::clone(&checked);
+            ExtensionInstallTransaction::new(InstallSource::LocalFile {
+                path: archive.clone(),
+            })
+            .enabled(false)
+            .on_other_archive(
+                read.clone(),
+                other_archive(&asked, Err("the card was refused")),
+            )
+            .while_pin_stands(Box::new(move || {
+                checked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                stands
+            }))
+            .run(CredentialPolicy::Refuse, None)
+        };
+
+        // The pin ended: the run asks on the pinned bytes, and stops there.
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(false)).await;
+        assert_eq!(
+            report.state,
+            InstallState::Failed {
+                reason: "the card was refused".to_owned()
+            }
+        );
+        assert_eq!(report.archive_sha256.as_deref(), Some(read.as_str()));
+        assert_eq!(*asked.lock().unwrap(), vec![read.clone()]);
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(bundles.builds(), 0);
+        assert!(!extensions_root().join(&name).exists());
+
+        // The pin stands: the run asks nothing and installs those bytes.
+        let bundles = local_bundles::LocalBundles::default();
+        let report = bundles.scope(run(true)).await;
+        assert_eq!(report.state, InstallState::Installed, "{report:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![read]);
+        assert_eq!(checked.load(std::sync::atomic::Ordering::SeqCst), 2);
         assert_eq!(bundles.builds(), 1);
         assert_eq!(local_bundles::installed_marker(&name), "read");
 

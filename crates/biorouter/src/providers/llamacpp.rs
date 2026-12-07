@@ -161,8 +161,11 @@ pub struct CatalogEntry {
     /// [`ModelSource::ollama_gguf_names`]).
     #[serde(skip)]
     pub ollama_gguf_names: &'static [&'static str],
-    /// The file `hf_spec` resolves to, with the size and SHA-256 it had when
-    /// the catalog was pinned (measured 2026-10-09 via the Hugging Face API).
+    /// The repository file a launch downloads for `hf_spec`, named with
+    /// `--hf-file` so llama.cpp's tag search never decides it, with the size
+    /// and SHA-256 of the upload the catalog was tested with, read from the
+    /// Hugging Face API (Gemma 4 on 2026-10-09, Qwen3.8 on 2026-12-06). Only
+    /// the size is checked, at launch, and a mismatch is logged, not refused.
     #[serde(skip)]
     pub gguf_file: &'static str,
     #[serde(skip)]
@@ -242,17 +245,25 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         hf_spec: "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M",
         download_size: "19 GB",
         description: "Default local model: Alibaba's Qwen3.8 27B (August 2026, Apache 2.0), a dense hybrid-attention model built for agentic coding and multi-step tool use, with a 256K native context window",
-        // ~21.6 GiB at 64k with q8_0 KV; ~23.7 GiB at 128k.
+        // ~21.6 GiB at 64k with q8_0 KV; ~23.7 GiB at 128k, estimated for the
+        // 2026-10 upload; the pinned 2026-12-01 upload's weights are 0.4 GiB
+        // larger (its output projections are Q8_0, not Q6_K).
         min_gpu_memory_gib: 32,
         recommended_gpu_memory_gib: 48,
         context_limit: 262_144,
         active_params_b: 27,
         speed_hint: "Moderate, dense 27B; needs 32 GiB of GPU memory, 48 GiB recommended",
         ollama_gguf_names: &["qwen3.8:27b-q4_K_M"],
-        // Converted from Qwen/Qwen3.8-27B@1d4bf0f2; repo main 71bc7b62.
+        // The 2026-12-01 upload (repo main 04022f64, converted from
+        // Qwen/Qwen3.8-27B@37561816): what a download fetches today, and what
+        // the live suite on b12977 ran against. b11429 cannot load it (fused
+        // `attn_qkv_gate` and `ssm_beta_alpha`). ggml-org has replaced this
+        // file under the same name three times; each upload has its own size,
+        // so the launch-time size check tells them apart. The history is in
+        // docs/providers/llama-server/model-catalog.md.
         gguf_file: "Qwen3.8-27B-Q4_K_M.gguf",
-        gguf_size_bytes: 18_973_870_528,
-        gguf_sha256: "c600de0300ae8a0eb3a6c0b8b5561b8b96f16bd2c863c2a66c42de29d391a747",
+        gguf_size_bytes: 19_403_678_976,
+        gguf_sha256: "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb",
         thinking: ThinkingControl::QwenReasoningEffort,
         // Qwen's model card, "Thinking Mode" and "Instruct (or non-thinking)
         // mode"; repetition_penalty 1.0 is llama-server's default.
@@ -281,9 +292,11 @@ pub const MODEL_CATALOG: &[CatalogEntry] = &[
         // 0.30.9 (GGUF).
         ollama_name: Some("gemma4:31b"),
         official_url: "https://ollama.com/library/gemma4:31b",
-        // `:Q4_0` resolves through llama.cpp's own `TAG[.-]` file match
-        // (Hugging Face's Ollama-compatible manifest API accepts only `:latest`
-        // for this repo, but `-hf` does not use it).
+        // `:Q4_0` finds the cached file through the sidecar's own `TAG[.-]`
+        // match (b11429's rule). The download names `gguf_file` with
+        // `--hf-file`, because b12977's stricter tag rule finds no file for
+        // `:Q4_0` in this repo. Hugging Face's Ollama-compatible manifest API
+        // accepts only `:latest` here, but `-hf` does not use it.
         hf_spec: "google/gemma-4-31B-it-qat-q4_0-gguf:Q4_0",
         download_size: "18 GB",
         description: "Google DeepMind's Gemma 4 31B (Apache 2.0), a dense model with native function calling and a 256K native context window; the fallback is Google's own quantization-aware-trained Q4_0 GGUF, which keeps near-bf16 quality at 4 bits",
@@ -722,8 +735,9 @@ fn apply_request_policy(payload: &mut Value, alias: &str, thinking: Thinking) {
             object.insert("chat_template_kwargs".to_string(), Value::Object(kwargs));
         }
     }
-    // The OpenAI-family top-level field is honoured by b11429 and handed to the
-    // template verbatim; a value Qwen3.8's template rejects fails the request.
+    // The OpenAI-family top-level field is honoured by b11429 and b12977 and
+    // handed to the template; a value Qwen3.8's template rejects fails the
+    // request (HTTP 500 on b11429; b12977 refuses it with a 400 first).
     // Thinking is controlled through `chat_template_kwargs` above instead.
     if entry.is_some_and(|e| e.thinking == ThinkingControl::QwenReasoningEffort) {
         object.remove("reasoning_effort");
@@ -936,46 +950,53 @@ pub struct LlamaCppProvider {
     name: String,
 }
 
+/// The server `LLAMACPP_EXTERNAL_HOST` names, or `None` for the managed sidecar. Asked by
+/// `from_env` and by a card's tier preview (`model_setup::preview`). An address that is not an
+/// http(s) URL is an error, so a malformed value fails loudly instead of being handed to the
+/// HTTP client.
+pub(crate) fn configured_external_base(config: &crate::config::Config) -> Result<Option<Url>> {
+    config
+        .get_param::<String>("LLAMACPP_EXTERNAL_HOST")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(|host| {
+            let base = if host.starts_with("http://") || host.starts_with("https://") {
+                host
+            } else {
+                format!("http://{host}")
+            };
+            let url = Url::parse(&base)
+                .map_err(|e| anyhow::anyhow!("Invalid LLAMACPP_EXTERNAL_HOST: {e}"))?;
+            if !matches!(url.scheme(), "http" | "https") {
+                return Err(anyhow::anyhow!(
+                    "Invalid LLAMACPP_EXTERNAL_HOST: scheme '{}' is not http/https",
+                    url.scheme()
+                ));
+            }
+            Ok(url)
+        })
+        .transpose()
+}
+
 impl LlamaCppProvider {
     pub async fn from_env(model: ModelConfig) -> Result<Self> {
         let config = crate::config::Config::global();
 
-        let external_base = config
-            .get_param::<String>("LLAMACPP_EXTERNAL_HOST")
-            .ok()
-            .filter(|h| !h.trim().is_empty())
-            .map(|host| {
-                let base = if host.starts_with("http://") || host.starts_with("https://") {
-                    host
-                } else {
-                    format!("http://{host}")
-                };
-                let url = Url::parse(&base)
-                    .map_err(|e| anyhow::anyhow!("Invalid LLAMACPP_EXTERNAL_HOST: {e}"))?;
-                // Only http(s) is meaningful here; reject file://, ftp://, etc.
-                // so a malformed value fails loudly instead of being handed to
-                // the HTTP client.
-                if !matches!(url.scheme(), "http" | "https") {
-                    return Err(anyhow::anyhow!(
-                        "Invalid LLAMACPP_EXTERNAL_HOST: scheme '{}' is not http/https",
-                        url.scheme()
-                    ));
-                }
-                // Setting this bypasses the managed, loopback-only sidecar and
-                // sends full prompts (system + messages + tool schemas) to an
-                // unmanaged endpoint with no auth. Warn so a config-injected or
-                // non-loopback host is visible rather than a silent exfil path.
-                let is_loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
-                if !is_loopback {
-                    tracing::warn!(
-                        "LLAMACPP_EXTERNAL_HOST points at a non-loopback host ({}); \
-                         conversation contents will be sent there unauthenticated",
-                        url.host_str().unwrap_or("?")
-                    );
-                }
-                Ok::<String, anyhow::Error>(url.to_string())
-            })
-            .transpose()?;
+        let external_base = configured_external_base(config)?.map(|url| {
+            // Setting this bypasses the managed, loopback-only sidecar and
+            // sends full prompts (system + messages + tool schemas) to an
+            // unmanaged endpoint with no auth. Warn so a config-injected or
+            // non-loopback host is visible rather than a silent exfil path.
+            let is_loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "::1"));
+            if !is_loopback {
+                tracing::warn!(
+                    "LLAMACPP_EXTERNAL_HOST points at a non-loopback host ({}); \
+                     conversation contents will be sent there unauthenticated",
+                    url.host_str().unwrap_or("?")
+                );
+            }
+            url.to_string()
+        });
 
         let mut model = model_for_host(model, external_base.is_some());
 
@@ -1627,7 +1648,7 @@ mod tests {
         // The llama.cpp project's own conversion of the official weights.
         assert_eq!(qwen.hf_spec, "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M");
         assert_eq!(qwen.gguf_file, "Qwen3.8-27B-Q4_K_M.gguf");
-        assert_eq!(qwen.gguf_size_bytes, 18_973_870_528);
+        assert_eq!(qwen.gguf_size_bytes, 19_403_678_976);
         assert_eq!(qwen.thinking, ThinkingControl::QwenReasoningEffort);
 
         let gemma = catalog_entry("gemma4-31b").unwrap();
@@ -1666,8 +1687,11 @@ mod tests {
         }
     }
 
-    /// The pinned file name is what llama.cpp's `TAG[.-]` match picks for the
-    /// spec's quant, so the expected size describes the file `-hf` fetches.
+    /// The pinned file name is the spec's quant under b11429's `TAG[.-]` rule,
+    /// which the sidecar's own cache lookup still uses, so a downloaded copy is
+    /// found on disk and launched with `-m`. The download itself names the
+    /// file with `--hf-file`, because b12977's stricter tag rule no longer
+    /// matches `gemma-4-31B_q4_0-it.gguf` for `:Q4_0`.
     fn gguf_name_is_the_specs_quant(entry: &CatalogEntry) -> bool {
         let quant = entry
             .hf_spec
@@ -1764,7 +1788,11 @@ mod tests {
         assert_eq!(qwen.ollama_gguf_names, vec!["qwen3.8:27b-q4_K_M"]);
         let expected = qwen.expected_file.unwrap();
         assert_eq!(expected.file_name, "Qwen3.8-27B-Q4_K_M.gguf");
-        assert_eq!(expected.size_bytes, 18_973_870_528);
+        assert_eq!(expected.size_bytes, 19_403_678_976);
+        assert_eq!(
+            expected.sha256,
+            "53c76c79094c8f908c185c12a7b341454be014f18bf43f140c4589890657c8cb"
+        );
         assert_eq!(qwen.spec_type.as_deref(), SPEC_QWEN38);
 
         let gemma = resolve_model_source("gemma4-31b").unwrap();

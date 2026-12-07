@@ -48,11 +48,16 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 pub mod archive;
+pub mod baam;
+pub mod backup;
 pub mod install;
+pub mod lease;
 pub mod manifest;
 pub mod pending;
 pub mod plan;
+pub mod receipt;
 pub mod source;
+pub mod update;
 
 #[cfg(test)]
 mod tests;
@@ -173,6 +178,11 @@ pub struct ImportPlan {
     pub shadows: Vec<String>,
     /// Package-relative path → bytes, already normalised.
     pub files: Vec<(String, Vec<u8>)>,
+    /// Set when this plan is a BAAM release the door verified (by registry id
+    /// or by digest): the install then writes a receipt
+    /// (`receipt::RECEIPT_FILE`) and the skill is kept up to date. `None` for
+    /// every other source, which is never updated. Not a schema type.
+    pub baam: Option<baam::BaamOrigin>,
 }
 
 /// The serialisable half of a plan — everything except the file bytes.
@@ -236,6 +246,20 @@ impl ImportPlan {
     /// installs a directory level deeper than every other single-skill install,
     /// which is not what "install these separately" means.
     pub fn into_individual(self, keep: &[String]) -> Vec<ImportPlan> {
+        // A BAAM bundle's components keep their origin, each as a component
+        // receipt that replays the choice: `all` when every component was
+        // asked for, `chosen` otherwise, with the release's component list so
+        // an update can tell an added component from one the person removed.
+        let release_components: Vec<String> =
+            self.components.iter().map(|c| c.name.clone()).collect();
+        let mode = if release_components
+            .iter()
+            .all(|name| keep.iter().any(|k| k == name))
+        {
+            receipt::SelectionMode::All
+        } else {
+            receipt::SelectionMode::Chosen
+        };
         self.components
             .iter()
             .filter(|component| keep.iter().any(|k| k == &component.name))
@@ -271,6 +295,15 @@ impl ImportPlan {
                     source: self.source.clone(),
                     shadows: Vec::new(),
                     files,
+                    baam: self.baam.as_ref().map(|origin| baam::BaamOrigin {
+                        shape: receipt::ReceiptShape::Component,
+                        component: Some(component.name.clone()),
+                        selection: Some(receipt::Selection {
+                            mode,
+                            release_components: release_components.clone(),
+                        }),
+                        ..origin.clone()
+                    }),
                 })
             })
             .collect()

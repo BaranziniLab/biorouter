@@ -95,6 +95,19 @@ Delegated children have a separate, narrower runtime profile. A parent's ordinar
 grant does not automatically transfer to a child. The source's child-grant policy, rather than
 the parent's requested extension names, determines what the child actually receives.
 
+## A chat may ask for its own CLI to be updated, and only a person can say yes
+
+`extensionmanager__update_coding_agent_cli` is in the Extension Manager allowlist
+(`CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS`), so a Claude Code or Codex chat can ask
+for the CLI to be updated when a model the person wants is missing from its list. Crossing the
+bridge does not let the child approve it. The call arrives on Biorouter's side and parks a
+proof-backed approval card there (`requires_user_proof`), which neither the child's own approval,
+its bypass mode, Auto mode nor an "Always allow" answer can grant. Only a person's answer through
+the desktop's approval route resolves it.
+`update_bridge_cannot_approve_a_cli_update_without_a_person` in `coding_agent/bridge.rs` pins it.
+On a `biorouter serve` daemon the tool is withheld from the roster, so it never reaches the
+bridge. See [updating the CLI](how-it-works.md#updating-the-cli).
+
 ## Crew's tools cross the bridge, and the chat's roster decides which
 
 By the owner's D3 ruling (2026-11-06), a Claude Code or Codex chat that is the person's own may

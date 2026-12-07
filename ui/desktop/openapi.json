@@ -207,7 +207,7 @@
         },
         "responses": {
           "200": {
-            "description": "Names of the keys configured, or which required ones are still missing",
+            "description": "Names of the keys configured, which required ones are still missing, or, for a provider card, that the provider refused the key (`rejected`) or could not be reached (`unreachable`)",
             "content": {
               "application/json": {
                 "schema": {}
@@ -356,7 +356,7 @@
             "description": "Unauthorized - invalid secret key"
           },
           "403": {
-            "description": "Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56)"
+            "description": "Refused by a privacy or subagent-control boundary: the named chat is private/absent, or is a subagent, and the request carried no proof it came from the user; or the extension is the Dictionary and the person did not ask (DD-56); or the extension is Model setup or Settings and the request carried no proof it came from the user"
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): a private extension cannot be attached to a chat running on a public model"
@@ -1126,7 +1126,7 @@
             "description": "Unauthorized - invalid secret key"
           },
           "403": {
-            "description": "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded.",
+            "description": "The workflow declares monitors or a phase plan, or the request names `decision_settings`, which only the person may apply to a chat, and this daemon holds a user-action key the request did not prove (or the desktop daemon's key never arrived). No chat was created. Or: their decision models would make the chat public and this daemon holds no user-action key and its operator did not allow that (SD-16); the chat was discarded. Or: the overrides or the workflow's own extension list name Model setup or Settings, which only the person may attach to a chat, the request carried no proof it came from the user, and the capability is not on for new chats. No chat was created.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1494,6 +1494,89 @@
         }
       }
     },
+    "/coding_agents/{provider}/catalog": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_catalog",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "A coding-agent provider (`codex`, `claude_code`) or one of its profiles (`codex@work`)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask the CLI again even when the list Biorouter holds is fresh.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The models the CLI offers, where the list came from and why",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRead"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a coding-agent provider, or one that does not read its list from the CLI"
+          },
+          "409": {
+            "description": "The CLI cannot be started"
+          }
+        }
+      }
+    },
+    "/coding_agents/{provider}/update": {
+      "post": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_update",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "The coding-agent provider whose CLI to update (`codex`, `claude_code`; a profile updates the same CLI)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "What the vendor's updater did, and the model list read after it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentUpdateResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "404": {
+            "description": "Not a coding-agent provider"
+          }
+        }
+      }
+    },
     "/config": {
       "get": {
         "tags": [
@@ -1555,7 +1638,14 @@
         },
         "responses": {
           "200": {
-            "description": "The provider could be built, and with `live` set its credentials were not rejected"
+            "description": "The provider could be built, and with `live` set its credentials were not rejected. `unreachable` says the provider gave no usable answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckProviderResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "The provider could not be built from the saved (or candidate) settings, or a candidate named a setting this provider does not declare"
@@ -10646,6 +10736,133 @@
         ]
       }
     },
+    "/models/checks": {
+      "post": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "start_checks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartChecksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The check started; poll `GET /models/checks/{id}`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartChecksResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No target named, or an id that names no kind of target. Plain text"
+          },
+          "403": {
+            "description": "The request carried neither the user-action proof nor the served person's (SD-22), or it named a private target and the caller has no private standing. Plain text naming where the check can run. Nothing was started"
+          }
+        }
+      }
+    },
+    "/models/checks/{id}": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "check_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id from POST /models/checks",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job's progress and results, private targets reduced for a caller without private standing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckJobView"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such job"
+          }
+        }
+      }
+    },
+    "/models/checks/{id}/cancel": {
+      "post": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "cancel_check_job",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Job id from POST /models/checks",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "This job stopped waiting; a target no other job waits on was stopped, and nothing it found is kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckJobView"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The same refusal starting this check would get. Plain text. Nothing was stopped"
+          },
+          "404": {
+            "description": "No such job"
+          }
+        }
+      }
+    },
+    "/models/status": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "operationId": "models_status",
+        "responses": {
+          "200": {
+            "description": "Every chat provider, coding agent, decision model and speech model: whether it is set up, where its key goes and its last check. Never a value. A private row is reduced (address, model, step sentences and fix withheld) for a caller without private standing",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ollama/context_window": {
       "get": {
         "tags": [
@@ -13464,6 +13681,7 @@
           "skills"
         ],
         "summary": "Remove an installed package or single skill, and every component with it.",
+        "description": "The saved copies of the person's own edits are kept.",
         "operationId": "remove_skill_package",
         "requestBody": {
           "content": {
@@ -13481,7 +13699,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PackageSummary"
+                  "$ref": "#/components/schemas/RemovedPackage"
                 }
               }
             }
@@ -13594,6 +13812,412 @@
           },
           "500": {
             "description": "The override could not be persisted"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Every BAAM skill Biorouter tracks, as the last run left it. No network.",
+        "operationId": "skill_updates_status",
+        "responses": {
+          "200": {
+            "description": "Where each BAAM skill's updates stand",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdatesOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/apply": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Apply waiting items: an update over a changed copy or a switch over an",
+        "description": "edited one (the copy is kept as a backup), a failed update again, or one\nlisted while offline.",
+        "operationId": "apply_skill_updates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplySkillUpdatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Applied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BAAM's listing could not be reached, or the update failed"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/backups/delete": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Delete saved copies of a skill: one backup, or all of them. The skill",
+        "description": "itself is not touched. Copies a removed skill left behind are listed by\n`GET /skills/updates` and deleted the same way.",
+        "operationId": "delete_skill_backups",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteSkillBackupsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Deleted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such saved copy"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/check": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Check BAAM now and apply clean updates and switches. Without a person,",
+        "description": "applying waits for the turns running in this daemon; with one, it applies\nat once. Joins a run in progress for up to 30 seconds, and reuses a result\nunder a minute old.",
+        "operationId": "check_skill_updates",
+        "responses": {
+          "200": {
+            "description": "Checked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateCheckResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "409": {
+            "description": "Another Biorouter is updating skills"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/history": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The update history, newest first.",
+        "operationId": "skill_update_history",
+        "parameters": [
+          {
+            "name": "skill",
+            "in": "query",
+            "description": "One skill's install folder name; omit for every skill.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The history, newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryLine"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/notices": {
+      "get": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The notices not yet shown on a surface, without marking them shown.",
+        "operationId": "skill_update_notices",
+        "parameters": [
+          {
+            "name": "surface",
+            "in": "query",
+            "description": "`desktop`, `served` or `terminal`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/NoticeSurface"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Notices not yet shown there",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillNotice"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/notices/claim": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "The notices not yet shown on the caller's surface, marked shown there, so",
+        "description": "each is shown once per surface across windows and launches.",
+        "operationId": "claim_skill_update_notices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimSkillNoticesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The notices to show now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillNotice"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a surface this route claims for"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/restore": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Put a backup back (the newest by default). The current folder is kept as",
+        "description": "a backup itself, and the restored copy's automatic updates are off.",
+        "operationId": "restore_skill_backup",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreSkillBackupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "No such backup"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/skills/updates/settings": {
+      "post": {
+        "tags": [
+          "skills"
+        ],
+        "summary": "Stop or resume one skill's automatic updates, or keep a person's edited",
+        "description": "copy (for a folder without a receipt, `off` writes one that says so).",
+        "operationId": "set_skill_update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillUpdateSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillUpdateChangeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Nothing to stop or resume"
+          },
+          "401": {
+            "description": "Unauthorized - invalid or missing secret key"
+          },
+          "403": {
+            "description": "Needs the person at Biorouter (body = plain text)"
+          },
+          "404": {
+            "description": "Not a skill Biorouter tracks from BAAM"
+          },
+          "409": {
+            "description": "The skill is being updated right now"
           }
         },
         "security": [
@@ -14736,7 +15360,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "`background_job`, `subagent`, `foreground_command`, `detached_turn`,\n`job_watch`, or `scheduled_run`."
+            "description": "`background_job`, `background_tool`, `subagent`, `foreground_command`,\n`detached_turn`, `job_watch`, `model_check`, or `scheduled_run`."
           },
           "runningForSeconds": {
             "type": "integer",
@@ -15077,6 +15701,18 @@
           "propertyName": "type"
         }
       },
+      "ApplySkillUpdatesRequest": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Install folder names; empty applies every waiting item."
+          }
+        }
+      },
       "AuthState": {
         "oneOf": [
           {
@@ -15246,6 +15882,114 @@
             "nullable": true
           }
         }
+      },
+      "BaamSummary": {
+        "type": "object",
+        "description": "The baam summary the catalog shows for a skill or bundle folder, from its\nreceipt and the last run's state.",
+        "required": [
+          "installId",
+          "registryId",
+          "shape",
+          "updates"
+        ],
+        "properties": {
+          "availableVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "installId": {
+            "type": "string"
+          },
+          "registryId": {
+            "type": "string"
+          },
+          "shape": {
+            "$ref": "#/components/schemas/ReceiptShape"
+          },
+          "state": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UpdateState"
+              }
+            ],
+            "nullable": true
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdatesMode"
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "BackupEntry": {
+        "type": "object",
+        "description": "One backup, as Settings and the CLI list it.",
+        "required": [
+          "name",
+          "meta",
+          "size"
+        ],
+        "properties": {
+          "meta": {
+            "$ref": "#/components/schemas/BackupMeta"
+          },
+          "name": {
+            "type": "string",
+            "description": "Relative to the backup root: `<install id>/<timestamp>-<reason>`."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk, symbolic links counted as their own size.",
+            "minimum": 0
+          }
+        }
+      },
+      "BackupMeta": {
+        "type": "object",
+        "description": "`backup.json`.",
+        "required": [
+          "reason",
+          "routine",
+          "time"
+        ],
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/VersionDigest"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/BackupReason"
+          },
+          "registryId": {
+            "type": "string",
+            "description": "From the replaced tree's valid receipt, or the adoption evidence.",
+            "nullable": true
+          },
+          "routine": {
+            "type": "boolean",
+            "description": "The tree matched its receipt's files when it was kept."
+          },
+          "time": {
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/VersionDigest"
+          }
+        }
+      },
+      "BackupReason": {
+        "type": "string",
+        "description": "Why a tree was kept.",
+        "enum": [
+          "update",
+          "adopted",
+          "switch",
+          "changed",
+          "restore",
+          "replaced"
+        ]
       },
       "BrowserGrant": {
         "type": "string",
@@ -15618,6 +16362,14 @@
           "state"
         ],
         "properties": {
+          "baam": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BaamSummary"
+              }
+            ],
+            "nullable": true
+          },
           "builtin": {
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it.\n\n⚠ **The bundle needs its own answer**, because `CatalogSkill.builtin`\ngates the Delete on a *skill* row and a bundle row is a different\ncontrol over a different directory.\n\n⚠ **This is defence in depth, not the live fix, and saying otherwise\ninvites someone to delete the real one.** Today the only shipped bundle\nis a Context, and `pickerBundles` strips Contexts before `SkillsView`\nrenders a row at all, so this flag cannot fire on it. What actually\nclosed the \"delete succeeds, toast confirms, next startup rewrites it\"\nregression on every surface is `skill_package::refuse_shipped`, which\n`biorouter skill remove` bypassed entirely while the interface gate held.\nThis field earns its place for the case the filter does not cover: a\nbundle that is seeded but not a Context, should one ever ship."
@@ -15713,6 +16465,10 @@
               "$ref": "#/components/schemas/CatalogExtensionChange"
             }
           },
+          "models": {
+            "type": "boolean",
+            "description": "Model setup changed: a provider, decision or speech model setting was\nwritten, or a local model was downloaded, installed or deleted. The\nModels page, the composer's model menu and Settings re-read\n`GET /models/status` on it. Published by `model_setup` (the Config write\nobserver and `model_setup::changed`), never with a key's value."
+          },
           "reason": {
             "$ref": "#/components/schemas/CatalogChangeReason"
           },
@@ -15767,7 +16523,9 @@
           "removed",
           "updated",
           "enabled",
-          "disabled"
+          "disabled",
+          "updateAvailable",
+          "updateFailed"
         ]
       },
       "CatalogExtensionChange": {
@@ -15813,6 +16571,114 @@
           }
         }
       },
+      "CatalogModel": {
+        "type": "object",
+        "description": "One model the CLI offers, in the shape every surface shares.",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Other names the CLI listed for the same id. Used only to find a typed\nalias's row; a typed alias is still sent as typed."
+          },
+          "cliDefault": {
+            "type": "boolean",
+            "description": "The CLI marks this row as its own default."
+          },
+          "defaultEffort": {
+            "type": "string",
+            "nullable": true
+          },
+          "displayName": {
+            "type": "string",
+            "nullable": true
+          },
+          "efforts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string",
+            "description": "The id sent to the CLI."
+          },
+          "upgrade": {
+            "type": "string",
+            "description": "The CLI names a newer model for this one. The row stays listed and is\nonly marked older.",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogRead": {
+        "type": "object",
+        "description": "What a read returns. The desktop and the CLI word `reason` themselves.",
+        "required": [
+          "models",
+          "source"
+        ],
+        "properties": {
+          "cliDefault": {
+            "type": "string",
+            "description": "The id the CLI marks as its own default, when the list says.",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "description": "A one-line reason the CLI's account cannot be used (an API-key sign-in),\nwritten by the provider. Never CLI output.",
+            "nullable": true
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogModel"
+            },
+            "description": "In picker order: see [`ordered`]."
+          },
+          "ownerDefault": {
+            "type": "string",
+            "description": "Biorouter's default for this provider.",
+            "nullable": true
+          },
+          "reason": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogReason"
+              }
+            ],
+            "nullable": true
+          },
+          "refreshing": {
+            "type": "boolean",
+            "description": "A refresh is running behind this answer."
+          },
+          "signedIn": {
+            "type": "boolean",
+            "description": "`false` when the refresh found the CLI signed out, `true` for a list\nthat came from a signed-in answer, `None` when nothing says either.",
+            "nullable": true
+          },
+          "source": {
+            "$ref": "#/components/schemas/CatalogSource"
+          },
+          "versionLine": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CatalogReason": {
+        "type": "string",
+        "enum": [
+          "refreshing",
+          "did_not_answer",
+          "signed_out",
+          "owner_default_not_offered"
+        ]
+      },
       "CatalogSkill": {
         "type": "object",
         "description": "One skill, as the interface and the model both see it.",
@@ -15827,6 +16693,14 @@
           "state"
         ],
         "properties": {
+          "baam": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BaamSummary"
+              }
+            ],
+            "nullable": true
+          },
           "builtin": {
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it."
@@ -15931,6 +16805,15 @@
             "nullable": true
           }
         }
+      },
+      "CatalogSource": {
+        "type": "string",
+        "enum": [
+          "live",
+          "cached",
+          "previous",
+          "bundled"
+        ]
       },
       "CatalogView": {
         "type": "object",
@@ -16087,6 +16970,39 @@
           }
         }
       },
+      "CheckJobView": {
+        "type": "object",
+        "description": "A job, as a caller sees it.",
+        "required": [
+          "id",
+          "done",
+          "stopped",
+          "started_at",
+          "targets"
+        ],
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "description": "Every target ended, or the job was stopped."
+          },
+          "id": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetProgress"
+            }
+          }
+        }
+      },
       "CheckModelBody": {
         "type": "object",
         "required": [
@@ -16136,6 +17052,46 @@
           }
         }
       },
+      "CheckProviderResponse": {
+        "type": "object",
+        "description": "What [`check_provider`] answers with a 200.",
+        "required": [
+          "unreachable"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "The error class when `unreachable` is set: a `ProviderErrorKind` wire\ncode (`network`, `server` or `rate_limit`).",
+            "nullable": true
+          },
+          "unreachable": {
+            "type": "boolean",
+            "description": "With `live` set: the provider could not be reached, did not answer in\ntime, failed on its own side or is limiting requests, so the check says\nnothing about the credentials. The app offers to save anyway or try\nagain. `false` when the credentials were not rejected, and always without\n`live`."
+          }
+        }
+      },
+      "CheckTarget": {
+        "type": "object",
+        "description": "One thing a check can run against.",
+        "required": [
+          "kind",
+          "provider"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/TargetKind"
+          },
+          "model": {
+            "type": "string",
+            "description": "The model, when the target names one: always for a decision or speech\nmodel; for a chat provider only when a caller asked for a model other\nthan the one a check would use now.",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider id (`versa_azure`, `claude_code`, `baseten_decision`), or\n`dictation` for a speech model."
+          }
+        }
+      },
       "ChunkOutcome": {
         "type": "object",
         "description": "One chunk's result in a batch. Exactly one of `decisions` and `error` is\nset; a failed chunk never fails the batch.",
@@ -16167,6 +17123,17 @@
           }
         }
       },
+      "ClaimSkillNoticesRequest": {
+        "type": "object",
+        "required": [
+          "surface"
+        ],
+        "properties": {
+          "surface": {
+            "$ref": "#/components/schemas/NoticeSurface"
+          }
+        }
+      },
       "ClusterMode": {
         "type": "string",
         "enum": [
@@ -16193,6 +17160,22 @@
             "items": {
               "$ref": "#/components/schemas/AgentAvailability"
             }
+          }
+        }
+      },
+      "CodingAgentUpdateResponse": {
+        "type": "object",
+        "required": [
+          "summary",
+          "report"
+        ],
+        "properties": {
+          "report": {
+            "$ref": "#/components/schemas/UpdateReport"
+          },
+          "summary": {
+            "type": "string",
+            "description": "One plain sentence saying what happened."
           }
         }
       },
@@ -19099,6 +20082,23 @@
           }
         }
       },
+      "DeleteSkillBackupsRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "One backup's name as `GET /skills/updates` lists it; omit to delete\nevery saved copy of the skill.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The install folder name, installed or removed."
+          }
+        }
+      },
       "DeleteWorkflowRequest": {
         "type": "object",
         "required": [
@@ -19134,6 +20134,91 @@
           }
         },
         "additionalProperties": false
+      },
+      "Destination": {
+        "type": "object",
+        "description": "Where a target's key would go now. Never a key's value: `key_names` are\nnames only, and `host` is an address the configuration names.",
+        "required": [
+          "default",
+          "key_names"
+        ],
+        "properties": {
+          "default": {
+            "$ref": "#/components/schemas/DestinationDefault"
+          },
+          "host": {
+            "type": "string",
+            "description": "The address requests go to, without a scheme (`api.openai.com`), or\n`None` for a target that sends nowhere a person names (a coding agent's\nown CLI, a speech model).",
+            "nullable": true
+          },
+          "key_names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The secrets the target sends, by name."
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain line, or none: \"Sends your key to X, not Y.\" for an address\nthat is not the default, or \"Sends the key saved for Anthropic.\" for a\ncustom provider whose key belongs to another provider.",
+            "nullable": true
+          }
+        }
+      },
+      "DestinationDefault": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "default"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "At least one destination key resolves somewhere other than the default\nthe provider declares. `default_host` is the declared address.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "default_host": {
+                "type": "string",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "not_default"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "no_declared_default"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Whether the address a target resolves to is the one its provider declares.",
+        "discriminator": {
+          "propertyName": "kind"
+        }
       },
       "DetectProviderRequest": {
         "type": "object",
@@ -22508,6 +23593,54 @@
           }
         }
       },
+      "HistoryLine": {
+        "type": "object",
+        "description": "One line of `updates.jsonl`.",
+        "required": [
+          "skill",
+          "time",
+          "result"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "The backup this change kept, relative to the backup root.",
+            "nullable": true
+          },
+          "digest": {
+            "type": "string",
+            "description": "The published digest the run compared against.",
+            "nullable": true
+          },
+          "door": {
+            "type": "string",
+            "nullable": true
+          },
+          "from": {
+            "$ref": "#/components/schemas/VersionDigest"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "result": {
+            "$ref": "#/components/schemas/HistoryResult"
+          },
+          "skill": {
+            "type": "string"
+          },
+          "time": {
+            "type": "string"
+          },
+          "to": {
+            "$ref": "#/components/schemas/VersionDigest"
+          }
+        }
+      },
       "HistoryQuery": {
         "type": "object",
         "properties": {
@@ -22516,6 +23649,25 @@
             "minimum": 0
           }
         }
+      },
+      "HistoryResult": {
+        "type": "string",
+        "description": "What the history records about one change.",
+        "enum": [
+          "updated",
+          "adopted",
+          "adoptedUpdated",
+          "switched",
+          "restored",
+          "kept",
+          "heldChanged",
+          "heldNewer",
+          "waitingForBaam",
+          "failed",
+          "retired",
+          "stopped",
+          "resumed"
+        ]
       },
       "HostKeyRead": {
         "type": "object",
@@ -22974,6 +24126,11 @@
           "reference": {
             "type": "string",
             "description": "Branch, tag or commit. Overrides a ref in the URL.",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "description": "A BAAM skill's registry id: its release is fetched from the pinned\naddress, checked against the digest BAAM publishes, and installed with\na receipt so it is kept up to date. Not combined with `url`,\n`filePath` or `planId`.",
             "nullable": true
           },
           "url": {
@@ -23715,6 +24872,22 @@
         ],
         "properties": {
           "message": {
+            "type": "string"
+          }
+        }
+      },
+      "LeftOut": {
+        "type": "object",
+        "description": "A row Check all left out, and why.",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
             "type": "string"
           }
         }
@@ -25287,6 +26460,49 @@
           "not_downloaded"
         ]
       },
+      "ModelCheck": {
+        "type": "object",
+        "description": "One check's result: the record every kind shares.",
+        "required": [
+          "target",
+          "outcome",
+          "steps",
+          "started_at",
+          "checked_at"
+        ],
+        "properties": {
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fix": {
+            "type": "string",
+            "description": "One sentence naming the setting or command that fixes the first failed\nor warned step.",
+            "nullable": true
+          },
+          "model": {
+            "type": "string",
+            "description": "The model the check used. A row whose model now differs reads Not\nchecked.",
+            "nullable": true
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepResult"
+            }
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          }
+        }
+      },
       "ModelConfig": {
         "type": "object",
         "required": [
@@ -25405,6 +26621,103 @@
           },
           "provider": {
             "type": "string"
+          }
+        }
+      },
+      "ModelRow": {
+        "type": "object",
+        "description": "One row.",
+        "required": [
+          "id",
+          "target",
+          "display_name",
+          "tier",
+          "local",
+          "state"
+        ],
+        "properties": {
+          "destination": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Destination"
+              }
+            ],
+            "nullable": true
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "The target's id ([`CheckTarget::id`]), which `POST /models/checks` takes."
+          },
+          "institutions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AffiliationInstitution"
+            }
+          },
+          "last_check": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModelCheck"
+              }
+            ],
+            "nullable": true
+          },
+          "left_out_of_check_all": {
+            "type": "string",
+            "description": "Why Check all leaves this row out, when it does.",
+            "nullable": true
+          },
+          "local": {
+            "type": "boolean",
+            "description": "It runs on this computer."
+          },
+          "model": {
+            "type": "string",
+            "description": "The model a check would use now. Withheld from a reduced row.",
+            "nullable": true
+          },
+          "needs_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names of the required keys that are not saved, for Not set up."
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "Private details were withheld from this caller ([`super::reduce_for`])."
+          },
+          "state": {
+            "$ref": "#/components/schemas/RowState"
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/ProviderTier"
+          },
+          "unavailable": {
+            "type": "string",
+            "description": "Why a row that was set up still cannot run (a coding agent's CLI that\ndoes not resolve).",
+            "nullable": true
+          }
+        }
+      },
+      "ModelStatus": {
+        "type": "object",
+        "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
+        "required": [
+          "rows"
+        ],
+        "properties": {
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelRow"
+            }
           }
         }
       },
@@ -25667,6 +26980,38 @@
             "description": "The grouped 16-hex fingerprint the snapshot shows (`3F2A 9C1E 77B0 D4E1`)."
           }
         }
+      },
+      "NoticeKind": {
+        "type": "string",
+        "description": "What a notice is about.",
+        "enum": [
+          "changed",
+          "failed"
+        ]
+      },
+      "NoticeShown": {
+        "type": "object",
+        "description": "Which surfaces have shown a notice.",
+        "properties": {
+          "desktop": {
+            "type": "boolean"
+          },
+          "served": {
+            "type": "boolean"
+          },
+          "terminal": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NoticeSurface": {
+        "type": "string",
+        "description": "Which surface shows a notice.",
+        "enum": [
+          "desktop",
+          "served",
+          "terminal"
+        ]
       },
       "ObserveEvent": {
         "oneOf": [
@@ -26158,6 +27503,16 @@
           }
         }
       },
+      "Outcome": {
+        "type": "string",
+        "description": "How a check, or one step of it, came out.",
+        "enum": [
+          "passed",
+          "warning",
+          "failed",
+          "skipped"
+        ]
+      },
       "PackageSummary": {
         "type": "object",
         "description": "The part of an installed package's record the interface needs. The full\nrecord lives beside the skills as `biorouter-package.json`; see\n`crate::agents::skill_package`.",
@@ -26333,6 +27688,14 @@
             "description": "Whether this row is HIDDEN from the transcript. It is not a rendering\ninstruction, and reading it as one double-draws.\n\n`false` is the model-only plumbing a turn stores but deliberately\nkeeps out of the transcript (the BR-47 post-edit diagnostics, the\nloop-guard / stall / budget nudges, hook context). Publishing it\n*with* the flag is what separates \"you are deliberately not being\nshown this row\" from \"you were never told it exists\" — the client can\nname the id without drawing anything for it. That direction is exact:\n`false` means the row must not appear in the transcript.\n\n`true` means only \"not hidden\" — NOT \"draw this\". The content may\nalready have been delivered inside a `Message` frame, and on a\ntool-bearing turn it has been: one streamed reply is stored as a\nrebuilt thinking row plus one `tool_use` row per request, each built\nfrom `Message::assistant()` / `Message::new` and so carrying the\ndefault `user_visible: true`, while the client was shown that same\ncontent once already as the reply itself. A client that drew every\n`true` row would render the same tool request twice.\n\nThis frame is for ACCOUNTING — naming rows so `expectedMessageIds`\ncan be complete. The transcript still comes from `Message` frames\nalone."
           }
         }
+      },
+      "PersonAction": {
+        "type": "string",
+        "description": "What a person can do about a waiting item.",
+        "enum": [
+          "update",
+          "switch"
+        ]
       },
       "PersonGateAction": {
         "type": "string",
@@ -27151,6 +28514,40 @@
           "unstated"
         ]
       },
+      "ProviderCardLine": {
+        "type": "object",
+        "description": "The provider line on a provider's credential card: who the key is for and where it goes,\nwritten by the daemon from the provider's registry entry and its configuration, never by\na model.",
+        "required": [
+          "displayName",
+          "tier"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string",
+            "description": "The address the key goes to now, without a scheme.",
+            "nullable": true
+          },
+          "institutions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The institutions whose agreements cover it, by display name."
+          },
+          "note": {
+            "type": "string",
+            "description": "One plain line when the address is not the provider's default.",
+            "nullable": true
+          },
+          "tier": {
+            "type": "string",
+            "description": "`private` or `public`."
+          }
+        }
+      },
       "ProviderDetails": {
         "type": "object",
         "required": [
@@ -27252,6 +28649,10 @@
               "$ref": "#/components/schemas/ModelInfo"
             },
             "description": "A list of currently known models with their capabilities"
+          },
+          "live_model_catalogue": {
+            "type": "boolean",
+            "description": "The provider reads its model list from the account at run time (the\ncoding-agent CLIs, GitHub Copilot), so `known_models` is only its\nfallback. Pickers ask `GET /config/providers/{name}/models` for such a\nprovider instead of trusting `known_models`, and `biorouter configure`\nlists what the account offers.\n\nA capability, declared by the provider in its own module, so no surface\nkeeps a list of provider names that read their models live."
           },
           "model_doc_link": {
             "type": "string",
@@ -27805,6 +29206,15 @@
           }
         }
       },
+      "ReceiptShape": {
+        "type": "string",
+        "description": "How the install folder relates to its release.",
+        "enum": [
+          "bundle",
+          "single",
+          "component"
+        ]
+      },
       "RecoverContinuationAction": {
         "type": "string",
         "enum": [
@@ -27907,6 +29317,32 @@
             "nullable": true
           }
         }
+      },
+      "RemovedPackage": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PackageSummary"
+          },
+          {
+            "type": "object",
+            "required": [
+              "keptSavedCopies"
+            ],
+            "properties": {
+              "keptSavedCopies": {
+                "type": "integer",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "minimum": 0
+              },
+              "notice": {
+                "type": "string",
+                "description": "The same in one line for a person, when there are any.",
+                "nullable": true
+              }
+            }
+          }
+        ],
+        "description": "A package that was removed, and what its removal kept."
       },
       "Rename": {
         "type": "object",
@@ -28470,6 +29906,23 @@
           }
         }
       },
+      "RestoreSkillBackupRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "backup": {
+            "type": "string",
+            "description": "A backup's name as `GET /skills/updates` lists it; omit for the newest.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The install folder name."
+          }
+        }
+      },
       "Resume": {
         "type": "object",
         "description": "A new file selection for a transfer (`POST /crew/transfers/{id}/resume`), or the cleanup\napproval for a download's partial file (`DELETE /crew/transfers/{id}`).",
@@ -28634,6 +30087,19 @@
           }
         ]
       },
+      "RowState": {
+        "type": "string",
+        "description": "A row's status chip.",
+        "enum": [
+          "not_set_up",
+          "not_checked",
+          "checking",
+          "works",
+          "limited",
+          "needs_attention",
+          "signed_out"
+        ]
+      },
       "RunNowResponse": {
         "type": "object",
         "required": [
@@ -28642,6 +30108,63 @@
         "properties": {
           "session_id": {
             "type": "string"
+          }
+        }
+      },
+      "RunReport": {
+        "type": "object",
+        "description": "What a run did.",
+        "required": [
+          "source",
+          "acted",
+          "items",
+          "changed",
+          "changedSkills",
+          "failed"
+        ],
+        "properties": {
+          "acted": {
+            "type": "boolean",
+            "description": "The run could act (a live copy, applying allowed)."
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Install ids changed by this run."
+          },
+          "changedSkills": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Skill names whose files changed, for the catalog event."
+          },
+          "deferred": {
+            "type": "boolean",
+            "description": "A chat turn was running, so from there on the run changed nothing: what\nit left waits until the turn ends."
+          },
+          "failed": {
+            "type": "boolean",
+            "description": "Any skill failed to update in this run."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillUpdateItem"
+            }
+          },
+          "notices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillNotice"
+            },
+            "description": "The notices this run made that no earlier run had made."
+          },
+          "source": {
+            "type": "string",
+            "description": "`live`, `lastGood` or `embedded`."
           }
         }
       },
@@ -29035,12 +30558,66 @@
                 ]
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A chat provider's settings: its keys in the credential store and its address and\nother settings in the configuration (Models design, \"The provider credential card\").\n\n⚠ Constructed in exactly one function,\n`model_setup::credentials::park_provider_card`, which records the card in a registry\nbound to the chat and the provider it was drawn for; the submit route refuses a\nprovider card that registry does not hold. An extension install's spec cannot carry it\n(`extension_install::ExtensionDestination` has no such arm).",
+            "required": [
+              "provider",
+              "line",
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "provider"
+                ]
+              },
+              "line": {
+                "$ref": "#/components/schemas/ProviderCardLine"
+              },
+              "provider": {
+                "type": "string"
+              }
+            }
           }
         ],
         "description": "Where the trusted surface must put the values it collects.",
         "discriminator": {
           "propertyName": "kind"
         }
+      },
+      "SecretFieldHint": {
+        "type": "object",
+        "description": "A provider card field's display hint ([`SecretKeyRequest::hint`]).",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "defaultValue": {
+            "type": "string",
+            "description": "The default the provider declares, for an address: a surface shows a warning line\nwhile the field names anything else.",
+            "nullable": true
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretFieldKind"
+          },
+          "value": {
+            "type": "string",
+            "description": "The value the field starts with: the configured setting, else the provider's default.\nNever set on a [`SecretFieldKind::Secret`] field.",
+            "nullable": true
+          }
+        }
+      },
+      "SecretFieldKind": {
+        "type": "string",
+        "description": "What kind of field a provider card shows.",
+        "enum": [
+          "secret",
+          "setting",
+          "address"
+        ]
       },
       "SecretKeyRequest": {
         "type": "object",
@@ -29053,6 +30630,14 @@
           "description": {
             "type": "string",
             "description": "Optional help text: where to get the value, what format it takes.",
+            "nullable": true
+          },
+          "hint": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SecretFieldHint"
+              }
+            ],
             "nullable": true
           },
           "key": {
@@ -31094,6 +32679,38 @@
           }
         }
       },
+      "SkillNotice": {
+        "type": "object",
+        "description": "Something said once per surface.",
+        "required": [
+          "key",
+          "installId",
+          "kind",
+          "text",
+          "createdAt"
+        ],
+        "properties": {
+          "createdAt": {
+            "type": "string"
+          },
+          "installId": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "`<kind>:<install id>:<published digest>`, so each is said once per\nrelease."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoticeKind"
+          },
+          "shown": {
+            "$ref": "#/components/schemas/NoticeShown"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
       "SkillRoot": {
         "type": "object",
         "description": "One directory skills are discovered under, with its provenance.",
@@ -31172,6 +32789,217 @@
           "sessionViaBundle": {
             "type": "boolean",
             "description": "The deviation was written against the BUNDLE's name, not this skill's.\nLets the interface explain a member's switch instead of leaving it\nlooking arbitrary."
+          }
+        }
+      },
+      "SkillUpdateChangeResponse": {
+        "type": "object",
+        "description": "What a person's change answers.",
+        "required": [
+          "overview"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The saved copies deleted, for `backups/delete`.",
+            "nullable": true
+          },
+          "overview": {
+            "$ref": "#/components/schemas/SkillUpdatesOverview"
+          },
+          "report": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/RunReport"
+              }
+            ],
+            "nullable": true
+          },
+          "restored": {
+            "type": "string",
+            "description": "The backup put back, for `restore`.",
+            "nullable": true
+          }
+        }
+      },
+      "SkillUpdateCheckResponse": {
+        "type": "object",
+        "description": "The answer to a check.",
+        "required": [
+          "overview",
+          "report",
+          "deferred",
+          "reused"
+        ],
+        "properties": {
+          "deferred": {
+            "type": "boolean",
+            "description": "A turn is running in this daemon and no person asked, so clean updates\napply once it finishes, as the schedule would."
+          },
+          "overview": {
+            "$ref": "#/components/schemas/SkillUpdatesOverview"
+          },
+          "report": {
+            "$ref": "#/components/schemas/RunReport"
+          },
+          "reused": {
+            "type": "boolean",
+            "description": "A result under a minute old answered this check."
+          }
+        }
+      },
+      "SkillUpdateItem": {
+        "type": "object",
+        "description": "One folder's state after the last run.",
+        "required": [
+          "installId",
+          "state",
+          "managed",
+          "checkedAt"
+        ],
+        "properties": {
+          "action": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PersonAction"
+              }
+            ],
+            "nullable": true
+          },
+          "availableVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "checkedAt": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string",
+            "description": "The published digest the state was decided against.",
+            "nullable": true
+          },
+          "installId": {
+            "type": "string",
+            "description": "The folder name in Biorouter's skills root."
+          },
+          "installedVersion": {
+            "type": "string",
+            "nullable": true
+          },
+          "managed": {
+            "type": "boolean",
+            "description": "The folder has a valid receipt."
+          },
+          "reason": {
+            "type": "string",
+            "description": "One sentence for the person, when there is something to say.",
+            "nullable": true
+          },
+          "registryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "shape": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ReceiptShape"
+              }
+            ],
+            "nullable": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/UpdateState"
+          },
+          "updates": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UpdatesMode"
+              }
+            ],
+            "nullable": true
+          }
+        }
+      },
+      "SkillUpdateSettingsRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "updates"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The install folder name."
+          },
+          "keep": {
+            "type": "boolean",
+            "description": "The person chose to keep their own version of an edited skill. With\n`off`, the history records it as kept rather than stopped."
+          },
+          "updates": {
+            "$ref": "#/components/schemas/UpdatesMode"
+          }
+        }
+      },
+      "SkillUpdateStatus": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/SkillUpdateItem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "backups"
+            ],
+            "properties": {
+              "backups": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/BackupEntry"
+                }
+              },
+              "latest": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/HistoryLine"
+                  }
+                ],
+                "nullable": true
+              }
+            }
+          }
+        ],
+        "description": "Every managed or recognised folder's last state, with its backups and\nlatest history line."
+      },
+      "SkillUpdatesOverview": {
+        "type": "object",
+        "description": "The status every surface reads. No network.",
+        "required": [
+          "items",
+          "needsYou"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkillUpdateStatus"
+            }
+          },
+          "lastRun": {
+            "type": "string",
+            "nullable": true
+          },
+          "needsYou": {
+            "type": "integer",
+            "description": "How many items wait for a person.",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the last run's declarations came from: `live`, `lastGood` or\n`embedded`.",
+            "nullable": true
           }
         }
       },
@@ -31324,6 +33152,42 @@
           },
           "working_dir": {
             "type": "string"
+          }
+        }
+      },
+      "StartChecksRequest": {
+        "type": "object",
+        "description": "What `POST /models/checks` takes.",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Check every row Check all offers: every set-up row it does not leave\nout. Without private standing, private rows are left out and named in\n`left_out`."
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Target ids from `GET /models/status` (`chat/openai`, `agent/claude_code`,\n`decision/<provider>/<model>`, `speech/<model>`). A bare provider name\nis read as that chat provider."
+          }
+        }
+      },
+      "StartChecksResponse": {
+        "type": "object",
+        "description": "What `POST /models/checks` answers.",
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/CheckJobView"
+          },
+          "left_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "description": "Rows Check all left out for this caller."
           }
         }
       },
@@ -31512,6 +33376,38 @@
           "approval",
           "delegation"
         ]
+      },
+      "StepResult": {
+        "type": "object",
+        "description": "One step of a check.",
+        "required": [
+          "name",
+          "outcome",
+          "sentence",
+          "elapsed_ms"
+        ],
+        "properties": {
+          "class": {
+            "type": "string",
+            "description": "The error class, a [`ProviderErrorKind`] wire code, when the step failed\nfor a reason that has one.",
+            "nullable": true
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/Outcome"
+          },
+          "sentence": {
+            "type": "string",
+            "description": "One line, Biorouter's own words."
+          }
+        }
       },
       "StopAgentRequest": {
         "type": "object",
@@ -31703,6 +33599,10 @@
             "type": "string",
             "description": "The card id, as published on the `secretRequest` message."
           },
+          "saveAnyway": {
+            "type": "boolean",
+            "description": "A provider card only: the person pressed **Save anyway** after the provider's\naddress could not be reached, so the values are saved without the candidate check.\nA provider that answered and refused the key is never saved anyway."
+          },
           "values": {
             "type": "object",
             "description": "What the user typed, keyed by the card's key names.",
@@ -31893,6 +33793,68 @@
           "thinkingMessage",
           "inlineMessage"
         ]
+      },
+      "TargetKind": {
+        "type": "string",
+        "description": "What kind of model a target is, which decides the steps its check runs.",
+        "enum": [
+          "chat",
+          "coding_agent",
+          "decision",
+          "speech"
+        ]
+      },
+      "TargetPhase": {
+        "type": "string",
+        "description": "Where one target stands within a job.",
+        "enum": [
+          "queued",
+          "waiting",
+          "running",
+          "done",
+          "stopped"
+        ]
+      },
+      "TargetProgress": {
+        "type": "object",
+        "description": "One target of a job, as a caller sees it.",
+        "required": [
+          "target",
+          "phase"
+        ],
+        "properties": {
+          "note": {
+            "type": "string",
+            "description": "A line about the wait, or about the result: [`WAITING_FOR_CHAT`] or\n[`SETTINGS_CHANGED`].",
+            "nullable": true
+          },
+          "phase": {
+            "$ref": "#/components/schemas/TargetPhase"
+          },
+          "result": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ModelCheck"
+              }
+            ],
+            "nullable": true
+          },
+          "step": {
+            "type": "string",
+            "description": "The step running now.",
+            "nullable": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StepResult"
+            },
+            "description": "The steps finished so far."
+          },
+          "target": {
+            "$ref": "#/components/schemas/CheckTarget"
+          }
+        }
       },
       "TextContent": {
         "type": "object",
@@ -32554,6 +34516,145 @@
           }
         }
       },
+      "UpdateOutcome": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The updater succeeded and this binary's version line changed.",
+            "required": [
+              "after",
+              "outcome"
+            ],
+            "properties": {
+              "after": {
+                "type": "string"
+              },
+              "before": {
+                "type": "string",
+                "nullable": true
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "updated"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater succeeded and this binary's version line did not change:\nit was already current, or the updater updated another install. The\nexit status and the version line cannot tell those two apart, so the\noutput tail is kept for the person to read.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "unchanged"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater exited with an error. Older CLIs have no `update`\nsubcommand and land here too.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "exitCode": {
+                "type": "integer",
+                "format": "int32",
+                "nullable": true
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The updater ran past [`UPDATE_TIMEOUT`] and was stopped.",
+            "required": [
+              "outputTail",
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "timed_out"
+                ]
+              },
+              "outputTail": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "cancelled"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "busy"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "outcome"
+            ],
+            "properties": {
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "not_installed"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What the update did.",
+        "discriminator": {
+          "propertyName": "outcome"
+        }
+      },
       "UpdateProviderRequest": {
         "type": "object",
         "required": [
@@ -32580,6 +34681,48 @@
           },
           "session_id": {
             "type": "string"
+          }
+        }
+      },
+      "UpdateReport": {
+        "type": "object",
+        "description": "What a door reports back.",
+        "required": [
+          "kind",
+          "providerId",
+          "displayName",
+          "command",
+          "result"
+        ],
+        "properties": {
+          "command": {
+            "type": "string",
+            "description": "The command, as a person would type it."
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CodingAgentKind"
+          },
+          "models": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogRead"
+              }
+            ],
+            "nullable": true
+          },
+          "path": {
+            "type": "string",
+            "description": "The binary the updater ran as, when it was found.",
+            "nullable": true
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "result": {
+            "$ref": "#/components/schemas/UpdateOutcome"
           }
         }
       },
@@ -32632,6 +34775,29 @@
           }
         }
       },
+      "UpdateState": {
+        "type": "string",
+        "description": "Where a skill stands, as every surface shows it.",
+        "enum": [
+          "upToDate",
+          "updated",
+          "adopted",
+          "adoptedUpdated",
+          "switched",
+          "updateListed",
+          "superseded",
+          "changedLocally",
+          "switchWaiting",
+          "newerThanBaam",
+          "waitingForBaam",
+          "failed",
+          "retired",
+          "notListed",
+          "notInRelease",
+          "notTracked",
+          "stopped"
+        ]
+      },
       "UpdateUsageLimitsRequest": {
         "type": "object",
         "description": "Body of `PUT /usage/limits`. A field left out keeps what is stored, `null`\nmakes that limit unlimited, and a value above 0 sets it.",
@@ -32677,6 +34843,14 @@
             "type": "string"
           }
         }
+      },
+      "UpdatesMode": {
+        "type": "string",
+        "description": "Whether the engine may update this folder on its own.",
+        "enum": [
+          "auto",
+          "off"
+        ]
       },
       "UpsertConfigQuery": {
         "type": "object",
@@ -33217,6 +35391,20 @@
           "turns": {
             "type": "integer",
             "format": "int64"
+          }
+        }
+      },
+      "VersionDigest": {
+        "type": "object",
+        "description": "A version and archive digest, either side of a replacement.",
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "nullable": true
+          },
+          "version": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

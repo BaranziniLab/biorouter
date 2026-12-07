@@ -108,6 +108,12 @@ export const SKILLS_COPY = {
   confirmDeletePackageMessage: (count: number) =>
     `This removes all ${count} skills in this package from disk and cannot be undone.`,
   confirmDeleteSkillMessage: 'This removes the skill folder from disk and cannot be undone.',
+  /**
+   * One line: a removal deletes the routine copies with the skill and keeps the saved copies of
+   * the person's own edits, which stay listed here to put back or delete.
+   */
+  confirmDeleteKeepsEditedCopies: (count: number) =>
+    `${count} saved ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} in Settings > Skills.`,
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',
@@ -166,4 +172,130 @@ export const CUSTOM_SKILL_COPY = {
   shipped: (name: string) => `Biorouter ships a skill named ${name}. Choose another name.`,
   exists: (name: string) => `A skill named ${name} is already installed. Choose another name.`,
   cannotCheck: 'Could not read your installed skills to check this name. Try again.',
+} as const;
+
+/**
+ * Every visible string the skill update surfaces render (docs/extensions/skill-updates.md): the
+ * row's quiet version and its InfoTip, the strip above the list, the row and page menus, the
+ * history dialog and the notices. No success toast for an automatic update.
+ */
+export const SKILL_UPDATES_COPY = {
+  /** The quiet version after a BAAM item's name. */
+  version: (version: string) => `v${version}`,
+  /** The InfoTip beside the version. */
+  infoLabel: (name: string) => `updates for ${name}`,
+  automatic: 'Updates automatically from BAAM.',
+
+  /** The strip above the list when something waits for the person. */
+  needYou: (count: number) => `${count} skill${count === 1 ? ' needs' : 's need'} you.`,
+  review: 'Review',
+  showAll: 'Show all',
+
+  /** The row's two actions for a waiting item. */
+  update: 'Update',
+  switch: 'Switch',
+  keepMine: 'Keep my version',
+  updateNamed: (name: string) => `Update ${name}`,
+  switchNamed: (name: string) => `Switch ${name}`,
+  keepMineNamed: (name: string) => `Keep my version of ${name}`,
+
+  /** The row menu. */
+  checkNow: 'Check for updates',
+  stop: 'Stop automatic updates',
+  resume: 'Resume automatic updates',
+  restore: 'Restore previous version',
+  restoreFrom: (when: string, what: string) => `${when} · ${what}`,
+  replace: 'Replace with the BAAM version',
+  deleteSaved: 'Delete saved copies',
+  deleteSavedTitle: (name: string) => `Delete saved copies of ${name}?`,
+  deleteSavedMessage: (count: number) =>
+    `This deletes ${count} saved ${count === 1 ? 'copy' : 'copies'} from disk and cannot be undone. The skill itself stays as it is.`,
+  deleteSavedConfirm: 'Delete',
+  deletedSaved: 'Saved copies deleted.',
+
+  /** Saved copies of skills that are no longer installed. */
+  leftoverTitle: 'Saved copies of removed skills',
+  leftoverInfo:
+    'Copies of your edits Biorouter kept when it replaced these skills. Removing a skill keeps them; put one back or delete it.',
+  leftoverRestore: 'Put back',
+  leftoverRestoreNamed: (name: string) => `Put back ${name}`,
+  leftoverDeleteNamed: (name: string) => `Delete saved copies of ${name}`,
+  leftoverCount: (count: number) => `${count} saved ${count === 1 ? 'copy' : 'copies'}`,
+
+  /** The page menu. */
+  pageMenu: 'More skill actions',
+  checkAll: 'Check for skill updates',
+  history: 'Update history',
+
+  /** One line per state, when the engine gave no sentence of its own. */
+  state: {
+    upToDate: 'Up to date with BAAM.',
+    updated: 'Updated from BAAM.',
+    adopted: 'Linked to its BAAM release, so it updates automatically.',
+    adoptedUpdated: 'Updated from BAAM. The earlier copy is kept as a backup.',
+    switched: 'Switched to the skill that replaced it.',
+    updateListed: 'A newer release is listed. Biorouter updates it once it can reach BAAM.',
+    superseded: 'Replaced in BAAM by another skill.',
+    changedLocally: 'You changed your copy, so it was not updated.',
+    switchWaiting: 'Another skill holds the name of the skill that replaced it.',
+    newerThanBaam: "Your copy is newer than BAAM's, so it is left as it is.",
+    waitingForBaam: 'BAAM lists a release that is not published yet. Biorouter tries again later.',
+    failed: 'The last update failed.',
+    retired: 'Retired from BAAM. It keeps working and gets no more updates.',
+    notListed: 'BAAM no longer lists this skill. It keeps working.',
+    notInRelease: "No longer part of its bundle's release. It stays installed.",
+    notTracked:
+      'Nothing shows this copy came from BAAM, so it is not updated. Replace it with the BAAM version to get updates.',
+    stopped: 'Automatic updates are off.',
+  },
+  available: (version: string) => `${version} is available.`,
+
+  /** The history, as one line each. */
+  historyResult: {
+    updated: 'Updated',
+    adopted: 'Linked to BAAM',
+    adoptedUpdated: 'Updated, earlier copy kept',
+    switched: 'Switched',
+    restored: 'Restored a backup',
+    kept: 'Kept your version',
+    heldChanged: 'Not updated: you changed it',
+    heldNewer: 'Not updated: your copy is newer',
+    waitingForBaam: 'Waiting for BAAM',
+    failed: 'Update failed',
+    retired: 'Retired from BAAM',
+    stopped: 'Automatic updates stopped',
+    resumed: 'Automatic updates resumed',
+  },
+  fromTo: (from: string | null, to: string | null) =>
+    from && to && from !== to ? `${from} to ${to}` : (to ?? from ?? ''),
+  historyTitle: 'Update history',
+  historyEmpty: 'No skill has been updated yet.',
+  historyClose: 'Close',
+  historyFailed: 'Could not read the update history.',
+
+  /** Backup reasons, as the restore menu names them. */
+  backupReason: {
+    update: 'before an update',
+    adopted: 'before linking to BAAM',
+    switch: 'before a switch',
+    changed: 'your changed copy',
+    restore: 'before a restore',
+    replaced: 'before a replace',
+  },
+
+  /** What a person's action reports. */
+  checkedNothing: 'Every BAAM skill is up to date.',
+  checkedTitle: 'Skills checked',
+  offline: 'BAAM could not be reached. Biorouter tries again later.',
+  deferred: 'A chat is running. Updates apply once it finishes.',
+  restored: 'Previous version restored. Automatic updates are off for it.',
+  replaced: 'Replaced with the BAAM version. Your copy is kept as a backup.',
+  actionFailed: (name: string) => `Could not change ${name}`,
+
+  /** The notices toast. */
+  noticeChangedTitle: (count: number) =>
+    count === 1 ? 'A skill update needs you' : `${count} skill updates need you`,
+  noticeFailedTitle: (count: number) =>
+    count === 1 ? 'A skill could not be updated' : `${count} skills could not be updated`,
+  noticeReview: 'Review',
 } as const;

@@ -292,3 +292,153 @@ describe('SecretRequestCard shape (spec 3.6 cards)', () => {
     expect(screen.getByRole('button', { name: 'About PASSCODE' })).toBeInTheDocument();
   });
 });
+
+/**
+ * Models PR 4: the provider credential card. The same card, the same password box and the same
+ * proof, with a provider line saying who the key is for and where it goes, an address field
+ * shown in clear, and the candidate check's two refusals as quiet notes that keep it open.
+ */
+describe('SecretRequestCard as a provider card (Models PR 4)', () => {
+  function providerCard(): ActionRequired & { type: 'actionRequired' } {
+    return {
+      type: 'actionRequired',
+      data: {
+        actionType: 'secretRequest',
+        id: 'provider-card-1',
+        prompt: 'Set up Versa',
+        keys: [
+          {
+            key: 'VERSA_API_KEY',
+            label: 'API key',
+            required: true,
+            hint: { kind: 'secret' },
+          },
+          {
+            key: 'VERSA_ENDPOINT',
+            label: 'Endpoint',
+            required: true,
+            hint: {
+              kind: 'address',
+              value: 'https://versa.example.edu',
+              defaultValue: 'https://versa.example.edu',
+            },
+          },
+        ],
+        destination: {
+          kind: 'provider',
+          provider: 'versa_azure',
+          line: {
+            displayName: 'Versa',
+            tier: 'private',
+            institutions: ['UCSF'],
+            host: 'versa.example.edu',
+          },
+        },
+      },
+    } as ActionRequired & { type: 'actionRequired' };
+  }
+
+  it('names the provider, its tier, its institution and where the key goes', () => {
+    render(<SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />);
+    expect(screen.getByText('Versa (Private, UCSF)')).toBeInTheDocument();
+    expect(screen.getByText('Sends requests to versa.example.edu.')).toBeInTheDocument();
+    expect(screen.queryByText(/not versa\.example\.edu/)).not.toBeInTheDocument();
+  });
+
+  it('masks the key, shows the address in clear and prefilled, and never prefills the key', () => {
+    render(<SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />);
+    const key = screen.getByLabelText('API key');
+    expect(key).toHaveAttribute('type', 'password');
+    expect(key).toHaveValue('');
+    const endpoint = screen.getByLabelText('Endpoint');
+    expect(endpoint).not.toHaveAttribute('type', 'password');
+    expect(endpoint).toHaveValue('https://versa.example.edu');
+  });
+
+  it('warns, following the edit, while the address is not the default', async () => {
+    const user = userEvent.setup();
+    render(<SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />);
+    const endpoint = screen.getByLabelText('Endpoint');
+    await user.clear(endpoint);
+    await user.type(endpoint, 'https://elsewhere.example.com/v1');
+    expect(screen.getByText('Sends requests to elsewhere.example.com.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Sends your key to elsewhere.example.com, not versa.example.edu.')
+    ).toBeInTheDocument();
+
+    await user.clear(endpoint);
+    await user.type(endpoint, 'https://versa.example.edu');
+    expect(screen.queryByText(/Sends your key to/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the card open with a quiet note when the provider refuses the key', async () => {
+    const user = userEvent.setup();
+    submitSecrets.mockResolvedValue({
+      data: {
+        status: 'rejected',
+        sentence: 'Versa did not accept this key. Nothing was saved.',
+        detail: '401 Unauthorized',
+      },
+    });
+    const { container } = render(
+      <SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />
+    );
+    await user.type(screen.getByLabelText('API key'), SECRET);
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+
+    expect(
+      await screen.findByText('Versa did not accept this key. Nothing was saved.')
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'About What the provider said' })
+    ).toBeInTheDocument();
+    // Still open, the key still in its box to correct, and never on the page as text.
+    expect(screen.getByLabelText('API key')).toBeInTheDocument();
+    expect(container.textContent).not.toContain(SECRET);
+    expect(submitSecrets.mock.calls[0][0].body).toEqual({
+      id: 'provider-card-1',
+      values: { VERSA_API_KEY: SECRET, VERSA_ENDPOINT: 'https://versa.example.edu' },
+    });
+  });
+
+  it('offers Save anyway and Try again when the address did not answer', async () => {
+    const user = userEvent.setup();
+    submitSecrets.mockResolvedValueOnce({
+      data: {
+        status: 'unreachable',
+        sentence: 'versa.example.edu did not answer. Nothing was saved.',
+        address: 'versa.example.edu',
+      },
+    });
+    submitSecrets.mockResolvedValueOnce({
+      data: { status: 'configured', configuredKeys: ['VERSA_API_KEY', 'VERSA_ENDPOINT'] },
+    });
+    render(<SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />);
+    await user.type(screen.getByLabelText('API key'), SECRET);
+    await user.click(screen.getByRole('button', { name: 'Save and continue' }));
+
+    expect(
+      await screen.findByText('versa.example.edu did not answer. Nothing was saved.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Save anyway' }));
+
+    await waitFor(() => expect(submitSecrets).toHaveBeenCalledTimes(2));
+    expect(submitSecrets.mock.calls[1][0].body).toEqual({
+      id: 'provider-card-1',
+      values: { VERSA_API_KEY: SECRET, VERSA_ENDPOINT: 'https://versa.example.edu' },
+      saveAnyway: true,
+    });
+    expect(
+      await screen.findByText('Credentials configured for Versa: VERSA_API_KEY, VERSA_ENDPOINT')
+    ).toBeInTheDocument();
+  });
+
+  it('a canceled provider card says nothing was saved', async () => {
+    const user = userEvent.setup();
+    submitSecrets.mockResolvedValue({ data: { status: 'cancelled' } });
+    render(<SecretRequestCard isCancelledMessage={false} actionRequiredContent={providerCard()} />);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('Versa setup canceled. Nothing was saved.')).toBeInTheDocument();
+  });
+});

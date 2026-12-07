@@ -1210,6 +1210,9 @@ async fn drive_response(
     rx: &mut Events,
     user_message: Message,
 ) -> Result<()> {
+    // As in the classic REPL: the turn is over when this is dropped, however
+    // it ended.
+    let _turn = crate::commands::skill::SessionTurn::start(&session.agent);
     session.last_abort = None;
     let config = SessionConfig {
         id: session.session_id.clone(),
