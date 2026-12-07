@@ -273,11 +273,12 @@ pub fn read_for(config: &Config) -> Option<MixingPolicy> {
 /// Record the mode.
 ///
 /// ⚠ **Private, and that is the control.** [`super::master_switch`] exposes its
-/// writer because its one caller lives in another crate and reaches it after its
-/// own guard; this one does not, so the only way to move the policy from outside
-/// this module is [`set_policy`], which takes [`UserMixingPolicyChange`] and
-/// raises DR-24's prompt when the move loosens. A `pub` writer here would be a
-/// second door with neither.
+/// writer because its one caller reaches it after its own guard; this one does
+/// not, so the only way to move the policy from outside this module is
+/// [`apply`], which asks the caller's standing for a person's proof, mints
+/// [`UserMixingPolicyChange`] and hands it to [`set_policy`], which raises DR-24's
+/// prompt when the move loosens. A `pub` writer here would be a second door with
+/// neither.
 ///
 /// ⚠ **Staged and renamed, never written in place**, for the hazard
 /// [`super::master_switch::write_in`] documents: `fs::write` truncates first, and
@@ -458,21 +459,14 @@ pub fn grant_needs_system_authentication() -> bool {
 ///
 /// ⚠ **DR-19 applies unchanged, in every mode.** The setting is user-only whether
 /// the machine is currently `open`, `standard` or `strict`, and the enforcement
-/// is the existing single-writer discipline rather than a new mechanism: the
-/// constructor is `pub` only because its one caller lives in `biorouter-server`,
-/// and what caps it at one call site is
-/// [`tests::only_the_user_may_move_the_mixing_policy`], a repo walk asserting the
-/// set of files naming this type is exactly the one HTTP handler behind the
-/// `X-User-Action` header.
+/// is the existing single-writer discipline rather than a new mechanism. Since
+/// agent settings S2 it has no public constructor: [`apply`] mints it, once,
+/// after its caller's standing answers that a person asked, and
+/// [`tests::only_the_user_may_move_the_mixing_policy`] pins that mint and holds
+/// every other file to not naming the type at all. Before S2 the mint was a `pub`
+/// constructor whose one call site was `/config/upsert`'s handler, behind the
+/// same `X-User-Action` check `apply` now asks of the standing.
 pub struct UserMixingPolicyChange(());
-
-impl UserMixingPolicyChange {
-    /// Mint the proof. Call this **only** after `auth::is_user_action` has
-    /// answered yes; see the handler, which is the sole call site.
-    pub fn from_user_action() -> Self {
-        Self(())
-    }
-}
 
 /// Why a policy change did not happen.
 ///
@@ -532,8 +526,8 @@ fn loosening_reason(from: MixingPolicy, to: MixingPolicy) -> String {
     }
 }
 
-/// Move the mixing policy. **The only writer of this setting outside this
-/// module.**
+/// Move the mixing policy: the one writer of the record and the live value,
+/// behind [`apply`], which is how anything outside this module reaches it.
 ///
 /// The proof of a human is required in every mode (DR-19); the operating
 /// system's authentication is required only when the move **loosens**
@@ -545,7 +539,7 @@ fn loosening_reason(from: MixingPolicy, to: MixingPolicy) -> String {
 /// direction is measured from is the **record**, not the process cache: a daemon
 /// whose cache was warmed before the user edited the record would otherwise
 /// measure the direction against a value the store no longer holds.
-pub async fn set_policy(
+async fn set_policy(
     config: &Config,
     to: MixingPolicy,
     _ok: &UserMixingPolicyChange,
@@ -557,6 +551,93 @@ pub async fn set_policy(
     // exists to prevent.
     install(to);
     Ok(())
+}
+
+/// What the mixing policy says to a caller that presented no proof of a human
+/// (issue #56 Task 52, DR-27 / DR-19).
+///
+/// It is the model-facing half of the ruling and says the two things a model
+/// needs: that this is not its decision, and what to do instead. It forecloses
+/// the retry, because a model that reads a refusal as transient loops on it.
+pub const NEEDS_USER: &str =
+    "Biorouter's cross-institution mixing policy is a setting only the person at the keyboard may \
+     change, and this request carried no proof it came from them. Nothing was changed. Do not \
+     retry; the same call will be refused again, and no setting, hook or permission mode changes \
+     it. Tell the user what you need and let them decide.";
+
+/// …and when the value is not one of the three modes.
+///
+/// Naming all three, because the caller cannot act on "invalid value" and a
+/// setting with a closed vocabulary can afford to state it.
+pub const UNKNOWN_MODE: &str =
+    "The cross-institution mixing policy is one of 'open', 'standard' or 'strict'. Nothing was \
+     changed.";
+
+/// …and when the system authentication a LOOSENING needs did not happen.
+///
+/// The prompter's own sentence is appended ([`ApplyError`]'s `Display`), because
+/// "you pressed Cancel" and "this machine has no way to raise the prompt" need
+/// different advice and only the prompter knows which it was, the same shape
+/// [`super::master_switch::AUTH_REFUSED`] has.
+pub const AUTH_REFUSED: &str =
+    "Relaxing Biorouter's cross-institution mixing policy needs your operating system to confirm \
+     it is you. That did not happen, and the setting was not changed. Tightening it needs no \
+     confirmation at all.";
+
+/// Why [`apply`] did not move the policy. Nothing was changed on any arm.
+#[derive(Debug)]
+pub enum ApplyError {
+    /// The request carried no proof a person asked (DR-19 / DR-27).
+    NeedsUser,
+    /// The value is not one of the three modes.
+    UnknownMode,
+    /// The proof and the mode were fine, and the write did not happen.
+    Set(SetPolicyError),
+}
+
+impl std::fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NeedsUser => f.write_str(NEEDS_USER),
+            Self::UnknownMode => f.write_str(UNKNOWN_MODE),
+            Self::Set(refused @ SetPolicyError::Refused(_)) => {
+                write!(f, "{AUTH_REFUSED} {refused}")
+            }
+            Self::Set(failed) => write!(f, "{failed}"),
+        }
+    }
+}
+
+/// Move the mixing policy to the mode `value` names, for a caller whose
+/// `standing` is the request's own. **The only public writer of this setting.**
+///
+/// In order: the proof of a person (DR-19, required in every mode and NOT
+/// conditioned on the master switch being on: gating this guard on another
+/// control's state is the coupling that lets one disabled control disable a
+/// second), then the mode (an unrecognised one is refused, never resolved to a
+/// default: the two wrong answers fail in opposite directions, so there is no
+/// safe guess), then [`set_policy`], which asks the operating system only when
+/// the move loosens.
+///
+/// `/config/upsert` is the caller, after it refuses a secret-store write of the
+/// key; agent settings S2 moved this body out of the route, unchanged, so the
+/// settings capability can call the same owner.
+pub async fn apply(
+    config: &Config,
+    value: &serde_json::Value,
+    standing: &crate::settings::write_gate::WriteStanding,
+) -> Result<(), ApplyError> {
+    if !standing.is_user_action() {
+        return Err(ApplyError::NeedsUser);
+    }
+    let Some(policy) = mixing_policy_value(value) else {
+        return Err(ApplyError::UnknownMode);
+    };
+    // The direction guard lives inside `set_policy`: loosening raises DR-24's
+    // system prompt, tightening raises nothing.
+    set_policy(config, policy, &UserMixingPolicyChange(()))
+        .await
+        .map_err(ApplyError::Set)
 }
 
 /// Serialises the whole measure-decide-write-install sequence above.
@@ -1101,16 +1182,20 @@ mod tests {
     /// Task 52 gate (5). **An agent cannot change the mode, in any of the three
     /// modes**, and the mechanism is the existing single-writer discipline rather
     /// than a new one: [`UserMixingPolicyChange`] is unforgeable outside this
-    /// module, and this pins the set of files that so much as NAME it.
+    /// module, and this pins where it is minted.
     ///
-    /// The policy is not an input to the rule anywhere — [`loosens`] decides only
-    /// whether the OPERATING SYSTEM is asked, never whether the user is — so
-    /// there is no mode in which this set is different.
+    /// The policy is not an input to the rule anywhere: [`loosens`] decides only
+    /// whether the OPERATING SYSTEM is asked, never whether the user is, so
+    /// there is no mode in which this answer is different.
     ///
-    /// It pins two things and takes both: the set of FILES outside this one that
-    /// name the type, and the number of times the constructor is CALLED. A count
-    /// alone says nothing about which function holds it, and a file set alone
-    /// says nothing about a second construction inside a permitted file.
+    /// ⚠ Agent settings S2 moved the mint. Until then `/config/upsert`'s handler
+    /// minted the proof after its own `is_user_action` check, and this pinned that
+    /// one file and that one call. The handler's body is now [`apply`], so the
+    /// proof is minted here, once, behind the standing's proof of a person, and
+    /// no other file may so much as name it; who calls [`apply`] is counted by
+    /// `privacy_guard_wiring`'s
+    /// `the_switch_and_the_mixing_policy_are_written_by_their_owners_only`, and
+    /// where a standing comes from by `write_standing_is_built_only_from_a_requests_proofs`.
     #[test]
     fn only_the_user_may_move_the_mixing_policy() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1130,10 +1215,8 @@ mod tests {
         // Composed rather than written out, so this file does not match its own
         // audit and a reader cannot mistake the needle for a call site.
         let named = concat!("User", "MixingPolicyChange");
-        let minted = concat!("User", "MixingPolicyChange::from_user_action(");
 
         let mut naming: Vec<String> = vec![];
-        let mut constructions: std::collections::BTreeMap<String, usize> = Default::default();
         let mut scanned = 0usize;
         for entry in walkdir::WalkDir::new(&crates) {
             let entry = entry.expect("the audit must not silently skip an unreadable directory");
@@ -1147,30 +1230,23 @@ mod tests {
                 .to_string_lossy()
                 .replace('\\', "/");
             scanned += 1;
-            // This file declares the type and names it in its own test door.
+            // This file declares the type, mints it in `apply` and names it in
+            // its own test door; the mint is pinned below.
             if rel == "crates/biorouter/src/privacy/mixing.rs" {
                 continue;
             }
             let src = std::fs::read_to_string(p)
                 .unwrap_or_else(|e| panic!("the audit could not read {rel}: {e}"));
-            let mut names_it = false;
-            for line in src.lines() {
-                let code = line.trim_start();
-                // ⚠ The comment skip covers the NAMING set too, for the reason
-                // `grant.rs`'s twin audit records: prose cannot hold a
-                // proof-of-user, and an audit that counted a `///` line goes red
-                // across a task boundary with nobody's code at fault.
-                if code.starts_with("//") {
-                    continue;
-                }
-                names_it |= code.contains(named);
-                let hits = code.matches(minted).count();
-                if hits > 0 {
-                    *constructions.entry(rel.clone()).or_default() += hits;
-                }
-            }
-            if names_it {
-                naming.push(rel.clone());
+            // ⚠ The comment skip covers the NAMING set too, for the reason
+            // `grant.rs`'s twin audit records: prose cannot hold a
+            // proof-of-user, and an audit that counted a `///` line goes red
+            // across a task boundary with nobody's code at fault.
+            if src
+                .lines()
+                .map(str::trim_start)
+                .any(|code| !code.starts_with("//") && code.contains(named))
+            {
+                naming.push(rel);
             }
         }
         assert!(
@@ -1178,23 +1254,56 @@ mod tests {
             "only {scanned} .rs files were scanned. A broken walk reports the same \
              empty set as a clean tree."
         );
-        naming.sort();
         assert_eq!(
             naming,
-            vec!["crates/biorouter-server/src/routes/config_management.rs".to_string()],
-            "a new file names the mixing-policy proof-of-user. The whole claim that an \
-             agent cannot loosen this setting rests on this set being exactly the one \
-             HTTP handler behind the X-User-Action header."
+            Vec::<String>::new(),
+            "a file other than this one names the mixing-policy proof-of-user. Since agent \
+             settings S2 it is minted only inside `apply`, behind the standing's proof; a file \
+             that names it is a second way to move the mixing policy."
         );
-        let called: Vec<(String, usize)> = constructions.into_iter().collect();
+
+        // The one mint, in production code, inside `apply`, after the proof.
+        const SOURCE: &str = include_str!("mixing.rs");
+        let production = SOURCE
+            .split_once(concat!("#[cfg(test)]\n", "mod tests {"))
+            .map_or(SOURCE, |(before, _)| before);
+        let minted = concat!("User", "MixingPolicyChange(())");
+        let mut current_fn = String::new();
+        let mut mints: Vec<String> = vec![];
+        for line in production.lines() {
+            let code = line.trim_start();
+            if code.starts_with("//") {
+                continue;
+            }
+            if let Some((_, rest)) = code.split_once("fn ") {
+                if code.starts_with("fn ") || code.starts_with("pub ") || code.starts_with("async ")
+                {
+                    current_fn = rest
+                        .chars()
+                        .take_while(|c| c.is_alphanumeric() || *c == '_')
+                        .collect();
+                }
+            }
+            if code.contains(minted) && !code.starts_with("pub struct ") {
+                mints.push(current_fn.clone());
+            }
+        }
         assert_eq!(
-            called,
-            vec![(
-                "crates/biorouter-server/src/routes/config_management.rs".to_string(),
-                1
-            )],
-            "the proof-of-user is minted more than once. A second construction site is a \
-             second way to move the mixing policy."
+            mints,
+            vec!["apply".to_string()],
+            "the mixing-policy proof-of-user is minted somewhere other than once in `apply`"
+        );
+        let (_, apply) = production
+            .split_once("pub async fn apply(")
+            .expect("`apply` is in this file");
+        let (apply, _) = apply.split_once("\n}\n").expect("the function's end");
+        let proven_at = apply
+            .find(".is_user_action()")
+            .expect("`apply` asks the standing for the person's proof");
+        let minted_at = apply.find(minted).expect("`apply` mints the proof");
+        assert!(
+            proven_at < minted_at,
+            "`apply` mints the proof-of-user before it asks for the person's proof"
         );
     }
 
@@ -1202,13 +1311,15 @@ mod tests {
     /// that skips the proof.
     ///
     /// [`super::master_switch`] exposes `write_in`/`write_for` because its one
-    /// caller is in another crate and reaches them after its own guard. This
-    /// module must not, or the proof above becomes advisory.
+    /// caller reaches them after its own guard. This module must not, or the
+    /// proof above becomes advisory. Since agent settings S2 the one public
+    /// writer is [`apply`], whose signature takes the caller's standing, and
+    /// [`set_policy`] behind it is private.
     #[test]
     fn the_store_has_one_public_writer_and_its_signature_demands_the_proof() {
         const SOURCE: &str = include_str!("mixing.rs");
-        let proof = concat!("User", "MixingPolicyChange");
-        let entry = concat!("pub async fn ", "set_policy(");
+        let standing = concat!("Write", "Standing");
+        let entry = concat!("pub async fn ", "apply(");
 
         let mut public_writers: Vec<String> = vec![];
         for line in SOURCE.lines() {
@@ -1219,7 +1330,8 @@ mod tests {
             if !code.starts_with("pub fn ") && !code.starts_with("pub async fn ") {
                 continue;
             }
-            if code.contains("write") || code.contains("set_policy") {
+            if code.contains("write") || code.contains("set_policy") || code.contains("fn apply(")
+            {
                 public_writers.push(code.to_string());
             }
         }
@@ -1232,8 +1344,8 @@ mod tests {
 
         // Line-wise rather than by byte slice: `clippy::string_slice` is
         // warn-by-default in this workspace and `-D warnings` makes it an error
-        // — the same correction `918459cd` applied to the declassification
-        // audit. The signature runs from the entry line to the first line
+        // (the same correction `918459cd` applied to the declassification
+        // audit). The signature runs from the entry line to the first line
         // closing the parameter list.
         let mut signature: Vec<&str> = vec![];
         let mut inside = false;
@@ -1250,15 +1362,15 @@ mod tests {
         }
         assert!(
             !signature.is_empty(),
-            "the one public writer is no longer spelled `set_policy`"
+            "the one public writer is no longer spelled `apply`"
         );
         assert!(
             signature.last().is_some_and(|l| l.contains(") -> ")),
             "the writer's signature no longer ends where this scan expects: {signature:#?}"
         );
         assert!(
-            signature.iter().any(|line| line.contains(proof)),
-            "the mixing policy's one writer no longer takes the proof-of-user, so an \
+            signature.iter().any(|line| line.contains(standing)),
+            "the mixing policy's one writer no longer takes the caller's standing, so an \
              agent-reachable caller could move it: {signature:#?}"
         );
 

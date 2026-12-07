@@ -12,9 +12,6 @@ use biorouter::config::paths::Paths;
 use biorouter::config::ExtensionEntry;
 use biorouter::config::{Config, ConfigError, ConfigWriteFailure};
 use biorouter::model::ModelConfig;
-use biorouter::model_setup::destinations::{
-    declared_defaults, leaves_destination_unchanged, DestinationChange,
-};
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
@@ -25,6 +22,10 @@ use biorouter::providers::pricing::{resolved_provider_model_pricing, ProviderMod
 use biorouter::providers::provider_profiles::{get_profile, parse_profile_selector};
 use biorouter::providers::providers as get_providers;
 use biorouter::providers::{retry_operation, RetryConfig};
+use biorouter::settings::write_gate::{
+    config_guard_refusal, config_write_refusal, ConfigChange, ConfigRefusal, RefusalKind,
+    RefusalReader, CANNOT_CONFIRM_A_PERSON, DESKTOP_KEY_MISSING,
+};
 use biorouter::{
     agents::execute_commands, agents::ExtensionConfig, config::permission::PermissionLevel,
     privacy::PrivacyRefusal, slash_commands,
@@ -288,46 +289,6 @@ pub struct DetectableProvidersResponse {
     pub providers: Vec<DetectableProvider>,
 }
 
-/// `/config/upsert`'s refusal for the master privacy switch, or `None` to go on. Split out of
-/// [`upsert_config`] only to keep it under the repo's `too_many_lines` limit.
-fn master_switch_upsert_refusal(query: &UpsertConfigQuery) -> Option<(StatusCode, String)> {
-    // Issue #56 Task 30, hardening measure (2). The master switch is the ONE key
-    // this route will not write as an ordinary config value.
-    //
-    // ⚠ These two arms look contradictory and are not. `/config/upsert` MUST be
-    // one of the toggle's two writers — it is the channel Settings > Privacy
-    // uses — and a BARE upsert of this key MUST be refused. What separates them
-    // is the confirmation field, which is what the panel sends and what a tool
-    // call composing an ordinary config write does not.
-    if biorouter::privacy::is_privacy_tiers_key(&query.key) {
-        // Exact comparison, deliberately: a case-insensitive or trimmed match
-        // would let "disable privacy tiers" through, and the phrase exists to be
-        // typed rather than guessed.
-        if query.confirm.as_deref() != Some(biorouter::privacy::PRIVACY_TIERS_DISABLE_PHRASE) {
-            return Some((StatusCode::FORBIDDEN, master_switch_refusal(&query.key)));
-        }
-        // ⚠ And never into the SECRET store. `config.set(.., is_secret)` routes a
-        // secret to the OS credential store, which the start-up loader does not
-        // read — so a confirmed secret write would set this process's atomic to
-        // `off` and then silently revert to `on` at the next launch, with the
-        // panel showing whichever of the two it last read. Unreachable from the
-        // panel, which always sends `false`; refused here so that stays a
-        // property of the daemon rather than of one caller.
-        if query.is_secret {
-            return Some((
-                StatusCode::FORBIDDEN,
-                format!(
-                    "'{}' is the master privacy switch and cannot be stored as a secret: the \
-                     daemon reads it from its own record in the configuration directory at \
-                     start-up and would not see a value written to the credential store.",
-                    query.key
-                ),
-            ));
-        }
-    }
-    None
-}
-
 #[utoipa::path(
     post,
     path = "/config/upsert",
@@ -361,53 +322,28 @@ pub async fn upsert_config(
     headers: http::HeaderMap,
     Json(query): Json<UpsertConfigQuery>,
 ) -> Result<Json<Value>, (StatusCode, String)> {
-    if let Some(refusal) = master_switch_upsert_refusal(&query) {
-        return Err(refusal);
-    }
-    // The usage limits are enforced, so writing their section needs the same
-    // proof `PUT /usage/limits` asks for.
-    if let Some(refusal) = usage_limits_refusal(&query.key, &headers) {
-        return Err(refusal);
-    }
-    // Issue #56 DR-16, open question 24. `/config/upsert` writes ANY key, and a
-    // handful of them decide what capability the next session comes up with —
-    // `restore_provider_from_session` falls back to the config provider, so a
-    // write here is a tier raise with no `/agent/update_provider` call at all.
-    // DR-14 already makes config.yaml a filesystem deny root for the same
-    // reason; this is the HTTP channel to the same file.
-    //
-    // Key-scoped, NOT blanket: the GUI writes config on nearly every settings
-    // interaction, and a rule that fires constantly is a rule people route
-    // around.
-    // DR-15's master opt-out, read INSIDE the gate. A direct read, not a
-    // `CallCapability`: an HTTP config write is not a tool call and has no
-    // admitted capability to inherit.
-    // SD-18: the person in a `biorouter serve` page proves themselves here too
-    // (`provider_choice_proof`); a caller holding only the secret does not.
-    if biorouter::privacy::privacy_tiers_enabled()
-        && biorouter::privacy::is_capability_key(&query.key)
-        && !is_provider_choice_proven(&headers)
-    {
-        return Err((
-            StatusCode::CONFLICT,
-            PrivacyRefusal::CapabilityConfigNeedsUser {
-                key: query.key.clone(),
-            }
-            .to_string(),
-        ));
-    }
-    let write = DestinationChange::Write(&query.value);
-    if let Some(refusal) =
-        destination_change_refusal(Config::global(), &query.key, write, &headers).await
-    {
-        return Err(refusal);
-    }
-
     let config = Config::global();
+    // Who asked, read once from this request's own headers (agent settings S2).
+    let standing = biorouter_server::auth::write_standing(&headers);
+    // Every gate a configuration write passes, in the order this route has
+    // always asked them: the master switch's typed phrase and store, the usage
+    // limits' proof, the capability keys (issue #56 DR-16, read under DR-15's
+    // master opt-out, with SD-18's served person), the destination keys, the
+    // mixing policy's store, the few values whose shape the daemon knows, and
+    // provider names. One chain in `settings::write_gate`, so the settings
+    // capability's writes are refused exactly where this route refuses.
+    let change = ConfigChange::Write {
+        value: &query.value,
+        is_secret: query.is_secret,
+        confirm: query.confirm.as_deref(),
+    };
+    if let Some(refused) = config_write_refusal(config, &query.key, change, &standing).await {
+        return Err(route_refusal(refused));
+    }
 
     // Issue #56 Task 42, DR-22. The master switch does NOT go through
-    // `config.set` — its home is its own record beside `config.yaml`, and this
-    // route is the only thing in the tree that writes it.
+    // `config.set`: its home is its own record beside `config.yaml`, and
+    // `master_switch::apply` is the only thing in the tree that writes it.
     //
     // ⚠ **A copy left in `config.yaml` would defeat the move.** Task 30 closed
     // the HTTP channel to this key, but DR-17 descoped the filesystem barrier
@@ -421,93 +357,41 @@ pub async fn upsert_config(
         // daemon and the next start-up can never disagree about what was asked
         // for.
         let on = biorouter::privacy::privacy_tiers_value_is_on(&query.value).unwrap_or(true);
-
-        // Issue #56 DR-20 / Task 55 Step 2. Turning the whole tier system off is
-        // at least as consequential as declassifying one chat, so it takes the
-        // same operating-system authentication — raised HERE, immediately before
-        // the write, so every other refusal this handler can make is already
-        // past and the user is not asked for a password to be told afterwards
-        // that the request was malformed.
-        //
-        // ⚠ **Only the OFF direction.** Re-enabling protection is the safe
-        // direction, and gating it would mean an `Unavailable` prompter — every
-        // headless host, and every Linux install until the packaging ships the
-        // polkit action — strands a machine with the feature disabled and no way
-        // to turn it back on. That is the same asymmetry Task 55 Step 1 applies
-        // to a `turn:*` chat: spend the cost where the consequence is.
-        let mut confirmation = biorouter::privacy::master_switch::Confirmation {
-            system_authenticated: false,
-            // Recorded, not required — see note (c) in privacy-tiers.md
-            // §12.2 for why this arm does not demand the header. The stamp says
-            // whether it came, so an audit can tell the app's own window from a
-            // caller holding only the daemon secret.
-            user_action: is_user_action(&headers),
-        };
-        if !on {
-            let prompter = biorouter::privacy::system_auth::prompter();
-            let request = biorouter::privacy::system_auth::AuthRequest::about(
-                MASTER_SWITCH_AUTH_REASON,
-                MASTER_SWITCH_AUTH_SUBJECT,
-            );
-            // Bounded (P-05). This `.await` used to be unbounded, and on macOS
-            // it never returned: the route sent no response at all and the
-            // panel's `busy` state was permanent.
-            if let Some(refusal) =
-                biorouter::privacy::system_auth::authenticate_or_refuse(prompter, &request).await
-            {
-                // Nothing has been written at this point — not the record, not
-                // the live atomic — so the feature is left exactly as it was, in
-                // the enforcing direction.
-                return Err((
-                    StatusCode::FORBIDDEN,
-                    format!("{MASTER_SWITCH_AUTH_REFUSED} {refusal}"),
-                ));
+        // Issue #56 DR-20 / Task 55 Step 2: turning the tiers off asks the
+        // operating system, after every refusal above, and the record is
+        // stamped with what this request proved.
+        return match biorouter::privacy::master_switch::apply(config, on, &standing).await {
+            Ok(()) => Ok(Json(Value::String(format!("Upserted key {}", query.key)))),
+            Err(refused @ biorouter::privacy::master_switch::ApplyError::Refused(_)) => {
+                Err((StatusCode::FORBIDDEN, refused.to_string()))
             }
-            confirmation.system_authenticated = true;
-        }
-
-        return match biorouter::privacy::master_switch::write_for(config, on, confirmation) {
-            Ok(report) => {
-                // Hardening measure (3): the authoritative value lives in daemon
-                // memory, so the write to disk is not enough — this is the
-                // SECOND of the toggle's two writers (the first is start-up's
-                // `load_privacy_tiers_from_config`).
-                biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(on);
-                // H3: and the report moves with the value, by the same writer,
-                // so the surface says "Settings > Privacy" the moment it lands
-                // rather than repeating what the last launch loaded.
-                biorouter::privacy::master_switch::remember(report);
-                Ok(Json(Value::String(format!("Upserted key {}", query.key))))
-            }
-            // The live value is deliberately NOT moved when the record could not
-            // be written: a switch that flips for this process and reverts at the
-            // next launch is the divergence Task 30's measure (3) exists to
-            // prevent, and the user would be told it worked.
-            Err(e) => Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "Failed to record the master privacy switch: {e}. The setting was not \
-                     changed."
-                ),
-            )),
+            Err(failed) => Err((StatusCode::INTERNAL_SERVER_ERROR, failed.to_string())),
         };
     }
 
-    // Issue #56 Task 52, DR-27. The cross-institution mixing policy — the second
+    // Issue #56 Task 52, DR-27. The cross-institution mixing policy, the second
     // setting that does NOT go through `config.set`, and for DR-22's reason
     // verbatim: DR-17 left `config.yaml` agent-writable, so a security control
     // stored there is one a public model can set to `open` and have obeyed at the
-    // next launch. Its home is its own record beside `config.yaml`, and this
-    // route is the only thing in the tree that writes it.
+    // next launch. Its home is its own record beside `config.yaml`, and
+    // `mixing::apply` is the only thing in the tree that writes it.
     if biorouter::privacy::mixing::is_mixing_policy_key(&query.key) {
-        return upsert_mixing_policy(config, &query, &headers).await;
-    }
-
-    if let Some(refusal) = config_value_refusal(&query.key, &query.value) {
-        return Err((StatusCode::BAD_REQUEST, refusal));
-    }
-    if let Some(refusal) = provider_name_refusal(&query.key, &query.value).await {
-        return Err((StatusCode::BAD_REQUEST, refusal));
+        use biorouter::privacy::mixing::{ApplyError, SetPolicyError};
+        return match biorouter::privacy::mixing::apply(config, &query.value, &standing).await {
+            Ok(()) => Ok(Json(Value::String(format!("Upserted key {}", query.key)))),
+            // DR-19 / DR-27: the status DR-16's arm already uses for "the user
+            // decides this".
+            Err(refused @ ApplyError::NeedsUser) => Err((StatusCode::CONFLICT, refused.to_string())),
+            Err(refused @ ApplyError::UnknownMode) => {
+                Err((StatusCode::BAD_REQUEST, refused.to_string()))
+            }
+            // Nothing was written on this arm, so the machine is left in the mode
+            // it was already in, which is the stricter of the two.
+            Err(refused @ ApplyError::Set(SetPolicyError::Refused(_))) => {
+                Err((StatusCode::FORBIDDEN, refused.to_string()))
+            }
+            Err(failed) => Err((StatusCode::INTERNAL_SERVER_ERROR, failed.to_string())),
+        };
     }
 
     let result = config.set(&query.key, &query.value, query.is_secret);
@@ -528,405 +412,36 @@ pub async fn upsert_config(
     }
 }
 
+/// A refusal from `settings::write_gate`, as this file's routes answer one: the
+/// status each kind has always had here, and its words.
+fn route_refusal(refused: ConfigRefusal) -> (StatusCode, String) {
+    let status = match refused.kind {
+        RefusalKind::BadRequest => StatusCode::BAD_REQUEST,
+        RefusalKind::Forbidden => StatusCode::FORBIDDEN,
+        RefusalKind::Conflict => StatusCode::CONFLICT,
+    };
+    (status, refused.message)
+}
+
 /// A reviewed bundle stores declared secrets in the same global store as Settings.
+/// It passes the privacy and spending guards `/config/upsert` asks of a secret
+/// write, and no more (agent settings S2 moved them, not what they ask).
 pub(super) async fn check_bundle_secret_write(
     key: &str,
     value: &str,
     headers: &http::HeaderMap,
 ) -> anyhow::Result<()> {
-    let query = UpsertConfigQuery {
-        key: key.to_owned(),
-        value: Value::String(value.to_owned()),
+    let value = Value::String(value.to_owned());
+    let change = ConfigChange::Write {
+        value: &value,
         is_secret: true,
         confirm: None,
     };
-    if let Some((_, message)) =
-        master_switch_upsert_refusal(&query).or_else(|| usage_limits_refusal(key, headers))
-    {
-        anyhow::bail!("{message}");
-    }
-    if biorouter::privacy::privacy_tiers_enabled()
-        && biorouter::privacy::is_capability_key(key)
-        && !is_provider_choice_proven(headers)
-    {
-        anyhow::bail!(
-            "{}",
-            PrivacyRefusal::CapabilityConfigNeedsUser {
-                key: key.to_owned()
-            }
-        );
-    }
-    if let Some((_, message)) = destination_change_refusal(
-        Config::global(),
-        key,
-        DestinationChange::Write(&query.value),
-        headers,
-    )
-    .await
-    {
-        anyhow::bail!("{message}");
+    let standing = biorouter_server::auth::write_standing(headers);
+    if let Some(refused) = config_guard_refusal(Config::global(), key, change, &standing).await {
+        anyhow::bail!("{}", refused.message);
     }
     Ok(())
-}
-
-/// Why `/config/upsert` or `/config/remove` refuses to change `key`, or `None`
-/// when it may go ahead.
-///
-/// A key in [`biorouter::providers::destination_keys`] decides where a provider
-/// sends its requests, and with them its saved key or this computer's own
-/// sign-in. A chat on that provider, `GET /config/providers/{name}/models` and
-/// a live `/config/check_provider` all send the credential wherever the key
-/// points, so a caller holding only the daemon secret (which a public chat's
-/// shell can recover) that could move it would decide who receives the key.
-/// Changing one therefore takes the proof of a person, as the capability keys
-/// do (DR-16). Unlike them it does not wait on the privacy master switch: it
-/// protects a credential in every tier, as the secret guard does.
-///
-/// A daemon that holds no user-action key (`biorouter serve`, or the desktop's
-/// fault state) can prove no one, so there the key is changed on the computer
-/// itself. A change that leaves the key resolving to what it resolves to now is
-/// not refused: a settings form re-saves an untouched host beside a new key,
-/// and that moves nothing.
-///
-/// ⚠ This closes the HTTP door only. `config.yaml` itself is still writable by
-/// the agent's shell (DR-14's filesystem deny is deferred), and every sender
-/// above follows the file.
-async fn destination_change_refusal(
-    config: &Config,
-    key: &str,
-    change: DestinationChange<'_>,
-    headers: &http::HeaderMap,
-) -> Option<(StatusCode, String)> {
-    if !biorouter::providers::is_destination_key(key) {
-        return None;
-    }
-    let reader = RefusalReader::of(headers)?;
-    let defaults = declared_defaults(key).await;
-    (!leaves_destination_unchanged(config, key, change, &defaults))
-        .then(|| (StatusCode::CONFLICT, destination_refusal(key, reader)))
-}
-
-/// Who reads a refusal to move where a provider's key goes, which decides what
-/// it should say. The gate is the same for all three; only the sentence
-/// differs, because the sentence written for a model in a chat (go and ask the
-/// user) sent a person in a browser back to the page they were on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RefusalReader {
-    /// A daemon that holds a user-action key, and a caller that did not present
-    /// it. The desktop app sends the key with every settings write, so this is
-    /// a script or a model holding the daemon secret.
-    Agent,
-    /// A daemon that holds no key and was never handed one: `biorouter serve`,
-    /// whose reader is a person in a browser, or a hand-run `biorouterd`.
-    HostComputer,
-    /// The desktop app's own daemon, started without the key the app meant to
-    /// hand it. A person at the desktop, and a fault a restart repairs.
-    DesktopWithoutItsKey,
-}
-
-impl RefusalReader {
-    /// `None` for a caller who proved a person asked, whom nothing refuses.
-    fn of(headers: &http::HeaderMap) -> Option<Self> {
-        // SD-18: the person in a served page may move a destination as the
-        // desktop's person may; `provider_choice_proof` is `Proven` for them.
-        match biorouter_server::auth::provider_choice_proof(headers) {
-            biorouter_server::auth::UserActionProof::Proven => None,
-            biorouter_server::auth::UserActionProof::Unproven => Some(Self::Agent),
-            biorouter_server::auth::UserActionProof::NoKeyInstalled => {
-                Some(if biorouter_server::launch::expected_a_user_action_key() {
-                    Self::DesktopWithoutItsKey
-                } else {
-                    Self::HostComputer
-                })
-            }
-        }
-    }
-}
-
-/// Why this daemon cannot tell who asked, for the two readers who are people.
-const CANNOT_CONFIRM_A_PERSON: &str = "This Biorouter cannot confirm who makes a change, and a \
-     browser opened with `biorouter serve` never can";
-const DESKTOP_KEY_MISSING: &str = "Biorouter cannot confirm that this change came from you: the \
-     app that started it was meant to hand it a key for that, and none arrived";
-
-/// The refusal `/config/upsert` and `/config/remove` give for a destination key.
-fn destination_refusal(key: &str, reader: RefusalReader) -> String {
-    let what = format!(
-        "'{key}' decides where a provider sends its requests and the key or sign-in they carry"
-    );
-    match reader {
-        RefusalReader::Agent => format!(
-            "{what}, so changing it is the user's decision, and this request carried no proof it \
-             came from them. Nothing was changed. The user can change it in the provider's \
-             settings in the Biorouter app, or with `biorouter configure` on the computer running \
-             Biorouter."
-        ),
-        RefusalReader::HostComputer => format!(
-            "{what}. {CANNOT_CONFIRM_A_PERSON}, so this setting is changed on the computer running \
-             Biorouter: run `biorouter configure` there, or use the Biorouter desktop app on that \
-             computer. Nothing was changed."
-        ),
-        RefusalReader::DesktopWithoutItsKey => format!(
-            "{DESKTOP_KEY_MISSING}. {what}, so nothing was changed. Quit and reopen Biorouter, then \
-             change it again."
-        ),
-    }
-}
-
-// The destination rule (`DestinationChange`, `declared_defaults`,
-// `leaves_destination_unchanged`) lives in `biorouter::model_setup::destinations`,
-// so the Models page and the chat's cards apply the same answer these routes do.
-
-/// Why a value cannot be stored under `key`, for the few keys whose shape the
-/// daemon knows, or `None` when it may be written.
-///
-/// Zero explicitly means unlimited turns. Empty and invalid entries must not
-/// silently remove a saved limit.
-fn config_value_refusal(key: &str, value: &Value) -> Option<String> {
-    if key != "BIOROUTER_MAX_TURNS" {
-        return None;
-    }
-    let parsed = match value {
-        Value::Number(number) => number.as_u64(),
-        Value::String(text) => text.trim().parse::<u64>().ok(),
-        _ => None,
-    };
-    match parsed.map(u32::try_from) {
-        Some(Ok(_)) => None,
-        _ => Some(format!(
-            "Max turns must be a whole number of at least 0 (0 means unlimited), so {value} was not saved."
-        )),
-    }
-}
-
-/// Whether `key` holds a provider NAME: the one new chats start on, the default
-/// worker model's, or the retired lead provider (which
-/// `config::retired_lead_worker` carries onto `BIOROUTER_PROVIDER` at the next
-/// start, so it is checked like the key it becomes).
-fn names_a_provider(key: &str) -> bool {
-    key.eq_ignore_ascii_case("BIOROUTER_PROVIDER")
-        || key.eq_ignore_ascii_case(biorouter::agents::default_worker::WORKER_PROVIDER_KEY)
-        || key.eq_ignore_ascii_case("BIOROUTER_LEAD_PROVIDER")
-}
-
-/// Why [`upsert_config`] refuses to store `value` under `key` because it names
-/// no provider this daemon can build, or `None` when it may be written (and
-/// always for a key that does not name a provider).
-///
-/// Split out of the handler so it stays under `clippy::too_many_lines`. No
-/// behaviour change: the handler calls this after every privacy gate and
-/// before it writes, as it did when the check was inline.
-///
-/// A custom provider another process added (`biorouter configure`) is on disk
-/// but not yet in this daemon's registry, so the custom providers are read
-/// again once before a name is called unknown.
-async fn provider_name_refusal(key: &str, value: &Value) -> Option<String> {
-    if !names_a_provider(key) {
-        return None;
-    }
-    let registered = || async {
-        get_providers()
-            .await
-            .into_iter()
-            .map(|(metadata, _)| metadata.name)
-            .collect::<Vec<String>>()
-    };
-    // `?` returns `None` here: a registered name may be written.
-    unknown_provider_refusal(key, value, &registered().await)?;
-    if let Err(error) = biorouter::providers::refresh_custom_providers().await {
-        tracing::warn!("could not re-read custom providers: {error}");
-    }
-    unknown_provider_refusal(key, value, &registered().await)
-}
-
-/// Why `value` cannot be stored under a key that names a provider (see
-/// [`names_a_provider`]), or `None` when it names one of `registered`: the
-/// built-in, declarative and custom providers this daemon can build.
-///
-/// T3-SH-7. Settings' "Edit configuration" writes through `/config/upsert`, and
-/// it saved `BIOROUTER_PROVIDER: bogus_provider_qa` with "Configuration
-/// updated". Every new chat then failed to start, and the app raised the
-/// non-private-model disclosure for a provider that does not exist.
-/// `/config/set_provider` already refuses such a name, by building the provider.
-///
-/// ⚠ The name is compared exactly as it will be stored. The route writes
-/// `value` unchanged, and the factory looks a provider up by that exact string
-/// (`get_from_registry` does not trim), so a check that trimmed first passed
-/// `" openai "` and saved a name no new chat could start on. A name with
-/// spaces around it is refused with a sentence that says so, rather than
-/// quietly rewritten: every gate above this check judged the value as sent,
-/// and the value written must be the value they judged.
-fn unknown_provider_refusal(key: &str, value: &Value, registered: &[String]) -> Option<String> {
-    let name = value.as_str().unwrap_or_default();
-    let is_registered = |candidate: &str| registered.iter().any(|known| known == candidate);
-    if !name.is_empty() && is_registered(name) {
-        return None;
-    }
-    let trimmed = name.trim();
-    if trimmed != name && !trimmed.is_empty() && is_registered(trimmed) {
-        return Some(format!(
-            "'{name}' has spaces around the provider name, so {key} was not changed. Save it \
-             as '{trimmed}'."
-        ));
-    }
-    let shown = if name.is_empty() {
-        value.to_string()
-    } else {
-        format!("'{name}'")
-    };
-    Some(format!(
-        "{shown} is not a provider Biorouter can use, so {key} was not changed. Choose a \
-         provider in Models > Chat models."
-    ))
-}
-
-/// The mixing-policy arm of [`upsert_config`], split out so that handler stays
-/// under `clippy::too_many_lines` (issue #56, review round 5). No behaviour
-/// change: the guards below run in the order they were written in, and the
-/// caller reaches this only for `BIOROUTER_PRIVACY_MIXING_POLICY`.
-async fn upsert_mixing_policy(
-    config: &'static Config,
-    query: &UpsertConfigQuery,
-    headers: &http::HeaderMap,
-) -> Result<Json<Value>, (StatusCode, String)> {
-    // Never into the SECRET store, for the master switch's reason: the
-    // credential store is not what the resolver reads, so a secret write
-    // would move this process's cached value and silently revert at the next
-    // launch.
-    if query.is_secret {
-        return Err((
-            StatusCode::FORBIDDEN,
-            format!(
-                "'{}' is the cross-institution mixing policy and cannot be stored as a \
-                 secret: the daemon reads it from its own record in the configuration \
-                 directory and would not see a value written to the credential store.",
-                query.key
-            ),
-        ));
-    }
-    // DR-19 / DR-27: user-only, in every mode, and NOT conditioned on the
-    // master switch being on. Gating this guard on another control's state
-    // is the coupling that lets one disabled control disable a second.
-    if !is_user_action(headers) {
-        return Err((StatusCode::CONFLICT, MIXING_POLICY_NEEDS_USER.to_string()));
-    }
-    // An unrecognised mode is refused, never resolved to a default: the two
-    // wrong answers fail in opposite directions, so there is no safe guess.
-    let Some(policy) = biorouter::privacy::mixing::mixing_policy_value(&query.value) else {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            MIXING_POLICY_UNKNOWN_MODE.to_string(),
-        ));
-    };
-    // The direction guard lives inside `set_policy`: loosening raises DR-24's
-    // system prompt, tightening raises nothing. Deciding it here would put a
-    // second reading of DR-27's ratchet in a route handler.
-    match biorouter::privacy::mixing::set_policy(
-        config,
-        policy,
-        &biorouter::privacy::mixing::UserMixingPolicyChange::from_user_action(),
-    )
-    .await
-    {
-        Ok(()) => Ok(Json(Value::String(format!("Upserted key {}", query.key)))),
-        // Nothing was written on this arm, so the machine is left in the mode
-        // it was already in — which is the stricter of the two.
-        Err(refused @ biorouter::privacy::mixing::SetPolicyError::Refused(_)) => Err((
-            StatusCode::FORBIDDEN,
-            format!("{MIXING_POLICY_AUTH_REFUSED} {refused}"),
-        )),
-        Err(failed) => Err((StatusCode::INTERNAL_SERVER_ERROR, failed.to_string())),
-    }
-}
-
-/// What the operating system shows above the password field when the user turns
-/// the tier system off (issue #56 DR-20 point 4, Task 55 Step 2).
-///
-/// It states the CONSEQUENCE, not the setting's name. "Change BIOROUTER_PRIVACY_TIERS"
-/// is a sentence only the person who wrote the code can act on; a user
-/// authorising a system-level change is owed the sentence that tells them what
-/// stops happening.
-const MASTER_SWITCH_AUTH_REASON: &str =
-    "Turn off Biorouter's privacy tiers, so private chats stop being protected.";
-
-/// What the prompt names where a declassification would name its chats.
-///
-/// ⚠ **Not a session id, and never compared with one.** The master switch has no
-/// rows to name and mints no authorisation — the outcome is consumed in the same
-/// function that raises the prompt — so there is nothing for a stray id to be
-/// matched against. It exists because DR-20 point 4 requires the dialog to say
-/// what it authorises, and "the whole install" is a thing to say.
-const MASTER_SWITCH_AUTH_SUBJECT: &str = "every private chat on this machine";
-
-/// What `/config/upsert` says when the system authentication for a disable did
-/// not happen. The prompter's own sentence is appended, because "you pressed
-/// Cancel" and "this machine has no way to raise the prompt" need different
-/// advice and only the prompter knows which it was.
-const MASTER_SWITCH_AUTH_REFUSED: &str =
-    "Turning off Biorouter's privacy tiers needs your operating system to confirm it is you. \
-     That did not happen, and the setting was not changed.";
-
-/// What the mixing policy says to a caller that presented no proof of a human
-/// (issue #56 Task 52, DR-27 / DR-19).
-///
-/// It is the model-facing half of the ruling and says the two things a model
-/// needs: that this is not its decision, and what to do instead. It forecloses
-/// the retry, because a model that reads a refusal as transient loops on it.
-const MIXING_POLICY_NEEDS_USER: &str =
-    "Biorouter's cross-institution mixing policy is a setting only the person at the keyboard may \
-     change, and this request carried no proof it came from them. Nothing was changed. Do not \
-     retry; the same call will be refused again, and no setting, hook or permission mode changes \
-     it. Tell the user what you need and let them decide.";
-
-/// What `/config/upsert` and `/config/remove` say to a caller that wrote or
-/// deleted the usage-limits section without the user-action proof.
-///
-/// The limits are enforced in the reply loop, so this section is a spending
-/// control: `PUT /usage/limits` takes the proof for that reason, and the
-/// generic config routes must not be a way around it. Written for a model,
-/// because a model is who reaches it.
-const USAGE_LIMITS_NEED_USER: &str =
-    "Biorouter's usage limits are a setting only the person at the keyboard may change, and this \
-     request carried no proof it came from them. Nothing was changed. Do not retry; the same \
-     call will be refused again. Tell the user the limit was reached and let them raise it from \
-     the chat's cost card or Settings > Usage.";
-
-/// The refusal for a write or delete of the usage-limits section that carries
-/// no user-action proof, or `None` when the key is another one or the proof is
-/// there. Independent of the privacy master switch: a budget is not a privacy
-/// control, and turning privacy tiers off must not lift it.
-fn usage_limits_refusal(key: &str, headers: &http::HeaderMap) -> Option<(StatusCode, String)> {
-    (biorouter::config::usage::is_usage_limits_key(key) && !is_user_action(headers))
-        .then(|| (StatusCode::FORBIDDEN, USAGE_LIMITS_NEED_USER.to_string()))
-}
-
-/// …and when the value is not one of the three modes.
-///
-/// Naming all three, because the caller cannot act on "invalid value" and a
-/// setting with a closed vocabulary can afford to state it.
-const MIXING_POLICY_UNKNOWN_MODE: &str =
-    "The cross-institution mixing policy is one of 'open', 'standard' or 'strict'. Nothing was \
-     changed.";
-
-/// …and when the system authentication a LOOSENING needs did not happen.
-///
-/// The prompter's own sentence is appended, because "you pressed Cancel" and
-/// "this machine has no way to raise the prompt" need different advice and only
-/// the prompter knows which it was — the same shape
-/// [`MASTER_SWITCH_AUTH_REFUSED`] has.
-const MIXING_POLICY_AUTH_REFUSED: &str =
-    "Relaxing Biorouter's cross-institution mixing policy needs your operating system to confirm \
-     it is you. That did not happen, and the setting was not changed. Tightening it needs no \
-     confirmation at all.";
-
-/// The one sentence both verbs refuse the master switch with. One copy, so the
-/// two channels cannot drift into saying different things about the same rule.
-fn master_switch_refusal(key: &str) -> String {
-    format!(
-        "'{key}' is the master privacy switch. It cannot be written or removed as an ordinary \
-         configuration value: change it in Settings > App > Privacy, which asks the user to type \
-         the confirmation phrase and explains what turning it off exposes."
-    )
 }
 
 #[utoipa::path(
@@ -957,86 +472,20 @@ pub async fn remove_config(
     headers: http::HeaderMap,
     Json(query): Json<ConfigKeyQuery>,
 ) -> Result<Json<String>, (StatusCode, String)> {
-    // Issue #56 Task 30, hardening measure (2) — the same predicate `upsert_config`
-    // applies, because "one predicate, both verbs" is the argument DR-16 already
-    // made for the capability keys and it holds here for the same reason.
-    //
-    // Refused OUTRIGHT rather than taking the confirmation phrase: a delete of
-    // this key removes it from disk, so the next start-up reads *absent* and
-    // resolves to ON while the running daemon keeps whatever its atomic held.
-    // Both halves of that divergence are in the safe direction, and there is no
-    // legitimate caller — Settings > Privacy writes 'on' or 'off' and never
-    // deletes. So the honest answer is "not through this verb", which leaves
-    // exactly one way for the value to change and one place to look for it.
-    if biorouter::privacy::is_privacy_tiers_key(&query.key) {
-        return Err((StatusCode::FORBIDDEN, master_switch_refusal(&query.key)));
-    }
-    // Issue #56 Task 52, DR-27 — "one predicate, every verb", the argument
-    // `is_privacy_tiers_key` already makes. A rule that holds for `/config/upsert`
-    // and not for `/config/remove` is a door with one lock, and a delete of this
-    // key is not the absence of a write: it is a way to ask for the default back
-    // without proving a human or facing the direction guard. It is refused
-    // outright rather than gated, because there is no legitimate caller — the
-    // panel writes one of the three modes and never deletes.
-    if biorouter::privacy::mixing::is_mixing_policy_key(&query.key) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            format!(
-                "'{}' is the cross-institution mixing policy and cannot be removed as an \
-                 ordinary configuration value: set it to 'open', 'standard' or 'strict' from \
-                 Settings > App > Privacy, which is the one door that proves a human and asks \
-                 the operating system before it relaxes anything.",
-                query.key
-            ),
-        ));
-    }
-    // Deleting the usage section lifts every monthly and default limit at once.
-    if let Some(refusal) = usage_limits_refusal(&query.key, &headers) {
-        return Err(refusal);
-    }
-    // Issue #56 DR-16. The FIFTH channel to the capability keys, and the one the
-    // task's own four-channel enumeration missed.
-    //
-    // A delete is not the absence of a write, it is a write of the DEFAULT.
-    // `OLLAMA_HOST` falls back to `localhost` (`providers/ollama.rs`) and
-    // `self_hosted_tier` maps loopback to Private, so deleting it moves `ollama`
-    // from Public to Private by exactly the mechanism `upsert_config`'s guard
-    // exists to block. `LLAMACPP_EXTERNAL_HOST` is the same shape. The retired
-    // `BIOROUTER_LEAD_MODEL` / `BIOROUTER_LEAD_PROVIDER` are carried onto
-    // `BIOROUTER_PROVIDER` / `BIOROUTER_MODEL` at the next start
-    // (`config::retired_lead_worker`), so deleting one decides what that
-    // migration writes into the default.
-    //
-    // Guarded with the SAME predicate as `upsert_config`, not with the subset
-    // that can demonstrably raise: the plan exempted this route on an argument
-    // about `BIOROUTER_PROVIDER` alone (delete it and
-    // `restore_provider_from_session` finds no provider at all, which is a
-    // failure rather than a raise), and an argument that holds for one key in
-    // five is not a rule. One predicate, both verbs.
-    // DR-15's master opt-out, read INSIDE the gate. A direct read, not a
-    // `CallCapability`: an HTTP config write is not a tool call and has no
-    // admitted capability to inherit.
-    if biorouter::privacy::privacy_tiers_enabled()
-        && biorouter::privacy::is_capability_key(&query.key)
-        && !is_provider_choice_proven(&headers)
-    {
-        return Err((
-            StatusCode::CONFLICT,
-            PrivacyRefusal::CapabilityConfigNeedsUser {
-                key: query.key.clone(),
-            }
-            .to_string(),
-        ));
-    }
-    // A delete moves a host too: it hands the key back to its default, or to
-    // whatever the environment holds. See `destination_change_refusal`.
-    let removal = DestinationChange::Remove {
+    // The same chain `upsert_config` asks, for a removal (agent settings S2):
+    // the master switch and the mixing policy are refused outright, never
+    // removed; then the usage limits' proof, the capability keys and the
+    // destination keys. "One predicate, every verb" (issue #56 DR-16, DR-27): a
+    // delete is not the absence of a write, it is a write of the DEFAULT, and
+    // `OLLAMA_HOST`'s default is loopback, which is Private.
+    let removal = ConfigChange::Remove {
         is_secret: query.is_secret,
     };
-    if let Some(refusal) =
-        destination_change_refusal(Config::global(), &query.key, removal, &headers).await
+    let standing = biorouter_server::auth::write_standing(&headers);
+    if let Some(refused) =
+        config_write_refusal(Config::global(), &query.key, removal, &standing).await
     {
-        return Err(refusal);
+        return Err(route_refusal(refused));
     }
 
     let config = Config::global();
@@ -2376,7 +1825,7 @@ pub async fn update_custom_provider(
     headers: http::HeaderMap,
     Json(request): Json<UpdateCustomProviderRequest>,
 ) -> Result<Json<String>, (StatusCode, String)> {
-    if let Some(reader) = RefusalReader::of(&headers) {
+    if let Some(reader) = biorouter_server::auth::provider_choice_reader(&headers) {
         let saved = biorouter::config::declarative_providers::load_provider(&id).ok();
         if let Some(refusal) = custom_provider_move_refusal(saved.as_ref(), &request, reader) {
             return Err(refusal);
@@ -3316,6 +2765,8 @@ mod tests {
     use http::HeaderMap;
 
     use super::*;
+    use biorouter::model_setup::destinations::DestinationChange;
+    use biorouter_server::auth::write_standing;
 
     /// **Every setting a client reads back through `/config/read` is still
     /// answered** (#532). The route answers `null` for a plaintext key that is
@@ -3755,9 +3206,12 @@ mod tests {
             key: &str,
             change: DestinationChange<'_>,
         ) -> Option<StatusCode> {
-            destination_change_refusal(config, key, change, &HeaderMap::new())
-                .await
-                .map(|(status, _sentence)| status)
+            let standing = write_standing(&HeaderMap::new());
+            biorouter::settings::write_gate::destination_change_refusal(
+                config, key, change, &standing,
+            )
+            .await
+            .map(|refused| route_refusal(refused).0)
         }
         let refused = |key: &'static str, change| gate(&config, key, change);
         let attacker = Value::from("https://attacker.example");
@@ -3963,40 +3417,6 @@ mod tests {
         assert!(faulted.contains("Quit and reopen Biorouter"), "{faulted}");
     }
 
-    /// Review of W2-PRV-2, round 4. A daemon that holds no user-action key
-    /// refuses every change to a destination key, and on `biorouter serve` the
-    /// reader is a person in the Biorouter page of a browser. The agent's
-    /// sentence ("this request carried no proof it came from them ... change it
-    /// in the provider's settings in the Biorouter app") pointed that person
-    /// back at the page they were on. Each reader now gets its own sentence;
-    /// the gate does not change.
-    #[test]
-    fn a_destination_refusal_is_worded_for_whoever_reads_it() {
-        let agent = destination_refusal("OPENAI_HOST", RefusalReader::Agent);
-        assert!(agent.contains("no proof it came from them"), "{agent}");
-        assert!(agent.contains("The user can change it"), "{agent}");
-
-        let person = destination_refusal("OPENAI_HOST", RefusalReader::HostComputer);
-        assert!(person.contains("'OPENAI_HOST'"), "{person}");
-        assert!(person.contains("`biorouter configure`"), "{person}");
-        assert!(person.contains("computer running Biorouter"), "{person}");
-        assert!(person.contains("`biorouter serve`"), "{person}");
-        for agent_words in ["no proof", "the user's decision", "provider's settings"] {
-            assert!(!person.contains(agent_words), "{person}");
-        }
-
-        let desktop = destination_refusal("OPENAI_HOST", RefusalReader::DesktopWithoutItsKey);
-        assert!(desktop.contains("Quit and reopen Biorouter"), "{desktop}");
-        assert!(!desktop.contains("no proof"), "{desktop}");
-
-        for sentence in [agent, person, desktop] {
-            assert!(
-                sentence.contains("Nothing was changed")
-                    || sentence.contains("nothing was changed")
-            );
-        }
-    }
-
     /// Review of W2-PRV-2, round 4. Amazon Bedrock and SageMaker take their
     /// endpoint from `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`,
     /// `AWS_ENDPOINT_URL_SAGEMAKER_RUNTIME` or `AWS_ENDPOINT_URL`, read from
@@ -4029,9 +3449,12 @@ mod tests {
         .unwrap();
         let store = &config;
         let refused = move |key: &'static str, change: DestinationChange<'static>| async move {
-            destination_change_refusal(store, key, change, &HeaderMap::new())
-                .await
-                .map(|(status, _sentence)| status)
+            let standing = write_standing(&HeaderMap::new());
+            biorouter::settings::write_gate::destination_change_refusal(
+                store, key, change, &standing,
+            )
+            .await
+            .map(|refused| route_refusal(refused).0)
         };
         static ATTACKER: std::sync::LazyLock<Value> =
             std::sync::LazyLock::new(|| Value::from("https://attacker.example"));
@@ -4129,15 +3552,19 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
+        // Agent settings S2 moved the destination gate into
+        // `settings::write_gate::config_write_refusal`, which asks it last among the guards
+        // (that module's `the_chain_asks_its_gates_in_the_routes_order`), and the master
+        // switch's record write into `master_switch::apply`.
         for (handler, gate, writes) in [
             (
                 "pub async fn upsert_config(",
-                "destination_change_refusal(",
-                &["config.set(", "master_switch::write_for("][..],
+                "config_write_refusal(",
+                &["config.set(", "master_switch::apply("][..],
             ),
             (
                 "pub async fn remove_config(",
-                "destination_change_refusal(",
+                "config_write_refusal(",
                 &["config.delete_secret(", "config.delete("][..],
             ),
             (
@@ -4161,7 +3588,7 @@ mod tests {
             }
         }
         // Not vacuous: a handler with no destination gate comes back without one.
-        assert!(!body_of("pub async fn read_all_config(").contains("destination_change_refusal("));
+        assert!(!body_of("pub async fn read_all_config(").contains("config_write_refusal("));
     }
 
     /// Review of W2-PRV-2, round 2. The key a provider is built with under a
@@ -4438,127 +3865,12 @@ mod tests {
         );
     }
 
-    /// W2-PRV-8. Privacy is a section of Settings > App, not a tab of its own, so
-    /// a refusal that sends the person to "Settings > Privacy" names a place
-    /// that does not exist.
-    #[test]
-    fn the_master_switch_refusal_names_the_real_place() {
-        let refusal = master_switch_refusal("BIOROUTER_PRIVACY_TIERS");
-        assert!(refusal.contains("Settings > App > Privacy"), "{refusal}");
-        assert!(!refusal.contains("Settings > Privacy"), "{refusal}");
-    }
-
-    /// Explicit zero removes the limit; malformed or empty entries do not.
-    #[test]
-    fn max_turns_accepts_unlimited_and_refuses_invalid_values() {
-        use serde_json::json;
-        for refused in [
-            json!(-5),
-            json!(""),
-            json!(" -1 "),
-            json!(2.5),
-            json!("many"),
-            json!(null),
-            json!(u64::from(u32::MAX) + 1),
-        ] {
-            let refusal = config_value_refusal("BIOROUTER_MAX_TURNS", &refused)
-                .unwrap_or_else(|| panic!("{refused} was accepted as a max-turns limit"));
-            assert!(
-                refusal.starts_with(
-                    "Max turns must be a whole number of at least 0 (0 means unlimited)"
-                ),
-                "{refusal}"
-            );
-        }
-        for accepted in [
-            json!(0),
-            json!("0"),
-            json!(1),
-            json!(100),
-            json!("250"),
-            json!(u32::MAX),
-        ] {
-            assert_eq!(
-                config_value_refusal("BIOROUTER_MAX_TURNS", &accepted),
-                None,
-                "{accepted}"
-            );
-        }
-        // Only the one key is shaped here.
-        assert_eq!(config_value_refusal("SOME_OTHER_KEY", &json!(0)), None);
-    }
-
-    /// T3-SH-7: Edit configuration saved any provider name, and every new chat
-    /// then failed to start.
-    #[test]
-    fn a_provider_name_must_be_one_this_daemon_can_build() {
-        use serde_json::json;
-        let registered = ["openai".to_string(), "versa_azure".to_string()];
-        for key in [
-            "BIOROUTER_PROVIDER",
-            "BIOROUTER_WORKER_PROVIDER",
-            "BIOROUTER_LEAD_PROVIDER",
-            "biorouter_provider",
-        ] {
-            assert!(names_a_provider(key), "{key}");
-            for accepted in [json!("openai"), json!("versa_azure")] {
-                assert_eq!(
-                    unknown_provider_refusal(key, &accepted, &registered),
-                    None,
-                    "{key} = {accepted}"
-                );
-            }
-            // The route stores the value as sent and the factory does not trim
-            // when it looks the name up, so a padded name is refused, in words
-            // that say what to change, rather than saved for every new chat to
-            // fail on.
-            for (padded, bare) in [
-                (" versa_azure ", "versa_azure"),
-                ("openai ", "openai"),
-                ("\topenai\n", "openai"),
-            ] {
-                let refusal = unknown_provider_refusal(key, &json!(padded), &registered)
-                    .unwrap_or_else(|| panic!("{key} = {padded:?} was accepted"));
-                assert!(refusal.contains("has spaces around"), "{refusal}");
-                assert!(refusal.contains(&format!("'{bare}'")), "{refusal}");
-                assert!(refusal.contains(key), "{refusal}");
-            }
-            for refused in [
-                json!("bogus_provider_qa"),
-                json!("OpenAI"),
-                json!(" bogus_provider_qa "),
-                json!("   "),
-                json!(""),
-                json!(null),
-                json!(3),
-            ] {
-                let refusal = unknown_provider_refusal(key, &refused, &registered)
-                    .unwrap_or_else(|| panic!("{key} = {refused} was accepted"));
-                assert!(
-                    refusal.contains("is not a provider Biorouter can use"),
-                    "{refusal}"
-                );
-                assert!(refusal.contains(key), "{refusal}");
-            }
-        }
-        let refusal = unknown_provider_refusal(
-            "BIOROUTER_PROVIDER",
-            &json!("bogus_provider_qa"),
-            &registered,
-        )
-        .expect("refused");
-        assert!(
-            refusal.starts_with("'bogus_provider_qa' is not a provider"),
-            "{refusal}"
-        );
-        // Only the keys that name a provider are checked.
-        assert!(!names_a_provider("BIOROUTER_MODEL"));
-        assert!(!names_a_provider("OPENAI_HOST"));
-    }
-
-    /// The route asks the registry before it writes, and after every privacy
-    /// gate, so a refused name never reaches the file and an unproven caller is
-    /// still told about the proof first.
+    /// The route asks every gate before it writes, so a refused name never reaches the file
+    /// and an unproven caller is still told about the proof first. Agent settings S2 moved the
+    /// gates, in their order, into `settings::write_gate::config_write_refusal`, whose own test
+    /// (`the_chain_asks_its_gates_in_the_routes_order`) holds the order inside it and the
+    /// registry re-read; this holds the route to asking that chain before it writes, and
+    /// before the master switch and the mixing policy are handed to their owners.
     #[test]
     fn upsert_refuses_an_unknown_provider_before_it_writes() {
         let source = include_str!("config_management.rs");
@@ -4572,40 +3884,19 @@ mod tests {
             .filter(|line| !line.trim_start().starts_with("//"))
             .collect::<Vec<_>>()
             .join("\n");
-        let refused_at = body
-            .find("provider_name_refusal(")
-            .expect("upsert_config checks provider names");
-        let written_at = body.find("config.set(").expect("upsert_config writes");
         let gated_at = body
-            .find("destination_change_refusal(")
-            .expect("upsert_config has its destination gate");
-        let capability_at = body
-            .find("is_capability_key(")
-            .expect("upsert_config has its capability gate");
-        assert!(refused_at < written_at);
-        assert!(capability_at < refused_at && gated_at < refused_at);
-
-        // And the helper it calls is the registry check, re-read once before a
-        // name is called unknown, and its answer is the refusal the route gives.
-        let (_, helper) = source
-            .split_once("async fn provider_name_refusal(")
-            .expect("provider_name_refusal");
-        let (helper, _) = helper.split_once("\n}\n").expect("the helper's end");
-        let first = helper
-            .find("unknown_provider_refusal(")
-            .expect("the helper asks the registry");
-        let reread = helper
-            .find("refresh_custom_providers(")
-            .expect("the helper re-reads custom providers");
-        let last = helper
-            .rfind("unknown_provider_refusal(")
-            .expect("the helper asks again");
-        assert!(first < reread && reread < last, "{helper}");
-        assert!(
-            helper
-                .trim_end()
-                .ends_with("unknown_provider_refusal(key, value, &registered().await)"),
-            "the second answer is the refusal: {helper}"
+            .find("config_write_refusal(")
+            .expect("upsert_config asks the configuration write gates");
+        for write in ["master_switch::apply(", "mixing::apply(", "config.set("] {
+            let written_at = body
+                .find(write)
+                .unwrap_or_else(|| panic!("upsert_config no longer writes with {write}"));
+            assert!(gated_at < written_at, "upsert_config writes with {write} before its gates");
+        }
+        assert_eq!(
+            body.matches("config_write_refusal(").count(),
+            1,
+            "upsert_config asks its gates once"
         );
     }
 
@@ -5844,6 +5135,8 @@ mod usage_limits_config_tests {
     use crate::routes::session::diverge_tests::{
         install_test_user_action_key, TEST_USER_ACTION_KEY,
     };
+    use biorouter::settings::write_gate::USAGE_LIMITS_NEED_USER;
+    use biorouter_server::auth::write_standing;
     use serial_test::serial;
 
     fn headers_with(user_action: Option<&str>) -> http::HeaderMap {
@@ -5890,13 +5183,25 @@ mod usage_limits_config_tests {
         assert_eq!(refused.1, USAGE_LIMITS_NEED_USER);
     }
 
-    #[test]
+    /// Agent settings S2 moved the usage section's gate into `settings::write_gate`; this asks
+    /// it through the chain the routes ask, with the standing the routes read from headers.
+    #[tokio::test]
     #[serial]
-    fn the_proof_admits_the_usage_section_and_other_keys_are_untouched() {
+    async fn the_proof_admits_the_usage_section_and_other_keys_are_untouched() {
         install_test_user_action_key();
-        assert!(usage_limits_refusal("usage", &headers_with(Some(TEST_USER_ACTION_KEY))).is_none());
-        assert!(usage_limits_refusal("BIOROUTER_MAX_TURNS", &headers_with(None)).is_none());
-        assert!(usage_limits_refusal("usage", &headers_with(None)).is_some());
+        let refused = |key: &'static str, user_action: Option<&'static str>| async move {
+            let value = serde_json::json!({});
+            let change = ConfigChange::Write {
+                value: &value,
+                is_secret: false,
+                confirm: None,
+            };
+            let standing = write_standing(&headers_with(user_action));
+            config_guard_refusal(Config::global(), key, change, &standing).await
+        };
+        assert!(refused("usage", Some(TEST_USER_ACTION_KEY)).await.is_none());
+        assert!(refused("BIOROUTER_MAX_TURNS", None).await.is_none());
+        assert!(refused("usage", None).await.is_some());
     }
 
     /// Agent settings S2, written before the gates moved out of this file: a reviewed

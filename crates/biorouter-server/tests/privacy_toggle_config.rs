@@ -1014,12 +1014,13 @@ fn mixing_upsert(value: &str, is_secret: bool) -> UpsertConfigQuery {
 
 /// **Task 52 gate (5), at the door the user actually reaches.**
 ///
-/// The repo walk in `privacy::mixing` proves the proof-of-user is minted in one
-/// file and once; it cannot see whether that mint sits BEHIND the header check.
-/// Moving `UserMixingPolicyChange::from_user_action()` above the
-/// `is_user_action` guard keeps that audit green and hands every agent the
-/// setting — so the guard is asserted here, behaviourally, along with the three
-/// other ways in that the handler has to refuse.
+/// The repo walk in `privacy::mixing` proves the proof-of-user is minted once,
+/// in `mixing::apply`, after it asks the standing for the person's proof; it
+/// cannot see whether the standing the route hands `apply` is the request's
+/// own. A route that built a proven standing for every caller would keep that
+/// audit green and hand every agent the setting, so the refusal is asserted
+/// here, behaviourally, along with the three other ways in that the handler has
+/// to refuse.
 #[tokio::test]
 #[serial_test::serial]
 async fn the_mixing_policy_is_user_only_and_takes_one_of_exactly_three_modes() {
