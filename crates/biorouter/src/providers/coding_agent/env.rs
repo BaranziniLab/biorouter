@@ -92,7 +92,93 @@ pub const SUBSCRIPTION_DIVERTING_ENV_KEYS: &[&str] = &[
     "AZURE_CLIENT_ID",
     "AZURE_CLIENT_SECRET",
     "AZURE_TENANT_ID",
+    // ---- Claude Code federation and further backends ---------------------
+    // Workload identity federation outranks a claude.ai sign-in, and each of
+    // the rest moves the run onto another backend or another organisation's
+    // billing (research, 2026-12-06).
+    "ANTHROPIC_FEDERATION_RULE_ID",
+    "ANTHROPIC_ORGANIZATION_ID",
+    "ANTHROPIC_IDENTITY_TOKEN",
+    "ANTHROPIC_IDENTITY_TOKEN_FILE",
+    "ANTHROPIC_WORKSPACE_ID",
+    "ANTHROPIC_SERVICE_ACCOUNT_ID",
+    "CLAUDE_CODE_USE_MANTLE",
+    "ANTHROPIC_AWS_API_KEY",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+    // ---- Codex tokens, workload identity and token endpoints ------------
+    // `CODEX_ACCESS_TOKEN` outranks `auth.json`; workload identity replaces
+    // the stored sign-in; the rest redirect the token endpoints or hand the
+    // child another account's token.
+    "CODEX_ACCESS_TOKEN",
+    "OPENAI_FEDERATION_RULE_ID",
+    "OPENAI_IDENTITY_TOKEN_FILE",
+    "OPENAI_IDENTITY_TOKEN_SOURCE",
+    "OPENAI_SPIFFE_AUDIENCE",
+    "OPENAI_SPIFFE_ID",
+    "SPIFFE_ENDPOINT_SOCKET",
+    "CODEX_GITHUB_PERSONAL_ACCESS_TOKEN",
+    "CODEX_CONNECTORS_TOKEN",
+    "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+    "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+    "CODEX_APP_SERVER_LOGIN_ISSUER",
+    "CODEX_APP_SERVER_CHATGPT_BASE_URL",
 ];
+
+/// Families of diverting variables named by a prefix and a suffix: every
+/// `CLAUDE_CODE_SKIP_*_AUTH` (each skips the sign-in of one backend) and every
+/// `CODEX_AGENT_IDENTITY_*` (workload identity). A fixed list cannot name them,
+/// so the scrub walks the environment for them.
+pub const SUBSCRIPTION_DIVERTING_ENV_FAMILIES: &[(&str, &str)] =
+    &[("CLAUDE_CODE_SKIP_", "_AUTH"), ("CODEX_AGENT_IDENTITY_", "")];
+
+/// Variables an account's Claude Code child must never inherit: each one
+/// outranks the login in the account's folder, or moves the folder that keys
+/// its Keychain item (`CLAUDE_SECURESTORAGE_CONFIG_DIR`: set in the daemon's
+/// environment, every account would read one item and show one account).
+pub const CLAUDE_ACCOUNT_ENV_KEYS: &[&str] = &[
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "ANTHROPIC_PROFILE",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+    "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+    "CLAUDE_CODE_OAUTH_SCOPES",
+    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+    "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+    "ANTHROPIC_API_KEY_FILE_DESCRIPTOR",
+    "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+];
+
+/// Variables an account's Codex child must never inherit: `CODEX_SQLITE_HOME`
+/// would move this account's state into another folder.
+pub const CODEX_ACCOUNT_ENV_KEYS: &[&str] = &["CODEX_SQLITE_HOME"];
+
+/// Whether `name` is a diverting variable, compared with case folded when
+/// `fold_case` (Windows, where variable names ignore case). Platform neutral so
+/// both comparisons are tested everywhere; [`is_diverting_name`] picks one.
+pub fn diverting_name(name: &str, fold_case: bool) -> bool {
+    let owned;
+    let name = if fold_case {
+        owned = name.to_ascii_uppercase();
+        owned.as_str()
+    } else {
+        name
+    };
+    SUBSCRIPTION_DIVERTING_ENV_KEYS.contains(&name)
+        || SUBSCRIPTION_DIVERTING_ENV_FAMILIES
+            .iter()
+            .any(|(prefix, suffix)| {
+                name.len() > prefix.len() + suffix.len()
+                    && name.starts_with(prefix)
+                    && name.ends_with(suffix)
+            })
+}
+
+/// [`diverting_name`] as this platform compares variable names.
+pub fn is_diverting_name(name: &std::ffi::OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|name| diverting_name(name, cfg!(windows)))
+}
 
 /// Remove every credential that could divert this child off the subscription.
 ///
@@ -102,6 +188,23 @@ pub const SUBSCRIPTION_DIVERTING_ENV_KEYS: &[&str] = &[
 pub fn scrub_diverting_credentials(command: &mut Command) -> &mut Command {
     for key in SUBSCRIPTION_DIVERTING_ENV_KEYS {
         command.env_remove(key);
+    }
+    // The families have no fixed names, so the inherited environment and
+    // whatever the caller set on the command are walked for them. On Windows
+    // the comparison folds case, so `Codex_Access_Token` goes too.
+    let mut walked: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .filter(|name| is_diverting_name(name))
+        .collect();
+    walked.extend(
+        command
+            .as_std()
+            .get_envs()
+            .filter(|(name, value)| value.is_some() && is_diverting_name(name))
+            .map(|(name, _)| name.to_os_string()),
+    );
+    for name in walked {
+        command.env_remove(name);
     }
     command
 }
@@ -127,28 +230,60 @@ pub fn configure_subscription_child(command: &mut Command) -> &mut Command {
     command
 }
 
+/// Point a child at one account's own folder, and remove every variable that
+/// would let it sign in as another account.
+///
+/// ⚠ This and [`select_main_codex_throwaway`] are the only places
+/// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are set (`config_dirs_are_set_only_in_env_rs`),
+/// so one function decides which folder a child reads.
 pub(crate) fn select_native_profile(command: &mut Command, kind: CodingAgentKind, home: &Path) {
     match kind {
         CodingAgentKind::ClaudeCode => {
-            command
-                .env("CLAUDE_CONFIG_DIR", home)
-                .env_remove("ANTHROPIC_CUSTOM_HEADERS")
-                .env_remove("ANTHROPIC_PROFILE")
-                .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
-                .env_remove("CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR")
-                .env_remove("CLAUDE_CODE_OAUTH_REFRESH_TOKEN")
-                .env_remove("CLAUDE_CODE_OAUTH_SCOPES")
-                .env_remove("CLAUDE_CODE_SESSION_ACCESS_TOKEN")
-                .env_remove("CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR")
-                .env_remove("ANTHROPIC_API_KEY_FILE_DESCRIPTOR");
+            command.env("CLAUDE_CONFIG_DIR", home);
+            for key in CLAUDE_ACCOUNT_ENV_KEYS {
+                command.env_remove(key);
+            }
+            // A Console or federation profile in `~/.config/anthropic` must not
+            // sign in a folder that should read signed out, so the child reads
+            // an empty folder inside the account's own.
+            command.env("ANTHROPIC_CONFIG_DIR", anthropic_config_dir(home));
         }
         CodingAgentKind::Codex => {
+            command.env("CODEX_HOME", home);
+            for key in CODEX_ACCOUNT_ENV_KEYS {
+                command.env_remove(key);
+            }
             command
-                .env("CODEX_HOME", home)
                 .arg("-c")
                 .arg(r#"cli_auth_credentials_store="file""#);
         }
     }
+}
+
+/// The main Codex account's turn: `CODEX_HOME` names the throwaway folder that
+/// links only the person's own `auth.json`. Only ever given a throwaway folder.
+pub(crate) fn select_main_codex_throwaway(command: &mut Command, throwaway: &Path) {
+    command.env("CODEX_HOME", throwaway);
+}
+
+/// `<account folder>/anthropic`, created empty (owner only) when it is missing.
+/// A failure to create it still names it, so the child never falls back to the
+/// person's own `~/.config/anthropic`.
+pub fn anthropic_config_dir(home: &Path) -> std::path::PathBuf {
+    let dir = home.join("anthropic");
+    if !dir.is_dir() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        if let Err(error) = builder.create(&dir) {
+            tracing::warn!(%error, "could not create the account's Anthropic profile folder");
+        }
+    }
+    dir
 }
 
 #[cfg(test)]
@@ -260,5 +395,286 @@ mod tests {
                 "{removed} must not reach a coding-agent child"
             );
         }
+    }
+
+    fn env_map(cmd: &Command) -> Vec<(String, Option<String>)> {
+        cmd.as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect()
+    }
+
+    fn removed(envs: &[(String, Option<String>)], name: &str) -> bool {
+        envs.iter().any(|(k, v)| k == name && v.is_none())
+    }
+
+    fn value<'a>(envs: &'a [(String, Option<String>)], name: &str) -> Option<&'a str> {
+        envs.iter()
+            .find(|(k, _)| k == name)
+            .and_then(|(_, v)| v.as_deref())
+    }
+
+    /// Every variable the vendor research named (receipts/profiles, 2026-12-06),
+    /// each in a scrub list: the common one, a family, or an account's own.
+    #[test]
+    fn every_researched_variable_is_in_a_scrub_list() {
+        let researched = [
+            "ANTHROPIC_CUSTOM_HEADERS",
+            "ANTHROPIC_PROFILE",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+            "CLAUDE_CODE_OAUTH_REFRESH_TOKEN",
+            "CLAUDE_CODE_OAUTH_SCOPES",
+            "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+            "CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR",
+            "ANTHROPIC_API_KEY_FILE_DESCRIPTOR",
+            "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+            "ANTHROPIC_FEDERATION_RULE_ID",
+            "ANTHROPIC_ORGANIZATION_ID",
+            "ANTHROPIC_IDENTITY_TOKEN",
+            "ANTHROPIC_IDENTITY_TOKEN_FILE",
+            "ANTHROPIC_WORKSPACE_ID",
+            "ANTHROPIC_SERVICE_ACCOUNT_ID",
+            "CLAUDE_CODE_USE_MANTLE",
+            "ANTHROPIC_AWS_API_KEY",
+            "ANTHROPIC_FOUNDRY_API_KEY",
+            "ANTHROPIC_FOUNDRY_AUTH_TOKEN",
+            "CLAUDE_CODE_SKIP_BEDROCK_AUTH",
+            "CLAUDE_CODE_SKIP_VERTEX_AUTH",
+            "CLAUDE_CODE_SKIP_FOUNDRY_AUTH",
+            "CODEX_SQLITE_HOME",
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "OPENAI_BASE_URL",
+            "OPENAI_API_BASE",
+            "CODEX_ACCESS_TOKEN",
+            "OPENAI_FEDERATION_RULE_ID",
+            "OPENAI_IDENTITY_TOKEN_FILE",
+            "OPENAI_IDENTITY_TOKEN_SOURCE",
+            "OPENAI_SPIFFE_AUDIENCE",
+            "OPENAI_SPIFFE_ID",
+            "SPIFFE_ENDPOINT_SOCKET",
+            "CODEX_AGENT_IDENTITY_TOKEN",
+            "CODEX_AGENT_IDENTITY_FILE",
+            "CODEX_GITHUB_PERSONAL_ACCESS_TOKEN",
+            "CODEX_CONNECTORS_TOKEN",
+            "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+            "CODEX_REVOKE_TOKEN_URL_OVERRIDE",
+            "CODEX_APP_SERVER_LOGIN_ISSUER",
+            "CODEX_APP_SERVER_CHATGPT_BASE_URL",
+        ];
+        for name in researched {
+            assert!(
+                diverting_name(name, false)
+                    || CLAUDE_ACCOUNT_ENV_KEYS.contains(&name)
+                    || CODEX_ACCOUNT_ENV_KEYS.contains(&name),
+                "{name} is in no scrub list"
+            );
+        }
+    }
+
+    /// The families match by prefix and suffix, and only a whole family name:
+    /// the bare prefix, or a name that only starts like one, is not one.
+    #[test]
+    fn families_match_only_their_own_names() {
+        assert!(diverting_name("CLAUDE_CODE_SKIP_BEDROCK_AUTH", false));
+        assert!(diverting_name("CODEX_AGENT_IDENTITY_TOKEN", false));
+        assert!(!diverting_name("CLAUDE_CODE_SKIP_AUTH", false));
+        assert!(!diverting_name("CLAUDE_CODE_SKIP_BEDROCK", false));
+        assert!(!diverting_name("CODEX_AGENT_IDENTITY_", false));
+        assert!(!diverting_name("CLAUDE_CODE_MAX_OUTPUT_TOKENS", false));
+        assert!(!diverting_name("PATH", false));
+    }
+
+    /// On Windows variable names ignore case, so the comparison folds it there,
+    /// and only there.
+    #[test]
+    fn windows_comparison_folds_case() {
+        for name in [
+            "Codex_Access_Token",
+            "anthropic_api_key",
+            "claude_code_skip_vertex_auth",
+            "Codex_Agent_Identity_File",
+        ] {
+            assert!(diverting_name(name, true), "{name} folded");
+            assert!(!diverting_name(name, false), "{name} exact");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn this_platform_folds_case() {
+        assert!(is_diverting_name(std::ffi::OsStr::new("codex_access_token")));
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn this_platform_compares_exactly() {
+        assert!(!is_diverting_name(std::ffi::OsStr::new("codex_access_token")));
+        assert!(is_diverting_name(std::ffi::OsStr::new("CODEX_ACCESS_TOKEN")));
+    }
+
+    /// A family member set on the command, or inherited from the parent, is
+    /// removed; the walk finds both.
+    #[test]
+    fn family_members_are_removed_from_the_command_and_the_parent() {
+        // A name no other test or process uses, so setting it is harmless.
+        std::env::set_var("CODEX_AGENT_IDENTITY_SCRUB_TEST_ONLY", "parent");
+        let mut cmd = Command::new("printenv");
+        cmd.env("CLAUDE_CODE_SKIP_BEDROCK_AUTH", "1")
+            .env("PATH", "/usr/bin");
+        scrub_diverting_credentials(&mut cmd);
+        std::env::remove_var("CODEX_AGENT_IDENTITY_SCRUB_TEST_ONLY");
+        let envs = env_map(&cmd);
+        assert!(removed(&envs, "CLAUDE_CODE_SKIP_BEDROCK_AUTH"));
+        assert!(removed(&envs, "CODEX_AGENT_IDENTITY_SCRUB_TEST_ONLY"));
+        assert_eq!(value(&envs, "PATH"), Some("/usr/bin"));
+    }
+
+    /// Each new variable, set on the command, is gone from every subscription
+    /// child, main or account, Claude Code or Codex.
+    #[test]
+    fn new_variables_never_reach_any_child() {
+        let home = tempfile::tempdir().unwrap();
+        for kind in [CodingAgentKind::ClaudeCode, CodingAgentKind::Codex] {
+            for account in [false, true] {
+                let mut cmd = Command::new("printenv");
+                for name in [
+                    "ANTHROPIC_FEDERATION_RULE_ID",
+                    "CLAUDE_CODE_USE_MANTLE",
+                    "CODEX_ACCESS_TOKEN",
+                    "SPIFFE_ENDPOINT_SOCKET",
+                    "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+                ] {
+                    cmd.env(name, "would-divert");
+                }
+                if account {
+                    select_native_profile(&mut cmd, kind, home.path());
+                }
+                configure_subscription_child(&mut cmd);
+                let envs = env_map(&cmd);
+                for name in [
+                    "ANTHROPIC_FEDERATION_RULE_ID",
+                    "CLAUDE_CODE_USE_MANTLE",
+                    "CODEX_ACCESS_TOKEN",
+                    "SPIFFE_ENDPOINT_SOCKET",
+                    "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+                ] {
+                    assert!(removed(&envs, name), "{kind:?} account={account}: {name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn anthropic_config_dir_points_inside_the_account() {
+        let home = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new("printenv");
+        cmd.env("CLAUDE_SECURESTORAGE_CONFIG_DIR", "/elsewhere");
+        select_native_profile(&mut cmd, CodingAgentKind::ClaudeCode, home.path());
+        configure_subscription_child(&mut cmd);
+        let envs = env_map(&cmd);
+        let expected = home.path().join("anthropic");
+        assert_eq!(
+            value(&envs, "ANTHROPIC_CONFIG_DIR"),
+            expected.to_str(),
+            "the child reads an empty folder inside the account"
+        );
+        assert!(expected.is_dir(), "the folder is created");
+        assert_eq!(std::fs::read_dir(&expected).unwrap().count(), 0);
+        assert_eq!(
+            value(&envs, "CLAUDE_CONFIG_DIR"),
+            home.path().to_str(),
+            "the account's own folder"
+        );
+        assert!(removed(&envs, "CLAUDE_SECURESTORAGE_CONFIG_DIR"));
+    }
+
+    #[test]
+    fn codex_sqlite_home_is_removed_for_accounts() {
+        let home = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new("printenv");
+        cmd.env("CODEX_SQLITE_HOME", "/elsewhere");
+        select_native_profile(&mut cmd, CodingAgentKind::Codex, home.path());
+        let envs = env_map(&cmd);
+        assert!(removed(&envs, "CODEX_SQLITE_HOME"));
+        assert_eq!(value(&envs, "CODEX_HOME"), home.path().to_str());
+    }
+
+    /// The main account's child is never given an account variable.
+    #[test]
+    fn the_main_codex_child_gets_only_its_throwaway() {
+        let throwaway = tempfile::tempdir().unwrap();
+        let mut cmd = Command::new("printenv");
+        select_main_codex_throwaway(&mut cmd, throwaway.path());
+        configure_subscription_child(&mut cmd);
+        let envs = env_map(&cmd);
+        assert_eq!(value(&envs, "CODEX_HOME"), throwaway.path().to_str());
+        assert!(value(&envs, "CLAUDE_CONFIG_DIR").is_none());
+        assert!(value(&envs, "ANTHROPIC_CONFIG_DIR").is_none());
+    }
+
+    /// Two accounts' children each name only their own folder.
+    #[test]
+    fn two_accounts_children_name_only_their_own_folder() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        for kind in [CodingAgentKind::ClaudeCode, CodingAgentKind::Codex] {
+            let mut first = Command::new("printenv");
+            let mut second = Command::new("printenv");
+            select_native_profile(&mut first, kind, a.path());
+            select_native_profile(&mut second, kind, b.path());
+            for (cmd, own, other) in [(&first, &a, &b), (&second, &b, &a)] {
+                let envs = env_map(cmd);
+                let other = other.path().to_string_lossy().into_owned();
+                assert!(
+                    envs.iter()
+                        .filter_map(|(_, v)| v.as_deref())
+                        .all(|v| !v.starts_with(&other)),
+                    "{kind:?} child names another account's folder"
+                );
+                let var = match kind {
+                    CodingAgentKind::ClaudeCode => "CLAUDE_CONFIG_DIR",
+                    CodingAgentKind::Codex => "CODEX_HOME",
+                };
+                assert_eq!(value(&envs, var), own.path().to_str());
+            }
+        }
+    }
+
+    /// `CLAUDE_CONFIG_DIR` and `CODEX_HOME` are set in this file only, so one
+    /// place decides which folder a child reads.
+    #[test]
+    fn config_dirs_are_set_only_in_env_rs() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut offenders = Vec::new();
+        let mut stack = vec![root];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs")
+                    || path.ends_with("providers/coding_agent/env.rs")
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+                for var in ["CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+                    if compact.contains(&format!(".env(\"{var}\"")) {
+                        offenders.push(format!("{} sets {var}", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(offenders.is_empty(), "{offenders:#?}");
     }
 }

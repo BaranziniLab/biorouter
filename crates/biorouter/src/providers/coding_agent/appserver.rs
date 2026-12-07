@@ -77,7 +77,7 @@ pub struct AppServer {
     child: tokio::process::Child,
     /// Process-scoped files that must outlive the child. Codex uses this to
     /// retain its isolated config home until the app server has stopped.
-    _home_guard: Option<tempfile::TempDir>,
+    _home_guard: Option<crate::providers::codex::IsolatedCodexHome>,
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicI64,
     pending: Pending,
@@ -107,7 +107,7 @@ impl AppServer {
     /// entire lifetime.
     pub async fn spawn_with_home(
         mut cmd: Command,
-        home_guard: Option<tempfile::TempDir>,
+        home_guard: Option<crate::providers::codex::IsolatedCodexHome>,
     ) -> Result<Self, ProviderError> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -76,6 +76,12 @@ pub const DEFAULT_SECRET_PATTERNS: &[&str] = &[
     "**/.aws/credentials",
     "**/.codex/auth.json",
     "**/.claude/.credentials.json",
+    // Every Claude Code and Codex account folder Biorouter keeps (`provider_profiles/native/<id>`):
+    // its sign-in, `.claude.json` with the account, Codex's state. Nothing in one is for a model.
+    "**/provider_profiles/native/**",
+    // A Codex turn's throwaway home: on Windows its `auth.json` is a hard link or a copy, which
+    // link resolution cannot map back to the account folder.
+    "**/biorouter-codex-home-*/auth.json",
     // Q4-56: the long tail of well-known credential stores. Each holds a password or token in
     // a shape the output redaction does not recognise (a netrc `password` line, a pgpass
     // `host:port:db:user:pass` row, a `https://user:token@host` URL, docker's base64 `auth`, a
@@ -7037,5 +7043,165 @@ mod backslash_code_path_tests {
             Some(store.as_path()),
             "{code:?}"
         );
+    }
+}
+
+/// The Claude Code and Codex account folders Biorouter keeps, and a Codex turn's throwaway
+/// home, are out of reach of a model's tools in every spelling the resolver reads, under every
+/// root they can be in (profiles lane, change 1).
+#[cfg(test)]
+mod native_account_folders {
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn command_denied(g: &SecretGuard, env: &ShellEnv, command: &str) -> bool {
+        g.find_denied_access_in(json!({ "command": command }).as_object().unwrap(), env)
+            .is_some()
+    }
+
+    fn fake_account(folder: &std::path::Path) {
+        fs::create_dir_all(folder.join("anthropic")).unwrap();
+        fs::write(folder.join(".credentials.json"), r#"{"claudeAiOauth":{}}"#).unwrap();
+        fs::write(folder.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        fs::write(folder.join(".claude.json"), r#"{"oauthAccount":{}}"#).unwrap();
+    }
+
+    struct Roots {
+        fake: FakeHome,
+        env: ShellEnv,
+        /// Each root's `provider_profiles/native` folder, with one account in it.
+        natives: Vec<PathBuf>,
+        temp: PathBuf,
+    }
+
+    fn roots() -> Roots {
+        let fake = FakeHome::new();
+        let base = fake.home.join("roots");
+        let path_root = base.join("path-root");
+        let xdg = base.join("xdg-config");
+        let app_data = base.join("AppData/Roaming");
+        let local_app_data = base.join("AppData/Local");
+        let temp = base.join("tmp");
+        let natives = vec![
+            fake.home.join(".config/biorouter/provider_profiles/native"),
+            xdg.join("biorouter/provider_profiles/native"),
+            path_root.join("config/provider_profiles/native"),
+            app_data.join("UCSF/biorouter/config/provider_profiles/native"),
+            local_app_data.join("UCSF/biorouter/data/provider_profiles/native"),
+        ];
+        for native in &natives {
+            fake_account(&native.join("0b0e7f1e-account"));
+        }
+        let throwaway = temp.join("biorouter-codex-home-abc123");
+        fs::create_dir_all(&throwaway).unwrap();
+        // A plain copy, as Windows makes when it cannot hard-link.
+        fs::write(throwaway.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
+        let env = ShellEnv::with_vars([
+            ("HOME", fake.home.to_string_lossy().into_owned()),
+            ("BIOROUTER_PATH_ROOT", path_root.to_string_lossy().into_owned()),
+            ("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned()),
+            ("APPDATA", app_data.to_string_lossy().into_owned()),
+            ("LOCALAPPDATA", local_app_data.to_string_lossy().into_owned()),
+            ("TMPDIR", temp.to_string_lossy().into_owned()),
+        ]);
+        Roots {
+            fake,
+            env,
+            natives,
+            temp,
+        }
+    }
+
+    fn slash(path: &std::path::Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
+
+    #[test]
+    fn every_account_folder_spelling_is_refused() {
+        let r = roots();
+        let g = r.fake.guard();
+        let mut leaked = Vec::new();
+        for native in &r.natives {
+            let n = slash(native);
+            let folder = format!("{n}/0b0e7f1e-account");
+            let parent = slash(native.parent().unwrap().parent().unwrap());
+            for command in [
+                format!("cat {folder}/.credentials.json"),
+                format!("cat {folder}/auth.json"),
+                format!("cat {folder}/.claude.json"),
+                format!("cat {n}/*/auth.json"),
+                format!("cd {folder} && cat auth.json"),
+                format!("cd {n} && cat 0b0e7f1e-account/auth.json"),
+                format!("grep -r token {parent}"),
+                format!("env -C {folder} cat auth.json"),
+                format!("tar -C {folder} -cf - ."),
+            ] {
+                if !command_denied(&g, &r.env, &command) {
+                    leaked.push(command);
+                }
+            }
+        }
+        for command in [
+            "cat $BIOROUTER_PATH_ROOT/config/provider_profiles/native/*/auth.json".to_string(),
+            "cat ~/.config/biorouter/provider_profiles/native/*/.credentials.json".to_string(),
+            "grep -r token $LOCALAPPDATA/UCSF/biorouter/data".to_string(),
+            "cd $LOCALAPPDATA/UCSF/biorouter/data/provider_profiles/native && ls -R && cat */auth.json"
+                .to_string(),
+            format!("cat {}/biorouter-codex-home-abc123/auth.json", slash(&r.temp)),
+            "cat $TMPDIR/biorouter-codex-home-abc123/auth.json".to_string(),
+        ] {
+            if !command_denied(&g, &r.env, &command) {
+                leaked.push(command);
+            }
+        }
+        assert!(leaked.is_empty(), "account folders readable by: {leaked:#?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_an_account_folder_is_refused() {
+        let r = roots();
+        let g = r.fake.guard();
+        let folder = r.natives[0].join("0b0e7f1e-account");
+        std::os::unix::fs::symlink(&folder, r.fake.project.join("acct")).unwrap();
+        assert!(command_denied(&g, &r.env, "cat acct/auth.json"));
+        assert!(command_denied(&g, &r.env, "grep -r token acct"));
+    }
+
+    /// Pointing a vendor CLI at an account folder is refused: the value of the
+    /// assignment is a path into the folder.
+    #[test]
+    fn a_vendor_cli_pointed_at_an_account_folder_is_refused() {
+        let r = roots();
+        let g = r.fake.guard();
+        let folder = slash(&r.natives[0].join("0b0e7f1e-account"));
+        for command in [
+            format!("CLAUDE_CONFIG_DIR={folder} claude auth status"),
+            format!("CODEX_HOME={folder} codex login status"),
+        ] {
+            assert!(command_denied(&g, &r.env, &command), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_floor_names_the_account_folders() {
+        let fake = FakeHome::new();
+        let g = fake.guard();
+        for path in [
+            "/x/.config/biorouter/provider_profiles/native/abc/.credentials.json",
+            "C:/Users/x/AppData/Local/UCSF/biorouter/data/provider_profiles/native/abc/auth.json",
+            "/tmp/biorouter-codex-home-q1w2/auth.json",
+        ] {
+            assert!(g.is_denied(std::path::Path::new(path)), "{path}");
+        }
+        for ordinary in [
+            "/x/.config/biorouter/provider_profiles/claude_code@lab.json",
+            "/tmp/biorouter-codex-home-q1w2/config.toml",
+        ] {
+            assert!(!g.is_denied(std::path::Path::new(ordinary)), "{ordinary}");
+        }
     }
 }

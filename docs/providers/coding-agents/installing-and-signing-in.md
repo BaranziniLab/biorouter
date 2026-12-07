@@ -65,6 +65,10 @@ vendor's CLI, where only that CLI reads it:
 > **Note.** On macOS there is no `~/.claude/.credentials.json`, so its absence proves nothing
 > about whether you are signed in. Check with `claude auth status` instead.
 
+Claude Code's store can be moved: with `CLAUDE_CONFIG_DIR` set, it keeps `.credentials.json` in
+that folder, and on macOS names its Keychain item after the folder. Biorouter uses this, and
+Codex's `CODEX_HOME`, to keep each extra account in a folder of its own.
+
 ## Step 3 — pick the provider in BioRouter
 
 Choose **Claude Code** or **Codex** in the model picker (**Switch models**, from the model chip under

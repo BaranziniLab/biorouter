@@ -366,9 +366,22 @@ BioRouter reads neither. It asks each CLI what state the CLI believes it is in.
 | --- | --- | --- |
 | Credential store on macOS | The **Keychain**, service `Claude Code-credentials` | `~/.codex/auth.json` |
 | Credential store elsewhere | `~/.claude/.credentials.json` (Linux and Windows only) | `~/.codex/auth.json` |
-| Override for the store's location | — | `CODEX_HOME` |
+| Override for the store's location | `CLAUDE_CONFIG_DIR`. On macOS it also keys the Keychain item: `Claude Code-credentials-<first 8 hex digits of the SHA-256 of the folder path>` | `CODEX_HOME` |
 | How BioRouter reads the state | `claude auth status`, which emits JSON | Reads **only** the `auth_mode` field of `auth.json`, then cross-checks liveness with `codex login status` |
 | The subscription value | `authMethod` is `claude.ai` | `auth_mode` is `chatgpt` |
+
+A second account of either agent is a folder Biorouter keeps under
+`provider_profiles/native/<account id>`, given to the child as `CLAUDE_CONFIG_DIR` or
+`CODEX_HOME`. Those two variables are set in one file only, `coding_agent/env.rs`, which also
+removes every variable that could let an account's child sign in as another account (the
+federation, workload identity and token-endpoint variables the vendor research found, and
+`CLAUDE_SECURESTORAGE_CONFIG_DIR`). A Claude Code account's child reads an empty
+`<folder>/anthropic` as `ANTHROPIC_CONFIG_DIR`, so a Console profile in `~/.config/anthropic`
+cannot sign it in. A Codex turn runs in a throwaway `CODEX_HOME` that links only the account's
+`auth.json`; when the turn ends, a token Codex refreshed inside it is copied back to the account's
+file, only if it is a newer ChatGPT sign-in of the same account and the account was not signed out
+in the meantime. Moving Biorouter's data folder signs macOS Claude Code accounts out, because the
+Keychain item is named after the folder path.
 
 The macOS detail matters when debugging: on a Mac there is no `~/.claude/.credentials.json` to
 inspect, so its absence says nothing about whether the user is signed in. Codex's `auth.json` is

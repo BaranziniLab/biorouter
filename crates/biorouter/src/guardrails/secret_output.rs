@@ -393,6 +393,15 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             Check::Always,
         ),
         d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
+        // A Codex `auth.json` (an account folder, or a turn's throwaway home): its lowercase
+        // token fields with a long token value. A JWT or an opaque token is URL-safe base64
+        // with dots, so a short value, a sentence or a path is left alone.
+        d(
+            "codex-token",
+            r#""(?:access_token|refresh_token|id_token)"\s*:\s*"([A-Za-z0-9_\-\.~]{40,}=*)""#,
+            1,
+            Check::Always,
+        ),
     ];
     // Private reviewer and embargo links (B3 idea 4), the patterns the argument scan
     // refuses: the token goes, the link's service and path stay.
@@ -1690,6 +1699,39 @@ mod tests {
             "client_id=demo&client_secret=synthetic-fixture-583&grant_type=refresh_token",
         ] {
             assert_eq!(redact_text(text), None, "{text}");
+        }
+    }
+
+    /// A Codex `auth.json` printed by a tool loses its tokens and keeps its shape.
+    #[test]
+    fn a_codex_auth_file_is_withheld() {
+        let token = |prefix: &str| format!("{prefix}{}", "A1b2C3d4".repeat(8));
+        let body = format!(
+            r#"{{"auth_mode":"chatgpt","OPENAI_API_KEY":null,"tokens":{{"id_token":"{}","access_token":"{}","refresh_token":"{}","account_id":"acct-1"}},"last_refresh":"2026-12-01T00:00:00Z"}}"#,
+            token("eyJhbGciOi.eyJzdWIi."),
+            token("eyJ0eXAi."),
+            token("rt_")
+        );
+        let out = redacted(&body);
+        for kept in ["\"auth_mode\":\"chatgpt\"", "\"account_id\":\"acct-1\"", "last_refresh"] {
+            assert!(out.contains(kept), "{kept} kept: {out}");
+        }
+        assert!(!out.contains("A1b2C3d4"), "every token withheld: {out}");
+        // Pretty-printed, as `jq . auth.json` prints it.
+        let pretty = format!("{{\n  \"refresh_token\": \"{}\"\n}}", token("rt_"));
+        assert!(!redacted(&pretty).contains("A1b2C3d4"));
+    }
+
+    /// Ordinary JSON with these field names but no token in them passes.
+    #[test]
+    fn ordinary_token_fields_pass_untouched() {
+        for text in [
+            r#"{"access_token": "short-one"}"#,
+            r#"{"refresh_token": "Use the token from your account settings page here"}"#,
+            r#"{"id_token": "/Users/someone/projects/app/config/tokens/id_token_file.json"}"#,
+            r#"{"access_token": ""}"#,
+        ] {
+            assert_eq!(redacted(text), text, "{text}");
         }
     }
 }
