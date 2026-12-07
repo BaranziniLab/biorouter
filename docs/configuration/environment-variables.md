@@ -245,7 +245,7 @@ the same name, and the variable still wins when it is set.
 | Variable | Purpose | Values | Default |
 |----------|---------|---------|---------|
 | `BIOROUTER_SHELL_SANDBOX` | Runs Developer shell commands inside the operating system's sandbox | `strict` (refuse a command when no sandbox works), `auto` (the best sandbox available), `off` | `off` |
-| `BIOROUTER_SHELL_SANDBOX_BACKEND` | Which sandbox runs shell commands on Linux. Read once per process | `auto`, `landlock`, `bubblewrap` | `auto` |
+| `BIOROUTER_SHELL_SANDBOX_BACKEND` | Which sandbox runs shell commands on Linux. Read once, when Developer starts, so a change applies after a restart | `auto`, `landlock`, `bubblewrap` | `auto` |
 | `BIOROUTER_SHELL_SANDBOX_NETWORK` | Lets sandboxed shell commands reach the network | `true`, `false` | `false` |
 | `BIOROUTER_CHECKPOINTS` | Saves a restorable copy of files before tools change them, for new chats | `true`, `false` | `false`, or `true` when `ALPHA` is set |
 | `BIOROUTER_ALLOW_PROJECT_HOOKS` | Runs the hooks a project's own folder declares, for new chats. See [Hooks reference](../agent-loop/hooks/hooks-reference.md) | `true`, `false` | the `hooks` section's `allow_project_hooks` |
@@ -267,6 +267,8 @@ folder holds the file, even inside the sandbox. So the shell sandbox treats a va
 `config.yaml` with care. Tightening it (a stricter mode, the network denied) applies to the next
 command. Loosening it (`auto` or `off` after `strict`, `off` after `auto`, the network allowed)
 applies only after Biorouter restarts, and the daemon's log says when a looser value is waiting.
+The Linux backend is read once, when Developer starts, so any change to it waits for a restart:
+a backend the computer cannot run would turn `auto` into no sandbox at all.
 The environment variable is never held back, and it still wins over `config.yaml`.
 
 The file itself is not guarded, so a write there can loosen any of these settings for the next

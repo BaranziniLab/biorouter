@@ -352,11 +352,16 @@ impl SandboxPin {
 
 /// The shell sandbox in force in this process (see [`SandboxPin`]). The first developer
 /// server calls it when it starts, so the pin is what `config.yaml` said then.
+///
+/// The Linux backend setting is pinned at the same moment, and any later change to it in
+/// `config.yaml` waits for a restart: a backend the host cannot run would turn `auto` into no
+/// sandbox at all ([`shell_sandbox::backend_setting`]).
 pub(crate) fn sandbox_in_force() -> SandboxInForce {
     static PIN: std::sync::Mutex<SandboxPin> = std::sync::Mutex::new(SandboxPin {
         mode: None,
         network: None,
     });
+    shell_sandbox::pin_backend_setting();
     let (in_force, held_back) = PIN
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1283,6 +1288,21 @@ mod tests {
                 "{function} must read the pinned sandbox"
             );
         }
+
+        // The Linux backend setting is pinned with the mode and the network switch, so a
+        // backend written to `config.yaml` after Developer starts waits for a restart too.
+        let (_, body) = source
+            .split_once("pub(crate) fn sandbox_in_force(")
+            .unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        assert!(
+            body.contains("shell_sandbox::pin_backend_setting();"),
+            "sandbox_in_force must pin the backend setting"
+        );
+        assert!(
+            include_str!("rmcp_developer.rs").contains("super::shell::sandbox_in_force();"),
+            "Developer must take the pin when it starts"
+        );
     }
 
     // ---- issue #24: shell PATH augmentation ----------------------------------

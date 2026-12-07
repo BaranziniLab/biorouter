@@ -244,6 +244,33 @@ pub fn run_helper_if_invoked() {
 /// The setting that turns the shell sandbox on.
 pub const MODE_KEY: &str = "BIOROUTER_SHELL_SANDBOX";
 
+/// The setting that makes Linux use one sandbox (`landlock` or `bubblewrap`) instead of
+/// choosing the best one it has.
+pub const BACKEND_KEY: &str = "BIOROUTER_SHELL_SANDBOX_BACKEND";
+
+/// The backend setting this process runs with (see [`backend_setting`]).
+static BACKEND_SETTING: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+/// The raw text of [`BACKEND_KEY`] this process runs with: read once, by [`pin_backend_setting`]
+/// or else by the first command, and kept until the process exits.
+///
+/// `config.yaml` is a file the agent's own tools can write, and on Linux a backend the host
+/// cannot run turns `auto` into no sandbox at all. So the host reads this setting when it pins
+/// the sandbox's mode and network switch, as Developer starts and before any tool can write the
+/// file, and any later change applies after a restart. The environment variable wins, as
+/// before.
+pub fn backend_setting() -> Option<String> {
+    BACKEND_SETTING
+        .get_or_init(|| crate::host_settings::setting_text(BACKEND_KEY))
+        .clone()
+}
+
+/// Read [`BACKEND_KEY`] now and keep it for the life of the process (see
+/// [`backend_setting`]). Later calls change nothing.
+pub fn pin_backend_setting() {
+    let _ = backend_setting();
+}
+
 /// The three-valued gate for `BIOROUTER_SHELL_SANDBOX` (BR-69). The default is
 /// [`SandboxMode::Off`] — byte-for-byte BR-64's unsandboxed path — so nothing
 /// changes unless a user opts in.
@@ -357,5 +384,21 @@ mod tests {
         if report.tier == SandboxTier::None {
             assert!(!report.degradations.is_empty());
         }
+    }
+
+    /// The Linux backend reads its setting only through [`backend_setting`], which the host
+    /// pins as Developer starts, never live from the host's reader: a backend written to
+    /// `config.yaml` after the pin would otherwise apply at the first command.
+    #[test]
+    fn the_linux_backend_reads_its_setting_only_through_the_pin() {
+        let linux = include_str!("linux.rs");
+        assert!(
+            !linux.contains("setting_text"),
+            "linux.rs reads a setting past the pin"
+        );
+        assert!(!linux.contains("std::env::var(\"BIOROUTER_"));
+        let (_, body) = linux.split_once("fn backend_override(").unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        assert!(body.contains("super::backend_setting()"));
     }
 }
