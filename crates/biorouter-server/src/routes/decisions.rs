@@ -1592,6 +1592,43 @@ async fn draft_session(provider: &str, model: &str, enforced: bool) -> DecisionS
     draft
 }
 
+/// A decide request's questions and its one state, plus its batch of states
+/// when it sent `chunks`, or why the request is refused with a 400. The
+/// refusal is a sentence, not a `Response`: a `Response` is 128 bytes, which
+/// `clippy::result_large_err` refuses in a synchronous function.
+fn decide_parts(
+    questions: serde_json::Map<String, Value>,
+    context: Option<DecisionContext>,
+    chunks: Option<Vec<DecisionChunk>>,
+    images: Vec<String>,
+) -> Result<(DecisionRequest, Option<Vec<DecisionChunk>>), String> {
+    let questions = serde_json::from_value(Value::Object(questions))
+        .map_err(|error| format!("The questions could not be read: {error}"))?;
+    let (context, chunks) = match (context, chunks) {
+        (Some(context), None) => (context, None),
+        (None, Some(chunks)) => (DecisionContext::Text(String::new()), Some(chunks)),
+        _ => {
+            return Err(String::from(
+                "Send either `context` (one state) or `chunks` (a batch of states), not both \
+                 and not neither.",
+            ))
+        }
+    };
+    if !images.is_empty() && chunks.is_some() {
+        return Err(String::from(
+            "Images go with `context` (one state), not with `chunks`.",
+        ));
+    }
+    let request = DecisionRequest {
+        questions,
+        context,
+        images,
+    };
+    validate_questions(&request.questions)?;
+    validate_images(&request.images)?;
+    Ok((request, chunks))
+}
+
 #[utoipa::path(
     post,
     path = "/decisions/decide",
@@ -1656,43 +1693,11 @@ pub async fn decide(
         None => None,
     };
 
-    let questions = match serde_json::from_value(Value::Object(body.questions)) {
-        Ok(questions) => questions,
-        Err(error) => {
-            return plain(
-                StatusCode::BAD_REQUEST,
-                format!("The questions could not be read: {error}"),
-            )
-        }
-    };
-    let (context, chunks) = match (body.context, body.chunks) {
-        (Some(context), None) => (context, None),
-        (None, Some(chunks)) => (DecisionContext::Text(String::new()), Some(chunks)),
-        _ => {
-            return plain(
-                StatusCode::BAD_REQUEST,
-                "Send either `context` (one state) or `chunks` (a batch of states), not both \
-                 and not neither.",
-            )
-        }
-    };
-    if !body.images.is_empty() && chunks.is_some() {
-        return plain(
-            StatusCode::BAD_REQUEST,
-            "Images go with `context` (one state), not with `chunks`.",
-        );
-    }
-    let request = DecisionRequest {
-        questions,
-        context,
-        images: body.images,
-    };
-    if let Err(error) = validate_questions(&request.questions) {
-        return plain(StatusCode::BAD_REQUEST, error);
-    }
-    if let Err(error) = validate_images(&request.images) {
-        return plain(StatusCode::BAD_REQUEST, error);
-    }
+    let (request, chunks) =
+        match decide_parts(body.questions, body.context, body.chunks, body.images) {
+            Ok(parts) => parts,
+            Err(refusal) => return plain(StatusCode::BAD_REQUEST, refusal),
+        };
 
     let model = body.model.as_ref();
     let response = match chunks {

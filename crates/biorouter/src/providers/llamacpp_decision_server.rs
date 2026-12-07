@@ -451,6 +451,70 @@ fn download_in_progress_refusal(
     ))
 }
 
+/// The decision server's port: its own default, or an ephemeral one when
+/// something else holds the default.
+fn decision_port() -> Result<u16> {
+    let preferred = KIND.default_port();
+    if !sidecar::port_in_use(preferred) {
+        return Ok(preferred);
+    }
+    tracing::warn!(
+        "Port {preferred} is already in use; starting the decision server on an ephemeral port"
+    );
+    sidecar::free_port()
+}
+
+/// Start the decision llama-server and copy its output into the log tail.
+fn spawn_decision_server(
+    binary: &Path,
+    args: &[String],
+    cache_dir: &Path,
+    inner: &mut Inner,
+) -> Result<Child> {
+    if let Ok(mut tail) = inner.log_tail.lock() {
+        tail.clear();
+    }
+    let mut command = Command::new(binary);
+    command
+        .args(args)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    sidecar::scrub_child_env(&mut command, sidecar::configured_hf_token().as_deref());
+    command.env("LLAMA_CACHE", cache_dir);
+    crate::subprocess::prepare_agent_child_command(&mut command);
+    let mut child = command.spawn().map_err(|e| {
+        anyhow!(
+            "Failed to start the decision llama-server at {}: {e}",
+            binary.display()
+        )
+    })?;
+    for stream in [
+        child
+            .stdout
+            .take()
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>),
+        child
+            .stderr
+            .take()
+            .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let tail = inner.log_tail.clone();
+        inner.log_tasks.push(tokio::spawn(async move {
+            let mut lines = BufReader::new(stream).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if !line.trim().is_empty() {
+                    sidecar::push_log(&tail, line);
+                }
+            }
+        }));
+    }
+    Ok(child)
+}
+
 impl DecisionSidecar {
     fn serving(inner: &mut Inner, entry: &DecisionCatalogEntry) -> bool {
         inner.model.is_some_and(|model| model.name == entry.name)
@@ -507,16 +571,7 @@ impl DecisionSidecar {
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
 
-        let preferred = KIND.default_port();
-        let port = if sidecar::port_in_use(preferred) {
-            tracing::warn!(
-                "Port {preferred} is already in use; starting the decision server on an \
-                 ephemeral port"
-            );
-            sidecar::free_port()?
-        } else {
-            preferred
-        };
+        let port = decision_port()?;
         let binary = sidecar::find_binary().ok_or_else(|| {
             anyhow!(
                 "llama-server binary not found. It ships with the Biorouter desktop app; for \
@@ -534,47 +589,7 @@ impl DecisionSidecar {
             entry.name
         );
 
-        if let Ok(mut tail) = inner.log_tail.lock() {
-            tail.clear();
-        }
-        let mut command = Command::new(&binary);
-        command
-            .args(&args)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .kill_on_drop(true);
-        sidecar::scrub_child_env(&mut command, sidecar::configured_hf_token().as_deref());
-        command.env("LLAMA_CACHE", &cache_dir);
-        crate::subprocess::prepare_agent_child_command(&mut command);
-        let mut child = command.spawn().map_err(|e| {
-            anyhow!(
-                "Failed to start the decision llama-server at {}: {e}",
-                binary.display()
-            )
-        })?;
-        for stream in [
-            child
-                .stdout
-                .take()
-                .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>),
-            child
-                .stderr
-                .take()
-                .map(|s| Box::new(s) as Box<dyn tokio::io::AsyncRead + Send + Unpin>),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let tail = inner.log_tail.clone();
-            inner.log_tasks.push(tokio::spawn(async move {
-                let mut lines = BufReader::new(stream).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if !line.trim().is_empty() {
-                        sidecar::push_log(&tail, line);
-                    }
-                }
-            }));
-        }
+        let child = spawn_decision_server(&binary, &args, &cache_dir, &mut inner)?;
         if let Some(child_pid) = child.id() {
             sidecar::write_pidfile_for(KIND, child_pid);
         }
