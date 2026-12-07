@@ -255,10 +255,26 @@ impl InstallRefusal {
 /// The sentence for an Ollama that cannot take an install, or `None` while it
 /// runs on this computer. `model` is named in the advice for a remote server.
 pub fn place_sentence(place: &OllamaPlace, base: Option<&Url>, model: &str) -> Option<String> {
+    place_sentence_for(place, base, model, PullCheck::Decision)
+}
+
+/// [`place_sentence`], in the words of what is being pulled: a decision model, or a chat
+/// model from `POST /ollama/pull`.
+pub fn place_sentence_for(
+    place: &OllamaPlace,
+    base: Option<&Url>,
+    model: &str,
+    check: PullCheck,
+) -> Option<String> {
     let base = base.map(Url::as_str).unwrap_or("(unset)");
     match place {
         OllamaPlace::Running { .. } => None,
         OllamaPlace::NotRunning => Some(not_running_sentence(base)),
+        OllamaPlace::NotThisComputer if check == PullCheck::Chat => Some(format!(
+            "Biorouter downloads models only into an Ollama on this computer, and OLLAMA_HOST is \
+             {base}. Pull it on that server with `ollama pull {model}`, or point OLLAMA_HOST at \
+             this computer."
+        )),
         OllamaPlace::NotThisComputer => Some(format!(
             "Biorouter installs decision models only into an Ollama on this computer, and \
              OLLAMA_HOST is {base}. A model there could not read a private chat. Pull it on that \
@@ -291,24 +307,133 @@ pub async fn preflight(
     name: &str,
 ) -> Result<(&'static InstallableDecisionModel, Url), InstallRefusal> {
     let model = installable(name).ok_or_else(|| InstallRefusal::unlisted(name))?;
+    let base = place_preflight(base, model.name, PullCheck::Decision).await?;
+    Ok((model, base))
+}
+
+/// The place half of a preflight, for either kind of pull: an `OLLAMA_HOST` that does not
+/// resolve, is not this computer, or does not answer is refused before anything is sent.
+async fn place_preflight(
+    base: Result<Url, String>,
+    model: &str,
+    check: PullCheck,
+) -> Result<Url, InstallRefusal> {
     let base = base.map_err(|reason| {
         let place = OllamaPlace::InvalidHost(reason);
         InstallRefusal::new(
             InstallRefusalKind::InvalidHost,
-            place_sentence(&place, None, model.name).unwrap_or_default(),
+            place_sentence_for(&place, None, model, check).unwrap_or_default(),
         )
     })?;
     let place = ollama_place(&base).await;
     let kind = match place {
-        OllamaPlace::Running { .. } => return Ok((model, base)),
+        OllamaPlace::Running { .. } => return Ok(base),
         OllamaPlace::NotRunning => InstallRefusalKind::NotRunning,
         OllamaPlace::NotThisComputer => InstallRefusalKind::NotThisComputer,
         OllamaPlace::InvalidHost(_) => InstallRefusalKind::InvalidHost,
     };
     Err(InstallRefusal::new(
         kind,
-        place_sentence(&place, Some(&base), model.name).unwrap_or_default(),
+        place_sentence_for(&place, Some(&base), model, check).unwrap_or_default(),
     ))
+}
+
+/// What a pulled model must be able to do before it counts as pulled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullCheck {
+    /// A decision model: Ollama lists `decision` for it and will load it.
+    Decision,
+    /// A chat model: Ollama describes it once the download ends.
+    Chat,
+}
+
+/// A chat model Biorouter's catalog names for `POST /ollama/pull`: the recommended Ollama pair
+/// and every Ollama tag `MODEL_CATALOG` lists. The list bounds what a caller can make the
+/// daemon download; `ollama pull` stays for any other model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogPull {
+    pub tag: &'static str,
+    pub display_name: &'static str,
+    /// Approximate download, in GB.
+    pub approx_download_gb: u32,
+}
+
+/// Every chat model [`catalog_chat_pull`] takes, the recommended pair first.
+pub fn catalog_chat_pulls() -> Vec<CatalogPull> {
+    use crate::providers::llamacpp::MODEL_CATALOG;
+    use crate::providers::ollama::OLLAMA_RECOMMENDED_MODELS;
+    let mut pulls: Vec<CatalogPull> = OLLAMA_RECOMMENDED_MODELS
+        .iter()
+        .map(|model| CatalogPull {
+            tag: model.tag,
+            display_name: model.display_name,
+            approx_download_gb: model.approx_download_gb,
+        })
+        .collect();
+    for entry in MODEL_CATALOG {
+        let gb = u32::try_from(entry.gguf_size_bytes.div_ceil(1_000_000_000)).unwrap_or(u32::MAX);
+        for tag in entry.ollama_name.iter().chain(entry.ollama_gguf_names) {
+            if !pulls.iter().any(|pull| same_model(pull.tag, tag)) {
+                pulls.push(CatalogPull {
+                    tag: *tag,
+                    display_name: entry.display_name,
+                    approx_download_gb: gb,
+                });
+            }
+        }
+    }
+    pulls
+}
+
+/// The catalog's chat model named `name` (a bare name reads as `:latest`), or `None` for any
+/// other name.
+pub fn catalog_chat_pull(name: &str) -> Option<CatalogPull> {
+    catalog_chat_pulls()
+        .into_iter()
+        .find(|pull| same_model(pull.tag, name.trim()))
+}
+
+/// Said for a chat model the catalog does not name.
+pub fn not_a_catalog_pull(name: &str) -> String {
+    format!("`{name}` is not a model Biorouter downloads. Pull it with `ollama pull {name}`.")
+}
+
+/// [`preflight`] for a chat model: a name the catalog does not list is refused first, sending
+/// nothing, then the place, as for a decision model.
+pub async fn chat_preflight(
+    base: Result<Url, String>,
+    name: &str,
+) -> Result<(CatalogPull, Url), InstallRefusal> {
+    let pull = catalog_chat_pull(name).ok_or_else(|| {
+        InstallRefusal::new(InstallRefusalKind::Unlisted, not_a_catalog_pull(name))
+    })?;
+    let base = place_preflight(base, pull.tag, PullCheck::Chat).await?;
+    Ok((pull, base))
+}
+
+/// Download catalog chat model `name` into the Ollama at `base`: the same stream [`pull`]
+/// follows, then Ollama must describe the model. It refuses nothing about the name or the
+/// place: callers ask [`chat_preflight`] first.
+pub async fn pull_chat_model(
+    base: &Url,
+    name: &str,
+    mut on_progress: impl FnMut(PullProgress),
+) -> DecisionResult<()> {
+    let done = download(base, name, PULL_IDLE_TIMEOUT, &mut on_progress).await?;
+    on_progress(PullProgress {
+        stage: PullStage::Verifying,
+        ..done
+    });
+    if ollama_facts(base, name).await?.is_none() {
+        return Err(DecisionError::NoModel(format!(
+            "Ollama downloaded `{name}`, but did not describe it when asked. Download it again."
+        )));
+    }
+    crate::model_setup::changed(
+        &crate::model_setup::CheckTarget::chat("ollama", Some(name)),
+        "an Ollama model was downloaded",
+    );
+    Ok(())
 }
 
 /// The configured Ollama's address (`OLLAMA_HOST`), or why it does not
@@ -388,6 +513,22 @@ async fn pull_unmarked(
     idle: Duration,
     mut on_progress: impl FnMut(PullProgress),
 ) -> DecisionResult<DecisionModelEntry> {
+    let done = download(base, name, idle, &mut on_progress).await?;
+    on_progress(PullProgress {
+        stage: PullStage::Verifying,
+        ..done
+    });
+    verify(base, name).await
+}
+
+/// Ollama's `POST /api/pull` for `name`, streamed to its final `success`: the half of a pull
+/// both kinds share. Returns the last progress report.
+async fn download(
+    base: &Url,
+    name: &str,
+    idle: Duration,
+    on_progress: &mut impl FnMut(PullProgress),
+) -> DecisionResult<PullProgress> {
     // The client's own stall bound sits a little above `idle`, so the bound
     // below, which says what happened, is the one that fires.
     let client_idle = Duration::from_secs(idle.as_secs() + 5);
@@ -430,12 +571,7 @@ async fn pull_unmarked(
             Err(error) => Some((Err(StreamBreak::Broken(error.to_string())), response)),
         }
     });
-    let done = follow_pull(name, Box::pin(chunks), idle, &mut on_progress).await?;
-    on_progress(PullProgress {
-        stage: PullStage::Verifying,
-        ..done
-    });
-    verify(base, name).await
+    follow_pull(name, Box::pin(chunks), idle, on_progress).await
 }
 
 /// Why the body stopped arriving.
