@@ -19,6 +19,8 @@ vi.mock('./logger', () => ({
 }));
 
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   classifyTick,
   describeStallContext,
@@ -280,5 +282,20 @@ describe('describeStallContext', () => {
         ipc: { ran: [], inFlight: 0, inFlightChannels: [], recent: [] },
       })
     ).toBe('load n/a on 8 cores; ipc during the stall: none; ipc in flight 0');
+  });
+});
+
+describe('main.ts starts the watchdog before the first window', () => {
+  it('starts it in appMain before the first await and before any window is created', () => {
+    const main = readFileSync(join(__dirname, '..', 'main.ts'), 'utf8');
+    const appMain = main.indexOf('async function appMain() {');
+    expect(appMain).toBeGreaterThan(-1);
+    const body = main.slice(appMain);
+    const start = body.indexOf('startMainThreadWatchdog();');
+    expect(start).toBeGreaterThan(-1);
+    expect(start).toBeLessThan(body.indexOf('await '));
+    expect(start).toBeLessThan(body.indexOf('createNewWindow('));
+    // Started once: a second call would be a no-op, but a stray one hides where it really starts.
+    expect(main.match(/startMainThreadWatchdog\(\);/g)).toHaveLength(1);
   });
 });

@@ -1,7 +1,8 @@
-// First, before any module registers an IPC handler: record which channels run, so a
-// main-thread stall can say what was running (utils/ipcActivity.ts).
-import './utils/ipcActivityInstall';
 import { applicationUserDataDirectory } from './applicationDataProfile';
+// Second, right after the user data folder is chosen and before any module registers an IPC
+// handler: record which channels run, so a main-thread stall can say what was running
+// (utils/ipcActivity.ts). utils/workflowHash.ts registers its handlers at import time.
+import './utils/ipcActivityInstall';
 import { developmentProfileRoot } from './developmentProfile';
 import {
   createCrewDaemonTerminal,

@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   createIpcActivity,
@@ -331,5 +333,25 @@ describe('instrumentIpcMain', () => {
     const snap = activity.snapshot(0, Date.now());
     expect(snap.recent).toEqual(['msg', 'ch']);
     expect(snap.ran).toHaveLength(2);
+  });
+});
+
+describe('main.ts installs the record before any handler exists', () => {
+  const main = readFileSync(join(__dirname, '..', 'main.ts'), 'utf8');
+  const install = main.indexOf("import './utils/ipcActivityInstall';");
+
+  it('imports the install module second, right after the user data folder is chosen', () => {
+    const imports = [...main.matchAll(/^import [^;]*;/gm)].map((m) => m[0]);
+    expect(imports[0]).toBe(
+      "import { applicationUserDataDirectory } from './applicationDataProfile';"
+    );
+    expect(imports[1]).toBe("import './utils/ipcActivityInstall';");
+  });
+
+  it('comes before the module that registers handlers at import time, and before any in main.ts', () => {
+    expect(install).toBeGreaterThan(-1);
+    expect(install).toBeLessThan(main.indexOf("import './utils/workflowHash';"));
+    expect(install).toBeLessThan(main.indexOf('ipcMain.handle('));
+    expect(install).toBeLessThan(main.indexOf('ipcMain.on('));
   });
 });

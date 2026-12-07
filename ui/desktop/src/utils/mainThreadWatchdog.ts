@@ -43,13 +43,19 @@ export interface StallReport {
   stalledMs: number;
   severity: 'jank' | 'freeze';
   sinceStartupMs: number;
-  /** What the machine and the main process were doing; set by the watchdog, not by `classifyTick`. */
+  /**
+   * What the machine and the main process were doing; set by the watchdog, not
+   * by `classifyTick`.
+   */
   context?: StallContext;
 }
 
 /** The evidence a stall line carries beside its duration. Names and numbers only. */
 export interface StallContext {
-  /** `os.loadavg()` (1, 5 and 15 minutes), or null where the OS has none (Windows reports zeros). */
+  /**
+   * `os.loadavg()` (1, 5 and 15 minutes), or null where the OS has none
+   * (Windows reports zeros).
+   */
   load: number[] | null;
   /** Logical cores, so a load figure can be read against the machine. */
   cores: number;

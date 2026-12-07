@@ -21,7 +21,10 @@
  * returns or throws.
  */
 
-/** How many calls the ring remembers. A drag sends about 60 messages a second, so this is half a second of a drag and far more of anything else. */
+/**
+ * How many calls the ring remembers. A drag sends about 60 messages a second, so
+ * this is half a second of a drag and far more of anything else.
+ */
 export const IPC_ACTIVITY_CAPACITY = 32;
 
 /** How many names a stall line lists in each group. */
@@ -40,7 +43,10 @@ export interface IpcCallRecord {
   channel: string;
   kind: IpcCallKind;
   startedAt: number;
-  /** When the handler's synchronous part returned (the part that holds the main thread); null while it runs. */
+  /**
+   * When the handler's synchronous part returned (the part that holds the main
+   * thread); null while it runs.
+   */
   syncEndedAt: number | null;
   /** When an `invoke` handler's promise settled; a `message` settles when its listeners return. */
   settledAt: number | null;
@@ -195,7 +201,10 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
-/** Wrap one `invoke` handler so its run is recorded. Its result and errors pass through untouched. */
+/**
+ * Wrap one `invoke` handler so its run is recorded. Its result and errors pass
+ * through untouched.
+ */
 export function traceInvokeHandler<F extends (...args: never[]) => unknown>(
   channel: string,
   handler: F,
@@ -233,8 +242,8 @@ export function traceInvokeHandler<F extends (...args: never[]) => unknown>(
  * and every `ipcMain.on` dispatch, in `activity`. Idempotent.
  *
  * Call it before any handler is registered: `utils/ipcActivityInstall.ts` does,
- * as the first import of `main.ts`, because `utils/workflowHash.ts` registers its
- * handlers at import time.
+ * as the second import of `main.ts` (after the user data folder is chosen),
+ * because `utils/workflowHash.ts` registers its handlers at import time.
  *
  * `ipcMain.on` listeners are not wrapped one by one (that would change the
  * function `removeListener` must be given); the dispatch is timed instead, by
