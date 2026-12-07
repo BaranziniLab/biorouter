@@ -1522,56 +1522,6 @@ pub fn handle_subagent_tool(
     )
 }
 
-/// Coding-agent providers use the same supervised background path as ordinary
-/// providers. The separate entry point keeps bridge dispatch explicit.
-pub(crate) fn handle_bridged_subagent_tool(
-    config: &AgentConfig,
-    params: Value,
-    task_config: TaskConfig,
-    sub_workflows: HashMap<String, SubWorkflow>,
-    working_dir: PathBuf,
-    cancellation_token: Option<CancellationToken>,
-) -> ToolCallResult {
-    let unsupported = unsupported_bridged_extension_names(&params, &task_config.extensions);
-    if !unsupported.is_empty() {
-        let mut available = task_config
-            .extensions
-            .iter()
-            .map(crate::agents::ExtensionConfig::name)
-            .collect::<Vec<_>>();
-        available.sort();
-        available.dedup();
-        let available = if available.is_empty() {
-            "none".to_string()
-        } else {
-            available.join(", ")
-        };
-        return ToolCallResult::from(Err(ErrorData {
-            code: ErrorCode::INVALID_PARAMS,
-            message: Cow::from(format!(
-                "Subscription-backed coding-agent subagents cannot inherit non-bridge \
-                 capability or extension(s): {}. Nothing was started. This child may inherit \
-                 only: {available}. Omit `extensions` and `add_extensions` to use that audited \
-                 subset. For a skill \
-                 repository URL, call `skills__importSkillPackage` in the parent chat or \
-                 delegate with `extensions:[\"skills\"]`; do not retry with Developer, Code \
-                 Execution, or native shell/editor tools.",
-                unsupported.join(", "),
-            )),
-            data: None,
-        }));
-    }
-    handle_subagent_tool_inner(
-        config,
-        params,
-        task_config,
-        sub_workflows,
-        working_dir,
-        cancellation_token,
-        Some(true),
-    )
-}
-
 /// The manager key a spawn's extension name asks for. An id Biorouter renamed
 /// since (`gptragent`) asks for the current one (`gptr`), so a workflow, a skill
 /// or a model that learned the old name still names the extension
@@ -1602,33 +1552,6 @@ fn held_keys<'a>(
     configs
         .into_iter()
         .map(|config| crate::agents::extension_manager::normalize(&config.key()))
-        .collect()
-}
-
-fn unsupported_bridged_extension_names(
-    params: &Value,
-    available: &[crate::agents::ExtensionConfig],
-) -> Vec<String> {
-    // `add_extensions` too: a coding-agent child may be given only what its
-    // audited subset already holds, whichever field names it.
-    let requested: Vec<&Value> = ["extensions", "add_extensions"]
-        .into_iter()
-        .filter_map(|field| params.get(field).and_then(Value::as_array))
-        .flatten()
-        .collect();
-    let held = held_keys(available);
-    // By key or by the label a person sees, the rule `extensions` narrows by
-    // ([`narrow_child_extensions_by_name`]), so a child is never refused an
-    // extension it holds for being named by its label ("Web & Documents").
-    requested
-        .into_iter()
-        .filter_map(Value::as_str)
-        .filter(|name| {
-            !available
-                .iter()
-                .any(|extension| names_extension(name.trim(), extension, &held))
-        })
-        .map(str::to_string)
         .collect()
 }
 
@@ -4549,41 +4472,12 @@ mod tests {
         assert_eq!(SUBAGENT_TOOL_NAME, "subagent");
     }
 
-    #[test]
-    fn a_bridged_spawn_refuses_extensions_the_child_cannot_receive() {
-        let available = vec![
-            crate::agents::ExtensionConfig::Builtin {
-                name: "knowledge".into(),
-                description: "Knowledge".into(),
-                display_name: None,
-                timeout: None,
-                bundled: Some(true),
-                available_tools: vec!["kb_search".into(), "kb_lint".into()],
-            },
-            crate::agents::ExtensionConfig::Platform {
-                name: "skills".into(),
-                description: "Skills".into(),
-                bundled: Some(true),
-                available_tools: vec!["importSkillPackage".into()],
-            },
-        ];
-        let unsupported = unsupported_bridged_extension_names(
-            &serde_json::json!({
-                "extensions": ["Knowledge", "skills", "developer", "computercontroller"]
-            }),
-            &available,
-        );
-        assert_eq!(unsupported, ["developer", "computercontroller"]);
-        assert!(unsupported_bridged_extension_names(
-            &serde_json::json!({"extensions": []}),
-            &available
-        )
-        .is_empty());
-        assert!(unsupported_bridged_extension_names(&serde_json::json!({}), &available).is_empty());
-    }
-
+    /// A coding-agent parent's spawn is the ordinary one (`ChatBridgeDispatch::dispatch_subagent`
+    /// calls `handle_subagent_tool`), so a capability the chat does not hold is refused there
+    /// the way it is for any chat: an `add_extensions` naming it, with no admitted capability to
+    /// enable it on, starts nothing.
     #[tokio::test]
-    async fn computer_use_delegated_bridge_rejects_unavailable_capability_before_spawn() {
+    async fn computer_use_delegated_spawn_rejects_an_unavailable_capability_before_spawn() {
         use std::{sync::Arc, time::Duration};
         let root = tempfile::tempdir().unwrap();
         let config = AgentConfig::new(
@@ -4598,9 +4492,9 @@ mod tests {
         );
         for name in ["computercontroller", "ComputerController"] {
             let task = parent_task_config(ProviderTier::Public, vec![]);
-            let call = handle_bridged_subagent_tool(
+            let call = handle_subagent_tool(
                 &config,
-                serde_json::json!({"instructions":"Read the synthetic screen", "extensions":[name]}),
+                serde_json::json!({"instructions":"Read the synthetic screen", "add_extensions":[name]}),
                 task,
                 HashMap::new(),
                 root.path().to_path_buf(),
@@ -4628,7 +4522,6 @@ mod tests {
             })
             .collect::<Vec<_>>();
         let request = serde_json::json!({"extensions": ["skills", "extensionmanager"]});
-        assert!(unsupported_bridged_extension_names(&request, &extensions).is_empty());
         let mut task = parent_task_config(ProviderTier::Public, extensions.clone());
         narrow_child_extensions_by_name(&mut task, &serde_json::from_value(request).unwrap());
         assert_eq!(task.extensions, extensions);
@@ -4673,15 +4566,12 @@ mod tests {
     fn child_name_narrowing_uses_manager_keys_without_merging_unicode_names() {
         let dotted_i = builtin_extension("İ");
         let underscore = builtin_extension("_");
-        let request = serde_json::json!({"extensions": ["i_"]});
-        assert!(
-            unsupported_bridged_extension_names(&request, std::slice::from_ref(&dotted_i))
-                .is_empty()
-        );
-        assert_eq!(
-            unsupported_bridged_extension_names(&request, std::slice::from_ref(&underscore)),
-            ["i_"]
-        );
+        for (held, kept) in [(&dotted_i, 1), (&underscore, 0)] {
+            let mut task = parent_task_config(ProviderTier::Public, vec![held.clone()]);
+            let request = serde_json::json!({"extensions": ["i_"]});
+            narrow_child_extensions_by_name(&mut task, &serde_json::from_value(request).unwrap());
+            assert_eq!(task.extensions.len(), kept, "{}", held.name());
+        }
         let hyphen = builtin_extension("a-b");
         let underlined = builtin_extension("a_b");
         let extensions = vec![
@@ -11315,6 +11205,169 @@ decision_settings:
         assert!(description.contains("`monitors`"), "{description}");
     }
 
+    /// A Claude Code or Codex child is judged by the rules every child is judged
+    /// by: nothing in `judge_child` reads which provider the child runs on, so
+    /// what decides is that both coding agents are Public. These pin the rules a
+    /// coding-agent child keeps now that it is given its chat's whole roster
+    /// (the owner's report of 2026-12-07).
+    mod coding_agent_children {
+        use super::*;
+
+        /// Public, as both coding-agent providers are, under a coding agent's
+        /// registry id.
+        struct CodingAgentNamed(&'static str);
+
+        #[async_trait::async_trait]
+        impl crate::providers::base::Provider for CodingAgentNamed {
+            fn metadata() -> crate::providers::base::ProviderMetadata {
+                crate::providers::base::ProviderMetadata::new(
+                    "coding-agent-named",
+                    "Coding agent named",
+                    "",
+                    "coding-agent-model",
+                    vec![],
+                    "",
+                    vec![],
+                )
+            }
+
+            fn get_name(&self) -> &str {
+                self.0
+            }
+
+            fn get_model_config(&self) -> crate::model::ModelConfig {
+                crate::model::ModelConfig::new_or_fail("coding-agent-model")
+            }
+
+            async fn complete_with_model(
+                &self,
+                _model_config: &crate::model::ModelConfig,
+                _system: &str,
+                _messages: &[crate::conversation::message::Message],
+                _tools: &[Tool],
+            ) -> std::result::Result<
+                (
+                    crate::conversation::message::Message,
+                    crate::providers::base::ProviderUsage,
+                ),
+                crate::providers::errors::ProviderError,
+            > {
+                Err(crate::providers::errors::ProviderError::Authentication(
+                    "these rows never run a turn".to_string(),
+                ))
+            }
+        }
+
+        fn on(
+            provider_name: &'static str,
+            extensions: Vec<crate::agents::ExtensionConfig>,
+        ) -> TaskConfig {
+            TaskConfig::new(
+                std::sync::Arc::new(CodingAgentNamed(provider_name)),
+                "parent-1",
+                std::path::Path::new("."),
+                extensions,
+            )
+        }
+
+        /// DR-19: a private chat's work never goes to a Claude Code or Codex
+        /// child, which is Public.
+        #[test]
+        fn a_private_chat_cannot_spawn_a_coding_agent_child() {
+            let private_parent = ParentSample {
+                effective: ProviderTier::Private,
+                effective_affiliation: Some(crate::privacy::ModelAffiliation::Local),
+                lowered_by: None,
+                model: ProviderTier::Private,
+                privacy_enforced: true,
+            };
+            for name in ["claude_code", "codex"] {
+                let err = judge_child(on(name, vec![]), &ask_params(Ask::Inherit), &private_parent)
+                    .err()
+                    .unwrap_or_else(|| panic!("{name}: a private chat's child on {name}"));
+                assert!(
+                    matches!(
+                        err.downcast_ref::<PrivacyRefusal>(),
+                        Some(PrivacyRefusal::PublicChildOfPrivateParent { .. })
+                    ),
+                    "{name}: expected DR-19's refusal, got: {err}"
+                );
+            }
+        }
+
+        /// A public chat's Claude Code or Codex child drops a private extension
+        /// of the chat's, and the parent is told, as for any public child; it
+        /// keeps the rest of the roster (Developer included), which it used to
+        /// be refused.
+        #[tokio::test]
+        async fn a_public_chats_coding_agent_child_keeps_its_roster_but_a_private_extension() {
+            // A member of the compiled private set, read from it rather than spelled here.
+            let private = crate::privacy::private_extension_ids()
+                .next()
+                .expect("the compiled private set names an extension");
+            for name in ["claude_code", "codex"] {
+                let child = crate::config::with_config_overrides(
+                    ask_overrides(Ask::Inherit),
+                    apply_settings_overrides(
+                        on(
+                            name,
+                            vec![
+                                builtin_extension("developer"),
+                                builtin_extension("todo"),
+                                builtin_extension(private),
+                            ],
+                        ),
+                        &ask_params(Ask::Inherit),
+                    ),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+                assert_eq!(child.provider.get_name(), name);
+                let mut kept: Vec<String> = child
+                    .extensions
+                    .iter()
+                    .map(crate::agents::ExtensionConfig::name)
+                    .collect();
+                kept.sort();
+                assert_eq!(kept, ["developer", "todo"], "{name}");
+                assert_eq!(child.dropped_private_extensions, [private], "{name}");
+                assert!(
+                    dropped_extension_note(&child.dropped_private_extensions)
+                        .is_some_and(|note| note.contains(private)),
+                    "{name}: the parent is told"
+                );
+            }
+        }
+
+        /// Workspace Control is never given to a subagent, on any model.
+        #[test]
+        fn a_coding_agent_child_is_never_given_workspace_control() {
+            let params: SubagentParams = serde_json::from_value(json!({
+                "instructions": "watch the other chats",
+                "add_extensions": ["workspace"]
+            }))
+            .unwrap();
+            let error = resolve_child_extension_changes(
+                &params,
+                &[builtin_extension("todo")],
+                Some(crate::privacy::CallCapability::for_test(
+                    ProviderTier::Public,
+                    true,
+                )),
+                &[],
+                &HashSet::new(),
+            )
+            .unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("Workspace Control is never given to a subagent"),
+                "{}",
+                error.message
+            );
+        }
+    }
+
     /// Owner, 2026-11-13: a subagent starts with its chat's per-chat setup
     /// (the capabilities and Contexts the person switched for that chat), and
     /// the chat's agent may change it for one child with `add_extensions`,
@@ -11925,20 +11978,6 @@ decision_settings:
                 .unwrap();
             assert_eq!(names(&child.extensions), ["developer"]);
             assert_eq!(child.dropped_private_extensions, ["ucsfomopagent"]);
-        }
-
-        /// A coding-agent child may be given only its audited subset, whichever
-        /// field names an extension.
-        #[test]
-        fn a_bridged_spawn_refuses_an_add_outside_its_audited_subset() {
-            let available = vec![bundled("skills")];
-            assert_eq!(
-                unsupported_bridged_extension_names(
-                    &json!({ "add_extensions": ["skills", "developer"] }),
-                    &available
-                ),
-                ["developer"]
-            );
         }
 
         #[test]

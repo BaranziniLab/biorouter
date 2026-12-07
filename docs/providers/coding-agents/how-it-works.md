@@ -708,6 +708,15 @@ providers. `TaskConfig` carries an `Arc<dyn Provider>`, and `subagent_tool::appl
 resolves the named provider and applies the privacy rules to the pair before the child's session row
 is written.
 
+The child gets what a child on any other model gets: its chat's capabilities and extensions,
+narrowed or added to by the spawn, with a private extension left out of a public child (the parent
+is told which ones) and Workspace Control, Crew, Models and Settings never given to a subagent. It
+calls them over its own bridge, its runtime profile keeps every tool of what it loaded so a steer
+or a follow-up in its tab finds them again, and its prompt lists the tools its bridge serves. A
+Claude Code or Codex chat's own spawn starts its child the same way, from the chat's roster. See
+[the tool bridge](tool-bridge.md#a-subagent-holds-what-a-subagent-on-any-other-model-holds) for the
+details and the two differences that remain.
+
 There is deliberately **no** separate `delegate_to_claude_agent` tool, and the reason is recorded in
 the agent's own code: `Agent::subagent_tool_enabled` exists because when two delegation mechanisms
 are armed at once the model reaches for the more general one, and the declared alternative becomes
