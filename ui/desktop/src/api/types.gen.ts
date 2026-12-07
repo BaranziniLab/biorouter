@@ -124,6 +124,10 @@ export type ActionRequiredData = {
     actionType: 'crewStep';
     id: string;
     step: CrewStepRequest;
+} | {
+    actionType: 'modelStep';
+    id: string;
+    step: ModelStepRequest;
 };
 
 export type ActiveKbResponse = {
@@ -5895,6 +5899,11 @@ export type ModelInfo = {
     supports_vision?: boolean | null;
 };
 
+/**
+ * What an install step card installs: a closed list.
+ */
+export type ModelInstallTarget = 'claude_code' | 'codex' | 'ollama' | 'node';
+
 export type ModelRef = {
     model: string;
     provider: string;
@@ -5943,11 +5952,58 @@ export type ModelRow = {
 };
 
 /**
+ * Which coding agent a sign-in step card is for.
+ */
+export type ModelSignInAgent = 'claude_code' | 'codex';
+
+/**
  * Every row, in the page's section order: chat providers and coding agents,
  * then decision models, then speech models.
  */
 export type ModelStatus = {
     rows: Array<ModelRow>;
+};
+
+/**
+ * Dismissing a model step card (`POST /action-required/model-step/dismiss`).
+ */
+export type ModelStepDismissRequest = {
+    /**
+     * The card's ID, as the `modelStep` message carries it.
+     */
+    id: string;
+    /**
+     * The chat the card is in.
+     */
+    session_id: string;
+};
+
+/**
+ * The step an [`ActionRequiredData::ModelStep`] card opens.
+ */
+export type ModelStepRequest = {
+    /**
+     * The daemon's own install command for its computer, shown as text to run in a
+     * terminal where the app cannot run it (an external backend, an older app).
+     */
+    commandForServer?: string | null;
+    /**
+     * The tool's name as people know it, from the daemon's install spec.
+     */
+    displayName: string;
+    /**
+     * A download page, where there is no command (Ollama on macOS and Windows).
+     */
+    downloadUrl?: string | null;
+    kind: 'install';
+    /**
+     * The install command needs `sudo`, so the app never runs it.
+     */
+    requiresSudo: boolean;
+    target: ModelInstallTarget;
+} | {
+    agent: ModelSignInAgent;
+    kind: 'signIn';
 };
 
 /**
@@ -6306,6 +6362,17 @@ export type OllamaPlaceInfo = {
  * it goes.
  */
 export type OllamaPlaceState = 'running' | 'not_running' | 'not_this_computer' | 'invalid_host';
+
+/**
+ * A chat model to download into the Ollama on this computer.
+ */
+export type OllamaPullRequest = {
+    /**
+     * A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama
+     * Server catalog lists.
+     */
+    model: string;
+};
 
 export type OllamaReadiness = {
     base_url: string;
@@ -10715,6 +10782,35 @@ export type RevokeFolderAccessErrors = {
 };
 
 export type RevokeFolderAccessResponses = {
+    200: unknown;
+};
+
+export type DismissModelStepData = {
+    body: ModelStepDismissRequest;
+    path?: never;
+    query?: never;
+    url: '/action-required/model-step/dismiss';
+};
+
+export type DismissModelStepErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)
+     */
+    403: unknown;
+    /**
+     * No model step card with that ID is waiting in that chat
+     */
+    404: unknown;
+};
+
+export type DismissModelStepResponses = {
+    /**
+     * Dismissed: the call that parked the card was released
+     */
     200: unknown;
 };
 
@@ -17685,6 +17781,41 @@ export type OllamaContextWindowResponses = {
 };
 
 export type OllamaContextWindowResponse2 = OllamaContextWindowResponses[keyof OllamaContextWindowResponses];
+
+export type OllamaPullData = {
+    body: OllamaPullRequest;
+    path?: never;
+    query?: never;
+    url: '/ollama/pull';
+};
+
+export type OllamaPullErrors = {
+    /**
+     * Not a model Biorouter's catalog names
+     */
+    400: unknown;
+    /**
+     * The user-action proof is required
+     */
+    403: unknown;
+    /**
+     * Another download runs, or OLLAMA_HOST is not this computer or does not resolve
+     */
+    409: unknown;
+    /**
+     * Ollama is not running on this computer
+     */
+    503: unknown;
+};
+
+export type OllamaPullResponses = {
+    /**
+     * Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{"status":"success"}` or `{"error":"..."}`
+     */
+    200: string;
+};
+
+export type OllamaPullResponse = OllamaPullResponses[keyof OllamaPullResponses];
 
 export type OllamaRecommendedData = {
     body?: never;
