@@ -501,11 +501,9 @@ async fn probe_resolved_with(
             auth_checked_at: Instant::now(),
         };
     };
-    // The two questions are independent, so their processes overlap.
-    let (version, auth) = tokio::join!(
-        ask(ProbeKey::new(kind, Question::Version, exe, home), freshness),
-        ask(ProbeKey::new(kind, Question::Auth, exe, home), freshness),
-    );
+    // One after the other, as before this kept anything.
+    let version = ask(ProbeKey::new(kind, Question::Version, exe, home), freshness).await;
+    let auth = ask(ProbeKey::new(kind, Question::Auth, exe, home), freshness).await;
     let auth_checked_at = auth.started;
     Probed {
         availability: availability(
@@ -1203,16 +1201,20 @@ fi
     /// kind makes the next recent read ask again, even while a probe started
     /// before the forget is still running (its answer goes to its own caller
     /// only). One test, because `forget_probes` is per kind and a second
-    /// `ClaudeCode` test running beside it would move these counts.
+    /// `ClaudeCode` test running beside it would move these counts. The update
+    /// tests forget too, so it takes their lock.
     #[cfg(unix)]
     #[tokio::test]
     async fn recent_probes_share_one_process_and_forgetting_asks_again() {
+        let _serial = crate::providers::coding_agent::update::UPDATE_TEST_LOCK
+            .lock()
+            .await;
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("profile");
         std::fs::create_dir(&home).unwrap();
         let (exe, count) = counting_claude(dir.path(), "0.2");
         let kind = CodingAgentKind::ClaudeCode;
-        let key = || ProbeKey::new(kind, Question::Auth, &exe, Some(&home));
+        let key = || ProbeKey::new(kind, Question::Auth, &exe, Some(home.as_path()));
 
         let answers =
             futures::future::join_all((0..8).map(|_| ask(key(), Freshness::Recent))).await;
@@ -1226,13 +1228,17 @@ fi
         assert_eq!(runs(&count), 1, "a recent answer needs no process");
         assert_eq!(again.started, answers[0].started);
 
-        assert!(probe_auth(kind, &exe, Some(&home)).await.is_subscription());
+        assert!(probe_auth(kind, &exe, Some(home.as_path()))
+            .await
+            .is_subscription());
         assert_eq!(runs(&count), 2, "an answer asked now runs the CLI");
         let refilled = ask(key(), Freshness::Recent).await;
         assert_eq!(runs(&count), 2, "and is kept for the next recent read");
         assert!(refilled.started > answers[0].started);
 
-        let full = probe_resolved_with(kind, Some(exe.clone()), Some(&home), Freshness::Recent).await;
+        let full =
+            probe_resolved_with(kind, Some(exe.clone()), Some(home.as_path()), Freshness::Recent)
+                .await;
         assert_eq!(runs(&count), 3, "only the version was not kept yet");
         assert_eq!(full.availability.version.as_deref(), Some("claude test"));
         assert_eq!(full.auth_checked_at, refilled.started);
