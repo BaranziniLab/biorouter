@@ -2801,8 +2801,13 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
           lineValue(call.todoTask.title)
         )
       : null;
+  // A script never runs Model setup's tools: they run only from the agent loop. So a `models__`
+  // call here is an extension of the person's own, and its row is drawn as any tool's.
   const summary =
-    taskSummary ?? summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} });
+    taskSummary ??
+    summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} }, undefined, {
+      modelSetupIsTheirs: true,
+    });
   const glyph = toolGlyphFor(call.tool, parsedArgs);
   return (
     <div className="min-w-0">

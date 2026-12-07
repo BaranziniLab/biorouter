@@ -10,7 +10,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ModelCheck, Outcome, StepResult, TargetProgress } from '../api';
 import ToolCallWithResponse from './ToolCallWithResponse';
 import { CHECK_PROGRESS_META } from './models/ModelCheckToolSummary';
-import type { NotificationEvent, ToolRequestMessageContent } from '../types/message';
+import type {
+  NotificationEvent,
+  ToolRequestMessageContent,
+  ToolResponseMessageContent,
+} from '../types/message';
 import type { FixedExtensionEntry } from './ConfigContext';
 
 /** The configured extensions, as `/config/extensions` lists them; none by default. */
@@ -358,5 +362,42 @@ describe('a `models` call of the person’s own extension', () => {
     finished(job(OPENAI, VERSA));
     expect(screen.getByText('Checked 2 models')).toBeInTheDocument();
     expect(items()).toHaveLength(2);
+  });
+});
+
+describe('a `models` call inside a script', () => {
+  // A script never runs Model setup's tools, which run only from the agent loop, so a
+  // `models__change` among a script's calls is an extension of the person's own.
+  it('is drawn as any tool’s row, not as Model setup’s check', () => {
+    const response = {
+      type: 'toolResponse',
+      id: 'model-check',
+      toolResult: {
+        status: 'success',
+        value: {
+          isError: false,
+          content: [{ type: 'text', text: 'done' }],
+          _meta: {
+            'biorouter/tool-calls': [
+              {
+                tool: 'models__change',
+                args: JSON.stringify({ action: 'check', params: { targets: ['a', 'b'] } }),
+                status: 'ok',
+              },
+            ],
+          },
+        },
+      },
+    } as unknown as ToolResponseMessageContent;
+    render(
+      <ToolCallWithResponse
+        isCancelledMessage={false}
+        toolRequest={request('code_execution__execute_code', { action: 'run' })}
+        toolResponse={response}
+        onOpenArtifact={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getAllByRole('button')[0]);
+    expect(screen.queryByText(/Check(ing|ed) (2 models|models|a model)/)).toBeNull();
   });
 });
