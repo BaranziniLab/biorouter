@@ -262,9 +262,11 @@ export function ProviderProfileDialog({
 
   const configuredSecrets = profile?.configured_secrets ?? [];
   const editable = !busy && !hostManaged;
+  const chatsOnIt =
+    typeof profile?.chats === 'number' ? `Chats on it (${profile.chats})` : 'Chats on it';
   const removalConsequence = native
-    ? 'Biorouter signs it out on this computer first, then deletes its folder. Chats on it will ask you to choose another model.'
-    : 'This removes the settings and credentials saved for this account.';
+    ? `Biorouter signs it out on this computer first, then deletes its folder. ${chatsOnIt} will ask you to choose another model.`
+    : `This removes the settings and credentials saved for this account. ${chatsOnIt} will ask you to choose another model.`;
   const vendor = accountSignInCopy.vendor(provider.provider);
   return (
     <ModalShell

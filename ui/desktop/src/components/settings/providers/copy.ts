@@ -62,11 +62,16 @@ export const catalogCopy = {
   /** The rename field's accessible name. */
   renameLabel: (name: string) => `Name for ${name}`,
   removeTitle: (name: string) => `Remove ${name}?`,
-  /** One sentence: what stops working. The default, worker and Crew task model refuse it. */
-  removeMessage: (native: boolean) =>
-    native
-      ? 'Chats on it will ask you to choose another model. It is signed out on this computer first.'
-      : 'Chats on it will ask you to choose another model, and its saved key is deleted.',
+  /**
+   * One sentence: what stops working. The default, worker and Crew task model refuse it. `chats`
+   * is how many saved chats are on the account, when the daemon says ("Chats on it (2) …").
+   */
+  removeMessage: (native: boolean, chats?: number) => {
+    const onIt = typeof chats === 'number' ? `Chats on it (${chats})` : 'Chats on it';
+    return native
+      ? `${onIt} will ask you to choose another model. It is signed out on this computer first.`
+      : `${onIt} will ask you to choose another model, and its saved key is deleted.`;
+  },
   removeConfirm: 'Remove account',
   removeFailed: 'Could not remove the account.',
   /** A Claude Code or Codex account row's sign-in and sign-out (Change 4). */

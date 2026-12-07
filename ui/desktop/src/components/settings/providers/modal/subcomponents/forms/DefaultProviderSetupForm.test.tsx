@@ -989,7 +989,7 @@ describe('CustomProviderForm when the save is refused', () => {
  * Decision P-7: a required key with a default sits under Advanced, prefilled, as the daemon places
  * it, so the first setup asks for the key only, as a second account does.
  */
-describe('DefaultProviderSetupForm — the daemon places every field', () => {
+describe('DefaultProviderSetupForm: the daemon places every field', () => {
   const openai = {
     name: 'openai',
     is_configured: false,

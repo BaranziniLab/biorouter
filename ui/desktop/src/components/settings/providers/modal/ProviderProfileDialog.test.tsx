@@ -65,6 +65,7 @@ const work: ProviderProfile = {
   configured_secrets: ['OPENAI_API_KEY'],
   settings: { OPENAI_HOST: 'https://work.example' },
   reduced: false,
+  chats: 0,
 };
 
 function showDialog(props: Partial<Parameters<typeof ProviderProfileDialog>[0]> = {}) {
@@ -252,6 +253,7 @@ describe('provider profile configuration', () => {
         configured_secrets: [],
         settings: {},
         reduced: false,
+        chats: 0,
       },
     });
     mocks.fetchAccountStatus.mockResolvedValue({
@@ -319,9 +321,13 @@ describe('provider profile configuration', () => {
   });
 
   it('confirms removal and sends the exact profile identity', async () => {
-    showDialog({ initialProfile: work, available: true });
+    showDialog({ initialProfile: { ...work, chats: 3 }, available: true });
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(mocks.deleteProviderProfile).not.toHaveBeenCalled();
+    // The confirmation counts the saved chats on the account, and names none of them.
+    expect(
+      screen.getByText(/Chats on it \(3\) will ask you to choose another model\./)
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove account' }));
 
     await waitFor(() => expect(mocks.onClose).toHaveBeenCalled());

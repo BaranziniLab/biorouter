@@ -1005,6 +1005,8 @@ export default function ProviderCatalog({
             setRemoveError(null);
             setRemoveAnyway(false);
             setRemovingAccount(provider);
+            // The confirmation names how many chats are on the account: read it fresh.
+            void refreshProfiles();
           },
           testId: `provider-row-remove-${provider.name}`,
         }
@@ -1498,7 +1500,8 @@ export default function ProviderCatalog({
               profiles?.providers.find(
                 (entry) => entry.provider === removingAccount.name.split('@')[0]
               )?.native
-            )
+            ),
+            profiles?.profiles.find((profile) => profile.selector === removingAccount.name)?.chats
           )}
           confirmLabel={removeAnyway ? accountSignInCopy.removeAnyway : catalogCopy.removeConfirm}
           cancelLabel="Cancel"

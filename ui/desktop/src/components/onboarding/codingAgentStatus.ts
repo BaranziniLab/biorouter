@@ -159,7 +159,7 @@ export type CodingAgentAccountState =
   | 'signed_in_api_key'
   | 'unknown';
 
-/** One account's row (`AccountStatus`). camelCase on the wire. */
+/** One account's row (`CodingAgentAccount`). camelCase on the wire. */
 export interface CodingAgentAccount {
   /** `claude_code@lab`, or the bare provider id for the main account. */
   account: string;

@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   removeConfig: vi.fn(),
   readConfig: vi.fn(),
   codingAgentAccounts: vi.fn(),
+  codingAgentAccountStatus: vi.fn(),
   signOutProviderAccount: vi.fn(),
 }));
 
@@ -57,6 +58,8 @@ vi.mock('../../../api', async (importOriginal) => ({
   readConfig: mocks.readConfig,
   // The account rows' state line (Claude Code and Codex accounts), from the daemon's cache.
   codingAgentAccounts: mocks.codingAgentAccounts,
+  // An account's own dialog reads that one account now.
+  codingAgentAccountStatus: mocks.codingAgentAccountStatus,
   signOutProviderAccount: mocks.signOutProviderAccount,
 }));
 // The configure modal asks which provider is bound before offering "Remove".
@@ -224,6 +227,18 @@ beforeEach(() => {
   mocks.listProviderProfiles.mockResolvedValue({});
   mocks.getSetupFields.mockResolvedValue({ data: { difference: null } });
   mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts: [] } });
+  mocks.codingAgentAccountStatus.mockImplementation(
+    async ({ path }: { path: { account: string } }) => ({
+      data: {
+        account: path.account,
+        provider: path.account.split('@')[0],
+        displayName: path.account,
+        main: false,
+        state: 'not_signed_in',
+        loginCommand: `biorouter models profile login ${path.account}`,
+      },
+    })
+  );
   __resetDisclosureStoreForTests();
   mocks.fetchCodingAgentStatus.mockResolvedValue({ agents: [] });
   mocks.getPrivacyDisclosure.mockResolvedValue({
@@ -1930,6 +1945,17 @@ describe('ProviderCatalog — settling (FR-R1-1)', () => {
 
 describe('ProviderCatalog — named profiles', () => {
   it('opens the profile editor for a native alias and uses that selector for model selection', async () => {
+    // The dialog reads the account now; a signed-in account offers Choose model.
+    mocks.codingAgentAccountStatus.mockResolvedValue({
+      data: {
+        account: 'codex@work',
+        provider: 'codex',
+        displayName: 'Codex (work)',
+        main: false,
+        state: 'signed_in',
+        loginCommand: 'biorouter models profile login codex@work',
+      },
+    });
     mocks.listProviderProfiles.mockResolvedValue({
       data: {
         profiles: [
@@ -1940,6 +1966,7 @@ describe('ProviderCatalog — named profiles', () => {
             settings: {},
             configured_secrets: [],
             reduced: false,
+            chats: 0,
           },
         ],
         providers: [{ provider: 'codex', native: true, config_keys: [] }],
@@ -1974,8 +2001,8 @@ describe('ProviderCatalog — named profiles', () => {
  * The row `⋯` menu (Add another account, Rename in place, Remove account): on the Models page and
  * in Settings, never in first run, whose rows render exactly as before.
  */
-describe('ProviderCatalog — account menu', () => {
-  const listing = (mainNames: Record<string, string> = {}) => ({
+describe('ProviderCatalog: account menu', () => {
+  const listing = (mainNames: Record<string, string> = {}, chats = 0) => ({
     data: {
       profiles: [
         {
@@ -1986,6 +2013,7 @@ describe('ProviderCatalog — account menu', () => {
           settings: {},
           configured_secrets: [],
           reduced: false,
+          chats,
         },
       ],
       providers: [{ provider: 'codex', native: true, config_keys: [] }],
@@ -2243,7 +2271,8 @@ describe('ProviderCatalog — account menu', () => {
 
   it('removes an account after a confirmation, and shows a refusal in place', async () => {
     const user = userEvent.setup();
-    mocks.listProviderProfiles.mockResolvedValue(listing());
+    // Two saved chats are on the account: the confirmation says so, as a count.
+    mocks.listProviderProfiles.mockResolvedValue(listing({}, 2));
     mocks.deleteProviderProfile
       .mockRejectedValueOnce(
         'Change the default, worker or Crew task model before deleting this profile'
@@ -2256,7 +2285,8 @@ describe('ProviderCatalog — account menu', () => {
     const dialog = await screen.findByRole('dialog', {
       name: catalogCopy.removeTitle('Codex (Lab)'),
     });
-    expect(within(dialog).getByText(catalogCopy.removeMessage(true))).toBeInTheDocument();
+    expect(await within(dialog).findByText(catalogCopy.removeMessage(true, 2))).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Chats on it (2) will ask you to choose another model.');
     expect(mocks.deleteProviderProfile).not.toHaveBeenCalled();
 
     await user.click(within(dialog).getByRole('button', { name: catalogCopy.removeConfirm }));
