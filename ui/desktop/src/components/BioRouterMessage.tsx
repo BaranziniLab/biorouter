@@ -14,6 +14,7 @@ import {
   getElicitationContent,
   getSecretRequestContent,
   getCrewStepContent,
+  getModelStepContent,
   NotificationEvent,
 } from '../types/message';
 import { Message } from '../api';
@@ -21,6 +22,7 @@ import ToolCallConfirmation from './ToolCallConfirmation';
 import ElicitationRequest from './ElicitationRequest';
 import SecretRequestCard from './SecretRequestCard';
 import CrewStepCard from './crew/chat/CrewStepCard';
+import ModelStepCard from './models/ModelStepCard';
 import MessageCopyLink from './MessageCopyLink';
 import MessageDivergeLink from './MessageDivergeLink';
 import { MessageActions } from './MessageMeta';
@@ -119,6 +121,7 @@ export default function BioRouterMessage({
   const elicitationContent = getElicitationContent(message);
   const secretRequestContent = getSecretRequestContent(message);
   const crewStepContent = getCrewStepContent(message);
+  const modelStepContent = getModelStepContent(message);
   // The thought is all there is so far: the answer has not started, and the
   // model has not moved on to a tool call or a question either. A thought that
   // is followed by a running tool is over ("Thought"); the tool row beside it
@@ -130,7 +133,8 @@ export default function BioRouterMessage({
     toolConfirmationContent === undefined &&
     elicitationContent === undefined &&
     secretRequestContent === undefined &&
-    crewStepContent === undefined;
+    crewStepContent === undefined &&
+    modelStepContent === undefined;
   // "Thinking · 8s" while it lasts, "Thought · 8s" after, when this view
   // watched it happen; a thought read from history has no measured length.
   const thought = useThoughtDuration(!!cotText && thinkingNow);
@@ -435,7 +439,8 @@ export default function BioRouterMessage({
         {(hasToolConfirmation ||
           (hasElicitation && submitElicitationResponse) ||
           secretRequestContent ||
-          crewStepContent) && (
+          crewStepContent ||
+          modelStepContent) && (
           <div
             className={cn(
               'flex flex-col gap-2',
@@ -482,6 +487,16 @@ export default function BioRouterMessage({
               <CrewStepCard
                 sessionId={sessionId}
                 actionRequiredContent={crewStepContent}
+                turnActive={turnActive}
+              />
+            )}
+
+            {/* An install or a sign-in a chat asked for (models page design
+              PR 5): drawn like a Crew step, and dismissed the same way. */}
+            {modelStepContent && (
+              <ModelStepCard
+                sessionId={sessionId}
+                actionRequiredContent={modelStepContent}
                 turnActive={turnActive}
               />
             )}

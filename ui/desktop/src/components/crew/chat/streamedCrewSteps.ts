@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Message } from '../../../api';
-import { getCrewStepContent } from '../../../types/message';
+import { getCrewStepContent, getModelStepContent } from '../../../types/message';
 
 /**
  * The life of the Crew step cards in this window, by chat: which ones it received on a chat's
@@ -49,12 +49,18 @@ function trim(kept: Set<string> | Map<string, CardEnding>): void {
 }
 
 /**
- * Note the Crew step card a streamed message carries, if it carries one. Called by the chat
+ * Note the Crew or model step card a streamed message carries, if it carries one. Called by the chat
  * stream for every `Message` event it applies, and never for a stored conversation.
  */
 export function noteStreamedCrewStep(sessionId: string, message: Message): void {
-  const content = getCrewStepContent(message);
-  if (!content || content.data.actionType !== 'crewStep') return;
+  // A model step card (models page design PR 5) follows the same rule, so it is noted here too.
+  const content = getCrewStepContent(message) ?? getModelStepContent(message);
+  if (
+    !content ||
+    (content.data.actionType !== 'crewStep' && content.data.actionType !== 'modelStep')
+  ) {
+    return;
+  }
   const key = keyOf(sessionId, content.data.id);
   if (streamed.has(key)) return;
   streamed.add(key);
