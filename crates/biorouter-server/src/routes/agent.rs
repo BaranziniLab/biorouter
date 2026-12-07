@@ -8176,7 +8176,10 @@ mod gate_c_call_tool_tests {
             assert_eq!(text_of(&refused), super::DIRECT_PERSON_TOOL_REFUSAL);
             // Crew's tools go by identity too; only the route's first ask, which cannot see the
             // chat, takes them to be Crew's.
-            assert!(super::direct_person_tool_refusal(tool, &[]).is_none(), "{tool}");
+            assert!(
+                super::direct_person_tool_refusal(tool, &[]).is_none(),
+                "{tool}"
+            );
         }
         for capability in PERSON_ONLY {
             for tool in [capability.read_tool(), capability.change_tool()] {

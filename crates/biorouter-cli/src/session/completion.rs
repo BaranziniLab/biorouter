@@ -168,11 +168,12 @@ impl ExtensionReference {
     /// or a built-in server) is the person's own.
     pub(super) fn of(config: &biorouter::agents::ExtensionConfig) -> Self {
         let name = config.name();
-        let persons_own = !matches!(
-            config,
-            biorouter::agents::ExtensionConfig::Platform { .. }
-                | biorouter::agents::ExtensionConfig::Builtin { .. }
-        ) && biorouter::agents::extension_manager::resolve_bundled_extension(&name).is_some();
+        let persons_own =
+            !matches!(
+                config,
+                biorouter::agents::ExtensionConfig::Platform { .. }
+                    | biorouter::agents::ExtensionConfig::Builtin { .. }
+            ) && biorouter::agents::extension_manager::resolve_bundled_extension(&name).is_some();
         Self { name, persons_own }
     }
 
@@ -504,13 +505,7 @@ impl BioRouterCompleter {
         matching_commands.extend(reference_pairs_from_names(
             line,
             list_skill_reference_names(),
-            extension_reference_names(
-                self.completion_cache
-                    .read()
-                    .unwrap()
-                    .extensions
-                    .clone(),
-            ),
+            extension_reference_names(self.completion_cache.read().unwrap().extensions.clone()),
         ));
         matching_commands.extend(kb_reference_pairs(line));
 
@@ -1057,15 +1052,19 @@ mod tests {
             "type": "platform", "name": "models", "description": "Model setup"
         }));
         let capability_label = extension_reference_label("models");
-        assert_ne!(capability_label, "models", "the capability has its own label");
+        assert_ne!(
+            capability_label, "models",
+            "the capability has its own label"
+        );
 
         let mine = extension_reference_names([ExtensionReference::of(&own)]);
-        let models: Vec<&ExtensionReference> =
-            mine.iter().filter(|r| r.name == "models").collect();
+        let models: Vec<&ExtensionReference> = mine.iter().filter(|r| r.name == "models").collect();
         assert_eq!(models.len(), 1, "{mine:?}");
         assert_eq!(models[0].label(), "models");
         let pairs = reference_pairs_from_names("/ext:models", Vec::<String>::new(), mine.clone());
-        assert!(pairs.iter().all(|pair| pair.display != format!("/ext:{capability_label}")));
+        assert!(pairs
+            .iter()
+            .all(|pair| pair.display != format!("/ext:{capability_label}")));
         assert!(pairs.iter().any(|pair| pair.display == "/ext:models"));
 
         let theirs = extension_reference_names([ExtensionReference::of(&capability)]);
