@@ -212,6 +212,42 @@ pub struct HooksManager {
         std::sync::Mutex<VecDeque<(String, crate::privacy::SessionClassification)>>,
 }
 
+/// The setting that lets a project's own `.biorouter/hooks.yaml` run.
+pub const PROJECT_HOOKS_KEY: &str = "BIOROUTER_ALLOW_PROJECT_HOOKS";
+
+/// Whether the person allows project hooks, before a managed policy has its say.
+///
+/// The environment variable, when set, decides exactly as it always has: `1` or `true` turns
+/// project hooks on, and nothing it says turns off `hooks.allow_project_hooks`. Otherwise the
+/// setting in `config.yaml` decides when it is there, so turning it off really turns project
+/// hooks off; with neither, `hooks.allow_project_hooks` does.
+fn user_allows_project_hooks(
+    global: &HooksConfig,
+    env: Result<String, std::env::VarError>,
+    stored: impl FnOnce() -> Option<serde_json::Value>,
+) -> bool {
+    let truthy = |v: &str| v == "1" || v.eq_ignore_ascii_case("true");
+    match env {
+        Ok(v) => global.allow_project_hooks || truthy(&v),
+        Err(std::env::VarError::NotUnicode(_)) => global.allow_project_hooks,
+        Err(std::env::VarError::NotPresent) => match stored() {
+            Some(serde_json::Value::Bool(on)) => on,
+            Some(serde_json::Value::String(v)) => truthy(&v),
+            Some(serde_json::Value::Number(n)) => n.as_u64() == Some(1),
+            Some(_) | None => global.allow_project_hooks,
+        },
+    }
+}
+
+/// Whether project hooks are allowed when [`PROJECT_HOOKS_KEY`] is set nowhere, read from
+/// `config`: the `hooks` section's own switch.
+pub fn project_hooks_when_unset(config: &crate::config::Config) -> bool {
+    config
+        .get_param::<HooksConfig>("hooks")
+        .map(|hooks| hooks.allow_project_hooks)
+        .unwrap_or(false)
+}
+
 impl HooksManager {
     /// Build from the global Biorouter config, loading the managed policy.
     pub fn new(provider: SharedProvider) -> Self {
@@ -222,10 +258,15 @@ impl HooksManager {
     /// policy, so the agent can share one instance across hooks + inspectors.
     pub fn new_with_managed(provider: SharedProvider, managed: Arc<ManagedPolicy>) -> Self {
         let global = config::load_global_config();
-        let allow_project_hooks = global.allow_project_hooks
-            || std::env::var("BIOROUTER_ALLOW_PROJECT_HOOKS")
-                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false);
+        let allow_project_hooks = user_allows_project_hooks(
+            &global,
+            std::env::var(PROJECT_HOOKS_KEY),
+            || {
+                crate::config::Config::global()
+                    .get_persisted_param::<serde_json::Value>(PROJECT_HOOKS_KEY)
+                    .ok()
+            },
+        );
         Self::with_config_and_managed(global, allow_project_hooks, provider, managed)
     }
 
@@ -2508,6 +2549,37 @@ PreToolUse:
             aggregate.is_denied(),
             "managed true override should force project hooks on"
         );
+    }
+
+    /// The environment variable decides exactly as it did when it was the only place the
+    /// switch lived; `config.yaml` decides only when the variable is unset, and then it can
+    /// turn project hooks off as well as on.
+    #[test]
+    fn project_hooks_follow_the_environment_then_config() {
+        use serde_json::json;
+        use std::env::VarError;
+
+        let section = |on: bool| HooksConfig {
+            allow_project_hooks: on,
+            ..HooksConfig::default()
+        };
+        let set = |v: &str| Ok::<String, VarError>(v.to_string());
+        let never = || -> Option<serde_json::Value> { panic!("the environment decides") };
+
+        // Set in the environment: as before, and the stored value is never read.
+        assert!(user_allows_project_hooks(&section(false), set("1"), never));
+        assert!(user_allows_project_hooks(&section(false), set("TRUE"), never));
+        assert!(!user_allows_project_hooks(&section(false), set("yes"), never));
+        assert!(user_allows_project_hooks(&section(true), set("0"), never));
+
+        // Unset: the stored setting decides, both ways.
+        let unset = || Err::<String, VarError>(VarError::NotPresent);
+        assert!(user_allows_project_hooks(&section(false), unset(), || Some(json!(true))));
+        assert!(!user_allows_project_hooks(&section(true), unset(), || Some(json!(false))));
+        assert!(user_allows_project_hooks(&section(false), unset(), || Some(json!("1"))));
+        // Neither: the hooks section's own switch.
+        assert!(user_allows_project_hooks(&section(true), unset(), || None));
+        assert!(!user_allows_project_hooks(&section(false), unset(), || None));
     }
 
     /// A `config::with_config_overrides` entry is **invisible** to this module's

@@ -4640,9 +4640,10 @@ pub struct AgentConfig {
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
-    /// `None` — the production default — resolves it the way it has always been
-    /// resolved: the global config, or `BIOROUTER_ALLOW_PROJECT_HOOKS` in the
-    /// process environment. `Some(_)` states the answer instead.
+    /// `None` — the production default — resolves it from the settings:
+    /// `BIOROUTER_ALLOW_PROJECT_HOOKS` in the process environment, else that
+    /// setting in `config.yaml`, else the `hooks` section's switch
+    /// (`hooks::user_allows_project_hooks`). `Some(_)` states the answer instead.
     ///
     /// The field exists because that environment read is a bare
     /// `std::env::var` in `HooksManager::new_with_managed`, live and unlocked,
@@ -7004,8 +7005,9 @@ impl Agent {
             }
         });
         // BR-43: build the checkpoint manager only when enabled, so the disabled
-        // default path never touches disk. Reads `BIOROUTER_CHECKPOINTS` / caps.
-        let checkpoint_cfg = CheckpointConfig::from_env();
+        // default path never touches disk. Reads `BIOROUTER_CHECKPOINTS` / caps, from the
+        // environment or `config.yaml`.
+        let checkpoint_cfg = CheckpointConfig::from_settings();
         let checkpoints = checkpoint_cfg.enabled.then(|| {
             Arc::new(CheckpointManager::new(
                 crate::config::paths::Paths::data_dir(),

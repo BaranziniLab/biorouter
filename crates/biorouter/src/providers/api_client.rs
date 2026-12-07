@@ -62,8 +62,8 @@ enum TimeoutMode {
 /// long generation is not killed mid-stream — per-read inactivity is bounded
 /// separately by the read timeout below. Override: `BIOROUTER_HTTP_TIMEOUT_SECS`.
 fn default_overall_timeout_secs() -> u64 {
-    std::env::var("BIOROUTER_HTTP_TIMEOUT_SECS")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(1800)
 }
@@ -94,14 +94,15 @@ fn same_origin_redirect_policy() -> reqwest::redirect::Policy {
 /// - `tcp_keepalive` + `pool_idle_timeout`: keep warm HTTP/1.1 keep-alive
 ///   connections in the pool so successive turns reuse them (SW3).
 ///
-/// All four are env-overridable; defaults are safe for slow local models.
+/// The three timeouts are settable, in the environment or in `config.yaml`; defaults are safe
+/// for slow local models.
 fn tune_client_builder(
     builder: reqwest::ClientBuilder,
     timeout: Duration,
     mode: TimeoutMode,
 ) -> reqwest::ClientBuilder {
-    let connect = std::env::var("BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS")
-        .ok()
+    let connect = crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(15);
     // The read timeout is a STALL detector, so it must never be tighter than the
@@ -124,8 +125,8 @@ fn tune_client_builder(
     // `timeout` IS the stall bound — it is the only bound such a client has —
     // so a floor under it silently overrode the provider's own setting: an
     // `OLLAMA_TIMEOUT` of 60 s still waited five minutes on a hung server.
-    let read = std::env::var("BIOROUTER_HTTP_READ_TIMEOUT_SECS")
-        .ok()
+    let read = crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_READ_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| match mode {
             TimeoutMode::Overall => 300.max(timeout.as_secs()),
