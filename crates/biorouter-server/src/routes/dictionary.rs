@@ -2181,6 +2181,19 @@ pub async fn change_dictionary_settings(
 ) -> Answer<Json<DictionarySettings>> {
     let caller = session_reach::http_caller(&headers).await;
     let request: DictionarySettingsRequest = json_body(body, MAX_JSON_BYTES)?;
+    write_dictionary_settings(&caller, request).await.map(Json)
+}
+
+/// Make the settings change `request` asks for, for `caller`, and answer the settings as they
+/// now are: the body of `POST /dictionary/settings` once it has read who asks and a valid
+/// request, lifted out of the route (agent settings S2) so the settings capability can call
+/// the same owner. Who may raise an option is [`admit_settings`]'s answer for `caller`, asked
+/// before the write and again under the store's lock.
+pub async fn write_dictionary_settings(
+    caller: &HttpCaller,
+    request: DictionarySettingsRequest,
+) -> Answer<DictionarySettings> {
+    let caller = *caller;
     let agent_writes = request.agent_writes.map(AgentWrites::from);
     let learn_from_chats = request.learn_from_chats;
     let keep_suggesting = request.keep_suggesting == Some(true);
@@ -2218,7 +2231,7 @@ pub async fn change_dictionary_settings(
     })
     .await??;
     warm_after_write();
-    Ok(Json(settings_answer(&caller).await?))
+    settings_answer(&caller).await
 }
 
 /// The person's activation choice, separate from the store settings (DD-56).
