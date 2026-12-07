@@ -731,10 +731,14 @@ mod tests {
             .unwrap()
             .selector();
             let fields = first_setup_fields_for(provider, &keys);
+            // One model for both builds: `ModelConfig` reads the environment when it is made,
+            // and another test may change it between two builds.
+            let model = crate::model::ModelConfig::new_or_fail("gpt-4o");
             for field in fields.iter().filter(|field| field.runtime_default) {
                 let build = |typed: BTreeMap<String, String>| {
                     let keys = keys.clone();
                     let saved = saved.clone();
+                    let model = model.clone();
                     async move {
                         with_candidate_profile_config(
                             provider,
@@ -743,7 +747,6 @@ mod tests {
                             &keys,
                             true,
                             async {
-                                let model = crate::model::ModelConfig::new_or_fail("gpt-4o");
                                 match provider {
                                     "openai" => format!(
                                         "{:?}",

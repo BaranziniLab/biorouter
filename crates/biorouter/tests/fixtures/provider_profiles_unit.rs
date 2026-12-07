@@ -590,11 +590,18 @@ fn names_are_unique_per_provider() {
         .create("openai", "OpenAI", "Lab", &keys, BTreeMap::new())
         .unwrap();
     assert_eq!(lab.alias, "lab");
-    for clash in ["Lab", "lab ", "LAB", "  lab"] {
+    // The refusal names the account as the person typed it, as the dialog does.
+    for (clash, typed) in [
+        ("Lab", "Lab"),
+        ("lab ", "lab"),
+        ("LAB", "LAB"),
+        ("  lab", "lab"),
+    ] {
         match store.create("openai", "OpenAI", clash, &keys, BTreeMap::new()) {
-            Err(ProfileError::NameTaken(message)) => {
-                assert_eq!(message, "You already have an OpenAI account named Lab.")
-            }
+            Err(ProfileError::NameTaken(message)) => assert_eq!(
+                message,
+                format!("You already have an OpenAI account named {typed}.")
+            ),
             other => panic!("{clash:?} was not refused: {other:?}"),
         }
     }
