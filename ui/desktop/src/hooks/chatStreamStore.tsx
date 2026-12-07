@@ -60,7 +60,7 @@ import {
   UserAttachment,
 } from '../types/message';
 import { describeRequestFailure, errorMessage, isConnectionError } from '../utils/conversionUtils';
-import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
+import { sessionRoster, showExtensionLoadResults } from '../utils/extensionErrorUtils';
 import {
   getReasoningEffort,
   reasoningEffortForRequest,
@@ -2068,7 +2068,11 @@ class ChatStreamController {
         // the only place the session's live turn is named.
         this.noteActiveTurn(resumeData?.active_turn);
 
-        showExtensionLoadResults(resumeData?.extension_results, this.sessionId);
+        showExtensionLoadResults(
+          resumeData?.extension_results,
+          this.sessionId,
+          sessionRoster(resumeData?.session)
+        );
 
         if (initializationError) {
           this.updateSnapshot((prev) => ({
@@ -2207,7 +2211,11 @@ class ChatStreamController {
     const linked = this.historyEntry;
     if (!linked) return;
     const checked = await this.readHistoryChat(linked.id, true).catch(() => null);
-    if (!checked || checked.session_incarnation !== linked.incarnation || this.historyEntry !== linked)
+    if (
+      !checked ||
+      checked.session_incarnation !== linked.incarnation ||
+      this.historyEntry !== linked
+    )
       throw new HistoryChatUnavailable();
   }
 
@@ -2509,7 +2517,10 @@ class ChatStreamController {
     try {
       const response = await getSession({
         path: { session_id: this.sessionId },
-        query: { metadata_only: true, ...(this.historyEntry && { include_dictation_identity: true }) },
+        query: {
+          metadata_only: true,
+          ...(this.historyEntry && { include_dictation_identity: true }),
+        },
         // Issue #56 Task 58: reading a private chat needs the proof-of-user —
         // and a chat this call exists to notice has JUST become private is
         // exactly the one that would be refused without it.
@@ -2793,7 +2804,10 @@ class ChatStreamController {
               // The name and the flag are all this reads, and it reads them up
               // to eight times per turn — so it must not drag the whole
               // conversation across with them.
-              query: { metadata_only: true, ...(this.historyEntry && { include_dictation_identity: true }) },
+              query: {
+                metadata_only: true,
+                ...(this.historyEntry && { include_dictation_identity: true }),
+              },
               // Issue #56 Task 58: reading a private chat needs the
               // proof-of-user.
               headers: await this.sessionHeaders(),
@@ -3596,7 +3610,10 @@ class ChatStreamController {
           // async generator, so the await above resolves before a byte is
           // fetched and transport errors surface inside `streamFromResponse`.
           // Kept for the client-side throws that DO land here (a malformed URL).
-          if (error instanceof HistoryChatUnavailable || (error instanceof Error && error.name === 'AbortError'))
+          if (
+            error instanceof HistoryChatUnavailable ||
+            (error instanceof Error && error.name === 'AbortError')
+          )
             return;
           // fall through to retry
         } finally {
@@ -4322,7 +4339,11 @@ class ChatStreamController {
     if (this.historyEntry) {
       this.updateSnapshot((prev) => ({
         ...prev,
-        turnError: clientTurnError(new HistoryChatUnavailable(), 'history_chat_unavailable', 'session'),
+        turnError: clientTurnError(
+          new HistoryChatUnavailable(),
+          'history_chat_unavailable',
+          'session'
+        ),
       }));
       return;
     }

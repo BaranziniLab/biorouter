@@ -5,12 +5,20 @@
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { ModelCheck, Outcome, StepResult, TargetProgress } from '../api';
 import ToolCallWithResponse from './ToolCallWithResponse';
 import { CHECK_PROGRESS_META } from './models/ModelCheckToolSummary';
 import type { NotificationEvent, ToolRequestMessageContent } from '../types/message';
+import type { FixedExtensionEntry } from './ConfigContext';
+
+/** The configured extensions, as `/config/extensions` lists them; none by default. */
+const configured = vi.hoisted(() => ({ list: [] as unknown[] }));
+vi.mock('./ConfigContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./ConfigContext')>()),
+  useExtensionsListIfProvided: () => configured.list as FixedExtensionEntry[],
+}));
 
 type Args = { action: string; params?: Record<string, unknown> };
 
@@ -316,5 +324,39 @@ describe('a running model check', () => {
       'Checking OpenAI: reply'
     );
     expect(items()).toEqual([]);
+  });
+});
+
+describe('a `models` call of the person’s own extension', () => {
+  afterEach(() => {
+    configured.list = [];
+  });
+
+  const theirs = { type: 'stdio', name: 'models', cmd: 'models-mcp', args: [], enabled: true };
+
+  it('is drawn as any tool’s row when their extension holds the key', () => {
+    configured.list = [theirs];
+    const { container } = finished(job(OPENAI, VERSA));
+    expect(screen.queryByText('Checked 2 models')).toBeNull();
+    expect(items()).toEqual([]);
+    expect(container.querySelector('.br-transcript-row-label')).not.toHaveTextContent(/^Checked/);
+  });
+
+  it('is drawn as any tool’s row when theirs is stored under the key with a name of its own', () => {
+    // The daemon leaves Model setup out of the configuration whenever theirs holds the key.
+    configured.list = [
+      { type: 'platform', name: 'developer', description: '', enabled: true },
+      { ...theirs, name: 'Lab model tools' },
+    ];
+    finished(job(OPENAI, VERSA));
+    expect(screen.queryByText('Checked 2 models')).toBeNull();
+    expect(items()).toEqual([]);
+  });
+
+  it('stays Model setup’s check while Model setup is the platform capability', () => {
+    configured.list = [{ type: 'platform', name: 'models', description: '', enabled: true }];
+    finished(job(OPENAI, VERSA));
+    expect(screen.getByText('Checked 2 models')).toBeInTheDocument();
+    expect(items()).toHaveLength(2);
   });
 });
