@@ -1750,12 +1750,28 @@ mod tests {
         let offers: Vec<(&str, bool, bool)> = snapshot
             .offers
             .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::Ollama)
             .map(|offer| (offer.model.name, offer.model.is_default(), offer.installed))
             .collect();
         assert_eq!(
             offers,
             [(TEV1, true, true), ("clef-flash:latest", false, false)]
         );
+        // The Clef entries follow, each with its fit for this computer. Whether
+        // their files are on disk is this computer's own state, so it is not
+        // asserted here.
+        let llama_server: Vec<(&str, bool)> = snapshot
+            .offers
+            .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::LlamaServer)
+            .map(|offer| (offer.model.name, offer.suitability.is_some()))
+            .collect();
+        assert_eq!(llama_server, [("clef-flash-9b", true), ("clef-27b", true)]);
+        assert!(snapshot
+            .offers
+            .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::Ollama)
+            .all(|offer| offer.suitability.is_none()));
         assert_eq!(snapshot.job, None);
     }
 

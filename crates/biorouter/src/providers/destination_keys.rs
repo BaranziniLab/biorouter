@@ -302,6 +302,17 @@ pub const NOT_DESTINATION_CONFIG_KEYS: &[(&str, &str)] = &[
         "LLAMACPP_EXTRA_ARGS",
         "arguments to the bundled server, which keeps its port",
     ),
+    // Read by the decision instance only to size a local decision model
+    // beside a local chat model (`local_chat_model_min_gib`). Which provider
+    // and model a chat binds is a privacy capability question, gated there.
+    (
+        "BIOROUTER_PROVIDER",
+        "the chat provider a local decision model is sized beside; a privacy capability key",
+    ),
+    (
+        "BIOROUTER_MODEL",
+        "the chat model a local decision model is sized beside; a privacy capability key",
+    ),
 ];
 
 /// Changing this key over HTTP needs the user-action proof. Compared the way

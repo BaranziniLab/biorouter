@@ -316,16 +316,20 @@ fn metadata_for(kind: DecisionChatKind) -> ProviderMetadata {
         // A fixed catalog of two, on this computer's own server: Private from
         // the metadata alone.
         DecisionChatKind::LlamaServer => {
-            let models = crate::providers::llamacpp::DECISION_MODEL_CATALOG
+            // Clef-Flash 9B, the smaller one, is the default, and is listed
+            // first: the desktop picker starts on the first model listed.
+            let default_model = crate::providers::llamacpp::DECISION_MODEL_CATALOG[1].name;
+            let mut models: Vec<ModelInfo> = crate::providers::llamacpp::DECISION_MODEL_CATALOG
                 .iter()
                 .map(|entry| ModelInfo::new(entry.name, entry.window))
                 .collect();
+            models.sort_by_key(|model| model.name != default_model);
             ProviderMetadata::with_models(
                 LLAMACPP_DECISION_PROVIDER,
                 "Local decision models",
                 "Clef decision models on Biorouter's own Llama Server (System One): a typed \
                  answer with probabilities, computed on this computer. Clef reads images.",
-                crate::providers::llamacpp::DECISION_MODEL_CATALOG[1].name,
+                default_model,
                 models,
                 "https://huggingface.co/ggml-org/Clef-GGUF",
                 Vec::new(),

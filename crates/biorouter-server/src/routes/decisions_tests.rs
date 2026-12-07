@@ -3413,8 +3413,14 @@ async fn the_install_route_starts_and_reports_progress() {
     assert_eq!(report["ollama"]["state"], "running", "{body}");
     assert_eq!(report["ollama"]["version"], "0.40.15", "{body}");
     assert!(report["ollama"]["message"].is_null(), "{body}");
+    let offers = report["offers"].as_array().expect("the offers").clone();
+    let ollama: Vec<Value> = offers
+        .iter()
+        .filter(|offer| offer["runtime"] == "ollama")
+        .cloned()
+        .collect();
     assert_eq!(
-        report["offers"],
+        Value::Array(ollama),
         json!([
             {
                 "model": "tev1:0.8b",
@@ -3422,7 +3428,10 @@ async fn the_install_route_starts_and_reports_progress() {
                 "approxSize": "about 1.5 GB",
                 "note": "small and fast",
                 "isDefault": true,
-                "installed": false
+                "installed": false,
+                "runtime": "ollama",
+                "suitability": null,
+                "readsImages": false
             },
             {
                 "model": "clef-flash:latest",
@@ -3430,11 +3439,33 @@ async fn the_install_route_starts_and_reports_progress() {
                 "approxSize": "about 12 GB",
                 "note": "larger, also reads images",
                 "isDefault": false,
-                "installed": false
+                "installed": false,
+                "runtime": "ollama",
+                "suitability": null,
+                "readsImages": false
             }
         ]),
         "{body}"
     );
+    // The Clef entries on Llama Server follow, each with its fit for this
+    // computer. Whether their files are on disk, and how well they fit, is
+    // this computer's own state, so only their shape is asserted.
+    let llama_server: Vec<&Value> = offers
+        .iter()
+        .filter(|offer| offer["runtime"] == "llama_server")
+        .collect();
+    let names: Vec<&str> = llama_server
+        .iter()
+        .filter_map(|offer| offer["model"].as_str())
+        .collect();
+    assert_eq!(names, ["clef-flash-9b", "clef-27b"], "{body}");
+    for offer in llama_server {
+        assert_eq!(offer["isDefault"], false, "{body}");
+        assert_eq!(offer["readsImages"], true, "{body}");
+        assert!(offer["installed"].is_boolean(), "{body}");
+        assert!(offer["suitability"]["status"].is_string(), "{body}");
+        assert!(offer["suitability"]["message"].is_string(), "{body}");
+    }
 
     // An empty body installs the default model.
     let (status, body) = send(app.clone(), "POST", "/decisions/models/install", None, &[]).await;

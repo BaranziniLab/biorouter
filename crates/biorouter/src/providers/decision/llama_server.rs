@@ -466,11 +466,25 @@ mod tests {
         out
     }
 
-    /// A file's text before its first `#[cfg(test)]` line: the code that
-    /// ships.
+    /// A file's text before its first `#[cfg(test)]` test module: the code
+    /// that ships. A `#[cfg(test)]` constant or helper above the module does
+    /// not end it (the session manager has both, and reads the pricing fact
+    /// far below its first one).
     fn production_part(text: &str) -> &str {
-        text.split_once("\n#[cfg(test)]\n")
-            .map_or(text, |(production, _)| production)
+        const MARK: &str = "\n#[cfg(test)]\n";
+        let mut from = 0;
+        while let Some(found) = text.get(from..).and_then(|rest| rest.find(MARK)) {
+            let at = from + found;
+            let next_line = text
+                .get(at + MARK.len()..)
+                .and_then(|rest| rest.lines().next())
+                .unwrap_or_default();
+            if next_line.split_whitespace().any(|word| word == "mod") {
+                return text.get(..at).unwrap_or(text);
+            }
+            from = at + MARK.len();
+        }
+        text
     }
 
     fn relative(root: &std::path::Path, path: &std::path::Path) -> String {
