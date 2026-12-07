@@ -237,6 +237,27 @@ These variables control security-related features.
 > as missing; the error names the file it read and how to reach the key. See
 > [A missing key while the keychain is turned off](../security/secret-storage.md#a-missing-key-while-the-keychain-is-turned-off).
 
+### Shell sandbox, checkpoints and project hooks
+
+These were read only from the environment. Each one can now also be set in `config.yaml` under
+the same name, and the variable still wins when it is set.
+
+| Variable | Purpose | Values | Default |
+|----------|---------|---------|---------|
+| `BIOROUTER_SHELL_SANDBOX` | Runs Developer shell commands inside the operating system's sandbox | `strict` (refuse a command when no sandbox works), `auto` (the best sandbox available), `off` | `off` |
+| `BIOROUTER_SHELL_SANDBOX_BACKEND` | Which sandbox runs shell commands on Linux. Read once per process | `auto`, `landlock`, `bubblewrap` | `auto` |
+| `BIOROUTER_SHELL_SANDBOX_NETWORK` | Lets sandboxed shell commands reach the network | `true`, `false` | `false` |
+| `BIOROUTER_CHECKPOINTS` | Saves a restorable copy of files before tools change them, for new chats | `true`, `false` | `false`, or `true` when `ALPHA` is set |
+| `BIOROUTER_ALLOW_PROJECT_HOOKS` | Runs the hooks a project's own folder declares, for new chats. See [Hooks reference](../agent-loop/hooks/hooks-reference.md) | `true`, `false` | the `hooks` section's `allow_project_hooks` |
+
+Loosening one of these through `POST /config/upsert` or `/config/remove` (switching the sandbox
+off, letting it reach the network, switching checkpoints off, allowing project hooks) needs proof
+the person made the change. Tightening one does not. The same holds for the settings that would
+empty checkpoints without switching them off (`BIOROUTER_CHECKPOINT_IGNORE`, and lowering
+`BIOROUTER_CHECKPOINT_MAX_FILE_MB` or `BIOROUTER_CHECKPOINT_MAX_TREE_MB`), and for the caps that
+moved out of the environment at the same time, such as `BIOROUTER_SUBAGENT_MAX_CONCURRENT` and
+`BIOROUTER_HTTP_TIMEOUT_SECS`. The [settings reference](settings-reference.md) lists them all.
+
 ## Browser access
 
 These variables control what `biorouterd` serves to a web browser. Both are set for you by
@@ -389,6 +410,7 @@ Some user-facing variables are not listed above and are documented on their own 
 ## Precedence and caveats
 
 - Environment variables take precedence over configuration files.
+- The shell sandbox, checkpoints, project hooks and the tunables listed with them in the [settings reference](settings-reference.md) were read only from the environment until they moved into `config.yaml`. Each is read from its variable first, exactly as before, and from `config.yaml` only when the variable is unset.
 - For security-sensitive variables such as API keys, prefer the system keyring over environment variables.
 - Some variables require restarting biorouter to take effect.
 - In planning mode, if planner-specific variables are not set, biorouter falls back to the main model configuration.
