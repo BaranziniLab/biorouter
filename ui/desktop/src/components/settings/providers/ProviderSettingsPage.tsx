@@ -163,6 +163,7 @@ export default function ProviderSettings({
             chatSessionId={chatSessionId}
             chatPrivacyTier={chatPrivacyTier}
             heldChatTabId={heldChatTabId}
+            accountMenu={!isOnboarding}
           />
         </div>
       </ScrollArea>

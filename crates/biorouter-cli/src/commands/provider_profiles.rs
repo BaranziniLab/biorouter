@@ -11,8 +11,9 @@ use biorouter::providers::coding_agent::{
 use biorouter::providers::provider_profile_metadata;
 use biorouter::providers::setup_fields::FieldPlace;
 use biorouter::providers::provider_profiles::{
-    delete_profile, get_profile, list_profiles, parse_profile_selector, profile_config_keys,
-    provision_native_home, save_profile, ProfileError, ProviderProfile,
+    account_names, clean_account_name, create_account, delete_profile, get_profile,
+    list_profiles, parse_profile_selector, profile_config_keys, provision_native_home,
+    rename_account, save_profile, ProfileError, ProviderProfile,
 };
 use clap::Subcommand;
 use serde::Serialize;
@@ -30,11 +31,22 @@ pub(crate) enum ProfileCommand {
     },
     /// Create or update a provider profile
     Set {
+        /// `provider@alias`, or a bare provider id with `--name` to derive the alias from it
         #[arg(value_name = "PROVIDER@ALIAS")]
         selector: String,
         /// Read an object of configuration key/value strings from stdin
         #[arg(long)]
         stdin: bool,
+        /// The account's name, shown in pickers, chips and errors ("Lab")
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Rename an account, or name a provider's main account (its bare provider id)
+    Rename {
+        #[arg(value_name = "PROVIDER@ALIAS|PROVIDER")]
+        target: String,
+        #[arg(value_name = "NAME")]
+        name: String,
     },
     /// Remove a saved provider profile
     Remove {
@@ -58,8 +70,15 @@ pub(crate) enum ProfileCommand {
 pub(crate) async fn handle_profile(command: ProfileCommand) -> Result<()> {
     match command {
         ProfileCommand::List { format } => list(format),
-        ProfileCommand::Set { selector, stdin } => set(&selector, stdin).await,
-        ProfileCommand::Remove { selector } => remove(&selector),
+        ProfileCommand::Set {
+            selector,
+            stdin,
+            name,
+        } => set(needs_terminal::in_agent_shell(), &selector, stdin, name.as_deref()).await,
+        ProfileCommand::Rename { target, name } => {
+            rename(needs_terminal::in_agent_shell(), &target, &name).await
+        }
+        ProfileCommand::Remove { selector } => remove(needs_terminal::in_agent_shell(), &selector),
         ProfileCommand::Login { selector } => login(&selector),
         ProfileCommand::Exec { selector, args } => exec(&selector, args),
     }
@@ -70,17 +89,21 @@ struct ProfileSummary {
     selector: String,
     provider: String,
     alias: String,
+    /// The name the person gave the account, if any.
+    name: Option<String>,
     is_default: bool,
 }
 
 fn list(format: TextOrJson) -> Result<()> {
     let default = Config::global().get_biorouter_provider().ok();
+    let names = account_names();
     let summaries: Vec<_> = list_profiles()?
         .into_iter()
         .map(|profile| {
             let selector = profile.selector();
             ProfileSummary {
                 is_default: default.as_deref() == Some(&selector),
+                name: names.of(&profile).map(str::to_string),
                 selector,
                 provider: profile.provider,
                 alias: profile.alias,
@@ -93,48 +116,102 @@ fn list(format: TextOrJson) -> Result<()> {
         print_line("No provider profiles saved.");
     } else {
         for profile in summaries {
+            let name = profile
+                .name
+                .map(|name| format!("  {name}"))
+                .unwrap_or_default();
             let suffix = if profile.is_default { " (default)" } else { "" };
-            print_line(format!("{}{suffix}", profile.selector));
+            print_line(format!("{}{name}{suffix}", profile.selector));
+        }
+    }
+    for (provider, name) in &names.main {
+        if format == TextOrJson::Text {
+            print_line(format!("{provider} (main account)  {name}"));
         }
     }
     Ok(())
 }
 
-async fn set(selector: &str, stdin: bool) -> Result<()> {
-    let (provider, alias) =
-        parse_profile_selector(selector)?.ok_or(ProfileError::InvalidSelector)?;
+/// Every write verb refuses in an agent's own shell, whatever the provider: a model's
+/// `developer__shell` must not add, rename or remove an account without a card.
+fn refuse_in_agent_shell(agent_shell: bool) -> Result<()> {
+    needs_terminal::require(
+        !agent_shell,
+        "Change provider accounts yourself in a terminal on this computer.",
+    )?;
+    Ok(())
+}
+
+/// A provider's display name, for "You already have a Claude Code account named Lab.".
+async fn provider_display(provider: &str) -> Result<String> {
+    Ok(provider_profile_metadata(provider).await?.display_name)
+}
+
+async fn rename(agent_shell: bool, target: &str, name: &str) -> Result<()> {
+    refuse_in_agent_shell(agent_shell)?;
+    let provider = match parse_profile_selector(target)? {
+        Some((provider, _)) => provider,
+        None => target,
+    };
+    let display = provider_display(provider).await?;
+    let name = clean_account_name(name)?;
+    rename_account(target, &display, &name)?;
+    print_line(format!("Named {target} {name}."));
+    Ok(())
+}
+
+async fn set(agent_shell: bool, selector: &str, stdin: bool, name: Option<&str>) -> Result<()> {
+    refuse_in_agent_shell(agent_shell)?;
+    let name = name.map(clean_account_name).transpose()?;
+    let (provider, alias) = match (parse_profile_selector(selector)?, &name) {
+        (Some((provider, alias)), _) => (provider, Some(alias)),
+        (None, Some(_)) => (selector, None),
+        (None, None) => bail!(
+            "Give the account as provider@alias, or name it: `biorouter models profile set {selector} --name <name>`."
+        ),
+    };
     let metadata = provider_profile_metadata(provider).await?;
     let keys = profile_config_keys(provider, &metadata.config_keys);
 
     let values = if keys.is_empty() && !stdin {
         BTreeMap::new()
+    } else if stdin {
+        needs_terminal::require(
+            !std::io::stdin().is_terminal(),
+            "Redirect a JSON object into `biorouter models profile set --stdin`.",
+        )?;
+        let raw = super::configure::read_secret_input(std::io::stdin().lock())?;
+        parse_values(&raw)?
     } else {
         needs_terminal::require(
-            !needs_terminal::in_agent_shell(),
-            "Enter account profile credentials yourself in a terminal on this computer.",
+            needs_terminal::prompt_can_run(),
+            "Use a terminal to enter profile settings, or supply a JSON object with `--stdin`.",
         )?;
-        if stdin {
-            needs_terminal::require(
-                !std::io::stdin().is_terminal(),
-                "Redirect a JSON object into `biorouter models profile set --stdin`.",
-            )?;
-            let raw = super::configure::read_secret_input(std::io::stdin().lock())?;
-            parse_values(&raw)?
-        } else {
-            needs_terminal::require(
-                needs_terminal::prompt_can_run(),
-                "Use a terminal to enter profile settings, or supply a JSON object with `--stdin`.",
-            )?;
-            let existing = match get_profile(selector) {
-                Ok(profile) => Some(profile),
-                Err(ProfileError::NotFound) => None,
-                Err(error) => return Err(error.into()),
-            };
-            prompt_values(selector, &keys, existing.as_ref())?
-        }
+        let existing = match alias.map(|_| get_profile(selector)) {
+            Some(Ok(profile)) => Some(profile),
+            None | Some(Err(ProfileError::NotFound)) => None,
+            Some(Err(error)) => return Err(error.into()),
+        };
+        prompt_values(selector, &keys, existing.as_ref())?
     };
-    let profile = save_profile(provider, alias, &keys, values)?;
-    print_line(format!("Saved {}.", profile.selector()));
+    let profile = match (alias, name.as_deref()) {
+        (None, Some(name)) => {
+            create_account(provider, &metadata.display_name, name, &keys, values)?
+        }
+        (Some(alias), name) => {
+            let profile = save_profile(provider, alias, &keys, values)?;
+            if let Some(name) = name {
+                rename_account(&profile.selector(), &metadata.display_name, name)?;
+            }
+            profile
+        }
+        (None, None) => unreachable!("a bare provider id was refused above without a name"),
+    };
+    let selector = profile.selector();
+    match name {
+        Some(name) => print_line(format!("Saved {selector} as {name}.")),
+        None => print_line(format!("Saved {selector}.")),
+    }
     if CodingAgentKind::from_provider_id(provider).is_some() {
         print_line(format!(
             "Sign in with `biorouter models profile login {selector}`."
@@ -228,10 +305,13 @@ fn prompt_one(
     Ok(())
 }
 
-fn remove(selector: &str) -> Result<()> {
+fn remove(agent_shell: bool, selector: &str) -> Result<()> {
+    refuse_in_agent_shell(agent_shell)?;
     match delete_profile(selector) {
         Err(ProfileError::InUse) => {
-            bail!("Choose a different default or worker provider before removing {selector}.");
+            bail!(
+                "Choose a different default, worker or Crew task model before removing {selector}."
+            );
         }
         result => result?,
     }
@@ -305,9 +385,70 @@ fn run_native(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_values, place_of};
+    use super::{parse_values, place_of, remove, rename, set};
+    use crate::commands::needs_terminal::NeedsTerminal;
     use biorouter::providers::base::ConfigKey;
+    use biorouter::providers::provider_profiles::{account_names, get_profile, ProfileError};
     use biorouter::providers::setup_fields::FieldPlace;
+
+    /// `set` (with or without `--name`), `rename` and `remove` refuse in an agent's shell, for
+    /// Claude Code as for a key provider, and change nothing.
+    #[tokio::test]
+    async fn every_write_verb_refuses_in_an_agent_shell() {
+        let selector = "claude_code@agent-shell-test";
+        let refusals = [
+            set(true, selector, false, None).await,
+            set(true, "claude_code", false, Some("Agent shell test")).await,
+            set(true, "openai@agent-shell-test", true, None).await,
+            rename(true, "claude_code", "Agent shell test").await,
+            rename(true, selector, "Agent shell test").await,
+            remove(true, selector),
+        ];
+        for refusal in refusals {
+            let error = refusal.unwrap_err();
+            assert!(
+                error.downcast_ref::<NeedsTerminal>().is_some(),
+                "not the agent-shell refusal: {error}"
+            );
+        }
+        assert!(matches!(get_profile(selector), Err(ProfileError::NotFound)));
+        assert!(matches!(
+            get_profile("claude_code@agent-shell-test-2"),
+            Err(ProfileError::NotFound)
+        ));
+        let names = account_names();
+        assert!(!names.main.values().any(|name| name == "Agent shell test"));
+        assert!(!names.accounts.values().any(|name| name == "Agent shell test"));
+    }
+
+    /// At a person's terminal, a named account is created with a slug derived from its name,
+    /// renamed in place and removed.
+    #[tokio::test]
+    async fn a_person_names_renames_and_removes_an_account() {
+        set(false, "claude_code", false, Some("Cli Name Test"))
+            .await
+            .unwrap();
+        let profile = get_profile("claude_code@cli-name-test").unwrap();
+        assert_eq!(account_names().of(&profile), Some("Cli Name Test"));
+        let refused = set(false, "claude_code", false, Some("cli name test")).await;
+        rename(false, &profile.selector(), "Cli Name Test Two")
+            .await
+            .unwrap();
+        let renamed = account_names();
+        remove(false, &profile.selector()).unwrap();
+        assert!(
+            refused.unwrap_err().to_string().contains("already have a Claude Code account"),
+            "a taken name is refused"
+        );
+        assert_eq!(renamed.of(&profile), Some("Cli Name Test Two"));
+        assert!(matches!(
+            get_profile(&profile.selector()),
+            Err(ProfileError::NotFound)
+        ));
+        assert!(!account_names()
+            .accounts
+            .contains_key(&profile.id.to_string()));
+    }
 
     /// The terminal places a field where the desktop does: by the annotation the
     /// listing carries, or by the first setup's rule.

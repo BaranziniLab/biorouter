@@ -460,3 +460,291 @@ fn a_value_equal_to_a_runtime_default_is_not_saved() {
         .unwrap();
     assert!(!back.settings.contains_key("OPENAI_HOST"));
 }
+
+fn temp_store<'a>(dir: &tempfile::TempDir, config: &'a Config) -> ProfileStore<'a> {
+    ProfileStore {
+        root: dir.path().join("profiles"),
+        config,
+    }
+}
+
+#[test]
+fn account_names_are_checked_and_normalised() {
+    assert_eq!(clean_account_name("  Lab   one ").unwrap(), "Lab one");
+    assert_eq!(clean_account_name("研究 室").unwrap(), "研究 室");
+    assert_eq!(clean_account_name("v1.2_lab-b").unwrap(), "v1.2_lab-b");
+    assert_eq!(
+        clean_account_name(&"a".repeat(ACCOUNT_NAME_LIMIT)).unwrap().len(),
+        ACCOUNT_NAME_LIMIT
+    );
+    for refused in [
+        "",
+        "   ",
+        "Lab\nTwo",
+        "Lab\tTwo",
+        "Lab (work)",
+        "Lab [x]",
+        "\"Lab\"",
+        "Lab's",
+        "Lab;",
+        "Lab\u{200d}",
+        "Lab/Two",
+    ] {
+        assert!(
+            matches!(clean_account_name(refused), Err(ProfileError::InvalidName)),
+            "{refused:?} should be refused"
+        );
+    }
+    assert!(matches!(
+        clean_account_name(&"a".repeat(ACCOUNT_NAME_LIMIT + 1)),
+        Err(ProfileError::InvalidName)
+    ));
+}
+
+#[test]
+fn slugs_are_derived_once_and_told_apart() {
+    let free = |_: &str| false;
+    assert_eq!(slug_for_name("Lab", free), "lab");
+    assert_eq!(slug_for_name("Wet Lab 2", free), "wet-lab-2");
+    assert_eq!(slug_for_name("_lab", free), "lab");
+    assert_eq!(slug_for_name("Lab-", free), "lab");
+    assert_eq!(slug_for_name("Lab.", free), "lab");
+    assert_eq!(slug_for_name("a..b__c", free), "a-b-c");
+    assert_eq!(slug_for_name("研究", free), "account-1");
+    assert_eq!(slug_for_name("...", free), "account-1");
+    let taken = |slug: &str| matches!(slug, "lab" | "lab-2" | "account-1");
+    assert_eq!(slug_for_name("LAB", taken), "lab-3");
+    assert_eq!(slug_for_name("研究", taken), "account-2");
+    let long = format!("{}-z", "x".repeat(47));
+    assert_eq!(slug_for_name(&long, free), "x".repeat(47));
+}
+
+#[test]
+fn every_name_yields_a_valid_selector() {
+    let forty = format!("A {}", "b".repeat(ACCOUNT_NAME_LIMIT - 2));
+    for name in ["_lab", "Lab-", "Lab.", "研究", "...", forty.as_str(), "x-", "9"] {
+        let name = clean_account_name(name).unwrap();
+        let first = slug_for_name(&name, |_| false);
+        // The same name again, its slug taken twice over.
+        let third = slug_for_name(&name, |slug| {
+            slug == first || slug == format!("{first}-2") || slug == "account-2"
+        });
+        for slug in [first, third] {
+            let selector = format!("openai@{slug}");
+            assert!(
+                matches!(parse_profile_selector(&selector), Ok(Some(_))),
+                "{name:?} gave {selector}"
+            );
+        }
+    }
+}
+
+#[test]
+fn names_are_unique_per_provider() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    let keys = keys();
+    let lab = store
+        .create("openai", "OpenAI", "Lab", &keys, BTreeMap::new())
+        .unwrap();
+    assert_eq!(lab.alias, "lab");
+    for clash in ["Lab", "lab ", "LAB", "  lab"] {
+        match store.create("openai", "OpenAI", clash, &keys, BTreeMap::new()) {
+            Err(ProfileError::NameTaken(message)) => {
+                assert_eq!(message, "You already have an OpenAI account named Lab.")
+            }
+            other => panic!("{clash:?} was not refused: {other:?}"),
+        }
+    }
+    store.rename("claude_code", "Claude Code", "Home").unwrap();
+    store
+        .create("claude_code", "Claude Code", "Lab", &[], BTreeMap::new())
+        .unwrap();
+    match store.create("claude_code", "Claude Code", "home", &[], BTreeMap::new()) {
+        Err(ProfileError::NameTaken(message)) => {
+            assert_eq!(message, "You already have a Claude Code account named home.")
+        }
+        other => panic!("a name the main account holds was not refused: {other:?}"),
+    }
+    // An unnamed account counts by its slug.
+    store.save("openai", "work", &keys, BTreeMap::new()).unwrap();
+    assert!(matches!(
+        store.create("openai", "OpenAI", "Work", &keys, BTreeMap::new()),
+        Err(ProfileError::NameTaken(_))
+    ));
+    // Renaming an account to its own name, in another case, is not a clash with itself.
+    store.rename(&lab.selector(), "OpenAI", "LAB").unwrap();
+    assert!(matches!(
+        store.rename("openai@work", "OpenAI", "lab"),
+        Err(ProfileError::NameTaken(_))
+    ));
+    assert!(matches!(
+        store.rename("openai", "OpenAI", "Lab"),
+        Err(ProfileError::NameTaken(_))
+    ));
+    assert!(matches!(
+        store.rename("openai@absent", "OpenAI", "Other"),
+        Err(ProfileError::NotFound)
+    ));
+    assert!(matches!(
+        store.rename("Not A Provider", "OpenAI", "Other"),
+        Err(ProfileError::InvalidSelector)
+    ));
+    assert!(matches!(
+        store.rename(&lab.selector(), "OpenAI", "bad (name)"),
+        Err(ProfileError::InvalidName)
+    ));
+    let names = store.read_names().unwrap();
+    assert_eq!(names.of(&lab), Some("LAB"));
+}
+
+#[test]
+fn names_survive_an_older_binary_rewriting_the_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    let keys = keys();
+    let lab = store
+        .create("openai", "OpenAI", "Wet Lab", &keys, BTreeMap::new())
+        .unwrap();
+    let path = store.path(&lab.selector()).unwrap();
+    // An older binary rewrites the definition from the fields it knows, and never reads or
+    // writes names.json.
+    let rewritten = serde_json::to_vec(&lab).unwrap();
+    fs::write(&path, rewritten).unwrap();
+    assert!(!fs::read_to_string(&path).unwrap().contains("Wet Lab"));
+    store
+        .save(
+            "openai",
+            &lab.alias,
+            &keys,
+            [(HOST.to_string(), "https://example.test".to_string())].into(),
+        )
+        .unwrap();
+    let names = store.read_names().unwrap();
+    assert_eq!(names.label(&store.get(&lab.selector()).unwrap()), "Wet Lab");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(store.names_path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_recreated_slug_starts_unnamed() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    let keys = keys();
+    let lab = store
+        .create("openai", "OpenAI", "Lab", &keys, BTreeMap::new())
+        .unwrap();
+    store.delete(&lab.selector()).unwrap();
+    assert!(store.read_names().unwrap().accounts.is_empty());
+    let again = store.save("openai", "lab", &keys, BTreeMap::new()).unwrap();
+    assert_ne!(again.id, lab.id);
+    assert_eq!(store.read_names().unwrap().label(&again), "lab");
+
+    // A name left behind by an older binary's removal is ignored, then pruned by the next write.
+    let named = store
+        .create("openai", "OpenAI", "Other", &keys, BTreeMap::new())
+        .unwrap();
+    fs::remove_file(store.path(&named.selector()).unwrap()).unwrap();
+    let recreated = store
+        .save("openai", &named.alias, &keys, BTreeMap::new())
+        .unwrap();
+    assert_eq!(store.read_names().unwrap().label(&recreated), named.alias);
+    store.rename("openai@lab", "OpenAI", "Lab").unwrap();
+    let names = store.read_names().unwrap();
+    assert!(!names.accounts.contains_key(&named.id.to_string()));
+}
+
+#[test]
+fn renaming_keeps_old_chats_restorable() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    let keys = keys();
+    let lab = store
+        .create(
+            "openai",
+            "OpenAI",
+            "Lab",
+            &keys,
+            [(HOST.to_string(), "https://example.test".to_string())].into(),
+        )
+        .unwrap();
+    let digest = super::super::profiled_provider::settings_digest(&lab);
+    store.rename(&lab.selector(), "OpenAI", "Wet lab").unwrap();
+    let after = store.get(&lab.selector()).unwrap();
+    assert_eq!(after, lab, "a rename changes nothing in the definition");
+    assert_eq!(
+        super::super::profiled_provider::settings_digest(&after),
+        digest
+    );
+    // What a restore asks of the account: the same id and the same settings.
+    assert_eq!(store.current(&lab).unwrap(), lab);
+    assert_eq!(store.read_names().unwrap().label(&after), "Wet lab");
+}
+
+#[test]
+fn the_main_account_can_be_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    assert_eq!(store.read_names().unwrap().of_main("claude_code"), None);
+    store.rename("claude_code", "Claude Code", " Home ").unwrap();
+    store.rename("codex", "Codex", "Home").unwrap();
+    let names = store.read_names().unwrap();
+    assert_eq!(names.of_main("claude_code"), Some("Home"));
+    assert_eq!(names.of_main("codex"), Some("Home"), "the same name on two providers");
+    store.rename("claude_code", "Claude Code", "Personal").unwrap();
+    assert_eq!(
+        store.read_names().unwrap().of_main("claude_code"),
+        Some("Personal")
+    );
+    assert_eq!(
+        account_display_name("Claude Code", "Personal"),
+        "Claude Code (Personal)"
+    );
+}
+
+#[test]
+fn crew_task_model_counts_as_in_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = temp_store(&dir, &config);
+    let keys = keys();
+    let profile = store
+        .save("openai", "crew-task-in-use", &keys, BTreeMap::new())
+        .unwrap();
+    config
+        .set_param(
+            "CREW_TASK_MODEL",
+            serde_json::json!({"provider": profile.selector(), "model": "gpt-test"}),
+        )
+        .unwrap();
+    match store.delete(&profile.selector()) {
+        Err(error @ ProfileError::InUse) => assert!(
+            error.to_string().contains("Crew task model"),
+            "the refusal names the Crew task model: {error}"
+        ),
+        other => panic!("a Crew task model account was deleted: {other:?}"),
+    }
+    config
+        .set_param(
+            "CREW_TASK_MODEL",
+            serde_json::json!({"provider": "openai", "model": "gpt-test"}),
+        )
+        .unwrap();
+    let value = serde_json::json!({"provider": profile.selector(), "model": "gpt-test"});
+    temp_env::with_var("CREW_TASK_MODEL", Some(value.to_string()), || {
+        assert!(matches!(
+            store.delete(&profile.selector()),
+            Err(ProfileError::InUse)
+        ));
+    });
+    store.delete(&profile.selector()).unwrap();
+}

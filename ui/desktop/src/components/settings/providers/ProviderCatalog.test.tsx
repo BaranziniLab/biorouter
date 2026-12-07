@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderDetails, ProviderTier } from '../../../api';
@@ -9,6 +10,7 @@ import ProviderCatalog, {
 } from './ProviderCatalog';
 import { getOrderedProviderGroups } from './providerOrdering';
 import { catalogCopy, customProviderCopy, providerPageCopy, providerRowSummary } from './copy';
+import { ACCOUNT_NAME_RULE } from './accountName';
 import { agentCopy } from '../../onboarding/copy';
 import { __resetDisclosureStoreForTests } from '../../privacy/disclosureCopy';
 import type { CodingAgentAuth, CodingAgentAvailability } from '../../onboarding/codingAgentStatus';
@@ -22,6 +24,8 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   getCustomProvider: vi.fn(),
   listProviderProfiles: vi.fn(),
+  renameProviderAccount: vi.fn(),
+  deleteProviderProfile: vi.fn(),
   updateCustomProvider: vi.fn(),
   createCustomProvider: vi.fn(),
   removeCustomProvider: vi.fn(),
@@ -38,6 +42,8 @@ vi.mock('../../../api', async (importOriginal) => ({
   checkProvider: mocks.checkProvider,
   getCustomProvider: mocks.getCustomProvider,
   listProviderProfiles: mocks.listProviderProfiles,
+  renameProviderAccount: mocks.renameProviderAccount,
+  deleteProviderProfile: mocks.deleteProviderProfile,
   updateCustomProvider: mocks.updateCustomProvider,
   createCustomProvider: mocks.createCustomProvider,
   removeCustomProvider: mocks.removeCustomProvider,
@@ -1923,24 +1929,26 @@ describe('ProviderCatalog — named profiles', () => {
             selector: 'codex@work',
             settings: {},
             configured_secrets: [],
+            reduced: false,
           },
         ],
         providers: [{ provider: 'codex', native: true, config_keys: [] }],
+        main_names: {},
       },
     });
     render(
       <ProviderCatalog
         mode="settings"
         initialTab="public"
-        providers={[provider('codex', {}, 'Codex'), provider('codex@work', {}, 'Codex · work')]}
+        providers={[provider('codex', {}, 'Codex'), provider('codex@work', {}, 'Codex (work)')]}
       />
     );
 
     const agents = await screen.findByTestId('catalog-section-agents');
-    const manage = within(agents).getByRole('button', { name: 'Configure Codex · work' });
+    const manage = within(agents).getByRole('button', { name: 'Configure Codex (work)' });
     fireEvent.click(manage);
     expect(
-      await screen.findByRole('dialog', { name: 'Configure Codex · work' })
+      await screen.findByRole('dialog', { name: 'Configure Codex (work)' })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Choose model' }));
 
@@ -1949,5 +1957,186 @@ describe('ProviderCatalog — named profiles', () => {
       'codex@work'
     );
     expect(mocks.read).not.toHaveBeenCalledWith('CODEX_COMMAND', false);
+  });
+});
+
+/**
+ * The row `⋯` menu (Add another account, Rename in place, Remove account): on the Models page and
+ * in Settings, never in first run, whose rows render exactly as before.
+ */
+describe('ProviderCatalog — account menu', () => {
+  const listing = (mainNames: Record<string, string> = {}) => ({
+    data: {
+      profiles: [
+        {
+          provider: 'codex',
+          alias: 'lab',
+          selector: 'codex@lab',
+          name: 'Lab',
+          settings: {},
+          configured_secrets: [],
+          reduced: false,
+        },
+      ],
+      providers: [{ provider: 'codex', native: true, config_keys: [] }],
+      main_names: mainNames,
+    },
+  });
+  const rows = () => [provider('codex', {}, 'Codex'), provider('codex@lab', {}, 'Codex (Lab)')];
+
+  const openMenu = async (user: ReturnType<typeof userEvent.setup>, selector: string) => {
+    await user.click(await screen.findByTestId(`provider-row-menu-${selector}`));
+  };
+
+  it('is drawn on the Models page and in Settings, and never in first run', async () => {
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    const settings = render(
+      <ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />
+    );
+    expect(await screen.findByTestId('provider-row-menu-codex@lab')).toBeInTheDocument();
+    expect(screen.getByTestId('provider-row-menu-codex')).toBeInTheDocument();
+    settings.unmount();
+
+    const page = render(
+      <ProviderCatalog mode="page" initialTab="public" accountMenu providers={rows()} />
+    );
+    expect(await screen.findByTestId('provider-row-menu-codex@lab')).toBeInTheDocument();
+    page.unmount();
+
+    mocks.listProviderProfiles.mockClear();
+    render(
+      <ProviderCatalog mode="onboarding" initialTab="public" accountMenu providers={rows()} />
+    );
+    await screen.findByTestId('provider-card-codex@lab');
+    await waitFor(() => expect(mocks.listProviderProfiles).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId(/^provider-row-menu-/)).toBeNull();
+  });
+
+  it('is not drawn where the catalog was not asked for it', async () => {
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    render(<ProviderCatalog mode="settings" initialTab="public" providers={rows()} />);
+    await screen.findByTestId('provider-card-codex@lab');
+    await waitFor(() => expect(mocks.listProviderProfiles).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByTestId(/^provider-row-menu-/)).toBeNull();
+  });
+
+  it('adds another account of the row provider', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+    await openMenu(user, 'codex@lab');
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.addAccount }));
+    expect(await screen.findByRole('dialog', { name: 'Add Codex account' })).toBeInTheDocument();
+  });
+
+  it('renames in place: Escape cancels, a refused name keeps the field open, Enter saves', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing({ codex: 'Home' }));
+    mocks.renameProviderAccount.mockResolvedValue({});
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+
+    await openMenu(user, 'codex@lab');
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.rename }));
+    const label = catalogCopy.renameLabel('Codex (Lab)');
+    const field = await screen.findByRole('textbox', { name: label });
+    expect(field).toHaveValue('Lab');
+    await waitFor(() => expect(field).toHaveFocus());
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('textbox', { name: label })).toBeNull();
+    expect(mocks.renameProviderAccount).not.toHaveBeenCalled();
+
+    await openMenu(user, 'codex@lab');
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.rename }));
+    const again = await screen.findByRole('textbox', { name: label });
+    await waitFor(() => expect(again).toHaveFocus());
+    await user.clear(again);
+    await user.type(again, 'bad (name){Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(ACCOUNT_NAME_RULE);
+
+    // The main account's name is taken too, in any case.
+    await user.clear(again);
+    await user.type(again, 'home{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You already have a Codex account named home.'
+    );
+    expect(mocks.renameProviderAccount).not.toHaveBeenCalled();
+
+    await user.clear(again);
+    await user.type(again, 'Wet  Lab{Enter}');
+    await waitFor(() =>
+      expect(mocks.renameProviderAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: { target: 'codex@lab', name: 'Wet Lab' },
+          headers: { 'X-User-Action': 'test-key' },
+        })
+      )
+    );
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: label })).toBeNull());
+  });
+
+  it('names the main account from its row, held to the same rule', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    mocks.renameProviderAccount.mockResolvedValue({});
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+
+    await openMenu(user, 'codex');
+    expect(
+      screen.queryByRole('menuitem', { name: catalogCopy.removeAccount })
+    ).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.rename }));
+    const field = await screen.findByRole('textbox', { name: catalogCopy.renameLabel('Codex') });
+    expect(field).toHaveValue('');
+    await waitFor(() => expect(field).toHaveFocus());
+    await user.type(field, 'LAB{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'You already have a Codex account named LAB.'
+    );
+    await user.clear(field);
+    await user.type(field, 'Home{Enter}');
+    await waitFor(() =>
+      expect(mocks.renameProviderAccount).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { target: 'codex', name: 'Home' } })
+      )
+    );
+  });
+
+  it('removes an account after a confirmation, and shows a refusal in place', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    mocks.deleteProviderProfile
+      .mockRejectedValueOnce(
+        'Change the default, worker or Crew task model before deleting this profile'
+      )
+      .mockResolvedValueOnce({});
+    render(<ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />);
+
+    await openMenu(user, 'codex@lab');
+    await user.click(await screen.findByRole('menuitem', { name: catalogCopy.removeAccount }));
+    const dialog = await screen.findByRole('dialog', {
+      name: catalogCopy.removeTitle('Codex (Lab)'),
+    });
+    expect(within(dialog).getByText(catalogCopy.removeMessage(true))).toBeInTheDocument();
+    expect(mocks.deleteProviderProfile).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: catalogCopy.removeConfirm }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'Change the default, worker or Crew task model'
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: catalogCopy.removeConfirm }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('dialog', { name: catalogCopy.removeTitle('Codex (Lab)') })
+      ).toBeNull()
+    );
+    expect(mocks.deleteProviderProfile).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: { provider: 'codex', alias: 'lab' },
+        headers: { 'X-User-Action': 'test-key' },
+      })
+    );
   });
 });

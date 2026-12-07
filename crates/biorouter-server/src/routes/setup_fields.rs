@@ -179,6 +179,6 @@ pub async fn get_setup_fields(
     }))
 }
 
-pub(super) fn routes() -> Router {
+pub fn routes() -> Router {
     Router::new().route("/config/setup_fields/{target}", get(get_setup_fields))
 }

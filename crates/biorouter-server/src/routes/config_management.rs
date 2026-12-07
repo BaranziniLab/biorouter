@@ -151,6 +151,11 @@ pub struct ProviderDetails {
     /// for every provider on every settings open.
     #[serde(default)]
     pub unavailable_reason: Option<String>,
+    /// The name the person gave this account ("Lab"), or its main account (decision P-10).
+    /// `None` for an unnamed main account. An unnamed stored account reads its alias. The chip
+    /// and the chat header append it (" · Lab"), so two accounts on one model read apart.
+    #[serde(default)]
+    pub account_name: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -1726,6 +1731,7 @@ async fn provider_details(
     };
 
     ProviderDetails {
+        account_name: biorouter::providers::provider_profiles::account_label_for(&metadata.name),
         name: metadata.name.clone(),
         metadata,
         is_configured,
@@ -5171,6 +5177,7 @@ mod affiliation_wire_tests {
             affiliation,
             resolved_tier,
             unavailable_reason: None,
+            account_name: None,
         }
     }
 
@@ -5432,6 +5439,7 @@ mod readiness_wire_tests {
             affiliation: None,
             resolved_tier: None,
             unavailable_reason: None,
+            account_name: None,
         };
         let json = serde_json::to_value(row).unwrap();
         assert!(json.as_object().unwrap().contains_key("unavailable_reason"));

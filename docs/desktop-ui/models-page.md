@@ -179,6 +179,34 @@ places, with the same values. One list owned by the daemon decides them:
   first account's value, so the key goes only to the address the dialog shows. A check that could
   not reach the address turns Save into **Save anyway**.
 
+## Naming accounts
+
+A provider can hold several accounts, and each one has a name the person chooses: "Lab", "Wet lab
+2", "Home". The name tells two accounts of one provider apart everywhere they show.
+
+- **The row menu.** On this page and in Settings, the `⋯` on a provider's row offers **Add another
+  account**, **Rename** and, on an account's own row, **Remove account…**. First run draws no menu.
+  Rename edits the name in place, like a chat's rename in the sidebar: Enter saves, Escape cancels,
+  and a refused name stays in the field with the reason under it.
+- **The rule.** Letters in any script, digits, spaces, `.`, `-` and `_`, 1 to 40 characters once
+  the spaces are collapsed. A name is unique per provider, with case folded, across its accounts
+  and its main account: "You already have a Claude Code account named Lab." The dialog and the
+  row answer before they send anything, in the daemon's own words.
+- **The main account can be named too** (decision P-10), from the same Rename. Until it is, it
+  reads as the provider's name.
+- **What a rename keeps.** The account's id (`claude_code@lab`, derived once from the first name),
+  its folder, its saved settings, its chats, and the default, worker and Crew task models that
+  name it. Only the label changes.
+- **Where the name shows.** Every model picker reads `"<Provider> (<name>)"`, as the daemon serves
+  the account's `display_name`. The model chip and the chat summary add the name after the model:
+  "Claude Opus 5.5 · Lab", one rule in `accountLabel` (`bottom_menu/modelLabel.ts`). An unnamed
+  main account adds nothing. A usage limit or a rejected sign-in names the account the same way:
+  "Claude Code (Lab): You've hit your limit".
+- **Removal.** The confirmation says what stops working. The default, worker and Crew task models
+  refuse it until they are changed, and the daemon's sentence shows in the dialog.
+- **Where the names live.** `<config>/provider_profiles/names.json`, beside the account files and
+  under the same lock. An older Biorouter never reads it and shows the account's id, as before.
+
 ## From a chat
 
 A chat does what this page does through the `models` capability
@@ -307,6 +335,10 @@ daemon waits on it, one fixed line once read back. Ollama models download throug
 | `ui/desktop/src/components/settings/providers/modal/subcomponents/forms/ProviderSetupFields.tsx` | The fold every setup form draws, from the daemon's setup fields |
 | `crates/biorouter/src/providers/setup_fields.rs` | The one list of setup fields, its placement rule and the account differences |
 | `crates/biorouter-server/src/routes/setup_fields.rs` | `GET /config/setup_fields/{target}` |
+| `crates/biorouter/src/providers/provider_profiles.rs` | Account names (`names.json`), the name rule, uniqueness, the id derived from a name, rename |
+| `crates/biorouter-server/src/routes/provider_profiles.rs` | The account routes, `POST /config/provider_profiles/rename` among them |
+| `ui/desktop/src/components/settings/providers/accountName.ts` | The name rule and the taken-name sentence, answered before a request |
+| `ui/desktop/src/components/settings/providers/subcomponents/ProviderRowMenu.tsx`, `AccountRenameInput.tsx` | A row's `⋯` menu and its in-place rename |
 | `ui/desktop/src/components/settings/models/ModelsSection.tsx` | Settings' Models tab: the link row and the danger zone |
 | `ui/desktop/src/components/settings/settingsSections.ts` | `MODELS_PAGE_LINKS`, `modelsPageRedirect`, `resolveModelsPageSection` |
 
@@ -322,6 +354,12 @@ daemon waits on it, one fixed line once read back. Ollama models download throug
   every word stays inside the well in the chat column and in the narrowest pane at the three Text
   sizes, the well is one fill with no lines, and a failed model's glyph is ink.
 - `components/models/modelsCopyGuard.test.ts`: the copy rule above.
+- `settings/providers/accountName.test.ts`, `ProviderProfileDialog.test.tsx` and the account menu
+  block of `ProviderCatalog.test.tsx`: the name rule, a taken name, Rename in place and Remove;
+  `bottom_menu/modelLabel.test.ts`: the chip's account suffix.
+- `cargo test -p biorouter-server --test provider_profiles_routes`: create, rename and remove need
+  a person, a taken name is refused with the dialog's sentence, and a private account's settings
+  are withheld without private standing.
 - `ProviderConfigurationModal.unreachable.test.tsx` and `DefaultSubmitHandler.test.ts`: Save
   anyway and Try again.
 

@@ -132,6 +132,7 @@ export default function ChatModelsSection({
         onProviderSaved={onProviderSaved}
         localFooter={localFooter}
         addCustomProviderRequest={addCustomProviderRequest}
+        accountMenu
       />
     </SettingSection>
   );

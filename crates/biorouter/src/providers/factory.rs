@@ -38,6 +38,7 @@ use super::{
 };
 use crate::model::ModelConfig;
 use crate::providers::base::ProviderType;
+use crate::providers::errors::ProviderError;
 use crate::{
     config::declarative_providers::register_declarative_providers,
     providers::provider_registry::ProviderEntry,
@@ -139,6 +140,41 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     REGISTRY.get_or_init(init_registry).await
 }
 
+/// A registered provider's display name, without waiting: `None` before the registry loads,
+/// which it has by the time any provider was built.
+fn registered_display_name(name: &str) -> Option<String> {
+    REGISTRY
+        .get()?
+        .read()
+        .ok()?
+        .all_metadata_with_types()
+        .into_iter()
+        .find(|(metadata, _)| metadata.name == name)
+        .map(|(metadata, _)| metadata.display_name)
+}
+
+/// The turn's stop notice for a provider error, with a named main account named in it as an
+/// account's error is (`ProfiledProvider`): "Claude Code (Home): You've hit your limit".
+/// Anything else, and an account (already named), is returned as it came.
+pub fn name_main_account_notice(provider: &str, error: &ProviderError, notice: String) -> String {
+    let details = match error {
+        ProviderError::Authentication(details)
+        | ProviderError::RateLimitExceeded { details, .. } => details,
+        _ => return notice,
+    };
+    if details.is_empty() || provider.contains('@') {
+        return notice;
+    }
+    let Some(name) = super::provider_profiles::main_account_name(provider) else {
+        return notice;
+    };
+    let Some(display) = registered_display_name(provider) else {
+        return notice;
+    };
+    let label = super::provider_profiles::account_display_name(&display, &name);
+    notice.replacen(details.as_str(), &super::profiled_provider::named_details(&label, details), 1)
+}
+
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
     let mut providers = get_registry()
         .await
@@ -155,6 +191,7 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
             return providers;
         }
     };
+    let names = super::provider_profiles::account_names();
     let aliases: Vec<_> = profiles
         .into_iter()
         .filter_map(|profile| {
@@ -163,12 +200,20 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
                 .find(|(base, _)| base.name == profile.provider)?;
             let mut metadata = profile_metadata(base.clone(), *kind)?;
             metadata.name = profile.selector();
-            metadata.display_name = format!("{} ({})", metadata.display_name, profile.alias);
+            metadata.display_name = super::provider_profiles::account_display_name(
+                &metadata.display_name,
+                &names.label(&profile),
+            );
             Some((metadata, *kind))
         })
         .collect();
     for (metadata, _) in providers.iter_mut() {
         super::setup_fields::annotate_first_setup(metadata);
+        // Decision P-10: a named main account reads "Claude Code (Home)" in every picker.
+        if let Some(name) = names.of_main(&metadata.name) {
+            metadata.display_name =
+                super::provider_profiles::account_display_name(&metadata.display_name, name);
+        }
     }
     providers.extend(aliases);
     providers
@@ -302,7 +347,11 @@ async fn create_unpersisted(name: &str, model: ModelConfig) -> Result<Arc<dyn Pr
         constructor(model).await
     })
     .await??;
-    Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
+    Ok(Arc::new(ProfiledProvider::new(
+        provider,
+        &profile,
+        &metadata.display_name,
+    )))
 }
 
 pub async fn create_with_default_model(name: impl AsRef<str>) -> Result<Arc<dyn Provider>> {
@@ -427,7 +476,11 @@ async fn create_provider_from_binding(
                 destination_digest(provider.as_ref()) == saved_destination,
                 "Provider profile '{selector}' has a different destination. Select an account for this chat again."
             );
-            Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
+            Ok(Arc::new(ProfiledProvider::new(
+                provider,
+                &profile,
+                &metadata.display_name,
+            )))
         }
         ProviderRestoreBinding::Registry {
             provider_name,
@@ -1651,5 +1704,61 @@ pub(crate) mod tests {
             .find("remove_custom_providers()")
             .expect("the refresh removes the old entries");
         assert!(loaded_at < locked_at && locked_at < removed_at, "{code}");
+    }
+
+    async fn registered_display(provider: &str) -> String {
+        providers()
+            .await
+            .into_iter()
+            .find(|(metadata, _)| metadata.name == provider)
+            .map(|(metadata, _)| metadata.display_name)
+            .expect("a registered provider")
+    }
+
+    #[tokio::test]
+    async fn display_name_uses_the_name() {
+        use crate::providers::provider_profiles::{create_account, delete_profile};
+        let base = registered_display("openai").await;
+        let metadata = provider_profile_metadata("openai").await.unwrap();
+        let profile = create_account(
+            "openai",
+            &base,
+            "Display Name Test",
+            &metadata.config_keys,
+            std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let shown = registered_display(&profile.selector()).await;
+        delete_profile(&profile.selector()).unwrap();
+        assert_eq!(shown, format!("{base} (Display Name Test)"));
+    }
+
+    #[tokio::test]
+    async fn a_named_main_accounts_limit_names_it() {
+        use crate::providers::provider_profiles::{clear_main_account_name, rename_account};
+        let base = registered_display("venice").await;
+        rename_account("venice", &base, "Notice Test").unwrap();
+        let shown = registered_display("venice").await;
+        let limit = ProviderError::RateLimitExceeded {
+            details: "You've hit your limit".to_string(),
+            retry_delay: None,
+        };
+        let notice = format!("Ran into this error: {limit}\n\nRetrying will not help.");
+        let named = name_main_account_notice("venice", &limit, notice.clone());
+        let server = name_main_account_notice(
+            "venice",
+            &ProviderError::ServerError("busy".to_string()),
+            notice.clone(),
+        );
+        let account = name_main_account_notice("venice@lab", &limit, notice.clone());
+        clear_main_account_name("venice").unwrap();
+        assert_eq!(shown, format!("{base} (Notice Test)"));
+        assert!(
+            named.contains(&format!("{base} (Notice Test): You've hit your limit")),
+            "{named}"
+        );
+        assert_eq!(server, notice, "an error about the request is not about the account");
+        assert_eq!(account, notice, "an account's error is named by ProfiledProvider");
+        assert_eq!(registered_display("venice").await, base);
     }
 }

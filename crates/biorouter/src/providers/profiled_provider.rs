@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures::StreamExt;
 use rmcp::model::Tool;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -24,16 +25,67 @@ pub(super) struct ProfiledProvider {
     selector: String,
     profile_id: Uuid,
     settings_digest: String,
+    /// "Claude Code (Lab)": what an error that is about this account names it by.
+    display_name: String,
 }
 
 impl ProfiledProvider {
-    pub(super) fn new(inner: Arc<dyn Provider>, profile: &ProviderProfile) -> Self {
+    /// `provider_display` is the provider's own display name; the account's name (else its
+    /// slug) is read from the stored names, outside the settings digest, so a rename never
+    /// fails a restore.
+    pub(super) fn new(
+        inner: Arc<dyn Provider>,
+        profile: &ProviderProfile,
+        provider_display: &str,
+    ) -> Self {
+        let label = super::provider_profiles::account_names().label(profile);
         Self {
             inner,
             selector: profile.selector(),
             profile_id: profile.id,
             settings_digest: settings_digest(profile),
+            display_name: super::provider_profiles::account_display_name(provider_display, &label),
         }
+    }
+
+    fn name_error(&self, error: ProviderError) -> ProviderError {
+        name_provider_error(&self.display_name, error)
+    }
+
+    fn name_stream(&self, stream: MessageStream) -> MessageStream {
+        let display_name = self.display_name.clone();
+        Box::pin(stream.map(move |item| {
+            item.map_err(|error| name_provider_error(&display_name, error))
+        }))
+    }
+}
+
+/// `details` led by the account it is about, once: "Claude Code (Lab): You've hit your limit".
+pub(super) fn named_details(display_name: &str, details: &str) -> String {
+    let lead = format!("{display_name}: ");
+    if details.starts_with(&lead) {
+        details.to_string()
+    } else {
+        format!("{lead}{details}")
+    }
+}
+
+/// A rate limit or a refused sign-in names the account it is about, so with two accounts of
+/// one provider the person can tell which one hit its limit. Other errors are about the
+/// request, not the account, and pass unchanged.
+pub(super) fn name_provider_error(display_name: &str, error: ProviderError) -> ProviderError {
+    match error {
+        ProviderError::Authentication(details) => {
+            ProviderError::Authentication(named_details(display_name, &details))
+        }
+        ProviderError::RateLimitExceeded {
+            details,
+            retry_delay,
+        } => ProviderError::RateLimitExceeded {
+            details: named_details(display_name, &details),
+            retry_delay,
+        },
+        other => other,
     }
 }
 
@@ -121,6 +173,7 @@ impl Provider for ProfiledProvider {
         self.inner
             .complete_with_model(model_config, system, messages, tools)
             .await
+            .map_err(|error| self.name_error(error))
     }
 
     async fn complete(
@@ -129,7 +182,10 @@ impl Provider for ProfiledProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
-        self.inner.complete(system, messages, tools).await
+        self.inner
+            .complete(system, messages, tools)
+            .await
+            .map_err(|error| self.name_error(error))
     }
 
     async fn complete_fast(
@@ -138,7 +194,10 @@ impl Provider for ProfiledProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
-        self.inner.complete_fast(system, messages, tools).await
+        self.inner
+            .complete_fast(system, messages, tools)
+            .await
+            .map_err(|error| self.name_error(error))
     }
 
     fn get_model_config(&self) -> ModelConfig {
@@ -200,7 +259,10 @@ impl Provider for ProfiledProvider {
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
-        self.inner.stream(system, messages, tools).await
+        match self.inner.stream(system, messages, tools).await {
+            Ok(stream) => Ok(self.name_stream(stream)),
+            Err(error) => Err(self.name_error(error)),
+        }
     }
 
     async fn stream_with_steering(
@@ -210,9 +272,14 @@ impl Provider for ProfiledProvider {
         tools: &[Tool],
         steering: ProviderSteerReceiver,
     ) -> Result<MessageStream, ProviderError> {
-        self.inner
+        match self
+            .inner
             .stream_with_steering(system, messages, tools, steering)
             .await
+        {
+            Ok(stream) => Ok(self.name_stream(stream)),
+            Err(error) => Err(self.name_error(error)),
+        }
     }
 
     fn supports_streaming(&self) -> bool {
@@ -252,5 +319,117 @@ impl Provider for ProfiledProvider {
 
     async fn configure_oauth(&self) -> Result<(), ProviderError> {
         self.inner.configure_oauth().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    /// A provider that refuses every request, blocking and streamed, the way a vendor does when
+    /// the account is out of its limit or signed out.
+    struct Refusing {
+        model: ModelConfig,
+        rate_limit: bool,
+    }
+
+    impl Refusing {
+        fn error(&self) -> ProviderError {
+            if self.rate_limit {
+                ProviderError::RateLimitExceeded {
+                    details: "You've hit your limit".to_string(),
+                    retry_delay: None,
+                }
+            } else {
+                ProviderError::Authentication("Not signed in".to_string())
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Provider for Refusing {
+        fn metadata() -> ProviderMetadata {
+            ProviderMetadata::empty()
+        }
+
+        fn get_name(&self) -> &str {
+            "claude_code"
+        }
+
+        async fn complete_with_model(
+            &self,
+            _model_config: &ModelConfig,
+            _system: &str,
+            _messages: &[Message],
+            _tools: &[Tool],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            Err(self.error())
+        }
+
+        fn get_model_config(&self) -> ModelConfig {
+            self.model.clone()
+        }
+
+        async fn stream(
+            &self,
+            _system: &str,
+            _messages: &[Message],
+            _tools: &[Tool],
+        ) -> Result<MessageStream, ProviderError> {
+            Ok(Box::pin(futures::stream::iter(vec![Err(self.error())])))
+        }
+    }
+
+    fn details(error: ProviderError) -> String {
+        match error {
+            ProviderError::Authentication(details)
+            | ProviderError::RateLimitExceeded { details, .. } => details,
+            other => panic!("unexpected error: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn profiled_errors_name_the_account() {
+        let profile = ProviderProfile {
+            provider: "claude_code".to_string(),
+            alias: "lab".to_string(),
+            id: Uuid::new_v4(),
+            settings: BTreeMap::new(),
+            configured_secrets: BTreeSet::new(),
+        };
+        for rate_limit in [true, false] {
+            let inner = Arc::new(Refusing {
+                model: ModelConfig::new_or_fail("test-model"),
+                rate_limit,
+            });
+            let provider = ProfiledProvider::new(inner, &profile, "Claude Code");
+            let blocking = provider.complete("", &[], &[]).await.unwrap_err();
+            let expected = if rate_limit {
+                "Claude Code (lab): You've hit your limit"
+            } else {
+                "Claude Code (lab): Not signed in"
+            };
+            assert_eq!(details(blocking), expected);
+            let fast = provider.complete_fast("", &[], &[]).await.unwrap_err();
+            assert_eq!(details(fast), expected);
+            let mut stream = provider.stream("", &[], &[]).await.unwrap();
+            let streamed = stream.next().await.unwrap().unwrap_err();
+            assert_eq!(details(streamed), expected);
+        }
+    }
+
+    #[test]
+    fn only_account_errors_are_named_and_never_twice() {
+        let named = name_provider_error(
+            "Claude Code (lab)",
+            ProviderError::Authentication("Claude Code (lab): Not signed in".to_string()),
+        );
+        assert_eq!(details(named), "Claude Code (lab): Not signed in");
+        let context = ProviderError::ContextLengthExceeded("too long".to_string());
+        assert_eq!(
+            name_provider_error("Claude Code (lab)", context),
+            ProviderError::ContextLengthExceeded("too long".to_string())
+        );
     }
 }

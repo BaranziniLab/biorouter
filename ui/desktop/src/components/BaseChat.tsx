@@ -43,7 +43,7 @@ import { PrivacyTiersOffNote } from './privacy/PrivacyTiersOffNote';
 import { usePinnedModel } from './privacy/usePinnedModel';
 import { useConfirmNewChatModel } from './privacy/useConfirmNewChatModel';
 import { useModelAndProvider, type ChangeModelOptions } from './ModelAndProviderContext';
-import { modelDisplayName } from './bottom_menu/modelLabel';
+import { accountLabel, modelDisplayName, withAccount } from './bottom_menu/modelLabel';
 import { PendingChatModelContext, useHeldChatModel } from './settings/models/pendingChatModel';
 import type Model from './settings/models/modelInterface';
 import { scanWorkflow } from '../workflow';
@@ -2761,10 +2761,14 @@ function BaseChatContent({
       fired: firedMonitors,
     },
     hasWorkflow: !!(workflow ?? loadingChatRow?.workflow),
-    // This chat's model and tier, as the model chip and the composer name them.
+    // This chat's model and tier, as the model chip and the composer name them, with the account
+    // it runs on ("Opus 5.5 · Lab") so two accounts on one model read apart.
     chatModel:
       (effectiveModel?.model ?? currentModel)
-        ? modelDisplayName((effectiveModel?.model ?? currentModel)!)
+        ? withAccount(
+            modelDisplayName((effectiveModel?.model ?? currentModel)!),
+            decisionChat ? null : accountLabel(effectiveModel?.provider ?? currentProvider)
+          )
         : null,
     privacyTier: session?.privacy_tier ?? loadingChatRow?.privacy_tier ?? null,
     decisionChat,

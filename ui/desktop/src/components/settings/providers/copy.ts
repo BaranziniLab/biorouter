@@ -54,6 +54,22 @@ export const catalogCopy = {
   /** Two sentences, the InfoTip's limit: what a decision model is, who uses it, where it runs. */
   decisionModelsHelp:
     'A decision model answers yes or no, choice or score questions with probabilities, not replies. Monitors and the decide tool use them too, on their provider’s setup here.',
+  /** A provider row's `⋯` menu (the Models page and Settings), named by its row. */
+  rowMenu: (name: string) => `More actions for ${name}`,
+  addAccount: 'Add another account',
+  rename: 'Rename',
+  removeAccount: 'Remove account…',
+  /** The rename field's accessible name. */
+  renameLabel: (name: string) => `Name for ${name}`,
+  removeTitle: (name: string) => `Remove ${name}?`,
+  /** One sentence: what stops working. The default, worker and Crew task model refuse it. */
+  removeMessage: (native: boolean) =>
+    native
+      ? 'Chats on it will ask you to choose another model. Its terminal sign-in files stay on this computer.'
+      : 'Chats on it will ask you to choose another model, and its saved key is deleted.',
+  removeConfirm: 'Remove account',
+  removeFailed: 'Could not remove the account.',
+  renameFailed: 'Could not rename the account.',
 } as const;
 
 /**

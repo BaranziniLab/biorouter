@@ -2,10 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderProfile, ProviderProfileProvider } from '../../../../api';
 import { ProviderProfileDialog } from './ProviderProfileDialog';
+import { ACCOUNT_NAME_RULE } from '../accountName';
 
 const mocks = vi.hoisted(() => ({
   deleteProviderProfile: vi.fn(),
   upsertProviderProfile: vi.fn(),
+  renameProviderAccount: vi.fn(),
   onChange: vi.fn(),
   onRemoved: vi.fn(),
   onCheck: vi.fn(),
@@ -20,6 +22,7 @@ vi.mock('../../../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../api')>()),
   deleteProviderProfile: mocks.deleteProviderProfile,
   upsertProviderProfile: mocks.upsertProviderProfile,
+  renameProviderAccount: mocks.renameProviderAccount,
   checkProvider: mocks.checkProvider,
   getSetupFields: mocks.getSetupFields,
 }));
@@ -43,6 +46,7 @@ const work: ProviderProfile = {
   selector: 'openai@work',
   configured_secrets: ['OPENAI_API_KEY'],
   settings: { OPENAI_HOST: 'https://work.example' },
+  reduced: false,
 };
 
 function showDialog(props: Partial<Parameters<typeof ProviderProfileDialog>[0]> = {}) {
@@ -50,7 +54,7 @@ function showDialog(props: Partial<Parameters<typeof ProviderProfileDialog>[0]> 
     <ProviderProfileDialog
       provider={openai}
       providerName="OpenAI"
-      existingAliases={['work']}
+      takenNames={['work', 'Home']}
       available={false}
       hostManaged={false}
       onChange={mocks.onChange}
@@ -66,6 +70,7 @@ function showDialog(props: Partial<Parameters<typeof ProviderProfileDialog>[0]> 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.upsertProviderProfile.mockResolvedValue({ data: work });
+  mocks.renameProviderAccount.mockResolvedValue({});
   mocks.onCheck.mockResolvedValue(true);
   mocks.userActionHeaders.mockResolvedValue({ 'X-User-Action': 'proof' });
   mocks.checkProvider.mockResolvedValue({ data: {} });
@@ -111,18 +116,90 @@ describe('provider profile configuration', () => {
     );
   });
 
-  it('prevents an existing alias from being overwritten from the add form', () => {
+  it('refuses a name the provider already has, in any case, before anything is sent', () => {
     showDialog();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
-      target: { value: 'work' },
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'WORK' },
     });
     fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
       target: { value: 'another-key' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect(screen.getByText('A profile with this name already exists.')).toBeInTheDocument();
+    expect(screen.getByText('You already have an OpenAI account named WORK.')).toBeInTheDocument();
+    expect(mocks.checkProvider).not.toHaveBeenCalled();
     expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+  });
+
+  it('refuses a name that breaks the rule', () => {
+    showDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'bad (name)' },
+    });
+    fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
+      target: { value: 'lab-key' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(screen.getByText(ACCOUNT_NAME_RULE)).toBeInTheDocument();
+    expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+  });
+
+  it('sends a new account by its name, and lets the daemon derive its id', async () => {
+    showDialog();
+    expect(screen.getByRole('dialog', { name: 'Add OpenAI account' })).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: '  Wet   Lab ' },
+    });
+    fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
+      target: { value: 'lab-key' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.upsertProviderProfile).toHaveBeenCalled());
+    expect(mocks.upsertProviderProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { provider: 'openai', name: 'Wet Lab', values: { OPENAI_API_KEY: 'lab-key' } },
+      })
+    );
+  });
+
+  it('renames a saved account without touching its settings, its id or its key', async () => {
+    showDialog({ initialProfile: { ...work, name: 'Work' }, available: true });
+    expect(screen.getByRole('dialog', { name: 'Configure OpenAI (Work)' })).toBeInTheDocument();
+    const name = screen.getByRole('textbox', { name: 'Name' });
+    expect(name).toHaveValue('Work');
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+
+    fireEvent.change(name, { target: { value: 'Day job' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.renameProviderAccount).toHaveBeenCalled());
+    expect(mocks.renameProviderAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: { target: 'openai@work', name: 'Day job' },
+        headers: { 'X-User-Action': 'proof' },
+      })
+    );
+    expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+    expect(mocks.checkProvider).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.onChange).toHaveBeenCalled());
+    expect(
+      await screen.findByRole('dialog', { name: 'Configure OpenAI (Day job)' })
+    ).toBeInTheDocument();
+  });
+
+  it('shows the daemon refusal of a taken name in its words', async () => {
+    mocks.renameProviderAccount.mockRejectedValue('You already have an OpenAI account named Lab.');
+    showDialog({ initialProfile: work, available: true, takenNames: [] });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+      target: { value: 'Lab' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText('You already have an OpenAI account named Lab.')
+    ).toBeInTheDocument();
   });
 
   it('rechecks the native alias after directing sign-in to its own terminal command', async () => {
@@ -145,7 +222,7 @@ describe('provider profile configuration', () => {
     showDialog({ initialProfile: work, available: true });
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(mocks.deleteProviderProfile).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Remove profile' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove account' }));
 
     await waitFor(() => expect(mocks.onClose).toHaveBeenCalled());
     expect(mocks.deleteProviderProfile).toHaveBeenCalledWith(
@@ -158,7 +235,7 @@ describe('provider profile configuration', () => {
 
   it('checks a new account in its own candidate scope before saving it', async () => {
     showDialog();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
       target: { value: 'lab' },
     });
     fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
@@ -185,7 +262,7 @@ describe('provider profile configuration', () => {
   it('saves nothing when the candidate check refuses the key', async () => {
     mocks.checkProvider.mockRejectedValue('The provider refused this key.');
     showDialog();
-    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
       target: { value: 'lab' },
     });
     fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {

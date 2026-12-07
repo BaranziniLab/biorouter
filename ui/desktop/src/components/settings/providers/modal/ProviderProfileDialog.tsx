@@ -3,6 +3,7 @@ import {
   checkProvider,
   deleteProviderProfile,
   getSetupFields,
+  renameProviderAccount,
   upsertProviderProfile,
   type ConfigKey,
   type ProviderProfile,
@@ -18,6 +19,12 @@ import { Input } from '../../../ui/input';
 import { SecretInput } from '../../../ui/secret-input';
 import { HostManagedModelNote } from '../../../privacy/HostManagedModelNote';
 import { SecureStorageNotice } from './subcomponents/SecureStorageNotice';
+import {
+  ACCOUNT_NAME_RULE,
+  accountDisplayName,
+  accountNameProblem,
+  cleanAccountName,
+} from '../accountName';
 import { providerFieldName } from './subcomponents/forms/DefaultProviderSetupForm';
 import {
   ProviderSetupFields,
@@ -30,7 +37,11 @@ interface ProviderProfileDialogProps {
   provider: ProviderProfileProvider;
   providerName: string;
   initialProfile?: ProviderProfile;
-  existingAliases: string[];
+  /**
+   * The names the provider's other accounts read by (an unnamed account by its alias) and its
+   * main account's name. A name is unique per provider, so the field refuses these.
+   */
+  takenNames: string[];
   available: boolean;
   hostManaged: boolean;
   onClose(): void;
@@ -44,7 +55,7 @@ export function ProviderProfileDialog({
   provider,
   providerName,
   initialProfile,
-  existingAliases,
+  takenNames,
   available,
   hostManaged,
   onClose,
@@ -55,11 +66,11 @@ export function ProviderProfileDialog({
 }: ProviderProfileDialogProps) {
   const formId = useId();
   const [profile, setProfile] = useState(initialProfile);
-  const [alias, setAlias] = useState(initialProfile?.alias ?? '');
+  const [name, setName] = useState(initialProfile?.name ?? '');
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [hasModelAccess, setHasModelAccess] = useState(available);
   const [error, setError] = useState<string>();
-  const [aliasError, setAliasError] = useState<string>();
+  const [nameError, setNameError] = useState<string>();
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -138,28 +149,61 @@ export function ProviderProfileDialog({
     }
   };
 
+  // The account as the pickers name it: "OpenAI (Lab)", or its alias until it is named.
+  const accountName = (stored?: ProviderProfile) =>
+    stored ? accountDisplayName(providerName, stored.name ?? stored.alias) : providerName;
+  const typedName = cleanAccountName(name);
+  // A saved account keeps its name until the field says otherwise; an empty field on an
+  // unnamed account is no change.
+  const nameChanged = profile ? typedName !== (profile.name ?? '') : true;
+  const settingsChanged = Object.keys(draft).length > 0;
+
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (hostManaged || (profile && Object.keys(draft).length === 0)) return;
-    const profileAlias = alias.trim();
-    if (!profile && existingAliases.includes(profileAlias)) {
-      setAliasError('A profile with this name already exists.');
-      return;
+    if (hostManaged || (profile && !settingsChanged && !nameChanged)) return;
+    if (nameChanged) {
+      const problem = accountNameProblem(name, providerName, takenNames);
+      if (problem) {
+        setNameError(problem);
+        return;
+      }
     }
     const values = Object.fromEntries(
       keys
         .filter(({ name, secret }) => name in draft && (!secret || draft[name].trim()))
         .map(({ name }) => [name, draft[name].trim()])
     );
+    if (profile && !settingsChanged) {
+      // Only the name changed: the account id, its folder, its chats and the default and worker
+      // settings stay as they were.
+      void run(async () => {
+        await renameProviderAccount({
+          body: { target: profile.selector, name: typedName },
+          headers: await userActionHeaders(),
+          throwOnError: true,
+        });
+        setProfile({ ...profile, name: typedName });
+        setName(typedName);
+        onChange();
+      }, 'Could not rename the account.');
+      return;
+    }
     void run(async () => {
       await checkCandidate(values);
       const { data } = await upsertProviderProfile({
-        body: { provider: provider.provider, alias: profileAlias, values },
+        body: profile
+          ? {
+              provider: provider.provider,
+              alias: profile.alias,
+              ...(nameChanged ? { name: typedName } : {}),
+              values,
+            }
+          : { provider: provider.provider, name: typedName, values },
         headers: await userActionHeaders(),
         throwOnError: true,
       });
       setProfile(data);
-      setAlias(data.alias);
+      setName(data.name ?? '');
       setDraft({});
       setUnreachable(false);
       onChange();
@@ -168,9 +212,9 @@ export function ProviderProfileDialog({
       if (ready && !provider.native) {
         onChoose(data.selector);
       } else if (!ready && !provider.native) {
-        setError('Profile saved. Check its settings and credentials before choosing a model.');
+        setError('Account saved. Check its settings and credentials before choosing a model.');
       }
-    }, 'Could not save the provider profile.');
+    }, 'Could not save the account.');
   };
 
   const remove = () => {
@@ -183,7 +227,7 @@ export function ProviderProfileDialog({
       });
       onRemoved();
       onClose();
-    }, 'Could not remove the provider profile.');
+    }, 'Could not remove the account.');
   };
 
   const check = () => {
@@ -191,15 +235,15 @@ export function ProviderProfileDialog({
     void run(async () => {
       const ready = await onCheck(profile.selector);
       setHasModelAccess(ready);
-      if (!ready) setError('The profile is still unavailable. Check its sign-in and settings.');
-    }, 'Could not check profile sign-in.');
+      if (!ready) setError('The account is still unavailable. Check its sign-in and settings.');
+    }, 'Could not check the account.');
   };
 
   const configuredSecrets = profile?.configured_secrets ?? [];
   const editable = !busy && !hostManaged;
   const removalConsequence = provider.native
-    ? 'This removes the profile from Biorouter. Its terminal sign-in files stay on the host.'
-    : 'This removes the settings and credentials saved for this profile.';
+    ? 'This removes the account from Biorouter. Its terminal sign-in files stay on the host.'
+    : 'This removes the settings and credentials saved for this account.';
   return (
     <ModalShell
       data-setting-id="elsewhere.providers"
@@ -212,10 +256,10 @@ export function ProviderProfileDialog({
       scrollBody
       title={
         removing
-          ? `Remove ${profile?.selector}?`
+          ? `Remove ${accountName(profile)}?`
           : profile
-            ? `Configure ${providerName} · ${profile.alias}`
-            : `Add ${providerName} profile`
+            ? `Configure ${accountName(profile)}`
+            : `Add ${providerName} account`
       }
       titleClassName={removing ? 'text-text-danger' : undefined}
       subtitle={removing ? removalConsequence : undefined}
@@ -250,21 +294,21 @@ export function ProviderProfileDialog({
           </Button>
           {removing ? (
             <Button variant="destructive" disabled={!editable} onClick={remove}>
-              Remove profile
+              Remove account
             </Button>
           ) : (
             <>
               {profile && !hasModelAccess && (
                 <Button variant="secondary" disabled={busy} onClick={check}>
-                  {provider.native ? 'Check sign-in' : 'Check profile'}
+                  {provider.native ? 'Check sign-in' : 'Check account'}
                 </Button>
               )}
-              {profile && hasModelAccess && !hostManaged && Object.keys(draft).length === 0 && (
+              {profile && hasModelAccess && !hostManaged && !settingsChanged && !nameChanged && (
                 <Button disabled={busy} onClick={() => onChoose(profile.selector)}>
                   Choose model
                 </Button>
               )}
-              {!hostManaged && (!profile || Object.keys(draft).length > 0) && (
+              {!hostManaged && (!profile || settingsChanged || nameChanged) && (
                 <Button type="submit" form={formId} disabled={!editable}>
                   {unreachable ? 'Save anyway' : 'Save'}
                 </Button>
@@ -278,26 +322,20 @@ export function ProviderProfileDialog({
         <form id={formId} onSubmit={save} className="flex flex-col gap-3 py-3">
           {hostManaged && <HostManagedModelNote />}
           <Field
-            id={`${formId}-alias`}
-            label="Profile name"
-            info={
-              profile
-                ? undefined
-                : 'Use up to 64 lowercase letters, numbers, hyphens, or underscores. Start and end with a letter or number.'
-            }
-            required
-            error={aliasError}
+            id={`${formId}-name`}
+            label="Name"
+            info={`${ACCOUNT_NAME_RULE} It tells this account apart in model pickers and in the chat.`}
+            required={!profile || Boolean(profile.name)}
+            error={nameError}
           >
             <Input
-              machine
-              required
-              value={alias}
-              placeholder="work"
-              maxLength={64}
-              disabled={Boolean(profile) || !editable}
+              required={!profile || Boolean(profile.name)}
+              value={name}
+              placeholder={profile ? profile.alias : 'Lab'}
+              disabled={!editable}
               onChange={(event) => {
-                setAlias(event.target.value);
-                setAliasError(undefined);
+                setName(event.target.value);
+                setNameError(undefined);
                 setError(undefined);
               }}
             />

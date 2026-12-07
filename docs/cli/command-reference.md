@@ -211,9 +211,30 @@ biorouter models profile login codex@personal
 biorouter models profile exec codex@personal -- --help
 ```
 
-Use `biorouter models profile remove <provider@alias>` to remove a profile. If a chat needs a
-removed profile, choose an account for the chat before continuing. Local model providers such
-as Ollama and Llama Server are selected by their provider and model names.
+Give an account a name to tell it apart in model pickers and in the chat ("Claude Code (Lab)",
+"Claude Opus 5.5 · Lab"). A new account can be created by its name alone: its alias is derived
+once from the name. `rename` changes only the name, so the alias, the account's chats and the
+default, worker and Crew task models that use it stay as they are. Naming a provider without an
+alias names its main account.
+
+```bash
+biorouter models profile set claude_code --name "Wet Lab"   # creates claude_code@wet-lab
+biorouter models profile set openai@work --name Work        # saves the account, then names it
+biorouter models profile rename claude_code@wet-lab "Lab 2"
+biorouter models profile rename claude_code Home            # names the main account
+```
+
+A name is 1 to 40 letters, digits, spaces, dots, hyphens or underscores, and is unique per
+provider with case folded: "You already have a Claude Code account named Lab." `list` shows each
+account's name beside its alias.
+
+Use `biorouter models profile remove <provider@alias>` to remove a profile. Removal is refused
+while the account is the default, worker or Crew task model; choose a different one first. If a
+chat needs a removed profile, choose an account for the chat before continuing. Local model
+providers such as Ollama and Llama Server are selected by their provider and model names.
+
+`set`, `rename` and `remove` refuse to run in a chat's shell: change accounts yourself in a
+terminal on this computer.
 
 `models local` works on the shared model store directly, so it needs no running app or daemon.
 `local list` labels each downloaded model with the copy Llama Server would start from: the
