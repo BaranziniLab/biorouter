@@ -79,6 +79,122 @@ pub const BEDROCK_DEFAULT_INITIAL_RETRY_INTERVAL_MS: u64 = 2000;
 pub const BEDROCK_DEFAULT_BACKOFF_MULTIPLIER: f64 = 2.0;
 pub const BEDROCK_DEFAULT_MAX_RETRY_INTERVAL_MS: u64 = 120_000;
 
+/// The AWS profile files an account's profile is read from: this computer's (the
+/// SDK's own locations), or given contents in a test.
+struct AccountProfileFiles {
+    config: Option<String>,
+    credentials: Option<String>,
+    given: bool,
+}
+
+impl AccountProfileFiles {
+    fn of_this_computer() -> Self {
+        let home = dirs::home_dir().unwrap_or_default();
+        let read = |variable: &str, fallback: std::path::PathBuf| {
+            let path = std::env::var_os(variable)
+                .map(std::path::PathBuf::from)
+                .unwrap_or(fallback);
+            std::fs::read_to_string(path).ok()
+        };
+        Self {
+            config: read("AWS_CONFIG_FILE", home.join(".aws").join("config")),
+            credentials: read(
+                "AWS_SHARED_CREDENTIALS_FILE",
+                home.join(".aws").join("credentials"),
+            ),
+            given: false,
+        }
+    }
+
+    #[cfg(test)]
+    fn given(config: &str, credentials: &str) -> Self {
+        Self {
+            config: Some(config.to_string()),
+            credentials: Some(credentials.to_string()),
+            given: true,
+        }
+    }
+
+    #[allow(deprecated)]
+    fn sdk_files(&self) -> Option<aws_config::profile::profile_file::ProfileFiles> {
+        use aws_config::profile::profile_file::{ProfileFileKind, ProfileFiles};
+        if !self.given {
+            return None;
+        }
+        Some(
+            ProfileFiles::builder()
+                .include_default_config_file(false)
+                .include_default_credentials_file(false)
+                .with_contents(ProfileFileKind::Config, self.config.clone().unwrap_or_default())
+                .with_contents(
+                    ProfileFileKind::Credentials,
+                    self.credentials.clone().unwrap_or_default(),
+                )
+                .build(),
+        )
+    }
+
+    /// The `credential_source` the profile, or a profile it names as its
+    /// `source_profile`, takes its credentials from, if any.
+    fn credential_source(&self, profile: &str) -> Option<String> {
+        let mut name = profile.to_string();
+        for _ in 0..8 {
+            let config = self.config.as_deref().map(|text| {
+                let header = if name == "default" {
+                    "default".to_string()
+                } else {
+                    format!("profile {name}")
+                };
+                ini_section(text, &header)
+            });
+            let credentials = self
+                .credentials
+                .as_deref()
+                .map(|text| ini_section(text, &name));
+            let lookup = |key: &str| {
+                config
+                    .as_ref()
+                    .and_then(|section| section.get(key).cloned())
+                    .or_else(|| {
+                        credentials
+                            .as_ref()
+                            .and_then(|section| section.get(key).cloned())
+                    })
+            };
+            if let Some(source) = lookup("credential_source") {
+                return Some(source);
+            }
+            match lookup("source_profile") {
+                Some(next) if next != name => name = next,
+                _ => return None,
+            }
+        }
+        None
+    }
+}
+
+/// The keys of one `[header]` section of an AWS profile file, lower-cased.
+fn ini_section(text: &str, header: &str) -> std::collections::HashMap<String, String> {
+    let mut inside = false;
+    let mut keys = std::collections::HashMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+            inside = name.split_whitespace().collect::<Vec<_>>().join(" ") == header;
+            continue;
+        }
+        if inside {
+            if let Some((key, value)) = line.split_once('=') {
+                keys.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+            }
+        }
+    }
+    keys
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct BedrockProvider {
     #[serde(skip)]
@@ -98,26 +214,7 @@ impl BedrockProvider {
     pub async fn from_env(model: ModelConfig) -> Result<Self> {
         let config = crate::config::Config::global();
         if super::provider_profiles::profile_config_is_active() {
-            let token: String = config.get_secret("AWS_BEARER_TOKEN_BEDROCK")?;
-            let region = config
-                .get_param::<String>("AWS_REGION")
-                .unwrap_or_else(|_| "us-west-2".into());
-            let mut builder = aws_sdk_bedrockruntime::config::Builder::new()
-                .behavior_version_latest()
-                .token_provider(Token::new(token, None))
-                .auth_scheme_preference(["httpBearerAuth".into()])
-                .region(Region::new(region));
-            if let Ok(endpoint) = config.get_param::<String>("AWS_ENDPOINT_URL_BEDROCK_RUNTIME") {
-                builder = builder.endpoint_url(endpoint);
-            }
-            if let Some(timeout) = super::formats::bedrock::bedrock_timeout_config(config) {
-                builder = builder.timeout_config(timeout);
-            }
-            return Ok(Self::with_client(
-                model,
-                Client::from_conf(builder.build()),
-                config,
-            ));
+            return Self::for_account(model, config, None).await;
         }
 
         // The `AWS_*` keys BioRouter's own stores hold, read WITHOUT touching the
@@ -204,6 +301,81 @@ impl BedrockProvider {
             .map_err(|e| anyhow::anyhow!("Failed to load AWS credentials: {}. Make sure to run 'aws sso login --profile <your-profile>' if using SSO", e))?;
 
         Ok(Self::with_client(model, Client::new(&sdk_config), config))
+    }
+
+    /// An account's own client (decision P-5). Its credentials are the account's alone:
+    ///
+    /// - with a Bedrock API key, the bearer client;
+    /// - otherwise an explicit profile-file credentials provider for the account's
+    ///   `AWS_PROFILE` (SSO and `credential_process` work as the person's profile file
+    ///   declares them), its region from the account's `AWS_REGION` and its endpoint only
+    ///   from the account's own `AWS_ENDPOINT_URL_BEDROCK_RUNTIME`.
+    ///
+    /// ⚠ It never calls `StoredAwsSettings::read`, `stored.apply` or the SDK's default
+    /// chain: those read the first account's stored keys and this computer's own
+    /// identity, so an account built that way would sign as someone else. A profile whose
+    /// `credential_source` names the environment, a container or instance metadata is
+    /// refused for the same reason. `account_branch_reads_only_the_account` holds it.
+    async fn for_account(
+        model: ModelConfig,
+        config: &crate::config::Config,
+        profile_files: Option<AccountProfileFiles>,
+    ) -> Result<Self> {
+        let region = config
+            .get_param::<String>("AWS_REGION")
+            .ok()
+            .filter(|region| !region.trim().is_empty())
+            .unwrap_or_else(|| "us-west-2".into());
+        let mut builder = aws_sdk_bedrockruntime::config::Builder::new()
+            .behavior_version_latest()
+            .region(Region::new(region));
+        match config.get_secret::<String>("AWS_BEARER_TOKEN_BEDROCK") {
+            Ok(token) if !token.trim().is_empty() => {
+                builder = builder
+                    .token_provider(Token::new(token, None))
+                    .auth_scheme_preference(["httpBearerAuth".into()]);
+            }
+            _ => {
+                let profile = config
+                    .get_param::<String>("AWS_PROFILE")
+                    .ok()
+                    .filter(|profile| !profile.trim().is_empty())
+                    .unwrap_or_else(|| "default".into());
+                let files = profile_files.unwrap_or_else(AccountProfileFiles::of_this_computer);
+                if let Some(source) = files.credential_source(&profile) {
+                    anyhow::bail!(
+                        "The AWS profile '{profile}' takes its credentials from {source}, which is \
+                         this computer's identity, not an account's. Give this account a profile \
+                         with its own credentials, or a Bedrock API key."
+                    );
+                }
+                #[allow(deprecated)]
+                let mut provider = aws_config::profile::ProfileFileCredentialsProvider::builder()
+                    .profile_name(&profile);
+                if let Some(files) = files.sdk_files() {
+                    provider = provider.profile_files(files);
+                }
+                let provider = provider.build();
+                provider.provide_credentials().await.map_err(|error| {
+                    anyhow::anyhow!(
+                        "Failed to load the AWS profile '{profile}': {error}. If it signs in \
+                         through SSO, run 'aws sso login --profile {profile}'"
+                    )
+                })?;
+                builder = builder.credentials_provider(provider);
+            }
+        }
+        if let Ok(endpoint) = config.get_param::<String>("AWS_ENDPOINT_URL_BEDROCK_RUNTIME") {
+            builder = builder.endpoint_url(endpoint);
+        }
+        if let Some(timeout) = super::formats::bedrock::bedrock_timeout_config(config) {
+            builder = builder.timeout_config(timeout);
+        }
+        Ok(Self::with_client(
+            model,
+            Client::from_conf(builder.build()),
+            config,
+        ))
     }
 
     fn with_client(model: ModelConfig, client: Client, config: &crate::config::Config) -> Self {
@@ -2184,6 +2356,166 @@ mod hosted_refresh_tests {
                 "us.anthropic.claude-sonnet-5-5",
                 "us.anthropic.claude-haiku-5-5"
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use crate::config::Config;
+    use std::collections::BTreeMap;
+
+    const ACCOUNT_KEY_ID: &str = "AKIAACCOUNTEXAMPLE01";
+
+    fn account_keys() -> Vec<ConfigKey> {
+        vec![
+            ConfigKey::new("AWS_PROFILE", true, false, Some("default")),
+            ConfigKey::new("AWS_REGION", true, false, Some("us-west-2")),
+            ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", false, true, None),
+            ConfigKey::new("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", false, false, None),
+        ]
+    }
+
+    async fn build(profile: &str, files: AccountProfileFiles) -> Result<BedrockProvider> {
+        let typed: BTreeMap<String, String> =
+            [("AWS_PROFILE".to_string(), profile.to_string())].into();
+        super::super::provider_profiles::with_candidate_profile_config(
+            "aws_bedrock",
+            None,
+            typed,
+            &account_keys(),
+            false,
+            async {
+                BedrockProvider::for_account(
+                    ModelConfig::new_or_fail("us.anthropic.claude-sonnet-4-6"),
+                    Config::global(),
+                    Some(files),
+                )
+                .await
+            },
+        )
+        .await
+        .expect("the candidate scope opens")
+    }
+
+    #[tokio::test]
+    async fn a_bedrock_account_signs_with_its_own_aws_profile() {
+        let credentials = format!(
+            "[default]\naws_access_key_id = AKIADEFAULTSENTINEL0\naws_secret_access_key = default-secret\n\
+             [lab]\naws_access_key_id = {ACCOUNT_KEY_ID}\naws_secret_access_key = account-secret\n"
+        );
+        let provider = build("lab", AccountProfileFiles::given("", &credentials))
+            .await
+            .expect("the account builds");
+        let signer = provider
+            .client
+            .config()
+            .credentials_provider()
+            .expect("the account has its own credentials provider");
+        let signed_with = signer.provide_credentials().await.unwrap();
+        assert_eq!(signed_with.access_key_id(), ACCOUNT_KEY_ID);
+    }
+
+    #[tokio::test]
+    async fn a_bedrock_account_refuses_a_credential_source_profile() {
+        for (config, profile) in [
+            (
+                "[profile lab]\nrole_arn = arn:aws:iam::123456789012:role/example\ncredential_source = Environment\n",
+                "lab",
+            ),
+            (
+                "[profile lab]\nrole_arn = arn:aws:iam::123456789012:role/example\nsource_profile = base\n\
+                 [profile base]\ncredential_source = Ec2InstanceMetadata\n",
+                "lab",
+            ),
+            ("[default]\ncredential_source = EcsContainer\n", "default"),
+        ] {
+            let error = build(profile, AccountProfileFiles::given(config, ""))
+                .await
+                .err()
+                .expect("a credential_source profile is refused");
+            assert!(
+                error.to_string().contains("this computer's identity"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn account_branch_reads_only_the_account() {
+        let source = include_str!("bedrock.rs");
+        let start = source.find("async fn for_account(").unwrap();
+        let end = start + source[start..].find("fn with_client(").unwrap();
+        let body = &source[start..end];
+        for forbidden in [
+            "all_values",
+            "all_secrets",
+            "aws_config::defaults",
+            "StoredAwsSettings",
+            "std::env::var",
+        ] {
+            assert!(
+                !body.contains(forbidden),
+                "the account branch reads {forbidden}"
+            );
+        }
+    }
+
+    /// The census P-8 leaves room for: no path that builds an account reads the whole
+    /// store (`all_values`, `all_secrets`), the first account's AWS settings, or the
+    /// SDK's default credential chain. Each listed exception says why it is not an
+    /// account path.
+    #[tokio::test]
+    async fn no_account_path_reads_an_undeclared_credential_source() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/providers");
+        const WHOLE_STORE_READERS: &[(&str, &str)] = &[
+            ("readiness.rs", "asks whether a key is saved; builds no provider"),
+            ("aws_stored_settings.rs", "the first account's AWS reader; see bedrock.rs"),
+            ("bedrock.rs", "the main branch only; for_account returns before it"),
+            ("sagemaker_tgi.rs", "admits no accounts (asserted below)"),
+        ];
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            if !name.ends_with(".rs") || name.contains("test") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path).unwrap();
+            let code = &source[..["#[cfg(test)]\nmod ", "#[cfg(test)]\n#[path", "\nmod tests"]
+                .iter()
+                .filter_map(|marker| source.find(marker))
+                .min()
+                .unwrap_or(source.len())];
+            let excused = WHOLE_STORE_READERS.iter().any(|(file, _)| *file == name);
+            for pattern in [".all_values()", ".all_secrets()", "StoredAwsSettings::read("] {
+                assert!(
+                    excused || !code.contains(pattern),
+                    "{name} reads {pattern} on a path an account may take"
+                );
+            }
+            for (at, _) in code.match_indices("aws_config::defaults(") {
+                if matches!(name.as_str(), "bedrock.rs" | "sagemaker_tgi.rs") {
+                    continue;
+                }
+                let next: String = code[at..].lines().take(3).collect();
+                assert!(
+                    next.contains(".credentials_provider("),
+                    "{name} loads the SDK's default credential chain"
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 20, "the census read the provider modules");
+        let (sagemaker, kind) = crate::providers::providers()
+            .await
+            .into_iter()
+            .find(|(metadata, _)| metadata.name == "sagemaker_tgi")
+            .expect("SageMaker is registered");
+        assert!(
+            super::super::setup_fields::account_fields_for(&sagemaker, kind).is_none(),
+            "SageMaker admits accounts, so its AWS reads need an account branch"
         );
     }
 }

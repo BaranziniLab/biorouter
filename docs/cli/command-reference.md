@@ -185,6 +185,17 @@ Credential fields are written to the configured credential store. Save profiles 
 and Biorouter configuration root the daemon runs under. The desktop and served settings use
 the same profile store, and the model picker shows profiles by their aliases.
 
+`models profile set` asks what the desktop's account dialog asks, from the same list of setup
+fields: the fields above the fold first, then the Advanced ones only if you choose to change them.
+It never asks for a field the first setup keeps out of the form, such as Versa API Azure's
+deployment name. A value equal to the provider's own default is not saved, so the account keeps
+following that default. `biorouter configure` places a provider's fields the same way: a
+required field that has a default is saved with it and offered among the optional settings.
+
+An AWS Bedrock account takes an AWS profile name and a region, like the first setup, or a Bedrock
+API key. The account signs only with that profile's own credentials, and refuses a profile whose
+`credential_source` is this computer's environment, container or instance identity.
+
 Update an existing alias to rotate a credential for that account. Give another account its own
 alias so both remain selectable and each chat keeps its account choice.
 

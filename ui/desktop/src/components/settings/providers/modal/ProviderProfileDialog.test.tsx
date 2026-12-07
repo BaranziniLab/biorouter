@@ -12,12 +12,16 @@ const mocks = vi.hoisted(() => ({
   onChoose: vi.fn(),
   onClose: vi.fn(),
   userActionHeaders: vi.fn(),
+  checkProvider: vi.fn(),
+  getSetupFields: vi.fn(),
 }));
 
 vi.mock('../../../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../api')>()),
   deleteProviderProfile: mocks.deleteProviderProfile,
   upsertProviderProfile: mocks.upsertProviderProfile,
+  checkProvider: mocks.checkProvider,
+  getSetupFields: mocks.getSetupFields,
 }));
 
 vi.mock('../../../../utils/userAction', () => ({
@@ -64,6 +68,8 @@ beforeEach(() => {
   mocks.upsertProviderProfile.mockResolvedValue({ data: work });
   mocks.onCheck.mockResolvedValue(true);
   mocks.userActionHeaders.mockResolvedValue({ 'X-User-Action': 'proof' });
+  mocks.checkProvider.mockResolvedValue({ data: {} });
+  mocks.getSetupFields.mockResolvedValue({ data: { difference: null } });
 });
 
 describe('provider profile configuration', () => {
@@ -71,6 +77,7 @@ describe('provider profile configuration', () => {
     showDialog({ initialProfile: work, available: true });
 
     expect(screen.getByLabelText(/api key/i, { selector: 'input' })).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
     fireEvent.change(screen.getByRole('textbox', { name: /host/i }), {
       target: { value: 'https://new.example' },
     });
@@ -146,6 +153,95 @@ describe('provider profile configuration', () => {
         path: { provider: 'openai', alias: 'work' },
         headers: { 'X-User-Action': 'proof' },
       })
+    );
+  });
+
+  it('checks a new account in its own candidate scope before saving it', async () => {
+    showDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+      target: { value: 'lab' },
+    });
+    fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
+      target: { value: 'lab-key' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(mocks.upsertProviderProfile).toHaveBeenCalled());
+    expect(mocks.checkProvider).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: {
+          provider: 'openai',
+          live: true,
+          candidate: { OPENAI_API_KEY: 'lab-key' },
+          account: 'new',
+        },
+      })
+    );
+    expect(mocks.checkProvider.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.upsertProviderProfile.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('saves nothing when the candidate check refuses the key', async () => {
+    mocks.checkProvider.mockRejectedValue('The provider refused this key.');
+    showDialog();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Profile name' }), {
+      target: { value: 'lab' },
+    });
+    fireEvent.change(screen.getByLabelText(/api key/i, { selector: 'input' }), {
+      target: { value: 'bad-key' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('The provider refused this key.')).toBeInTheDocument();
+    expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+  });
+
+  it('asks what the first setup asks: the key above, defaults behind Advanced, no hidden field', async () => {
+    mocks.getSetupFields.mockResolvedValue({
+      data: { difference: 'A second account needs its own key.' },
+    });
+    showDialog({
+      providerName: 'Versa API Azure',
+      provider: {
+        provider: 'versa_azure',
+        native: false,
+        config_keys: [
+          { name: 'VERSA_AZURE_API_KEY', required: true, secret: true, place: 'main' },
+          {
+            name: 'VERSA_AZURE_DEPLOYMENT_NAME',
+            required: false,
+            secret: false,
+            place: 'hidden',
+          },
+          {
+            name: 'VERSA_AZURE_ENDPOINT',
+            required: false,
+            secret: false,
+            default: 'https://unified-api.ucsf.edu/general',
+            place: 'advanced',
+          },
+          {
+            name: 'VERSA_AZURE_API_VERSION',
+            required: false,
+            secret: false,
+            default: '2025-01-01-preview',
+            place: 'advanced',
+          },
+        ],
+      } as ProviderProfileProvider,
+    });
+
+    expect(screen.queryByRole('textbox', { name: /endpoint/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
+    expect(screen.getByRole('textbox', { name: /endpoint/i })).toHaveValue(
+      'https://unified-api.ucsf.edu/general'
+    );
+    expect(screen.getByDisplayValue('2025-01-01-preview')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: /deployment/i })).not.toBeInTheDocument();
+    expect(await screen.findByText('A second account needs its own key.')).toBeInTheDocument();
+    expect(mocks.getSetupFields).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { target: 'versa_azure' }, query: { account: 'new' } })
     );
   });
 });

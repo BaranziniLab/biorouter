@@ -139,6 +139,7 @@ fn configured(config: &Config, key: &str) -> Option<String> {
 
 /// The fields a card for `metadata` shows: every declared key but [`NEVER_CARD_FIELDS`] and
 /// the capability keys, each prefilled (never a secret) with its configured value or default.
+/// An account's card reads the account's own settings, never the first setup's.
 pub fn card_fields(metadata: &ProviderMetadata) -> Vec<CardField> {
     let config = Config::global();
     metadata
@@ -154,7 +155,8 @@ pub fn card_fields(metadata: &ProviderMetadata) -> Vec<CardField> {
             value: if key.secret {
                 None
             } else {
-                configured(config, &key.name).or_else(|| key.default.clone())
+                destinations::target_value(config, &metadata.name, &key.name)
+                    .or_else(|| key.default.clone())
             },
             default_value: key.default.clone(),
         })
@@ -188,7 +190,9 @@ impl DestinationSnapshot {
     }
 }
 
-/// Read [`DestinationSnapshot`] for `metadata` now.
+/// Read [`DestinationSnapshot`] for `metadata` now. An account's snapshot reads the
+/// account's own settings, so its guard moves with the account's address and never with
+/// the first setup's.
 pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> DestinationSnapshot {
     let config = Config::global();
     let mut keys = BTreeMap::new();
@@ -200,16 +204,25 @@ pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> Des
     };
     for key in &metadata.config_keys {
         if crate::providers::is_destination_key(&key.name) || names_an_address(&key.name) {
-            keys.insert(key.name.clone(), configured(config, &key.name));
+            keys.insert(
+                key.name.clone(),
+                destinations::target_value(config, &metadata.name, &key.name),
+            );
         }
     }
     if let Some(versa) = destinations::versa_address(&metadata.name) {
         keys.insert(versa.key.to_string(), Some(versa.current));
     }
-    let aws = matches!(metadata.name.as_str(), "aws_bedrock" | "sagemaker_tgi");
+    let aws = matches!(
+        crate::providers::provider_profiles::canonical_provider_name(&metadata.name),
+        "aws_bedrock" | "sagemaker_tgi"
+    );
     for name in ["AWS_PROFILE", "AWS_REGION"] {
         if aws || declares(name) {
-            keys.insert(name.to_string(), configured(config, name));
+            keys.insert(
+                name.to_string(),
+                destinations::target_value(config, &metadata.name, name),
+            );
         }
     }
     if matches!(
@@ -665,6 +678,44 @@ mod tests {
         metadata.display_name = "Card Test".to_string();
         metadata.config_keys = keys;
         metadata
+    }
+
+    /// An account's card, snapshot and destination read the account's own settings and
+    /// never the first setup's (change 2 of the provider accounts design).
+    #[test]
+    fn an_account_reads_its_own_settings() {
+        use crate::providers::provider_profiles::{delete_profile, save_profile};
+        let keys = vec![
+            ConfigKey::new("OPENAI_API_KEY", true, true, None),
+            ConfigKey::new("OPENAI_HOST", true, false, Some("https://api.openai.com")),
+        ];
+        let profile = save_profile(
+            "openai",
+            "own-settings-test",
+            &keys,
+            [(
+                "OPENAI_HOST".to_string(),
+                "https://work.example.test".to_string(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let mut account = metadata(keys);
+        account.name = profile.selector();
+        let fields = card_fields(&account);
+        let host = fields.iter().find(|field| field.key == "OPENAI_HOST");
+        assert_eq!(
+            host.and_then(|field| field.value.as_deref()),
+            Some("https://work.example.test")
+        );
+        let snapshot = snapshot(&account, ProviderType::Preferred);
+        assert_eq!(
+            snapshot.0.get("OPENAI_HOST").cloned().flatten().as_deref(),
+            Some("https://work.example.test")
+        );
+        let destination = destinations::describe_among(&account, ProviderType::Preferred, &[]);
+        assert_eq!(destination.host.as_deref(), Some("work.example.test"));
+        delete_profile(&profile.selector()).unwrap();
     }
 
     #[test]

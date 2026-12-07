@@ -1,7 +1,10 @@
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import {
+  checkProvider,
   deleteProviderProfile,
+  getSetupFields,
   upsertProviderProfile,
+  type ConfigKey,
   type ProviderProfile,
   type ProviderProfileProvider,
 } from '../../../../api';
@@ -16,6 +19,12 @@ import { SecretInput } from '../../../ui/secret-input';
 import { HostManagedModelNote } from '../../../privacy/HostManagedModelNote';
 import { SecureStorageNotice } from './subcomponents/SecureStorageNotice';
 import { providerFieldName } from './subcomponents/forms/DefaultProviderSetupForm';
+import {
+  ProviderSetupFields,
+  fieldDefault,
+  fieldPlaceholder,
+  isHostOwnedProviderField,
+} from './subcomponents/forms/ProviderSetupFields';
 
 interface ProviderProfileDialogProps {
   provider: ProviderProfileProvider;
@@ -53,16 +62,65 @@ export function ProviderProfileDialog({
   const [aliasError, setAliasError] = useState<string>();
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The candidate check could not reach the address: the next Save goes ahead without it.
+  const [unreachable, setUnreachable] = useState(false);
   const busyRef = useRef(false);
+  // The documented line for a field a second account asks differently ("A second account needs
+  // its own key; ..."), from the daemon's one list of setup fields.
+  const [difference, setDifference] = useState<string | null>(null);
+  const target = initialProfile?.selector ?? provider.provider;
+  const isNew = !initialProfile;
+  useEffect(() => {
+    let current = true;
+    void (async () => {
+      try {
+        const { data } = await getSetupFields({
+          path: { target },
+          query: isNew ? { account: 'new' } : undefined,
+          headers: await userActionHeaders(),
+        });
+        if (current) setDifference(data?.difference ?? null);
+      } catch {
+        // The line is a note: the form asks the same fields without it.
+      }
+    })();
+    return () => {
+      current = false;
+    };
+  }, [target, isNew]);
 
   const loginCommand =
     profile && provider.native ? `biorouter models profile login ${profile.selector}` : null;
   const keys = provider.config_keys;
-  const value = (name: string, secret: boolean) =>
-    draft[name] ?? (secret ? '' : profile?.settings[name]) ?? '';
+  // A field the account has no value for shows the default the first setup shows. The default is
+  // not saved (decision P-3): the account then follows the provider's own default.
+  const value = (key: ConfigKey) =>
+    draft[key.name] ?? (key.secret ? '' : (profile?.settings[key.name] ?? fieldDefault(key))) ?? '';
   const setValue = (name: string, text: string) => {
     setDraft((current) => ({ ...current, [name]: text }));
     setError(undefined);
+    setUnreachable(false);
+  };
+
+  /**
+   * The check the first setup runs before it saves, for this account: the daemon builds the
+   * provider in the account's sealed candidate scope, so a field left empty reads this account's
+   * own default and the key goes only to the address this dialog shows.
+   */
+  const checkCandidate = async (values: Record<string, string>) => {
+    if (provider.native || unreachable) return;
+    const { data } = await checkProvider({
+      body: profile
+        ? { provider: profile.selector, live: true, candidate: values }
+        : { provider: provider.provider, live: true, candidate: values, account: 'new' },
+      headers: await userActionHeaders(),
+      throwOnError: true,
+    });
+    if (data?.unreachable) {
+      setUnreachable(true);
+      throw 'The address did not answer. Check it, or choose Save anyway.';
+    }
   };
 
   const run = async (action: () => Promise<void>, failure: string) => {
@@ -94,6 +152,7 @@ export function ProviderProfileDialog({
         .map(({ name }) => [name, draft[name].trim()])
     );
     void run(async () => {
+      await checkCandidate(values);
       const { data } = await upsertProviderProfile({
         body: { provider: provider.provider, alias: profileAlias, values },
         headers: await userActionHeaders(),
@@ -102,6 +161,7 @@ export function ProviderProfileDialog({
       setProfile(data);
       setAlias(data.alias);
       setDraft({});
+      setUnreachable(false);
       onChange();
       const ready = await onCheck(data.selector);
       setHasModelAccess(ready);
@@ -206,7 +266,7 @@ export function ProviderProfileDialog({
               )}
               {!hostManaged && (!profile || Object.keys(draft).length > 0) && (
                 <Button type="submit" form={formId} disabled={!editable}>
-                  Save
+                  {unreachable ? 'Save anyway' : 'Save'}
                 </Button>
               )}
             </>
@@ -242,34 +302,42 @@ export function ProviderProfileDialog({
               }}
             />
           </Field>
-          {keys.map((key) => {
-            const label = providerFieldName(provider.provider, key.name);
-            const saved = key.secret && configuredSecrets.includes(key.name);
-            const props = {
-              value: value(key.name, key.secret),
-              placeholder: saved
-                ? 'Saved · enter a new value to replace it'
-                : (key.default ?? undefined),
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
-                setValue(key.name, event.target.value),
-              disabled: !editable,
-              required: key.required && !saved && !key.default,
-            };
-            return (
-              <Field
-                key={key.name}
-                id={`${formId}-${key.name}`}
-                label={label}
-                required={props.required}
-              >
-                {key.secret ? (
-                  <SecretInput revealLabel={label} {...props} />
-                ) : (
-                  <Input machine {...props} />
-                )}
-              </Field>
-            );
-          })}
+          <ProviderSetupFields
+            keys={keys}
+            fieldName={(key) => providerFieldName(provider.provider, key.name)}
+            advancedOpen={advancedOpen}
+            onAdvancedOpenChange={setAdvancedOpen}
+            renderField={(key) => {
+              const label = providerFieldName(provider.provider, key.name);
+              const saved = key.secret && configuredSecrets.includes(key.name);
+              const hostOwned = isHostOwnedProviderField(key);
+              const props = {
+                value: value(key),
+                placeholder: saved
+                  ? 'Saved · enter a new value to replace it'
+                  : (fieldPlaceholder(key) ?? undefined),
+                onChange: (event: React.ChangeEvent<HTMLInputElement>) =>
+                  setValue(key.name, event.target.value),
+                disabled: !editable || hostOwned,
+                required: key.required && !saved && !key.default,
+              };
+              return (
+                <Field
+                  id={`${formId}-${key.name}`}
+                  label={label}
+                  info={`Saved as ${key.name}.`}
+                  required={props.required}
+                >
+                  {key.secret ? (
+                    <SecretInput revealLabel={label} {...props} />
+                  ) : (
+                    <Input machine {...props} />
+                  )}
+                </Field>
+              );
+            }}
+          />
+          {difference && <p className="text-supporting text-text-muted">{difference}</p>}
           {keys.some((key) => key.secret) && <SecureStorageNotice />}
           {loginCommand && (
             <div className="space-y-1.5">

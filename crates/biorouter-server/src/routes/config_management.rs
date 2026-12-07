@@ -196,6 +196,13 @@ pub struct CheckProviderRequest {
     /// Nothing is written, so a rejected key never replaces a working one.
     #[serde(default)]
     pub candidate: Option<HashMap<String, String>>,
+    /// `"new"` checks `candidate` as a new account of `provider`, which is not saved
+    /// yet. A candidate for an existing account names it as `provider` instead
+    /// (`openai@work`). Either way the check runs in the account's sealed candidate
+    /// scope, so a field left empty reads the account's own default and the key goes
+    /// only to the address the form shows, never the first account's.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// How long [`check_provider`]'s live call may take. A check that cannot finish
@@ -2531,6 +2538,7 @@ pub async fn check_provider(
         provider,
         live,
         candidate,
+        account,
     }): Json<CheckProviderRequest>,
 ) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
     // A live check sends a credential to the provider's host, and a candidate
@@ -2554,19 +2562,84 @@ pub async fn check_provider(
     // SD-18: the person in a `biorouter serve` page proves themselves here as the
     // desktop's person does, so a check of the key they just saved runs with it.
     let proof = biorouter_server::auth::provider_choice_proof(&headers);
-    if parse_profile_selector(&provider).ok().flatten().is_some() {
-        if candidate.is_some() {
+    let selector = parse_profile_selector(&provider).ok().flatten();
+    match (selector, account.as_deref(), candidate) {
+        (_, Some(other), _) if other != "new" => {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "Save the provider profile before checking its credentials.".into(),
+                "An account check names \"new\", or the account itself as the provider.".into(),
             ));
         }
-        if live && !is_provider_choice_proven(&headers) {
+        (Some(_), Some(_), _) => {
             return Err((
-                StatusCode::FORBIDDEN,
-                "Checking saved profile credentials requires a person.".into(),
+                StatusCode::BAD_REQUEST,
+                "A new account is checked under its provider, not under another account.".into(),
             ));
         }
+        (Some((kind, _)), None, Some(values)) => {
+            let kind = kind.to_string();
+            return check_account_candidate(&kind, Some(&provider), values, live, &proof).await;
+        }
+        (None, Some(_), values) => {
+            return check_account_candidate(&provider, None, values.unwrap_or_default(), live, &proof)
+                .await;
+        }
+        (_, None, values) => return check_saved_or_main(headers, provider, live, values, proof).await,
+    }
+}
+
+/// [`check_provider`] for a candidate account, new or existing: built inside the sealed
+/// candidate scope (`create_account_candidate`), so nothing is read from the global
+/// configuration or the first account. A caller that cannot prove a person is refused
+/// as any candidate is, and checks no saved secret of the account.
+async fn check_account_candidate(
+    kind: &str,
+    saved: Option<&str>,
+    values: HashMap<String, String>,
+    live: bool,
+    proof: &biorouter_server::auth::UserActionProof,
+) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
+    if let Some(refusal) = credential_check_refusal(live, true, proof) {
+        return Err(refusal);
+    }
+    let metadata = biorouter::providers::provider_profile_metadata(kind)
+        .await
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    let has_secret = metadata.config_keys.iter().any(|key| key.secret);
+    let read_saved = matches!(proof, biorouter_server::auth::UserActionProof::Proven);
+    let built = biorouter::providers::create_account_candidate(
+        kind,
+        saved,
+        values.into_iter().collect(),
+        read_saved,
+    )
+    .await
+    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if live && has_secret {
+        return live_credential_answer(&metadata.display_name, built.as_ref(), LIVE_CHECK_TIMEOUT)
+            .await
+            .map(Json)
+            .map_err(|refusal| (StatusCode::UNPROCESSABLE_ENTITY, refusal));
+    }
+    Ok(Json(CheckProviderResponse::default()))
+}
+
+/// [`check_provider`] for a main provider, or for a saved account with no candidate.
+async fn check_saved_or_main(
+    headers: http::HeaderMap,
+    provider: String,
+    live: bool,
+    candidate: Option<HashMap<String, String>>,
+    proof: biorouter_server::auth::UserActionProof,
+) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
+    if parse_profile_selector(&provider).ok().flatten().is_some()
+        && live
+        && !is_provider_choice_proven(&headers)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Checking saved profile credentials requires a person.".into(),
+        ));
     }
     if let Some(refusal) = credential_check_refusal(live, candidate.is_some(), &proof) {
         return Err(refusal);

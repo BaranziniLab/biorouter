@@ -283,3 +283,180 @@ fn failed_secret_store_read_preserves_profile_metadata() {
     assert!(matches!(result, Err(ProfileError::Storage)));
     assert_eq!(store.get(&profile.selector()).unwrap(), profile);
 }
+
+const REGION: &str = "PROFILE_TEST_REGION";
+
+fn keys_with_default() -> Vec<ConfigKey> {
+    let mut keys = keys();
+    keys.push(ConfigKey::new(REGION, false, false, Some("example-region-1")));
+    keys
+}
+
+async fn read_in(scope: ProfileScope, config: &Config) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+    ACTIVE_PROFILE
+        .scope(scope, async {
+            (
+                config.get_secret::<String>(API_KEY).ok(),
+                config.get_secret::<String>(HEADERS).ok(),
+                config.get_param::<String>(HOST).ok(),
+                config.get_param::<String>(REGION).ok(),
+            )
+        })
+        .await
+}
+
+#[tokio::test]
+async fn a_new_account_candidate_reads_neither_the_global_setup_nor_another_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = ProfileStore {
+        root: dir.path().join("profiles"),
+        config: &config,
+    };
+    let keys = keys_with_default();
+    config.set_secret(API_KEY, &"global-key").unwrap();
+    config.set_param(HOST, "global-host").unwrap();
+    store
+        .save(
+            "openai",
+            "first",
+            &keys,
+            [
+                (API_KEY.to_string(), "first-key".to_string()),
+                (HOST.to_string(), "first-host".to_string()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    let scope = store
+        .candidate_scope(
+            "openai",
+            None,
+            [(HEADERS.to_string(), "typed-headers".to_string())].into(),
+            &keys,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        read_in(scope, &config).await,
+        (
+            None,
+            Some("typed-headers".to_string()),
+            None,
+            Some("example-region-1".to_string())
+        )
+    );
+}
+
+#[tokio::test]
+async fn a_saved_account_candidate_reads_its_own_secret_only_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = ProfileStore {
+        root: dir.path().join("profiles"),
+        config: &config,
+    };
+    let keys = keys_with_default();
+    config.set_secret(API_KEY, &"global-key").unwrap();
+    let saved = store
+        .save(
+            "openai",
+            "work",
+            &keys,
+            [
+                (API_KEY.to_string(), "work-key".to_string()),
+                (HOST.to_string(), "work-host".to_string()),
+            ]
+            .into(),
+        )
+        .unwrap()
+        .selector();
+
+    let unproven = store
+        .candidate_scope("openai", Some(&saved), BTreeMap::new(), &keys, false)
+        .unwrap();
+    assert_eq!(
+        read_in(unproven, &config).await,
+        (None, None, Some("work-host".to_string()), None)
+    );
+    let proven = store
+        .candidate_scope(
+            "openai",
+            Some(&saved),
+            [(HOST.to_string(), "typed-host".to_string())].into(),
+            &keys,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        read_in(proven, &config).await,
+        (
+            Some("work-key".to_string()),
+            None,
+            Some("typed-host".to_string()),
+            None
+        )
+    );
+    assert!(matches!(
+        store.candidate_scope("anthropic", Some(&saved), BTreeMap::new(), &keys, true),
+        Err(ProfileError::InvalidSelector)
+    ));
+    assert!(matches!(
+        store.candidate_scope("openai", Some("openai@absent"), BTreeMap::new(), &keys, true),
+        Err(ProfileError::NotFound)
+    ));
+}
+
+#[test]
+fn a_value_equal_to_a_runtime_default_is_not_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = fixture(&dir);
+    let store = ProfileStore {
+        root: dir.path().join("profiles"),
+        config: &config,
+    };
+    let keys = vec![
+        ConfigKey::new("OPENAI_API_KEY", true, true, None),
+        ConfigKey::new("OPENAI_HOST", false, false, Some("https://api.openai.com")),
+        ConfigKey::new(HOST, false, false, Some("https://example.test")),
+    ];
+    let profile = store
+        .save(
+            "openai",
+            "work",
+            &keys,
+            [
+                ("OPENAI_HOST".to_string(), " https://api.openai.com ".to_string()),
+                (HOST.to_string(), "https://example.test".to_string()),
+            ]
+            .into(),
+        )
+        .unwrap();
+    assert!(!profile.settings.contains_key("OPENAI_HOST"));
+    assert_eq!(
+        profile.settings.get(HOST).map(String::as_str),
+        Some("https://example.test"),
+        "only a default the provider itself falls back to is implicit"
+    );
+    let moved = store
+        .save(
+            "openai",
+            "work",
+            &keys,
+            [("OPENAI_HOST".to_string(), "https://proxy.example.test".to_string())].into(),
+        )
+        .unwrap();
+    assert_eq!(
+        moved.settings.get("OPENAI_HOST").map(String::as_str),
+        Some("https://proxy.example.test")
+    );
+    let back = store
+        .save(
+            "openai",
+            "work",
+            &keys,
+            [("OPENAI_HOST".to_string(), "https://api.openai.com".to_string())].into(),
+        )
+        .unwrap();
+    assert!(!back.settings.contains_key("OPENAI_HOST"));
+}

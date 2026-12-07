@@ -598,6 +598,13 @@ pub struct ConfigKey {
     /// Whether this key should be configured using OAuth device code flow
     /// When true, the provider's configure_oauth() method will be called instead of prompting for manual input
     pub oauth_flow: bool,
+    /// A hint shown in an empty field and never saved, from `setup_fields`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Where the setup form places the key, from `setup_fields`' one placement rule.
+    /// Absent on a key no listing annotated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<super::setup_fields::FieldPlace>,
 }
 
 impl ConfigKey {
@@ -609,6 +616,8 @@ impl ConfigKey {
             secret,
             default: default.map(|s| s.to_string()),
             oauth_flow: false,
+            placeholder: None,
+            place: None,
         }
     }
 
@@ -619,6 +628,8 @@ impl ConfigKey {
             secret,
             default: Some(T::DEFAULT.to_string()),
             oauth_flow: false,
+            placeholder: None,
+            place: None,
         }
     }
 
@@ -633,6 +644,8 @@ impl ConfigKey {
             secret,
             default: default.map(|s| s.to_string()),
             oauth_flow: true,
+            placeholder: None,
+            place: None,
         }
     }
 }

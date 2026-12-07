@@ -144,6 +144,41 @@ same check job a chat's setup ends in, for that provider (`savedProviderTarget` 
 `ModelsView.tsx`), and the row moves through Checking… to its result. That check asks nothing
 more: the dialog showed the address and its warning line beside the field the person saved.
 
+## One list of setup fields
+
+The first setup and a second account of the same provider ask the same questions, in the same
+places, with the same values. One list owned by the daemon decides them:
+`crates/biorouter/src/providers/setup_fields.rs`.
+
+- **What a field carries.** Its key, its kind (secret, address or setting), whether it is
+  required, its place (Main, Advanced or Hidden), a default that is filled in as a value, and a
+  placeholder that is only a hint.
+- **The placement rule.** A required field with no default goes above the fold. Everything else
+  goes under Advanced, prefilled where a default exists. When nothing is above the fold, every
+  field shows open (AWS Bedrock's profile and region). A field that is sealed but never asked is
+  Hidden: Versa API Azure's deployment name.
+- **Required fields with a default sit under Advanced** (decision P-7). OpenAI's host and base path
+  and Anthropic's host were above the fold. Both forms now ask for the key only.
+- **Where it reaches the page.** `GET /config/providers` annotates each key with its `place` and
+  `placeholder`, so the first setup (`DefaultProviderSetupForm.tsx`) and the Versa card
+  (`InstitutionalSetupCard.tsx`) read the defaults from the daemon. The account dialog
+  (`ProviderProfileDialog.tsx`) reads the account's list from `GET /config/provider_profiles` and
+  the documented difference line from `GET /config/setup_fields/{target}`. One component,
+  `ProviderSetupFields.tsx`, draws the fold for all three. The renderer keeps no table of
+  defaults or placeholders.
+- **A second account differs in two documented ways.** Azure OpenAI and Databricks ask for a key
+  the first setup marks optional, because the first account's sign-in belongs to the first
+  account. AWS Bedrock also asks for an optional bearer token and endpoint.
+- **Defaults stay implicit for an account** (decision P-3). A value equal to a default the provider
+  falls back to is not saved, so the account follows the shipped default.
+- **The account's own values.** A row's address line, the setup card's fields and its "address
+  changed" guard read an account's own settings, never the first account's.
+- **Add checks first.** The dialog runs the same candidate check as the first setup before it
+  saves. The daemon builds the provider in the account's sealed candidate scope
+  (`with_candidate_profile_config`): a field left empty reads the account's default, never the
+  first account's value, so the key goes only to the address the dialog shows. A check that could
+  not reach the address turns Save into **Save anyway**.
+
 ## From a chat
 
 A chat does what this page does through the `models` capability
@@ -269,6 +304,9 @@ daemon waits on it, one fixed line once read back. Ollama models download throug
 | `ui/desktop/src/components/models/useModelChecks.ts` | Status reads, the page's jobs and their progress |
 | `ui/desktop/src/components/models/copy.ts`, `models.css` | The page's words (tests import them) and its geometry |
 | `ui/desktop/src/components/settings/providers/modal/subcomponents/handlers/unreachable.ts` | `UnreachableProviderError` |
+| `ui/desktop/src/components/settings/providers/modal/subcomponents/forms/ProviderSetupFields.tsx` | The fold every setup form draws, from the daemon's setup fields |
+| `crates/biorouter/src/providers/setup_fields.rs` | The one list of setup fields, its placement rule and the account differences |
+| `crates/biorouter-server/src/routes/setup_fields.rs` | `GET /config/setup_fields/{target}` |
 | `ui/desktop/src/components/settings/models/ModelsSection.tsx` | Settings' Models tab: the link row and the danger zone |
 | `ui/desktop/src/components/settings/settingsSections.ts` | `MODELS_PAGE_LINKS`, `modelsPageRedirect`, `resolveModelsPageSection` |
 

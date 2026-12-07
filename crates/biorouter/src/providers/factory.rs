@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use super::{
     anthropic::AnthropicProvider,
     azure::AzureProvider,
-    base::{ConfigKey, Provider, ProviderMetadata},
+    base::{Provider, ProviderMetadata},
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
     databricks::DatabricksProvider,
@@ -149,6 +149,9 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
         Ok(profiles) => profiles,
         Err(error) => {
             tracing::warn!(%error, "Failed to read provider profiles");
+            for (metadata, _) in providers.iter_mut() {
+                super::setup_fields::annotate_first_setup(metadata);
+            }
             return providers;
         }
     };
@@ -164,60 +167,23 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
             Some((metadata, *kind))
         })
         .collect();
+    for (metadata, _) in providers.iter_mut() {
+        super::setup_fields::annotate_first_setup(metadata);
+    }
     providers.extend(aliases);
     providers
 }
 
+/// The metadata an account of `metadata`'s provider is built and sealed with: its key
+/// list is [`super::setup_fields::account_fields_for`], so an account asks, seals and
+/// shows exactly the fields its first setup does (Hidden ones sealed, never asked).
 fn profile_metadata(
     mut metadata: ProviderMetadata,
     provider_type: ProviderType,
 ) -> Option<ProviderMetadata> {
-    let kind = metadata.name.as_str();
-    if metadata.runs_locally || super::decision::chat::is_decision_chat_provider(kind) {
-        return None;
-    }
-    if matches!(
-        provider_type,
-        ProviderType::Custom | ProviderType::Declarative
-    ) {
-        metadata
-            .config_keys
-            .retain(|key| key.required && key.secret && !key.oauth_flow);
-        return (!metadata.config_keys.is_empty()).then_some(metadata);
-    }
-    if super::coding_agent::discovery::CodingAgentKind::from_provider_id(kind).is_some() {
-        metadata.config_keys.clear();
-        return Some(metadata);
-    }
-    match kind {
-        "aws_bedrock" => {
-            metadata.config_keys.retain(|key| key.name != "AWS_PROFILE");
-            metadata.config_keys.extend([
-                ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", true, true, None),
-                ConfigKey::new("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", false, false, None),
-            ]);
-        }
-        "versa_azure" => metadata.config_keys.extend([
-            ConfigKey::new("VERSA_AZURE_ENDPOINT", false, false, None),
-            ConfigKey::new("VERSA_AZURE_DEPLOYMENT_NAME", false, false, None),
-            ConfigKey::new("VERSA_AZURE_API_VERSION", false, false, None),
-        ]),
-        "versa_bedrock" => metadata.config_keys.extend([
-            ConfigKey::new("VERSA_BEDROCK_ENDPOINT", false, false, None),
-            ConfigKey::new("VERSA_BEDROCK_REGION", false, false, None),
-        ]),
-        "azure_openai" | "databricks" => {
-            let key = metadata.config_keys.iter_mut().find(|key| key.secret)?;
-            key.required = true;
-            key.default = None;
-        }
-        _ => {}
-    }
-    metadata
-        .config_keys
-        .iter()
-        .any(|key| key.secret && !key.oauth_flow)
-        .then_some(metadata)
+    let fields = super::setup_fields::account_fields_for(&metadata, provider_type)?;
+    metadata.config_keys = super::setup_fields::account_config_keys(&fields);
+    Some(metadata)
 }
 
 pub async fn provider_profile_metadata(name: &str) -> Result<ProviderMetadata> {
@@ -349,6 +315,38 @@ pub async fn create_with_default_model(name: impl AsRef<str>) -> Result<Arc<dyn 
         .await?
         .create_with_default_model()
         .await
+}
+
+/// A provider built for checking an account's values before they are saved: inside the
+/// sealed candidate scope (`provider_profiles::with_candidate_profile_config`), so a key
+/// is checked only against the address the account itself would use, never the first
+/// account's. `saved` names an existing account by its selector, or is `None` for a new
+/// one. Nothing is written.
+pub async fn create_account_candidate(
+    kind: &str,
+    saved: Option<&str>,
+    typed: std::collections::BTreeMap<String, String>,
+    read_saved_secrets: bool,
+) -> Result<Arc<dyn Provider>> {
+    if let Some(selector) = saved {
+        let (base, _) = parse_profile_selector(selector)?
+            .ok_or_else(|| anyhow::anyhow!("'{selector}' is not an account"))?;
+        anyhow::ensure!(base == kind, "'{selector}' is not a {kind} account");
+    }
+    let entry = get_from_registry(kind).await?;
+    let metadata = profile_metadata(entry.metadata.clone(), entry.provider_type)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{kind}' does not support account profiles"))?;
+    let model = ModelConfig::new(&entry.metadata.default_model)?;
+    let constructor = entry.constructor;
+    super::provider_profiles::with_candidate_profile_config(
+        kind,
+        saved,
+        typed,
+        &metadata.config_keys,
+        read_saved_secrets,
+        async { constructor(model).await },
+    )
+    .await?
 }
 
 pub async fn create_with_named_model(

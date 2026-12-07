@@ -221,7 +221,16 @@ impl<'a> ProfileStore<'a> {
     ) -> Result<ProviderProfile, ProfileError> {
         let selector = format!("{provider}@{alias}");
         let path = self.path(&selector)?;
-        let (settings, credentials) = split_values(provider, config_keys, values)?;
+        let (mut settings, credentials) = split_values(provider, config_keys, values)?;
+        // Decision P-3: a value equal to a default the provider falls back to is not
+        // saved, so the account reads "not set", follows the shipped default, and its
+        // restore digest does not change when that default does.
+        let fields = super::setup_fields::first_setup_fields_for(provider, config_keys);
+        for (key, value) in settings.iter_mut() {
+            if super::setup_fields::is_implicit_default(&fields, key, value) {
+                value.clear();
+            }
+        }
         let _lock = self.lock()?;
         let (mut profile, previous) = match Self::read(&path, &selector) {
             Ok((profile, old)) => (profile, Some(old)),
@@ -326,6 +335,72 @@ impl<'a> ProfileStore<'a> {
     }
 }
 
+impl ProfileStore<'_> {
+    /// A sealed scope for checking values that are not saved yet, so a candidate build
+    /// for an account never reads the first account's settings or the global store.
+    ///
+    /// - For a new account (`saved` is `None`) it holds the typed values, then the
+    ///   declared defaults, and marks every other declared key "not set".
+    /// - For an existing account it holds that account's saved settings with the typed
+    ///   values over them; a secret left empty reads that account's own grouped secret
+    ///   when `read_saved_secrets` (a caller that proved a person), else "not set".
+    ///
+    /// Nothing in it is read from the global configuration, and nothing is written.
+    fn candidate_scope(
+        &self,
+        provider: &str,
+        saved: Option<&str>,
+        typed: ProfileValues,
+        config_keys: &[ConfigKey],
+        read_saved_secrets: bool,
+    ) -> Result<ProfileScope, ProfileError> {
+        let (typed_settings, typed_secrets) = split_values(provider, config_keys, typed)?;
+        let (mut settings, mut secrets) = match saved {
+            None => (BTreeMap::new(), BTreeMap::new()),
+            Some(selector) => {
+                let _lock = self.read_lock()?;
+                let profile = self.get(selector)?;
+                if profile.provider != provider {
+                    return Err(ProfileError::InvalidSelector);
+                }
+                let secrets = if read_saved_secrets && !profile.configured_secrets.is_empty() {
+                    self.config.read_profile_credentials(profile.id)?
+                } else {
+                    BTreeMap::new()
+                };
+                (profile.settings, secrets)
+            }
+        };
+        for (key, value) in typed_settings {
+            if value.trim().is_empty() {
+                settings.remove(&key);
+            } else {
+                settings.insert(key, value);
+            }
+        }
+        secrets.extend(typed_secrets);
+        let values = config_keys
+            .iter()
+            .filter(|key| profile_key_allowed(provider, key))
+            .map(|key| {
+                let value = if key.secret {
+                    secrets.remove(&key.name)
+                } else {
+                    settings.remove(&key.name).or_else(|| {
+                        saved
+                            .is_none()
+                            .then(|| key.default.clone())
+                            .flatten()
+                            .filter(|value| !value.is_empty())
+                    })
+                };
+                (key.name.to_ascii_uppercase(), value)
+            })
+            .collect();
+        Ok(ProfileScope { values, home: None })
+    }
+}
+
 fn profile_key_allowed(provider: &str, key: &ConfigKey) -> bool {
     !native_provider(provider) && !key.oauth_flow && !is_reserved_profile_key(&key.name)
 }
@@ -420,6 +495,26 @@ pub fn provision_native_home(profile: &ProviderProfile) -> Result<Option<PathBuf
     let store = ProfileStore::new(Config::global());
     let _lock = store.lock()?;
     store.native_home(&store.current(profile)?)
+}
+
+/// Run `future` with a candidate account in scope: see `ProfileStore::candidate_scope`.
+/// `saved` names an existing account by its selector, or is `None` for a new one.
+pub async fn with_candidate_profile_config<F: Future>(
+    provider: &str,
+    saved: Option<&str>,
+    typed: BTreeMap<String, String>,
+    config_keys: &[ConfigKey],
+    read_saved_secrets: bool,
+    future: F,
+) -> Result<F::Output, ProfileError> {
+    let scope = ProfileStore::new(Config::global()).candidate_scope(
+        provider,
+        saved,
+        typed,
+        config_keys,
+        read_saved_secrets,
+    )?;
+    Ok(ACTIVE_PROFILE.scope(scope, future).await)
 }
 
 struct ProfileScope {

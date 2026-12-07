@@ -803,6 +803,7 @@ export default function ProviderCatalog({
       return (
         <InstitutionalSetupCard
           flavor={gateway}
+          provider={provider}
           onSuccess={handleProviderReady}
           onStartTesting={onStartTesting}
         />
