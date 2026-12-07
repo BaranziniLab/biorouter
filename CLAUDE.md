@@ -628,7 +628,7 @@ prompt both catalog models made structured tool calls reliably.
   18 GB. Both dense, 262k native window, 32 GiB minimum / 48 GiB recommended.
   Each entry pins its GGUF file name, byte size and SHA-256 (Gemma 4 read
   2026-10-09, Qwen3.8 refreshed 2026-12-06 to ggml-org's 2026-12-01 upload;
-  only the size is checked, and a mismatch is logged, never refused), its
+  see the hash check below), its
   Ollama tags (the bare manifest-list tag plus the GGUF-only
   `qwen3.8:27b-q4_K_M` / `gemma4:31b-it-q4_K_M`), its thinking control, vendor
   sampling and `--spec-type`. Unlisted models are still accepted as raw
@@ -649,8 +649,8 @@ prompt both catalog models made structured tool calls reliably.
   binary discovery (`BIOROUTER_LLAMACPP_BIN` → `<exe dir>/llamacpp/` → dev
   repo path → PATH), `/health` readiness, status snapshots, restart on model
   switch. **Launch order** (`launch_source_in_dir`): the catalog's HF file
-  already in the cache, started with `-m` so a launch needs no network (its size
-  is checked against the pin, with a warning on a mismatch); then the GGUF
+  already in the cache, started with `-m` so a launch needs no network (checked
+  against its pinned SHA-256, below); then the GGUF
   `image.model` layer of an Ollama pull (GGUF magic checked, manifest lists
   followed — an Apple Silicon pull of the bare tag is MLX safetensors, which is
   not loadable and counts as not downloaded); only then `-hf`, which downloads
@@ -660,6 +660,37 @@ prompt both catalog models made structured tool calls reliably.
   whole token (#31620), so `:Q4_0` alone no longer finds Gemma 4's
   `gemma-4-31B_q4_0-it.gguf`. A raw spec still relies on the tag search.
   Port 11543, q8_0 KV cache.
+- **The hash check** (`llamacpp_verify.rs`, record `<data>/llamacpp/verified.json`):
+  every file a launch uses is hashed once and recorded with its size, mtime,
+  SHA-256 and origin (`downloaded` by Biorouter, or `found` on disk before the
+  record existed); a later launch trusts the record while size and mtime hold.
+  A `downloaded` file that does not match its pin is REFUSED with a sentence
+  naming it and **Download again**. A chat model file that was `found` keeps
+  working while it is hashed once in the background, and a mismatch is a
+  warning on its Models page row (`file_warning` on `/llamacpp/status`), never a
+  refusal, so a person's chats never stop without notice. An Ollama blob is
+  checked against the digest in its own file name, never the HF pin.
+- **Local decision models: a second instance** (`llamacpp_decision_server.rs`,
+  `SidecarKind::Decision`, port 11544, its own `<pid>.decision.key` and
+  `.decision.pid`, reaped with the chat one). It serves `DECISION_MODEL_CATALOG`:
+  `clef-flash-9b` (Clef-Flash 9B, 7.4 GB) and `clef-27b` (Clef 27B, 20.2 GB),
+  `ggml-org` conversions pinned BY COMMIT with model + `--mmproj` projector, both
+  read images (at most 4 data URLs of 4 MiB each, 1,024 tokens each in the
+  window estimate; estimates until live run L17). Window 16,384 = batch =
+  micro-batch (a decision prompt must fit one micro-batch), `--parallel 1`.
+  It ignores `LLAMACPP_EXTERNAL_HOST` and `LLAMACPP_EXTRA_ARGS`, so provider
+  `llamacpp_decision` is Private and local from metadata alone. ⚠ It is added
+  wherever code matches `ollama_decision` by name; the pairing census
+  `every_decision_provider_id_is_matched_where_ollama_decision_is` (in
+  `providers/decision/llama_server.rs`) lists the Ollama-only files with their
+  reasons. The chat path refuses a decision name or repository
+  (`resolve_chat_model_source`), and a raw spec that loads as a decision model
+  is stopped. Installs go through `POST /decisions/models/install` (each entry
+  has a `runtime`), `biorouter models decision pull clef-flash-9b`, or the
+  Models page; `/llamacpp/delete` frees a Clef model's files. Timeouts (Clef 27B
+  120 s / first call 600 s, Clef-Flash 60 s / 300 s) are estimates until L21.
+  Live runs L16, L17 and L21: `--test llamacpp_decision_live -- --ignored`;
+  L18 to L20 by hand from the Llama Server QA checklist.
 - **Context window:** `default_context_size()` is 128k at ≥48 GiB of
   GPU-addressable memory (unified memory on Apple Silicon, VRAM on a discrete
   GPU, system RAM on a CPU-only machine), else 64k. **There is no 32k tier**:
