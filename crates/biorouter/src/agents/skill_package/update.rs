@@ -410,8 +410,20 @@ impl RunReport {
 #[error("Another Biorouter is updating skills right now. Try again in a moment.")]
 pub struct RunBusy;
 
+/// The held run lock, let go when dropped. Closing the file is not enough: a
+/// program another thread is starting holds a copy of it for a moment, and the
+/// lock would last until that copy closes.
+#[derive(Debug)]
+pub struct RunLock(std::fs::File);
+
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 /// Hold the machine-wide run lock: skip at once, or wait up to `wait`.
-pub fn acquire_run_lock(env: &UpdateEnv, wait: Option<Duration>) -> Result<std::fs::File> {
+pub fn acquire_run_lock(env: &UpdateEnv, wait: Option<Duration>) -> Result<RunLock> {
     std::fs::create_dir_all(&env.state_dir)?;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -422,7 +434,7 @@ pub fn acquire_run_lock(env: &UpdateEnv, wait: Option<Duration>) -> Result<std::
     let deadline = wait.map(|w| std::time::Instant::now() + w);
     loop {
         match fs2::FileExt::try_lock_exclusive(&file) {
-            Ok(()) => return Ok(file),
+            Ok(()) => return Ok(RunLock(file)),
             Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
                 match deadline {
                     Some(at) if std::time::Instant::now() < at => {

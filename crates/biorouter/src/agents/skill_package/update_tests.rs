@@ -2831,6 +2831,19 @@ fn a_second_run_skips_while_the_run_lock_is_held() {
     );
 }
 
+/// The next run gets the lock at once, even while a program started during the
+/// last one still holds a copy of its file.
+#[test]
+fn a_finished_run_lets_go_of_the_lock_whoever_holds_a_copy_of_the_file() {
+    let world = World::new();
+    let held = acquire_run_lock(&world.env, None).unwrap();
+    let copy = held.0.try_clone().unwrap();
+    drop(held);
+    let next = acquire_run_lock(&world.env, None);
+    drop(copy);
+    assert!(next.is_ok(), "{:#}", next.unwrap_err());
+}
+
 // ---------------------------------------------------------------------------
 // Review round 1: a person's check, restores that stop part way, which
 // folders are read, saved copies, and copies from before the marker.
