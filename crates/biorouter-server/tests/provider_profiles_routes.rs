@@ -301,3 +301,118 @@ async fn a_private_accounts_settings_need_private_standing() {
     .await;
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
+
+/// `POST /config/check_provider` with a candidate for an account, new or saved, builds the
+/// provider in the account's sealed candidate scope: the typed key goes only to the address the
+/// form shows, and the first account's host is never asked. Two loopback hosts stand in for the
+/// first account's endpoint and the new account's, and each records what reached it.
+#[tokio::test]
+#[serial]
+async fn an_account_candidate_never_reaches_the_first_accounts_host() {
+    use wiremock::matchers::any;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let first = MockServer::start().await;
+    let second = MockServer::start().await;
+    for server in [&first, &second] {
+        Mock::given(any())
+            .respond_with(
+                ResponseTemplate::new(401)
+                    .set_body_json(json!({"error": {"message": "invalid api key"}})),
+            )
+            .mount(server)
+            .await;
+    }
+    let config = biorouter::config::Config::global();
+    config.set_param("OPENAI_HOST", first.uri()).unwrap();
+    config
+        .set_secret("OPENAI_API_KEY", &"routes-first-account-key".to_string())
+        .unwrap();
+
+    // `daemon` installs the digest the check reads, and serves the account routes.
+    let accounts = daemon();
+    let state = biorouter_server::state::AppState::new().await.unwrap();
+    let app = biorouter_server::routes::config_management::routes(state);
+    let check = |body: Value| {
+        let app = app.clone();
+        async move { call(&app, "POST", "/config/check_provider", Caller::Proof, body).await }
+    };
+
+    // A new account: the typed key goes to the typed host only.
+    let (status, body) = check(json!({
+        "provider": "openai",
+        "account": "new",
+        "live": true,
+        "candidate": {
+            "OPENAI_API_KEY": "routes-second-account-key",
+            "OPENAI_HOST": second.uri(),
+        }
+    }))
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let asked = second.received_requests().await.unwrap();
+    assert!(!asked.is_empty(), "the new account's host was asked");
+    for request in &asked {
+        let bearer = request
+            .headers
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        assert_eq!(bearer, "Bearer routes-second-account-key");
+    }
+    assert!(
+        first.received_requests().await.unwrap().is_empty(),
+        "the first account's host is never asked for a new account's check"
+    );
+
+    // A saved account checked with a newly typed key: its own host, never the first account's.
+    let (status, body) = call(
+        &accounts,
+        "POST",
+        "/config/provider_profiles",
+        Caller::Proof,
+        json!({
+            "provider": "openai",
+            "name": "Routes Work",
+            "values": {"OPENAI_API_KEY": "routes-saved-key", "OPENAI_HOST": second.uri()}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(created["selector"], "openai@routes-work");
+    second.reset().await;
+    Mock::given(any())
+        .respond_with(
+            ResponseTemplate::new(401)
+                .set_body_json(json!({"error": {"message": "invalid api key"}})),
+        )
+        .mount(&second)
+        .await;
+    let (status, body) = check(json!({
+        "provider": "openai@routes-work",
+        "live": true,
+        "candidate": {"OPENAI_API_KEY": "routes-typed-key"}
+    }))
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    let asked = second.received_requests().await.unwrap();
+    assert!(!asked.is_empty(), "the saved account's own host was asked");
+    for request in &asked {
+        assert_eq!(
+            request
+                .headers
+                .get("authorization")
+                .and_then(|value| value.to_str().ok()),
+            Some("Bearer routes-typed-key")
+        );
+    }
+    assert!(
+        first.received_requests().await.unwrap().is_empty(),
+        "the first account's host is never asked for a saved account's check"
+    );
+
+    biorouter::providers::provider_profiles::delete_profile("openai@routes-work").unwrap();
+    let _ = config.delete("OPENAI_HOST");
+    let _ = config.delete_secret("OPENAI_API_KEY");
+}

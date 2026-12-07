@@ -136,11 +136,18 @@ exit 2
     /// A stored Claude Code account with its folder made and, when
     /// `signed_in`, a sign-in in it.
     fn account(name: &str, signed_in: bool) -> (String, PathBuf) {
-        let profile =
-            provider_profiles::create_account("claude_code", "Claude Code", name, &[], Default::default())
-                .unwrap();
+        let profile = provider_profiles::create_account(
+            "claude_code",
+            "Claude Code",
+            name,
+            &[],
+            Default::default(),
+        )
+        .unwrap();
         provider_profiles::provision_native_home(&profile).unwrap();
-        let home = profile.native_home().expect("a Claude Code account has a folder");
+        let home = profile
+            .native_home()
+            .expect("a Claude Code account has a folder");
         if signed_in {
             std::fs::write(home.join("signed-in"), "").unwrap();
         }
@@ -157,15 +164,24 @@ exit 2
         install_the_desktop_key();
         let fake = FakeClis::new();
         let _env = env_lock::lock_env([
-            ("CLAUDE_CODE_COMMAND", Some(fake.claude.to_string_lossy().into_owned())),
-            ("CODEX_COMMAND", Some(fake.codex.to_string_lossy().into_owned())),
+            (
+                "CLAUDE_CODE_COMMAND",
+                Some(fake.claude.to_string_lossy().into_owned()),
+            ),
+            (
+                "CODEX_COMMAND",
+                Some(fake.codex.to_string_lossy().into_owned()),
+            ),
         ]);
         let state = AppState::new().await.unwrap();
 
         let (status, body) = get(state.clone(), "/coding_agents/status", false).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let text = body.to_string();
-        assert!(!text.contains(ADDRESS), "the daemon secret alone sees the hint: {text}");
+        assert!(
+            !text.contains(ADDRESS),
+            "the daemon secret alone sees the hint: {text}"
+        );
         assert!(text.contains(HINT), "{text}");
 
         let (status, body) = get(state, "/coding_agents/status", true).await;
@@ -179,8 +195,14 @@ exit 2
         install_the_desktop_key();
         let fake = FakeClis::new();
         let _env = env_lock::lock_env([
-            ("CLAUDE_CODE_COMMAND", Some(fake.claude.to_string_lossy().into_owned())),
-            ("CODEX_COMMAND", Some(fake.codex.to_string_lossy().into_owned())),
+            (
+                "CLAUDE_CODE_COMMAND",
+                Some(fake.claude.to_string_lossy().into_owned()),
+            ),
+            (
+                "CODEX_COMMAND",
+                Some(fake.codex.to_string_lossy().into_owned()),
+            ),
         ]);
         let state = AppState::new().await.unwrap();
         let (lab, lab_home) = account("Routes Lab", true);
