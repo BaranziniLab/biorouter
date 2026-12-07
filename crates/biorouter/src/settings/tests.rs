@@ -81,7 +81,11 @@ fn approval_text_names_each_rule() {
         text("elsewhere.reset_data"),
         "only the person: Settings > App > Danger zone"
     );
-    assert!(text("safety.shell_sandbox").starts_with("refused: "));
+    assert_eq!(
+        text("safety.shell_sandbox"),
+        "looser (toward off) needs approval; from the next turn"
+    );
+    assert!(text("terminal.classic").starts_with("refused: "));
     assert_eq!(text("display.tool_call_details"), "not settable yet");
     assert_eq!(
         text("capabilities.dictionary"),
