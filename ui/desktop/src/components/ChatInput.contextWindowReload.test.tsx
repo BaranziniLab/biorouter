@@ -2,11 +2,15 @@
  * The footer's context ring after a full reload of an open chat.
  *
  * The composer runs inside the real ConfigProvider. The fake daemon holds the
- * shared cold read and the model lookup's explicit refresh separately so we can
- * verify which response the ring displays as the chat's binding changes.
+ * shared cold read and the model lookup's own read separately so we can verify
+ * which response the ring displays as the chat's binding changes.
+ *
+ * The composer asks the app's cache for a recent catalog, not a forced one: a
+ * lookup shares a read the app asked for in the last second, and takes cached rows
+ * that name its model for up to 30 s. The test's clock decides which happens.
  */
 import React from 'react';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 
 type Catalog = Array<{
@@ -125,8 +129,23 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
+// The clock the app's catalog cache reads its ages from.
+let clock = 0;
+let nowSpy: ReturnType<typeof vi.spyOn> | null = null;
+/** Past the second in which composers share a read the app already has out. */
+const PAST_SHARING = 2_000;
+/** Past the 30 s a catalog that names the model settles a lookup without a read. */
+const PAST_REUSE = 31_000;
+
+afterEach(() => {
+  nowSpy?.mockRestore();
+  nowSpy = null;
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
+  clock = 1_000_000;
+  nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => clock);
   daemon.fetches.length = 0;
   selection.model = null;
   selection.provider = null;
@@ -172,18 +191,20 @@ const held = (index: number): HeldFetch => daemon.fetches[index] as HeldFetch;
 
 /**
  * A reload: the composer mounts on a chat that is still loading, before the
- * app's selection is known; then the selection and the chat's row land. Returns
- * the index of the fetch the composer's CURRENT lookup is waiting on, which is
- * the last one asked for.
+ * app's selection is known; then, more than a second later, the selection and
+ * the chat's row land. Returns the index of the fetch the composer's CURRENT
+ * lookup is waiting on, which is the last one asked for.
  */
 async function reload() {
   const view = render(composer(ChatState.LoadingConversation));
   await waitFor(() => expect(fetchCount()).toBe(1));
 
+  clock += PAST_SHARING;
   selection.model = 'gpt-5.5';
   selection.provider = 'versa_azure@work';
   view.rerender(composer(ChatState.Idle));
-  // A bound model starts its own explicit refresh.
+  // The app's read is older than a lookup shares, and has not answered: the
+  // bound model's lookup asks for its own.
   await waitFor(() => expect(fetchCount()).toBe(2));
   return { view, own: 1 };
 }
@@ -200,22 +221,55 @@ describe('the context ring after a reload', () => {
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
   });
 
+  it('shares the app’s read when the selection lands within the second: one request, and the ring from it', async () => {
+    const view = render(composer(ChatState.LoadingConversation));
+    await waitFor(() => expect(fetchCount()).toBe(1));
+
+    clock += 500;
+    selection.model = 'gpt-5.5';
+    selection.provider = 'versa_azure@work';
+    view.rerender(composer(ChatState.Idle));
+    expect(ring()).toBeNull();
+
+    await act(async () => held(0).resolve(CATALOG));
+    await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
+    expect(fetchCount()).toBe(1);
+  });
+
   it('draws nothing while the chat is still loading, even with the catalog in hand (V2-R4-1)', async () => {
     const view = render(composer(ChatState.LoadingConversation));
     await waitFor(() => expect(fetchCount()).toBe(1));
     await act(async () => held(0).resolve(CATALOG));
 
+    clock += PAST_SHARING;
     selection.model = 'gpt-5.5';
     selection.provider = 'versa_azure@work';
     view.rerender(composer(ChatState.LoadingConversation));
-    await waitFor(() => expect(fetchCount()).toBe(2));
     // The model and its window are known, but the chat is still loading.
+    await act(async () => {});
     expect(ring()).toBeNull();
 
     view.rerender(composer(ChatState.Idle));
-    // The cached catalog answers without waiting for the explicit refresh.
+    // The cached catalog names the model and is recent: no new request.
     await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
-    expect(fetchCount()).toBe(2);
+    expect(fetchCount()).toBe(1);
+  });
+
+  it('asks again once the cached catalog is older than the reuse window, and draws the fresher window', async () => {
+    const view = render(composer(ChatState.LoadingConversation));
+    await waitFor(() => expect(fetchCount()).toBe(1));
+    await act(async () => held(0).resolve(CATALOG));
+
+    clock += PAST_REUSE;
+    selection.model = 'gpt-5.5';
+    selection.provider = 'versa_azure@work';
+    view.rerender(composer(ChatState.Idle));
+    // The old copy draws at once; the new read is out.
+    await waitFor(() => expect(ring()).toHaveAccessibleName(/of 1\.1M$/));
+    await waitFor(() => expect(fetchCount()).toBe(2));
+
+    await act(async () => held(1).resolve(CATALOG_400K));
+    await waitFor(() => expect(ring()).toHaveAccessibleName(/of 400k$/));
   });
 
   it('takes a fresher window from its own fetch when that one answers', async () => {
@@ -260,7 +314,9 @@ describe('the context ring after a reload', () => {
   it('never draws the window of a model the chat has left, when the catalog lands late', async () => {
     const { view, own } = await reload();
     // The person switches this chat to a model the catalog does not name yet,
-    // while every fetch, the old lookup's included, is still out.
+    // while every fetch, the old lookup's included, is still out (and more than
+    // a second old, so the new lookup asks for its own).
+    clock += PAST_SHARING;
     view.rerender(composer(ChatState.Idle, { provider: 'versa_azure@work', model: 'gpt-6-sol' }));
     await waitFor(() => expect(fetchCount()).toBe(own + 2));
 
