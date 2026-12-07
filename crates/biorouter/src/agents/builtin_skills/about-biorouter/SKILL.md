@@ -233,7 +233,7 @@ has all 23.)
   key. Both are Public-tier, so they must not be used with private data.
 - Defaults are set with the `BIOROUTER_PROVIDER` and `BIOROUTER_MODEL` config
   keys; workflows can override per-run in their `settings` block.
-- Configure in **Settings → Providers/Models** in the desktop app, or via CLI:
+- Configure on the **Models** page in the desktop app, or via CLI:
   `biorouter models current`, `biorouter models providers`,
   `biorouter models list <provider>`,
   `biorouter models set --provider X --model Y`, or `biorouter configure`.
@@ -269,10 +269,11 @@ See `docs/security/secret-storage.md`.
 The left sidebar leads with **Home** and **New chat**. Everything else sits
 behind a **Components** disclosure — collapsed by default, and remembered —
 holding **Workflows**, **Scheduler**, **Extensions**, **Skills**, **Knowledge**,
-**Dictionary** and **Applications** (the applications Application Drafter built;
-before 2026-11 the capability was called Agent Drafter). Below that is a **Recents**
-list of recent chats with a **See all** link to the full session history, and
-**Settings** (providers, models, permissions, theme) is pinned at the bottom.
+**Dictionary**, **Applications** (the applications Application Drafter built;
+before 2026-11 the capability was called Agent Drafter) and **Models** (providers
+and models). Below that is a **Recents** list of recent chats with a **See all**
+link to the full session history, and **Settings** (permissions, privacy, theme)
+is pinned at the bottom.
 Chat renders markdown, syntax-highlighted code and expandable tool-call
 messages; figures, reports and other artifacts the agent creates open in the
 **artifact side panel** on the right, never inline.

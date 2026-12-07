@@ -1180,6 +1180,9 @@ Results never hold a configuration value:
 
 - A step's sentence is Biorouter's own, plus the provider's error class.
 - A provider's response body is never copied.
+- When a coding agent reports its plan's usage limit ("You've hit your weekly limit, resets Dec 10
+  at 8am"), the step says which limit, with the class `rate_limit`, and the fix says when it
+  resets. The time is the only thing kept from the vendor's text, and only when it reads as a time.
 - A test seeds a secret and searches every serialized result for it, against a mock that echoes
   the key in its 401 body.
 

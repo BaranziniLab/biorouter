@@ -140,6 +140,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:tokens
 
+      # The settings registry's two generated copies (registry.generated.ts and
+      # docs/configuration/settings-reference.md) match registry.json. In
+      # lint:check since the registry landed, and in no workflow until this step.
+      - name: Settings registry codegen is current
+        if: ${{ !cancelled() }}
+        run: npm run check:settings-registry
+
       # ── The BAAM registry generator and the documentation checks ─────────
       # landing/scripts/build-registry.mjs writes three copies of one catalog,
       # and one of them is a compiled-in Rust security baseline

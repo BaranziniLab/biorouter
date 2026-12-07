@@ -14,7 +14,7 @@ import type {
 } from '../../api';
 
 /**
- * Settings > Skills' BAAM update controls (docs/extensions/skill-updates.md, "Surfaces"): a
+ * The Skills page's BAAM update controls (docs/extensions/skill-updates.md, "Surfaces"): a
  * current item shows only a quiet version; an item that waits for the person shows one line and
  * its actions; the strip counts them; every person's change sends the user-action proof.
  */

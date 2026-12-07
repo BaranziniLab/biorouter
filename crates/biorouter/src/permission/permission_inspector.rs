@@ -409,12 +409,11 @@ impl PermissionInspector {
         // a Settings change the person's instruction is enough for (decision O-3) applies
         // without one. A user's own `NeverAllow` still stands.
         //
-        // Model setup and Settings by IDENTITY, never by name: only where this turn's surface
-        // holds the key through the capability's own platform client (recorded by the agent's
-        // turn preparation in `risks`). A person's own extension keyed `models` or `settings`
-        // offers tools under the same names and is asked about as any extension is; so is
-        // every surface no refresh vouched for (a workflow's turn, a script's catalogue).
-        // Crew keeps its exemption by name, as AO-12 shipped it.
+        // By IDENTITY, never by name, Crew included: only where this turn's surface holds the
+        // key through the capability's own platform client (recorded by the agent's turn
+        // preparation in `risks`). A person's own extension keyed `crew`, `models` or
+        // `settings` offers tools under the same names and is asked about as any extension is;
+        // so is every surface no refresh vouched for (a workflow's turn, a script's catalogue).
         if let Some(capability) = risks.person_tool(tool_name) {
             if self.permission_manager.get_user_permission(tool_name)
                 == Some(PermissionLevel::NeverAllow)
@@ -704,6 +703,9 @@ mod person_tool_tests {
         }
     }
 
+    /// Crew's two person tools.
+    const CREW_TOOLS: [&str; 2] = ["crew__change", "crew__read"];
+
     /// The read and change tools of every capability left to its own card by identity.
     fn capability_tools() -> Vec<&'static str> {
         PERSON_ONLY
@@ -714,25 +716,28 @@ mod person_tool_tests {
 
     /// AO-12: a `crew__change` parks its own proof-backed card, so the generic inspector asks
     /// nothing more in any mode that runs tools, and a change shows exactly one card. Model
-    /// setup's and Settings' tools are the same kind, but only where the surface holds their
-    /// key through the capability's own client. A tool that is not a person tool is still
-    /// asked about as before.
+    /// setup's and Settings' tools are the same kind. Each only where the surface holds its
+    /// key through the capability's own client, which Crew's own client always does where its
+    /// tools are offered. A tool that is not a person tool is still asked about as before.
     #[test]
     fn the_person_tools_are_not_asked_about_twice() {
         let dir = tempfile::tempdir().unwrap();
         let inspector = inspector(dir.path());
-        let own = surface(&capability_tools(), &PERSON_ONLY);
+        let own = surface(&capability_tools(), &PersonCapability::ALL);
+        let crew = surface(&CREW_TOOLS, &[PersonCapability::Crew]);
         for mode in [
             BioRouterMode::Approve,
             BioRouterMode::SmartApprove,
             BioRouterMode::Auto,
         ] {
-            for tool in ["crew__change", "crew__read"] {
-                assert_eq!(
-                    verdict_on(&inspector, tool, mode, &ToolRiskRegistry::new()),
-                    InspectionAction::Allow,
-                    "{tool} in {mode:?}"
-                );
+            for tool in CREW_TOOLS {
+                for risks in [&crew, &own] {
+                    assert_eq!(
+                        verdict_on(&inspector, tool, mode, risks),
+                        InspectionAction::Allow,
+                        "{tool} in {mode:?}"
+                    );
+                }
             }
             for tool in capability_tools() {
                 assert_eq!(
@@ -805,6 +810,74 @@ mod person_tool_tests {
                 InspectionAction::Allow,
                 "{tool} in Auto"
             );
+        }
+    }
+
+    /// The negative control for Crew: Crew's key is reserved in the configuration, but a door
+    /// that adds an extension to a running chat can load a person's own under `crew`, serving
+    /// a `change` and a `read` tool. The surface then holds no Crew client, so its tools are
+    /// asked about in Approve and in Smart approve as any extension's are, and so is a surface
+    /// no refresh vouched for. Crew's own client keeps its one card (above).
+    #[test]
+    fn a_persons_own_extension_keyed_crew_is_still_asked_about() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        let theirs = surface(&CREW_TOOLS, &[]);
+        let beside_the_others = surface(&CREW_TOOLS, &PERSON_ONLY);
+        for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
+            for tool in CREW_TOOLS {
+                for risks in [&theirs, &beside_the_others, &ToolRiskRegistry::new()] {
+                    assert!(
+                        matches!(
+                            verdict_on(&inspector, tool, mode, risks),
+                            InspectionAction::RequireApproval(_)
+                        ),
+                        "the person's own {tool} was allowed in {mode:?}"
+                    );
+                }
+            }
+        }
+        for tool in CREW_TOOLS {
+            assert_eq!(
+                verdict_on(&inspector, tool, BioRouterMode::Auto, &theirs),
+                InspectionAction::Allow,
+                "{tool} in Auto"
+            );
+        }
+    }
+
+    /// The whole path, from the chat's clients to the inspector's verdict: a chat that loads an
+    /// extension of the person's own under `crew` records no Crew client at turn preparation,
+    /// and its `crew__change` is asked about; one that loads Crew's own client records it, and
+    /// its `crew__change` is left to Crew's own card.
+    #[tokio::test]
+    async fn a_colliding_crew_extension_is_asked_about_from_the_chats_own_clients() {
+        use crate::agents::person_tools::test_clients;
+        let crew = PersonCapability::Crew;
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        for (config, expected_held) in [
+            (test_clients::persons_own(crew), false),
+            (test_clients::own_client(crew), true),
+        ] {
+            let store = tempfile::tempdir().unwrap();
+            let manager =
+                crate::agents::ExtensionManager::new_without_provider(store.path().to_path_buf());
+            test_clients::load(&manager, crew, config).await;
+            let own = manager.own_person_clients().await;
+            assert_eq!(own.contains(&crew), expected_held, "{own:?}");
+            let risks = surface(&CREW_TOOLS, &own);
+            for tool in CREW_TOOLS {
+                let verdict = verdict_on(&inspector, tool, BioRouterMode::Approve, &risks);
+                if expected_held {
+                    assert_eq!(verdict, InspectionAction::Allow, "Crew's own {tool}");
+                } else {
+                    assert!(
+                        matches!(verdict, InspectionAction::RequireApproval(_)),
+                        "the person's own {tool} skipped the card: {verdict:?}"
+                    );
+                }
+            }
         }
     }
 

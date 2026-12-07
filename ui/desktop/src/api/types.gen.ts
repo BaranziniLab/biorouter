@@ -7422,7 +7422,7 @@ export type RemovePackageRequest = {
 export type RemovedPackage = PackageSummary & {
     /**
      * The saved copies of the person's own edits, which outlive the skill.
-     * Settings > Skills restores or deletes them.
+     * The Skills page restores or deletes them.
      */
     keptSavedCopies: number;
     /**

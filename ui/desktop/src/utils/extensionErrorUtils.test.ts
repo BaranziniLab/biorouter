@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
+  sessionRoster,
   showExtensionLoadResults,
   setFocusedChatSession,
   resetExtensionToastState,
@@ -247,6 +248,58 @@ describe('showExtensionLoadResults — multi-chat toast rules', () => {
     const [statuses, , , builtinFailures] = vi.mocked(toastService.extensionLoading).mock.calls[0];
     expect(statuses.map((s) => s.name)).toEqual(['cdwagent']);
     expect(builtinFailures).toEqual(['knowledge']);
+  });
+});
+
+/**
+ * A result names its extension, and an extension of the person's own may share Model setup's
+ * name. The chat's roster says which it is, so theirs is counted as theirs.
+ */
+describe('a result is told by what its extension is', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    resetExtensionToastState();
+    resetExtensionLoadFailuresForTests();
+    vi.mocked(toastService.isExtensionToastActive).mockReturnValue(false);
+    setFocusedChatSession('chat-a');
+  });
+
+  it('reads the roster from the session /agent/resume returns', () => {
+    expect(
+      sessionRoster({
+        extension_data: {
+          'enabled_extensions.v0': {
+            extensions: [
+              { type: 'stdio', name: 'models', cmd: 'my-models' },
+              { type: 'platform', name: 'developer' },
+              { name: 7 },
+            ],
+          },
+        },
+      })
+    ).toEqual([
+      { name: 'models', type: 'stdio' },
+      { name: 'developer', type: 'platform' },
+    ]);
+    expect(sessionRoster({ extension_data: {} })).toEqual([]);
+    expect(sessionRoster(undefined)).toEqual([]);
+  });
+
+  it("reports a failed extension of the person's own named models as theirs", () => {
+    showExtensionLoadResults([bad('models')], 'chat-a', [{ name: 'models', type: 'stdio' }]);
+    expect(toastService.extensionLoading).not.toHaveBeenCalled();
+    expect(toastService.error).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(toastService.error).mock.calls[0][0]).toMatchObject({ title: 'models' });
+  });
+
+  it('keeps Model setup itself out of the count', () => {
+    showExtensionLoadResults([bad('models')], 'chat-a', [{ name: 'models', type: 'platform' }]);
+    expect(toastService.error).not.toHaveBeenCalled();
+    const [statuses, total, , builtinFailures] = vi.mocked(toastService.extensionLoading).mock
+      .calls[0];
+    expect(statuses).toEqual([]);
+    expect(total).toBe(0);
+    expect(builtinFailures).toEqual(['models']);
   });
 });
 

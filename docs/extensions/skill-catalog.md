@@ -204,7 +204,7 @@ in, switches `R` off. A chat can still switch `R` on; machine-wide, turning the
 old bundle on is the only way. `R`'s row then carries `keptOffBy`, the bundles
 that keep it off (`Redirects::bundles_keeping_off`), so no surface reports `R`
 as on or flips its switch back without a word: `biorouter skill enable` says
-so, and Settings › Skills and the composer's Skills list on Home show one line
+so, and the Skills page and the composer's Skills list on Home show one line
 naming the bundle, with the way out in its InfoTip, and a switch that could not
 turn `R` on says the same line once.
 
@@ -263,7 +263,7 @@ bring it back.
 It appears in tool results, the rendered workflow skill block (which asks the
 model to mention it to the person once, so the workflow can be updated), the
 refusals, the target tab's change notice from `workspace_set_tools`, and the
-terminal. Settings › Skills and the composer's Skills list show one muted line
+terminal. The Skills page and the composer's Skills list show one muted line
 when a saved choice was carried.
 
 ### Removing a stub keeps what it carried

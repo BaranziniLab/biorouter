@@ -108,6 +108,19 @@ describe('capabilities', () => {
     expect(yieldsToPersonsOwn(models, [{ type: 'platform', name: 'models' }])).toBe(false);
     expect(yieldsToPersonsOwn(models, [{ type: 'stdio', name: 'other' }])).toBe(false);
     expect(yieldsToPersonsOwn(models, [theirs])).toBe(true);
+
+    // Theirs stored under the key with a name of its own shows no name that says the key. The
+    // daemon then leaves the capability's own entry out of the configuration, and that is read.
+    const configuration = [
+      { type: 'platform', name: 'developer' },
+      { type: 'stdio', name: 'My Models' },
+    ];
+    expect(yieldsToPersonsOwn(models, configuration)).toBe(false);
+    expect(yieldsToPersonsOwn(models, configuration, configuration)).toBe(true);
+    const offered = [...configuration, { type: 'platform', name: 'models' }];
+    expect(yieldsToPersonsOwn(models, offered, offered)).toBe(false);
+    // Nothing loaded yet is not a configuration without the capability.
+    expect(yieldsToPersonsOwn(models, [], [])).toBe(false);
     // The rest keep the rule they had: their key is theirs whatever the entry is.
     for (const capability of CAPABILITIES.filter(({ key }) => key !== 'models')) {
       const entry = { type: 'stdio', name: capability.key };

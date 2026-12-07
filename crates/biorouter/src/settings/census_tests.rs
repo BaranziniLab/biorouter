@@ -1751,6 +1751,43 @@ fn every_pointer_to_model_setup_names_an_action_it_takes() {
     assert!(pointed.len() >= 4, "{pointed:?}");
 }
 
+/// Every pointer at a Skills tool names a tool the Skills capability lists, so a renamed tool
+/// cannot leave the registry pointing at nothing. And an entry says it exists on the served page
+/// only where its tool is offered there: `biorouter serve` can never obtain the person's proof,
+/// so the tools whose approval needs it are withheld (SD-8), and the person uses the Skills page.
+#[test]
+fn every_pointer_to_a_skills_tool_names_a_tool_it_offers() {
+    use crate::agents::skills_extension::SkillsClient;
+    let offered = SkillsClient::offered_tool_names(true);
+    let served = SkillsClient::offered_tool_names(false);
+    let prefix = format!("{}__", crate::agents::skills_extension::EXTENSION_NAME);
+    let mut pointed = Vec::new();
+    for entry in &registry().settings {
+        let Store::Pointer {
+            tool: Some(tool), ..
+        } = &entry.store
+        else {
+            continue;
+        };
+        if !tool.starts_with(&prefix) {
+            continue;
+        }
+        assert!(
+            offered.contains(tool),
+            "{} points at {tool}, which Skills does not list ({offered:?})",
+            entry.id
+        );
+        assert_eq!(
+            entry.surfaces.contains(&Surface::Served),
+            served.contains(tool),
+            "{}: the served page lists {tool} only where a person can be asked",
+            entry.id
+        );
+        pointed.push(entry.id.as_str());
+    }
+    assert!(pointed.len() >= 2, "{pointed:?}");
+}
+
 // ---------------------------------------------------------------------------- census 6
 
 /// O-3: built-in capability defaults are direct both ways although some are class P, $ or X.
