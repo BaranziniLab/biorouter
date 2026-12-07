@@ -178,6 +178,8 @@ All under the daemon secret, in `crates/biorouter-server/src/routes/skills.rs`, 
 
 "A person" is `routes::shell::package_removal_allowed`, the admission package removal already makes: the user-action proof on a daemon that holds a key, or the person in the served page on a keyless `biorouter serve` daemon ([SD-21](../deployment/serve-decisions.md)). A caller with only the secret, which is what a chat's shell that recovered it has, gets a refusal. So does a request that names a provider in `X-Caller-Provider`, which marks a model, so the served page sends that header on its other requests but never on these (`personHeaders` in `ui/desktop/src/components/skills/skillUpdates.ts`); until it stopped, a page whose host had a provider configured could not act at all.
 
+A check, an approval, a stop or resume, a restore and a deletion of saved copies each run as a task of its own that the request waits for (`to_the_end` in `routes/skills.rs`), so a window closed in the middle of a run leaves the run to finish and write its history and rows.
+
 ## No off switch
 
 Extensions have no global switch, so skills have none. A person stops one skill's updates with **Stop automatic updates**.
