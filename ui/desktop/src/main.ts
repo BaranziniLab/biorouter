@@ -1,3 +1,6 @@
+// First, before any module registers an IPC handler: record which channels run, so a
+// main-thread stall can say what was running (utils/ipcActivity.ts).
+import './utils/ipcActivityInstall';
 import { applicationUserDataDirectory } from './applicationDataProfile';
 import { developmentProfileRoot } from './developmentProfile';
 import {
@@ -9475,6 +9478,10 @@ function installDefaultSessionOnlyHooks(): void {
 }
 
 async function appMain() {
+  // Watch for the class of bug #88 was (anything that blocks the main thread says so in the
+  // log instead of being visible only as "the app feels stuck"), from before the first window,
+  // so a stall while the app starts is seen too. Each line names the IPC channels that ran.
+  startMainThreadWatchdog();
   // The development auto-confirm for a dropped Crew file: an unpackaged app, a validated
   // development profile, ENABLE_PLAYWRIGHT, shared daemon mode, and its own explicit switch. It
   // fails closed (the native dialog stays on) and never throws, and says why when a set switch
@@ -9594,11 +9601,6 @@ async function appMain() {
   }
 
   void noticeHiddenLegacyFolder();
-
-  // Watch for the class of bug this whole area was fixed for (#88): anything
-  // that blocks the main thread now says so in the log instead of being visible
-  // only as "the app feels stuck".
-  startMainThreadWatchdog();
 
   // Background startup work — deliberately staggered.
   //
