@@ -1090,24 +1090,26 @@ mod tests {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../ui/desktop/src/utils/dependencyChecker.ts");
         let source = std::fs::read_to_string(&path).expect("dependencyChecker.ts");
-        let start = source
-            .find("ON_REQUEST_INSTALLS")
+        let (_, table) = source
+            .split_once("ON_REQUEST_INSTALLS")
             .expect("the ON_REQUEST_INSTALLS table");
-        let table = &source[start..];
-        let table = &table[..table.find("\n};").expect("the table's end")];
+        let (table, _) = table.split_once("\n};").expect("the table's end");
         for name in ["claude", "codex", "ollama"] {
-            for (os, platform) in [("macos", "darwin"), ("windows", "win32"), ("linux", "linux")] {
+            for (os, platform) in [
+                ("macos", "darwin"),
+                ("windows", "win32"),
+                ("linux", "linux"),
+            ] {
                 let (command, sudo, url) = on_request_install(name, os).unwrap();
                 let row = format!(
                     "{platform}: {{ cmd: '{}', requiresSudo: {sudo}, downloadUrl: '{}' }}",
                     command.unwrap_or(""),
                     url.unwrap_or("")
                 );
-                let entry_start = table
-                    .find(&format!("  {name}: {{"))
+                let (_, entry) = table
+                    .split_once(&format!("  {name}: {{"))
                     .unwrap_or_else(|| panic!("{name} in ON_REQUEST_INSTALLS"));
-                let entry = &table[entry_start..];
-                let entry = &entry[..entry.find("\n  },").unwrap_or(entry.len())];
+                let entry = entry.split_once("\n  },").map_or(entry, |(entry, _)| entry);
                 assert!(
                     entry.contains(&row),
                     "dependencyChecker.ts's {name} on {platform} must read `{row}`"

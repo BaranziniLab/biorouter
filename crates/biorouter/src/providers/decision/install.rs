@@ -375,7 +375,7 @@ pub fn catalog_chat_pulls() -> Vec<CatalogPull> {
         for tag in entry.ollama_name.iter().chain(entry.ollama_gguf_names) {
             if !pulls.iter().any(|pull| same_model(pull.tag, tag)) {
                 pulls.push(CatalogPull {
-                    tag: *tag,
+                    tag,
                     display_name: entry.display_name,
                     approx_download_gb: gb,
                 });
