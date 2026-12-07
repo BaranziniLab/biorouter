@@ -115,25 +115,27 @@ impl CodingAgentKind {
         }
     }
 
-    /// Everything we know how to install, and how. Surfaced to the user rather
-    /// than run automatically — installing another vendor's toolchain is the
-    /// user's decision, and the Claude Code installer in particular is a piped
-    /// shell script.
-    /// ⚠ The Claude Code hint is platform-dependent, because the one we shipped
-    /// is a `curl | bash` pipeline and Windows has neither. A user who saw it
-    /// there was handed a command that cannot run, for a CLI that installs
-    /// perfectly well from npm — which is how `claude` came to be "not
-    /// installed" on Windows machines whose owners had followed the instructions.
-    pub const fn install_hint(self) -> &'static str {
+    /// The command that installs this CLI on this system, read from
+    /// `system.rs`'s on-request spec (`biorouter::system::on_request_install`),
+    /// the one list the desktop's install card, `biorouter doctor --fix` and the
+    /// chat's install card read. It runs only after a person's click in a card
+    /// that shows it; anywhere else it is shown, never run.
+    ///
+    /// ⚠ The Claude Code command is platform-dependent, because the vendor's
+    /// script is a `curl | bash` pipeline and Windows has neither. A user who saw
+    /// it there was handed a command that cannot run, for a CLI that installs
+    /// perfectly well from npm, which is how `claude` came to be "not installed"
+    /// on Windows machines whose owners had followed the instructions.
+    pub fn install_hint(self) -> &'static str {
+        crate::system::on_request_install_command(self.spec_name())
+            .unwrap_or("see the vendor's install page")
+    }
+
+    /// The name `system.rs` knows this CLI by: `claude` or `codex`.
+    pub const fn spec_name(self) -> &'static str {
         match self {
-            Self::ClaudeCode => {
-                if cfg!(windows) {
-                    "npm install -g @anthropic-ai/claude-code"
-                } else {
-                    "curl -fsSL https://claude.ai/install.sh | bash"
-                }
-            }
-            Self::Codex => "npm install -g @openai/codex@latest",
+            Self::ClaudeCode => "claude",
+            Self::Codex => "codex",
         }
     }
 
