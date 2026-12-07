@@ -14,6 +14,7 @@ use axum::{
 use biorouter::agents::ExtensionLoadResult;
 
 use base64::Engine;
+use biorouter::agents::person_tools::PersonCapability;
 use biorouter::agents::ExtensionConfig;
 use biorouter::config::resolve_extensions_for_new_session;
 use biorouter::config::{BioRouterMode, Config};
@@ -4443,10 +4444,7 @@ async fn call_tool(
     headers: HeaderMap,
     Json(payload): Json<CallToolRequest>,
 ) -> Result<Json<CallToolResponse>, StatusCode> {
-    if let Some(refusal) = direct_person_tool_refusal(
-        &payload.name,
-        &[biorouter::agents::person_tools::PersonCapability::Crew],
-    ) {
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &[PersonCapability::Crew]) {
         return Ok(Json(refusal));
     }
     let job_session = if payload.background.is_some()
@@ -8215,7 +8213,7 @@ mod gate_c_call_tool_tests {
         let source = include_str!("agent.rs");
         let handler = crate::routes::body_of(source, "async fn call_tool");
         let refusal = handler
-            .find("direct_person_tool_refusal(\n        &payload.name,\n        &[biorouter::agents::person_tools::PersonCapability::Crew],")
+            .find("direct_person_tool_refusal(&payload.name, &[PersonCapability::Crew])")
             .expect("Crew's refusal, before anything is read of the chat");
         let standing = handler.find("is_scoped_session(").expect("standing");
         let own = handler
