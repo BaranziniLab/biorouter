@@ -340,6 +340,9 @@ struct Inner {
     automatic_context_size: bool,
     partial_download_restart_attempted: bool,
     warmed_model: Option<String>,
+    /// The file this launch downloaded with `-hf` was hashed against its pin
+    /// ([`LlamaSidecar::check_downloaded_file`]). Cleared on every spawn.
+    download_checked: bool,
     /// True only while `wait_ready` has seen the child die and has not yet
     /// finished deciding whether one of its three self-heal paths applies.
     ///
@@ -354,6 +357,19 @@ struct Inner {
     /// Replaced on every spawn, which only happens under the switch lock, so
     /// no lease of the previous server can still be holding one of these.
     request_slots: Arc<tokio::sync::Semaphore>,
+}
+
+impl Inner {
+    /// True while this launch downloaded a pinned model with `-hf` and the
+    /// file has not been checked against its pin yet.
+    fn download_unchecked(&self) -> bool {
+        !self.download_checked
+            && matches!(self.launch_source, Some(LaunchSource::HuggingFace { .. }))
+            && self
+                .model_source
+                .as_ref()
+                .is_some_and(|source| source.expected_file.is_some())
+    }
 }
 
 /// Singleton manager for the llama-server sidecar.
@@ -459,6 +475,7 @@ pub fn global() -> &'static LlamaSidecar {
             automatic_context_size: false,
             partial_download_restart_attempted: false,
             warmed_model: None,
+            download_checked: false,
             restarting: false,
             request_slots: Arc::new(tokio::sync::Semaphore::new(LLAMACPP_DEFAULT_PARALLEL)),
         }),
@@ -1520,6 +1537,9 @@ fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource 
 /// Where a person goes to replace a chat model file that does not match.
 const CHAT_DOWNLOAD_AGAIN: &str = "the Models page";
 
+/// The status detail while a just-downloaded chat model file is checked.
+const CHECKING_DOWNLOAD: &str = "Checking the downloaded model file against its published digest";
+
 /// The warning on a chat model's row when the file a launch would use was
 /// found to differ from its pin (a file from before the verified record, which
 /// keeps working). `None` while it matches or has not been hashed yet.
@@ -1610,25 +1630,37 @@ fn check_chat_launch_file_in(
     }
 }
 
-/// Records a chat model file Biorouter has just downloaded, hashed in the
-/// background: from now on a mismatch is refused at launch.
-fn record_chat_download(source: &ModelSource) {
-    let Some(expected) = source.expected_file.clone() else {
-        return;
+/// The check of the chat model file a `-hf` launch has just downloaded:
+/// recorded as downloaded, hashed, and judged against its pin. `Err` with the
+/// refusal sentence when it does not match, so the server that fetched it is
+/// stopped before anything is sent to it. A source with no pin (a raw spec)
+/// has nothing to check, and neither does one whose file is not in the cache
+/// under its quant (logged, since the next launch downloads it again).
+fn check_chat_download_in(
+    cache_dir: &Path,
+    verified_dir: &Path,
+    source: &ModelSource,
+) -> Result<()> {
+    use llamacpp_verify::FileVerdict;
+    let Some(expected) = source.expected_file.as_ref() else {
+        return Ok(());
     };
-    let Some(path) = hf_cached_model_file(&source.hf_spec) else {
-        return;
+    let Some(path) = hf_cached_model_file_in_dir(cache_dir, &source.hf_spec) else {
+        tracing::warn!(
+            "Could not find the file {} downloaded for {}, so it was not checked against its \
+             published digest",
+            expected.file_name,
+            source.hf_spec
+        );
+        return Ok(());
     };
-    let dir = llamacpp_verify::verified_dir();
-    llamacpp_verify::check_in_background(path, move |path| {
-        let file = llamacpp_verify::record_download(&dir, path)?;
-        Ok(llamacpp_verify::judge(
-            path,
-            &file,
-            &expected.sha256,
-            CHAT_DOWNLOAD_AGAIN,
-        ))
-    });
+    let file = llamacpp_verify::record_download(verified_dir, &path)?;
+    let verdict = llamacpp_verify::judge(&path, &file, &expected.sha256, CHAT_DOWNLOAD_AGAIN);
+    llamacpp_verify::note_verdict(&path, &verdict);
+    match verdict {
+        FileVerdict::Matches => Ok(()),
+        FileVerdict::Refused(sentence) | FileVerdict::Warned(sentence) => Err(anyhow!(sentence)),
+    }
 }
 
 /// True when the server on `port` reports a decision-only model
@@ -2345,6 +2377,7 @@ fn spawn_child_with_launch_source(
     }
     inner.last_error = None;
     inner.launch_source = Some(launch_source);
+    inner.download_checked = false;
     inner.request_slots = Arc::new(tokio::sync::Semaphore::new(parallel_slots_in(&args)));
     set_current_api_key(Some(api_key));
 
@@ -2656,6 +2689,13 @@ impl LlamaSidecar {
                 }
             }
             if health_ok(port, STATUS_PROBE_TIMEOUT).await {
+                // A file this launch downloaded is checked before anything is
+                // sent to the server, so one that does not match its pin is
+                // never used, its first session included.
+                if !self.check_downloaded_file().await? {
+                    // Another launch replaced this one while it was hashed.
+                    continue;
+                }
                 // Record the live context window now that the model is loaded,
                 // so callers report the model's real window, not a preset.
                 if let Some(ctx) = live_context_size(port).await {
@@ -2675,14 +2715,6 @@ impl LlamaSidecar {
                     inner.last_error = Some(message.clone());
                     return Err(anyhow!(message));
                 }
-                {
-                    let inner = self.inner.lock().await;
-                    if let (Some(LaunchSource::HuggingFace { .. }), Some(source)) =
-                        (inner.launch_source.as_ref(), inner.model_source.as_ref())
-                    {
-                        record_chat_download(source);
-                    }
-                }
                 return Ok(port);
             }
             // Any movement in the log means the server is still working.
@@ -2701,6 +2733,58 @@ impl LlamaSidecar {
                 ));
             }
             tokio::time::sleep(HEALTH_POLL_INTERVAL).await;
+        }
+    }
+
+    /// Hashes the pinned file a `-hf` launch downloaded, once per launch, and
+    /// stops the server when the file does not match its pin
+    /// ([`check_chat_download_in`]), so `wait_ready` never hands such a server
+    /// to anyone. `Ok(false)` when another launch replaced this one while the
+    /// file was hashed: the caller looks again.
+    async fn check_downloaded_file(&self) -> Result<bool> {
+        let (source, slots) = {
+            let inner = self.inner.lock().await;
+            match inner
+                .model_source
+                .clone()
+                .filter(|_| inner.download_unchecked())
+            {
+                Some(source) => (source, inner.request_slots.clone()),
+                None => return Ok(true),
+            }
+        };
+        let cache_dir = model_cache_dir();
+        let verified_dir = llamacpp_verify::verified_dir();
+        let checked = tokio::task::spawn_blocking(move || {
+            check_chat_download_in(&cache_dir, &verified_dir, &source)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(anyhow!(
+                "The check of the downloaded model file stopped: {error}"
+            ))
+        });
+        let mut inner = self.inner.lock().await;
+        if !Arc::ptr_eq(&inner.request_slots, &slots) {
+            return Ok(false);
+        }
+        match checked {
+            Ok(()) => {
+                inner.download_checked = true;
+                Ok(true)
+            }
+            Err(refusal) => {
+                if let Some(mut child) = inner.child.take() {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                }
+                finish_log_tasks(&mut inner.log_tasks).await;
+                clear_pidfile();
+                clear_api_key();
+                inner.warmed_model = None;
+                inner.last_error = Some(refusal.to_string());
+                Err(refusal)
+            }
         }
     }
 
@@ -3096,7 +3180,17 @@ impl LlamaSidecar {
         }
 
         let port = inner.port.expect("running sidecar always has a port");
-        if health_ok(port, STATUS_PROBE_TIMEOUT).await {
+        if !health_ok(port, STATUS_PROBE_TIMEOUT).await {
+            status.state = SidecarState::Starting;
+            status.warmed = false;
+            status.detail = last_log(&inner.log_tail);
+        } else if inner.download_unchecked() {
+            // Answering, but `wait_ready` is still checking the file it
+            // downloaded, and hands the server to no one until that is done.
+            status.state = SidecarState::Starting;
+            status.warmed = false;
+            status.detail = Some(CHECKING_DOWNLOAD.to_string());
+        } else {
             status.state = SidecarState::Ready;
             // Fill the live window if we haven't yet (e.g. an adopted server).
             if status.context_size.is_none() {
@@ -3105,10 +3199,6 @@ impl LlamaSidecar {
                     status.context_size = Some(ctx);
                 }
             }
-        } else {
-            status.state = SidecarState::Starting;
-            status.warmed = false;
-            status.detail = last_log(&inner.log_tail);
         }
         status
     }
@@ -3482,6 +3572,123 @@ mod tests {
         check_chat_launch_file_in(tmp.path(), &launch, &source).unwrap();
         assert!(llamacpp_verify::warning_for(&path)
             .is_some_and(|warning| warning.contains("does not match the published one")));
+    }
+
+    /// The file a `-hf` launch fetched, where llama.cpp puts it in `cache_dir`.
+    fn downloaded_qwen(cache_dir: &Path, bytes: &[u8]) -> PathBuf {
+        let snapshot = cache_dir.join("models--ggml-org--Qwen3.8-27B-GGUF/snapshots/rev");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        let path = snapshot.join("Qwen3.8-27B-Q4_K_M.gguf");
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// A chat model file Biorouter has just downloaded is recorded as
+    /// downloaded and judged at once: a mismatch is refused, whatever the
+    /// record said before.
+    #[test]
+    fn a_chat_download_is_recorded_and_judged_before_it_is_used() {
+        let cache = tempfile::tempdir().unwrap();
+        let verified = tempfile::tempdir().unwrap();
+        let path = downloaded_qwen(cache.path(), b"GGUF a tampered upload");
+        let source = pinned_source(&path, &sha256_of(b"GGUF the published file"));
+
+        let error = check_chat_download_in(cache.path(), verified.path(), &source)
+            .expect_err("a download that does not match its pin is refused");
+        assert!(
+            error.to_string().contains("Qwen3.8-27B-Q4_K_M.gguf"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("Download again"), "{error}");
+        assert_eq!(
+            llamacpp_verify::recorded_origin(verified.path(), &path),
+            Some(llamacpp_verify::FileOrigin::Downloaded)
+        );
+        assert!(llamacpp_verify::warning_for(&path).is_some());
+
+        std::fs::write(&path, b"GGUF the published file").unwrap();
+        check_chat_download_in(cache.path(), verified.path(), &source).unwrap();
+        assert!(llamacpp_verify::warning_for(&path).is_none());
+
+        // A raw spec pins nothing, so there is nothing to judge.
+        let raw = ModelSource::huggingface("ggml-org/Qwen3.8-27B-GGUF:Q4_K_M");
+        check_chat_download_in(cache.path(), verified.path(), &raw).unwrap();
+    }
+
+    /// `wait_ready` hands no one a server whose download does not match its
+    /// pin: it hashes the file once the server answers, and stops the server
+    /// on a mismatch, so the first session never runs on it. Until the check
+    /// is done the status says Starting, not Ready.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wait_ready_stops_a_server_whose_download_does_not_match_its_pin() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("models");
+        let binary = tmp.path().join("llama-server");
+        std::fs::write(&binary, b"").unwrap();
+        let _env = crate::test_sandbox::relocate_path_root_and(
+            tmp.path().to_str().unwrap(),
+            [
+                ("OLLAMA_MODELS", cache.to_str()),
+                ("BIOROUTER_LLAMACPP_BIN", binary.to_str()),
+            ],
+        );
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let port = server.address().port();
+        let spec = "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M";
+        let file = downloaded_qwen(&cache, b"GGUF a tampered upload");
+        let source = pinned_source(&file, &sha256_of(b"GGUF the published file"));
+        let downloading = |sidecar: LlamaSidecar| {
+            let source = source.clone();
+            async move {
+                {
+                    let mut inner = sidecar.inner.lock().await;
+                    inner.model_source = Some(source);
+                    inner.launch_source = Some(hf(spec));
+                }
+                sidecar
+            }
+        };
+
+        let sidecar = downloading(serving_sidecar("qwen3.8-27b", port, 1).await).await;
+        let status = sidecar.status().await;
+        assert_eq!(status.state, SidecarState::Starting);
+        assert_eq!(status.detail.as_deref(), Some(CHECKING_DOWNLOAD));
+        set_current_api_key(Some("this launch's key".to_string()));
+        let error = sidecar
+            .wait_ready(Duration::from_secs(30))
+            .await
+            .expect_err("a download that does not match its pin is never served");
+        assert!(error.to_string().contains("Download again"), "{error}");
+        {
+            let inner = sidecar.inner.lock().await;
+            assert!(inner.child.is_none(), "the server was stopped");
+            assert_eq!(
+                inner.last_error.as_deref(),
+                Some(error.to_string().as_str())
+            );
+        }
+        assert!(current_api_key().is_none());
+
+        // The published file: served, and Ready from then on.
+        std::fs::write(&file, b"GGUF the published file").unwrap();
+        let sidecar = downloading(serving_sidecar("qwen3.8-27b", port, 1).await).await;
+        assert_eq!(
+            sidecar.wait_ready(Duration::from_secs(30)).await.unwrap(),
+            port
+        );
+        assert!(sidecar.inner.lock().await.download_checked);
+        assert_eq!(sidecar.status().await.state, SidecarState::Ready);
     }
 
     #[test]
@@ -4632,6 +4839,7 @@ mod tests {
                 automatic_context_size: false,
                 partial_download_restart_attempted: false,
                 warmed_model: None,
+                download_checked: false,
                 restarting: false,
                 request_slots: Arc::new(tokio::sync::Semaphore::new(LLAMACPP_DEFAULT_PARALLEL)),
             }),

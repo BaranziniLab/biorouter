@@ -142,7 +142,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::{
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -164,7 +164,10 @@ use biorouter::decision::save::{
 use biorouter::decision::settings::{
     self as decision_settings, DecisionChatSettings, DecisionSettings, InvalidDecisionSettings,
 };
-use biorouter::decision::types::{validate_images, validate_questions, DecisionKindTag};
+use biorouter::decision::types::{
+    validate_images, validate_questions, DecisionKindTag, MAX_DECISION_IMAGES,
+    MAX_DECISION_IMAGE_BYTES,
+};
 use biorouter::decision::{
     ChatEffect, ChunkOutcome, Decision, DecisionAdapter, DecisionChunk, DecisionContext,
     DecisionError, DecisionModelRef, DecisionOrigin, DecisionRequest, DecisionService,
@@ -189,6 +192,15 @@ use crate::state::AppState;
 
 /// The label an ad hoc decision is logged under.
 const ADHOC_LABEL: &str = "Ad hoc";
+
+/// The largest `POST /decisions/decide` body: axum's own 2 MiB default for the
+/// questions and the states, plus room for the most images a request may carry
+/// ([`MAX_DECISION_IMAGES`] of [`MAX_DECISION_IMAGE_BYTES`] each, decoded), as
+/// base64 data URLs with their `data:image/...;base64,` prefix. Under the 2 MiB
+/// default alone, axum refused with a 413 any request carrying one image over
+/// about 1.5 MiB, before `validate_images` had read it.
+pub const DECIDE_BODY_LIMIT: usize =
+    2 * 1024 * 1024 + MAX_DECISION_IMAGES * (MAX_DECISION_IMAGE_BYTES.div_ceil(3) * 4 + 64);
 
 /// What an ad hoc decision with no chat says about itself.
 const NO_CHAT_CONTEXT: &str = "No chat was named, so this decision ran without a chat's \
@@ -2535,7 +2547,10 @@ pub fn routes_with_service(
             "/decisions/models/install",
             get(get_decision_install).post(post_decision_install),
         )
-        .route("/decisions/decide", post(decide))
+        .route(
+            "/decisions/decide",
+            post(decide).layer(DefaultBodyLimit::max(DECIDE_BODY_LIMIT)),
+        )
         .route(
             "/sessions/{session_id}/decisions",
             get(list_session_decisions),

@@ -665,7 +665,9 @@ prompt both catalog models made structured tool calls reliably.
   SHA-256 and origin (`downloaded` by Biorouter, or `found` on disk before the
   record existed); a later launch trusts the record while size and mtime hold.
   A `downloaded` file that does not match its pin is REFUSED with a sentence
-  naming it and **Download again**. A chat model file that was `found` keeps
+  naming it and **Download again**; a chat model's `-hf` download is hashed
+  once the server answers, before `wait_ready` hands it to anyone, and that
+  server is stopped on a mismatch. A chat model file that was `found` keeps
   working while it is hashed once in the background, and a mismatch is a
   warning on its Models page row (`file_warning` on `/llamacpp/status`), never a
   refusal, so a person's chats never stop without notice. An Ollama blob is

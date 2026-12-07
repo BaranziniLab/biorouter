@@ -126,7 +126,9 @@ while the size and modification time are unchanged, so a 19 GB file is not hashe
 start (`crates/biorouter/src/providers/llamacpp_verify.rs`).
 
 - **A downloaded file that does not match its pin is refused**, with a sentence naming the file
-  and **Download again**. It is never used.
+  and **Download again**. It is never used: a chat model downloaded with `-hf` is hashed as soon
+  as the server that fetched it answers, before any request reaches it, and that server is
+  stopped on a mismatch. Until the check ends, `/llamacpp/status` reports `starting`.
 - **A chat model file found on the computer** keeps working while it is hashed once in the
   background. If it does not match, its row on the Models page says "This file does not match
   the published one" and offers **Download again**; the model keeps working, so a person's chats

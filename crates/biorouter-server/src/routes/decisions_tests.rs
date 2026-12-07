@@ -1842,6 +1842,69 @@ async fn images_take_the_decide_routes_gates() {
     assert!(last.image_sizes[0] > 0);
 }
 
+/// The image limits the docs and the API state fit through the route: four
+/// images of the largest decoded size `validate_images` admits, as base64 data
+/// URLs (about 21 MiB of JSON), are read and answered. Under axum's 2 MiB
+/// default body limit one image over about 1.5 MiB was refused with a 413
+/// before the route read it. A body over the route's own limit is still
+/// refused unread.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn the_decide_route_reads_four_images_of_the_largest_size() {
+    install_test_user_action_key();
+    let state = AppState::new().await.unwrap();
+    // A window wide enough for four images at their token estimate.
+    let fake = fake_listing(vec![DecisionModelEntry {
+        context_tokens: 16_384,
+        ..entry("wide-local-checker", ProviderTier::Private, true)
+    }]);
+    // MAX_DECISION_IMAGE_BYTES zero bytes: "AAAA" for each whole group of
+    // three, and "AA==" for the one byte left over.
+    assert_eq!(MAX_DECISION_IMAGE_BYTES % 3, 1);
+    let largest = format!(
+        "data:image/png;base64,{}AA==",
+        "AAAA".repeat(MAX_DECISION_IMAGE_BYTES / 3)
+    );
+    let body = json!({
+        "model": { "provider": "test_decision", "model": "wide-local-checker" },
+        "questions": { "has_ms": yes_no(Some(0.75)) },
+        "context": { "text": "Neuro f/u." },
+        "images": vec![largest; MAX_DECISION_IMAGES],
+    });
+    let size = serde_json::to_vec(&body).unwrap().len();
+    assert!(
+        size > 16 * 1024 * 1024 && size <= DECIDE_BODY_LIMIT,
+        "{size}"
+    );
+
+    let (status, text) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(body),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+
+    // Past the route's limit: refused unread, nothing sent.
+    let over = json!({
+        "questions": { "has_ms": yes_no(Some(0.75)) },
+        "context": { "text": "x".repeat(DECIDE_BODY_LIMIT) },
+    });
+    let (status, _) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(over),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "nothing was sent");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn a_batch_answers_every_chunk_in_order_and_a_malformed_request_is_400() {
