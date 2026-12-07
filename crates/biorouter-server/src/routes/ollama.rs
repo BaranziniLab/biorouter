@@ -483,11 +483,11 @@ pub async fn ollama_pull(
             (receiver, guard),
         ))
     });
-    Ok(Response::builder()
+    Response::builder()
         .header("Content-Type", "application/x-ndjson")
         .header("Cache-Control", "no-store")
         .body(axum::body::Body::from_stream(stream))
-        .map_err(|error| ErrorResponse::internal(error.to_string()))?)
+        .map_err(|error| ErrorResponse::internal(error.to_string()))
 }
 
 /// Stateless router, exposed separately so tests can drive the routes
