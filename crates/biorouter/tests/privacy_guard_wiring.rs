@@ -669,9 +669,11 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`reach_chat`, the one helper both `GET /sessions/{id}/usage-limit` and `PUT \
                        /sessions/{id}/usage-limit` call before reading or writing the named \
-                       chat's limit. The ref is the module qualifier on the same line as the \
-                       call. The PUT then also needs the user-action proof on a keyed daemon, so \
-                       a model cannot lift its own limit; that proof is not this gate",
+                       chat's limit, and that `POST /sessions/{id}/settings/changes/{change}/undo` \
+                       (`routes/settings.rs`) calls before it reverts a change of the named chat. \
+                       The ref is the module qualifier on the same line as the call. The PUT then \
+                       also needs the user-action proof on a keyed daemon, so a model cannot lift \
+                       its own limit, and so does the Undo; that proof is not this gate",
             },
             Site {
                 file: SESSION_REACH,

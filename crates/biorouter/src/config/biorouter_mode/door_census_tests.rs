@@ -58,6 +58,12 @@ const MODE_DOORS: &[Site] = &[
         function: "handle_biorouter_mode",
         why: "the classic terminal's `/mode` applies to its own session through the door",
     },
+    Site {
+        file: "crates/biorouter-server/src/routes/settings_tools/mod.rs",
+        function: "set_chat_mode",
+        why: "an approval mode the settings capability applied moves the calling chat at once \
+              (decision O-4); other open chats keep theirs",
+    },
 ];
 
 /// Every shipped construction of a judge of an agent's calls outside the reply
