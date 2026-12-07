@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(reply["id"], "edited", "{reply}");
         assert_eq!(reply["keptSavedCopies"], 1, "{reply}");
         assert_eq!(
-            reply["notice"], "1 saved copy of your edits is kept; delete it on the Skills page.",
+            reply["notice"], "1 earlier copy of your edits is kept; delete it on the Skills page.",
             "{reply}"
         );
         assert_eq!(

@@ -215,7 +215,7 @@ describe('saved copies of removed skills', () => {
     expect(editedCopies([routine, edited]).map((b) => b.name)).toEqual(['demo/2']);
     expect(editedCopies(null)).toEqual([]);
     expect(SKILLS_COPY.confirmDeleteKeepsEditedCopies(1)).toBe(
-      '1 saved copy of your edits is kept; delete it on the Skills page.'
+      '1 earlier copy of your edits is kept; delete it on the Skills page.'
     );
   });
 });

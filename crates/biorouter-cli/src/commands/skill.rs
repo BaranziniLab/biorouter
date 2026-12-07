@@ -1148,7 +1148,8 @@ pub async fn handle_remove(slug: String) -> Result<()> {
 }
 
 /// What `remove` says when saved copies of the person's edits outlive the
-/// removal (routine copies go with the skill), or nothing.
+/// removal (routine copies go with the skill), or nothing. Each is an earlier
+/// copy, taken when an update replaced the edits, so the words say so.
 fn kept_copies_line(
     env: &biorouter::agents::skill_package::update::UpdateEnv,
     id: &str,
@@ -1156,7 +1157,7 @@ fn kept_copies_line(
     let kept = biorouter::agents::skill_package::backup::list(&env.backup_root(), id).len();
     (kept > 0).then(|| {
         format!(
-            "{kept} saved {} of your edits {} kept; delete {} on the Skills page or with \
+            "{kept} earlier {} of your edits {} kept; delete {} on the Skills page or with \
              `biorouter skill update --delete-backups {id}`",
             if kept == 1 { "copy" } else { "copies" },
             if kept == 1 { "is" } else { "are" },
@@ -1830,7 +1831,7 @@ mod tests {
         plant_copy(&env, "installed", "20261101T000000Z", true);
         let line = kept_copies_line(&env, "gone").unwrap();
         assert!(
-            line.starts_with("1 saved copy of your edits is kept"),
+            line.starts_with("1 earlier copy of your edits is kept"),
             "{line}"
         );
         assert!(line.contains("on the Skills page"), "{line}");
@@ -1838,7 +1839,7 @@ mod tests {
         plant_copy(&env, "gone", "20261102T000000Z", false);
         assert!(kept_copies_line(&env, "gone")
             .unwrap()
-            .starts_with("2 saved copies of your edits are kept"));
+            .starts_with("2 earlier copies of your edits are kept"));
 
         let removed = removed_skill_copies(&env);
         assert_eq!(

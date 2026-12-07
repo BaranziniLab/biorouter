@@ -6656,7 +6656,7 @@ Working dir biorouter content
             "a routine copy outlived its skill"
         );
 
-        let notice = "2 saved copies of your edits are kept; delete them on the Skills page.";
+        let notice = "2 earlier copies of your edits are kept; delete them on the Skills page.";
         let (question, payload) = remove(serde_json::json!(["edited"])).await;
         assert_eq!(
             question,
