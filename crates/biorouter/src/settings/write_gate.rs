@@ -657,9 +657,7 @@ mod tests {
         assert_eq!(refused.kind, RefusalKind::Forbidden);
         assert_eq!(refused.message, USAGE_LIMITS_NEED_USER);
         assert!(usage_limits_refusal("usage", &standing(true, None)).is_none());
-        assert!(
-            usage_limits_refusal("BIOROUTER_MAX_TURNS", &standing(false, None)).is_none()
-        );
+        assert!(usage_limits_refusal("BIOROUTER_MAX_TURNS", &standing(false, None)).is_none());
         // The provider-choice proof is not the person's proof: SD-18 admits the
         // served person for providers and nothing else.
         assert!(usage_limits_refusal("usage", &standing(false, None)).is_some());

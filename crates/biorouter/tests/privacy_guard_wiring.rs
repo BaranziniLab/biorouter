@@ -5048,9 +5048,15 @@ fn write_standing_is_built_only_from_a_requests_proofs() {
 
     // 3. Who reads a request into a standing.
     let (defined, found) = mentions_by_enclosing_fn(&tree, "write_standing", SERVER_AUTH);
-    assert!(defined, "the scan did not see `write_standing` defined in {SERVER_AUTH}");
+    assert!(
+        defined,
+        "the scan did not see `write_standing` defined in {SERVER_AUTH}"
+    );
     let mut expected = vec![
-        (CONFIG_ROUTES.to_string(), "check_bundle_secret_write".to_string()),
+        (
+            CONFIG_ROUTES.to_string(),
+            "check_bundle_secret_write".to_string(),
+        ),
         (CONFIG_ROUTES.to_string(), "remove_config".to_string()),
         (CONFIG_ROUTES.to_string(), "upsert_config".to_string()),
         (USAGE_ROUTES.to_string(), "put_usage_limits".to_string()),
@@ -5069,7 +5075,10 @@ fn write_standing_is_built_only_from_a_requests_proofs() {
     );
     let mut expected = vec![
         (SERVER_AUTH.to_string(), "write_standing".to_string()),
-        (CONFIG_ROUTES.to_string(), "update_custom_provider".to_string()),
+        (
+            CONFIG_ROUTES.to_string(),
+            "update_custom_provider".to_string(),
+        ),
     ];
     expected.sort();
     assert_eq!(
@@ -5108,7 +5117,10 @@ fn the_switch_and_the_mixing_policy_are_written_by_their_owners_only() {
         "the scan did not see `set_privacy_tiers_enabled` defined in {TOGGLE}"
     );
     let mut expected = vec![
-        (PRIVACY.to_string(), "load_privacy_tiers_from_config".to_string()),
+        (
+            PRIVACY.to_string(),
+            "load_privacy_tiers_from_config".to_string(),
+        ),
         (MASTER_SWITCH.to_string(), "apply".to_string()),
     ];
     expected.sort();

@@ -1330,8 +1330,7 @@ mod tests {
             if !code.starts_with("pub fn ") && !code.starts_with("pub async fn ") {
                 continue;
             }
-            if code.contains("write") || code.contains("set_policy") || code.contains("fn apply(")
-            {
+            if code.contains("write") || code.contains("set_policy") || code.contains("fn apply(") {
                 public_writers.push(code.to_string());
             }
         }

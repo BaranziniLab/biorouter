@@ -860,7 +860,9 @@ pub async fn change_dictation_history_settings(
 ) -> Answer<Json<DictationHistorySettings>> {
     let caller = session_reach::http_caller(&headers).await;
     let request: DictationHistorySettingsRequest = json_body(body, MAX_JSON_BYTES)?;
-    write_dictation_history_settings(&caller, request).await.map(Json)
+    write_dictation_history_settings(&caller, request)
+        .await
+        .map(Json)
 }
 
 /// Make the switch change `request` asks for, for `caller`, and answer the switches as they

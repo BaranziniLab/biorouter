@@ -381,7 +381,9 @@ pub async fn upsert_config(
             Ok(()) => Ok(Json(Value::String(format!("Upserted key {}", query.key)))),
             // DR-19 / DR-27: the status DR-16's arm already uses for "the user
             // decides this".
-            Err(refused @ ApplyError::NeedsUser) => Err((StatusCode::CONFLICT, refused.to_string())),
+            Err(refused @ ApplyError::NeedsUser) => {
+                Err((StatusCode::CONFLICT, refused.to_string()))
+            }
             Err(refused @ ApplyError::UnknownMode) => {
                 Err((StatusCode::BAD_REQUEST, refused.to_string()))
             }
@@ -3891,7 +3893,10 @@ mod tests {
             let written_at = body
                 .find(write)
                 .unwrap_or_else(|| panic!("upsert_config no longer writes with {write}"));
-            assert!(gated_at < written_at, "upsert_config writes with {write} before its gates");
+            assert!(
+                gated_at < written_at,
+                "upsert_config writes with {write} before its gates"
+            );
         }
         assert_eq!(
             body.matches("config_write_refusal(").count(),
