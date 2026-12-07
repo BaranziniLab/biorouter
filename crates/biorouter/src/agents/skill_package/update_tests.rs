@@ -3232,3 +3232,238 @@ async fn a_copy_from_before_the_marker_is_found_by_its_whole_tree() {
     assert_eq!(tree(&world.folder("demo")), before);
     assert_eq!(world.asked(), 0);
 }
+
+// ---------------------------------------------------------------------------
+// A person acting while a run is going.
+// ---------------------------------------------------------------------------
+
+/// Do what a person does from a window while a run is going: the stop, resume
+/// and restore doors take a folder's lease, never the run lock, so they land
+/// in the middle of a run. On a thread of its own, as another request would.
+fn meanwhile(env: UpdateEnv, act: impl FnOnce(Engine<'_>) + Send + 'static) {
+    std::thread::spawn(move || {
+        let fetcher = Fetcher {
+            files: Mutex::new(BTreeMap::new()),
+            asked: Mutex::new(Vec::new()),
+            on_fetch: Mutex::new(BTreeMap::new()),
+        };
+        act(Engine {
+            env,
+            fetcher: &fetcher,
+            sessions: None,
+            turns: None,
+        });
+    })
+    .join()
+    .unwrap();
+}
+
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+fn row_in_state(world: &World, id: &str) -> SkillUpdateItem {
+    read_state(&world.env)
+        .items
+        .get(id)
+        .and_then(|r| r.item.clone())
+        .unwrap_or_else(|| panic!("no row for {id}"))
+}
+
+/// A run decides each row from the survey it made at the start. A person who
+/// stops, resumes or restores a skill before the run writes its rows keeps
+/// what they did, in `state.json` and in the run's report, whether the run
+/// reached that skill before or after they acted.
+#[tokio::test]
+async fn what_a_person_does_while_a_run_is_going_stands_after_it() {
+    let world = World::new();
+    for id in ["a-stop", "b-resume", "c-restore", "m-due", "z-stop"] {
+        let bytes = single(id, "1.0.0", "old");
+        let release = row(id, "1.0.0", &bytes, SkillReleaseKind::Skill);
+        world.install(id, &bytes, &release);
+        world.publish(release, &bytes);
+    }
+    // c-restore is updated once, so it has a copy to restore.
+    let newer = single("c-restore", "1.1.0", "new");
+    world.publish(
+        row("c-restore", "1.1.0", &newer, SkillReleaseKind::Skill),
+        &newer,
+    );
+    world.run(RunMode::SCHEDULED).await;
+    assert_eq!(
+        row_in_state(&world, "c-restore")
+            .installed_version
+            .as_deref(),
+        Some("1.1.0")
+    );
+    world
+        .engine()
+        .set_updates("b-resume", UpdatesMode::Off, false)
+        .await
+        .unwrap();
+    for id in ["b-resume", "m-due"] {
+        let bytes = single(id, "1.1.0", "new");
+        world.publish(row(id, "1.1.0", &bytes, SkillReleaseKind::Skill), &bytes);
+    }
+
+    // The run reaches m-due's download after it has decided a-stop, b-resume
+    // and c-restore, and before z-stop.
+    let env = world.env.clone();
+    world.on_fetch("m-due", move || {
+        meanwhile(env, |engine| {
+            block_on(async {
+                engine
+                    .set_updates("a-stop", UpdatesMode::Off, false)
+                    .await
+                    .unwrap();
+                engine
+                    .set_updates("b-resume", UpdatesMode::Auto, false)
+                    .await
+                    .unwrap();
+                engine.restore("c-restore", None).await.unwrap();
+                engine
+                    .set_updates("z-stop", UpdatesMode::Off, false)
+                    .await
+                    .unwrap();
+            })
+        })
+    });
+    let report = world.run(RunMode::SCHEDULED).await;
+
+    for id in ["a-stop", "z-stop"] {
+        for row in [row_in_state(&world, id), item(&report, id).clone()] {
+            assert_eq!(row.state, UpdateState::Stopped, "{id}: {row:?}");
+            assert_eq!(row.updates, Some(UpdatesMode::Off), "{id}: {row:?}");
+        }
+    }
+    for row in [
+        row_in_state(&world, "b-resume"),
+        item(&report, "b-resume").clone(),
+    ] {
+        assert_eq!(row.updates, Some(UpdatesMode::Auto), "{row:?}");
+    }
+    for row in [
+        row_in_state(&world, "c-restore"),
+        item(&report, "c-restore").clone(),
+    ] {
+        assert_eq!(row.state, UpdateState::Stopped, "{row:?}");
+        assert_eq!(row.updates, Some(UpdatesMode::Off), "{row:?}");
+        assert_eq!(row.installed_version.as_deref(), Some("1.0.0"), "{row:?}");
+    }
+    assert!(read(&world.folder("c-restore").join("SKILL.md")).contains("old"));
+    // The run's own work is kept.
+    assert_eq!(row_in_state(&world, "m-due").state, UpdateState::Updated);
+    assert!(read(&world.folder("m-due").join("SKILL.md")).contains("new"));
+    // And the next run agrees with the receipts.
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "a-stop").state, UpdateState::Stopped);
+    assert_eq!(item(&report, "b-resume").state, UpdateState::Updated);
+}
+
+/// A person who stops a skill while its update downloads stopped it: the run
+/// finds the receipt changed, and says the skill is stopped, not that the
+/// person changed their copy. No notice, and no held line in the history.
+#[tokio::test]
+async fn a_skill_stopped_while_its_update_downloads_is_stopped_not_held() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    world.install(
+        "demo",
+        &old,
+        &row("demo", "1.0.0", &old, SkillReleaseKind::Skill),
+    );
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    let env = world.env.clone();
+    world.on_fetch("demo", move || {
+        meanwhile(env, |engine| {
+            block_on(engine.set_updates("demo", UpdatesMode::Off, false)).unwrap()
+        })
+    });
+
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Stopped);
+    assert_eq!(row_in_state(&world, "demo").state, UpdateState::Stopped);
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    assert!(report.notices.is_empty(), "{:?}", report.notices);
+    assert!(read_state(&world.env).notices.is_empty());
+    let results: Vec<HistoryResult> = history(&world.env, Some("demo"))
+        .into_iter()
+        .map(|l| l.result)
+        .collect();
+    assert_eq!(results, vec![HistoryResult::Stopped]);
+}
+
+/// Approving one skill writes that skill's row, and leaves every other row as
+/// it is now: a skill the person stopped while the approval ran stays stopped.
+#[tokio::test]
+async fn approving_one_skill_leaves_the_rows_of_the_others_alone() {
+    let world = World::new();
+    for id in ["held", "other"] {
+        let bytes = single(id, "1.0.0", "old");
+        world.install(
+            id,
+            &bytes,
+            &row(id, "1.0.0", &bytes, SkillReleaseKind::Skill),
+        );
+    }
+    let other = single("other", "1.0.0", "old");
+    world.publish(
+        row("other", "1.0.0", &other, SkillReleaseKind::Skill),
+        &other,
+    );
+    std::fs::write(world.folder("held").join("mine.md"), "mine\n").unwrap();
+    let new = single("held", "1.1.0", "new");
+    world.publish(row("held", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "held").state, UpdateState::ChangedLocally);
+    assert_eq!(item(&report, "other").state, UpdateState::UpToDate);
+
+    let env = world.env.clone();
+    world.on_fetch("held", move || {
+        meanwhile(env, |engine| {
+            block_on(engine.set_updates("other", UpdatesMode::Off, false)).unwrap()
+        })
+    });
+    let report = world
+        .engine()
+        .apply_waiting(
+            &world.load(MarketplaceCatalogSource::Live),
+            &["held".to_owned()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(item(&report, "held").state, UpdateState::Updated);
+    assert_eq!(row_in_state(&world, "held").state, UpdateState::Updated);
+    let other = row_in_state(&world, "other");
+    assert_eq!(other.state, UpdateState::Stopped, "{other:?}");
+    assert_eq!(other.updates, Some(UpdatesMode::Off));
+}
+
+/// `state.json`'s lock is let go when its guard drops, as the run lock is,
+/// whoever holds a copy of the file and whether or not the closure returns.
+#[test]
+fn the_state_lock_is_let_go_whatever_happens_inside() {
+    let world = World::new();
+    let lock_path = world.env.state_dir.join("state.json.lock");
+    let held = lock_state(&world.env).unwrap();
+    let copy = held.0.try_clone().unwrap();
+    drop(held);
+    let other = std::fs::File::open(&lock_path).unwrap();
+    let free = fs2::FileExt::try_lock_exclusive(&other);
+    drop(copy);
+    assert!(free.is_ok(), "{:?}", free.unwrap_err());
+    fs2::FileExt::unlock(&other).unwrap();
+
+    let env = world.env.clone();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _ = with_state(&env, |_| panic!("a closure that fails"));
+    }));
+    assert!(panicked.is_err());
+    let again = std::fs::File::open(&lock_path).unwrap();
+    assert!(fs2::FileExt::try_lock_exclusive(&again).is_ok());
+}

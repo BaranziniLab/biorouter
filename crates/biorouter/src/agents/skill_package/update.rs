@@ -262,7 +262,7 @@ pub struct SkillNotice {
     pub shown: NoticeShown,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ItemRecord {
     item: Option<SkillUpdateItem>,
@@ -710,15 +710,32 @@ pub fn repair_at_start(env: &UpdateEnv) {
 // State, history and notices.
 // ---------------------------------------------------------------------------
 
-fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result<T> {
+/// The held lock on `state.json`, let go when dropped, as [`RunLock`] is: an
+/// early return or a panic between taking it and writing the file must not
+/// leave it held for as long as this process keeps the file open.
+#[derive(Debug)]
+struct StateLock(std::fs::File);
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+fn lock_state(env: &UpdateEnv) -> Result<StateLock> {
     std::fs::create_dir_all(&env.state_dir)?;
-    let lock = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(env.state_dir.join("state.json.lock"))?;
-    fs2::FileExt::lock_exclusive(&lock)?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    Ok(StateLock(file))
+}
+
+fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result<T> {
+    let _lock = lock_state(env)?;
     let mut state: StateFile = std::fs::read(env.state_path())
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -727,10 +744,17 @@ fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result
     let temporary = env
         .state_dir
         .join(format!(".state-{}.json", super::install::nonce()));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(&state)?)?;
-    std::fs::rename(&temporary, env.state_path())?;
-    let _ = fs2::FileExt::unlock(&lock);
-    Ok(out)
+    let written = write_state(&state, &temporary, &env.state_path());
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map(|()| out)
+}
+
+fn write_state(state: &StateFile, temporary: &Path, path: &Path) -> Result<()> {
+    std::fs::write(temporary, serde_json::to_vec_pretty(state)?)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
 }
 
 fn read_state(env: &UpdateEnv) -> StateFile {
@@ -910,7 +934,34 @@ struct RunCtx<'d> {
     history: Vec<HistoryLine>,
     notices: Vec<SkillNotice>,
     records: BTreeMap<String, ItemRecord>,
+    /// The rows as `state.json` held them when the run started, to tell the
+    /// rows this run changed from the ones a person changed meanwhile.
+    before: BTreeMap<String, ItemRecord>,
     now: chrono::DateTime<chrono::Utc>,
+}
+
+/// A person may stop, resume or restore a skill while a run is going: those
+/// doors take the folder's lease, not the run lock. The receipt on disk then
+/// says what they did, and the row this run decided earlier must not undo it in
+/// `state.json`. `person_wrote` says the row changed under the run. Returns
+/// whether the row was corrected.
+fn keep_what_the_person_did(root: &Path, item: &mut SkillUpdateItem, person_wrote: bool) -> bool {
+    let Some(receipt) = receipt::read(&root.join(&item.install_id)).valid() else {
+        return false;
+    };
+    if !person_wrote && item.updates == Some(receipt.updates) {
+        return false;
+    }
+    let before = item.clone();
+    item.managed = true;
+    item.updates = Some(receipt.updates);
+    item.installed_version = receipt.installed_version().map(|v| v.to_string());
+    if receipt.updates == UpdatesMode::Off {
+        item.state = UpdateState::Stopped;
+        item.action = None;
+        item.reason = None;
+    }
+    *item != before
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
@@ -942,6 +993,7 @@ impl Engine<'_> {
             history: Vec::new(),
             notices: Vec::new(),
             records: previous.items.clone(),
+            before: previous.items,
             now: chrono::Utc::now(),
         };
 
@@ -986,6 +1038,7 @@ impl Engine<'_> {
             records,
             notices,
             mut report,
+            before,
             ..
         } = ctx;
         let seen: BTreeSet<String> = report.items.iter().map(|i| i.install_id.clone()).collect();
@@ -993,12 +1046,24 @@ impl Engine<'_> {
         let source = source.map(str::to_owned);
         let full = source.is_some();
         let mut fresh = Vec::new();
+        let mut corrected = Vec::new();
         with_state(&self.env, |state| {
-            for (id, record) in records {
+            for (id, mut record) in records {
                 if full && !seen.contains(&id) {
                     // A folder that is gone keeps no state.
                     state.items.remove(&id);
                     continue;
+                }
+                let earlier = before.get(&id);
+                if !full && earlier == Some(&record) {
+                    // This run did not touch the row, so what is there now stands.
+                    continue;
+                }
+                let person_wrote = state.items.get(&id) != earlier;
+                if let Some(item) = record.item.as_mut() {
+                    if keep_what_the_person_did(&self.env.root, item, person_wrote) {
+                        corrected.push(item.clone());
+                    }
                 }
                 state.items.insert(id, record);
             }
@@ -1028,7 +1093,17 @@ impl Engine<'_> {
                 .map(|(id, _)| id.clone())
                 .collect();
             state.notices.retain(|n| waiting.contains(&n.install_id));
+            fresh.retain(|n| waiting.contains(&n.install_id));
         })?;
+        for item in corrected {
+            if let Some(reported) = report
+                .items
+                .iter_mut()
+                .find(|i| i.install_id == item.install_id)
+            {
+                *reported = item;
+            }
+        }
         report.items.sort_by(|a, b| a.install_id.cmp(&b.install_id));
         report.notices = fresh;
         // The catalog's rows carry each install's update state, so the next
@@ -1673,6 +1748,16 @@ impl Engine<'_> {
         action: PersonAction,
     ) {
         match error.downcast_ref::<InstallRefusal>() {
+            Some(InstallRefusal::Changed(_)) if self.stopped_meanwhile(&item) => {
+                // The person stopped it, or restored a copy, while this run was
+                // at it: the receipt changed, not their files.
+                let mut item = item;
+                item.state = UpdateState::Stopped;
+                item.updates = Some(UpdatesMode::Off);
+                item.action = None;
+                item.reason = None;
+                self.record(ctx, item);
+            }
             Some(InstallRefusal::Changed(_)) => self.held_changed(ctx, item, release, action),
             Some(InstallRefusal::Gone(_)) => {
                 ctx.records.remove(&item.install_id);
@@ -1689,6 +1774,15 @@ impl Engine<'_> {
             }
             _ => self.transient_failure(ctx, item, Some(release), format!("{error:#}")),
         }
+    }
+
+    /// The item was decided with automatic updates on, and its receipt now
+    /// says off: a person's stop or restore landed during the run.
+    fn stopped_meanwhile(&self, item: &SkillUpdateItem) -> bool {
+        item.updates != Some(UpdatesMode::Off)
+            && receipt::read(&self.env.root.join(&item.install_id))
+                .valid()
+                .is_some_and(|r| r.updates == UpdatesMode::Off)
     }
 
     fn contention(&self, mode: RunMode) -> Contention {
@@ -2947,6 +3041,7 @@ impl Engine<'_> {
             history: Vec::new(),
             notices: Vec::new(),
             records: previous.items.clone(),
+            before: previous.items,
             now: chrono::Utc::now(),
         };
         for id in waiting {

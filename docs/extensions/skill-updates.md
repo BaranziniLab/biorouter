@@ -83,6 +83,8 @@ A run downloads only archives it is about to apply or compare, one at a time and
 
 Every write, whether an install, an update, a switch, a restore or a receipt written in place, goes through one function, `skill_package::install::install_in`, which holds a per-folder lease (`skill_package/lease.rs`) for the whole of it. The lease is the only one: removal takes the same lease. `install_in` takes the expectation the caller compared against (`Expect::Receipt`, `Expect::Unmanaged`, `Expect::Absent` or `Expect::Anything`) and refuses with `InstallRefusal` if the folder changed between the check and the write, so a person's edit made while a run was downloading is never overwritten.
 
+Stopping, resuming and restoring a skill take that lease and not the run lock, so a person may do any of them while a run is going. The run then keeps what they did: a skill whose receipt was set to `updates: off` while its update downloaded is recorded as stopped, not as a copy the person changed, and when the run writes its rows (`Engine::finish`) it reads each receipt again, so a row it decided before the person acted takes the receipt's `updates` and version. An approval (`apply_waiting`) writes only the rows it changed.
+
 The new tree is staged beside the root and verified by reading it back, the old folder is renamed into the backup, and the staged tree takes its place. A crash between the renames is repaired at the next start (`repair_at_start`). What stays the same across an update: the install folder's name, every per-chat and machine-wide choice about the skill, and the skill names the catalog reports, so a chat that had the skill on keeps it on.
 
 ## Backups
