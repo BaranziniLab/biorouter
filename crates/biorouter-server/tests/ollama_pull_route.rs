@@ -158,7 +158,11 @@ async fn a_request_without_the_persons_proof_is_refused_and_pulls_nothing() {
     let (status, body) = send(catalogued(), false).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert!(body.contains(PULL_NEEDS_USER), "{body}");
-    assert_eq!(REQUESTS.load(Ordering::SeqCst), before, "Ollama was asked something");
+    assert_eq!(
+        REQUESTS.load(Ordering::SeqCst),
+        before,
+        "Ollama was asked something"
+    );
 }
 
 #[tokio::test]
@@ -169,9 +173,16 @@ async fn a_name_the_catalog_does_not_list_is_refused_before_ollama_is_asked() {
     let before = REQUESTS.load(Ordering::SeqCst);
     let (status, body) = send("someone/else:latest", true).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body.contains("is not a model Biorouter downloads"), "{body}");
+    assert!(
+        body.contains("is not a model Biorouter downloads"),
+        "{body}"
+    );
     assert!(body.contains("ollama pull someone/else:latest"), "{body}");
-    assert_eq!(REQUESTS.load(Ordering::SeqCst), before, "Ollama was asked something");
+    assert_eq!(
+        REQUESTS.load(Ordering::SeqCst),
+        before,
+        "Ollama was asked something"
+    );
 }
 
 #[tokio::test]
@@ -183,7 +194,10 @@ async fn an_ollama_on_another_computer_is_refused_with_nothing_sent_there() {
     let (status, body) = send(catalogued(), true).await;
     std::env::set_var("OLLAMA_HOST", fake_ollama());
     assert_eq!(status, StatusCode::CONFLICT);
-    assert!(body.contains("only into an Ollama on this computer"), "{body}");
+    assert!(
+        body.contains("only into an Ollama on this computer"),
+        "{body}"
+    );
 }
 
 #[tokio::test]

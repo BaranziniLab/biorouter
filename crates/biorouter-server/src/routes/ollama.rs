@@ -29,11 +29,11 @@ use biorouter::config::Config;
 use biorouter::model::ModelConfig;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::base::Provider;
+use biorouter::providers::decision::install::{self, PullProgress, PullStage};
 use biorouter::providers::ollama::{
     resolve_ollama_base_url, sizing_memory, OllamaProvider, OLLAMA_DEFAULT_MODEL, OLLAMA_HOST,
     OLLAMA_RECOMMENDED_MIN_MEMORY_GIB, OLLAMA_RECOMMENDED_MODELS,
 };
-use biorouter::providers::decision::install::{self, PullProgress, PullStage};
 use biorouter_server::auth::{user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -456,8 +456,7 @@ pub async fn ollama_pull(
         .await
         .map_err(|refused| {
             refusal(
-                StatusCode::from_u16(refused.kind.http_status())
-                    .unwrap_or(StatusCode::BAD_REQUEST),
+                StatusCode::from_u16(refused.kind.http_status()).unwrap_or(StatusCode::BAD_REQUEST),
                 refused.message,
             )
         })?;
