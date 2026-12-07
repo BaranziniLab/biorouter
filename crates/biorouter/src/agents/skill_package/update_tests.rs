@@ -3467,3 +3467,84 @@ fn the_state_lock_is_let_go_whatever_happens_inside() {
     let again = std::fs::File::open(&lock_path).unwrap();
     assert!(fs2::FileExt::try_lock_exclusive(&again).is_ok());
 }
+
+// ---------------------------------------------------------------------------
+// A check that only looks.
+// ---------------------------------------------------------------------------
+
+/// A check that only looks (`biorouter skill update --check`, a run deferred
+/// for a turn, a copy that is not live) says what a run that acts would say
+/// about a copy the person changed: it is held, for an update or a switch.
+/// Nothing is downloaded or changed, and the history line and the notice are
+/// left to the run that holds it, which says them once.
+#[tokio::test]
+async fn a_check_that_only_looks_says_a_changed_copy_is_held() {
+    let world = World::new();
+    for id in ["edited", "plain", "moved"] {
+        let bytes = single(id, "1.0.0", "old");
+        world.install(
+            id,
+            &bytes,
+            &row(id, "1.0.0", &bytes, SkillReleaseKind::Skill),
+        );
+    }
+    for id in ["edited", "plain"] {
+        let bytes = single(id, "1.1.0", "new");
+        world.publish(row(id, "1.1.0", &bytes, SkillReleaseKind::Skill), &bytes);
+    }
+    publish_switch(&world, "moved", "moved-on");
+    for id in ["edited", "moved"] {
+        std::fs::write(world.folder(id).join("mine.md"), "mine\n").unwrap();
+    }
+    let before: Vec<_> = ["edited", "plain", "moved"]
+        .iter()
+        .map(|id| tree(&world.folder(id)))
+        .collect();
+
+    for report in [
+        world.run(RunMode::DISPLAY).await,
+        world
+            .engine()
+            .run(
+                &world.load(MarketplaceCatalogSource::LastGood),
+                RunMode::SCHEDULED,
+            )
+            .await
+            .unwrap(),
+    ] {
+        let edited = item(&report, "edited");
+        assert_eq!(edited.state, UpdateState::ChangedLocally);
+        assert_eq!(edited.action, Some(PersonAction::Update));
+        assert!(
+            edited
+                .reason
+                .as_deref()
+                .is_some_and(|r| r.contains("You changed your copy")),
+            "{edited:?}"
+        );
+        let moved = item(&report, "moved");
+        assert_eq!(moved.state, UpdateState::ChangedLocally);
+        assert_eq!(moved.action, Some(PersonAction::Switch));
+        assert_eq!(item(&report, "plain").state, UpdateState::UpdateListed);
+        assert!(report.notices.is_empty(), "{:?}", report.notices);
+    }
+    let after: Vec<_> = ["edited", "plain", "moved"]
+        .iter()
+        .map(|id| tree(&world.folder(id)))
+        .collect();
+    assert_eq!(after, before);
+    assert!(!world.folder("moved-on").exists());
+    assert_eq!(world.asked(), 0);
+    assert!(history(&world.env, None).is_empty());
+    assert!(read_state(&world.env).notices.is_empty());
+
+    // The run that acts holds both and says so once each.
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "edited").state, UpdateState::ChangedLocally);
+    assert_eq!(item(&report, "moved").state, UpdateState::ChangedLocally);
+    assert_eq!(report.notices.len(), 2, "{:?}", report.notices);
+    assert_eq!(history(&world.env, Some("edited")).len(), 1);
+    // A check after it keeps the notice waiting rather than dropping it.
+    world.run(RunMode::DISPLAY).await;
+    assert_eq!(read_state(&world.env).notices.len(), 2);
+}

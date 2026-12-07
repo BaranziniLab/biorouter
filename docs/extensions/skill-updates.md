@@ -111,6 +111,8 @@ Files tools make on their own are never listed in a receipt, even when a release
 
 The automatic path never touches an edited skill. It becomes `changedLocally`, the person is told once per published release, and every surface offers **Update** (the edited copy is kept as a `changed` backup) and **Keep my version** (`updates: off`, history `kept`).
 
+A run that cannot act (`biorouter skill update --check`, a check deferred while a chat's turn runs, or one without a live copy) says the same about a changed copy, and changes nothing: it records `changedLocally` and leaves the history line and the notice to the run that holds the copy.
+
 ⚠ **Asking for a check is not approving an overwrite.** A person's **Check for updates** (the Skills page, the desktop menu, `biorouter skill update`, resuming a skill) runs as `RunMode::PERSON`, which only waits for leases instead of skipping them. It holds an edited copy exactly as the schedule does, superseded or not, with a receipt or without one. Only an approval of the item itself replaces a copy that may hold the person's edits: **Update** or **Switch** in the row, a yes to `biorouter skill update`'s question (or `--yes`), and `POST /skills/updates/apply`, all of which reach `Engine::apply_waiting` (`RunCtx::approved`).
 
 ## Skills installed before receipts

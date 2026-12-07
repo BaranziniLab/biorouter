@@ -1484,18 +1484,23 @@ impl Engine<'_> {
             }
         };
         item.reason = Some(text.clone());
-        let line = self.line(
-            &id,
-            item.registry_id.as_deref(),
-            item_from(&item),
-            Some(release),
-            HistoryResult::HeldChanged,
-            None,
-            None,
-            None,
-        );
-        self.log_once(ctx, line);
-        self.notice(ctx, NoticeKind::Changed, &id, Some(&release.sha256), text);
+        // A run that cannot act (a check that only looks, or no live copy)
+        // says the same, and leaves the history line and the notice to the
+        // run that holds the copy.
+        if ctx.live && ctx.mode.apply {
+            let line = self.line(
+                &id,
+                item.registry_id.as_deref(),
+                item_from(&item),
+                Some(release),
+                HistoryResult::HeldChanged,
+                None,
+                None,
+                None,
+            );
+            self.log_once(ctx, line);
+            self.notice(ctx, NoticeKind::Changed, &id, Some(&release.sha256), text);
+        }
         self.record(ctx, item);
     }
 
@@ -1587,6 +1592,19 @@ impl Engine<'_> {
                 return;
             };
             if !(ctx.live && ctx.mode.apply) {
+                // A copy the person changed is held as a run that acts would
+                // hold it, and nothing is changed.
+                let dir = self.env.root.join(id);
+                let edits = !state.scan.edits(&receipt.files).is_empty();
+                if folder_is_stub_for(&dir, &replacement) {
+                    if edits {
+                        self.held_changed(ctx, item, &release, PersonAction::Update);
+                        return;
+                    }
+                } else if receipt.archive_sha256.is_none() || edits {
+                    self.held_changed(ctx, item, &release, PersonAction::Switch);
+                    return;
+                }
                 item.state = UpdateState::Superseded;
                 item.reason = Some(format!(
                     "Replaced in BAAM by {}.",
@@ -1637,14 +1655,15 @@ impl Engine<'_> {
             .await;
             return;
         }
-        // 4. An update exists, equal versions included.
+        // 4. An update exists, equal versions included. A copy the person
+        // changed is held whether or not this run may act.
+        if receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty() {
+            self.held_changed(ctx, item, &release, PersonAction::Update);
+            return;
+        }
         if !(ctx.live && ctx.mode.apply) {
             item.state = UpdateState::UpdateListed;
             self.record(ctx, item);
-            return;
-        }
-        if receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty() {
-            self.held_changed(ctx, item, &release, PersonAction::Update);
             return;
         }
         self.apply_update(
@@ -2153,15 +2172,19 @@ impl Engine<'_> {
             let Some(replacement) = release.replacement.clone() else {
                 return;
             };
-            if !(ctx.live && ctx.mode.apply) {
-                item.state = UpdateState::Superseded;
-                self.record(ctx, item);
-                return;
-            }
             // A copy that states the release's own version (or a later one)
             // but is not it may hold a person's edits: only their approval
-            // switches it.
+            // switches it, and a run that cannot act says the same.
             let may_be_edited = !evidence.older_than(&release.version);
+            if !(ctx.live && ctx.mode.apply) {
+                if may_be_edited && !ctx.approved {
+                    self.held_changed(ctx, item, &release, PersonAction::Switch);
+                } else {
+                    item.state = UpdateState::Superseded;
+                    self.record(ctx, item);
+                }
+                return;
+            }
             if may_be_edited && !ctx.approved {
                 self.held_changed(ctx, item, &release, PersonAction::Switch);
                 return;
@@ -2398,7 +2421,25 @@ impl Engine<'_> {
                 continue;
             }
             if !(ctx.live && ctx.mode.apply) {
-                self.listed(ctx, item, release);
+                // A component the person changed, that its bundle's release
+                // still carries, is held as a run that acts would hold it.
+                let edited = receipt.archive_sha256.is_none()
+                    || !state.scan.edits(&receipt.files).is_empty();
+                let carried = release.components.is_empty()
+                    || receipt
+                        .component
+                        .as_ref()
+                        .is_some_and(|c| release.components.contains(c));
+                if edited && carried {
+                    let action = if effective_status(release) == SkillReleaseStatus::Superseded {
+                        PersonAction::Switch
+                    } else {
+                        PersonAction::Update
+                    };
+                    self.held_changed(ctx, item, release, action);
+                } else {
+                    self.listed(ctx, item, release);
+                }
                 continue;
             }
             due.push((id, receipt, state, item));
