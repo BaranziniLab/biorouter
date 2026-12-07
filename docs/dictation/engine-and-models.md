@@ -1533,6 +1533,8 @@ Tracing in the dictation routes and the service records, as built at PR-16, a st
 
 The [dictation history](history.md) (DD-96) adds one line to that list's sources and no field: a failed append logs the fixed message "dictation history entry dropped", with the stream's log id on the daemon and no field at all in the CLI's recorder, and nothing in the history's routes, store or tool logs a dictation's text or id. The tests that read every dictation source still apply to it.
 
+Models PR 5 (2026-12-07) adds one field, `card`: when a chat's `models__change` call installs or removes a speech model on a card the person allowed, the route logs the fixed message "a speech model change a person allowed on a chat's card" with that card's id (`SpeechModelChanger::ApprovedCard` in `crates/biorouter-server/src/routes/dictation.rs`). The card has ended by then, so its id answers nothing, and it is not audio, text, a prompt, a dictionary entry or `context`.
+
 **Acceptance (PR-15).** The route binaries of [testing and release](testing-and-release.md) pass: `dictation_routes`, `dictation_routes_auth`, `dictation_keyed`, `dictation_no_user_key` (its own binary, because the user action digest is a process global `OnceLock`), `dictation_policy_routes`, and the oracle case in `dictation_routes` (a secret only caller, near silence and a private chat's id get public scope and a byte identical response). The OpenAPI schema check is clean and the TypeScript client compiles.
 
 ## Removal of the inherited cloud dictation
