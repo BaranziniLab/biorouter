@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(reply["id"], "edited", "{reply}");
         assert_eq!(reply["keptSavedCopies"], 1, "{reply}");
         assert_eq!(
-            reply["notice"], "1 saved copy of your edits is kept; delete it in Settings > Skills.",
+            reply["notice"], "1 saved copy of your edits is kept; delete it on the Skills page.",
             "{reply}"
         );
         assert_eq!(
@@ -1109,7 +1109,7 @@ pub struct RemovedPackage {
     #[serde(flatten)]
     pub package: PackageSummary,
     /// The saved copies of the person's own edits, which outlive the skill.
-    /// Settings > Skills restores or deletes them.
+    /// The Skills page restores or deletes them.
     pub kept_saved_copies: usize,
     /// The same in one line for a person, when there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1171,7 +1171,7 @@ pub async fn remove_skill_package(
 
 /// What a person-only route answers to a caller who is not one.
 pub const SKILL_UPDATE_PERSON_REFUSAL: &str =
-    "This changes a person's skills, so it needs the person at Biorouter: use Settings > Skills, \
+    "This changes a person's skills, so it needs the person at Biorouter: use the Skills page, \
      or run `biorouter skill update` in a terminal.";
 
 /// The same admission package removal makes: the user-action proof on a daemon

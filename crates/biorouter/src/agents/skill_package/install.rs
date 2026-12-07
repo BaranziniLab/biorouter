@@ -1297,7 +1297,7 @@ pub fn edited_copies(id: &str, root: &Path) -> usize {
 pub fn kept_copies_notice(kept: usize) -> Option<String> {
     (kept > 0).then(|| {
         format!(
-            "{kept} saved {} of your edits {} kept; delete {} in Settings > Skills.",
+            "{kept} saved {} of your edits {} kept; delete {} on the Skills page.",
             if kept == 1 { "copy" } else { "copies" },
             if kept == 1 { "is" } else { "are" },
             if kept == 1 { "it" } else { "them" },

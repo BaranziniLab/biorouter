@@ -113,7 +113,7 @@ export const SKILLS_COPY = {
    * the person's own edits, which stay listed here to put back or delete.
    */
   confirmDeleteKeepsEditedCopies: (count: number) =>
-    `${count} saved ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} in Settings > Skills.`,
+    `${count} saved ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} on the Skills page.`,
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',

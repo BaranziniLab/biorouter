@@ -5,7 +5,7 @@ import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 import { SKILL_UPDATES_COPY } from './copy';
 import {
   deltaHasSkillNotice,
-  openSkillsSettings,
+  openSkillsPage,
   showSkillNotices,
   useSkillUpdateNotices,
 } from './skillUpdateNotices';
@@ -78,7 +78,7 @@ describe('deltaHasSkillNotice', () => {
 });
 
 describe('showSkillNotices', () => {
-  it('says skills held for the person once, with Review opening Settings > Skills', () => {
+  it('says skills held for the person once, with Review opening the Skills page', () => {
     showSkillNotices([notice('changed', 'r-scripting'), notice('changed', 'single-cell')]);
     expect(mocks.toastWarning).toHaveBeenCalledTimes(1);
     const shown = mocks.toastWarning.mock.calls[0][0];
@@ -165,9 +165,9 @@ describe('useSkillUpdateNotices', () => {
   });
 });
 
-describe('openSkillsSettings', () => {
-  it('navigates the hash router to Settings > Skills', () => {
-    openSkillsSettings();
+describe('openSkillsPage', () => {
+  it('navigates the hash router to the Skills page', () => {
+    openSkillsPage();
     expect(window.location.hash).toBe('#/skills');
   });
 });

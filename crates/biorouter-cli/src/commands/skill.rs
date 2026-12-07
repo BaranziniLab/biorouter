@@ -1156,7 +1156,7 @@ fn kept_copies_line(
     let kept = biorouter::agents::skill_package::backup::list(&env.backup_root(), id).len();
     (kept > 0).then(|| {
         format!(
-            "{kept} saved {} of your edits {} kept; delete {} in Settings > Skills or with \
+            "{kept} saved {} of your edits {} kept; delete {} on the Skills page or with \
              `biorouter skill update --delete-backups {id}`",
             if kept == 1 { "copy" } else { "copies" },
             if kept == 1 { "is" } else { "are" },
@@ -1833,7 +1833,7 @@ mod tests {
             line.starts_with("1 saved copy of your edits is kept"),
             "{line}"
         );
-        assert!(line.contains("Settings > Skills"), "{line}");
+        assert!(line.contains("on the Skills page"), "{line}");
         assert!(line.contains("--delete-backups gone"), "{line}");
         plant_copy(&env, "gone", "20261102T000000Z", false);
         assert!(kept_copies_line(&env, "gone")

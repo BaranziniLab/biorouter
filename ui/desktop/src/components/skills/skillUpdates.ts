@@ -208,7 +208,7 @@ export interface SkillUpdates {
 }
 
 /**
- * The update status for Settings > Skills. Read again whenever `revision` moves: the catalog's
+ * The update status for the Skills page. Read again whenever `revision` moves: the catalog's
  * generation, which a run moves through its catalog event, so a row's state follows a run
  * another window or the schedule made without a refresh.
  */

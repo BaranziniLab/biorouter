@@ -169,7 +169,7 @@ function errorText(err: unknown): string {
  * Contexts ship with the app, so they are not what a user means by "skills".
  * Filtered here rather than in the daemon, because the catalog is also what the
  * importer and the Settings **Contexts** pane read, and those legitimately want
- * the full set. (Settings -> Skills reads `entries`, so it is filtered too —
+ * the full set. (The Skills page reads `entries`, so it is filtered too —
  * deliberately: a Context's switch lives in the Contexts pane.)
  *
  * ⚠ **`skill.bundle` is passed as a belt to the braces, not as the fix.** Both

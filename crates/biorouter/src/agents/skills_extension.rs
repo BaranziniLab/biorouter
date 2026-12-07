@@ -3756,7 +3756,7 @@ impl SkillsClient {
     /// `checkSkillUpdates` reads only and is always offered. `updateSkills`
     /// parks an approval with `requires_user_proof: true`, so a daemon that
     /// can never obtain that proof (`biorouter serve`, SD-8) does not offer it;
-    /// the person in the page uses Settings > Skills (SD-21).
+    /// the person in the page uses the Skills page (SD-21).
     fn update_management_tools(can_ask_a_person: bool) -> Vec<Tool> {
         let mut tools = vec![Tool::new(
             "checkSkillUpdates".to_string(),
@@ -6656,7 +6656,7 @@ Working dir biorouter content
             "a routine copy outlived its skill"
         );
 
-        let notice = "2 saved copies of your edits are kept; delete them in Settings > Skills.";
+        let notice = "2 saved copies of your edits are kept; delete them on the Skills page.";
         let (question, payload) = remove(serde_json::json!(["edited"])).await;
         assert_eq!(
             question,
