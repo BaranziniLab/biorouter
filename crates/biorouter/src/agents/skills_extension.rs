@@ -3836,6 +3836,22 @@ impl SkillsClient {
         })]
     }
 
+    /// Every tool this capability lists, as the model calls it (`skills__loadSkill`), on a
+    /// daemon that can or cannot ask a person: what the settings registry's pointers are
+    /// checked against.
+    #[cfg(test)]
+    pub(crate) fn offered_tool_names(can_ask_a_person: bool) -> Vec<String> {
+        let mut tools = Self::get_tools();
+        tools.extend(Self::marketplace_management_tools(can_ask_a_person));
+        tools.extend(Self::package_management_tools(can_ask_a_person));
+        tools.extend(Self::session_management_tools());
+        tools.extend(Self::update_management_tools(can_ask_a_person));
+        tools
+            .into_iter()
+            .map(|tool| format!("{EXTENSION_NAME}__{}", tool.name))
+            .collect()
+    }
+
     fn management_tools() -> Vec<Tool> {
         // Sampled ONCE and threaded, in the spirit of `CallCapability`: two
         // reads of a process-global could disagree and produce a roster that

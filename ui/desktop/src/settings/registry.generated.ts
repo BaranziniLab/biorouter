@@ -3067,7 +3067,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       kind: 'pointer',
       tool: 'skills__updateSkills',
     },
-    surfaces: ['desktop', 'served', 'terminal'],
+    surfaces: ['desktop', 'terminal'],
   },
   'elsewhere.skill_update_history': {
     area: 'elsewhere',
