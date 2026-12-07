@@ -129,8 +129,10 @@ pub const SUBSCRIPTION_DIVERTING_ENV_KEYS: &[&str] = &[
 /// `CLAUDE_CODE_SKIP_*_AUTH` (each skips the sign-in of one backend) and every
 /// `CODEX_AGENT_IDENTITY_*` (workload identity). A fixed list cannot name them,
 /// so the scrub walks the environment for them.
-pub const SUBSCRIPTION_DIVERTING_ENV_FAMILIES: &[(&str, &str)] =
-    &[("CLAUDE_CODE_SKIP_", "_AUTH"), ("CODEX_AGENT_IDENTITY_", "")];
+pub const SUBSCRIPTION_DIVERTING_ENV_FAMILIES: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_SKIP_", "_AUTH"),
+    ("CODEX_AGENT_IDENTITY_", ""),
+];
 
 /// Variables an account's Claude Code child must never inherit: each one
 /// outranks the login in the account's folder, or moves the folder that keys
@@ -509,14 +511,20 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn this_platform_folds_case() {
-        assert!(is_diverting_name(std::ffi::OsStr::new("codex_access_token")));
+        assert!(is_diverting_name(std::ffi::OsStr::new(
+            "codex_access_token"
+        )));
     }
 
     #[cfg(not(windows))]
     #[test]
     fn this_platform_compares_exactly() {
-        assert!(!is_diverting_name(std::ffi::OsStr::new("codex_access_token")));
-        assert!(is_diverting_name(std::ffi::OsStr::new("CODEX_ACCESS_TOKEN")));
+        assert!(!is_diverting_name(std::ffi::OsStr::new(
+            "codex_access_token"
+        )));
+        assert!(is_diverting_name(std::ffi::OsStr::new(
+            "CODEX_ACCESS_TOKEN"
+        )));
     }
 
     /// A family member set on the command, or inherited from the parent, is

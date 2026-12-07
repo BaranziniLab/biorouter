@@ -1713,7 +1713,11 @@ mod tests {
             token("rt_")
         );
         let out = redacted(&body);
-        for kept in ["\"auth_mode\":\"chatgpt\"", "\"account_id\":\"acct-1\"", "last_refresh"] {
+        for kept in [
+            "\"auth_mode\":\"chatgpt\"",
+            "\"account_id\":\"acct-1\"",
+            "last_refresh",
+        ] {
             assert!(out.contains(kept), "{kept} kept: {out}");
         }
         assert!(!out.contains("A1b2C3d4"), "every token withheld: {out}");

@@ -2587,10 +2587,18 @@ pub async fn check_provider(
             return check_account_candidate(&kind, Some(&provider), values, live, &proof).await;
         }
         (None, Some(_), values) => {
-            return check_account_candidate(&provider, None, values.unwrap_or_default(), live, &proof)
-                .await;
+            return check_account_candidate(
+                &provider,
+                None,
+                values.unwrap_or_default(),
+                live,
+                &proof,
+            )
+            .await;
         }
-        (_, None, values) => return check_saved_or_main(headers, provider, live, values, proof).await,
+        (_, None, values) => {
+            return check_saved_or_main(headers, provider, live, values, proof).await
+        }
     }
 }
 

@@ -125,7 +125,10 @@ impl AccountProfileFiles {
             ProfileFiles::builder()
                 .include_default_config_file(false)
                 .include_default_credentials_file(false)
-                .with_contents(ProfileFileKind::Config, self.config.clone().unwrap_or_default())
+                .with_contents(
+                    ProfileFileKind::Config,
+                    self.config.clone().unwrap_or_default(),
+                )
                 .with_contents(
                     ProfileFileKind::Credentials,
                     self.credentials.clone().unwrap_or_default(),
@@ -182,7 +185,10 @@ fn ini_section(text: &str, header: &str) -> std::collections::HashMap<String, St
         if line.starts_with('#') || line.starts_with(';') || line.is_empty() {
             continue;
         }
-        if let Some(name) = line.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        if let Some(name) = line
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+        {
             inside = name.split_whitespace().collect::<Vec<_>>().join(" ") == header;
             continue;
         }
@@ -2408,13 +2414,28 @@ mod account_tests {
         let provider = build("lab", AccountProfileFiles::given("", &credentials))
             .await
             .expect("the account builds");
-        let signer = provider
-            .client
-            .config()
-            .credentials_provider()
-            .expect("the account has its own credentials provider");
-        let signed_with = signer.provide_credentials().await.unwrap();
-        assert_eq!(signed_with.access_key_id(), ACCOUNT_KEY_ID);
+        // The request the account sends is what proves who signs it: the client's
+        // `credentials_provider()` getter is deprecated and always answers `None`.
+        let (http_client, captured) = aws_smithy_http_client::test_util::capture_request(None);
+        let provider = provider.with_http_client(http_client);
+        let messages = [Message::user().with_text("Which account signs this?")];
+        let _ = provider
+            .converse(
+                &ModelConfig::new_or_fail("us.anthropic.claude-sonnet-4-6"),
+                "",
+                &messages,
+                &[],
+            )
+            .await;
+        let request = captured.expect_request();
+        let authorization = request
+            .headers()
+            .get("authorization")
+            .expect("the request is signed");
+        assert!(
+            authorization.contains(&format!("Credential={ACCOUNT_KEY_ID}/")),
+            "signed by another identity: {authorization}"
+        );
     }
 
     #[tokio::test]
@@ -2431,10 +2452,9 @@ mod account_tests {
             ),
             ("[default]\ncredential_source = EcsContainer\n", "default"),
         ] {
-            let error = build(profile, AccountProfileFiles::given(config, ""))
-                .await
-                .err()
-                .expect("a credential_source profile is refused");
+            let Err(error) = build(profile, AccountProfileFiles::given(config, "")).await else {
+                panic!("a credential_source profile is refused");
+            };
             assert!(
                 error.to_string().contains("this computer's identity"),
                 "{error}"
@@ -2444,10 +2464,11 @@ mod account_tests {
 
     #[test]
     fn account_branch_reads_only_the_account() {
-        let source = include_str!("bedrock.rs");
-        let start = source.find("async fn for_account(").unwrap();
-        let end = start + source[start..].find("fn with_client(").unwrap();
-        let body = &source[start..end];
+        let body = include_str!("bedrock.rs")
+            .split_once("async fn for_account(")
+            .and_then(|(_, rest)| rest.split_once("fn with_client("))
+            .map(|(body, _)| body)
+            .expect("the account branch");
         for forbidden in [
             "all_values",
             "all_secrets",
@@ -2470,9 +2491,18 @@ mod account_tests {
     async fn no_account_path_reads_an_undeclared_credential_source() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/providers");
         const WHOLE_STORE_READERS: &[(&str, &str)] = &[
-            ("readiness.rs", "asks whether a key is saved; builds no provider"),
-            ("aws_stored_settings.rs", "the first account's AWS reader; see bedrock.rs"),
-            ("bedrock.rs", "the main branch only; for_account returns before it"),
+            (
+                "readiness.rs",
+                "asks whether a key is saved; builds no provider",
+            ),
+            (
+                "aws_stored_settings.rs",
+                "the first account's AWS reader; see bedrock.rs",
+            ),
+            (
+                "bedrock.rs",
+                "the main branch only; for_account returns before it",
+            ),
             ("sagemaker_tgi.rs", "admits no accounts (asserted below)"),
         ];
         let mut checked = 0;
@@ -2483,13 +2513,18 @@ mod account_tests {
                 continue;
             }
             let source = std::fs::read_to_string(&path).unwrap();
-            let code = &source[..["#[cfg(test)]\nmod ", "#[cfg(test)]\n#[path", "\nmod tests"]
+            let end = ["#[cfg(test)]\nmod ", "#[cfg(test)]\n#[path", "\nmod tests"]
                 .iter()
                 .filter_map(|marker| source.find(marker))
                 .min()
-                .unwrap_or(source.len())];
+                .unwrap_or(source.len());
+            let code = source.get(..end).unwrap_or(source.as_str());
             let excused = WHOLE_STORE_READERS.iter().any(|(file, _)| *file == name);
-            for pattern in [".all_values()", ".all_secrets()", "StoredAwsSettings::read("] {
+            for pattern in [
+                ".all_values()",
+                ".all_secrets()",
+                "StoredAwsSettings::read(",
+            ] {
                 assert!(
                     excused || !code.contains(pattern),
                     "{name} reads {pattern} on a path an account may take"
@@ -2499,7 +2534,7 @@ mod account_tests {
                 if matches!(name.as_str(), "bedrock.rs" | "sagemaker_tgi.rs") {
                     continue;
                 }
-                let next: String = code[at..].lines().take(3).collect();
+                let next: String = code.get(at..).unwrap_or_default().lines().take(3).collect();
                 assert!(
                     next.contains(".credentials_provider("),
                     "{name} loads the SDK's default credential chain"

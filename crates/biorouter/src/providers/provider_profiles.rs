@@ -157,7 +157,11 @@ pub fn clean_account_name(raw: &str) -> Result<String, ProfileError> {
     {
         return Err(ProfileError::InvalidName);
     }
-    let name = raw.split(' ').filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+    let name = raw
+        .split(' ')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     let length = name.chars().count();
     if length == 0 || length > ACCOUNT_NAME_LIMIT {
         return Err(ProfileError::InvalidName);
@@ -459,12 +463,7 @@ impl<'a> ProfileStore<'a> {
     /// Rename a stored account (`provider@slug`) or a provider's main account (a bare provider
     /// id). Only the stored name changes: the id, the slug, the folder and the settings digest
     /// stay, so old chats, the default and the worker setting still name the account (P-2).
-    fn rename(
-        &self,
-        target: &str,
-        provider_display: &str,
-        name: &str,
-    ) -> Result<(), ProfileError> {
+    fn rename(&self, target: &str, provider_display: &str, name: &str) -> Result<(), ProfileError> {
         let name = clean_account_name(name)?;
         let _lock = self.lock()?;
         let mut names = self.read_names()?;
@@ -794,11 +793,21 @@ pub fn create_account(
     config_keys: &[ConfigKey],
     values: BTreeMap<String, String>,
 ) -> Result<ProviderProfile, ProfileError> {
-    ProfileStore::new(Config::global()).create(provider, provider_display, name, config_keys, values)
+    ProfileStore::new(Config::global()).create(
+        provider,
+        provider_display,
+        name,
+        config_keys,
+        values,
+    )
 }
 
 /// Rename a stored account (`provider@slug`) or name a provider's main account (its id).
-pub fn rename_account(target: &str, provider_display: &str, name: &str) -> Result<(), ProfileError> {
+pub fn rename_account(
+    target: &str,
+    provider_display: &str,
+    name: &str,
+) -> Result<(), ProfileError> {
     ProfileStore::new(Config::global()).rename(target, provider_display, name)
 }
 

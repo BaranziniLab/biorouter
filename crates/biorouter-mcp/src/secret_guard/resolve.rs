@@ -1518,7 +1518,11 @@ impl<'a> Resolver<'a> {
             files.push(app_data.join("UCSF/biorouter/config").join(NATIVE_ACCOUNTS));
         }
         if let Some(local_app_data) = var("LOCALAPPDATA") {
-            files.push(local_app_data.join("UCSF/biorouter/data").join(NATIVE_ACCOUNTS));
+            files.push(
+                local_app_data
+                    .join("UCSF/biorouter/data")
+                    .join(NATIVE_ACCOUNTS),
+            );
         }
         // A Codex turn's throwaway home under the temporary folder: its `auth.json` may be a
         // copy, so it is a store of its own.

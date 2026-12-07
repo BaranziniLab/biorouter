@@ -111,7 +111,10 @@ async fn accounts_are_named_renamed_and_removed_by_a_person_only() {
     )
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(body.contains("Settings"), "the refusal is a sentence: {body}");
+    assert!(
+        body.contains("Settings"),
+        "the refusal is a sentence: {body}"
+    );
 
     let (status, body) = call(
         &app,
@@ -127,7 +130,10 @@ async fn accounts_are_named_renamed_and_removed_by_a_person_only() {
     assert_eq!(created["name"], "Routes Lab");
     let selector = created["selector"].as_str().unwrap().to_string();
     assert_eq!(selector, "claude_code@routes-lab");
-    assert_eq!(listed(&listing(&app, Caller::SecretOnly).await, &selector)["name"], "Routes Lab");
+    assert_eq!(
+        listed(&listing(&app, Caller::SecretOnly).await, &selector)["name"],
+        "Routes Lab"
+    );
 
     // The same name again, in another case, is refused with the dialog's sentence.
     let (status, body) = call(
@@ -139,7 +145,10 @@ async fn accounts_are_named_renamed_and_removed_by_a_person_only() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(body, "You already have a Claude Code account named routes LAB.");
+    assert_eq!(
+        body,
+        "You already have a Claude Code account named routes LAB."
+    );
 
     let rename = json!({"target": selector, "name": "Routes Wet Lab"});
     let (status, body) = call(
@@ -239,7 +248,10 @@ async fn a_private_accounts_settings_need_private_standing() {
     let row = listed(&reduced, selector);
     assert_eq!(row["reduced"], true);
     assert_eq!(row["settings"], json!({}));
-    assert_eq!(row["name"], "Routes Private", "a name is the person's label and stays");
+    assert_eq!(
+        row["name"], "Routes Private",
+        "a name is the person's label and stays"
+    );
 
     let whole = listing(&app, Caller::Proof).await;
     let row = listed(&whole, selector);
@@ -259,7 +271,10 @@ async fn a_private_accounts_settings_need_private_standing() {
 
     let (status, body) = call(&app, "GET", &fields_uri, Caller::Proof, Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(!body.contains("routes-throwaway-key"), "a secret is never served: {body}");
+    assert!(
+        !body.contains("routes-throwaway-key"),
+        "a secret is never served: {body}"
+    );
     let fields: Value = serde_json::from_str(&body).unwrap();
     let field = |key: &str| {
         fields["fields"]

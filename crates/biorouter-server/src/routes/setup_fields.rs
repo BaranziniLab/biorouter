@@ -110,9 +110,12 @@ pub async fn get_setup_fields(
         }
     };
     let provider = selector.clone().unwrap_or_else(|| target.clone());
-    let (metadata, kind) = base(&provider)
-        .await
-        .ok_or_else(|| (StatusCode::NOT_FOUND, format!("Unknown provider: {provider}")))?;
+    let (metadata, kind) = base(&provider).await.ok_or_else(|| {
+        (
+            StatusCode::NOT_FOUND,
+            format!("Unknown provider: {provider}"),
+        )
+    })?;
     let account = selector.is_some() || new_account;
     let fields: Vec<SetupField> = if account {
         account_fields_for(&metadata, kind).ok_or_else(|| {
@@ -126,9 +129,9 @@ pub async fn get_setup_fields(
     };
 
     let profile = match &selector {
-        Some(_) => Some(
-            get_profile(&target).map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))?,
-        ),
+        Some(_) => {
+            Some(get_profile(&target).map_err(|error| (StatusCode::NOT_FOUND, error.to_string()))?)
+        }
         None => None,
     };
     let config = Config::global();
@@ -147,9 +150,7 @@ pub async fn get_setup_fields(
                 (Some(profile), _) => (profile.settings.get(&field.key).cloned(), false),
                 (None, _) if secret => (
                     None,
-                    config
-                        .get_secret::<serde_json::Value>(&field.key)
-                        .is_ok(),
+                    config.get_secret::<serde_json::Value>(&field.key).is_ok(),
                 ),
                 (None, _) => (
                     config

@@ -320,9 +320,15 @@ fn jwt_claims(token: &str) -> Option<Value> {
 /// with tokens, names the same account as the account's file, and has a
 /// strictly newer `last_refresh`. The new file is written beside the old one
 /// with owner-only permissions and renamed over it.
-pub fn copy_back_refreshed_auth(throwaway: &Path, account_file: &Path, account_folder: &Path) -> CopyBack {
+pub fn copy_back_refreshed_auth(
+    throwaway: &Path,
+    account_file: &Path,
+    account_folder: &Path,
+) -> CopyBack {
     let lock = account_lock(account_folder);
-    let _held = lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if account_folder.join(SIGNED_OUT_MARKER).exists() {
         return CopyBack::SignedOut;
@@ -336,7 +342,10 @@ pub fn copy_back_refreshed_auth(throwaway: &Path, account_file: &Path, account_f
     if local.file_type().is_symlink() {
         // A link still in place is the account's own file; one that points
         // anywhere else is not something to install.
-        return match (std::fs::canonicalize(throwaway), std::fs::canonicalize(account_file)) {
+        return match (
+            std::fs::canonicalize(throwaway),
+            std::fs::canonicalize(account_file),
+        ) {
             (Ok(target), Ok(own)) if target == own => CopyBack::SameFile,
             _ => CopyBack::Link,
         };
@@ -5056,7 +5065,10 @@ mod copy_back_tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(account.file()).unwrap().permissions().mode();
+            let mode = std::fs::metadata(account.file())
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o077, 0, "the copied file is owner only");
         }
     }
@@ -5086,7 +5098,11 @@ mod copy_back_tests {
         refresh_in_throwaway(&home, &auth("acct-1", NEW, "a2"));
         std::fs::write(account.folder.join(SIGNED_OUT_MARKER), "").unwrap();
         assert_eq!(
-            copy_back_refreshed_auth(&home.path().join("auth.json"), &account.file(), &account.folder),
+            copy_back_refreshed_auth(
+                &home.path().join("auth.json"),
+                &account.file(),
+                &account.folder
+            ),
             CopyBack::SignedOut
         );
         assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
@@ -5124,7 +5140,11 @@ mod copy_back_tests {
             let home = isolated_codex_home(&account.folder).unwrap();
             refresh_in_throwaway(&home, &contents);
             assert_eq!(
-                copy_back_refreshed_auth(&home.path().join("auth.json"), &account.file(), &account.folder),
+                copy_back_refreshed_auth(
+                    &home.path().join("auth.json"),
+                    &account.file(),
+                    &account.folder
+                ),
                 expected,
                 "{case}"
             );
@@ -5144,7 +5164,11 @@ mod copy_back_tests {
         std::fs::remove_file(home.path().join("auth.json")).unwrap();
         std::os::unix::fs::symlink(&forged, home.path().join("auth.json")).unwrap();
         assert_eq!(
-            copy_back_refreshed_auth(&home.path().join("auth.json"), &account.file(), &account.folder),
+            copy_back_refreshed_auth(
+                &home.path().join("auth.json"),
+                &account.file(),
+                &account.folder
+            ),
             CopyBack::Link
         );
         drop(home);

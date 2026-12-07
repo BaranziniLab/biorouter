@@ -288,11 +288,24 @@ const REGION: &str = "PROFILE_TEST_REGION";
 
 fn keys_with_default() -> Vec<ConfigKey> {
     let mut keys = keys();
-    keys.push(ConfigKey::new(REGION, false, false, Some("example-region-1")));
+    keys.push(ConfigKey::new(
+        REGION,
+        false,
+        false,
+        Some("example-region-1"),
+    ));
     keys
 }
 
-async fn read_in(scope: ProfileScope, config: &Config) -> (Option<String>, Option<String>, Option<String>, Option<String>) {
+async fn read_in(
+    scope: ProfileScope,
+    config: &Config,
+) -> (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) {
     ACTIVE_PROFILE
         .scope(scope, async {
             (
@@ -402,7 +415,13 @@ async fn a_saved_account_candidate_reads_its_own_secret_only_when_asked() {
         Err(ProfileError::InvalidSelector)
     ));
     assert!(matches!(
-        store.candidate_scope("openai", Some("openai@absent"), BTreeMap::new(), &keys, true),
+        store.candidate_scope(
+            "openai",
+            Some("openai@absent"),
+            BTreeMap::new(),
+            &keys,
+            true
+        ),
         Err(ProfileError::NotFound)
     ));
 }
@@ -426,7 +445,10 @@ fn a_value_equal_to_a_runtime_default_is_not_saved() {
             "work",
             &keys,
             [
-                ("OPENAI_HOST".to_string(), " https://api.openai.com ".to_string()),
+                (
+                    "OPENAI_HOST".to_string(),
+                    " https://api.openai.com ".to_string(),
+                ),
                 (HOST.to_string(), "https://example.test".to_string()),
             ]
             .into(),
@@ -443,7 +465,11 @@ fn a_value_equal_to_a_runtime_default_is_not_saved() {
             "openai",
             "work",
             &keys,
-            [("OPENAI_HOST".to_string(), "https://proxy.example.test".to_string())].into(),
+            [(
+                "OPENAI_HOST".to_string(),
+                "https://proxy.example.test".to_string(),
+            )]
+            .into(),
         )
         .unwrap();
     assert_eq!(
@@ -455,7 +481,11 @@ fn a_value_equal_to_a_runtime_default_is_not_saved() {
             "openai",
             "work",
             &keys,
-            [("OPENAI_HOST".to_string(), "https://api.openai.com".to_string())].into(),
+            [(
+                "OPENAI_HOST".to_string(),
+                "https://api.openai.com".to_string(),
+            )]
+            .into(),
         )
         .unwrap();
     assert!(!back.settings.contains_key("OPENAI_HOST"));
@@ -474,7 +504,9 @@ fn account_names_are_checked_and_normalised() {
     assert_eq!(clean_account_name("研究 室").unwrap(), "研究 室");
     assert_eq!(clean_account_name("v1.2_lab-b").unwrap(), "v1.2_lab-b");
     assert_eq!(
-        clean_account_name(&"a".repeat(ACCOUNT_NAME_LIMIT)).unwrap().len(),
+        clean_account_name(&"a".repeat(ACCOUNT_NAME_LIMIT))
+            .unwrap()
+            .len(),
         ACCOUNT_NAME_LIMIT
     );
     for refused in [
@@ -522,7 +554,16 @@ fn slugs_are_derived_once_and_told_apart() {
 #[test]
 fn every_name_yields_a_valid_selector() {
     let forty = format!("A {}", "b".repeat(ACCOUNT_NAME_LIMIT - 2));
-    for name in ["_lab", "Lab-", "Lab.", "研究", "...", forty.as_str(), "x-", "9"] {
+    for name in [
+        "_lab",
+        "Lab-",
+        "Lab.",
+        "研究",
+        "...",
+        forty.as_str(),
+        "x-",
+        "9",
+    ] {
         let name = clean_account_name(name).unwrap();
         let first = slug_for_name(&name, |_| false);
         // The same name again, its slug taken twice over.
@@ -563,12 +604,17 @@ fn names_are_unique_per_provider() {
         .unwrap();
     match store.create("claude_code", "Claude Code", "home", &[], BTreeMap::new()) {
         Err(ProfileError::NameTaken(message)) => {
-            assert_eq!(message, "You already have a Claude Code account named home.")
+            assert_eq!(
+                message,
+                "You already have a Claude Code account named home."
+            )
         }
         other => panic!("a name the main account holds was not refused: {other:?}"),
     }
     // An unnamed account counts by its slug.
-    store.save("openai", "work", &keys, BTreeMap::new()).unwrap();
+    store
+        .save("openai", "work", &keys, BTreeMap::new())
+        .unwrap();
     assert!(matches!(
         store.create("openai", "OpenAI", "Work", &keys, BTreeMap::new()),
         Err(ProfileError::NameTaken(_))
@@ -627,7 +673,10 @@ fn names_survive_an_older_binary_rewriting_the_profile() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(store.names_path()).unwrap().permissions().mode();
+        let mode = fs::metadata(store.names_path())
+            .unwrap()
+            .permissions()
+            .mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 }
@@ -695,12 +744,20 @@ fn the_main_account_can_be_named() {
     let config = fixture(&dir);
     let store = temp_store(&dir, &config);
     assert_eq!(store.read_names().unwrap().of_main("claude_code"), None);
-    store.rename("claude_code", "Claude Code", " Home ").unwrap();
+    store
+        .rename("claude_code", "Claude Code", " Home ")
+        .unwrap();
     store.rename("codex", "Codex", "Home").unwrap();
     let names = store.read_names().unwrap();
     assert_eq!(names.of_main("claude_code"), Some("Home"));
-    assert_eq!(names.of_main("codex"), Some("Home"), "the same name on two providers");
-    store.rename("claude_code", "Claude Code", "Personal").unwrap();
+    assert_eq!(
+        names.of_main("codex"),
+        Some("Home"),
+        "the same name on two providers"
+    );
+    store
+        .rename("claude_code", "Claude Code", "Personal")
+        .unwrap();
     assert_eq!(
         store.read_names().unwrap().of_main("claude_code"),
         Some("Personal")

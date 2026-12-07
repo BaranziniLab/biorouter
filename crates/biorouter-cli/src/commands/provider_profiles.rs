@@ -9,12 +9,12 @@ use biorouter::providers::coding_agent::{
     configure_native_profile_terminal, discovery::resolve_configured, CodingAgentKind,
 };
 use biorouter::providers::provider_profile_metadata;
-use biorouter::providers::setup_fields::FieldPlace;
 use biorouter::providers::provider_profiles::{
-    account_names, clean_account_name, create_account, delete_profile, get_profile,
-    list_profiles, parse_profile_selector, profile_config_keys, provision_native_home,
-    rename_account, save_profile, ProfileError, ProviderProfile,
+    account_names, clean_account_name, create_account, delete_profile, get_profile, list_profiles,
+    parse_profile_selector, profile_config_keys, provision_native_home, rename_account,
+    save_profile, ProfileError, ProviderProfile,
 };
+use biorouter::providers::setup_fields::FieldPlace;
 use clap::Subcommand;
 use serde::Serialize;
 use zeroize::Zeroizing;
@@ -74,7 +74,15 @@ pub(crate) async fn handle_profile(command: ProfileCommand) -> Result<()> {
             selector,
             stdin,
             name,
-        } => set(needs_terminal::in_agent_shell(), &selector, stdin, name.as_deref()).await,
+        } => {
+            set(
+                needs_terminal::in_agent_shell(),
+                &selector,
+                stdin,
+                name.as_deref(),
+            )
+            .await
+        }
         ProfileCommand::Rename { target, name } => {
             rename(needs_terminal::in_agent_shell(), &target, &name).await
         }
@@ -228,11 +236,12 @@ fn parse_values(raw: &[u8]) -> Result<BTreeMap<String, String>> {
 /// Where a key sits in the setup, by the first setup's rule when the listing did not
 /// annotate it.
 fn place_of(key: &ConfigKey) -> FieldPlace {
-    key.place.unwrap_or(if key.required && key.default.is_none() {
-        FieldPlace::Main
-    } else {
-        FieldPlace::Advanced
-    })
+    key.place
+        .unwrap_or(if key.required && key.default.is_none() {
+            FieldPlace::Main
+        } else {
+            FieldPlace::Advanced
+        })
 }
 
 /// Asks what the desktop's account dialog asks, from the same list of setup fields:
@@ -418,7 +427,10 @@ mod tests {
         ));
         let names = account_names();
         assert!(!names.main.values().any(|name| name == "Agent shell test"));
-        assert!(!names.accounts.values().any(|name| name == "Agent shell test"));
+        assert!(!names
+            .accounts
+            .values()
+            .any(|name| name == "Agent shell test"));
     }
 
     /// At a person's terminal, a named account is created with a slug derived from its name,
@@ -437,7 +449,10 @@ mod tests {
         let renamed = account_names();
         remove(false, &profile.selector()).unwrap();
         assert!(
-            refused.unwrap_err().to_string().contains("already have a Claude Code account"),
+            refused
+                .unwrap_err()
+                .to_string()
+                .contains("already have a Claude Code account"),
             "a taken name is refused"
         );
         assert_eq!(renamed.of(&profile), Some("Cli Name Test Two"));

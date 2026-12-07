@@ -7101,10 +7101,16 @@ mod native_account_folders {
         fs::write(throwaway.join("auth.json"), r#"{"auth_mode":"chatgpt"}"#).unwrap();
         let env = ShellEnv::with_vars([
             ("HOME", fake.home.to_string_lossy().into_owned()),
-            ("BIOROUTER_PATH_ROOT", path_root.to_string_lossy().into_owned()),
+            (
+                "BIOROUTER_PATH_ROOT",
+                path_root.to_string_lossy().into_owned(),
+            ),
             ("XDG_CONFIG_HOME", xdg.to_string_lossy().into_owned()),
             ("APPDATA", app_data.to_string_lossy().into_owned()),
-            ("LOCALAPPDATA", local_app_data.to_string_lossy().into_owned()),
+            (
+                "LOCALAPPDATA",
+                local_app_data.to_string_lossy().into_owned(),
+            ),
             ("TMPDIR", temp.to_string_lossy().into_owned()),
         ]);
         Roots {
@@ -7157,7 +7163,10 @@ mod native_account_folders {
                 leaked.push(command);
             }
         }
-        assert!(leaked.is_empty(), "account folders readable by: {leaked:#?}");
+        assert!(
+            leaked.is_empty(),
+            "account folders readable by: {leaked:#?}"
+        );
     }
 
     #[cfg(unix)]

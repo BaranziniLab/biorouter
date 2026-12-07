@@ -54,9 +54,9 @@ impl ProfiledProvider {
 
     fn name_stream(&self, stream: MessageStream) -> MessageStream {
         let display_name = self.display_name.clone();
-        Box::pin(stream.map(move |item| {
-            item.map_err(|error| name_provider_error(&display_name, error))
-        }))
+        Box::pin(
+            stream.map(move |item| item.map_err(|error| name_provider_error(&display_name, error))),
+        )
     }
 }
 

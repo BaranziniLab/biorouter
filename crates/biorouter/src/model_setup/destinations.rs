@@ -426,18 +426,17 @@ pub fn describe_among(
         .filter(|declared| declared.secret)
         .map(|declared| declared.name.clone())
         .collect();
-    let host_override = match crate::providers::provider_profiles::canonical_provider_name(
-        &metadata.name,
-    ) {
-        "aws_bedrock" | "sagemaker_tgi"
-            if !keys
-                .iter()
-                .any(|key| key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()) =>
-        {
-            aws_regional_host(&metadata.name, config, &keys)
-        }
-        _ => None,
-    };
+    let host_override =
+        match crate::providers::provider_profiles::canonical_provider_name(&metadata.name) {
+            "aws_bedrock" | "sagemaker_tgi"
+                if !keys.iter().any(|key| {
+                    key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()
+                }) =>
+            {
+                aws_regional_host(&metadata.name, config, &keys)
+            }
+            _ => None,
+        };
     judge(&keys, host_override, key_names, None)
 }
 

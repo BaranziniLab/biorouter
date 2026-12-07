@@ -70,7 +70,11 @@ const PLACEHOLDERS: &[(&str, &str, &str)] = &[
     ),
     // A llama-server Biorouter does not manage stays private only on this machine:
     // `llamacpp`'s tier demotes a non-loopback host to Public (W2-PRV-13).
-    ("llamacpp", "LLAMACPP_EXTERNAL_HOST", "http://127.0.0.1:8080"),
+    (
+        "llamacpp",
+        "LLAMACPP_EXTERNAL_HOST",
+        "http://127.0.0.1:8080",
+    ),
 ];
 
 /// The keys whose provider falls back to the declared default when the key is unset,
@@ -199,7 +203,13 @@ fn place_of(provider: &str, key: &str, required: bool, default: Option<&str>) ->
     }
 }
 
-fn field(provider: &str, key: &str, secret: bool, required: bool, default: Option<String>) -> SetupField {
+fn field(
+    provider: &str,
+    key: &str,
+    secret: bool,
+    required: bool,
+    default: Option<String>,
+) -> SetupField {
     let default = default.filter(|value| !value.is_empty());
     SetupField {
         key: key.to_string(),
@@ -219,7 +229,13 @@ fn field(provider: &str, key: &str, secret: bool, required: bool, default: Optio
 }
 
 fn from_key(provider: &str, key: &ConfigKey) -> SetupField {
-    field(provider, &key.name, key.secret, key.required, key.default.clone())
+    field(
+        provider,
+        &key.name,
+        key.secret,
+        key.required,
+        key.default.clone(),
+    )
 }
 
 /// What the first setup of `provider` asks: its declared keys, then the fields it reads
@@ -267,7 +283,9 @@ pub fn account_fields_for(
     let mut fields: Vec<SetupField> = metadata
         .config_keys
         .iter()
-        .filter(|key| !key.oauth_flow && !super::provider_profiles::is_reserved_profile_key(&key.name))
+        .filter(|key| {
+            !key.oauth_flow && !super::provider_profiles::is_reserved_profile_key(&key.name)
+        })
         .map(|key| from_key(provider, key))
         .collect();
     for (key, default) in undeclared_fields(provider) {
@@ -277,7 +295,10 @@ pub fn account_fields_for(
     }
     match provider {
         "aws_bedrock" => {
-            for key in ["AWS_BEARER_TOKEN_BEDROCK", "AWS_ENDPOINT_URL_BEDROCK_RUNTIME"] {
+            for key in [
+                "AWS_BEARER_TOKEN_BEDROCK",
+                "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
+            ] {
                 if !fields.iter().any(|field| field.key == key) {
                     let secret = key == "AWS_BEARER_TOKEN_BEDROCK";
                     fields.push(field(provider, key, secret, false, None));
@@ -285,7 +306,9 @@ pub fn account_fields_for(
             }
         }
         "azure_openai" | "databricks" => {
-            let secret = fields.iter_mut().find(|field| field.kind == FieldKind::Secret)?;
+            let secret = fields
+                .iter_mut()
+                .find(|field| field.kind == FieldKind::Secret)?;
             secret.required = true;
             secret.default = None;
             secret.runtime_default = false;
@@ -345,9 +368,7 @@ pub fn annotate_first_setup(metadata: &mut ProviderMetadata) {
 /// today's default into the account, so the account leaves it unset (decision P-3).
 pub fn is_implicit_default(fields: &[SetupField], key: &str, value: &str) -> bool {
     fields.iter().any(|field| {
-        field.key == key
-            && field.runtime_default
-            && field.default.as_deref() == Some(value.trim())
+        field.key == key && field.runtime_default && field.default.as_deref() == Some(value.trim())
     })
 }
 
@@ -455,14 +476,20 @@ mod tests {
             let fields = account_fields_for(&bedrock, kind).unwrap();
             assert_eq!(
                 mains(&fields),
-                vec!["VERSA_BEDROCK_ACCESS_KEY_ID", "VERSA_BEDROCK_SECRET_ACCESS_KEY"]
+                vec![
+                    "VERSA_BEDROCK_ACCESS_KEY_ID",
+                    "VERSA_BEDROCK_SECRET_ACCESS_KEY"
+                ]
             );
         }
     }
 
     #[tokio::test]
     async fn openai_and_anthropic_accounts_ask_only_for_the_key() {
-        for (name, key) in [("openai", "OPENAI_API_KEY"), ("anthropic", "ANTHROPIC_API_KEY")] {
+        for (name, key) in [
+            ("openai", "OPENAI_API_KEY"),
+            ("anthropic", "ANTHROPIC_API_KEY"),
+        ] {
             let (metadata, kind) = registered(name).await;
             let fields = account_fields_for(&metadata, kind).unwrap();
             assert_eq!(mains(&fields), vec![key], "{name}");
@@ -490,7 +517,10 @@ mod tests {
                 .find(|field| field.key == "OPENAI_CUSTOM_HEADERS")
                 .unwrap();
             assert_eq!(headers.place, FieldPlace::Advanced);
-            let host = fields.iter().find(|field| field.key == "OPENAI_HOST").unwrap();
+            let host = fields
+                .iter()
+                .find(|field| field.key == "OPENAI_HOST")
+                .unwrap();
             assert_eq!(host.place, FieldPlace::Advanced, "P-7");
             assert!(host.runtime_default);
         }
@@ -500,7 +530,10 @@ mod tests {
     async fn aws_bedrock_accounts_show_every_field_open() {
         let (metadata, kind) = registered("aws_bedrock").await;
         let fields = account_fields_for(&metadata, kind).unwrap();
-        assert!(mains(&fields).is_empty(), "nothing is required without a default");
+        assert!(
+            mains(&fields).is_empty(),
+            "nothing is required without a default"
+        );
         for key in [
             "AWS_PROFILE",
             "AWS_REGION",
@@ -509,7 +542,10 @@ mod tests {
         ] {
             assert!(fields.iter().any(|field| field.key == key), "{key}");
         }
-        let profile = fields.iter().find(|field| field.key == "AWS_PROFILE").unwrap();
+        let profile = fields
+            .iter()
+            .find(|field| field.key == "AWS_PROFILE")
+            .unwrap();
         assert_eq!(profile.default.as_deref(), Some("default"));
     }
 
@@ -538,8 +574,16 @@ mod tests {
                 ConfigKey::new("OPENAI_ORGANIZATION", false, false, Some("org")),
             ],
         );
-        assert!(is_implicit_default(&fields, "OPENAI_HOST", "https://api.openai.com"));
-        assert!(!is_implicit_default(&fields, "OPENAI_HOST", "https://other.example.com"));
+        assert!(is_implicit_default(
+            &fields,
+            "OPENAI_HOST",
+            "https://api.openai.com"
+        ));
+        assert!(!is_implicit_default(
+            &fields,
+            "OPENAI_HOST",
+            "https://other.example.com"
+        ));
         assert!(!is_implicit_default(&fields, "OPENAI_ORGANIZATION", "org"));
     }
 
@@ -550,10 +594,18 @@ mod tests {
             vec![ConfigKey::new("VERSA_AZURE_API_KEY", true, true, None)],
         );
         annotate_first_setup(&mut versa);
-        let names: Vec<_> = versa.config_keys.iter().map(|key| key.name.as_str()).collect();
+        let names: Vec<_> = versa
+            .config_keys
+            .iter()
+            .map(|key| key.name.as_str())
+            .collect();
         assert_eq!(
             names,
-            vec!["VERSA_AZURE_API_KEY", "VERSA_AZURE_ENDPOINT", "VERSA_AZURE_API_VERSION"]
+            vec![
+                "VERSA_AZURE_API_KEY",
+                "VERSA_AZURE_ENDPOINT",
+                "VERSA_AZURE_API_VERSION"
+            ]
         );
         assert_eq!(versa.config_keys[0].place, Some(FieldPlace::Main));
         assert_eq!(versa.config_keys[1].place, Some(FieldPlace::Advanced));
@@ -567,7 +619,7 @@ mod tests {
             .filter_map(|marker| source.find(marker))
             .min()
             .unwrap_or(source.len());
-        &source[..end]
+        source.get(..end).unwrap_or(source)
     }
 
     /// Where `provider` reads its runtime defaults. An AWS Bedrock account is built only
@@ -579,12 +631,11 @@ mod tests {
             "azure_openai" => production(include_str!("azure.rs")),
             "versa_azure" => production(include_str!("versa_azure.rs")),
             "versa_bedrock" => production(include_str!("versa_bedrock.rs")),
-            "aws_bedrock" => {
-                let source = include_str!("bedrock.rs");
-                let start = source.find("async fn for_account(").unwrap();
-                let end = start + source[start..].find("fn with_client(").unwrap();
-                &source[start..end]
-            }
+            "aws_bedrock" => include_str!("bedrock.rs")
+                .split_once("async fn for_account(")
+                .and_then(|(_, rest)| rest.split_once("fn with_client("))
+                .map(|(body, _)| body)
+                .expect("bedrock.rs builds an account in for_account"),
             other => panic!("no read site listed for {other}"),
         }
     }
@@ -609,7 +660,10 @@ mod tests {
                 .find(|field| field.key == *key)
                 .unwrap_or_else(|| panic!("{provider} shows {key}"));
             assert!(field.runtime_default, "{provider} {key}");
-            let default = field.default.clone().expect("a runtime default has a value");
+            let default = field
+                .default
+                .clone()
+                .expect("a runtime default has a value");
             let source = read_sites(provider);
             let constants: Vec<&str> = source
                 .lines()
@@ -627,7 +681,9 @@ mod tests {
             let reads: Vec<usize> = lines
                 .iter()
                 .enumerate()
-                .filter(|(_, line)| line.contains("get_param") && line.contains(&format!("\"{key}\"")))
+                .filter(|(_, line)| {
+                    line.contains("get_param") && line.contains(&format!("\"{key}\""))
+                })
                 .map(|(at, _)| at)
                 .collect();
             assert!(!reads.is_empty(), "{provider} reads {key}");
@@ -680,28 +736,37 @@ mod tests {
                     let keys = keys.clone();
                     let saved = saved.clone();
                     async move {
-                        with_candidate_profile_config(provider, Some(&saved), typed, &keys, true, async {
-                            let model = crate::model::ModelConfig::new_or_fail("gpt-4o");
-                            match provider {
-                                "openai" => format!(
-                                    "{:?}",
-                                    super::super::openai::OpenAiProvider::from_env(model).await.unwrap()
-                                ),
-                                _ => format!(
-                                    "{:?}",
-                                    super::super::azure::AzureProvider::from_env(model).await.unwrap()
-                                ),
-                            }
-                        })
+                        with_candidate_profile_config(
+                            provider,
+                            Some(&saved),
+                            typed,
+                            &keys,
+                            true,
+                            async {
+                                let model = crate::model::ModelConfig::new_or_fail("gpt-4o");
+                                match provider {
+                                    "openai" => format!(
+                                        "{:?}",
+                                        super::super::openai::OpenAiProvider::from_env(model)
+                                            .await
+                                            .unwrap()
+                                    ),
+                                    _ => format!(
+                                        "{:?}",
+                                        super::super::azure::AzureProvider::from_env(model)
+                                            .await
+                                            .unwrap()
+                                    ),
+                                }
+                            },
+                        )
                         .await
                         .unwrap()
                     }
                 };
                 let unset = build(BTreeMap::new()).await;
-                let with_default = build(
-                    [(field.key.clone(), field.default.clone().unwrap())].into(),
-                )
-                .await;
+                let with_default =
+                    build([(field.key.clone(), field.default.clone().unwrap())].into()).await;
                 assert_eq!(unset, with_default, "{provider} {}", field.key);
             }
             delete_profile(&saved).unwrap();

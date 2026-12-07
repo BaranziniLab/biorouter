@@ -172,7 +172,11 @@ pub fn name_main_account_notice(provider: &str, error: &ProviderError, notice: S
         return notice;
     };
     let label = super::provider_profiles::account_display_name(&display, &name);
-    notice.replacen(details.as_str(), &super::profiled_provider::named_details(&label, details), 1)
+    notice.replacen(
+        details.as_str(),
+        &super::profiled_provider::named_details(&label, details),
+        1,
+    )
 }
 
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
@@ -1757,8 +1761,14 @@ pub(crate) mod tests {
             named.contains(&format!("{base} (Notice Test): You've hit your limit")),
             "{named}"
         );
-        assert_eq!(server, notice, "an error about the request is not about the account");
-        assert_eq!(account, notice, "an account's error is named by ProfiledProvider");
+        assert_eq!(
+            server, notice,
+            "an error about the request is not about the account"
+        );
+        assert_eq!(
+            account, notice,
+            "an account's error is named by ProfiledProvider"
+        );
         assert_eq!(registered_display("venice").await, base);
     }
 }
