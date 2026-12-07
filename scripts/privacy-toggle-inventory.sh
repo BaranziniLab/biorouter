@@ -142,7 +142,7 @@ $second_predicate"
 writers=$(scan 'set_privacy_tiers_enabled[(]' | grep -v 'privacy_toggle\.rs')
 writer_n=$(printf '%s\n' "$writers" | grep -c . )
 if [ "$writer_n" -eq 2 ]; then
-  ok "exactly two writers — the startup load and /config/upsert's gated arm"
+  ok "exactly two writers: the startup load and master_switch::apply, the body of /config/upsert's gated arm"
 else
   fail "expected 2 writers of the toggle, found $writer_n:
 $writers"
@@ -179,15 +179,14 @@ crates/biorouter-mcp/src/knowledge/tier.rs	assert_reachable
 crates/biorouter-mcp/src/knowledge/tier.rs	raise_unlocked
 crates/biorouter-server/src/routes/agent.rs	agent_add_extension
 crates/biorouter-server/src/routes/agent.rs	bind_chat_provider
-crates/biorouter-server/src/routes/config_management.rs	remove_config
 crates/biorouter-server/src/routes/config_management.rs	set_config_provider
-crates/biorouter-server/src/routes/config_management.rs	upsert_config
 crates/biorouter/src/agents/subagent_tool.rs	apply_settings_overrides
 crates/biorouter/src/knowledge/conversation_ingest.rs	readable
 crates/biorouter/src/privacy/alt_provider.rs	assert_alt_provider_allowed
 crates/biorouter/src/privacy/capability.rs	sample
 crates/biorouter/src/session/chat_history_search.rs	filters_private_sessions
 crates/biorouter/src/session/session_manager.rs	bind_provider_if_allowed
+crates/biorouter/src/settings/write_gate.rs	config_guard_refusal
 ROWS
 }
 # `agent.rs`'s four, in their own block because they are the ones the plan's
