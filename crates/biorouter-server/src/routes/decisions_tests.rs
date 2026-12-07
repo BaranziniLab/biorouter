@@ -280,7 +280,9 @@ impl DecisionModel for FakeModel {
         self.entry.affiliation
     }
     fn caps(&self) -> DecisionCaps {
+        // A local fake reads images, as Clef does; a hosted one reads none.
         DecisionCaps {
+            max_images: if self.entry.local { 4 } else { 0 },
             kinds: self.entry.kinds.clone(),
             max_questions: 64,
             context_tokens: self.entry.context_tokens,
@@ -1386,6 +1388,7 @@ fn row(
         DecisionOutcome::Failed
     };
     DecisionLogEntry {
+        image_sizes: Vec::new(),
         session_id: Some(session_id.to_string()),
         origin,
         origin_id: Some(origin_id.to_string()),
@@ -1733,6 +1736,110 @@ async fn an_adhoc_decision_in_a_chat_is_gated_checked_against_its_tier_and_logge
         answer["note"].is_null(),
         "a private chat's log stays at private reach, and the model is local: {body}"
     );
+}
+
+/// Images take the decide route's gates as text does: a private chat's
+/// images are refused to an unreachable caller with the reach gate's text, and
+/// to a public model by Gate H, with nothing sent. The daemon never fetches an
+/// image, so a web address or a file path in `images` is refused, and images
+/// go with one state, never with chunks. The log keeps their sizes only.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn images_take_the_decide_routes_gates() {
+    install_test_user_action_key();
+    let state = AppState::new().await.unwrap();
+    let fake = fake();
+    let private = seed(&state, SessionClassification::Private).await;
+    // A 1 by 1 PNG.
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    let ask = |session_id: Option<&str>, model: Option<&str>, images: Value| {
+        let mut body = json!({
+            "questions": { "has_ms": yes_no(Some(0.75)) },
+            "context": { "text": "Neuro f/u." },
+            "images": images,
+        });
+        if let Some(session_id) = session_id {
+            body["sessionId"] = json!(session_id);
+        }
+        if let Some(model) = model {
+            body["model"] = json!({ "provider": "test_decision", "model": model });
+        }
+        body
+    };
+
+    // A private chat, a caller with no proof: the reach gate's text.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), None, json!([png]))),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body, SESSION_OUT_OF_REACH);
+
+    // A private chat, the person, a public model: Gate H.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), Some("cloud-checker"), json!([png]))),
+        &[PROOF],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_ne!(body, SESSION_OUT_OF_REACH, "this is Gate H: {body}");
+    assert!(body.contains("cloud-checker"), "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing was sent");
+
+    // Never fetched: a web address, a file path, and images with chunks.
+    for images in [
+        json!(["https://example.org/scan.png"]),
+        json!(["/etc/hosts"]),
+    ] {
+        let (status, body) = send(
+            fake.app(&state),
+            "POST",
+            "/decisions/decide",
+            Some(ask(None, Some("local-checker"), images)),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("data URL"), "{body}");
+    }
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(json!({
+            "questions": { "has_ms": yes_no(None) },
+            "chunks": [{ "id": "a", "context": { "text": "a" } }],
+            "images": [png],
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing was sent");
+
+    // The person, a local model that reads images: answered, and the log
+    // keeps the image's size, not its bytes.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), Some("local-checker"), json!([png]))),
+        &[PROOF],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    let log = fake.log.0.lock().unwrap();
+    let last = log.last().expect("the decision was logged");
+    assert_eq!(last.image_sizes.len(), 1);
+    assert!(last.image_sizes[0] > 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3146,8 +3253,9 @@ async fn the_install_route_refuses_an_unlisted_model() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(
         body,
-        "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b and \
-         clef-flash:latest; pull any other with `ollama pull llama3.1:8b`."
+        "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b, \
+         clef-flash:latest, clef-flash-9b and clef-27b; pull any other with `ollama pull \
+         llama3.1:8b`."
     );
     let (status, body) = send(
         app,

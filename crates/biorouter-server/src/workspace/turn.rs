@@ -4808,6 +4808,7 @@ mod tests {
         }
         fn caps(&self) -> biorouter::decision::model::DecisionCaps {
             biorouter::decision::model::DecisionCaps {
+                max_images: 0,
                 kinds: vec![biorouter::decision::types::DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 4_096,

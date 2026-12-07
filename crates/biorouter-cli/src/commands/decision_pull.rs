@@ -1,5 +1,6 @@
 //! `biorouter models decision pull [MODEL]`: install a decision model into the
-//! Ollama on this computer.
+//! Ollama on this computer, or for a Clef entry (`clef-flash-9b`, `clef-27b`),
+//! onto the bundled Llama Server's decision instance.
 //!
 //! A private chat may be read only by a decision model that runs on this
 //! computer, so a computer with none gives a private chat no monitors, gates
@@ -203,11 +204,35 @@ where
     Out: Write,
     Err: Write,
 {
-    let (model, base) = install::preflight(base, name)
-        .await
-        .map_err(|refusal| anyhow!("{}", refusal.message))?;
-    let mut report = start(model.name);
-    let pulled = install::pull(&base, model.name, |progress| report.progress(&progress)).await;
+    let llama_server = install::installable(name)
+        .filter(|model| model.runtime == install::InstallRuntime::LlamaServer)
+        .and_then(|model| biorouter::providers::llamacpp::decision_catalog_entry(model.name));
+    let (report, pulled) = if let Some(catalog) = llama_server {
+        // A Clef entry: the bundled Llama Server's decision instance downloads
+        // it and checks every file against its pinned SHA-256. No Ollama.
+        if biorouter::providers::llamacpp_sidecar::find_binary().is_none() {
+            return Err(anyhow!(
+                "Llama Server is not part of this install. It ships with the Biorouter desktop \
+                 app; on a command-line install, set BIOROUTER_LLAMACPP_BIN to a llama-server \
+                 binary."
+            ));
+        }
+        let mut report = start(catalog.name);
+        let pulled = install::install_on_llama_server(
+            catalog,
+            install::LLAMA_SERVER_INSTALL_IDLE,
+            |progress| report.progress(&progress),
+        )
+        .await;
+        (report, pulled)
+    } else {
+        let (model, base) = install::preflight(base, name)
+            .await
+            .map_err(|refusal| anyhow!("{}", refusal.message))?;
+        let mut report = start(model.name);
+        let pulled = install::pull(&base, model.name, |progress| report.progress(&progress)).await;
+        (report, pulled)
+    };
     match pulled {
         Ok(entry) => {
             report.done(&entry);

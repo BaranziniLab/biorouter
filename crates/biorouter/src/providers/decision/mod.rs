@@ -29,14 +29,18 @@
 pub mod catalog;
 pub mod chat;
 pub mod install;
+pub mod llama_server;
 pub mod logprob;
 pub mod system_one;
 pub mod verbalized;
 
-pub use catalog::{ConfiguredDecisionModels, BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER};
+pub use catalog::{
+    ConfiguredDecisionModels, BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER,
+    OLLAMA_DECISION_PROVIDER,
+};
 pub use chat::{
     is_decision_chat_provider, BasetenDecisionChatProvider, DecisionChatProvider,
-    OllamaDecisionChatProvider,
+    LlamaServerDecisionChatProvider, OllamaDecisionChatProvider,
 };
 pub use install::{
     installer, DecisionInstallSnapshot, DecisionInstaller, InstallJob, InstallOffer,

@@ -81,6 +81,7 @@ impl DecisionModel for FakeModel {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: vec![DecisionKindTag::Binary],
             max_questions: 8,
             context_tokens: 16_384,

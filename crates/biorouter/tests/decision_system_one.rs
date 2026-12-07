@@ -190,6 +190,7 @@ async fn baseten_gets_every_question_in_one_request_and_the_whole_distribution_c
             None,
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: questions(),
                 context: DecisionContext::Text(NOTE.into()),
             },
@@ -306,6 +307,7 @@ async fn ollama_needs_no_key_keeps_the_model_loaded_and_is_private_on_loopback()
             Some(&chat),
             Some(&DecisionModelRef::new("ollama_decision", "tev1:0.8b")),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: asked,
                 context: DecisionContext::Text(NOTE.into()),
             },
@@ -342,6 +344,7 @@ async fn scalar_text_is_sent_wrapped() {
             None,
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: asked,
                 context: DecisionContext::Text("42".into()),
             },
@@ -371,6 +374,7 @@ async fn an_answer_of_the_wrong_type_is_refused_not_guessed() {
             None,
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: asked,
                 context: DecisionContext::Text(NOTE.into()),
             },
@@ -586,6 +590,7 @@ async fn an_error_body_is_never_echoed_but_its_error_type_is_kept() {
             None,
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: asked,
                 context: DecisionContext::Text("SYNTHETIC_SENSITIVE_STATE_SENTINEL".into()),
             },
@@ -633,6 +638,7 @@ async fn a_rate_limit_is_retried() {
             None,
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: asked,
                 context: DecisionContext::Text(NOTE.into()),
             },
@@ -914,6 +920,7 @@ fn one_question(context: &str) -> DecisionRequest {
     let mut asked = questions();
     asked.truncate(1);
     DecisionRequest {
+        images: Vec::new(),
         questions: asked,
         context: DecisionContext::Text(context.into()),
     }
@@ -1229,6 +1236,7 @@ async fn an_answer_naming_an_outcome_the_question_lacks_is_refused() {
                 None,
                 Some(&DecisionModelRef::new("baseten_decision", JOEY)),
                 &DecisionRequest {
+                    images: Vec::new(),
                     questions: asked,
                     context: DecisionContext::Text(NOTE.into()),
                 },
@@ -1438,4 +1446,147 @@ async fn a_model_that_states_no_window_takes_the_loaded_one_or_a_capped_default(
     let facts = ollama_facts(&base, "loaded:latest").await.unwrap().unwrap();
     assert_eq!(facts.context_tokens, 4_096);
     forget_discovery();
+}
+
+// ─── Llama Server's decision instance (`llamacpp_decision`) ───
+
+const SENTINEL: &str = "SYNTHETIC_SENSITIVE_STATE_SENTINEL";
+/// A 1 by 1 PNG.
+const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+
+/// The adapter for Clef-Flash 9B on the mock server's port, with `key`.
+fn llama_server(server: &MockServer, key: &str) -> SystemOneAdapter {
+    let port = Url::parse(&server.uri()).unwrap().port().unwrap();
+    let catalog = biorouter::providers::llamacpp::decision_catalog_entry("clef-flash-9b")
+        .expect("a catalog entry");
+    let entry = biorouter::providers::decision::llama_server::llama_server_entry(catalog);
+    assert_eq!(entry.tier, ProviderTier::Private);
+    SystemOneAdapter::llama_server(port, key.to_string(), entry).expect("an adapter")
+}
+
+/// Each llama-server refusal (b12977's messages, each carrying a sentinel
+/// where the state could be) becomes Biorouter's own sentence; no body text
+/// is echoed.
+#[tokio::test]
+async fn llama_server_errors_become_sentences_without_the_body() {
+    let cases: Vec<(u16, String, &str)> = vec![
+        (
+            500,
+            format!(
+                "input (20000 tokens) is too large to process. {SENTINEL} increase the physical \
+                 batch size (current batch size: 16384)"
+            ),
+            "16384",
+        ),
+        (
+            400,
+            format!("request (20000 tokens) exceeds the available context size (16384 tokens) {SENTINEL}"),
+            "16384",
+        ),
+        (
+            400,
+            format!("the question and its options (900 tokens) are too large to process {SENTINEL}"),
+            "too long",
+        ),
+        (
+            501,
+            format!("This model is not a decision model {SENTINEL}"),
+            "not a decision model",
+        ),
+        (
+            501,
+            format!("This server does not support image input for decisions {SENTINEL}"),
+            "cannot read images",
+        ),
+        (401, format!("Invalid API Key {SENTINEL}"), "HTTP 401"),
+    ];
+    for (status, message, expected) in cases {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/systemone"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(json!({
+                "error": {"code": status, "message": message, "type": "server_error"}
+            })))
+            .mount(&server)
+            .await;
+        let err = llama_server(&server, "k")
+            .decide(&one_question(NOTE))
+            .await
+            .expect_err("refused");
+        let text = err.to_string();
+        assert!(!text.contains(SENTINEL), "{status}: {text}");
+        assert!(text.contains(expected), "{status}: {text}");
+    }
+}
+
+/// Images go as `files`, before the state, with the instance's key; a request
+/// without images sends no `files`.
+#[tokio::test]
+async fn llama_server_sends_images_as_files_before_the_state() {
+    let server = MockServer::start().await;
+    let bodies = Arc::new(Mutex::new(Vec::<String>::new()));
+    let seen = Arc::clone(&bodies);
+    Mock::given(method("POST"))
+        .and(path("/v1/systemone"))
+        .and(header("authorization", "Bearer the-key"))
+        .respond_with(move |request: &Request| {
+            seen.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&request.body).into_owned());
+            ResponseTemplate::new(200).set_body_json(json!({
+                "model": "clef-flash-9b",
+                "answers": {"has_ms": {"type": "noul", "noul": 0.98}},
+                "usage": {"input_tokens": 300, "output_tokens": 1}
+            }))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    let adapter = llama_server(&server, "the-key");
+    let mut request = one_question(NOTE);
+    request.images = vec![PNG.to_string()];
+    adapter.decide(&request).await.expect("a decision");
+    adapter
+        .decide(&one_question(NOTE))
+        .await
+        .expect("a decision");
+    let bodies = bodies.lock().unwrap();
+    let with = &bodies[0];
+    let files = with.find("\"files\"").expect("images are sent as files");
+    let state = with.find("\"state\"").expect("a state");
+    assert!(files < state, "{with}");
+    assert!(with.contains(PNG), "{with}");
+    assert!(!bodies[1].contains("\"files\""), "{}", bodies[1]);
+}
+
+/// llama-server takes a score of 2 to 10 levels, so a one-level score is
+/// refused before sending.
+#[tokio::test]
+async fn llama_server_refuses_a_one_level_score_before_sending() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/v1/systemone"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let request = DecisionRequest {
+        images: Vec::new(),
+        questions: IndexMap::from([(
+            "rating".to_string(),
+            Question {
+                instructions: "How good?".into(),
+                kind: DecisionKind::Score {
+                    levels: vec!["Only".into()],
+                },
+                threshold: None,
+            },
+        )]),
+        context: DecisionContext::Text(NOTE.into()),
+    };
+    let err = llama_server(&server, "k")
+        .decide(&request)
+        .await
+        .expect_err("refused before sending");
+    assert!(err.to_string().contains("2 to 10 levels"), "{err}");
 }

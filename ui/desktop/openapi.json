@@ -18935,6 +18935,13 @@
             ],
             "nullable": true
           },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Images the questions are about, with `context` only: `data:` URLs\n(PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon\nnever fetches an image, so a web address or a file path is refused. A\nmodel without an image projector refuses them before anything is sent."
+          },
           "model": {
             "allOf": [
               {
@@ -19247,6 +19254,15 @@
           }
         }
       },
+      "DecisionFilesState": {
+        "type": "string",
+        "description": "Whether an entry's files are on this computer.",
+        "enum": [
+          "not_downloaded",
+          "partial",
+          "downloaded"
+        ]
+      },
       "DecisionInstallJob": {
         "type": "object",
         "description": "The install that is running, or the last one, which is kept until the\nnext one starts.",
@@ -19293,11 +19309,19 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,\n`tev1:0.8b`.",
+            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`,\n`clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.",
             "nullable": true
           }
         },
         "additionalProperties": false
+      },
+      "DecisionInstallRuntime": {
+        "type": "string",
+        "description": "What an offered decision model runs on.",
+        "enum": [
+          "ollama",
+          "llama_server"
+        ]
       },
       "DecisionInstallState": {
         "type": "string",
@@ -19334,6 +19358,23 @@
           },
           "ollama": {
             "$ref": "#/components/schemas/OllamaPlaceInfo"
+          }
+        }
+      },
+      "DecisionInstallSuitability": {
+        "type": "object",
+        "description": "How a Llama Server decision model fits this computer, beside the local\nchat model it runs with.",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "One sentence to show on the row."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DecisionSuitability"
           }
         }
       },
@@ -19457,7 +19498,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           },
           "tier": {
             "$ref": "#/components/schemas/ProviderTier"
@@ -19490,7 +19531,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           }
         },
         "additionalProperties": false
@@ -19821,6 +19862,54 @@
           }
         ],
         "description": "`PUT /sessions/{id}/decision-settings`'s body: the settings record, and the\nperson's confirmation of a lowering beside it."
+      },
+      "DecisionSidecarStatus": {
+        "type": "object",
+        "description": "What the decision instance is doing, for `/llamacpp/status` and the\nModels page.",
+        "required": [
+          "state",
+          "downloading",
+          "build"
+        ],
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "The last log line, or why it stopped.",
+            "nullable": true
+          },
+          "downloading": {
+            "type": "boolean",
+            "description": "True while it downloads the model's files."
+          },
+          "model": {
+            "type": "string",
+            "description": "The decision model it serves or is starting.",
+            "nullable": true
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/SidecarState"
+          }
+        }
+      },
+      "DecisionSuitability": {
+        "type": "string",
+        "description": "How well `entry` fits this computer, with the chat model it runs beside.",
+        "enum": [
+          "suitable",
+          "above_recommendation",
+          "below_minimum",
+          "cpu_only",
+          "unknown_resources"
+        ]
       },
       "DecisionTurnMarker": {
         "type": "object",
@@ -24275,14 +24364,16 @@
       },
       "InstallableDecisionModelInfo": {
         "type": "object",
-        "description": "One decision model Biorouter installs into the Ollama on this computer.",
+        "description": "One decision model Biorouter installs on this computer.",
         "required": [
           "model",
           "displayName",
           "approxSize",
           "note",
           "isDefault",
-          "installed"
+          "installed",
+          "runtime",
+          "readsImages"
         ],
         "properties": {
           "approxSize": {
@@ -24294,7 +24385,7 @@
           },
           "installed": {
             "type": "boolean",
-            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads. Never asked of an Ollama elsewhere."
+            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads, or for a Llama Server entry, every file on\ndisk. Never asked of an Ollama elsewhere."
           },
           "isDefault": {
             "type": "boolean",
@@ -24307,6 +24398,21 @@
           "note": {
             "type": "string",
             "description": "One phrase on what it is for."
+          },
+          "readsImages": {
+            "type": "boolean",
+            "description": "Whether it reads images (a Llama Server entry with its projector)."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/DecisionInstallRuntime"
+          },
+          "suitability": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DecisionInstallSuitability"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -25010,6 +25116,94 @@
           }
         }
       },
+      "LlamaCppDecisionModel": {
+        "type": "object",
+        "description": "One local decision model (Clef) on the decision instance.",
+        "required": [
+          "name",
+          "displayName",
+          "description",
+          "downloadSize",
+          "totalBytes",
+          "downloadedBytes",
+          "files",
+          "readsImages",
+          "maxImages",
+          "window",
+          "suitabilityStatus",
+          "suitabilityMessage"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "downloadSize": {
+            "type": "string"
+          },
+          "downloadedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk, partial downloads included.",
+            "minimum": 0
+          },
+          "fileWarning": {
+            "type": "string",
+            "description": "Set when a file was found not to match its published digest: the row\noffers Download again.",
+            "nullable": true
+          },
+          "files": {
+            "$ref": "#/components/schemas/DecisionFilesState"
+          },
+          "maxImages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "readsImages": {
+            "type": "boolean"
+          },
+          "suitabilityMessage": {
+            "type": "string"
+          },
+          "suitabilityStatus": {
+            "$ref": "#/components/schemas/DecisionSuitability"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Model and projector, in bytes.",
+            "minimum": 0
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LlamaCppDecisionStatus": {
+        "type": "object",
+        "description": "The decision instance of Llama Server and its catalog.",
+        "required": [
+          "sidecar",
+          "catalog"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LlamaCppDecisionModel"
+            }
+          },
+          "sidecar": {
+            "$ref": "#/components/schemas/DecisionSidecarStatus"
+          }
+        }
+      },
       "LlamaCppDeleteRequest": {
         "type": "object",
         "required": [
@@ -25018,7 +25212,7 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), or raw Hugging Face spec."
+            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), raw Hugging Face spec, or a local decision model\n(`clef-27b`, `clef-flash-9b`), whose model file and projector are\ndeleted."
           }
         }
       },
@@ -25117,6 +25311,11 @@
           "family": {
             "type": "string"
           },
+          "file_warning": {
+            "type": "string",
+            "description": "Set when the file on disk does not match the published one: it still\nworks, and Download again replaces it.",
+            "nullable": true
+          },
           "hf_spec": {
             "type": "string"
           },
@@ -25170,7 +25369,8 @@
         "required": [
           "sidecar",
           "catalog",
-          "system"
+          "system",
+          "decision"
         ],
         "properties": {
           "catalog": {
@@ -25178,6 +25378,9 @@
             "items": {
               "$ref": "#/components/schemas/LlamaCppModel"
             }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/LlamaCppDecisionStatus"
           },
           "sidecar": {
             "$ref": "#/components/schemas/SidecarStatus"

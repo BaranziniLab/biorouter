@@ -3280,6 +3280,7 @@ pub(crate) fn fit_state_to_window(
     let allowed = context_tokens.saturating_sub(context_margin(context_tokens));
     for _ in 0..GATE_FIT_ROUNDS {
         let tokens = estimate_tokens_now(&DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(text.clone()),
         });
@@ -3288,6 +3289,7 @@ pub(crate) fn fit_state_to_window(
             break;
         }
         let state_tokens = estimate_tokens_now(&DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::new(),
             context: DecisionContext::Text(text.clone()),
         });
@@ -3416,6 +3418,7 @@ async fn ask_decision_model(
     let questions = gate_questions(gate);
     let state = fit_gate_state(service, session, gate.model.as_ref(), &questions, state).await;
     let request = DecisionRequest {
+        images: Vec::new(),
         questions,
         context: DecisionContext::Text(state),
     };
@@ -8257,6 +8260,7 @@ mod tests {
         let state_text = gate_state_text(phase, &agents);
         let fits = |text: &str| {
             let request = DecisionRequest {
+                images: Vec::new(),
                 questions: questions.clone(),
                 context: DecisionContext::Text(text.to_string()),
             };

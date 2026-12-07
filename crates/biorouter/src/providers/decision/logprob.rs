@@ -578,6 +578,7 @@ impl DecisionModel for LogprobAdapter {
 
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: self.entry.kinds.clone(),
             max_questions: MAX_QUESTIONS,
             context_tokens: self.entry.context_tokens,

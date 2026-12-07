@@ -561,6 +561,9 @@ pub struct DecisionLogEntry {
     /// content; for an ad hoc decision it is whatever the caller sent.
     pub context: DecisionContext,
     pub context_bytes: usize,
+    /// The decoded size of each image the request carried, in order. The
+    /// log keeps the count and these sizes, never the images.
+    pub image_sizes: Vec<usize>,
     pub outcome: DecisionOutcome,
     pub decisions: Vec<Decision>,
     pub error: Option<String>,
@@ -1095,6 +1098,7 @@ impl DecisionService {
         held.sort_by_key(|(index, _)| *index);
         let ids: Vec<&str> = held.iter().map(|(_, id)| id.as_str()).collect();
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: batch.questions.clone(),
             context: DecisionContext::Text(unsent_partway_text(total, &ids)),
         };
@@ -1135,6 +1139,7 @@ impl DecisionService {
             };
         }
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: batch.questions.clone(),
             context: chunk.context,
         };
@@ -1525,12 +1530,22 @@ impl DecisionService {
             .lock()
             .map(|warm| warm.contains(&model.model_ref().label()))
             .unwrap_or(false);
+        // A model that needs longer than the defaults says so (a local Clef
+        // prefilling a 16k-token state); a test's own deadlines still win.
+        let (warm_floor, first_floor) = if self.remote_timeout.is_some() {
+            (Duration::ZERO, Duration::ZERO)
+        } else {
+            model
+                .minimum_timeouts()
+                .unwrap_or((Duration::ZERO, Duration::ZERO))
+        };
         if warm {
-            remote
+            remote.max(warm_floor)
         } else {
             self.local_first_timeout
                 .unwrap_or(DEFAULT_LOCAL_FIRST_TIMEOUT)
                 .max(remote)
+                .max(first_floor)
         }
     }
 
@@ -1600,6 +1615,7 @@ impl DecisionService {
             };
         let session = attempt.session;
         let entry = DecisionLogEntry {
+            image_sizes: request.image_sizes(),
             session_id: session.map(|s| s.session_id.clone()),
             origin: session.map(|s| s.origin).unwrap_or_default(),
             origin_id: session.and_then(|s| s.origin_id.clone()),
@@ -1627,7 +1643,7 @@ impl DecisionService {
     }
 
     /// What is checked before one request is sent: the kinds, privacy as it
-    /// stands now, and the size.
+    /// stands now, the images, and the size.
     async fn preflight(
         &self,
         model: &dyn DecisionModel,
@@ -1638,6 +1654,15 @@ impl DecisionService {
         self.check_kinds(model, caps, &request.questions)?;
         if let Some(session) = attempt.session {
             self.check_privacy(session, model, attempt.source).await?;
+        }
+        // More images than the model reads: refused here, never sent. After
+        // privacy, so a chat's images meet the same gate its text does first.
+        if let Some(refusal) = crate::providers::decision::system_one::image_refusal(
+            &model.display_name(),
+            caps,
+            request,
+        ) {
+            return Err(refusal);
         }
         check_size(model, caps, request, attempt.chunk_id).await
     }
@@ -1796,6 +1821,7 @@ impl DecisionService {
         error: &DecisionError,
     ) {
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(unsent_batch_text(chunk_ids)),
         };
@@ -1838,6 +1864,7 @@ impl DecisionService {
             DecisionOutcome::Error
         };
         let entry = DecisionLogEntry {
+            image_sizes: request.image_sizes(),
             session_id: session.map(|s| s.session_id.clone()),
             origin: session.map(|s| s.origin).unwrap_or_default(),
             origin_id: session.and_then(|s| s.origin_id.clone()),
@@ -2042,6 +2069,7 @@ impl DecisionService {
         let mut split = WindowSplit::default();
         for (place, chunk) in chunks {
             let request = DecisionRequest {
+                images: Vec::new(),
                 questions: questions.clone(),
                 context: chunk.context.clone(),
             };
@@ -2237,11 +2265,12 @@ fn kind_in_words(tag: super::types::DecisionKindTag) -> &'static str {
 /// A decision provider as a refusal says it: "Baseten", "Ollama", else its id.
 fn provider_in_words(provider: &str) -> String {
     use crate::providers::decision::catalog::{
-        BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+        BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
     };
     match provider {
         BASETEN_DECISION_PROVIDER => "Baseten".to_string(),
         OLLAMA_DECISION_PROVIDER => "Ollama".to_string(),
+        LLAMACPP_DECISION_PROVIDER => "Llama Server".to_string(),
         other => other.to_string(),
     }
 }
@@ -2523,6 +2552,7 @@ impl LateAnswer {
             }
         }
         let entry = DecisionLogEntry {
+            image_sizes: self.request.image_sizes(),
             session_id: Some(session_id),
             origin: self.origin,
             origin_id: self.origin_id,
@@ -2776,6 +2806,14 @@ async fn raw_tokens(request: &DecisionRequest) -> usize {
         // the context budget uses, which errs low, so the margin below matters.
         Err(_) => crate::context_budget::estimate_tokens(&text),
     }) + extra_digit_tokens(&text)
+        + image_tokens(request)
+}
+
+/// What a request's images are taken to cost in the window, at
+/// [`crate::decision::types::DECISION_IMAGE_TOKENS`] each, so an image never
+/// pushes a request past the server's single micro-batch.
+fn image_tokens(request: &DecisionRequest) -> usize {
+    request.images.len() * crate::decision::types::DECISION_IMAGE_TOKENS
 }
 
 /// [`estimate_tokens`] without waiting, for fitting a state while a lock is
@@ -2787,7 +2825,8 @@ pub(crate) fn estimate_tokens_now(request: &DecisionRequest) -> usize {
     let raw = match LOADED_COUNTER.get() {
         Some(counter) => counter.count_tokens(&text),
         None => text.chars().count().div_ceil(3),
-    } + extra_digit_tokens(&text);
+    } + extra_digit_tokens(&text)
+        + image_tokens(request);
     with_margin(raw, request.questions.len())
 }
 
@@ -2908,6 +2947,7 @@ fn text_room(context_tokens: usize, questions: usize) -> usize {
 async fn text_tokens_and_room(request: &DecisionRequest, context_tokens: usize) -> (usize, usize) {
     let total = raw_tokens(request).await;
     let questions_only = raw_tokens(&DecisionRequest {
+        images: Vec::new(),
         questions: request.questions.clone(),
         context: DecisionContext::Text(String::new()),
     })
@@ -3068,6 +3108,7 @@ pub fn fit_text_to_window(
     let allowed = context_tokens.saturating_sub(context_margin(context_tokens));
     let estimate = |text: &str| {
         estimate_tokens_now(&DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(text.to_string()),
         })
@@ -3195,6 +3236,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: self.entry.kinds.clone(),
                 max_questions: 64,
                 context_tokens: self.entry.context_tokens,
@@ -3338,6 +3380,7 @@ mod tests {
 
     fn request(text: &str, threshold: Option<Threshold>) -> DecisionRequest {
         DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "done".to_string(),
                 Question {
@@ -4409,6 +4452,7 @@ mod tests {
             }
             fn caps(&self) -> DecisionCaps {
                 DecisionCaps {
+                    max_images: 0,
                     kinds: self.0.kinds.clone(),
                     max_questions: 64,
                     context_tokens: self.0.context_tokens,
@@ -4627,6 +4671,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: self.entry.kinds.clone(),
                 max_questions: 64,
                 context_tokens: self.entry.context_tokens,
@@ -5159,6 +5204,7 @@ mod tests {
             }
             fn caps(&self) -> DecisionCaps {
                 DecisionCaps {
+                    max_images: 0,
                     kinds: self.0.kinds.clone(),
                     max_questions: 64,
                     context_tokens: self.0.context_tokens,
@@ -5589,6 +5635,7 @@ mod tests {
         });
         let (svc, _) = service(Vec::new(), Duration::ZERO);
         let choice = |n: usize| DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "kind".to_string(),
                 Question {
@@ -5800,6 +5847,7 @@ mod tests {
         let fitted = fit_text_to_window(&dense, 2_048, &questions);
         assert!(fitted.len() < dense.len() && dense.starts_with(&fitted));
         let fitted_request = DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(fitted),
         };

@@ -296,7 +296,7 @@ impl KeyMap {
         let family = match base {
             "aws_bedrock" | "sagemaker_tgi" => upper.starts_with("AWS_"),
             "ollama" | "ollama_decision" => upper.starts_with("OLLAMA_"),
-            "llamacpp" => upper.starts_with("LLAMACPP_"),
+            "llamacpp" | "llamacpp_decision" => upper.starts_with("LLAMACPP_"),
             "baseten_decision" => upper.starts_with("BASETEN_"),
             // The gateway settings the providers read (`VERSA_AZURE_ENDPOINT`,
             // `VERSA_BEDROCK_REGION` and the rest), which their registry

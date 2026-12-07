@@ -47,6 +47,15 @@ use super::system_one::{
 
 pub const BASETEN_DECISION_PROVIDER: &str = "baseten_decision";
 pub const OLLAMA_DECISION_PROVIDER: &str = "ollama_decision";
+/// A local Clef model on the decision instance of the bundled Llama Server.
+/// Always this computer's own server on loopback, so always Private.
+pub const LLAMACPP_DECISION_PROVIDER: &str = "llamacpp_decision";
+/// Every decision provider id, in the order a listing ranks them.
+pub const DECISION_PROVIDERS: [&str; 3] = [
+    LLAMACPP_DECISION_PROVIDER,
+    OLLAMA_DECISION_PROVIDER,
+    BASETEN_DECISION_PROVIDER,
+];
 /// The id prefix Baseten's catalog gives its decision models.
 pub const DECISION_MODEL_PREFIX: &str = "decision-models/";
 /// Every Baseten decision model's window: the prompt length Baseten's System
@@ -112,7 +121,7 @@ pub const BASETEN_DECISION_MODELS: &[KnownDecisionModel] = &[
     },
 ];
 
-const ALL_KINDS: [DecisionKindTag; 3] = [
+pub(crate) const ALL_KINDS: [DecisionKindTag; 3] = [
     DecisionKindTag::Binary,
     DecisionKindTag::Choice,
     DecisionKindTag::Score,
@@ -731,7 +740,7 @@ pub struct ConfiguredDecisionModels;
 #[async_trait]
 impl DecisionModelSource for ConfiguredDecisionModels {
     async fn list(&self) -> Vec<DecisionModelEntry> {
-        let mut entries = Vec::new();
+        let mut entries = super::llama_server::downloaded_entries();
         if let Ok(base) = ollama_base_url() {
             entries.extend(discover_ollama(&base).await);
         }
@@ -765,9 +774,12 @@ impl DecisionModelSource for ConfiguredDecisionModels {
                 }
                 open_ollama(&base, wanted, &facts)
             }
+            LLAMACPP_DECISION_PROVIDER => Ok(Arc::new(
+                super::llama_server::LlamaServerDecisionModel::open(wanted)?,
+            )),
             other => Err(DecisionError::NoModel(format!(
-                "`{other}` is not a decision model provider. Use `{BASETEN_DECISION_PROVIDER}` or \
-                 `{OLLAMA_DECISION_PROVIDER}`."
+                "`{other}` is not a decision model provider. Use `{LLAMACPP_DECISION_PROVIDER}`, \
+                 `{OLLAMA_DECISION_PROVIDER}` or `{BASETEN_DECISION_PROVIDER}`."
             ))),
         }
     }

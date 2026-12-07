@@ -7,7 +7,9 @@ use super::{
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
     databricks::DatabricksProvider,
-    decision::chat::{BasetenDecisionChatProvider, OllamaDecisionChatProvider},
+    decision::chat::{
+        BasetenDecisionChatProvider, LlamaServerDecisionChatProvider, OllamaDecisionChatProvider,
+    },
     gcpvertexai::GcpVertexAIProvider,
     githubcopilot::GithubCopilotProvider,
     google::GoogleProvider,
@@ -115,6 +117,10 @@ fn register_builtin_providers(registry: &mut ProviderRegistry) {
     );
     registry.register::<OllamaDecisionChatProvider, _>(
         |m| Box::pin(OllamaDecisionChatProvider::from_env(m)),
+        false,
+    );
+    registry.register::<LlamaServerDecisionChatProvider, _>(
+        |m| Box::pin(LlamaServerDecisionChatProvider::from_env(m)),
         false,
     );
 }
@@ -637,6 +643,10 @@ pub(crate) mod tests {
                 "Local: `self_hosted_affiliation` on the resolved OLLAMA_HOST, or none for an Ollama cloud tag (decision::chat::declared_axes)",
             ),
             (
+                "llamacpp_decision",
+                "Local: always the bundled decision server on loopback, which ignores LLAMACPP_EXTERNAL_HOST (decision::chat::declared_axes)",
+            ),
+            (
                 "versa_azure",
                 "Institution(ucsf): `ucsf_gateway_affiliation` on the resolved VERSA_AZURE_ENDPOINT",
             ),
@@ -736,6 +746,13 @@ pub(crate) mod tests {
             (
                 "ollama_decision",
                 "private: a self-hosted server on this machine, as ollama; an OLLAMA_HOST off it, or an Ollama cloud tag, demotes the instance, and a remote_host model reads Public when opened, so Gate H refuses it to a private chat",
+            ),
+            // Follows the `llamacpp` ruling above, narrowed: the decision
+            // instance is always the bundled server on loopback and ignores
+            // LLAMACPP_EXTERNAL_HOST, so nothing demotes it.
+            (
+                "llamacpp_decision",
+                "private: the bundled decision server runs on this machine and ignores LLAMACPP_EXTERNAL_HOST, so no setting demotes it",
             ),
             (
                 "versa_azure",
