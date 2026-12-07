@@ -8,7 +8,7 @@ import { historyLineText, readSkillUpdateHistory } from './skillUpdates';
 
 /**
  * Update history, newest first: every change the update engine made or held, one line each,
- * from `<state>/skill-updates/history.jsonl` (`GET /skills/updates/history`). A person whose
+ * from `<state>/skill-updates/updates.jsonl` (`GET /skills/updates/history`). A person whose
  * analysis changed between two runs can see when a skill changed, from what, and why.
  */
 export default function SkillUpdateHistoryDialog({ onClose }: { onClose: () => void }) {

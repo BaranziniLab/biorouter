@@ -99,7 +99,7 @@ Two pools per install id, three each: **routine** backups (an unedited release, 
 
 ## The history
 
-`<state>/skill-updates/history.jsonl`, one JSON object per change: the skill, its registry id, from and to versions and digests, the published digest compared against, the time, the result (`updated`, `adopted`, `adoptedUpdated`, `switched`, `restored`, `kept`, `heldChanged`, `heldNewer`, `waitingForBaam`, `failed`, `retired`, `stopped`, `resumed`), the door, the backup it kept and a reason. A held or failed state is written once per published digest, so the file grows only with real events. Settings shows each skill's latest line in its InfoTip and the whole file under **Update history**.
+`<state>/skill-updates/updates.jsonl`, one JSON object per change: the skill, its registry id, from and to versions and digests, the published digest compared against, the time, the result (`updated`, `adopted`, `adoptedUpdated`, `switched`, `restored`, `kept`, `heldChanged`, `heldNewer`, `waitingForBaam`, `failed`, `retired`, `stopped`, `resumed`), the door, the backup it kept and a reason. A held or failed state is written once per published digest, so the file grows only with real events. Settings shows each skill's latest line in its InfoTip and the whole file under **Update history**. A problem report (the diagnostics bundle) leaves the file out on purpose: the bundle reads one chat and its request logs, the component logs, `config.yaml` and the scheduler's files (`crates/biorouter/src/session/diagnostics.rs`), and this log is machine-wide, so `biorouter skill update --history` prints it when a report needs it.
 
 ## A skill the person changed
 
