@@ -496,7 +496,13 @@ fn golden_rows() -> Vec<Row> {
     cap(&mut rows, "advanced.max_injected_turns", 4, 32, false);
     cap(&mut rows, "advanced.confirmation_timeout", 3600, 7200, true);
     cap(&mut rows, "advanced.tool_max_concurrent", 8, 64, false);
-    cap(&mut rows, "advanced.shell_foreground_timeout", 240, 1200, true);
+    cap(
+        &mut rows,
+        "advanced.shell_foreground_timeout",
+        240,
+        1200,
+        true,
+    );
     cap(&mut rows, "advanced.loop_max_runs", 100, 1000, false);
     cap(&mut rows, "advanced.http_timeout", 1800, 7200, false);
     cap(&mut rows, "advanced.http_connect_timeout", 15, 120, false);

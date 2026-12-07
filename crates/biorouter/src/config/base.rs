@@ -6596,8 +6596,8 @@ mod tests {
         );
 
         let overrides = HashMap::from([(key.to_string(), "from-override".to_string())]);
-        let inside = with_config_overrides(overrides.clone(), async { config.get_param_text(key) })
-            .await;
+        let inside =
+            with_config_overrides(overrides.clone(), async { config.get_param_text(key) }).await;
         assert_eq!(inside.as_deref(), Some("from-override"));
 
         // The environment wins over both, exactly as the old readers had it.

@@ -208,7 +208,9 @@ fn build_ignore(worktree: &Path) -> Gitignore {
     if local.is_file() {
         let _ = builder.add(&local);
     }
-    if let Some(extra) = crate::config::Config::global().get_param_text("BIOROUTER_CHECKPOINT_IGNORE") {
+    if let Some(extra) =
+        crate::config::Config::global().get_param_text("BIOROUTER_CHECKPOINT_IGNORE")
+    {
         for glob in extra
             .split([',', ':'])
             .map(str::trim)
