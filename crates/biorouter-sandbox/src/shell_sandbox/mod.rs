@@ -241,6 +241,9 @@ pub fn run_helper_if_invoked() {
     // there is nothing to intercept here — a deliberate no-op.
 }
 
+/// The setting that turns the shell sandbox on.
+pub const MODE_KEY: &str = "BIOROUTER_SHELL_SANDBOX";
+
 /// The three-valued gate for `BIOROUTER_SHELL_SANDBOX` (BR-69). The default is
 /// [`SandboxMode::Off`] — byte-for-byte BR-64's unsandboxed path — so nothing
 /// changes unless a user opts in.
@@ -272,9 +275,10 @@ impl SandboxMode {
         }
     }
 
-    /// Read the mode from the process environment.
-    pub fn from_env() -> Self {
-        Self::parse(std::env::var("BIOROUTER_SHELL_SANDBOX").ok().as_deref())
+    /// Read the mode: the `BIOROUTER_SHELL_SANDBOX` environment variable when it is set,
+    /// else the setting in `config.yaml` (see [`crate::host_settings`]).
+    pub fn from_settings() -> Self {
+        Self::parse(crate::host_settings::setting_text(MODE_KEY).as_deref())
     }
 
     /// Whether the gate is on at all (`Auto` or `Strict`).

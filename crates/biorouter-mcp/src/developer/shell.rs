@@ -4,6 +4,7 @@ pub use biorouter_sandbox::console::{no_console_window, no_console_window_std};
 pub use biorouter_sandbox::environment::{
     is_daemon_private_env_key, strip_daemon_private_env, strip_daemon_private_env_std,
 };
+use biorouter_sandbox::host_settings::setting_text;
 use biorouter_sandbox::shell_sandbox::{
     self, SandboxMode, SandboxPolicy, SandboxReport, SandboxTier,
 };
@@ -276,12 +277,17 @@ pub(crate) fn env_flag_truthy(value: &str) -> bool {
     )
 }
 
-fn env_truthy(name: &str) -> bool {
-    env::var(name).map(|v| env_flag_truthy(&v)).unwrap_or(false)
+/// Whether setting `name` is on: its environment variable when set, else `config.yaml`
+/// (see [`biorouter_sandbox::host_settings`]).
+fn setting_truthy(name: &str) -> bool {
+    setting_text(name).is_some_and(|v| env_flag_truthy(&v))
 }
 
-/// Env knob for the foreground shell budget (issue #72). Seconds; `0` disables
-/// the watchdog entirely.
+/// The setting that lets sandboxed shell commands reach the network.
+pub const SANDBOX_NETWORK_KEY: &str = "BIOROUTER_SHELL_SANDBOX_NETWORK";
+
+/// The setting for the foreground shell budget (issue #72), in the environment or
+/// `config.yaml`. Seconds; `0` disables the watchdog entirely.
 pub const FOREGROUND_TIMEOUT_ENV: &str = "BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS";
 
 /// Default wall-clock budget for a **foreground** shell command.
@@ -305,7 +311,7 @@ pub const FOREGROUND_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration:
 /// output looked identical to a hung agent.
 pub const FOREGROUND_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Pure core of [`foreground_timeout_from_env`]: `None` (unset) keeps the
+/// Pure core of [`foreground_timeout_from_settings`]: `None` (unset) keeps the
 /// default, `Some("0")` disables the watchdog, anything unparseable keeps the
 /// default rather than silently running unbounded.
 pub(crate) fn parse_foreground_timeout(raw: Option<&str>) -> Option<std::time::Duration> {
@@ -326,11 +332,11 @@ pub(crate) fn parse_foreground_timeout(raw: Option<&str>) -> Option<std::time::D
     }
 }
 
-/// The foreground shell budget this process was started with. Read once, at
-/// `DeveloperServer` construction, so the value cannot change under a running
-/// command.
-pub fn foreground_timeout_from_env() -> Option<std::time::Duration> {
-    parse_foreground_timeout(env::var(FOREGROUND_TIMEOUT_ENV).ok().as_deref())
+/// The foreground shell budget: the environment variable when set, else the setting in
+/// `config.yaml`. Read once, at `DeveloperServer` construction, so the value cannot change
+/// under a running command.
+pub fn foreground_timeout_from_settings() -> Option<std::time::Duration> {
+    parse_foreground_timeout(setting_text(FOREGROUND_TIMEOUT_ENV).as_deref())
 }
 
 /// `1m30s`-style rendering for the durations this module reports to a human and
@@ -356,7 +362,7 @@ fn build_sandbox_policy(working_dir: Option<&std::path::Path>) -> SandboxPolicy 
         roots.push(dir.to_path_buf());
     }
     roots.push(env::temp_dir());
-    SandboxPolicy::new(roots).with_network(env_truthy("BIOROUTER_SHELL_SANDBOX_NETWORK"))
+    SandboxPolicy::new(roots).with_network(setting_truthy(SANDBOX_NETWORK_KEY))
 }
 
 /// Warn (once per process) that the sandbox was requested but is unavailable, so
@@ -386,7 +392,7 @@ fn shell_sandbox_wrap(
     program: &str,
     working_dir: Option<&std::path::Path>,
 ) -> Result<Option<(String, Vec<String>)>, String> {
-    let mode = SandboxMode::from_env();
+    let mode = SandboxMode::from_settings();
     if mode == SandboxMode::Off {
         return Ok(None);
     }
@@ -442,7 +448,7 @@ fn shell_sandbox_wrap(
 /// The model sees it, so it can reason about a denial instead of retrying
 /// blindly, and it is what a user screenshots in a bug report.
 pub fn shell_sandbox_status_line(working_dir: Option<&std::path::Path>) -> Option<String> {
-    let mode = SandboxMode::from_env();
+    let mode = SandboxMode::from_settings();
     if mode == SandboxMode::Off {
         return None;
     }

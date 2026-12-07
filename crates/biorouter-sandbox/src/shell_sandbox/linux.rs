@@ -52,7 +52,9 @@ const HELPER_MARKER: &str = "__br-sandbox";
 
 /// Test/override hook: `BIOROUTER_SHELL_SANDBOX_BACKEND=landlock|bubblewrap`
 /// forces a specific backend so the degradation ladder can be exercised on a
-/// host that would otherwise pick a different one (used by the CI matrix).
+/// host that would otherwise pick a different one (used by the CI matrix). The
+/// environment variable wins; otherwise the setting in `config.yaml` applies.
+/// Read once per process, so a change applies after a restart.
 const BACKEND_OVERRIDE_ENV: &str = "BIOROUTER_SHELL_SANDBOX_BACKEND";
 
 // `--selftest` exit codes. probe() maps these back to a tier. Anything *else*
@@ -90,8 +92,7 @@ enum Backend {
 }
 
 fn backend_override() -> Option<String> {
-    std::env::var(BACKEND_OVERRIDE_ENV)
-        .ok()
+    crate::host_settings::setting_text(BACKEND_OVERRIDE_ENV)
         .map(|v| v.trim().to_ascii_lowercase())
         .filter(|v| !v.is_empty())
 }

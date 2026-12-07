@@ -1351,7 +1351,7 @@ impl DeveloperServer {
             #[cfg(test)]
             skill_read_root: Self::bind_skill_read_root(&crate::paths::in_config_dir("skills")),
             skill_anchor: Self::bind_skill_anchor(&crate::paths::in_config_dir("skills")),
-            foreground_timeout: super::shell::foreground_timeout_from_env(),
+            foreground_timeout: super::shell::foreground_timeout_from_settings(),
             foreground_drains: Arc::default(),
         }
     }
