@@ -23,7 +23,7 @@
 //!
 //! State lives in `<state>/skill-updates/`: `state.json` (each folder's last
 //! state, notices and the per-surface record of which were shown), the
-//! append-only `history.jsonl`, and `run.lock`, which keeps one run per machine.
+//! append-only `updates.jsonl`, and `run.lock`, which keeps one run per machine.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::Write;
@@ -178,7 +178,7 @@ pub enum HistoryResult {
     Resumed,
 }
 
-/// One line of `history.jsonl`.
+/// One line of `updates.jsonl`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryLine {
@@ -332,8 +332,11 @@ impl UpdateEnv {
         self.state_dir.join("state.json")
     }
 
+    // Not `history.jsonl`: that is the dictation history's file name, and
+    // `tests/dictation_history_readers.rs` counts every literal holding it as a
+    // reader of the dictation history.
     fn history_path(&self) -> PathBuf {
-        self.state_dir.join("history.jsonl")
+        self.state_dir.join("updates.jsonl")
     }
 
     pub fn backup_root(&self) -> PathBuf {

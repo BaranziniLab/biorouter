@@ -589,22 +589,6 @@ fn a_daemon_that_cannot_ask_a_person_offers_crew_read_only() {
     assert_eq!(offered, ["crew__read"]);
 }
 
-/// A coding agent's child is bridged the person tools in the person's own chat (D3; pinned in
-/// `agent.rs`), but the subagent it delegates to inherits no Crew tool, whatever the chat has
-/// enabled: a subagent is not a person's chat.
-#[test]
-fn a_coding_agent_s_delegated_child_never_inherits_a_crew_tool() {
-    for name in WORKER_TOOLS
-        .into_iter()
-        .chain(PersonTool::ALL.map(PersonTool::name))
-    {
-        assert!(
-            !crate::agents::agent::coding_agent_bridge_allows_tool(name, true, true, true, true),
-            "{name}"
-        );
-    }
-}
-
 /// What the test host was handed, for each call.
 struct Received {
     tool: PersonTool,

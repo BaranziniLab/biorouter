@@ -1,4 +1,8 @@
 import { applicationUserDataDirectory } from './applicationDataProfile';
+// Second, right after the user data folder is chosen and before any module registers an IPC
+// handler: record which channels run, so a main-thread stall can say what was running
+// (utils/ipcActivity.ts). utils/workflowHash.ts registers its handlers at import time.
+import './utils/ipcActivityInstall';
 import { developmentProfileRoot } from './developmentProfile';
 import {
   createCrewDaemonTerminal,
@@ -157,7 +161,12 @@ import {
 import { createCachingCdnFetcher, inlineArtifactCdnAssets } from './utils/artifactCdnAssets';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
-import { isFilePathAllowedForPreview, previewFileRoots } from './utils/pathContainment';
+import {
+  createPreviewAllowlist,
+  isFilePathAllowedForPreview,
+  previewFileRoots,
+} from './utils/pathContainment';
+import { mapWithConcurrency } from './utils/mapWithConcurrency';
 import { writeFileWithinRoots } from './utils/writeFileWithinRoots';
 import { NativeSaveFileGrants } from './utils/nativeSaveFileGrants';
 import { attachedDaemonKey } from './utils/attachedDaemonKey';
@@ -525,6 +534,22 @@ export function isAllowedFilePath(resolvedPath: string, sessionWorkingDir?: stri
   // first, in every mode, before any `realpath` or `lstat` could connect to the
   // host it names (`reachesUnchosenNetworkHost`; OP-P0-09 review).
   return isFilePathAllowedForPreview(resolvedPath, allowedFileRoots(sessionWorkingDir), {
+    fullyAutomatic: isFullyAutomaticMode(),
+  });
+}
+
+/**
+ * {@link isAllowedFilePath} for a batch of paths from one window: the same
+ * roots, the same mode and the same rules, answered without blocking the main
+ * thread (`createPreviewAllowlist`). `check-file-paths` asks about up to 512
+ * paths at once, on every transcript mount and again every 2 s for each path
+ * still missing; answered one `isAllowedFilePath` at a time, that was about 11
+ * `fs.realpathSync` walks a path before the handler's first await.
+ */
+function previewAllowlistForBatch(
+  sessionWorkingDir?: string
+): (resolvedPath: string) => Promise<boolean> {
+  return createPreviewAllowlist(allowedFileRoots(sessionWorkingDir), {
     fullyAutomatic: isFullyAutomaticMode(),
   });
 }
@@ -7296,6 +7321,8 @@ function resolveCheckedFilePath(rawPath: unknown, rawWorkingDir: unknown): strin
 
 /** A message can name a lot of paths; it cannot name an unbounded number. */
 const MAX_FILE_PATH_CHECKS = 512;
+/** Paths of one batch checked at a time, so the batch never floods the fs thread pool. */
+const FILE_PATH_CHECK_CONCURRENCY = 16;
 const FILE_PATH_CHECK_MISS = { exists: false, isDirectory: false };
 
 /**
@@ -7311,13 +7338,18 @@ const FILE_PATH_CHECK_MISS = { exists: false, isDirectory: false };
  */
 ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
   if (!Array.isArray(requests)) return [];
-  const sessionWorkingDir = workingDirForSender(event);
-  return Promise.all(
-    requests.slice(0, MAX_FILE_PATH_CHECKS).map(async (request) => {
+  // The allowlist for this batch, without blocking the main thread: the same
+  // decision `isAllowedFilePath` makes, with every realpath in the fs thread
+  // pool and the roots canonicalized once for the batch, not once a path.
+  const isAllowed = previewAllowlistForBatch(workingDirForSender(event));
+  return mapWithConcurrency(
+    requests.slice(0, MAX_FILE_PATH_CHECKS),
+    FILE_PATH_CHECK_CONCURRENCY,
+    async (request) => {
       const entry = (request ?? {}) as { path?: unknown; workingDir?: unknown };
       const resolvedPath = resolveCheckedFilePath(entry.path, entry.workingDir);
       if (!resolvedPath) return FILE_PATH_CHECK_MISS;
-      if (!isAllowedFilePath(resolvedPath, sessionWorkingDir)) return FILE_PATH_CHECK_MISS;
+      if (!(await isAllowed(resolvedPath))) return FILE_PATH_CHECK_MISS;
       try {
         const stats = await fs.lstat(resolvedPath);
         if (stats.isSymbolicLink()) return FILE_PATH_CHECK_MISS;
@@ -7325,7 +7357,7 @@ ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
       } catch {
         return FILE_PATH_CHECK_MISS;
       }
-    })
+    }
   );
 });
 
@@ -9475,6 +9507,10 @@ function installDefaultSessionOnlyHooks(): void {
 }
 
 async function appMain() {
+  // Watch for the class of bug #88 was (anything that blocks the main thread says so in the
+  // log instead of being visible only as "the app feels stuck"), from before the first window,
+  // so a stall while the app starts is seen too. Each line names the IPC channels that ran.
+  startMainThreadWatchdog();
   // The development auto-confirm for a dropped Crew file: an unpackaged app, a validated
   // development profile, ENABLE_PLAYWRIGHT, shared daemon mode, and its own explicit switch. It
   // fails closed (the native dialog stays on) and never throws, and says why when a set switch
@@ -9594,11 +9630,6 @@ async function appMain() {
   }
 
   void noticeHiddenLegacyFolder();
-
-  // Watch for the class of bug this whole area was fixed for (#88): anything
-  // that blocks the main thread now says so in the log instead of being visible
-  // only as "the app feels stuck".
-  startMainThreadWatchdog();
 
   // Background startup work — deliberately staggered.
   //

@@ -368,6 +368,7 @@ export const SETTING_IDS = [
   'advanced.subagent_max_concurrent',
   'advanced.subagent_max_inflight',
   'advanced.max_child_tabs',
+  'advanced.max_injected_turns',
   'advanced.scheduler_pause_when_active',
   'advanced.confirmation_timeout',
   'advanced.tool_max_concurrent',
@@ -1180,7 +1181,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1191,7 +1192,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox backend',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX_BACKEND',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1202,7 +1203,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox network',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX_NETWORK',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1213,7 +1214,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Checkpoints',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINTS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1224,7 +1225,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Project hooks',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_ALLOW_PROJECT_HOOKS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2725,51 +2726,62 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Subagent max turns',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_TURNS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.subagent_max_concurrent': {
     area: 'advanced',
     label: 'Subagents at once',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_CONCURRENT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.subagent_max_inflight': {
     area: 'advanced',
     label: 'Subagents in flight',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_INFLIGHT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.max_child_tabs': {
     area: 'advanced',
     label: 'Subagent tabs shown',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
+  },
+  'advanced.max_injected_turns': {
+    area: 'advanced',
+    label: 'Prompts sent at once',
+    class: '$',
+    store: {
+      kind: 'config',
+      key: 'BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    group: 'subagents',
   },
   'advanced.scheduler_pause_when_active': {
     area: 'advanced',
     label: 'Pause schedules while you work',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2780,7 +2792,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Approval card timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CONFIRMATION_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2791,7 +2803,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Tool calls at once',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_MAX_CONCURRENT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2802,7 +2814,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Stream tool output',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_RESPONSE_STREAMING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2813,7 +2825,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Order file writes',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_WRITE_ORDERING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2824,7 +2836,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Batch tool calls',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_CALL_BATCHING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2835,7 +2847,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Keep edit undo history',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_PERSIST_UNDO',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2846,7 +2858,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Todo list length',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TODO_MAX_ITEMS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2857,7 +2869,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Todo list size',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TODO_MAX_CHARS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2866,9 +2878,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_ignore': {
     area: 'advanced',
     label: 'Checkpoint ignore list',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_IGNORE',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2877,9 +2889,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_max_file': {
     area: 'advanced',
     label: 'Largest checkpointed file',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_MAX_FILE_MB',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2888,9 +2900,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_max_tree': {
     area: 'advanced',
     label: 'Largest checkpointed folder',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_MAX_TREE_MB',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2901,7 +2913,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell command timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2912,7 +2924,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Loop run limit',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_LOOP_MAX_RUNS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2923,7 +2935,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Request timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2934,7 +2946,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Connect timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2945,7 +2957,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Read timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_READ_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -3381,6 +3393,11 @@ const CONFIG_KEY_SETTINGS: Readonly<Record<string, SettingId>> = {
   BIOROUTER_MISTAKE_STREAK_NUDGE: 'safety.mistake_nudge',
   BIOROUTER_MISTAKE_STREAK_ESCALATE: 'safety.mistake_escalate',
   BIOROUTER_PROVIDER_ERROR_RETRIES: 'safety.provider_error_retries',
+  BIOROUTER_SHELL_SANDBOX: 'safety.shell_sandbox',
+  BIOROUTER_SHELL_SANDBOX_BACKEND: 'safety.shell_sandbox_backend',
+  BIOROUTER_SHELL_SANDBOX_NETWORK: 'safety.shell_sandbox_network',
+  BIOROUTER_CHECKPOINTS: 'safety.checkpoints',
+  BIOROUTER_ALLOW_PROJECT_HOOKS: 'safety.project_hooks',
   BIOROUTER_CA_CERT_PATH: 'safety.ca_certificate',
   BIOROUTER_CLIENT_CERT_PATH: 'safety.client_certificate',
   BIOROUTER_CLIENT_KEY_PATH: 'safety.client_certificate_private',
@@ -3470,6 +3487,28 @@ const CONFIG_KEY_SETTINGS: Readonly<Record<string, SettingId>> = {
   BIOROUTER_LLAMACPP_BIN: 'advanced.llamacpp_binary',
   BIOROUTER_LOOP_SAFETY_TRACE: 'advanced.loop_safety_trace',
   BIOROUTER_SYSTEM_PROMPT_VARIANT: 'advanced.prompt_variant',
+  BIOROUTER_SUBAGENT_MAX_TURNS: 'advanced.subagent_max_turns',
+  BIOROUTER_SUBAGENT_MAX_CONCURRENT: 'advanced.subagent_max_concurrent',
+  BIOROUTER_SUBAGENT_MAX_INFLIGHT: 'advanced.subagent_max_inflight',
+  BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS: 'advanced.max_child_tabs',
+  BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS: 'advanced.max_injected_turns',
+  BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE: 'advanced.scheduler_pause_when_active',
+  BIOROUTER_CONFIRMATION_TIMEOUT_SECS: 'advanced.confirmation_timeout',
+  BIOROUTER_TOOL_MAX_CONCURRENT: 'advanced.tool_max_concurrent',
+  BIOROUTER_TOOL_RESPONSE_STREAMING: 'advanced.tool_response_streaming',
+  BIOROUTER_TOOL_WRITE_ORDERING: 'advanced.tool_write_ordering',
+  BIOROUTER_TOOL_CALL_BATCHING: 'advanced.tool_call_batching',
+  BIOROUTER_PERSIST_UNDO: 'advanced.persist_undo',
+  BIOROUTER_TODO_MAX_ITEMS: 'advanced.todo_max_items',
+  BIOROUTER_TODO_MAX_CHARS: 'advanced.todo_max_chars',
+  BIOROUTER_CHECKPOINT_IGNORE: 'advanced.checkpoint_ignore',
+  BIOROUTER_CHECKPOINT_MAX_FILE_MB: 'advanced.checkpoint_max_file',
+  BIOROUTER_CHECKPOINT_MAX_TREE_MB: 'advanced.checkpoint_max_tree',
+  BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS: 'advanced.shell_foreground_timeout',
+  BIOROUTER_LOOP_MAX_RUNS: 'advanced.loop_max_runs',
+  BIOROUTER_HTTP_TIMEOUT_SECS: 'advanced.http_timeout',
+  BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS: 'advanced.http_connect_timeout',
+  BIOROUTER_HTTP_READ_TIMEOUT_SECS: 'advanced.http_read_timeout',
 };
 
 const CAPABILITY_SETTINGS: Readonly<Record<string, SettingId>> = {

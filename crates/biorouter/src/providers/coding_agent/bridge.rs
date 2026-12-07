@@ -28,10 +28,12 @@
 //! MCP tools/call   ->  the inspector stack, then ExtensionManager::dispatch_tool_call
 //! ```
 //!
-//! Chat bridges deliberately expose only an audited workspace-control subset
-//! plus knowledge queries. Generic and custom extensions could read the subscription
-//! credential the child process needs on the host, so they fail closed. The
-//! relay itself was verified against a 60-tool surface: both CLIs accepted a
+//! A chat's bridge lists what that chat's model would be offered on any other
+//! provider: each built-in capability through its entry in the bridge's policy
+//! table (`CODING_AGENT_BRIDGE_POLICIES` in `agents/agent.rs`), ordinary
+//! extensions with their config pinned for the turn, and a subagent's bridge the
+//! same, from the roster its spawn gave it. The relay itself was verified
+//! against a 60-tool surface: both CLIs accepted a
 //! 73-character prefixed name, a schema using `$defs`/`$ref`/`oneOf`, an image
 //! result, and a `ui://` embedded resource, all passed through unchanged.
 //!
@@ -2175,8 +2177,8 @@ mod tests {
         }
     }
 
-    /// Phase C, T3: a coding-agent parent spawns through `handle_bridged_subagent_tool`, which
-    /// always takes the background path. When the default worker model cannot run the child,
+    /// Phase C, T3: a coding-agent parent spawns through `handle_subagent_tool`, on the
+    /// background path. When the default worker model cannot run the child,
     /// the parent learns it only from the note `spawn_background_subagent` appends to its text,
     /// beside the handle snapshot it puts in the structured content. Claude Code reads a
     /// result's structured content over its text, so on build 4f86f4f1b a Claude Code parent

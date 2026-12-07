@@ -3171,6 +3171,8 @@ fn get_command_name(command: &Option<Command>) -> &'static str {
 async fn handle_mcp_command(server: McpCommand) -> Result<()> {
     let name = server.name();
     crate::logging::setup_logging(Some(&format!("mcp-{name}")), None)?;
+    // The developer server's sandbox and shell settings live in config.yaml too.
+    biorouter::config::install_sandbox_settings();
     match server {
         McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
         McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,

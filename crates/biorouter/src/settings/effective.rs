@@ -85,7 +85,7 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
             let source = Config::env_shadow(key).map(Source::from);
             match config.get_param::<Value>(key) {
                 Ok(raw) => Effective::of(Some(shown(entry, raw)), source.unwrap_or(Source::Config)),
-                Err(_) => Effective::of(entry.default.clone(), Source::Default),
+                Err(_) => unset(entry, config),
             }
         }
         Store::ExtensionDefault { key } => {
@@ -115,6 +115,28 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
         | Store::AppWindow { .. }
         | Store::Main { .. } => Effective::of(None, Source::NotReadHere),
     }
+}
+
+/// What a `config` setting holds when it is set nowhere: its registry default, except for the
+/// two switches whose reader falls back to something else. Checkpoints are on in an `ALPHA`
+/// build, and project hooks follow the `hooks` section's own switch.
+fn unset(entry: &Entry, config: &Config) -> Effective {
+    let key = entry.store.config_key();
+    if key == Some(crate::checkpoint::CHECKPOINTS_KEY) && crate::checkpoint::enabled_when_unset() {
+        return Effective::of(Some(Value::Bool(true)), Source::Environment);
+    }
+    if key == Some(crate::hooks::PROJECT_HOOKS_KEY)
+        && crate::hooks::project_hooks_when_unset(config)
+    {
+        return Effective::of(Some(Value::Bool(true)), Source::Config);
+    }
+    Effective::of(entry.default.clone(), Source::Default)
+}
+
+/// The value a `config` setting falls back to when `config.yaml` and the environment both
+/// leave it unset, as [`effective`] reports it.
+pub fn unset_value(entry: &Entry, config: &Config) -> Option<Value> {
+    unset(entry, config).value
 }
 
 /// Whether the stored extension `row` under a person capability's `key` is an extension of the
@@ -199,6 +221,33 @@ mod tests {
                 "extensions:\n  developer:\n    enabled: true\n    type: stdio\n"
             ),
             is(true, Source::Config)
+        );
+    }
+
+    /// Project hooks set nowhere follow the `hooks` section's own switch, as the hooks reader
+    /// does, and a value in `config.yaml` is read as it is stored.
+    #[test]
+    fn project_hooks_set_nowhere_follow_the_hooks_section() {
+        let read = |yaml: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.yaml");
+            std::fs::write(&path, yaml).unwrap();
+            let config =
+                Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+            effective(registry().entry("safety.project_hooks").unwrap(), &config)
+        };
+        if std::env::var(crate::hooks::PROJECT_HOOKS_KEY).is_ok() {
+            return;
+        }
+        let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
+        assert_eq!(read("{}\n"), is(false, Source::Default));
+        assert_eq!(
+            read("hooks:\n  allow_project_hooks: true\n"),
+            is(true, Source::Config)
+        );
+        assert_eq!(
+            read("BIOROUTER_ALLOW_PROJECT_HOOKS: false\nhooks:\n  allow_project_hooks: true\n"),
+            is(false, Source::Config)
         );
     }
 }
