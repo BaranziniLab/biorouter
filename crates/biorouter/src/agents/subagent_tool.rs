@@ -42,17 +42,18 @@ pub const SUBAGENT_TOOL_PREFIXED: &str = "workspace__subagent";
 // it: the semaphore throttles *concurrent* subagents; the in-flight ceiling
 // refuses outright once too many are queued+running so a recursive spawn storm
 // can't accumulate unbounded tasks; and the pending ceiling bounds the QUEUE
-// itself (see `max_pending_subagents`). All three are overridable.
+// itself (see `max_pending_subagents`). All three are overridable, in the
+// environment or in `config.yaml`; the environment wins.
 fn max_concurrent_subagents() -> usize {
-    std::env::var("BIOROUTER_SUBAGENT_MAX_CONCURRENT")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_SUBAGENT_MAX_CONCURRENT")
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_MAX_CONCURRENT_SUBAGENTS)
 }
 fn max_inflight_subagents() -> usize {
-    std::env::var("BIOROUTER_SUBAGENT_MAX_INFLIGHT")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_SUBAGENT_MAX_INFLIGHT")
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_MAX_INFLIGHT_SUBAGENTS)
@@ -264,7 +265,11 @@ fn parse_visible_child_tabs(raw: Option<&str>) -> usize {
 }
 
 pub fn max_visible_child_tabs() -> usize {
-    parse_visible_child_tabs(std::env::var(MAX_VISIBLE_CHILD_TABS_ENV).ok().as_deref())
+    parse_visible_child_tabs(
+        crate::config::Config::global()
+            .get_param_text(MAX_VISIBLE_CHILD_TABS_ENV)
+            .as_deref(),
+    )
 }
 
 /// The setting "Open subagent tabs automatically". OFF by default: a spawned
