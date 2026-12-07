@@ -2570,35 +2570,22 @@ pub async fn check_provider(
     let proof = biorouter_server::auth::provider_choice_proof(&headers);
     let selector = parse_profile_selector(&provider).ok().flatten();
     match (selector, account.as_deref(), candidate) {
-        (_, Some(other), _) if other != "new" => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "An account check names \"new\", or the account itself as the provider.".into(),
-            ));
-        }
-        (Some(_), Some(_), _) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "A new account is checked under its provider, not under another account.".into(),
-            ));
-        }
+        (_, Some(other), _) if other != "new" => Err((
+            StatusCode::BAD_REQUEST,
+            "An account check names \"new\", or the account itself as the provider.".into(),
+        )),
+        (Some(_), Some(_), _) => Err((
+            StatusCode::BAD_REQUEST,
+            "A new account is checked under its provider, not under another account.".into(),
+        )),
         (Some((kind, _)), None, Some(values)) => {
             let kind = kind.to_string();
-            return check_account_candidate(&kind, Some(&provider), values, live, &proof).await;
+            check_account_candidate(&kind, Some(&provider), values, live, &proof).await
         }
         (None, Some(_), values) => {
-            return check_account_candidate(
-                &provider,
-                None,
-                values.unwrap_or_default(),
-                live,
-                &proof,
-            )
-            .await;
+            check_account_candidate(&provider, None, values.unwrap_or_default(), live, &proof).await
         }
-        (_, None, values) => {
-            return check_saved_or_main(headers, provider, live, values, proof).await
-        }
+        (_, None, values) => check_saved_or_main(headers, provider, live, values, proof).await,
     }
 }
 
