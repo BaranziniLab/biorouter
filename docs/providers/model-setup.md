@@ -435,7 +435,8 @@ areas; every line number was read with `git grep` at d178166e0.
     capability afterwards.
   - Chat models are pulled from the renderer (`pullOllamaModel`, `ollamaDetection.ts:289`), by
     `OllamaInlineCard` (240) and `LocalModelInventory` (292), always with a catalog or recommended
-    tag. No daemon route pulls a chat model.
+    tag. No daemon route pulls a chat model. (PR 5 added `POST /ollama/pull`, and
+    `pullOllamaModel` now calls it.)
 - `POST /llamacpp/ensure` asks only the daemon secret and accepts a raw `owner/repo:QUANT` spec as
   well as catalog names (`resolve_chat_model_source`, `providers/llamacpp.rs:535`).
 
