@@ -23595,7 +23595,7 @@
       },
       "HistoryLine": {
         "type": "object",
-        "description": "One line of `history.jsonl`.",
+        "description": "One line of `updates.jsonl`.",
         "required": [
           "skill",
           "time",
