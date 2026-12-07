@@ -4959,10 +4959,14 @@ fn write_standing_is_built_only_from_a_requests_proofs() {
          enclosing fn). Its two arguments are a request's own proof reads; anywhere else they \
          are somebody else's request, or no request at all."
     );
+    // rustfmt ends a wrapped argument list with a comma, so the comparison drops
+    // a comma that closes a call; the arguments and their order still have to
+    // match.
     let built: String = function_text(&tree, SERVER_AUTH, "pub fn write_standing(")
         .chars()
         .filter(|c| !c.is_whitespace())
-        .collect();
+        .collect::<String>()
+        .replace(",)", ")");
     assert!(
         built.contains(
             "WriteStanding::from_request_proofs(is_user_action(headers),provider_choice_reader(headers))"
