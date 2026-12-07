@@ -433,14 +433,14 @@ pub(crate) fn review_dictionary_in_session() {
 
 // Cache structure for completion data
 struct CompletionCache {
-    extension_names: Vec<String>,
+    extensions: Vec<completion::ExtensionReference>,
     last_updated: Instant,
 }
 
 impl CompletionCache {
     fn new() -> Self {
         Self {
-            extension_names: Vec::new(),
+            extensions: Vec::new(),
             last_updated: Instant::now(),
         }
     }
@@ -2751,16 +2751,16 @@ impl CliSession {
     /// Update the completion cache with fresh data
     /// This should be called before the interactive session starts
     pub async fn update_completion_cache(&mut self) -> Result<()> {
-        let extension_names = self
+        let extensions = self
             .agent
             .extension_manager
             .get_extension_configs()
             .await
-            .into_iter()
-            .map(|extension| extension.name())
+            .iter()
+            .map(completion::ExtensionReference::of)
             .collect();
         let mut cache = self.completion_cache.write().unwrap();
-        cache.extension_names = extension_names;
+        cache.extensions = extensions;
         cache.last_updated = Instant::now();
         Ok(())
     }

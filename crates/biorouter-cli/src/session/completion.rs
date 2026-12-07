@@ -152,32 +152,104 @@ pub(crate) fn list_skill_reference_names() -> Vec<String> {
     skill_reference_names_from_dirs(&configured_skill_dirs())
 }
 
-pub(super) fn extension_reference_names(enabled: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut names: Vec<String> = enabled
+/// One extension a `/ext:` reference can name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ExtensionReference {
+    pub(super) name: String,
+    /// The person's own extension under a built-in key, told by its
+    /// configuration, never by its name: it is shown by its own name, and the
+    /// built-in that shares its key is not offered beside it.
+    persons_own: bool,
+}
+
+impl ExtensionReference {
+    /// The reference for a chat's extension. An extension under a built-in's
+    /// key that is not one of Biorouter's own clients (a platform capability
+    /// or a built-in server) is the person's own.
+    pub(super) fn of(config: &biorouter::agents::ExtensionConfig) -> Self {
+        let name = config.name();
+        let persons_own = !matches!(
+            config,
+            biorouter::agents::ExtensionConfig::Platform { .. }
+                | biorouter::agents::ExtensionConfig::Builtin { .. }
+        ) && biorouter::agents::extension_manager::resolve_bundled_extension(&name).is_some();
+        Self { name, persons_own }
+    }
+
+    /// The key a built-in shares with this name, when one does.
+    fn bundled_key(&self) -> Option<String> {
+        biorouter::agents::extension_manager::resolve_bundled_extension(&self.name)
+            .map(|target| target.key().to_string())
+    }
+
+    pub(super) fn label(&self) -> String {
+        if self.persons_own {
+            return self.name.clone();
+        }
+        extension_reference_label(&self.name)
+    }
+
+    pub(super) fn search_terms(&self) -> String {
+        if self.persons_own {
+            return self.name.to_lowercase();
+        }
+        extension_reference_search_terms(&self.name)
+    }
+}
+
+impl From<String> for ExtensionReference {
+    fn from(name: String) -> Self {
+        Self {
+            name,
+            persons_own: false,
+        }
+    }
+}
+
+impl From<&str> for ExtensionReference {
+    fn from(name: &str) -> Self {
+        name.to_string().into()
+    }
+}
+
+pub(super) fn extension_reference_names<R: Into<ExtensionReference>>(
+    enabled: impl IntoIterator<Item = R>,
+) -> Vec<ExtensionReference> {
+    let mut names: Vec<ExtensionReference> = enabled
         .into_iter()
-        .filter(|name| {
-            biorouter::agents::extension_manager::resolve_bundled_extension(name).is_none()
-        })
+        .map(Into::into)
+        .filter(|reference| reference.persons_own || reference.bundled_key().is_none())
         .collect();
-    names.extend(
-        biorouter_mcp::BUILTIN_EXTENSIONS
-            .keys()
-            .map(|name| (*name).to_string()),
-    );
-    names.extend(
-        biorouter::agents::extension::PLATFORM_EXTENSIONS
-            .keys()
-            // Registered before their hosts land, and offering nothing until then.
-            .filter(|name| !biorouter::agents::extension::is_not_yet_offered(name))
-            .map(|name| name.to_string()),
-    );
-    names.sort();
+    // A built-in cannot share a chat with the person's own extension under its key.
+    let held: Vec<String> = names
+        .iter()
+        .filter(|reference| reference.persons_own)
+        .filter_map(ExtensionReference::bundled_key)
+        .collect();
+    let built_in = biorouter_mcp::BUILTIN_EXTENSIONS
+        .keys()
+        .map(|name| (*name).to_string())
+        .chain(
+            biorouter::agents::extension::PLATFORM_EXTENSIONS
+                .keys()
+                // Registered before their hosts land, and offering nothing until then.
+                .filter(|name| !biorouter::agents::extension::is_not_yet_offered(name))
+                .map(|name| name.to_string()),
+        )
+        .map(ExtensionReference::from)
+        .filter(|reference| {
+            reference
+                .bundled_key()
+                .is_none_or(|key| !held.contains(&key))
+        });
+    names.extend(built_in);
+    names.sort_by(|a, b| a.name.cmp(&b.name));
     let mut seen = std::collections::HashSet::new();
-    names.retain(|name| {
+    names.retain(|reference| {
         seen.insert(
-            biorouter::agents::extension_manager::resolve_bundled_extension(name)
-                .map(|target| target.key())
-                .unwrap_or_else(|| name.clone()),
+            reference
+                .bundled_key()
+                .unwrap_or_else(|| reference.name.clone()),
         )
     });
     names
@@ -268,7 +340,8 @@ fn reference_matches_query(query: &str, key: &str, name: &str, kind: &str) -> bo
 fn reference_pairs_from_names<I, J>(line: &str, skills: I, extensions: J) -> Vec<Pair>
 where
     I: IntoIterator<Item = String>,
-    J: IntoIterator<Item = String>,
+    J: IntoIterator,
+    J::Item: Into<ExtensionReference>,
 {
     let query = line.trim_start_matches('/').to_lowercase();
     let mut pairs = Vec::new();
@@ -283,13 +356,15 @@ where
         }
     }
 
-    for name in extensions {
-        let label = extension_reference_label(&name);
+    for reference in extensions {
+        let reference: ExtensionReference = reference.into();
+        let label = reference.label();
+        let name = reference.name.as_str();
         let key = format!("ext:{name}");
         if reference_matches_query(
             &query,
             &key.to_lowercase(),
-            &extension_reference_search_terms(&name),
+            &reference.search_terms(),
             "extension",
         ) {
             pairs.push(Pair {
@@ -297,7 +372,7 @@ where
                 // picking and filtering on. Only the INSERTED text may differ;
                 // see `extension_marker`.
                 display: format!("/ext:{label}"),
-                replacement: format!("{} ", extension_marker(&name)),
+                replacement: format!("{} ", extension_marker(name)),
             });
         }
     }
@@ -433,7 +508,7 @@ impl BioRouterCompleter {
                 self.completion_cache
                     .read()
                     .unwrap()
-                    .extension_names
+                    .extensions
                     .clone(),
             ),
         ));
@@ -905,13 +980,16 @@ mod tests {
 
     #[test]
     fn catalog_includes_platform_capabilities_and_session_only_extensions_without_duplicates() {
-        let names = extension_reference_names(vec![
+        let names: Vec<String> = extension_reference_names(vec![
             "Session Tool".to_string(),
             "Extension Manager".to_string(),
             "Biorouter Copilot".to_string(),
             "agentdrafter".to_string(),
             "autovisualizer".to_string(),
-        ]);
+        ])
+        .into_iter()
+        .map(|reference| reference.name)
+        .collect();
         assert!(names.contains(&"Session Tool".to_string()));
         assert!(!names.contains(&"Biorouter Copilot".to_string()));
         assert!(names.contains(&"computercontroller".to_string()));
@@ -947,7 +1025,10 @@ mod tests {
     /// until then, so the catalogue does not suggest them.
     #[test]
     fn catalog_leaves_out_capabilities_not_yet_offered() {
-        let names = extension_reference_names(Vec::<String>::new());
+        let names: Vec<String> = extension_reference_names(Vec::<String>::new())
+            .into_iter()
+            .map(|reference| reference.name)
+            .collect();
         for id in biorouter::agents::extension::NOT_YET_OFFERED {
             assert!(
                 !names.iter().any(|name| {
@@ -958,5 +1039,39 @@ mod tests {
             );
         }
         assert!(names.contains(&"crew".to_string()));
+    }
+
+    /// A person's own extension under a built-in capability's key is told by its
+    /// configuration, never by its name: it keeps its own name, and the capability
+    /// that gives way to it is not offered beside it under the capability's label.
+    #[test]
+    fn a_persons_own_extension_under_a_capability_key_is_shown_as_their_own() {
+        let config = |value: serde_json::Value| -> biorouter::agents::ExtensionConfig {
+            serde_json::from_value(value).unwrap()
+        };
+        let own = config(serde_json::json!({
+            "type": "stdio", "name": "models", "description": "mine",
+            "cmd": "my-models", "args": []
+        }));
+        let capability = config(serde_json::json!({
+            "type": "platform", "name": "models", "description": "Model setup"
+        }));
+        let capability_label = extension_reference_label("models");
+        assert_ne!(capability_label, "models", "the capability has its own label");
+
+        let mine = extension_reference_names([ExtensionReference::of(&own)]);
+        let models: Vec<&ExtensionReference> =
+            mine.iter().filter(|r| r.name == "models").collect();
+        assert_eq!(models.len(), 1, "{mine:?}");
+        assert_eq!(models[0].label(), "models");
+        let pairs = reference_pairs_from_names("/ext:models", Vec::<String>::new(), mine.clone());
+        assert!(pairs.iter().all(|pair| pair.display != format!("/ext:{capability_label}")));
+        assert!(pairs.iter().any(|pair| pair.display == "/ext:models"));
+
+        let theirs = extension_reference_names([ExtensionReference::of(&capability)]);
+        let models: Vec<&ExtensionReference> =
+            theirs.iter().filter(|r| r.name == "models").collect();
+        assert_eq!(models.len(), 1, "{theirs:?}");
+        assert_eq!(models[0].label(), capability_label);
     }
 }
