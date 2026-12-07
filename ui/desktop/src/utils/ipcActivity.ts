@@ -182,8 +182,6 @@ export const ipcActivity: IpcActivity = createIpcActivity();
 export interface IpcMainLike {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   handle(channel: string, listener: (...args: any[]) => unknown): void;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  handleOnce?(channel: string, listener: (...args: any[]) => unknown): void;
   emit(eventName: string | symbol, ...args: unknown[]): boolean;
   listenerCount(eventName: string | symbol): number;
 }
@@ -224,11 +222,16 @@ export function traceInvokeHandler<F extends (...args: never[]) => unknown>(
     if (isThenable(result)) {
       // Observe the settlement without changing it: the ORIGINAL promise is what
       // Electron awaits, and both arms are handled here so a rejection is never
-      // reported twice or left unhandled by this branch.
-      result.then(
-        () => activity.settle(call),
-        () => activity.settle(call)
-      );
+      // reported twice or left unhandled by this branch. A thenable whose `then`
+      // throws is Electron's to deal with when it awaits; here the call just ends.
+      try {
+        result.then(
+          () => activity.settle(call),
+          () => activity.settle(call)
+        );
+      } catch {
+        activity.settle(call);
+      }
     } else {
       activity.settle(call);
     }
@@ -238,8 +241,10 @@ export function traceInvokeHandler<F extends (...args: never[]) => unknown>(
 }
 
 /**
- * Record every `ipcMain.handle` / `handleOnce` handler registered from now on,
- * and every `ipcMain.on` dispatch, in `activity`. Idempotent.
+ * Record every `ipcMain.handle` handler registered from now on, and every
+ * `ipcMain.on` dispatch, in `activity`. Idempotent. `handleOnce` is not wrapped
+ * separately: Electron's registers through `this.handle`, which is the wrapper,
+ * so wrapping both would record each such call twice.
  *
  * Call it before any handler is registered: `utils/ipcActivityInstall.ts` does,
  * as the second import of `main.ts` (after the user data folder is chosen),
@@ -265,28 +270,20 @@ export function instrumentIpcMain(ipc: IpcMainLike, activity: IpcActivity = ipcA
     };
   }
 
-  const originalHandleOnce = ipc.handleOnce;
-  if (typeof originalHandleOnce === 'function') {
-    ipc.handleOnce = function (this: IpcMainLike, channel, listener) {
-      const traced =
-        typeof listener === 'function' ? traceInvokeHandler(channel, listener, activity) : listener;
-      return originalHandleOnce.call(this, channel, traced);
-    };
-  }
-
   const originalEmit = ipc.emit;
   if (typeof originalEmit === 'function' && typeof ipc.listenerCount === 'function') {
-    ipc.emit = function (this: IpcMainLike, eventName, ...args) {
+    ipc.emit = function (this: IpcMainLike | undefined, eventName, ...args) {
+      const self = this ?? ipc;
       if (
         typeof eventName !== 'string' ||
         NOT_A_CHANNEL.has(eventName) ||
-        this.listenerCount(eventName) === 0
+        self.listenerCount(eventName) === 0
       ) {
-        return originalEmit.call(this, eventName, ...args);
+        return originalEmit.call(self, eventName, ...args);
       }
       const call = activity.begin(eventName, 'message');
       try {
-        return originalEmit.call(this, eventName, ...args);
+        return originalEmit.call(self, eventName, ...args);
       } finally {
         activity.syncDone(call);
         activity.settle(call);

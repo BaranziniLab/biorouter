@@ -30,8 +30,12 @@ class FakeIpcMain extends EventEmitter implements IpcMainLike {
     if (typeof listener !== 'function') throw new Error('Expected handler to be a function');
     this.handlers.set(channel, listener);
   }
+  /** As Electron's: registers through `this.handle`, and removes itself on first use. */
   handleOnce(channel: string, listener: (...args: unknown[]) => unknown): void {
-    this.handle(channel, listener);
+    this.handle(channel, (...args: unknown[]) => {
+      this.handlers.delete(channel);
+      return listener(...args);
+    });
   }
   invoke(channel: string, ...args: unknown[]): Promise<unknown> {
     const handler = this.handlers.get(channel);
@@ -252,13 +256,27 @@ describe('instrumentIpcMain', () => {
     expect(JSON.stringify(snap)).not.toContain('secret-notes');
   });
 
-  it('records handleOnce() handlers too', async () => {
+  it('records a handleOnce() handler once, through handle(), as Electron registers it', async () => {
     const activity = createIpcActivity();
     const ipc = new FakeIpcMain();
     instrumentIpcMain(ipc, activity);
     ipc.handleOnce('one-shot', () => 1);
-    await ipc.invoke('one-shot');
-    expect(activity.snapshot(0, Date.now()).recent).toEqual(['one-shot']);
+    await expect(ipc.invoke('one-shot')).resolves.toBe(1);
+    const snap = activity.snapshot(0, Date.now());
+    expect(snap.recent).toEqual(['one-shot']);
+    expect(snap.ran).toHaveLength(1);
+  });
+
+  it('ends the call when a thenable throws from then(), and hands the thenable back', () => {
+    const activity = createIpcActivity();
+    const odd = {
+      then() {
+        throw new Error('broken then');
+      },
+    };
+    const traced = traceInvokeHandler('odd', (_event: unknown) => odd, activity);
+    expect(traced({})).toBe(odd);
+    expect(activity.snapshot(0, Date.now()).inFlight).toBe(0);
   });
 
   it('leaves the original errors from handle() in place', () => {
