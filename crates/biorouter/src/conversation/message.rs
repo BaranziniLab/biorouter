@@ -180,6 +180,122 @@ pub enum ActionRequiredData {
     /// code, a passphrase or a typed host-key answer would undo the guarantee.
     #[serde(rename_all = "camelCase")]
     CrewStep { id: String, step: CrewStepRequest },
+    /// A model setup step only the person can take, opened by `models__change`: installing a
+    /// model runtime or a coding agent, or signing in to a coding agent.
+    ///
+    /// Shaped like [`Self::CrewStep`], and held to the same rule: **the card is the ask, never
+    /// the answer.** The daemon names only a target from a closed list and the facts it reads
+    /// from its own install spec; the model supplies none of it. On the desktop the card asks
+    /// the app for the command it will run and shows that, so what the card shows is what runs,
+    /// after the person's click. The parked call learns the result by probing for the tool, and
+    /// the card can only be dismissed: `UserActionRequest::ModelStep` accepts no outcome but
+    /// Cancelled, TimedOut or Failed.
+    #[serde(rename_all = "camelCase")]
+    ModelStep { id: String, step: ModelStepRequest },
+}
+
+/// The step an [`ActionRequiredData::ModelStep`] card opens.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ModelStepRequest {
+    /// Install a tool on the daemon's computer.
+    #[serde(rename_all = "camelCase")]
+    Install {
+        target: ModelInstallTarget,
+        /// The tool's name as people know it, from the daemon's install spec.
+        display_name: String,
+        /// The install command needs `sudo`, so the app never runs it.
+        requires_sudo: bool,
+        /// A download page, where there is no command (Ollama on macOS and Windows).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        download_url: Option<String>,
+        /// The daemon's own install command for its computer, shown as text to run in a
+        /// terminal where the app cannot run it (an external backend, an older app).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command_for_server: Option<String>,
+    },
+    /// Sign in to a coding agent: the vendor's own command, in the person's own terminal.
+    #[serde(rename_all = "camelCase")]
+    SignIn { agent: ModelSignInAgent },
+}
+
+/// What an install step card installs: a closed list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelInstallTarget {
+    ClaudeCode,
+    Codex,
+    Ollama,
+    Node,
+}
+
+impl ModelInstallTarget {
+    pub const ALL: [Self; 4] = [Self::ClaudeCode, Self::Codex, Self::Ollama, Self::Node];
+
+    /// The id the `models__change install` action takes.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::Ollama => "ollama",
+            Self::Node => "node",
+        }
+    }
+
+    /// The name `biorouter::system` and the desktop's dependency list know it by.
+    pub const fn spec_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude",
+            Self::Codex => "codex",
+            Self::Ollama => "ollama",
+            Self::Node => "node",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|target| target.id() == id)
+    }
+}
+
+/// Which coding agent a sign-in step card is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelSignInAgent {
+    ClaudeCode,
+    Codex,
+}
+
+impl ModelSignInAgent {
+    /// The coding agent's name as people know it.
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+        }
+    }
+}
+
+impl ModelStepRequest {
+    /// The step's kind, as logs name it: `install` or `sign_in`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Install { .. } => "install",
+            Self::SignIn { .. } => "sign_in",
+        }
+    }
+
+    /// What the step is for, as logs name it: a target or an agent id.
+    pub fn subject(&self) -> &'static str {
+        match self {
+            Self::Install { target, .. } => target.id(),
+            Self::SignIn {
+                agent: ModelSignInAgent::ClaudeCode,
+            } => "claude_code",
+            Self::SignIn {
+                agent: ModelSignInAgent::Codex,
+            } => "codex",
+        }
+    }
 }
 
 /// The step an [`ActionRequiredData::CrewStep`] card opens.
@@ -483,6 +599,12 @@ impl fmt::Display for MessageContent {
                     ),
                     _ => write!(f, "[ActionRequired: CrewStep {} {id}]", step.kind()),
                 },
+                ActionRequiredData::ModelStep { id, step } => write!(
+                    f,
+                    "[ActionRequired: ModelStep {} {} {id}]",
+                    step.kind(),
+                    step.subject()
+                ),
             },
             MessageContent::FrontendToolRequest(r) => match &r.tool_call {
                 Ok(tool_call) => write!(f, "[FrontendToolRequest: {}]", tool_call.name),
@@ -634,6 +756,17 @@ impl MessageContent {
     pub fn action_required_crew_step<S: Into<String>>(id: S, step: CrewStepRequest) -> Self {
         MessageContent::ActionRequired(ActionRequired {
             data: ActionRequiredData::CrewStep {
+                id: id.into(),
+                step,
+            },
+        })
+    }
+
+    /// Ask the person to take a model setup step only they can take. Takes no values and has
+    /// no response constructor; see [`ActionRequiredData::ModelStep`].
+    pub fn action_required_model_step<S: Into<String>>(id: S, step: ModelStepRequest) -> Self {
+        MessageContent::ActionRequired(ActionRequired {
+            data: ActionRequiredData::ModelStep {
                 id: id.into(),
                 step,
             },
@@ -2832,6 +2965,102 @@ mod tests {
                 })),
                 Ok(ActionRequiredData::CrewStep { .. })
             ));
+        }
+    }
+
+    mod model_step {
+        use crate::conversation::message::{
+            MessageContent, ModelInstallTarget, ModelSignInAgent, ModelStepRequest,
+        };
+        use std::collections::BTreeSet;
+
+        fn every_step() -> Vec<ModelStepRequest> {
+            let mut steps: Vec<_> = ModelInstallTarget::ALL
+                .into_iter()
+                .map(|target| ModelStepRequest::Install {
+                    target,
+                    display_name: "Codex".into(),
+                    requires_sudo: true,
+                    download_url: Some("https://ollama.com/download".into()),
+                    command_for_server: Some("npm install -g @openai/codex@latest".into()),
+                })
+                .collect();
+            steps.push(ModelStepRequest::SignIn {
+                agent: ModelSignInAgent::ClaudeCode,
+            });
+            steps.push(ModelStepRequest::SignIn {
+                agent: ModelSignInAgent::Codex,
+            });
+            steps
+        }
+
+        fn keys(value: &serde_json::Value, found: &mut BTreeSet<String>) {
+            if let serde_json::Value::Object(map) = value {
+                for (key, inner) in map {
+                    found.insert(key.clone());
+                    keys(inner, found);
+                }
+            }
+        }
+
+        #[test]
+        fn a_model_step_round_trips_through_json() {
+            for step in every_step() {
+                let content = MessageContent::action_required_model_step("card-1", step);
+                let json = serde_json::to_value(&content).unwrap();
+                assert_eq!(json["data"]["actionType"], "modelStep");
+                let back: MessageContent = serde_json::from_value(json).unwrap();
+                assert_eq!(back, content);
+            }
+        }
+
+        /// Every key is the daemon's: a target from a closed list and facts from its own
+        /// install spec. Nothing a model or a person could write travels on the card.
+        #[test]
+        fn a_model_step_carries_only_its_allowed_keys() {
+            let allowed: BTreeSet<String> = [
+                "type",
+                "data",
+                "actionType",
+                "id",
+                "step",
+                "kind",
+                "target",
+                "displayName",
+                "requiresSudo",
+                "downloadUrl",
+                "commandForServer",
+                "agent",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+            let mut found = BTreeSet::new();
+            for step in every_step() {
+                let content = MessageContent::action_required_model_step("card-1", step);
+                keys(&serde_json::to_value(&content).unwrap(), &mut found);
+            }
+            assert_eq!(found, allowed);
+        }
+
+        #[test]
+        fn a_model_step_displays_its_kind_and_target_only() {
+            let shown = MessageContent::action_required_model_step(
+                "card-3",
+                ModelStepRequest::Install {
+                    target: ModelInstallTarget::Codex,
+                    display_name: "Codex".into(),
+                    requires_sudo: false,
+                    download_url: None,
+                    command_for_server: Some("npm install -g @openai/codex@latest".into()),
+                },
+            )
+            .to_string();
+            assert_eq!(shown, "[ActionRequired: ModelStep install codex card-3]");
+            assert!(serde_json::from_value::<ModelInstallTarget>(
+                serde_json::json!("rm -rf /")
+            )
+            .is_err());
         }
     }
 }

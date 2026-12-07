@@ -333,6 +333,13 @@ pub fn render_message(message: &Message, debug: bool) {
                 ActionRequiredData::CrewStep { step, .. } => {
                     println!("action_required(crew_step): {}", step.kind())
                 }
+                ActionRequiredData::ModelStep { step, .. } => {
+                    println!(
+                        "action_required(model_step): {} {}",
+                        step.kind(),
+                        step.subject()
+                    )
+                }
             },
             MessageContent::Text(text) => print_markdown(&text.text, theme),
             MessageContent::ToolRequest(req) => render_tool_request(req, theme, debug),

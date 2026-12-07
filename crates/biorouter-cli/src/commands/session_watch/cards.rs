@@ -222,6 +222,10 @@ pub(crate) fn card_line(data: &Value) -> Option<String> {
             "[crew] {}. {ANSWER_ELSEWHERE}, never by typing here.",
             crew_step_heading(&step)
         ),
+        Ok(ActionRequiredData::ModelStep { step, .. }) => format!(
+            "[models] {}. {ANSWER_ELSEWHERE}.",
+            crate::commands::model_step::heading(&step)
+        ),
         Err(_) => format!("[waiting] This chat is waiting for your answer. {ANSWER_ELSEWHERE}."),
     };
     Some(safe_text(&redacted(&line)))
@@ -476,6 +480,10 @@ fn block_event(block: &Value) -> Option<CardEvent> {
                         heading: crew_step_heading(step),
                     })
                 }
+                ActionRequiredData::ModelStep { id, step } => Some(CardEvent::Shown {
+                    id: id.clone(),
+                    heading: crate::commands::model_step::heading(step),
+                }),
                 _ => None,
             }
         }

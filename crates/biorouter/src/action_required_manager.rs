@@ -651,7 +651,8 @@ fn action_required_id(message: &Message) -> Option<String> {
             ActionRequiredData::ToolConfirmation { id, .. }
             | ActionRequiredData::Elicitation { id, .. }
             | ActionRequiredData::SecretRequest { id, .. }
-            | ActionRequiredData::CrewStep { id, .. } => Some(id.clone()),
+            | ActionRequiredData::CrewStep { id, .. }
+            | ActionRequiredData::ModelStep { id, .. } => Some(id.clone()),
             ActionRequiredData::ElicitationResponse { .. } => None,
         },
         _ => None,
