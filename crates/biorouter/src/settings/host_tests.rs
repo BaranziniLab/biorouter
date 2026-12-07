@@ -59,9 +59,9 @@ fn ask(id: &str, value: Value) -> ChangeAsked {
 
 /// The approval mode new chats start in, read the way Settings shows it (through the registry),
 /// so a test is not a reader of the mode of its own.
-fn saved_mode(fx: &Fixture) -> Value {
-    let entry = fx.host.registry.entry("approvals.mode").unwrap();
-    appliers::config_value(entry, fx.config)
+fn saved_mode(config: &Config) -> Value {
+    let entry = registry().entry("approvals.mode").unwrap();
+    appliers::config_value(entry, config)
 }
 
 /// No tool is offered in the calling chat. A `static`, so the borrow outlives a future that
@@ -218,7 +218,7 @@ async fn a_mixed_call_applies_direct_changes_and_waits_for_the_card() {
         "{}",
         outcome.text
     );
-    assert_eq!(saved_mode(&fx), json!("approve"));
+    assert_eq!(saved_mode(fx.config), json!("approve"));
 
     // Allowed, the loosening applies with the person's standing and is journaled as a card.
     let changes = [ask("approvals.mode", json!("auto"))];
@@ -228,7 +228,7 @@ async fn a_mixed_call_applies_direct_changes_and_waits_for_the_card() {
     );
     assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
     assert_eq!(outcome.applied[0].approved, Approved::Card);
-    assert_eq!(saved_mode(&fx), json!("auto"));
+    assert_eq!(saved_mode(fx.config), json!("auto"));
 }
 
 /// Tightening is direct; Stop while a card waits changes nothing.
@@ -262,7 +262,7 @@ async fn tightening_is_direct_and_stop_changes_nothing() {
     let changes = [ask("approvals.mode", json!("auto"))];
     let (outcome, ()) = tokio::join!(fx.host.set(&chat, &changes, NONE, Some(&cancel)), stopper,);
     assert!(outcome.applied.is_empty(), "{}", outcome.text);
-    assert_eq!(saved_mode(&fx), json!("approve"));
+    assert_eq!(saved_mode(fx.config), json!("approve"));
 }
 
 /// Where no card can be approved, a card change is refused before any card, and a direct one
@@ -393,7 +393,7 @@ async fn an_edited_journal_does_not_decide_the_tier() {
         .await
         .unwrap_err();
     assert!(refused.contains("card"), "{refused}");
-    assert_eq!(saved_mode(&fx), json!("approve"));
+    assert_eq!(saved_mode(fx.config), json!("approve"));
 }
 
 /// A chat reads only its own changes, with no chat id, and a sensitive value reads "changed".
