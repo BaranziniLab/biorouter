@@ -256,7 +256,25 @@ the person made the change. Tightening one does not. The same holds for the sett
 empty checkpoints without switching them off (`BIOROUTER_CHECKPOINT_IGNORE`, and lowering
 `BIOROUTER_CHECKPOINT_MAX_FILE_MB` or `BIOROUTER_CHECKPOINT_MAX_TREE_MB`), and for the caps that
 moved out of the environment at the same time, such as `BIOROUTER_SUBAGENT_MAX_CONCURRENT` and
-`BIOROUTER_HTTP_TIMEOUT_SECS`. The [settings reference](settings-reference.md) lists them all.
+`BIOROUTER_HTTP_TIMEOUT_SECS`. The [settings reference](settings-reference.md) lists them all. A
+value is judged as its reader parses it, so text such as `" 2"`, which a reader cannot parse and
+reads as its default, counts as loosening.
+
+#### What `config.yaml` does not protect
+
+The agent's own tools can write `config.yaml`: the text editor, and a shell command whose working
+folder holds the file, even inside the sandbox. So the shell sandbox treats a value read from
+`config.yaml` with care. Tightening it (a stricter mode, the network denied) applies to the next
+command. Loosening it (`auto` or `off` after `strict`, `off` after `auto`, the network allowed)
+applies only after Biorouter restarts, and the daemon's log says when a looser value is waiting.
+The environment variable is never held back, and it still wins over `config.yaml`.
+
+The file itself is not guarded, so a write there can loosen any of these settings for the next
+start without asking the person, as a global hook written into the same file could already run a
+command outside the sandbox. When the sandbox or checkpoints must not change, set the environment
+variable instead: no tool can change it for a running Biorouter, and it wins. The variable can only
+allow project hooks, so to forbid them for good use a
+[managed policy](../security/managed-policy.md).
 
 ## Browser access
 
