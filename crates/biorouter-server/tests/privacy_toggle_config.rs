@@ -1246,3 +1246,491 @@ async fn relaxing_the_mixing_policy_needs_the_operating_system_and_tightening_do
 
     reset_mixing_storage();
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Agent settings S2: the routes' gate chain is lifted out of the handlers so the
+// settings capability can run the same owners' gates. These two tests were
+// written against the handlers BEFORE that move and pin what a caller sees:
+// every refusal's status and exact words, which gate answers when a request
+// could meet two, and what is (and is not) written. They must pass unchanged
+// after it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// What a caller of `/config/upsert` sees.
+async fn upsert_answer(headers: HeaderMap, query: UpsertConfigQuery) -> (StatusCode, String) {
+    match upsert_config(headers, Json(query)).await {
+        Ok(Json(Value::String(said))) => (StatusCode::OK, said),
+        Ok(Json(other)) => (StatusCode::OK, other.to_string()),
+        Err(refused) => refused,
+    }
+}
+
+/// What a caller of `/config/remove` sees.
+async fn remove_answer(headers: HeaderMap, key: &str, is_secret: bool) -> (StatusCode, String) {
+    match remove_config(
+        headers,
+        Json(ConfigKeyQuery {
+            key: key.to_string(),
+            is_secret,
+        }),
+    )
+    .await
+    {
+        Ok(Json(said)) => (StatusCode::OK, said),
+        Err(refused) => refused,
+    }
+}
+
+fn written(key: &str, value: Value, is_secret: bool, confirm: Option<&str>) -> UpsertConfigQuery {
+    UpsertConfigQuery {
+        key: key.to_string(),
+        value,
+        is_secret,
+        confirm: confirm.map(str::to_string),
+    }
+}
+
+fn master_switch_refusal_words() -> String {
+    format!(
+        "'{}' is the master privacy switch. It cannot be written or removed as an ordinary \
+         configuration value: change it in Settings > App > Privacy, which asks the user to type \
+         the confirmation phrase and explains what turning it off exposes.",
+        biorouter::privacy::PRIVACY_TIERS_CONFIG_KEY
+    )
+}
+
+const S2_USAGE_WORDS: &str = "Biorouter's usage limits are a setting only the person at the \
+     keyboard may change, and this request carried no proof it came from them. Nothing was \
+     changed. Do not retry; the same call will be refused again. Tell the user the limit was \
+     reached and let them raise it from the chat's cost card or Settings > Usage.";
+
+const S2_MIXING_NEEDS_USER_WORDS: &str = "Biorouter's cross-institution mixing policy is a \
+     setting only the person at the keyboard may change, and this request carried no proof it \
+     came from them. Nothing was changed. Do not retry; the same call will be refused again, and \
+     no setting, hook or permission mode changes it. Tell the user what you need and let them \
+     decide.";
+
+const S2_MIXING_UNKNOWN_WORDS: &str = "The cross-institution mixing policy is one of 'open', \
+     'standard' or 'strict'. Nothing was changed.";
+
+const S2_MASTER_SWITCH_AUTH_WORDS: &str = "Turning off Biorouter's privacy tiers needs your \
+     operating system to confirm it is you. That did not happen, and the setting was not \
+     changed.";
+
+const S2_MIXING_AUTH_WORDS: &str = "Relaxing Biorouter's cross-institution mixing policy needs \
+     your operating system to confirm it is you. That did not happen, and the setting was not \
+     changed. Tightening it needs no confirmation at all.";
+
+fn s2_destination_agent_words(key: &str) -> String {
+    format!(
+        "'{key}' decides where a provider sends its requests and the key or sign-in they carry, \
+         so changing it is the user's decision, and this request carried no proof it came from \
+         them. Nothing was changed. The user can change it in the provider's settings in the \
+         Biorouter app, or with `biorouter configure` on the computer running Biorouter."
+    )
+}
+
+fn s2_capability_words(key: &str) -> String {
+    biorouter::privacy::PrivacyRefusal::CapabilityConfigNeedsUser {
+        key: key.to_string(),
+    }
+    .to_string()
+}
+
+/// Every refusal `/config/upsert` and `/config/remove` can give before they write, with its
+/// status and exact words, on a daemon that holds a user action key. Where a request could
+/// meet two gates, the row says which one answers.
+#[tokio::test]
+#[serial_test::serial]
+async fn s2_every_config_refusal_keeps_its_order_status_and_words() {
+    let _env = env_lock::lock_env([
+        ("BIOROUTER_PRIVACY_TEST_AUTH", None::<&str>),
+        ("OPENAI_HOST", None::<&str>),
+        ("S2_PIN_ORDINARY", None::<&str>),
+    ]);
+    let _fixture = PrivacyToggleFixture::capture();
+    install_user_action_key_once();
+    reset_switch_storage();
+    reset_mixing_storage();
+    biorouter::privacy::load_privacy_tiers_from_config();
+    assert!(biorouter::privacy::privacy_tiers_enabled());
+    // The start-up load claims the record (ON) when there is none, so what a refusal must
+    // leave alone is the record as it now is, byte for byte.
+    let switch_record = master_switch_record_bytes();
+    assert_eq!(master_switch_record_on_disk(), Some(true));
+
+    let switch = biorouter::privacy::PRIVACY_TIERS_CONFIG_KEY;
+    let phrase = biorouter::privacy::PRIVACY_TIERS_DISABLE_PHRASE;
+    let mixing = biorouter::privacy::mixing::MIXING_POLICY_CONFIG_KEY;
+    let none = HeaderMap::new;
+    let text = |s: &str| Value::String(s.to_string());
+
+    let rows: Vec<(&str, HeaderMap, UpsertConfigQuery, StatusCode, String)> = vec![
+        (
+            "a bare write of the master switch",
+            none(),
+            written(switch, text("off"), false, None),
+            StatusCode::FORBIDDEN,
+            master_switch_refusal_words(),
+        ),
+        (
+            "the phrase is asked before the secret store is refused",
+            user_action_headers(),
+            written(switch, text("off"), true, Some("disable privacy tiers")),
+            StatusCode::FORBIDDEN,
+            master_switch_refusal_words(),
+        ),
+        (
+            "the master switch in the secret store",
+            user_action_headers(),
+            written(switch, text("off"), true, Some(phrase)),
+            StatusCode::FORBIDDEN,
+            format!(
+                "'{switch}' is the master privacy switch and cannot be stored as a secret: the \
+                 daemon reads it from its own record in the configuration directory at start-up \
+                 and would not see a value written to the credential store."
+            ),
+        ),
+        (
+            "the usage section without the proof",
+            none(),
+            written("usage", serde_json::json!({}), false, None),
+            StatusCode::FORBIDDEN,
+            S2_USAGE_WORDS.to_string(),
+        ),
+        (
+            "a capability key is asked before the provider name",
+            none(),
+            written(
+                "BIOROUTER_PROVIDER",
+                text("s2_pin_no_such_provider"),
+                false,
+                None,
+            ),
+            StatusCode::CONFLICT,
+            s2_capability_words("BIOROUTER_PROVIDER"),
+        ),
+        (
+            "the provider name, once the person asked",
+            user_action_headers(),
+            written(
+                "BIOROUTER_PROVIDER",
+                text("s2_pin_no_such_provider"),
+                false,
+                None,
+            ),
+            StatusCode::BAD_REQUEST,
+            "'s2_pin_no_such_provider' is not a provider Biorouter can use, so \
+             BIOROUTER_PROVIDER was not changed. Choose a provider in Models > Chat models."
+                .to_string(),
+        ),
+        (
+            "a destination key without the proof",
+            none(),
+            written("OPENAI_HOST", text("https://s2-pin.example"), false, None),
+            StatusCode::CONFLICT,
+            s2_destination_agent_words("OPENAI_HOST"),
+        ),
+        (
+            "the mixing policy's secret store is refused before the proof is asked",
+            none(),
+            written(mixing, text("open"), true, None),
+            StatusCode::FORBIDDEN,
+            format!(
+                "'{mixing}' is the cross-institution mixing policy and cannot be stored as a \
+                 secret: the daemon reads it from its own record in the configuration directory \
+                 and would not see a value written to the credential store."
+            ),
+        ),
+        (
+            "the mixing policy asks for the proof before it reads the mode",
+            none(),
+            written(mixing, text("permissive"), false, None),
+            StatusCode::CONFLICT,
+            S2_MIXING_NEEDS_USER_WORDS.to_string(),
+        ),
+        (
+            "a mode that does not exist, once the person asked",
+            user_action_headers(),
+            written(mixing, text("permissive"), false, None),
+            StatusCode::BAD_REQUEST,
+            S2_MIXING_UNKNOWN_WORDS.to_string(),
+        ),
+        (
+            "max turns below zero",
+            none(),
+            written("BIOROUTER_MAX_TURNS", text("-1"), false, None),
+            StatusCode::BAD_REQUEST,
+            "Max turns must be a whole number of at least 0 (0 means unlimited), so \"-1\" was \
+             not saved."
+                .to_string(),
+        ),
+    ];
+    for (row, headers, query, status, words) in rows {
+        let key = query.key.clone();
+        let before = Config::global().all_values().unwrap().get(&key).cloned();
+        assert_eq!(
+            upsert_answer(headers, query).await,
+            (status, words),
+            "{row}"
+        );
+        assert_eq!(
+            Config::global().all_values().unwrap().get(&key).cloned(),
+            before,
+            "{row}: a refused write changed config.yaml"
+        );
+    }
+    assert!(biorouter::privacy::privacy_tiers_enabled());
+    assert_eq!(
+        master_switch_record_bytes(),
+        switch_record,
+        "a refused write recorded the switch"
+    );
+    assert_eq!(mixing_record(), None, "nothing recorded the mixing policy");
+
+    // The capability gate waits on the master switch; the provider name does not.
+    biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(false);
+    assert_eq!(
+        upsert_answer(
+            none(),
+            written(
+                "BIOROUTER_PROVIDER",
+                text("s2_pin_no_such_provider"),
+                false,
+                None
+            )
+        )
+        .await,
+        (
+            StatusCode::BAD_REQUEST,
+            "'s2_pin_no_such_provider' is not a provider Biorouter can use, so \
+             BIOROUTER_PROVIDER was not changed. Choose a provider in Models > Chat models."
+                .to_string()
+        ),
+        "with privacy tiers off a provider name is judged on its own"
+    );
+    biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(true);
+
+    // An ordinary key is written, and removed, by whoever holds the secret.
+    assert_eq!(
+        upsert_answer(none(), written("S2_PIN_ORDINARY", text("x"), false, None)).await,
+        (StatusCode::OK, "Upserted key S2_PIN_ORDINARY".to_string())
+    );
+    assert_eq!(
+        Config::global()
+            .all_values()
+            .unwrap()
+            .get("S2_PIN_ORDINARY"),
+        Some(&text("x"))
+    );
+
+    // `/config/remove`, in the order it asks.
+    Config::global()
+        .set("OPENAI_HOST", &text("https://s2-pin.example"), false)
+        .unwrap();
+    for (row, headers, key, status, words) in [
+        (
+            "the master switch is never removed, even by the person",
+            user_action_headers(),
+            switch,
+            StatusCode::FORBIDDEN,
+            master_switch_refusal_words(),
+        ),
+        (
+            "the mixing policy is never removed, even by the person",
+            user_action_headers(),
+            mixing,
+            StatusCode::FORBIDDEN,
+            format!(
+                "'{mixing}' is the cross-institution mixing policy and cannot be removed as an \
+                 ordinary configuration value: set it to 'open', 'standard' or 'strict' from \
+                 Settings > App > Privacy, which is the one door that proves a human and asks \
+                 the operating system before it relaxes anything."
+            ),
+        ),
+        (
+            "the usage section without the proof",
+            none(),
+            "usage",
+            StatusCode::FORBIDDEN,
+            S2_USAGE_WORDS.to_string(),
+        ),
+        (
+            "a capability key without the proof",
+            none(),
+            "BIOROUTER_PROVIDER",
+            StatusCode::CONFLICT,
+            s2_capability_words("BIOROUTER_PROVIDER"),
+        ),
+        (
+            "a moved destination key without the proof",
+            none(),
+            "OPENAI_HOST",
+            StatusCode::CONFLICT,
+            s2_destination_agent_words("OPENAI_HOST"),
+        ),
+        (
+            "an ordinary key",
+            none(),
+            "S2_PIN_ORDINARY",
+            StatusCode::OK,
+            "Removed key S2_PIN_ORDINARY".to_string(),
+        ),
+        // A removal of a key that is not there is not refused: the store's delete
+        // succeeds when there is nothing to delete, so the route answers as it does
+        // for a key that was there. Its 404 arm answers only a store that could not
+        // be written.
+        (
+            "an ordinary key that is not there",
+            none(),
+            "S2_PIN_ORDINARY",
+            StatusCode::OK,
+            "Removed key S2_PIN_ORDINARY".to_string(),
+        ),
+    ] {
+        assert_eq!(
+            remove_answer(headers, key, false).await,
+            (status, words),
+            "{row}"
+        );
+    }
+    assert_eq!(
+        Config::global()
+            .all_values()
+            .unwrap()
+            .get("S2_PIN_ORDINARY"),
+        None,
+        "the ordinary key was removed"
+    );
+    assert_eq!(
+        Config::global().all_values().unwrap().get("OPENAI_HOST"),
+        Some(&text("https://s2-pin.example")),
+        "a refused removal took the destination away"
+    );
+    Config::global().delete("OPENAI_HOST").unwrap();
+    assert!(biorouter::privacy::privacy_tiers_enabled());
+}
+
+/// The master switch record as written on disk, if any.
+fn master_switch_record_on_disk() -> Option<bool> {
+    biorouter::privacy::master_switch::read_in(&config_dir())
+}
+
+/// The master switch record's file, byte for byte, so a refusal can be shown to have written
+/// nothing at all, its stamp included.
+fn master_switch_record_bytes() -> Option<Vec<u8>> {
+    std::fs::read(biorouter::privacy::master_switch::path_in(&config_dir())).ok()
+}
+
+/// What the two writes behind their own records do: the master switch's stamp says who asked
+/// and whether the operating system confirmed it, a refused sign-in writes nothing, and the
+/// mixing policy's relaxing sign-in is asked only when it loosens.
+#[tokio::test]
+#[serial_test::serial]
+async fn s2_the_switch_and_mixing_writes_keep_their_words_and_side_effects() {
+    use biorouter::privacy::mixing::MixingPolicy;
+    use biorouter::privacy::system_auth::{AuthOutcome, DENIED_MESSAGE};
+
+    let _env = env_lock::lock_env([("BIOROUTER_PRIVACY_TEST_AUTH", None::<&str>)]);
+    let _fixture = PrivacyToggleFixture::capture();
+    install_user_action_key_once();
+    reset_switch_storage();
+    reset_mixing_storage();
+    biorouter::privacy::load_privacy_tiers_from_config();
+    let switch_record = master_switch_record_bytes();
+    assert_eq!(master_switch_record_on_disk(), Some(true));
+
+    let switch = biorouter::privacy::PRIVACY_TIERS_CONFIG_KEY;
+    let phrase = biorouter::privacy::PRIVACY_TIERS_DISABLE_PHRASE;
+    let off = || written(switch, Value::String("off".into()), false, Some(phrase));
+
+    // A refused sign-in: the words, and nothing written anywhere.
+    arm_the_system_prompt(AuthOutcome::Denied);
+    assert_eq!(
+        upsert_answer(user_action_headers(), off()).await,
+        (
+            StatusCode::FORBIDDEN,
+            format!("{S2_MASTER_SWITCH_AUTH_WORDS} {DENIED_MESSAGE}")
+        )
+    );
+    assert!(biorouter::privacy::privacy_tiers_enabled());
+    assert_eq!(
+        master_switch_record_bytes(),
+        switch_record,
+        "a refused sign-in recorded the switch"
+    );
+
+    // Approved, from a caller holding only the secret: the stamp says so.
+    arm_the_system_prompt(AuthOutcome::Approved);
+    assert_eq!(
+        upsert_answer(HeaderMap::new(), off()).await,
+        (StatusCode::OK, format!("Upserted key {switch}"))
+    );
+    assert!(!biorouter::privacy::privacy_tiers_enabled());
+    assert_eq!(master_switch_record_on_disk(), Some(false));
+    let record = record_on_the_surface().await;
+    assert_eq!(
+        record["origin"],
+        Value::String("settings".into()),
+        "{record}"
+    );
+    let change = &record["last_change"];
+    assert_eq!(change["via"], Value::String("settings".into()), "{record}");
+    assert_eq!(change["set_to"], Value::Bool(false), "{record}");
+    assert_eq!(
+        change["system_authenticated"],
+        Value::Bool(true),
+        "{record}"
+    );
+    assert_eq!(change["user_action"], Value::Bool(false), "{record}");
+
+    // Back on, by the person: no sign-in is asked, and the stamp says who.
+    biorouter::privacy::system_auth_seam::reset();
+    assert_eq!(
+        upsert_answer(
+            user_action_headers(),
+            written(switch, Value::String("on".into()), false, Some(phrase))
+        )
+        .await,
+        (StatusCode::OK, format!("Upserted key {switch}"))
+    );
+    assert!(
+        biorouter::privacy::system_auth_seam::last_request().is_none(),
+        "turning protection on asked the operating system"
+    );
+    assert!(biorouter::privacy::privacy_tiers_enabled());
+    assert_eq!(master_switch_record_on_disk(), Some(true));
+    let change = record_on_the_surface().await["last_change"].clone();
+    assert_eq!(change["set_to"], Value::Bool(true), "{change}");
+    assert_eq!(
+        change["system_authenticated"],
+        Value::Bool(false),
+        "{change}"
+    );
+    assert_eq!(change["user_action"], Value::Bool(true), "{change}");
+
+    // The mixing policy: tightening is free and recorded; relaxing with a refused sign-in
+    // says why and leaves the record and the live value where they were.
+    biorouter::privacy::system_auth_seam::reset();
+    let mixing = biorouter::privacy::mixing::MIXING_POLICY_CONFIG_KEY;
+    assert_eq!(
+        upsert_answer(user_action_headers(), mixing_upsert("strict", false)).await,
+        (StatusCode::OK, format!("Upserted key {mixing}"))
+    );
+    assert_eq!(mixing_record(), Some(MixingPolicy::Strict));
+    arm_the_system_prompt(AuthOutcome::Denied);
+    assert_eq!(
+        upsert_answer(user_action_headers(), mixing_upsert("open", false)).await,
+        (
+            StatusCode::FORBIDDEN,
+            format!("{S2_MIXING_AUTH_WORDS} {DENIED_MESSAGE}")
+        )
+    );
+    assert_eq!(mixing_record(), Some(MixingPolicy::Strict));
+    assert_eq!(biorouter::privacy::mixing::policy(), MixingPolicy::Strict);
+
+    biorouter::privacy::system_auth_seam::reset();
+    reset_mixing_storage();
+    reset_switch_storage();
+    biorouter::privacy::load_privacy_tiers_from_config();
+}

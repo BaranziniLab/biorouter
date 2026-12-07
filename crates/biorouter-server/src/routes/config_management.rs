@@ -5898,4 +5898,80 @@ mod usage_limits_config_tests {
         assert!(usage_limits_refusal("BIOROUTER_MAX_TURNS", &headers_with(None)).is_none());
         assert!(usage_limits_refusal("usage", &headers_with(None)).is_some());
     }
+
+    /// Agent settings S2, written before the gates moved out of this file: a reviewed
+    /// bundle's declared secret meets the guards `/config/upsert` asks of a secret write (the
+    /// master switch's door, the usage limits, the capability keys and the destination keys),
+    /// in that order and in the routes' words, and no more. The mixing policy's refusal of the
+    /// secret store is the route's own, so a bundle is not asked it.
+    #[tokio::test]
+    #[serial]
+    async fn s2_a_bundles_declared_secret_meets_the_routes_guards_and_no_more() {
+        install_test_user_action_key();
+        assert!(
+            std::env::var("OPENAI_HOST").is_err(),
+            "OPENAI_HOST is set in this test's environment, which decides what it resolves to"
+        );
+        let said = |key: &'static str, user_action: Option<&'static str>| async move {
+            check_bundle_secret_write(key, "s2-pin", &headers_with(user_action))
+                .await
+                .map_err(|refused| refused.to_string())
+        };
+        let switch = biorouter::privacy::PRIVACY_TIERS_CONFIG_KEY;
+        assert_eq!(
+            said(switch, Some(TEST_USER_ACTION_KEY)).await,
+            Err(format!(
+                "'{switch}' is the master privacy switch. It cannot be written or removed as an \
+                 ordinary configuration value: change it in Settings > App > Privacy, which asks \
+                 the user to type the confirmation phrase and explains what turning it off \
+                 exposes."
+            ))
+        );
+        assert_eq!(
+            said("usage", None).await,
+            Err(
+                "Biorouter's usage limits are a setting only the person at the keyboard may \
+                 change, and this request carried no proof it came from them. Nothing was \
+                 changed. Do not retry; the same call will be refused again. Tell the user the \
+                 limit was reached and let them raise it from the chat's cost card or Settings \
+                 > Usage."
+                    .to_string()
+            )
+        );
+        if biorouter::privacy::privacy_tiers_enabled() {
+            assert_eq!(
+                said("BIOROUTER_PROVIDER", None).await,
+                Err(PrivacyRefusal::CapabilityConfigNeedsUser {
+                    key: "BIOROUTER_PROVIDER".to_string()
+                }
+                .to_string())
+            );
+        }
+        assert_eq!(
+            said("OPENAI_HOST", None).await,
+            Err(
+                "'OPENAI_HOST' decides where a provider sends its requests and the key or \
+                 sign-in they carry, so changing it is the user's decision, and this request \
+                 carried no proof it came from them. Nothing was changed. The user can change it \
+                 in the provider's settings in the Biorouter app, or with `biorouter configure` \
+                 on the computer running Biorouter."
+                    .to_string()
+            )
+        );
+        for key in [
+            "usage",
+            "BIOROUTER_PROVIDER",
+            "OPENAI_HOST",
+            "S2_PIN_BUNDLE_SECRET",
+            biorouter::privacy::mixing::MIXING_POLICY_CONFIG_KEY,
+        ] {
+            assert_eq!(said(key, Some(TEST_USER_ACTION_KEY)).await, Ok(()), "{key}");
+        }
+        assert_eq!(said("S2_PIN_BUNDLE_SECRET", None).await, Ok(()));
+        assert_eq!(
+            said(biorouter::privacy::mixing::MIXING_POLICY_CONFIG_KEY, None).await,
+            Ok(()),
+            "the bundle check never asked the mixing policy's own questions"
+        );
+    }
 }
