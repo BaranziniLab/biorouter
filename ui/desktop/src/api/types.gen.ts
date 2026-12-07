@@ -1157,6 +1157,52 @@ export type ClaimSkillNoticesRequest = {
 export type ClusterMode = 'public' | 'private';
 
 /**
+ * One account's row. `address` and `folder` are the person's only:
+ * [`crate::model_setup::reduce_address`] drops them for everyone else.
+ */
+export type CodingAgentAccount = {
+    /**
+     * `provider@slug`, or the bare provider id for the main account.
+     */
+    account: string;
+    address?: string | null;
+    checkedAt?: string | null;
+    detail?: string | null;
+    /**
+     * "Claude Code (Lab)", or "Claude Code" for an unnamed main account.
+     */
+    displayName: string;
+    folder?: string | null;
+    /**
+     * The first character and the domain of the address (P-4).
+     */
+    hint?: string | null;
+    /**
+     * The command a person runs to sign this account in.
+     */
+    loginCommand: string;
+    main: boolean;
+    name?: string | null;
+    plan?: string | null;
+    provider: string;
+    /**
+     * The display name of another account signed in to the same vendor
+     * account (P-11), told from the full addresses inside the daemon.
+     */
+    sameAccountAs?: string | null;
+    state: CodingAgentAccountState;
+};
+
+/**
+ * What one account's folder holds, as a word the interface and a model read.
+ */
+export type CodingAgentAccountState = 'not_checked' | 'not_installed' | 'not_signed_in' | 'signed_in' | 'signed_in_api_key' | 'unknown';
+
+export type CodingAgentAccountsResponse = {
+    accounts: Array<CodingAgentAccount>;
+};
+
+/**
  * Which vendor CLI. Kept as an enum rather than a string so the match arms that
  * differ (and there are several — the auth probe especially) cannot silently
  * fall through for a new variant.
@@ -6025,6 +6071,12 @@ export type ModelStepRequest = {
     requiresSudo: boolean;
     target: ModelInstallTarget;
 } | {
+    /**
+     * A stored account (`claude_code@lab`), for a sign-in into that account's own
+     * folder. `None` is the main account. Never run: the app builds the command from
+     * this id itself, after checking it is an account id.
+     */
+    account?: string | null;
     agent: ModelSignInAgent;
     kind: 'signIn';
 };
@@ -7204,6 +7256,11 @@ export type ProviderMetadata = {
 
 export type ProviderProfile = {
     alias: string;
+    /**
+     * How many saved chats are on this account, for the line a removal's confirmation shows
+     * ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
+     */
+    chats: number;
     configured_secrets: Array<string>;
     /**
      * The name the person gave the account ("Lab"), if any. Shown instead of the alias.
@@ -11938,6 +11995,50 @@ export type CatalogRevisionResponses = {
 
 export type CatalogRevisionResponse = CatalogRevisionResponses[keyof CatalogRevisionResponses];
 
+export type CodingAgentAccountsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/coding_agents/accounts';
+};
+
+export type CodingAgentAccountsResponses = {
+    /**
+     * Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds
+     */
+    200: CodingAgentAccountsResponse;
+};
+
+export type CodingAgentAccountsResponse2 = CodingAgentAccountsResponses[keyof CodingAgentAccountsResponses];
+
+export type CodingAgentAccountStatusData = {
+    body?: never;
+    path: {
+        /**
+         * A stored account (`claude_code@lab`), or a main account's provider id
+         */
+        account: string;
+    };
+    query?: never;
+    url: '/coding_agents/accounts/{account}/status';
+};
+
+export type CodingAgentAccountStatusErrors = {
+    /**
+     * Not a Claude Code or Codex account
+     */
+    404: unknown;
+};
+
+export type CodingAgentAccountStatusResponses = {
+    /**
+     * That one account's state, read now (a reading under two seconds old is reused)
+     */
+    200: CodingAgentAccount;
+};
+
+export type CodingAgentAccountStatusResponse = CodingAgentAccountStatusResponses[keyof CodingAgentAccountStatusResponses];
+
 export type CodingAgentsStatusData = {
     body?: never;
     path?: never;
@@ -11947,7 +12048,7 @@ export type CodingAgentsStatusData = {
 
 export type CodingAgentsStatusResponses = {
     /**
-     * Install and sign-in state for each coding-agent CLI
+     * Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint
      */
     200: CodingAgentStatusResponse;
 };
@@ -12544,7 +12645,13 @@ export type DeleteProviderProfileData = {
          */
         alias: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Remove a Claude Code or Codex account without signing it out, after a removal that
+         * could not sign it out ("Remove anyway").
+         */
+        anyway?: boolean;
+    };
     url: '/config/provider_profiles/{provider}/{alias}';
 };
 
@@ -12561,18 +12668,68 @@ export type DeleteProviderProfileErrors = {
      * The profile is the default, worker or Crew task model
      */
     409: string;
+    /**
+     * The account could not be signed out; it may be removed anyway
+     */
+    424: string;
 };
 
 export type DeleteProviderProfileError = DeleteProviderProfileErrors[keyof DeleteProviderProfileErrors];
 
 export type DeleteProviderProfileResponses = {
     /**
-     * Provider account removed
+     * Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name
      */
     204: void;
 };
 
 export type DeleteProviderProfileResponse = DeleteProviderProfileResponses[keyof DeleteProviderProfileResponses];
+
+export type SignOutProviderAccountData = {
+    body?: never;
+    path: {
+        /**
+         * `claude_code` or `codex`
+         */
+        provider: string;
+        /**
+         * Account alias
+         */
+        alias: string;
+    };
+    query?: never;
+    url: '/config/provider_profiles/{provider}/{alias}/sign_out';
+};
+
+export type SignOutProviderAccountErrors = {
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * A main account, which Biorouter never signs out
+     */
+    409: string;
+    /**
+     * The sign-out could not be confirmed
+     */
+    424: string;
+};
+
+export type SignOutProviderAccountError = SignOutProviderAccountErrors[keyof SignOutProviderAccountErrors];
+
+export type SignOutProviderAccountResponses = {
+    /**
+     * The account after the vendor's own sign-out ran under its folder
+     */
+    200: CodingAgentAccount;
+};
+
+export type SignOutProviderAccountResponse = SignOutProviderAccountResponses[keyof SignOutProviderAccountResponses];
 
 export type GetProviderSetupAccessData = {
     body?: never;

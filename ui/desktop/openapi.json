@@ -1518,6 +1518,60 @@
         }
       }
     },
+    "/coding_agents/accounts": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_accounts",
+        "responses": {
+          "200": {
+            "description": "Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccountsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/coding_agents/accounts/{account}/status": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_account_status",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "A stored account (`claude_code@lab`), or a main account's provider id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "That one account's state, read now (a reading under two seconds old is reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Claude Code or Codex account"
+          }
+        }
+      }
+    },
     "/coding_agents/status": {
       "get": {
         "tags": [
@@ -1526,7 +1580,7 @@
         "operationId": "coding_agents_status",
         "responses": {
           "200": {
-            "description": "Install and sign-in state for each coding-agent CLI",
+            "description": "Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint",
             "content": {
               "application/json": {
                 "schema": {
@@ -2341,11 +2395,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "anyway",
+            "in": "query",
+            "description": "Remove a Claude Code or Codex account without signing it out, after a removal that\ncould not sign it out (\"Remove anyway\").",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Provider account removed"
+            "description": "Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name"
           },
           "403": {
             "description": "This action requires a person",
@@ -2369,6 +2432,96 @@
           },
           "409": {
             "description": "The profile is the default, worker or Crew task model",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The account could not be signed out; it may be removed anyway",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/{provider}/{alias}/sign_out": {
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "sign_out_provider_account",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "`claude_code` or `codex`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alias",
+            "in": "path",
+            "description": "Account alias",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account after the vendor's own sign-out ran under its folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A main account, which Biorouter never signs out",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The sign-out could not be confirmed",
             "content": {
               "text/plain": {
                 "schema": {
@@ -17379,6 +17532,102 @@
           "private"
         ]
       },
+      "CodingAgentAccount": {
+        "type": "object",
+        "description": "One account's row. `address` and `folder` are the person's only:\n[`crate::model_setup::reduce_address`] drops them for everyone else.",
+        "required": [
+          "account",
+          "provider",
+          "displayName",
+          "main",
+          "state",
+          "loginCommand"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "`provider@slug`, or the bare provider id for the main account."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "displayName": {
+            "type": "string",
+            "description": "\"Claude Code (Lab)\", or \"Claude Code\" for an unnamed main account."
+          },
+          "folder": {
+            "type": "string",
+            "nullable": true
+          },
+          "hint": {
+            "type": "string",
+            "description": "The first character and the domain of the address (P-4).",
+            "nullable": true
+          },
+          "loginCommand": {
+            "type": "string",
+            "description": "The command a person runs to sign this account in."
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "plan": {
+            "type": "string",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string"
+          },
+          "sameAccountAs": {
+            "type": "string",
+            "description": "The display name of another account signed in to the same vendor\naccount (P-11), told from the full addresses inside the daemon.",
+            "nullable": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/CodingAgentAccountState"
+          }
+        }
+      },
+      "CodingAgentAccountState": {
+        "type": "string",
+        "description": "What one account's folder holds, as a word the interface and a model read.",
+        "enum": [
+          "not_checked",
+          "not_installed",
+          "not_signed_in",
+          "signed_in",
+          "signed_in_api_key",
+          "unknown"
+        ]
+      },
+      "CodingAgentAccountsResponse": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodingAgentAccount"
+            }
+          }
+        }
+      },
       "CodingAgentKind": {
         "type": "string",
         "description": "Which vendor CLI. Kept as an enum rather than a string so the match arms that\ndiffer (and there are several — the auth probe especially) cannot silently\nfall through for a new variant.",
@@ -27076,6 +27325,11 @@
               "kind"
             ],
             "properties": {
+              "account": {
+                "type": "string",
+                "description": "A stored account (`claude_code@lab`), for a sign-in into that account's own\nfolder. `None` is the main account. Never run: the app builds the command from\nthis id itself, after checking it is an account id.",
+                "nullable": true
+              },
               "agent": {
                 "$ref": "#/components/schemas/ModelSignInAgent"
               },
@@ -29069,11 +29323,18 @@
           "selector",
           "settings",
           "configured_secrets",
-          "reduced"
+          "reduced",
+          "chats"
         ],
         "properties": {
           "alias": {
             "type": "string"
+          },
+          "chats": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many saved chats are on this account, for the line a removal's confirmation shows\n(\"Chats on it (2) will ask you to choose another model\"). A count, never a chat's name.",
+            "minimum": 0
           },
           "configured_secrets": {
             "type": "array",
