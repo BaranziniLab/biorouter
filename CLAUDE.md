@@ -1237,7 +1237,7 @@ was removed to make it true:
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
 - **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  `sessions/SharedSessionView.tsx`; the Skills page (`skills/SkillsView.tsx`)
   mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with

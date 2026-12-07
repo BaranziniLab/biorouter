@@ -2891,7 +2891,7 @@ impl SkillsClient {
             if !Self::is_skill_enabled_for_session(skill_name, skill, &composition) {
                 // ⚠ Name the control that can actually clear this. The block
                 // may be a per-chat revocation in `workspace_skills/v1`, which
-                // Skills settings cannot see — sending the model there produced
+                // the Skills page cannot see; sending the model there produced
                 // a loop: told the skill was usable, refused, then routed to a
                 // switch that would not move.
                 let session_scoped = composition
@@ -2907,7 +2907,7 @@ impl SkillsClient {
                     format!(
                         "{lead}Skill '{skill_name}' is disabled machine-wide. Turn it on for this \
                          conversation with setSkillEnabled {{ \"name\": \"{skill_name}\", \"enabled\": true }}, \
-                         or for every conversation in Biorouter's Skills settings."
+                         or for every conversation on Biorouter's Skills page."
                     )
                 });
             }
@@ -6939,7 +6939,7 @@ Working dir biorouter content
             "loadSkill must refuse a session-revoked skill: {refusal}"
         );
         // ⚠ And it must name the control that can clear THIS block. The block
-        // lives in `workspace_skills/v1`, which Biorouter's Skills settings
+        // lives in `workspace_skills/v1`, which Biorouter's Skills page
         // cannot see, so the old refusal sent the model to a switch that would
         // not move it.
         assert!(
