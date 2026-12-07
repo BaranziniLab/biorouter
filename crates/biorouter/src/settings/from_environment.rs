@@ -8,13 +8,17 @@
 //! write or removal that would loosen one (switch the sandbox off, allow project hooks, raise
 //! a cost cap) needs proof the person made it, while tightening one stays open to every
 //! caller. The tier is the registry's own (`Entry::static_tier`), so the rule cannot drift
-//! from what a chat's card asks.
+//! from what a chat's card asks. The `hooks` section's own `allow_project_hooks` switch is a
+//! second way to allow project hooks, so allowing them through it asks too.
 
 use serde_json::Value;
 
 use super::effective::unset_value;
 use super::registry::{registry, Entry, Tier};
 use crate::config::Config;
+use crate::hooks::{
+    project_hooks_when_unset, user_allows_project_hooks, HooksConfig, PROJECT_HOOKS_KEY,
+};
 
 /// The configuration keys S6 moved out of the environment.
 pub const KEYS: &[&str] = &[
@@ -68,6 +72,9 @@ fn moved_entry(key: &str) -> Option<&'static Entry> {
 /// side, counts as loosening: the readers treat an unknown value as their default or as off,
 /// and nobody can say which way that moves.
 pub fn loosening_needs_person(config: &Config, key: &str, to: Option<&Value>) -> bool {
+    if key.trim().eq_ignore_ascii_case(HOOKS_SECTION) {
+        return hooks_section_allows_project_hooks(config, to);
+    }
     let Some(entry) = moved_entry(key) else {
         return false;
     };
@@ -90,28 +97,51 @@ pub fn loosening_needs_person(config: &Config, key: &str, to: Option<&Value>) ->
     }
 }
 
-/// A stored or written value as the setting's type takes it: the text `"true"` or `"8"` the
-/// way the readers parse it, or `None` when the type does not take it.
+/// The `hooks` section of `config.yaml`. Its own `allow_project_hooks` switch decides project
+/// hooks whenever [`PROJECT_HOOKS_KEY`] is stored nowhere, so it is a second way to the same
+/// setting.
+const HOOKS_SECTION: &str = "hooks";
+
+/// Whether writing `to` as the `hooks` section (or removing it, when `to` is `None`) would
+/// let project hooks run where they do not now. Asked through the reader's own rule
+/// (`hooks::user_allows_project_hooks`), so the section counts only when it decides.
+fn hooks_section_allows_project_hooks(config: &Config, to: Option<&Value>) -> bool {
+    let allowed = |section: bool| {
+        let global = HooksConfig {
+            allow_project_hooks: section,
+            ..HooksConfig::default()
+        };
+        user_allows_project_hooks(&global, std::env::var(PROJECT_HOOKS_KEY), || {
+            config.get_persisted_param::<Value>(PROJECT_HOOKS_KEY).ok()
+        })
+    };
+    let after = to
+        .and_then(|value| serde_json::from_value::<HooksConfig>(value.clone()).ok())
+        .is_some_and(|hooks| hooks.allow_project_hooks);
+    !allowed(project_hooks_when_unset(config)) && allowed(after)
+}
+
+/// A stored or written value as the setting's type takes it, or `None` when the type does
+/// not take it.
+///
+/// Text counts as a switch or a number only in the exact form every reader parses the same
+/// way: `true`, `false`, or a whole number as it is normally written (`8`, never ` 8`, `8 `,
+/// `+8` or `08`). The readers parse the raw text, several without trimming it, and fall back
+/// to their default when they cannot, so any other form is kept as text, which a switch or a
+/// number does not take, and counts as loosening.
 fn as_setting(entry: &Entry, value: &Value) -> Option<Value> {
     let value = match value {
-        Value::String(text) => {
-            let text = text.trim();
-            match text.to_ascii_lowercase().as_str() {
-                "true" => Value::Bool(true),
-                "false" => Value::Bool(false),
-                _ => match text.parse::<i64>() {
-                    Ok(number) => Value::from(number),
-                    Err(_) => Value::String(text.to_string()),
-                },
-            }
-        }
+        Value::String(text) => match text.as_str() {
+            "true" => Value::Bool(true),
+            "false" => Value::Bool(false),
+            _ => match text.parse::<i64>() {
+                Ok(number) if number.to_string() == *text => Value::from(number),
+                _ => value.clone(),
+            },
+        },
         other => other.clone(),
     };
-    entry
-        .value_type
-        .as_ref()?
-        .accepts(&value)
-        .then_some(value)
+    entry.value_type.as_ref()?.accepts(&value).then_some(value)
 }
 
 #[cfg(test)]
@@ -149,7 +179,8 @@ mod tests {
     #[test]
     fn loosening_a_safety_switch_needs_the_person() {
         let (_dir, config) = config_with("BIOROUTER_SHELL_SANDBOX: strict\n");
-        let needs = |key: &str, to: Option<Value>| loosening_needs_person(&config, key, to.as_ref());
+        let needs =
+            |key: &str, to: Option<Value>| loosening_needs_person(&config, key, to.as_ref());
         assert!(needs("BIOROUTER_SHELL_SANDBOX", Some(json!("auto"))));
         assert!(needs("BIOROUTER_SHELL_SANDBOX", Some(json!("off"))));
         // Removing it hands it back to its default, off.
@@ -238,6 +269,31 @@ mod tests {
         // Out of range or not a number: the reader falls back to its default.
         assert!(needs("BIOROUTER_SUBAGENT_MAX_CONCURRENT", json!(0)));
         assert!(needs("BIOROUTER_SUBAGENT_MAX_CONCURRENT", json!("lots")));
+        // Nor is a number the reader cannot parse, though it reads as a lower one: the
+        // reader parses ` 2` as no number at all and goes back to its default, 8.
+        for unparsed in [" 2", "2 ", "+2", "02", "2.0"] {
+            assert!(
+                needs("BIOROUTER_SUBAGENT_MAX_CONCURRENT", json!(unparsed)),
+                "{unparsed:?}"
+            );
+        }
+        assert!(needs("BIOROUTER_SUBAGENT_MAX_CONCURRENT", json!(2.0)));
+        // A switch is read only as `true` or `false` exactly.
+        let (_dir, unset) = config_with("{}\n");
+        for unparsed in ["TRUE", " false", "false ", "0"] {
+            assert!(
+                loosening_needs_person(&unset, "BIOROUTER_CHECKPOINTS", Some(&json!(unparsed))),
+                "{unparsed:?}"
+            );
+        }
+        // A cap stored in a form its reader cannot parse runs at its default, which the
+        // gate does not guess at, so every write to it asks.
+        let (_dir, padded) = config_with("BIOROUTER_SUBAGENT_MAX_CONCURRENT: ' 4'\n");
+        assert!(loosening_needs_person(
+            &padded,
+            "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+            Some(&json!(2))
+        ));
         // Removing it goes back to the default, 8.
         assert!(loosening_needs_person(
             &config,
@@ -269,12 +325,46 @@ mod tests {
         let (_dir, config) = config_with(
             "BIOROUTER_SHELL_SANDBOX_BACKEND: landlock\nBIOROUTER_CHECKPOINT_IGNORE:\n  - target/**\n",
         );
-        let needs = |key: &str, to: Option<Value>| loosening_needs_person(&config, key, to.as_ref());
-        assert!(!needs("BIOROUTER_SHELL_SANDBOX_BACKEND", Some(json!("landlock"))));
-        assert!(needs("BIOROUTER_SHELL_SANDBOX_BACKEND", Some(json!("bubblewrap"))));
-        assert!(!needs("BIOROUTER_CHECKPOINT_IGNORE", Some(json!(["target/**"]))));
+        let needs =
+            |key: &str, to: Option<Value>| loosening_needs_person(&config, key, to.as_ref());
+        assert!(!needs(
+            "BIOROUTER_SHELL_SANDBOX_BACKEND",
+            Some(json!("landlock"))
+        ));
+        assert!(needs(
+            "BIOROUTER_SHELL_SANDBOX_BACKEND",
+            Some(json!("bubblewrap"))
+        ));
+        assert!(!needs(
+            "BIOROUTER_CHECKPOINT_IGNORE",
+            Some(json!(["target/**"]))
+        ));
         assert!(!needs("BIOROUTER_CHECKPOINT_MAX_FILE_MB", None));
         assert!(!needs("BIOROUTER_ALLOW_PROJECT_HOOKS", None));
+    }
+
+    /// The `hooks` section's own switch is a second way to allow project hooks.
+    #[test]
+    fn allowing_project_hooks_through_the_hooks_section_needs_the_person() {
+        if std::env::var_os(PROJECT_HOOKS_KEY).is_some() {
+            return;
+        }
+        let on = json!({ "allow_project_hooks": true });
+        let off = json!({ "allow_project_hooks": false });
+        let (_dir, unset) = config_with("{}\n");
+        assert!(loosening_needs_person(&unset, "hooks", Some(&on)));
+        assert!(loosening_needs_person(&unset, "HOOKS", Some(&on)));
+        assert!(!loosening_needs_person(&unset, "hooks", Some(&off)));
+        assert!(!loosening_needs_person(&unset, "hooks", None));
+
+        // Already allowed by the section: writing it again, or removing it, loosens nothing.
+        let (_dir, allowed) = config_with("hooks:\n  allow_project_hooks: true\n");
+        assert!(!loosening_needs_person(&allowed, "hooks", Some(&on)));
+        assert!(!loosening_needs_person(&allowed, "hooks", None));
+
+        // With the top-level switch stored, the section decides nothing.
+        let (_dir, pinned) = config_with("BIOROUTER_ALLOW_PROJECT_HOOKS: false\n");
+        assert!(!loosening_needs_person(&pinned, "hooks", Some(&on)));
     }
 
     #[test]

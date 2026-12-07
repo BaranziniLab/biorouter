@@ -5990,27 +5990,79 @@ mod moved_setting_config_tests {
         let proven = headers_with(Some(TEST_USER_ACTION_KEY));
         let off = json!("off");
 
-        let refused = moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &unproven)
-            .expect("switching the sandbox off without proof is refused");
+        let refused =
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &unproven)
+                .expect("switching the sandbox off without proof is refused");
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
         assert_eq!(refused.1, MOVED_SETTING_NEEDS_USER);
         // Removing it hands it back to off.
-        assert!(moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", None, &unproven).is_some());
+        assert!(
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", None, &unproven).is_some()
+        );
         // The person may.
-        assert!(moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &proven).is_none());
+        assert!(
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &proven)
+                .is_none()
+        );
         assert!(moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", None, &proven).is_none());
 
         // Tightening is open to every caller.
         let (_dir, unset) = config_with("{}\n");
         let strict = json!("strict");
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_SHELL_SANDBOX", Some(&strict), &unproven).is_none());
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_SUBAGENT_MAX_CONCURRENT", Some(&json!(2)), &unproven).is_none());
+        assert!(
+            moved_setting_refusal(&unset, "BIOROUTER_SHELL_SANDBOX", Some(&strict), &unproven)
+                .is_none()
+        );
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+            Some(&json!(2)),
+            &unproven
+        )
+        .is_none());
         // Raising a cost cap or allowing project hooks is not.
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_SUBAGENT_MAX_CONCURRENT", Some(&json!(64)), &unproven).is_some());
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_ALLOW_PROJECT_HOOKS", Some(&json!(true)), &unproven).is_some());
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+            Some(&json!(64)),
+            &unproven
+        )
+        .is_some());
+        // Nor is a number its reader cannot parse, which puts the cap back to its default.
+        for padded in [" 2", "2 "] {
+            assert!(moved_setting_refusal(
+                &unset,
+                "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+                Some(&json!(padded)),
+                &unproven
+            )
+            .is_some());
+        }
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_ALLOW_PROJECT_HOOKS",
+            Some(&json!(true)),
+            &unproven
+        )
+        .is_some());
+        // Nor is allowing them through the `hooks` section's own switch.
+        let allow = json!({ "allow_project_hooks": true });
+        if std::env::var_os("BIOROUTER_ALLOW_PROJECT_HOOKS").is_none() {
+            assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &unproven).is_some());
+        }
+        assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &proven).is_none());
         // A setting that is free both ways, and every other key, are untouched.
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_TODO_MAX_ITEMS", Some(&json!(9000)), &unproven).is_none());
-        assert!(moved_setting_refusal(&unset, "BIOROUTER_MAX_TURNS", Some(&json!(0)), &unproven).is_none());
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_TODO_MAX_ITEMS",
+            Some(&json!(9000)),
+            &unproven
+        )
+        .is_none());
+        assert!(
+            moved_setting_refusal(&unset, "BIOROUTER_MAX_TURNS", Some(&json!(0)), &unproven)
+                .is_none()
+        );
     }
 
     #[tokio::test]

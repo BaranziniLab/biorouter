@@ -55,8 +55,9 @@ hooks, never instead of them.
 `BIOROUTER_ALLOW_PROJECT_HOOKS: true` or `false`. The environment variable wins when it is set,
 and then only turns project hooks on, as before. Otherwise the top-level value decides, and it can
 turn them off even when the `hooks` section allows them. With neither, the `hooks` section decides.
-Allowing them through `POST /config/upsert` or `/config/remove` needs proof the person made the
-change; forbidding them does not.
+Allowing them through `POST /config/upsert` or `/config/remove`, with this key or with the `hooks`
+section's own `allow_project_hooks`, needs proof the person made the change; forbidding them does
+not.
 
 > **Note.** An administrator can deploy a managed policy that adds mandatory hooks
 > which cannot be disabled, and that forces or forbids project hooks org-wide.
