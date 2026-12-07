@@ -4400,7 +4400,7 @@ export type HistoryEntry = {
 };
 
 /**
- * One line of `history.jsonl`.
+ * One line of `updates.jsonl`.
  */
 export type HistoryLine = {
     /**
