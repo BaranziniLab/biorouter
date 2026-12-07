@@ -487,7 +487,12 @@ export default function ProviderCatalog({
    * the check along with the pill — F6 was those two disagreeing on one line.
    */
   // A visit reads a status probed within the last 30 s rather than spawning both CLIs again.
-  const agentControls = useCodingAgents(handleAgentConnected, refreshProviders, undefined, 'recent');
+  const agentControls = useCodingAgents(
+    handleAgentConnected,
+    refreshProviders,
+    undefined,
+    'recent'
+  );
   const recheckAgents = agentControls.refresh;
 
   /**
