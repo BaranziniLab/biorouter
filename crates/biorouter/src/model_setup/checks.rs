@@ -467,7 +467,7 @@ impl UsageLimit {
         // `lower` is an offset in `text`.
         let lower = text.to_ascii_lowercase();
         for (at, word) in lower.match_indices(" limit") {
-            let before = &lower[..at];
+            let before = lower.get(..at).unwrap_or_default();
             let qualifier = before
                 .rsplit(char::is_whitespace)
                 .next()
@@ -482,7 +482,7 @@ impl UsageLimit {
                 "5-hour" | "five-hour" => "5-hour limit",
                 _ => continue,
             };
-            let after = &lower[at + word.len()..];
+            let after = lower.get(at + word.len()..).unwrap_or_default();
             let reported = before.contains("hit your")
                 || before.contains("reached your")
                 || after.starts_with(" reached")
@@ -493,7 +493,7 @@ impl UsageLimit {
             }
             return Some(Self {
                 limit,
-                resets: reset_time(&text[at..]),
+                resets: text.get(at..).and_then(reset_time),
             });
         }
         None
@@ -530,16 +530,14 @@ fn reset_time(rest: &str) -> Option<String> {
         .filter_map(|(marker, verb)| lower.find(marker).map(|at| (at, at + marker.len(), *verb)))
         .min_by_key(|(at, ..)| *at)
         .map(|(_, start, verb)| (start, verb))?;
-    let value = &rest[start..];
-    let end = [
-        value.find(|c: char| matches!(c, '\n' | '|' | ';' | '·' | '∙')),
-        value.find(". "),
-    ]
-    .into_iter()
-    .flatten()
-    .min()
-    .unwrap_or(value.len());
-    let time = value[..end].trim().trim_end_matches('.').trim();
+    let value = rest.get(start..)?;
+    let end = value
+        .find(['\n', '|', ';', '·', '∙'])
+        .into_iter()
+        .chain(value.find(". "))
+        .min()
+        .unwrap_or(value.len());
+    let time = value.get(..end)?.trim().trim_end_matches('.').trim();
     let reads_as_a_time = !time.is_empty()
         && time.len() <= 64
         && time.chars().any(|c| c.is_ascii_digit())
