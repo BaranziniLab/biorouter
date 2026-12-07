@@ -4884,6 +4884,298 @@ fn only_the_provider_routes_adopt() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// Agent settings S2: the configuration routes' gates, the master switch's
+// confirmed change and the mixing policy's write moved out of
+// `routes/config_management.rs`, into `settings::write_gate`,
+// `privacy::master_switch::apply` and `privacy::mixing::apply`, so the settings
+// capability can call the same owners. Each takes a `WriteStanding`, and what a
+// standing says is only as good as where it was made, so who may make one, and
+// who may call the writers it admits, are counted here.
+
+const WRITE_GATE: &str = "crates/biorouter/src/settings/write_gate.rs";
+const SERVER_AUTH: &str = "crates/biorouter-server/src/auth.rs";
+const USAGE_ROUTES: &str = "crates/biorouter-server/src/routes/usage.rs";
+const MASTER_SWITCH: &str = "crates/biorouter/src/privacy/master_switch.rs";
+const MIXING: &str = "crates/biorouter/src/privacy/mixing.rs";
+
+/// Every production line in the tree containing `needle`, as (file, enclosing
+/// fn), skipping lines whose code defines a function.
+fn lines_naming(tree: &Tree, needle: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (line_no, text)) in lines.iter().enumerate() {
+            for _ in 0..text.matches(needle).count() {
+                let within = lines[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|(_, line)| opened_fn(line))
+                    .unwrap_or_else(|| format!("no fn before line {line_no}"));
+                found.push((rel.clone(), within));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// **A configuration write's standing is its own request's proof reads**
+/// (agent settings S2; DR-16, SD-18).
+///
+/// `config_write_refusal`, `master_switch::apply`, `mixing::apply` and
+/// `write_usage_limits` decide nothing about who is asking: each is handed a
+/// `WriteStanding`, and DR-16's refusal of an unproven capability write, DR-19's
+/// of an unproven mixing change and the usage limits' proof are only as good as
+/// where that value came from. So:
+///
+/// 1. `WriteStanding::from_request_proofs` is called once, in
+///    `auth::write_standing`, with that function's own `is_user_action(headers)`
+///    and `provider_choice_reader(headers)`;
+/// 2. there is no other way to make one: the `impl` has no second function that
+///    returns one, no struct literal is written outside it, and the type derives
+///    no `Default`;
+/// 3. `write_standing` is called by the four doors that read these proofs from
+///    their headers before the move, and `provider_choice_reader` by it and by
+///    the custom-provider update, which read the same answer before the move.
+///
+/// S3 adds a constructor for the settings capability's standing, and this test
+/// is where that second constructor is declared.
+#[test]
+fn write_standing_is_built_only_from_a_requests_proofs() {
+    let tree = scan_tree();
+
+    // 1. The one call, with the request's own reads.
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "from_request_proofs", WRITE_GATE);
+    assert!(
+        defined,
+        "the scan did not see `from_request_proofs` defined in {WRITE_GATE}. Either it moved, \
+         and this test must follow it, or the walk read nothing, which reports the same empty \
+         set as a clean tree."
+    );
+    assert_eq!(
+        found,
+        vec![(SERVER_AUTH.to_string(), "write_standing".to_string())],
+        "`WriteStanding::from_request_proofs` is called outside `auth::write_standing` (file, \
+         enclosing fn). Its two arguments are a request's own proof reads; anywhere else they \
+         are somebody else's request, or no request at all."
+    );
+    let built: String = function_text(&tree, SERVER_AUTH, "pub fn write_standing(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        built.contains(
+            "WriteStanding::from_request_proofs(is_user_action(headers),provider_choice_reader(headers))"
+        ),
+        "`write_standing` no longer builds the standing from its own `is_user_action(headers)` \
+         and `provider_choice_reader(headers)`: {built}"
+    );
+    let reader: String = function_text(&tree, SERVER_AUTH, "pub fn provider_choice_reader(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        reader.contains("matchprovider_choice_proof(headers){UserActionProof::Proven=>None,"),
+        "`provider_choice_reader` no longer answers `None` exactly when \
+         `provider_choice_proof` is `Proven` (SD-18): {reader}"
+    );
+
+    // 2. No other way to make one.
+    let text: String = tree
+        .production
+        .get(WRITE_GATE)
+        .unwrap_or_else(|| panic!("{WRITE_GATE} is not in the production tree"))
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let impl_text = function_text(&tree, WRITE_GATE, "impl WriteStanding {");
+    // A signature rustfmt wraps puts `-> Self` on its last line, so the maker is
+    // the function opened at or above it.
+    let impl_lines: Vec<&str> = impl_text.lines().collect();
+    let makers: Vec<String> = impl_lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("-> Self") || line.contains("-> WriteStanding"))
+        .filter_map(|(at, _)| impl_lines[..=at].iter().rev().find_map(|l| opened_fn(l)))
+        .collect();
+    assert_eq!(
+        makers,
+        vec!["from_request_proofs".to_string()],
+        "`impl WriteStanding` returns a standing from something other than \
+         `from_request_proofs`"
+    );
+    let literals = text.matches("WriteStanding {").count()
+        - text.matches("struct WriteStanding {").count()
+        - text.matches("impl WriteStanding {").count();
+    assert_eq!(
+        literals, 0,
+        "a `WriteStanding {{ .. }}` literal is written outside its constructor"
+    );
+    let constructor = function_text(&tree, WRITE_GATE, "pub fn from_request_proofs(");
+    assert_eq!(
+        impl_text.matches("Self {").count(),
+        constructor.matches("Self {").count(),
+        "`impl WriteStanding` writes a `Self {{ .. }}` literal outside `from_request_proofs`"
+    );
+    let at = text
+        .find("pub struct WriteStanding {")
+        .expect("the struct definition");
+    let line_start = text
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .unwrap_or(0);
+    let attributes: Vec<&str> = text
+        .get(..line_start)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take_while(|line| {
+            let t = line.trim_start();
+            t.is_empty() || t.starts_with('#')
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        attributes.iter().any(|line| line.contains("derive(")),
+        "the scan found no attributes on `WriteStanding`, so it cannot tell whether one \
+         derives `Default`"
+    );
+    assert!(
+        attributes.iter().all(|line| !line.contains("Default")),
+        "`WriteStanding` derives `Default`, a standing nobody read: {attributes:?}"
+    );
+
+    // 3. Who reads a request into a standing.
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_standing", SERVER_AUTH);
+    assert!(defined, "the scan did not see `write_standing` defined in {SERVER_AUTH}");
+    let mut expected = vec![
+        (CONFIG_ROUTES.to_string(), "check_bundle_secret_write".to_string()),
+        (CONFIG_ROUTES.to_string(), "remove_config".to_string()),
+        (CONFIG_ROUTES.to_string(), "upsert_config".to_string()),
+        (USAGE_ROUTES.to_string(), "put_usage_limits".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "`write_standing` is called outside the four doors that read these proofs from their \
+         own headers before agent settings S2 (file, enclosing fn). A new door that judges a \
+         configuration write needs its row here."
+    );
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "provider_choice_reader", SERVER_AUTH);
+    assert!(
+        defined,
+        "the scan did not see `provider_choice_reader` defined in {SERVER_AUTH}"
+    );
+    let mut expected = vec![
+        (SERVER_AUTH.to_string(), "write_standing".to_string()),
+        (CONFIG_ROUTES.to_string(), "update_custom_provider".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "`provider_choice_reader` is called outside `write_standing` and the custom-provider \
+         update (file, enclosing fn). `None` from it is SD-18's admission; a new reader of it \
+         is a new door that admits the served person."
+    );
+}
+
+/// **The privacy switch and the mixing policy are written by their owners, for
+/// one route** (agent settings S2; Task 30 measure (3), DR-22, DR-27).
+///
+/// The confirmed change of the master switch (the sign-in, the record, the live
+/// value and the report) is `master_switch::apply`, and the mixing policy's is
+/// `mixing::apply`. Before S2 both bodies were inline in `upsert_config`, the one
+/// HTTP door behind the typed phrase and the proof. So:
+///
+/// 1. the live switch has two production writers: start-up's
+///    `load_privacy_tiers_from_config` and `master_switch::apply`;
+/// 2. the record's Settings door, `write_for`, is called by `apply` alone;
+/// 3. each `apply` is called by `upsert_config` alone, and neither is imported
+///    by name, so a bare `apply(` elsewhere cannot be one of them.
+///
+/// S3's settings capability will be the second caller of each `apply`, and this
+/// test is where it is declared.
+#[test]
+fn the_switch_and_the_mixing_policy_are_written_by_their_owners_only() {
+    const TOGGLE: &str = "crates/biorouter-mcp/src/privacy_toggle.rs";
+    const PRIVACY: &str = "crates/biorouter/src/privacy/mod.rs";
+    let tree = scan_tree();
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "set_privacy_tiers_enabled", TOGGLE);
+    assert!(
+        defined,
+        "the scan did not see `set_privacy_tiers_enabled` defined in {TOGGLE}"
+    );
+    let mut expected = vec![
+        (PRIVACY.to_string(), "load_privacy_tiers_from_config".to_string()),
+        (MASTER_SWITCH.to_string(), "apply".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "the live privacy switch has a production writer other than the start-up load and \
+         `master_switch::apply` (file, enclosing fn). A third writer moves what every gate \
+         reads without the typed phrase, the sign-in or the record."
+    );
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_for", MASTER_SWITCH);
+    assert!(
+        defined,
+        "the scan did not see `write_for` defined in {MASTER_SWITCH}"
+    );
+    assert_eq!(
+        found,
+        vec![(MASTER_SWITCH.to_string(), "apply".to_string())],
+        "the master switch's record is written by something other than `master_switch::apply` \
+         (file, enclosing fn). The record is what the next start-up obeys."
+    );
+
+    for (owner, call) in [
+        (MASTER_SWITCH, "master_switch::apply("),
+        (MIXING, "mixing::apply("),
+    ] {
+        assert!(
+            tree.production
+                .get(owner)
+                .is_some_and(|lines| lines.iter().any(|(_, t)| defines(t, "apply"))),
+            "the scan did not see `apply` defined in {owner}"
+        );
+        assert_eq!(
+            lines_naming(&tree, call),
+            vec![(CONFIG_ROUTES.to_string(), "upsert_config".to_string())],
+            "`{call}` is called outside `upsert_config` (file, enclosing fn). Its standing is \
+             evidence of who asked; a new caller needs a record and a row here."
+        );
+        let path = call.trim_end_matches('(');
+        assert_eq!(
+            lines_naming(&tree, path),
+            lines_naming(&tree, call),
+            "`{path}` is named other than as a call, so it can be reached under another name"
+        );
+    }
+    let imports: Vec<(String, String)> = tree
+        .production
+        .iter()
+        .flat_map(|(rel, lines)| {
+            lines
+                .iter()
+                .filter(|(_, t)| {
+                    let t = t.trim_start();
+                    (t.starts_with("use ") || t.starts_with("pub use "))
+                        && (t.contains("master_switch") || t.contains("mixing"))
+                        && t.contains("apply")
+                })
+                .map(move |(_, t)| (rel.clone(), t.trim().to_string()))
+        })
+        .collect();
+    assert!(
+        imports.is_empty(),
+        "an `apply` of the master switch or the mixing policy is imported by name, so its \
+         callers cannot be counted: {imports:?}"
+    );
+}
+
 /// Gate H for model checks: a check builds a provider of the target it names,
 /// outside any chat, so it binds no session and folds into no tier. That holds
 /// only while every provider a check builds comes from ONE function,
