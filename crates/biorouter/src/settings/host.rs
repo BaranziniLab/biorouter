@@ -1,0 +1,1101 @@
+//! The settings host: one change call end to end (agent-settings design, "`settings__change`",
+//! "The card", "Undo and the journal", "Live propagation").
+//!
+//! [`SettingsHost::set`] takes a chat's changes (1 to 10), validates each against the registry,
+//! reads its live value, asks [`tier_for`] how it may happen, applies the direct ones with
+//! [`Standing::Agent`], raises one card for every change that needs approval and applies those
+//! with the person's standing on an allow, journals what applied, and publishes one catalog
+//! event for the whole call. [`SettingsHost::undo`] reverts one journaled change of the calling
+//! chat with the tier recomputed from live values, and [`SettingsHost::history`] lists the
+//! calling chat's own changes.
+//!
+//! The host holds the daemon-owned stores itself (`config.yaml`, capability defaults,
+//! `permission.yaml`, the calling chat's own state) and reaches the records other services own
+//! through [`RecordStore`]s the daemon registers, behind each service's own gate. Nothing here
+//! offers a tool to a model: the settings capability (S5) calls this host, and so does the tool
+//! row's Undo route.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use async_trait::async_trait;
+use regex::Regex;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use super::appliers::{self, same, shown_text, ConfigGate, CoreConfigGate};
+use super::approval::{self, CardChange, ReachCounts};
+use super::effective::{effective, shown, stored};
+use super::journal::{new_change_id, Journal, JournalEntry};
+use super::policy::{tier_for, Decision, Process, StoreSet};
+use super::registry::{registry, Entry, Lock, Registry, Store, Tier, ValueType};
+use super::render::{unknown_id, values_text};
+use super::standing::{Approved, PersonApproved, Standing};
+use crate::agents::usage_limit::{self, ChatLimitOverride};
+use crate::catalog::{CatalogChangeReason, CatalogEvents, CatalogExtensionChange, SettingDelta};
+use crate::config::permission::PermissionManager;
+use crate::config::{BioRouterMode, Config};
+use crate::session::{SessionManager, SessionType};
+
+/// The most changes one call may carry.
+pub const MAX_CHANGES: usize = 10;
+/// The registry id of the approval mode, which also moves the calling chat (decision O-4).
+pub const APPROVAL_MODE: &str = "approvals.mode";
+
+/// A record another service owns (`privacy_master_switch`, `usage`, `dictionary`, ...), reached
+/// through the function its own door calls, with that door's gate.
+#[async_trait]
+pub trait RecordStore: Send + Sync {
+    /// The field `entry` names, as Settings shows it.
+    async fn read(&self, entry: &Entry) -> Result<Value, String>;
+    /// Write it. Refuses with the door's own sentence when `standing` does not pass its gate.
+    async fn write(&self, entry: &Entry, value: &Value, standing: Standing) -> Result<(), String>;
+}
+
+/// The calling chat's own state (`this_chat.*`).
+#[async_trait]
+pub trait ChatStore: Send + Sync {
+    async fn read(&self, session_id: &str, entry: &Entry) -> Result<Value, String>;
+    async fn write(
+        &self,
+        session_id: &str,
+        entry: &Entry,
+        value: &Value,
+        standing: Standing,
+    ) -> Result<(), String>;
+}
+
+/// What the daemon knows that the core does not: the unattended work a change reaches, the
+/// live agent of a chat, the administrator's locks.
+#[async_trait]
+pub trait Surroundings: Send + Sync {
+    /// The counts a card names.
+    async fn reach_counts(&self) -> ReachCounts {
+        ReachCounts::default()
+    }
+    /// The approval mode changed: the calling chat follows it at once (decision O-4). Other
+    /// open chats keep theirs.
+    async fn set_chat_mode(&self, _session_id: &str, _mode: BioRouterMode) {}
+    /// Whether an administrator's lock holds an entry (for a keyed family, this key).
+    fn locked(&self, lock: Lock, key: Option<&str>) -> bool {
+        managed_lock(lock, key)
+    }
+}
+
+/// The administrator's locks as the managed policy file states them now.
+pub fn managed_lock(lock: Lock, key: Option<&str>) -> bool {
+    let policy = crate::managed::ManagedPolicy::load();
+    match lock {
+        Lock::ManagedPermissions => key.is_some_and(|tool| policy.permission_for(tool).is_some()),
+        Lock::ManagedDictation => policy.dictation().managed,
+        Lock::HostManaged => false,
+    }
+}
+
+/// The surroundings of a host with no daemon around it.
+pub struct NoSurroundings;
+
+impl Surroundings for NoSurroundings {}
+
+/// The chat state a daemon keeps on the session row: this chat's auto-compaction and usage
+/// limit, written by the functions the composer's controls call.
+pub struct SessionChatStore {
+    sessions: Arc<SessionManager>,
+}
+
+impl SessionChatStore {
+    pub fn new(sessions: Arc<SessionManager>) -> Self {
+        Self { sessions }
+    }
+
+    async fn chat(&self, session_id: &str) -> Result<crate::session::Session, String> {
+        self.sessions
+            .get_session(session_id, false)
+            .await
+            .map_err(|_| "There is no such chat.".to_string())
+    }
+}
+
+#[async_trait]
+impl ChatStore for SessionChatStore {
+    async fn read(&self, session_id: &str, entry: &Entry) -> Result<Value, String> {
+        let Store::Chat { field } = &entry.store else {
+            return Err("That setting is not kept on the chat.".into());
+        };
+        match field.as_str() {
+            "auto_compact_threshold" => {
+                let chat = self.chat(session_id).await?;
+                Ok(crate::context_mgmt::chat_auto_compact_threshold(&chat)
+                    .map(|fraction| shown(entry, Value::from(fraction)))
+                    .unwrap_or(Value::Null))
+            }
+            "usage_limit" => {
+                let stored = usage_limit::for_session(&self.sessions, session_id)
+                    .await
+                    .map_err(|_| "This chat's usage limit could not be read.".to_string())?;
+                Ok(limit_value(stored))
+            }
+            _ => Err("That setting is not kept on the chat.".into()),
+        }
+    }
+
+    async fn write(
+        &self,
+        session_id: &str,
+        entry: &Entry,
+        value: &Value,
+        standing: Standing,
+    ) -> Result<(), String> {
+        let Store::Chat { field } = &entry.store else {
+            return Err("That setting is not kept on the chat.".into());
+        };
+        let chat = self.chat(session_id).await?;
+        if chat.session_type == SessionType::SubAgent {
+            return Err(format!(
+                "{} can't be set on a subagent's chat; nothing changed.",
+                entry.label
+            ));
+        }
+        match field.as_str() {
+            "auto_compact_threshold" => {
+                let threshold = match stored(entry, value.clone()) {
+                    Value::Null => None,
+                    other => Some(
+                        other
+                            .as_f64()
+                            .ok_or_else(|| format!("{} takes a percent.", entry.label))?,
+                    ),
+                };
+                let incarnation = self
+                    .sessions
+                    .session_incarnation(session_id)
+                    .await
+                    .ok()
+                    .flatten()
+                    .ok_or_else(|| "There is no such chat.".to_string())?;
+                let written = crate::context_mgmt::set_chat_auto_compact_threshold(
+                    &self.sessions,
+                    session_id,
+                    incarnation,
+                    threshold,
+                )
+                .await
+                .map_err(|error| format!("{error}; nothing changed."))?;
+                if !written {
+                    return Err("The chat changed while this was saved; nothing changed.".into());
+                }
+                Ok(())
+            }
+            "usage_limit" => {
+                // Its door asks the person both ways; so does this.
+                if !standing.is_person() {
+                    return Err(format!(
+                        "{} needs your approval; nothing changed.",
+                        entry.label
+                    ));
+                }
+                let limit = match value {
+                    Value::Null => None,
+                    Value::Object(object) => {
+                        let usd = object.get("dollars").and_then(Value::as_f64);
+                        let tokens = object.get("tokens").and_then(Value::as_f64);
+                        Some(ChatLimitOverride::Limit {
+                            max_tokens: tokens.map(|n| n.round() as u64),
+                            max_usd: usd,
+                        })
+                    }
+                    _ => return Err(format!("{} takes a limit or none.", entry.label)),
+                };
+                match usage_limit::set_for_session(&self.sessions, session_id, limit).await {
+                    Ok(true) => Ok(()),
+                    Ok(false) => Err("There is no such chat.".into()),
+                    Err(error) => Err(format!("{error}; nothing changed.")),
+                }
+            }
+            _ => Err("That setting is not kept on the chat.".into()),
+        }
+    }
+}
+
+/// A chat's stored limit as the `limit` type shows it.
+fn limit_value(stored: Option<ChatLimitOverride>) -> Value {
+    match stored.map(ChatLimitOverride::normalized) {
+        None => Value::Null,
+        Some(ChatLimitOverride::Unlimited) => Value::from("unlimited"),
+        Some(ChatLimitOverride::Limit {
+            max_usd: Some(usd), ..
+        }) => serde_json::json!({ "dollars": usd }),
+        Some(ChatLimitOverride::Limit {
+            max_tokens: Some(tokens),
+            ..
+        }) => serde_json::json!({ "tokens": tokens }),
+        Some(ChatLimitOverride::Limit { .. }) => Value::Null,
+    }
+}
+
+/// One change a chat asks for: a registry id (`id[key]` for one key of a keyed family) and a
+/// value as Settings shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeAsked {
+    pub id: String,
+    pub value: Value,
+}
+
+/// What a call did.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SetOutcome {
+    /// What the model reads, one line per change.
+    pub text: String,
+    /// The changes that applied, in the order they did, for the tool row's Undo.
+    pub applied: Vec<JournalEntry>,
+}
+
+/// Who asks for an Undo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoBy {
+    /// The chat that made the change asks (`settings__change undo`): the model's standing, so
+    /// a reverse that needs approval raises its card.
+    Chat,
+    /// The person clicked Undo on the tool row, with the user-action proof: the click is the
+    /// approval, so a direct or card reverse applies without a card. The route mints the
+    /// token only after `auth::user_action_proof` answered `Proven`.
+    ToolRow(PersonApproved),
+    /// The tool row on a keyless served page: only a direct reverse.
+    ToolRowWithoutProof,
+}
+
+/// What an Undo did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UndoOutcome {
+    /// "Undone: Approval mode is back to Manual"; the route appends it to the chat.
+    pub note: String,
+    pub entry: JournalEntry,
+}
+
+/// One parsed, validated change.
+struct Planned<'r> {
+    entry: &'r Entry,
+    key: Option<String>,
+    from: Value,
+    to: Value,
+    decision: Decision,
+}
+
+/// The settings host every door shares: the daemon's (with its records), and in-process CLI
+/// hosts (core stores only).
+pub struct SettingsHost {
+    registry: &'static Registry,
+    config: &'static Config,
+    permissions: Arc<PermissionManager>,
+    journal: Arc<Journal>,
+    catalog: Arc<CatalogEvents>,
+    stores: StoreSet,
+    cards: bool,
+    os_auth: bool,
+    acp: bool,
+    gate: Arc<dyn ConfigGate>,
+    records: BTreeMap<String, Arc<dyn RecordStore>>,
+    chats: Option<Arc<dyn ChatStore>>,
+    surroundings: Arc<dyn Surroundings>,
+    /// The chats with a settings card open: one at a time per chat.
+    open_cards: Mutex<HashSet<String>>,
+}
+
+impl SettingsHost {
+    /// A host over this process's own stores: `config.yaml`, capability defaults and
+    /// `permission.yaml`. Records and chat state are added with [`Self::with_record`] and
+    /// [`Self::with_chats`].
+    pub fn core() -> Self {
+        Self {
+            registry: registry(),
+            config: Config::global(),
+            permissions: PermissionManager::instance(),
+            journal: Arc::new(Journal::standard()),
+            catalog: CatalogEvents::global().clone(),
+            stores: StoreSet {
+                chat: false,
+                ..StoreSet::core()
+            },
+            cards: true,
+            // The sign-in itself refuses where no prompter exists, before anything is written.
+            os_auth: true,
+            acp: false,
+            gate: Arc::new(CoreConfigGate),
+            records: BTreeMap::new(),
+            chats: None,
+            surroundings: Arc::new(NoSurroundings),
+            open_cards: Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn with_config(mut self, config: &'static Config) -> Self {
+        self.config = config;
+        self
+    }
+
+    pub fn with_permissions(mut self, permissions: Arc<PermissionManager>) -> Self {
+        self.permissions = permissions;
+        self
+    }
+
+    pub fn with_journal(mut self, journal: Arc<Journal>) -> Self {
+        self.journal = journal;
+        self
+    }
+
+    pub fn with_catalog(mut self, catalog: Arc<CatalogEvents>) -> Self {
+        self.catalog = catalog;
+        self
+    }
+
+    /// The gate a `config` write passes: the server's `config_write_refusal`.
+    pub fn with_config_gate(mut self, gate: Arc<dyn ConfigGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// Whether this host can raise a card at all (a terminal without a person cannot).
+    pub fn with_cards(mut self, cards: bool) -> Self {
+        self.cards = cards;
+        self
+    }
+
+    pub fn with_os_auth(mut self, os_auth: bool) -> Self {
+        self.os_auth = os_auth;
+        self
+    }
+
+    /// An ACP host: reads, cosmetic changes and tightening only (decision O-8).
+    pub fn with_acp(mut self, acp: bool) -> Self {
+        self.acp = acp;
+        self
+    }
+
+    pub fn with_record(mut self, record: &str, store: Arc<dyn RecordStore>) -> Self {
+        self.stores.records.insert(record.to_string());
+        self.records.insert(record.to_string(), store);
+        self
+    }
+
+    pub fn with_chats(mut self, chats: Arc<dyn ChatStore>) -> Self {
+        self.stores.chat = true;
+        self.chats = Some(chats);
+        self
+    }
+
+    pub fn with_surroundings(mut self, surroundings: Arc<dyn Surroundings>) -> Self {
+        self.surroundings = surroundings;
+        self
+    }
+
+    pub fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    /// The stores this host writes.
+    pub fn stores(&self) -> &StoreSet {
+        &self.stores
+    }
+
+    fn cards_now(&self) -> bool {
+        self.cards && crate::pending_user_action::user_proof_available()
+    }
+
+    /// The approval mode new chats start in, for a tool permission that is unset.
+    fn mode_in_force(&self) -> BioRouterMode {
+        self.registry
+            .entry(APPROVAL_MODE)
+            .and_then(|entry| effective(entry, self.config).value)
+            .and_then(|value| value.as_str()?.parse().ok())
+            .unwrap_or(BioRouterMode::Auto)
+    }
+
+    fn decide(
+        &self,
+        entry: &Entry,
+        key: Option<&str>,
+        from: &Value,
+        to: &Value,
+        offered_tool: &dyn Fn(&str) -> bool,
+    ) -> Decision {
+        self.decide_with_cards(entry, key, from, to, offered_tool, self.cards_now())
+    }
+
+    /// [`Self::decide`] with `cards` saying whether a card tier can be met here. The tool
+    /// row's Undo passes `true`: there the person's click is the approval, or, on a page that
+    /// cannot prove a click, the card tier is refused with the row's own sentence.
+    fn decide_with_cards(
+        &self,
+        entry: &Entry,
+        key: Option<&str>,
+        from: &Value,
+        to: &Value,
+        offered_tool: &dyn Fn(&str) -> bool,
+        cards: bool,
+    ) -> Decision {
+        let shadow = |key: &str| Config::env_shadow(key);
+        let surroundings = self.surroundings.clone();
+        let locked = move |lock: Lock, key: Option<&str>| surroundings.locked(lock, key);
+        let process = Process {
+            stores: &self.stores,
+            cards,
+            os_auth: self.os_auth,
+            acp: self.acp,
+            mode: self.mode_in_force(),
+            offered_tool,
+            shadow: &shadow,
+            locked: &locked,
+        };
+        tier_for(self.registry, entry, key, from, to, &process)
+    }
+
+    /// The live value of `entry` (one key of it), as Settings shows it. `Null` is unset.
+    pub async fn read(
+        &self,
+        session_id: &str,
+        entry: &Entry,
+        key: Option<&str>,
+    ) -> Result<Value, String> {
+        match &entry.store {
+            Store::Config { .. } => Ok(appliers::config_value(entry, self.config)),
+            Store::ExtensionDefault { .. } => {
+                Ok(appliers::extension_default_value(entry, self.config))
+            }
+            Store::Permission { family } => Ok(appliers::permission_value(
+                &self.permissions,
+                *family,
+                key.unwrap_or_default(),
+            )),
+            Store::Record { record, .. } => match self.records.get(record) {
+                Some(store) => store.read(entry).await,
+                None => Err("That setting is not read here.".into()),
+            },
+            Store::Chat { .. } => match &self.chats {
+                Some(chats) => chats.read(session_id, entry).await,
+                None => Err("That setting is not read here.".into()),
+            },
+            _ => Err("That setting is not read here.".into()),
+        }
+    }
+
+    /// Write one change through its owner's applier.
+    async fn write(
+        &self,
+        session_id: &str,
+        planned: &Planned<'_>,
+        to: &Value,
+        standing: Standing,
+    ) -> Result<Option<CatalogExtensionChange>, String> {
+        let entry = planned.entry;
+        match &entry.store {
+            Store::Config { .. } => appliers::apply_config(
+                entry,
+                self.config,
+                self.gate.as_ref(),
+                standing,
+                &planned.from,
+                to,
+                &self.catalog,
+            )
+            .map(|()| None),
+            Store::ExtensionDefault { .. } => appliers::apply_extension_default(
+                entry,
+                self.config,
+                standing,
+                &planned.from,
+                to,
+                &self.catalog,
+            ),
+            Store::Permission { .. } => appliers::apply_permission(
+                entry,
+                &self.permissions,
+                planned.key.as_deref().unwrap_or_default(),
+                &planned.from,
+                to,
+            )
+            .map(|()| None),
+            Store::Record { record, .. } => {
+                let store = self
+                    .records
+                    .get(record)
+                    .ok_or_else(|| "That setting is not written here.".to_string())?;
+                let now = store.read(entry).await?;
+                if !same(&now, &planned.from) {
+                    return Err(appliers::moved(entry, &now));
+                }
+                store.write(entry, to, standing).await?;
+                if !same(&store.read(entry).await?, to) {
+                    return Err(appliers::unmoved(entry));
+                }
+                Ok(None)
+            }
+            Store::Chat { .. } => {
+                let chats = self
+                    .chats
+                    .as_ref()
+                    .ok_or_else(|| "That setting is not written here.".to_string())?;
+                let now = chats.read(session_id, entry).await?;
+                if !same(&now, &planned.from) {
+                    return Err(appliers::moved(entry, &now));
+                }
+                chats.write(session_id, entry, to, standing).await?;
+                if !same(&chats.read(session_id, entry).await?, to) {
+                    return Err(appliers::unmoved(entry));
+                }
+                Ok(None)
+            }
+            _ => Err("That setting is not written here.".into()),
+        }
+    }
+
+    /// Parse `id` or `id[key]` against the registry.
+    fn address(&self, asked: &str) -> Result<(&'static Entry, Option<String>), String> {
+        static KEY: OnceLock<Regex> = OnceLock::new();
+        let (id, key) = match asked.split_once('[') {
+            Some((id, rest)) => match rest.strip_suffix(']') {
+                Some(key) => (id, Some(key)),
+                None => return Err(unknown_id(self.registry, asked)),
+            },
+            None => (asked, None),
+        };
+        let entry = self
+            .registry
+            .entry(id)
+            .ok_or_else(|| unknown_id(self.registry, id))?;
+        let keyed = matches!(entry.value_type, Some(ValueType::Keyed { .. }));
+        match (keyed, key) {
+            (true, Some(key)) => {
+                let pattern =
+                    KEY.get_or_init(|| Regex::new(Entry::KEY_PATTERN).expect("the key pattern"));
+                if !pattern.is_match(key) || key.len() > 128 {
+                    return Err(format!(
+                        "{} takes a tool name such as developer__shell.",
+                        entry.label
+                    ));
+                }
+                Ok((entry, Some(key.to_string())))
+            }
+            (true, None) => Err(format!(
+                "{} is set one tool at a time: {}[developer__shell].",
+                entry.label, entry.id
+            )),
+            (false, Some(_)) => Err(format!("{} takes no key.", entry.id)),
+            (false, None) => Ok((entry, None)),
+        }
+    }
+
+    /// Apply a chat's changes. `offered_tool` says whether a tool is offered in the calling
+    /// chat (for pointers); `cancel` is the call's Stop.
+    pub async fn set(
+        &self,
+        session_id: &str,
+        changes: &[ChangeAsked],
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
+        cancel: Option<&CancellationToken>,
+    ) -> SetOutcome {
+        if changes.is_empty() || changes.len() > MAX_CHANGES {
+            return SetOutcome {
+                text: format!("Send 1 to {MAX_CHANGES} changes; nothing changed."),
+                applied: Vec::new(),
+            };
+        }
+        // Validate every change before anything applies.
+        let mut seen = BTreeSet::new();
+        let mut parsed = Vec::with_capacity(changes.len());
+        for change in changes {
+            let (entry, key) = match self.address(&change.id) {
+                Ok(found) => found,
+                Err(refusal) => {
+                    return SetOutcome {
+                        text: format!("{refusal} Nothing changed."),
+                        applied: Vec::new(),
+                    }
+                }
+            };
+            let address = match &key {
+                Some(key) => format!("{}[{key}]", entry.id),
+                None => entry.id.clone(),
+            };
+            if !seen.insert(address.clone()) {
+                return SetOutcome {
+                    text: format!("{address} is asked for twice; nothing changed."),
+                    applied: Vec::new(),
+                };
+            }
+            if let Some(value_type) = &entry.value_type {
+                if !value_type.accepts(&change.value) {
+                    let takes = values_text(entry)
+                        .map(|values| format!(" It takes {values}."))
+                        .unwrap_or_default();
+                    return SetOutcome {
+                        text: format!(
+                            "That is not a value {} takes.{takes} Nothing changed.",
+                            entry.label
+                        ),
+                        applied: Vec::new(),
+                    };
+                }
+            }
+            if let Some(refusal) = appliers::store_refusal(entry, &change.value) {
+                return SetOutcome {
+                    text: format!("{refusal} Nothing changed."),
+                    applied: Vec::new(),
+                };
+            }
+            parsed.push((entry, key, change.value.clone()));
+        }
+        // Every tier is decided against the live value read at the start of the call.
+        let mut plans = Vec::with_capacity(parsed.len());
+        let mut lines: Vec<String> = Vec::new();
+        for (entry, key, to) in parsed {
+            let from = match self.read(session_id, entry, key.as_deref()).await {
+                Ok(value) => value,
+                Err(_) if !self.stores.writes(&entry.store) => Value::Null,
+                Err(refusal) => {
+                    lines.push(format!("{}: {refusal}", entry.label));
+                    continue;
+                }
+            };
+            let decision = self.decide(entry, key.as_deref(), &from, &to, offered_tool);
+            plans.push(Planned {
+                entry,
+                key,
+                from,
+                to,
+                decision,
+            });
+        }
+        let several = plans.len() > 1;
+        let mut direct = Vec::new();
+        let mut carded = Vec::new();
+        for plan in plans {
+            // "Already so" only where this host could have made the change: a pointer, the
+            // person's own setting or a refusal answers with its reason whatever the values.
+            if same(&plan.from, &plan.to)
+                && matches!(
+                    plan.decision.tier,
+                    Tier::Direct | Tier::Card | Tier::CardAndOsAuth
+                )
+            {
+                lines.push(format!(
+                    "{} is already {}.",
+                    label_of(&plan),
+                    shown_text(plan.entry, &plan.to)
+                ));
+                continue;
+            }
+            match plan.decision.tier {
+                Tier::Direct => direct.push(plan),
+                Tier::Card => carded.push(plan),
+                Tier::CardAndOsAuth if several => lines.push(format!(
+                    "{}: Ask for this change on its own.",
+                    label_of(&plan)
+                )),
+                Tier::CardAndOsAuth => carded.push(plan),
+                Tier::Person | Tier::Delegated | Tier::Refused => lines.push(format!(
+                    "{}: {}",
+                    label_of(&plan),
+                    plan.decision.reason.clone().unwrap_or_default()
+                )),
+            }
+        }
+
+        let mut applied: Vec<JournalEntry> = Vec::new();
+        let mut rows: Vec<CatalogExtensionChange> = Vec::new();
+        let mut mode_moved: Option<BioRouterMode> = None;
+        for plan in &direct {
+            match self
+                .apply_one(session_id, plan, Standing::Agent, Approved::None)
+                .await
+            {
+                Ok((journal, row)) => {
+                    lines.push(applied_line(plan, &journal));
+                    rows.extend(row);
+                    mode_moved = mode_moved.or(mode_of(plan));
+                    applied.push(journal);
+                }
+                Err(refusal) => lines.push(format!("{}: {refusal}", label_of(plan))),
+            }
+        }
+
+        if !carded.is_empty() {
+            match self.with_card(session_id, &carded, cancel).await {
+                Ok(standing) => {
+                    let approved = if carded
+                        .iter()
+                        .any(|plan| plan.decision.tier == Tier::CardAndOsAuth)
+                    {
+                        Approved::CardAndOsAuth
+                    } else {
+                        Approved::Card
+                    };
+                    for plan in &carded {
+                        match self.apply_one(session_id, plan, standing, approved).await {
+                            Ok((journal, row)) => {
+                                lines.push(applied_line(plan, &journal));
+                                rows.extend(row);
+                                mode_moved = mode_moved.or(mode_of(plan));
+                                applied.push(journal);
+                            }
+                            Err(refusal) => lines.push(format!("{}: {refusal}", label_of(plan))),
+                        }
+                    }
+                }
+                Err(refusal) => {
+                    let names: Vec<String> = carded.iter().map(label_of).collect();
+                    lines.push(format!("Not applied ({}): {refusal}", names.join(", ")));
+                }
+            }
+        }
+
+        self.finish(session_id, &applied, rows).await;
+        if let Some(mode) = mode_moved {
+            self.surroundings.set_chat_mode(session_id, mode).await;
+        }
+        SetOutcome {
+            text: lines.join("\n"),
+            applied,
+        }
+    }
+
+    /// Raise one card for `plans` in `session_id` and wait for the person.
+    async fn with_card(
+        &self,
+        session_id: &str,
+        plans: &[Planned<'_>],
+        cancel: Option<&CancellationToken>,
+    ) -> Result<Standing, String> {
+        let _open = OpenCard::claim(&self.open_cards, session_id).ok_or_else(|| {
+            "Another settings change in this chat is waiting for your approval; answer it first."
+                .to_string()
+        })?;
+        let counts = if plans.iter().any(|plan| !plan.entry.reaches.is_empty()) {
+            self.surroundings.reach_counts().await
+        } else {
+            ReachCounts::default()
+        };
+        let changes: Vec<CardChange<'_>> = plans
+            .iter()
+            .map(|plan| CardChange {
+                entry: plan.entry,
+                key: plan.key.as_deref(),
+                from: &plan.from,
+                to: &plan.to,
+                tier: plan.decision.tier,
+                open_chats_keep: plan.entry.id == APPROVAL_MODE,
+            })
+            .collect();
+        let card = approval::card(&changes, counts)?;
+        let approved = approval::approve(&card, session_id, cancel).await?;
+        Ok(Standing::PersonApproved(approved))
+    }
+
+    async fn apply_one(
+        &self,
+        session_id: &str,
+        plan: &Planned<'_>,
+        standing: Standing,
+        approved: Approved,
+    ) -> Result<(JournalEntry, Option<CatalogExtensionChange>), String> {
+        let row = self.write(session_id, plan, &plan.to, standing).await?;
+        let journal = JournalEntry {
+            change_id: new_change_id(),
+            at_ms: crate::catalog::server_now_ms(),
+            session_id: session_id.to_string(),
+            setting: plan.entry.id.clone(),
+            key: plan.key.clone(),
+            before: plan.from.clone(),
+            after: plan.to.clone(),
+            tier: plan.decision.tier,
+            approved,
+            undoes: None,
+        };
+        Ok((journal, row))
+    }
+
+    /// Journal what applied and publish the call's one catalog event.
+    async fn finish(
+        &self,
+        session_id: &str,
+        applied: &[JournalEntry],
+        rows: Vec<CatalogExtensionChange>,
+    ) {
+        if applied.is_empty() {
+            return;
+        }
+        if let Err(error) = self.journal.append(applied) {
+            tracing::warn!(%error, "Could not record a settings change in the journal");
+        }
+        let deltas: Vec<SettingDelta> = applied
+            .iter()
+            .map(|change| {
+                let mut delta =
+                    SettingDelta::daemon(change.address(), Some(change.change_id.clone()));
+                if self
+                    .registry
+                    .entry(&change.setting)
+                    .is_some_and(|entry| matches!(entry.store, Store::Chat { .. }))
+                {
+                    delta.session_id = Some(session_id.to_string());
+                }
+                delta
+            })
+            .collect();
+        // Each applier already brought the watcher's baseline up to date right after its write,
+        // so a card's wait never lets the watcher announce a change a second time.
+        self.catalog
+            .publish_settings(CatalogChangeReason::Settings, rows, deltas, None);
+    }
+
+    /// Revert one change the journal holds.
+    pub async fn undo(
+        &self,
+        session_id: &str,
+        change_id: &str,
+        by: UndoBy,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<UndoOutcome, String> {
+        let entries = self.journal.entries();
+        let Some(original) = entries.iter().find(|entry| entry.change_id == change_id) else {
+            return Err("There is no settings change with that id.".into());
+        };
+        if original.session_id != session_id {
+            return Err("That change was made in another chat.".into());
+        }
+        if entries
+            .iter()
+            .any(|entry| entry.undoes.as_deref() == Some(change_id))
+        {
+            return Err("That change was already undone.".into());
+        }
+        let entry = self
+            .registry
+            .entry(&original.setting)
+            .ok_or_else(|| "That setting no longer exists.".to_string())?;
+        let key = original.key.as_deref();
+        let live = self.read(session_id, entry, key).await?;
+        if !same(&live, &original.after) {
+            return Err(format!(
+                "It was changed again since (now {}); nothing changed.",
+                shown_text(entry, &live)
+            ));
+        }
+        // The tier is recomputed from live values; the journal's own fields never decide.
+        let cards = match by {
+            UndoBy::Chat => self.cards_now(),
+            UndoBy::ToolRow(_) | UndoBy::ToolRowWithoutProof => true,
+        };
+        let decision =
+            self.decide_with_cards(entry, key, &live, &original.before, &|_| false, cards);
+        let plan = Planned {
+            entry,
+            key: original.key.clone(),
+            from: live,
+            to: original.before.clone(),
+            decision: decision.clone(),
+        };
+        let (standing, approved) = match (decision.tier, by) {
+            (Tier::Direct, UndoBy::Chat) => (Standing::Agent, Approved::None),
+            (Tier::Direct, UndoBy::ToolRow(person)) => {
+                (Standing::PersonApproved(person), Approved::ToolRow)
+            }
+            (Tier::Direct, UndoBy::ToolRowWithoutProof) => (Standing::Agent, Approved::ToolRow),
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRow(person)) => {
+                (Standing::PersonApproved(person), Approved::ToolRow)
+            }
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::Chat) => {
+                let standing = self
+                    .with_card(session_id, std::slice::from_ref(&plan), cancel)
+                    .await?;
+                let approved = if decision.tier == Tier::CardAndOsAuth {
+                    Approved::CardAndOsAuth
+                } else {
+                    Approved::Card
+                };
+                (standing, approved)
+            }
+            (Tier::Card | Tier::CardAndOsAuth, UndoBy::ToolRowWithoutProof) => {
+                return Err(format!(
+                    "Undoing this needs your approval, which this page can't give. Change it \
+                     in {}.",
+                    self.registry.place_of(entry).unwrap_or("Settings")
+                ))
+            }
+            _ => {
+                return Err(decision
+                    .reason
+                    .unwrap_or_else(|| "Change it in Settings.".into()))
+            }
+        };
+        let row = self.write(session_id, &plan, &plan.to, standing).await?;
+        let journal = JournalEntry {
+            change_id: new_change_id(),
+            at_ms: crate::catalog::server_now_ms(),
+            session_id: session_id.to_string(),
+            setting: entry.id.clone(),
+            key: plan.key.clone(),
+            before: plan.from.clone(),
+            after: plan.to.clone(),
+            tier: decision.tier,
+            approved,
+            undoes: Some(change_id.to_string()),
+        };
+        self.finish(
+            session_id,
+            std::slice::from_ref(&journal),
+            row.into_iter().collect(),
+        )
+        .await;
+        if let Some(mode) = mode_of(&plan) {
+            self.surroundings.set_chat_mode(session_id, mode).await;
+        }
+        Ok(UndoOutcome {
+            note: format!(
+                "Undone: {} is back to {}",
+                label_of(&plan),
+                shown_text(entry, &plan.to)
+            ),
+            entry: journal,
+        })
+    }
+
+    /// The calling chat's own changes, newest first: never another chat's, never a chat id,
+    /// and "changed" for a sensitive value.
+    pub fn history(&self, session_id: &str) -> String {
+        let mine = self.journal.made_by(session_id);
+        if mine.is_empty() {
+            return "This chat has changed no settings.".into();
+        }
+        let undone: HashSet<&str> = mine
+            .iter()
+            .filter_map(|entry| entry.undoes.as_deref())
+            .collect();
+        mine.iter()
+            .map(|change| {
+                let Some(entry) = self.registry.entry(&change.setting) else {
+                    return format!("{} {}", change.change_id, change.address());
+                };
+                let label = match &change.key {
+                    Some(key) => format!("{} ({key})", entry.label),
+                    None => entry.label.clone(),
+                };
+                let what = if entry.sensitive_value {
+                    "changed".to_string()
+                } else {
+                    format!(
+                        "{} to {}",
+                        shown_text(entry, &change.before),
+                        shown_text(entry, &change.after)
+                    )
+                };
+                let mark = if change.undoes.is_some() {
+                    " (an undo)"
+                } else if undone.contains(change.change_id.as_str()) {
+                    " (undone)"
+                } else {
+                    ""
+                };
+                format!("{} {label}: {what}{mark}", change.change_id)
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// The settings card a chat has open; released when dropped.
+struct OpenCard<'a> {
+    open: &'a Mutex<HashSet<String>>,
+    session_id: String,
+}
+
+impl<'a> OpenCard<'a> {
+    fn claim(open: &'a Mutex<HashSet<String>>, session_id: &str) -> Option<Self> {
+        let mut held = open.lock().unwrap_or_else(PoisonError::into_inner);
+        held.insert(session_id.to_string()).then(|| Self {
+            open,
+            session_id: session_id.to_string(),
+        })
+    }
+}
+
+impl Drop for OpenCard<'_> {
+    fn drop(&mut self) {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.session_id);
+    }
+}
+
+fn label_of(plan: &Planned<'_>) -> String {
+    match &plan.key {
+        Some(key) => format!("{} ({key})", plan.entry.label),
+        None => plan.entry.label.clone(),
+    }
+}
+
+fn applied_line(plan: &Planned<'_>, journal: &JournalEntry) -> String {
+    let what = if plan.entry.sensitive_value {
+        "changed".to_string()
+    } else {
+        format!(
+            "{} to {}",
+            shown_text(plan.entry, &plan.from),
+            shown_text(plan.entry, &plan.to)
+        )
+    };
+    format!(
+        "Applied: {}: {what}, {}. Change id {}.",
+        label_of(plan),
+        applies_phrase(plan.entry),
+        journal.change_id
+    )
+}
+
+fn applies_phrase(entry: &Entry) -> String {
+    format!("applies {}", entry.effect.phrase())
+}
+
+/// The approval mode a plan moves to, when it is the approval mode.
+fn mode_of(plan: &Planned<'_>) -> Option<BioRouterMode> {
+    (plan.entry.id == APPROVAL_MODE)
+        .then(|| plan.to.as_str()?.parse().ok())
+        .flatten()
+}
+
+static HOST: OnceLock<Arc<SettingsHost>> = OnceLock::new();
+
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_HOST: Option<Arc<SettingsHost>>;
+}
+
+/// Install this process's host. First install wins. **Production only**; a unit test uses
+/// [`with_host_for_tests`].
+pub fn install(host: Arc<SettingsHost>) {
+    let _ = HOST.set(host);
+}
+
+/// The installed host, or `None`.
+pub fn get() -> Option<Arc<SettingsHost>> {
+    #[cfg(test)]
+    {
+        if let Ok(over) = TEST_HOST.try_with(Clone::clone) {
+            return over;
+        }
+    }
+    HOST.get().cloned()
+}
+
+/// Run `f` as though `host` were installed, for this future only.
+#[cfg(test)]
+pub(crate) async fn with_host_for_tests<F: std::future::Future>(
+    host: Option<Arc<SettingsHost>>,
+    f: F,
+) -> F::Output {
+    TEST_HOST.scope(host, f).await
+}
+
+#[cfg(test)]
+#[path = "host_tests.rs"]
+mod tests;

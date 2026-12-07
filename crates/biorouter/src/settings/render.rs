@@ -42,7 +42,7 @@ pub fn value_text(entry: &Entry, effective: &Effective) -> Option<String> {
     Some(format_value(entry, &value))
 }
 
-fn format_value(entry: &Entry, value: &Value) -> String {
+pub(crate) fn format_value(entry: &Entry, value: &Value) -> String {
     match (&entry.value_type, value) {
         (Some(ValueType::Bool { .. }), Value::Bool(on)) => if *on { "on" } else { "off" }.into(),
         (Some(ValueType::Percent { .. }), Value::Number(number)) => format!("{number}%"),

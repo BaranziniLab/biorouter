@@ -470,6 +470,16 @@ async fn start_record(
     Ok(WatchStarted::Queued { id })
 }
 
+/// How many background watches are saved now: the count a settings card names for the
+/// unattended work an approval-mode change reaches.
+pub async fn saved_watch_count(manager: &SessionManager) -> Result<usize> {
+    let pool = open(manager).await?;
+    let (count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM durable_job_watches")
+        .fetch_one(pool)
+        .await?;
+    Ok(usize::try_from(count).unwrap_or(0))
+}
+
 pub async fn restore_job_watches(
     manager: Arc<SessionManager>,
     loader: WatchAgentLoader,

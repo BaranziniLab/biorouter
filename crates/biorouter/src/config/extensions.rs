@@ -1222,6 +1222,100 @@ pub fn set_extension_enabled(key: &str, enabled: bool) {
     );
 }
 
+/// Whether `entry` is Biorouter's own capability `key`, told by identity: the built-in or the
+/// platform client whose own name reads as `key`. An extension of the person's own that only
+/// shares the name or the map key, of any other kind, is not, so a settings write never
+/// switches it.
+pub(crate) fn is_own_capability(entry: &ExtensionEntry, key: &str) -> bool {
+    match &entry.config {
+        ExtensionConfig::Builtin { name, .. } | ExtensionConfig::Platform { name, .. } => {
+            name_to_key(name) == key
+        }
+        _ => false,
+    }
+}
+
+/// What [`set_own_capability_enabled_in`] found.
+#[derive(Debug)]
+pub(crate) enum OwnCapabilitySwitch {
+    /// The switch moved; the catalog row the caller announces.
+    Moved(Box<crate::catalog::CatalogExtensionChange>),
+    /// It already stood there.
+    AlreadySo,
+    /// The capability is not offered in this configuration.
+    NotOffered,
+    /// An extension of the person's own answers to the key, and Biorouter's own is not here.
+    PersonsOwn,
+}
+
+/// Turn Biorouter's own capability `key` on or off for new chats in `config`, without a catalog
+/// event. The capability is found by identity ([`is_own_capability`]), never by the name alone,
+/// so an extension of the person's own that holds the name is reported and left alone. The
+/// settings host announces the row in the one event its call publishes, and refreshes the
+/// watcher's baseline with [`refresh_extension_snapshot_in`] right after the write.
+pub(crate) fn set_own_capability_enabled_in(
+    config: &Config,
+    key: &str,
+    enabled: bool,
+) -> Result<OwnCapabilitySwitch, super::ConfigError> {
+    use crate::catalog::CatalogEntryChange;
+    let (mut extensions, original) = extensions_for_write_in(config)?;
+    let own = extensions
+        .get(key)
+        .filter(|entry| is_own_capability(entry, key))
+        .map(|_| key.to_string())
+        .or_else(|| {
+            extensions
+                .iter()
+                .find(|(_, entry)| is_own_capability(entry, key))
+                .map(|(stored_key, _)| stored_key.clone())
+        });
+    let Some(stored_key) = own else {
+        let held = extensions
+            .iter()
+            .any(|(stored_key, entry)| stored_key == key || entry.config.key() == key);
+        return Ok(if held {
+            OwnCapabilitySwitch::PersonsOwn
+        } else {
+            OwnCapabilitySwitch::NotOffered
+        });
+    };
+    let entry = extensions
+        .get_mut(&stored_key)
+        .expect("the key was just found in this map");
+    if entry.enabled == enabled {
+        return Ok(OwnCapabilitySwitch::AlreadySo);
+    }
+    entry.enabled = enabled;
+    let row = change_row(
+        &stored_key,
+        Some(&entry.clone()),
+        if enabled {
+            CatalogEntryChange::Enabled
+        } else {
+            CatalogEntryChange::Disabled
+        },
+    );
+    try_save_extensions_map_in(config, extensions, &original)?;
+    Ok(OwnCapabilitySwitch::Moved(Box::new(row)))
+}
+
+/// Bring `catalog`'s extension baseline up to date with `config` after a quiet write, so the
+/// config watcher does not announce the write a second time.
+pub(crate) fn refresh_extension_snapshot_in(
+    config: &Config,
+    catalog: &crate::catalog::CatalogEvents,
+) {
+    catalog.sync_snapshot(&all_extensions_in(config));
+}
+
+/// [`get_all_extensions`] read from `config`.
+pub(crate) fn all_extensions_in(config: &Config) -> Vec<ExtensionEntry> {
+    configured_extensions_map_in(config, true)
+        .into_values()
+        .collect()
+}
+
 /// Persist the dictionary choice and its first-activation marker in one config write.
 pub(crate) fn set_dictionary_activation(
     enabled: bool,

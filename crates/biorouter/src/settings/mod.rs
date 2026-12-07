@@ -8,21 +8,32 @@
 //! `docs/configuration/settings-reference.md` are built from
 //! (`ui/desktop/scripts/generate-settings-registry.mjs`).
 //!
-//! This module is read only: [`search`], [`render`] and [`effective`] answer what the model
-//! asks, and nothing here writes a setting. The write path (`policy`, `standing`, the
-//! appliers and the journal) builds on it.
+//! [`search`], [`render`] and [`effective`] answer what the model asks. The write path builds
+//! on them: [`policy`] decides how a change may happen (`tier_for`), [`standing`] says who is
+//! behind it, [`approval`] builds and parks the card, [`appliers`] write through each owner's
+//! own function, [`journal`] records what a chat changed for Undo, and [`host`] runs one call
+//! end to end. [`watch`] tells an open window when `config.yaml` moved under it.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
 
+pub mod appliers;
+pub mod approval;
 pub mod effective;
+pub mod host;
+pub mod journal;
+pub mod policy;
 pub mod registry;
 pub mod render;
 pub mod search;
+pub mod standing;
 pub mod unregistered;
+pub mod watch;
 
 #[cfg(test)]
 mod census_tests;
+#[cfg(test)]
+mod floor_tests;
 #[cfg(test)]
 mod golden_tiers_tests;
 #[cfg(test)]

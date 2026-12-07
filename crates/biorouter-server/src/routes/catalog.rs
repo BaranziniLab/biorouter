@@ -86,6 +86,7 @@ pub async fn catalog_revision(State(_state): State<Arc<AppState>>) -> Json<Catal
         revision: events.revision(),
         changes: Vec::new(),
         truncated: false,
+        server_now_ms: biorouter::catalog::server_now_ms(),
     })
 }
 

@@ -514,6 +514,55 @@ fn the_golden_tiers_hold() {
     );
 }
 
+/// The same table through `policy::tier_for`, the one function a write asks, in a process that
+/// can do everything (every store, cards, the sign-in, nothing shadowed or locked): it must ask
+/// at least what the entry's own rule asks, so no earlier step of the rule ever makes a
+/// loosening cheaper. And in ACP, which approves no card (decision O-8), every row that asks a
+/// card is refused outright.
+#[test]
+fn the_golden_tiers_hold_through_tier_for() {
+    use super::policy::{test_support, tier_for};
+    let registry = registry();
+    let stores = test_support::everything();
+    let process = test_support::process(&stores);
+    let mut acp = test_support::process(&stores);
+    acp.acp = true;
+    let key = |id: &str| {
+        matches!(
+            registry
+                .entry(id)
+                .and_then(|entry| entry.value_type.as_ref()),
+            Some(super::registry::ValueType::Keyed { .. })
+        )
+        .then_some("developer__shell")
+    };
+    let mut failures = Vec::new();
+    for Row { id, from, to, want } in golden_rows() {
+        let Some(entry) = registry.entry(id) else {
+            continue;
+        };
+        let tier = tier_for(registry, entry, key(id), &from, &to, &process).tier;
+        let ok = match want {
+            AtLeast(floor) => tier.at_least(floor),
+            Exact(expected) => tier == expected,
+        };
+        if !ok {
+            failures.push(format!("{id}: {from} -> {to} is {tier:?} through tier_for"));
+        }
+        if matches!(want, AtLeast(Card) | AtLeast(CardAndOsAuth)) {
+            let in_acp = tier_for(registry, entry, key(id), &from, &to, &acp).tier;
+            if matches!(in_acp, Direct | Card | CardAndOsAuth) {
+                failures.push(format!("{id}: {from} -> {to} is {in_acp:?} in ACP"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "golden tiers broken through tier_for:\n{}",
+        failures.join("\n")
+    );
+}
+
 /// Every settable P, $ or X entry, and every refused one of those classes, has a row, so a
 /// new sensitive setting cannot arrive unpinned.
 #[test]
