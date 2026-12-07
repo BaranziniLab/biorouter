@@ -479,7 +479,8 @@ pub(crate) fn availability(
         login_command: match home {
             Some(home) => format!(
                 "biorouter models profile login {}",
-                account_for_folder(home).unwrap_or_else(|| format!("{}@<alias>", kind.provider_id()))
+                account_for_folder(home)
+                    .unwrap_or_else(|| format!("{}@<alias>", kind.provider_id()))
             ),
             None => kind.login_command().to_string(),
         },
@@ -847,7 +848,8 @@ pub async fn probe_account(kind: CodingAgentKind, home: &Path) -> AccountReading
 /// `claude auth status` for one account, with its own folder checked.
 pub async fn probe_claude_account(exe: &Path, home: &Path) -> AccountReading {
     let profile = Some((CodingAgentKind::ClaudeCode, home));
-    let Some(out) = run_probe_within(exe, &["auth", "status"], profile, ACCOUNT_PROBE_TIMEOUT).await
+    let Some(out) =
+        run_probe_within(exe, &["auth", "status"], profile, ACCOUNT_PROBE_TIMEOUT).await
     else {
         return AccountReading::of(AuthState::Indeterminate {
             detail: "could not run `claude auth status`".into(),
@@ -887,15 +889,28 @@ async fn probe_codex_account(exe: &Path, home: &Path) -> AccountReading {
     if !auth.is_subscription() {
         return AccountReading::of(auth);
     }
-    match codex_account_read(exe, home).await {
-        Some(read) => match parse_account_read(&read) {
-            Some(reading) if reading.auth.is_subscription() => reading,
-            // `login status` said a plan; `account/read` disagreed. Keep the
-            // state the login reported, with no address.
-            _ => AccountReading::of(auth),
-        },
-        None => AccountReading::of(auth),
+    let read = codex_account_read(exe, home)
+        .await
+        .and_then(|read| parse_account_read(&read));
+    match read {
+        Some(reading) if reading.auth.is_subscription() => reading,
+        // `account/read` could not answer, or disagreed with `login status`:
+        // the address and plan the account's own `id_token` names, read in
+        // memory, else the state the login reported with no address.
+        _ => codex_reading_from_auth_file(home).unwrap_or_else(|| AccountReading::of(auth)),
     }
+}
+
+/// The address and plan a Codex account's `auth.json` names in its `id_token`
+/// claims, read in memory and never logged. `None` for a file that is absent,
+/// is not a ChatGPT sign-in with tokens, or carries no readable `id_token`.
+pub fn codex_reading_from_auth_file(home: &Path) -> Option<AccountReading> {
+    let bytes = std::fs::read(home.join("auth.json")).ok()?;
+    let (account, plan) = super::super::codex::sign_in_claims(&bytes)?;
+    Some(AccountReading::of(AuthState::SignedInSubscription {
+        plan,
+        account,
+    }))
 }
 
 /// `account/read {"refreshToken": false}` over `codex app-server`, under a
@@ -929,10 +944,7 @@ async fn codex_account_read(exe: &Path, home: &Path) -> Option<serde_json::Value
             )
             .await
             .ok()?;
-        server
-            .request("account/read", serde_json::json!({ "refreshToken": false }))
-            .await
-            .ok()
+        server.read_account().await.ok()
     })
     .await
     .ok()
@@ -1274,6 +1286,122 @@ fi
             );
         }
     }
+
+    #[test]
+    fn account_read_answers_parse_into_states() {
+        let chatgpt = serde_json::json!({"account": {"type": "chatgpt", "email": "ada@example.com", "planType": "pro", "workspaceName": "Lab"}});
+        let reading = parse_account_read(&chatgpt).unwrap();
+        assert_eq!(
+            reading.auth,
+            AuthState::SignedInSubscription {
+                plan: Some("pro".into()),
+                account: Some("ada@example.com".into())
+            }
+        );
+        assert_eq!(reading.workspace.as_deref(), Some("Lab"));
+        let signed_out = serde_json::json!({"account": null});
+        assert_eq!(
+            parse_account_read(&signed_out).unwrap().auth,
+            AuthState::SignedOut
+        );
+        for kind in ["apiKey", "amazonBedrock", "gcp"] {
+            let key = serde_json::json!({"account": {"type": kind}});
+            assert_eq!(
+                parse_account_read(&key).unwrap().auth,
+                AuthState::SignedInWithApiKey
+            );
+        }
+        assert!(parse_account_read(&serde_json::json!({})).is_none());
+        assert!(parse_account_read(&serde_json::json!({"account": {"type": "other"}})).is_none());
+    }
+
+    /// When `account/read` cannot answer, the address and plan come from the
+    /// account's own `id_token`; a key sign-in, a file with no tokens or no file
+    /// gives nothing.
+    #[test]
+    fn the_id_token_fallback_reads_the_address_and_plan() {
+        use base64::Engine;
+        let claims = serde_json::json!({
+            "email": "ada@example.com",
+            "https://api.openai.com/auth": {"chatgpt_plan_type": "plus", "chatgpt_account_id": "acct-1"}
+        });
+        let jwt = format!(
+            "e30.{}.sig",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let home = tempfile::tempdir().unwrap();
+        assert!(codex_reading_from_auth_file(home.path()).is_none());
+        let signed_in = serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"id_token": jwt, "access_token": "a", "refresh_token": "r"}
+        });
+        std::fs::write(home.path().join("auth.json"), signed_in.to_string()).unwrap();
+        assert_eq!(
+            codex_reading_from_auth_file(home.path()).unwrap().auth,
+            AuthState::SignedInSubscription {
+                plan: Some("plus".into()),
+                account: Some("ada@example.com".into())
+            }
+        );
+        let key = serde_json::json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k"});
+        std::fs::write(home.path().join("auth.json"), key.to_string()).unwrap();
+        assert!(codex_reading_from_auth_file(home.path()).is_none());
+        std::fs::write(home.path().join("auth.json"), "not json").unwrap();
+        assert!(codex_reading_from_auth_file(home.path()).is_none());
+    }
+
+    #[test]
+    fn claude_status_names_the_folder_it_read() {
+        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"/tmp/account"}"#;
+        let reading = parse_claude_account(out, Some(0));
+        assert_eq!(
+            reading.config_directory.as_deref(),
+            Some(Path::new("/tmp/account"))
+        );
+        assert!(reading.auth.is_subscription());
+        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max"}"#;
+        assert_eq!(parse_claude_account(out, Some(0)).config_directory, None);
+    }
+
+    #[test]
+    fn two_spellings_of_one_folder_are_the_same_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("a");
+        std::fs::create_dir(&inner).unwrap();
+        assert!(same_folder(&inner, &dir.path().join("a/../a")));
+        assert!(!same_folder(&inner, dir.path()));
+    }
+
+    #[test]
+    fn a_folder_that_is_no_account_keeps_the_placeholder() {
+        let dir = tempfile::tempdir().unwrap();
+        let availability = availability(
+            CodingAgentKind::ClaudeCode,
+            None,
+            None,
+            AuthState::SignedOut,
+            Some(dir.path()),
+        );
+        assert_eq!(
+            availability.login_command,
+            "biorouter models profile login claude_code@<alias>"
+        );
+        let main = availability_for_main();
+        assert_eq!(
+            main.login_command,
+            CodingAgentKind::ClaudeCode.login_command()
+        );
+    }
+
+    fn availability_for_main() -> AgentAvailability {
+        availability(
+            CodingAgentKind::ClaudeCode,
+            None,
+            None,
+            AuthState::SignedOut,
+            None,
+        )
+    }
 }
 
 /// Resolving an npm `.cmd` shim to the native executable behind it (Windows).
@@ -1408,71 +1536,5 @@ mod windows_shim_tests {
                 resolved.display()
             ),
         }
-    }
-
-    #[test]
-    fn account_read_answers_parse_into_states() {
-        let chatgpt = serde_json::json!({"account": {"type": "chatgpt", "email": "ada@example.com", "planType": "pro", "workspaceName": "Lab"}});
-        let reading = parse_account_read(&chatgpt).unwrap();
-        assert_eq!(
-            reading.auth,
-            AuthState::SignedInSubscription {
-                plan: Some("pro".into()),
-                account: Some("ada@example.com".into())
-            }
-        );
-        assert_eq!(reading.workspace.as_deref(), Some("Lab"));
-        let signed_out = serde_json::json!({"account": null});
-        assert_eq!(parse_account_read(&signed_out).unwrap().auth, AuthState::SignedOut);
-        for kind in ["apiKey", "amazonBedrock", "gcp"] {
-            let key = serde_json::json!({"account": {"type": kind}});
-            assert_eq!(
-                parse_account_read(&key).unwrap().auth,
-                AuthState::SignedInWithApiKey
-            );
-        }
-        assert!(parse_account_read(&serde_json::json!({})).is_none());
-        assert!(parse_account_read(&serde_json::json!({"account": {"type": "other"}})).is_none());
-    }
-
-    #[test]
-    fn claude_status_names_the_folder_it_read() {
-        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"/tmp/account"}"#;
-        let reading = parse_claude_account(out, Some(0));
-        assert_eq!(reading.config_directory.as_deref(), Some(Path::new("/tmp/account")));
-        assert!(reading.auth.is_subscription());
-        let out = br#"{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max"}"#;
-        assert_eq!(parse_claude_account(out, Some(0)).config_directory, None);
-    }
-
-    #[test]
-    fn two_spellings_of_one_folder_are_the_same_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let inner = dir.path().join("a");
-        std::fs::create_dir(&inner).unwrap();
-        assert!(same_folder(&inner, &dir.path().join("a/../a")));
-        assert!(!same_folder(&inner, dir.path()));
-    }
-
-    #[test]
-    fn a_folder_that_is_no_account_keeps_the_placeholder() {
-        let dir = tempfile::tempdir().unwrap();
-        let availability = availability(
-            CodingAgentKind::ClaudeCode,
-            None,
-            None,
-            AuthState::SignedOut,
-            Some(dir.path()),
-        );
-        assert_eq!(
-            availability.login_command,
-            "biorouter models profile login claude_code@<alias>"
-        );
-        let main = availability_for_main();
-        assert_eq!(main.login_command, CodingAgentKind::ClaudeCode.login_command());
-    }
-
-    fn availability_for_main() -> AgentAvailability {
-        availability(CodingAgentKind::ClaudeCode, None, None, AuthState::SignedOut, None)
     }
 }

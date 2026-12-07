@@ -386,7 +386,9 @@ fn stored_agent_account(account: &str) -> Result<CodingAgentKind> {
             Ok(kind)
         }
         Ok(None) => match CodingAgentKind::from_provider_id(account) {
-            Some(kind) => bail!(accounts::AccountError::MainAccount(kind.display_name()).to_string()),
+            Some(kind) => {
+                bail!(accounts::AccountError::MainAccount(kind.display_name()).to_string())
+            }
             None => bail!(SIGN_OUT_TAKES_AN_ACCOUNT),
         },
         Err(_) => bail!(SIGN_OUT_TAKES_AN_ACCOUNT),
@@ -611,11 +613,9 @@ impl ChatModelsHost {
         if is_account(&provider) {
             bail!(ADD_ACCOUNT_TAKES_A_PROVIDER);
         }
-        let name = provider_profiles::clean_account_name(tool_host::param_str(
-            &call.params,
-            "name",
-        )?)
-        .map_err(|error| anyhow!(error.to_string()))?;
+        let name =
+            provider_profiles::clean_account_name(tool_host::param_str(&call.params, "name")?)
+                .map_err(|error| anyhow!(error.to_string()))?;
         let known = known(&provider).await?;
         let metadata = biorouter::providers::provider_profile_metadata(&provider)
             .await
@@ -695,7 +695,9 @@ impl ChatModelsHost {
                     "check": check,
                 }))
             }
-            CardOutcome::Saved { .. } => bail!("The account could not be read back after it was saved."),
+            CardOutcome::Saved { .. } => {
+                bail!("The account could not be read back after it was saved.")
+            }
             CardOutcome::NotSaved { outcome, rejected } => {
                 Err(not_saved(outcome, rejected, call.cancel.is_cancelled()))
             }
@@ -708,11 +710,9 @@ impl ChatModelsHost {
         let account = tool_host::param_str(&call.params, "account")?
             .trim()
             .to_string();
-        let name = provider_profiles::clean_account_name(tool_host::param_str(
-            &call.params,
-            "name",
-        )?)
-        .map_err(|error| anyhow!(error.to_string()))?;
+        let name =
+            provider_profiles::clean_account_name(tool_host::param_str(&call.params, "name")?)
+                .map_err(|error| anyhow!(error.to_string()))?;
         let known = known(&account).await?;
         let provider = base_provider(&account).to_string();
         let plain = biorouter::providers::provider_profile_metadata(&provider)
@@ -793,7 +793,8 @@ impl ChatModelsHost {
         lines.push(format!(
             "Chats on it ({chats}) will ask you to choose another model."
         ));
-        self.approve(call, format!("Remove {display}."), lines).await?;
+        self.approve(call, format!("Remove {display}."), lines)
+            .await?;
         accounts::remove_account(&account, SignOut::First)
             .await
             .map_err(|error| anyhow!(error.to_string()))?;
@@ -1382,7 +1383,11 @@ mod tests {
     fn uses_are_joined_in_a_sentence() {
         assert_eq!(joined(&["the default model"]), "the default model");
         assert_eq!(
-            joined(&["the default model", "the worker model", "the Crew task model"]),
+            joined(&[
+                "the default model",
+                "the worker model",
+                "the Crew task model"
+            ]),
             "the default model, the worker model and the Crew task model"
         );
     }

@@ -28,7 +28,7 @@ const COLD_PROBE_SPACING: Duration = Duration::from_secs(30);
 /// What one account's folder holds, as a word the interface and a model read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum AccountState {
+pub enum CodingAgentAccountState {
     /// Nothing has read the folder since the daemon started.
     NotChecked,
     NotInstalled,
@@ -44,7 +44,7 @@ pub enum AccountState {
 /// [`crate::model_setup::reduce_address`] drops them for everyone else.
 #[derive(Clone, Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct AccountStatus {
+pub struct CodingAgentAccount {
     /// `provider@slug`, or the bare provider id for the main account.
     pub account: String,
     pub provider: String,
@@ -52,7 +52,7 @@ pub struct AccountStatus {
     pub display_name: String,
     pub name: Option<String>,
     pub main: bool,
-    pub state: AccountState,
+    pub state: CodingAgentAccountState,
     pub plan: Option<String>,
     pub address: Option<String>,
     /// The first character and the domain of the address (P-4).
@@ -67,7 +67,7 @@ pub struct AccountStatus {
     pub login_command: String,
 }
 
-impl AccountStatus {
+impl CodingAgentAccount {
     /// Keep the hint, drop the address and the folder.
     pub fn keep_only_the_hint(&mut self) {
         self.address = None;
@@ -102,7 +102,9 @@ pub enum AccountError {
     Profile(#[from] ProfileError),
     #[error("{0} is not installed on this computer, so Biorouter could not sign the account out.")]
     NotInstalled(&'static str),
-    #[error("Biorouter could not confirm that {0} reads its own folder, so it did not sign it out.")]
+    #[error(
+        "Biorouter could not confirm that {0} reads its own folder, so it did not sign it out."
+    )]
     FolderUnproven(String),
     #[error("{0} did not confirm the sign-out.")]
     SignOutFailed(String),
@@ -161,8 +163,7 @@ fn with_cache<T>(f: impl FnOnce(&mut Cache) -> T) -> T {
 
 /// One probe in flight per account.
 fn flight(account: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static FLIGHTS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
-        OnceLock::new();
+    static FLIGHTS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     FLIGHTS
         .get_or_init(Mutex::default)
         .lock()
@@ -231,7 +232,8 @@ fn target(account: &str) -> Result<Target, AccountError> {
             .map(Target::Main)
             .ok_or(AccountError::NotAnAccount),
         Some((provider, _)) => {
-            let kind = CodingAgentKind::from_provider_id(provider).ok_or(AccountError::NotAnAccount)?;
+            let kind =
+                CodingAgentKind::from_provider_id(provider).ok_or(AccountError::NotAnAccount)?;
             let profile = provider_profiles::get_profile(account)?;
             let home = profile.native_home().ok_or(AccountError::NotAnAccount)?;
             Ok(Target::Stored {
@@ -258,7 +260,11 @@ fn stored(account: &str) -> Result<(CodingAgentKind, ProviderProfile, PathBuf), 
 
 /// "Claude Code (Lab)" for a stored account, "Claude Code" or "Claude Code
 /// (Home)" for the main account.
-fn display_of(account: &str, kind: CodingAgentKind, names: &provider_profiles::AccountNames) -> (String, Option<String>) {
+fn display_of(
+    account: &str,
+    kind: CodingAgentKind,
+    names: &provider_profiles::AccountNames,
+) -> (String, Option<String>) {
     let name = match provider_profiles::get_profile(account) {
         Ok(profile) => Some(names.label(&profile)),
         Err(_) => names.of_main(account).map(str::to_string),
@@ -312,9 +318,7 @@ fn same_account_as(
     // The main account first, then stored accounts in id order, so the line
     // does not change from one read to the next.
     others.sort_by_key(|other| (other.contains('@'), other.to_string()));
-    others
-        .first()
-        .map(|other| display_of(other, kind, names).0)
+    others.first().map(|other| display_of(other, kind, names).0)
 }
 
 fn status_of(
@@ -322,7 +326,7 @@ fn status_of(
     kind: CodingAgentKind,
     folder: Option<&Path>,
     names: &provider_profiles::AccountNames,
-) -> AccountStatus {
+) -> CodingAgentAccount {
     let (display_name, name) = display_of(account, kind, names);
     let main = !account.contains('@');
     let login_command = if main {
@@ -332,18 +336,18 @@ fn status_of(
     };
     let (cached, same) = with_cache(|cache| {
         let cached = cache.entries.get(account).cloned();
-        let same = cached
-            .as_ref()
-            .and_then(|cached| same_account_as(account, kind, &cached.reading, &cache.entries, names));
+        let same = cached.as_ref().and_then(|cached| {
+            same_account_as(account, kind, &cached.reading, &cache.entries, names)
+        });
         (cached, same)
     });
-    let mut status = AccountStatus {
+    let mut status = CodingAgentAccount {
         account: account.to_string(),
         provider: kind.provider_id().to_string(),
         display_name,
         name,
         main,
-        state: AccountState::NotChecked,
+        state: CodingAgentAccountState::NotChecked,
         plan: None,
         address: None,
         hint: None,
@@ -357,17 +361,17 @@ fn status_of(
         return status;
     };
     match cached.reading.auth {
-        AuthState::NotInstalled => status.state = AccountState::NotInstalled,
-        AuthState::SignedOut => status.state = AccountState::NotSignedIn,
+        AuthState::NotInstalled => status.state = CodingAgentAccountState::NotInstalled,
+        AuthState::SignedOut => status.state = CodingAgentAccountState::NotSignedIn,
         AuthState::SignedInSubscription { plan, account } => {
-            status.state = AccountState::SignedIn;
+            status.state = CodingAgentAccountState::SignedIn;
             status.plan = plan;
             status.hint = account.as_deref().and_then(account_hint);
             status.address = account;
         }
-        AuthState::SignedInWithApiKey => status.state = AccountState::SignedInApiKey,
+        AuthState::SignedInWithApiKey => status.state = CodingAgentAccountState::SignedInApiKey,
         AuthState::Indeterminate { detail } => {
-            status.state = AccountState::Unknown;
+            status.state = CodingAgentAccountState::Unknown;
             status.detail = Some(detail);
         }
     }
@@ -375,8 +379,8 @@ fn status_of(
 }
 
 /// One account's row from what is already known. Never spawns: an account
-/// nothing has read yet is [`AccountState::NotChecked`].
-pub fn cached_status(account: &str) -> Result<AccountStatus, AccountError> {
+/// nothing has read yet is [`CodingAgentAccountState::NotChecked`].
+pub fn cached_status(account: &str) -> Result<CodingAgentAccount, AccountError> {
     let names = provider_profiles::account_names();
     match target(account)? {
         Target::Main(kind) => Ok(status_of(account, kind, None, &names)),
@@ -398,7 +402,7 @@ pub fn stored_accounts() -> Vec<String> {
 
 /// Every account's row from the cache, never spawning. With `include_main`,
 /// the two main accounts come first.
-pub fn list_cached(include_main: bool) -> Vec<AccountStatus> {
+pub fn list_cached(include_main: bool) -> Vec<CodingAgentAccount> {
     let main = [CodingAgentKind::ClaudeCode, CodingAgentKind::Codex]
         .into_iter()
         .filter(|_| include_main)
@@ -410,7 +414,7 @@ pub fn list_cached(include_main: bool) -> Vec<AccountStatus> {
 
 /// Read one account's folder now, or reuse a reading younger than two
 /// seconds. One probe runs per account at a time.
-pub async fn probe_status(account: &str) -> Result<AccountStatus, AccountError> {
+pub async fn probe_status(account: &str) -> Result<CodingAgentAccount, AccountError> {
     let target = target(account)?;
     let flight = flight(account);
     let _flight = flight.lock().await;
@@ -432,7 +436,10 @@ pub async fn probe_status(account: &str) -> Result<AccountStatus, AccountError> 
             }
             Target::Stored { kind, home, .. } => discovery::probe_account(*kind, home).await,
         };
-        tracing::debug!(state = state_word(&reading.auth), "coding-agent account read");
+        tracing::debug!(
+            state = state_word(&reading.auth),
+            "coding-agent account read"
+        );
         record(account, reading);
     }
     cached_status(account)
@@ -451,7 +458,7 @@ fn state_word(auth: &AuthState) -> &'static str {
 /// Every stored account's row for the person's page. An account with no
 /// state is read, at most once per account every 30 seconds; the rest come
 /// from the cache.
-pub async fn list_for_page() -> Vec<AccountStatus> {
+pub async fn list_for_page() -> Vec<CodingAgentAccount> {
     let accounts = stored_accounts();
     let cold: Vec<String> = with_cache(|cache| {
         accounts
@@ -583,7 +590,7 @@ pub(crate) async fn sign_out_folder(
 
 /// Sign a stored account out on this computer. A main account is refused
 /// before anything runs.
-pub async fn sign_out(account: &str) -> Result<AccountStatus, AccountError> {
+pub async fn sign_out(account: &str) -> Result<CodingAgentAccount, AccountError> {
     let (kind, _profile, home) = stored(account)?;
     if !discovery::folder_never_signed_in(&home) {
         let names = provider_profiles::account_names();
@@ -672,7 +679,10 @@ mod tests {
             account_hint("ada@example.com").as_deref(),
             Some("a…@example.com")
         );
-        assert_eq!(account_hint(" Bo@lab.example.com ").as_deref(), Some("B…@lab.example.com"));
+        assert_eq!(
+            account_hint(" Bo@lab.example.com ").as_deref(),
+            Some("B…@lab.example.com")
+        );
         assert_eq!(account_hint("no-at-sign").as_deref(), Some("n…"));
         assert_eq!(account_hint("@example.com").as_deref(), Some("@…"));
         assert_eq!(account_hint("  "), None);
@@ -694,8 +704,14 @@ mod tests {
         );
         let mine = reading("ada@example.com", None);
         assert_eq!(
-            same_account_as("claude_code@lab", CodingAgentKind::ClaudeCode, &mine, &entries, &names)
-                .as_deref(),
+            same_account_as(
+                "claude_code@lab",
+                CodingAgentKind::ClaudeCode,
+                &mine,
+                &entries,
+                &names
+            )
+            .as_deref(),
             Some("Claude Code")
         );
         let team = reading("ada@example.com", Some("Team"));
@@ -705,13 +721,25 @@ mod tests {
         );
         let personal = reading("ada@example.com", Some("Personal"));
         assert_eq!(
-            same_account_as("codex@lab", CodingAgentKind::Codex, &personal, &entries, &names)
-                .as_deref(),
+            same_account_as(
+                "codex@lab",
+                CodingAgentKind::Codex,
+                &personal,
+                &entries,
+                &names
+            )
+            .as_deref(),
             Some("Codex")
         );
         let other = reading("bo@example.com", None);
         assert_eq!(
-            same_account_as("claude_code@lab", CodingAgentKind::ClaudeCode, &other, &entries, &names),
+            same_account_as(
+                "claude_code@lab",
+                CodingAgentKind::ClaudeCode,
+                &other,
+                &entries,
+                &names
+            ),
             None
         );
     }
@@ -739,7 +767,7 @@ mod tests {
         let status = cached_status("claude_code").unwrap();
         // Another test may have read it; a fresh entry is never invented.
         if status.checked_at.is_none() {
-            assert_eq!(status.state, AccountState::NotChecked);
+            assert_eq!(status.state, CodingAgentAccountState::NotChecked);
             assert!(status.address.is_none());
         }
         assert!(status.main);
@@ -753,20 +781,22 @@ mod tests {
         std::fs::create_dir(home.path().join("anthropic")).unwrap();
         std::fs::write(home.path().join(".signed-out"), "").unwrap();
         assert!(discovery::folder_never_signed_in(home.path()));
-        assert!(discovery::folder_never_signed_in(&home.path().join("absent")));
+        assert!(discovery::folder_never_signed_in(
+            &home.path().join("absent")
+        ));
         std::fs::write(home.path().join(".claude.json"), "{}").unwrap();
         assert!(!discovery::folder_never_signed_in(home.path()));
     }
 
     #[test]
     fn keeping_only_the_hint_drops_the_address_and_the_folder() {
-        let mut status = AccountStatus {
+        let mut status = CodingAgentAccount {
             account: "claude_code@lab".into(),
             provider: "claude_code".into(),
             display_name: "Claude Code (Lab)".into(),
             name: Some("Lab".into()),
             main: false,
-            state: AccountState::SignedIn,
+            state: CodingAgentAccountState::SignedIn,
             plan: Some("max".into()),
             address: Some("ada@example.com".into()),
             hint: account_hint("ada@example.com"),
@@ -852,9 +882,14 @@ exit 2
             let home = tempfile::tempdir().unwrap();
             std::fs::write(home.path().join("signed-in"), "").unwrap();
             let exe = fake_claude(bin.path(), None);
-            let outcome = sign_out_folder(CodingAgentKind::ClaudeCode, &exe, home.path(), "Claude Code (Lab)")
-                .await
-                .unwrap();
+            let outcome = sign_out_folder(
+                CodingAgentKind::ClaudeCode,
+                &exe,
+                home.path(),
+                "Claude Code (Lab)",
+            )
+            .await
+            .unwrap();
             assert_eq!(outcome, SignOutOutcome::SignedOut);
             assert!(calls(bin.path()).contains("auth logout"));
             assert!(home.path().join(".signed-out").exists());
@@ -867,9 +902,14 @@ exit 2
             let elsewhere = tempfile::tempdir().unwrap();
             std::fs::write(home.path().join("signed-in"), "").unwrap();
             let exe = fake_claude(bin.path(), Some(elsewhere.path()));
-            let error = sign_out_folder(CodingAgentKind::ClaudeCode, &exe, home.path(), "Claude Code (Lab)")
-                .await
-                .unwrap_err();
+            let error = sign_out_folder(
+                CodingAgentKind::ClaudeCode,
+                &exe,
+                home.path(),
+                "Claude Code (Lab)",
+            )
+            .await
+            .unwrap_err();
             assert!(matches!(error, AccountError::FolderUnproven(_)));
             assert!(error.may_remove_anyway());
             assert!(!calls(bin.path()).contains("logout"));
@@ -881,9 +921,14 @@ exit 2
             let bin = tempfile::tempdir().unwrap();
             let home = tempfile::tempdir().unwrap();
             let exe = fake_claude(bin.path(), None);
-            let outcome = sign_out_folder(CodingAgentKind::ClaudeCode, &exe, home.path(), "Claude Code (Lab)")
-                .await
-                .unwrap();
+            let outcome = sign_out_folder(
+                CodingAgentKind::ClaudeCode,
+                &exe,
+                home.path(),
+                "Claude Code (Lab)",
+            )
+            .await
+            .unwrap();
             assert_eq!(outcome, SignOutOutcome::WasNotSignedIn);
             assert!(!calls(bin.path()).contains("logout"));
         }
@@ -952,6 +997,68 @@ exit 2
                     detail: discovery::OTHER_FOLDER.into()
                 }
             );
+        }
+
+        /// Formatted tracing output, for a test that reads what was logged.
+        #[derive(Clone, Default)]
+        struct CapturedLogs(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+        impl std::io::Write for CapturedLogs {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CapturedLogs {
+            type Writer = CapturedLogs;
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        /// A probe, a probe of a folder the CLI does not read, and a sign-out each log at
+        /// most a state word: never the account's address.
+        #[tokio::test]
+        async fn probes_log_no_address() {
+            let logs = CapturedLogs::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(logs.clone())
+                .with_max_level(tracing::Level::TRACE)
+                .with_ansi(false)
+                .finish();
+            let _guard = tracing::subscriber::set_default(subscriber);
+            // The instrument: a line logged here must be read back below.
+            tracing::debug!("probes_log_no_address starts");
+
+            let bin = tempfile::tempdir().unwrap();
+            let home = tempfile::tempdir().unwrap();
+            std::fs::write(home.path().join("signed-in"), "").unwrap();
+            let exe = fake_claude(bin.path(), None);
+            let reading = discovery::probe_claude_account(&exe, home.path()).await;
+            assert!(reading.auth.is_subscription());
+            // A CLI that reads another folder, in its own bin folder so `exe` stays the first.
+            let elsewhere = tempfile::tempdir().unwrap();
+            let other_bin = tempfile::tempdir().unwrap();
+            let other = fake_claude(other_bin.path(), Some(elsewhere.path()));
+            let _ = discovery::probe_claude_account(&other, home.path()).await;
+            let outcome = sign_out_folder(
+                CodingAgentKind::ClaudeCode,
+                &exe,
+                home.path(),
+                "Claude Code (Lab)",
+            )
+            .await
+            .unwrap();
+            assert_eq!(outcome, SignOutOutcome::SignedOut);
+
+            let text = String::from_utf8_lossy(&logs.0.lock().unwrap()).to_string();
+            assert!(text.contains("probes_log_no_address starts"), "{text}");
+            assert!(!text.contains("ada@example.com"), "{text}");
+            assert!(!text.contains("@example.com"), "{text}");
         }
     }
 }

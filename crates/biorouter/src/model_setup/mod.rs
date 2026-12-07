@@ -398,9 +398,9 @@ pub trait AddressRow {
     fn keep_only_the_hint(&mut self);
 }
 
-impl AddressRow for crate::providers::coding_agent::accounts::AccountStatus {
+impl AddressRow for crate::providers::coding_agent::accounts::CodingAgentAccount {
     fn keep_only_the_hint(&mut self) {
-        crate::providers::coding_agent::accounts::AccountStatus::keep_only_the_hint(self);
+        crate::providers::coding_agent::accounts::CodingAgentAccount::keep_only_the_hint(self);
     }
 }
 
@@ -411,8 +411,8 @@ impl AddressRow for crate::providers::coding_agent::AgentAvailability {
             ..
         } = &mut self.auth
         {
-            *address = crate::providers::coding_agent::accounts::account_hint(address)
-                .unwrap_or_default();
+            *address =
+                crate::providers::coding_agent::accounts::account_hint(address).unwrap_or_default();
         }
     }
 }
@@ -475,15 +475,17 @@ mod tests {
     /// row too; `Person` keeps both.
     #[test]
     fn only_the_person_sees_an_accounts_address_and_folder() {
-        use crate::providers::coding_agent::accounts::{account_hint, AccountState, AccountStatus};
+        use crate::providers::coding_agent::accounts::{
+            account_hint, CodingAgentAccount, CodingAgentAccountState,
+        };
         use crate::providers::coding_agent::{AgentAvailability, AuthState, CodingAgentKind};
-        let row = AccountStatus {
+        let row = CodingAgentAccount {
             account: "claude_code@lab".into(),
             provider: "claude_code".into(),
             display_name: "Claude Code (Lab)".into(),
             name: Some("Lab".into()),
             main: false,
-            state: AccountState::SignedIn,
+            state: CodingAgentAccountState::SignedIn,
             plan: Some("max".into()),
             address: Some("ada@example.com".into()),
             hint: account_hint("ada@example.com"),

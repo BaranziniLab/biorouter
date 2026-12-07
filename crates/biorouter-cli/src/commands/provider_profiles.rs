@@ -4,10 +4,10 @@ use std::io::IsTerminal;
 
 use anyhow::{bail, Context, Result};
 use biorouter::config::Config;
-use biorouter::providers::base::ConfigKey;
 use biorouter::model_setup::{reduce_address, AddressStanding};
+use biorouter::providers::base::ConfigKey;
 use biorouter::providers::coding_agent::accounts::{
-    self, AccountError, AccountState, AccountStatus, SignOut,
+    self, AccountError, CodingAgentAccount, CodingAgentAccountState, SignOut,
 };
 use biorouter::providers::coding_agent::{
     configure_native_profile_terminal, discovery::resolve_configured, CodingAgentKind,
@@ -120,23 +120,29 @@ struct ProfileSummary {
     /// A Claude Code or Codex account's sign-in, read now. The address is whole only at a
     /// person's terminal; in an agent's shell it is the hint.
     #[serde(skip_serializing_if = "Option::is_none")]
-    sign_in: Option<AccountStatus>,
+    sign_in: Option<CodingAgentAccount>,
 }
 
 /// "signed in as a…@example.com · max", for a row of `list`.
-fn sign_in_words(status: &AccountStatus) -> String {
+fn sign_in_words(status: &CodingAgentAccount) -> String {
     let who = status.address.as_ref().or(status.hint.as_ref());
     let mut words = match status.state {
-        AccountState::SignedIn => match who {
+        CodingAgentAccountState::SignedIn => match who {
             Some(who) => format!("signed in as {who}"),
             None => "signed in".to_string(),
         },
-        AccountState::SignedInApiKey => "signed in with an API key".to_string(),
-        AccountState::NotSignedIn => "not signed in".to_string(),
-        AccountState::NotInstalled => "not installed".to_string(),
-        AccountState::NotChecked | AccountState::Unknown => "sign-in unknown".to_string(),
+        CodingAgentAccountState::SignedInApiKey => "signed in with an API key".to_string(),
+        CodingAgentAccountState::NotSignedIn => "not signed in".to_string(),
+        CodingAgentAccountState::NotInstalled => "not installed".to_string(),
+        CodingAgentAccountState::NotChecked | CodingAgentAccountState::Unknown => {
+            "sign-in unknown".to_string()
+        }
     };
-    if let Some(plan) = status.plan.as_ref().filter(|_| status.state == AccountState::SignedIn) {
+    if let Some(plan) = status
+        .plan
+        .as_ref()
+        .filter(|_| status.state == CodingAgentAccountState::SignedIn)
+    {
         words.push_str(&format!(" · {plan}"));
     }
     if let Some(other) = &status.same_account_as {
@@ -153,7 +159,7 @@ async fn list(format: TextOrJson) -> Result<()> {
     } else {
         AddressStanding::Person
     };
-    let sign_ins: BTreeMap<String, AccountStatus> = accounts::list_for_page()
+    let sign_ins: BTreeMap<String, CodingAgentAccount> = accounts::list_for_page()
         .await
         .into_iter()
         .map(|row| (row.account.clone(), reduce_address(row, standing)))
@@ -379,7 +385,11 @@ fn prompt_one(
 /// is signed out first, then its definition, folder and name go.
 async fn remove(agent_shell: bool, selector: &str, anyway: bool) -> Result<()> {
     refuse_in_agent_shell(agent_shell)?;
-    let sign_out = if anyway { SignOut::Skip } else { SignOut::First };
+    let sign_out = if anyway {
+        SignOut::Skip
+    } else {
+        SignOut::First
+    };
     match accounts::remove_account(selector, sign_out).await {
         Err(AccountError::Profile(ProfileError::InUse)) => {
             bail!(
@@ -402,7 +412,11 @@ async fn remove(agent_shell: bool, selector: &str, anyway: bool) -> Result<()> {
 async fn logout(agent_shell: bool, selector: &str) -> Result<()> {
     refuse_in_agent_shell(agent_shell)?;
     let status = accounts::sign_out(selector).await?;
-    print_line(format!("{}: {}.", status.display_name, sign_in_words(&status)));
+    print_line(format!(
+        "{}: {}.",
+        status.display_name,
+        sign_in_words(&status)
+    ));
     Ok(())
 }
 
@@ -428,7 +442,12 @@ fn login(selector: &str) -> Result<()> {
         CodingAgentKind::ClaudeCode => &["auth", "login"],
         CodingAgentKind::Codex => &["login"],
     };
-    run_native_in(&profile, kind, args.iter().copied().map(OsString::from), true)
+    run_native_in(
+        &profile,
+        kind,
+        args.iter().copied().map(OsString::from),
+        true,
+    )
 }
 
 fn exec(selector: &str, args: Vec<OsString>) -> Result<()> {
@@ -540,7 +559,10 @@ mod tests {
             .unwrap();
         let renamed = account_names();
         let folder = profile.native_home().unwrap();
-        assert!(folder.is_dir(), "a Claude Code account gets its folder at once");
+        assert!(
+            folder.is_dir(),
+            "a Claude Code account gets its folder at once"
+        );
         remove(false, &profile.selector(), false).await.unwrap();
         assert!(!folder.exists(), "removal deletes the account's folder");
         assert!(

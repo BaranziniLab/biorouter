@@ -35,7 +35,7 @@ use tokio_util::sync::CancellationToken;
 use utoipa::{IntoParams, ToSchema};
 
 use biorouter::model_setup::{reduce_address, AddressStanding};
-use biorouter::providers::coding_agent::accounts::{self, AccountError, AccountStatus};
+use biorouter::providers::coding_agent::accounts::{self, AccountError, CodingAgentAccount};
 use biorouter::providers::coding_agent::catalog::{self, CatalogRead};
 use biorouter::providers::coding_agent::discovery::{self, AgentAvailability, CodingAgentKind};
 use biorouter::providers::coding_agent::update::{self, UpdateReport};
@@ -107,7 +107,7 @@ async fn coding_agents_status(headers: HeaderMap) -> Json<CodingAgentStatusRespo
 #[derive(Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CodingAgentAccountsResponse {
-    pub accounts: Vec<AccountStatus>,
+    pub accounts: Vec<CodingAgentAccount>,
 }
 
 #[utoipa::path(
@@ -134,14 +134,14 @@ async fn coding_agent_accounts(headers: HeaderMap) -> Json<CodingAgentAccountsRe
         ("account" = String, Path, description = "A stored account (`claude_code@lab`), or a main account's provider id")
     ),
     responses(
-        (status = 200, description = "That one account's state, read now (a reading under two seconds old is reused)", body = AccountStatus),
+        (status = 200, description = "That one account's state, read now (a reading under two seconds old is reused)", body = CodingAgentAccount),
         (status = 404, description = "Not a Claude Code or Codex account")
     ),
 )]
 async fn coding_agent_account_status(
     headers: HeaderMap,
     Path(account): Path<String>,
-) -> Result<Json<AccountStatus>, ErrorResponse> {
+) -> Result<Json<CodingAgentAccount>, ErrorResponse> {
     let standing = address_standing(&headers);
     let row = accounts::probe_status(&account)
         .await

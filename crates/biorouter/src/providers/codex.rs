@@ -301,6 +301,38 @@ impl StoredCodexAuth {
     }
 }
 
+/// The address and plan a ChatGPT sign-in's `id_token` names (`email`, and the
+/// `chatgpt_plan_type` of its OpenAI claims), read in memory and never logged.
+/// `None` for a file that does not parse, is not a ChatGPT sign-in with tokens,
+/// or has no readable `id_token`. The account probe's fallback when Codex's
+/// `account/read` cannot answer.
+pub(crate) fn sign_in_claims(bytes: &[u8]) -> Option<(Option<String>, Option<String>)> {
+    let stored = StoredCodexAuth::parse(bytes)?;
+    if !stored.is_chatgpt_sign_in() {
+        return None;
+    }
+    let claims = stored
+        .tokens
+        .as_ref()?
+        .id_token
+        .as_deref()
+        .and_then(jwt_claims)?;
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let email = text(claims.get("email"));
+    let plan = text(
+        claims
+            .get("https://api.openai.com/auth")
+            .and_then(|auth| auth.get("chatgpt_plan_type")),
+    );
+    Some((email, plan))
+}
+
 /// The claims of a JWT, read in memory and never logged.
 fn jwt_claims(token: &str) -> Option<Value> {
     use base64::Engine;

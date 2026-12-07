@@ -172,7 +172,8 @@ pub(crate) const NOT_INSTALLED: &str = "Nothing was installed, so the chat carri
 pub(crate) const WAITING: &str = "The chat waits until Biorouter finds it, for up to 15 minutes.";
 
 /// Said once a sign-in the person ran here exited 0.
-pub(crate) const SIGNED_IN: &str = "The sign-in finished. The chat carries on once Biorouter sees it.";
+pub(crate) const SIGNED_IN: &str =
+    "The sign-in finished. The chat carries on once Biorouter sees it.";
 /// Said once the person declined, or a sign-in failed.
 pub(crate) const NOT_SIGNED_IN: &str = "Nothing was signed in, so the chat carries on without it.";
 
@@ -281,7 +282,9 @@ async fn sign_in(host: &impl StepHost, kind: CodingAgentKind, account: Option<&s
         }
         Err(error) => {
             let _ = host.dismiss().await;
-            host.say(&format!("The sign-in could not start: {error}. {NOT_SIGNED_IN}"))
+            host.say(&format!(
+                "The sign-in could not start: {error}. {NOT_SIGNED_IN}"
+            ))
         }
     }
 }
@@ -553,7 +556,10 @@ mod tests {
         };
         let host = Host::new(None, Some("y"));
         take(&host, &step).await.unwrap();
-        assert_eq!(host.ran(), vec!["sign in claude_code claude_code@step-test"]);
+        assert_eq!(
+            host.ran(),
+            vec!["sign in claude_code claude_code@step-test"]
+        );
         assert!(host
             .said()
             .contains("biorouter models profile login claude_code@step-test"));

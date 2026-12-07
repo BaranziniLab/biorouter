@@ -1081,7 +1081,12 @@ mod tests {
     fn a_new_account_card_asks_its_name_first_and_reads_only_defaults() {
         let metadata = metadata(vec![
             ConfigKey::new("CARD_NEW_API_KEY", true, true, None),
-            ConfigKey::new("CARD_NEW_HOST", true, false, Some("https://api.example.com")),
+            ConfigKey::new(
+                "CARD_NEW_HOST",
+                true,
+                false,
+                Some("https://api.example.com"),
+            ),
         ]);
         let target = CardTarget::NewAccount {
             provider: metadata.name.clone(),
@@ -1113,7 +1118,10 @@ mod tests {
 
     #[test]
     fn a_provider_id_is_its_main_setup() {
-        assert_eq!(CardTarget::for_provider("openai").unwrap(), CardTarget::Main);
+        assert_eq!(
+            CardTarget::for_provider("openai").unwrap(),
+            CardTarget::Main
+        );
         assert!(CardTarget::for_provider("openai@no-such-account").is_err());
     }
 

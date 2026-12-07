@@ -6,8 +6,12 @@ use axum::{
     routing::{delete, get, post},
     Json, Router,
 };
+use biorouter::model_setup::{reduce_address, AddressStanding};
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::base::ConfigKey;
+use biorouter::providers::coding_agent::accounts::{
+    self, AccountError, CodingAgentAccount, SignOut,
+};
 use biorouter::providers::{
     provider_profile_metadata,
     provider_profiles::{
@@ -15,8 +19,7 @@ use biorouter::providers::{
     },
     providers,
 };
-use biorouter::model_setup::{reduce_address, AddressStanding};
-use biorouter::providers::coding_agent::accounts::{self, AccountError, AccountStatus, SignOut};
+use biorouter::session::SessionManager;
 use biorouter_server::auth::{is_provider_choice_proven, user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
@@ -36,6 +39,9 @@ pub struct ProviderProfile {
     configured_secrets: Vec<String>,
     /// The settings are withheld: a private account read without private standing.
     reduced: bool,
+    /// How many saved chats are on this account, for the line a removal's confirmation shows
+    /// ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
+    chats: u64,
 }
 
 impl ProviderProfile {
@@ -48,6 +54,7 @@ impl ProviderProfile {
             settings: profile.settings,
             configured_secrets: profile.configured_secrets.into_iter().collect(),
             reduced: false,
+            chats: 0,
         }
     }
 }
@@ -143,18 +150,20 @@ pub async fn list_provider_profiles(
     // private standing, as other model-setup reads are. Names are the person's labels and stay.
     let standing = http_caller(&headers).await.model_details_standing();
     let names = provider_profiles::account_names();
-    let profiles = provider_profiles::list_profiles()
-        .map_err(profile_error)?
-        .into_iter()
-        .map(|profile| {
-            let mut profile = ProviderProfile::from_stored(profile, &names);
-            if !standing && private.contains(&profile.provider) {
-                profile.settings.clear();
-                profile.reduced = true;
-            }
-            profile
-        })
-        .collect();
+    let sessions = SessionManager::instance();
+    let mut profiles = Vec::new();
+    for profile in provider_profiles::list_profiles().map_err(profile_error)? {
+        let mut profile = ProviderProfile::from_stored(profile, &names);
+        if !standing && private.contains(&profile.provider) {
+            profile.settings.clear();
+            profile.reduced = true;
+        }
+        profile.chats = sessions
+            .count_sessions_on_provider(&profile.selector)
+            .await
+            .unwrap_or(0);
+        profiles.push(profile);
+    }
     Ok(Json(ProviderProfiles {
         profiles,
         providers: eligible,
@@ -320,7 +329,7 @@ pub async fn delete_provider_profile(
         ("alias" = String, Path, description = "Account alias")
     ),
     responses(
-        (status = 200, description = "The account after the vendor's own sign-out ran under its folder", body = AccountStatus),
+        (status = 200, description = "The account after the vendor's own sign-out ran under its folder", body = CodingAgentAccount),
         (status = 403, description = "This action requires a person", body = String),
         (status = 404, description = "The account does not exist", body = String),
         (status = 409, description = "A main account, which Biorouter never signs out", body = String),
@@ -330,7 +339,7 @@ pub async fn delete_provider_profile(
 pub async fn sign_out_provider_account(
     headers: HeaderMap,
     Path((provider, alias)): Path<(String, String)>,
-) -> Result<Json<AccountStatus>, RouteError> {
+) -> Result<Json<CodingAgentAccount>, RouteError> {
     require_person(&headers)?;
     let selector = format!("{provider}@{alias}");
     let row = accounts::sign_out(&selector).await.map_err(account_error)?;

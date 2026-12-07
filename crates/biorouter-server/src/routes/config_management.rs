@@ -1746,7 +1746,8 @@ async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
     let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
     let kind = CodingAgentKind::from_provider_id(provider)?;
     let home = get_profile(selector).ok()?.native_home()?;
-    let login = || format!("Not signed in. Sign in with biorouter models profile login {selector}.");
+    let login =
+        || format!("Not signed in. Sign in with biorouter models profile login {selector}.");
     if biorouter::providers::coding_agent::discovery::folder_never_signed_in(&home) {
         return Some(login());
     }

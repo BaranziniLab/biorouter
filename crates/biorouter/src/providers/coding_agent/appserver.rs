@@ -220,6 +220,16 @@ impl AppServer {
         }
     }
 
+    /// Codex's `account/read`, without refreshing a token: which sign-in this
+    /// server's `CODEX_HOME` holds. The answer is `{"account": null}`, a ChatGPT
+    /// sign-in (`{type: "chatgpt", email, planType, workspaceName}`) or a key.
+    /// It names the person, so a caller parses it in memory and never logs it
+    /// ([`super::discovery::parse_account_read`]). Send `initialize` first.
+    pub async fn read_account(&self) -> Result<Value, ProviderError> {
+        self.request("account/read", json!({ "refreshToken": false }))
+            .await
+    }
+
     /// Send a notification, which has no reply.
     pub async fn notify(&self, method: &str, params: Value) -> Result<(), ProviderError> {
         let mut msg = json!({ "jsonrpc": "2.0", "method": method });

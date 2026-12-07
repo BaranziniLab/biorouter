@@ -22,7 +22,7 @@ use biorouter::conversation::message::{ModelInstallTarget, ModelSignInAgent, Mod
 use biorouter::model_setup::tool_host::{self, ModelsToolCall};
 use biorouter::model_setup::CheckTarget;
 use biorouter::pending_user_action::{user_proof_available, UserActionOutcome, UserActionRequest};
-use biorouter::providers::coding_agent::accounts::{self, AccountState};
+use biorouter::providers::coding_agent::accounts::{self, CodingAgentAccountState};
 use biorouter::providers::coding_agent::catalog as coding_agent_catalog;
 use biorouter::providers::coding_agent::discovery::{self, AuthState, CodingAgentKind};
 use biorouter::system::DependencyStatus;
@@ -344,17 +344,23 @@ impl ChatModelsHost {
     /// `sign_in {account}`: the same step card for one stored Claude Code or Codex account,
     /// waiting on a probe of that account's folder only. Returns the state, plan and hint,
     /// never the address or the folder.
-    pub(super) async fn sign_in_account(&self, call: &ModelsToolCall, account: &str) -> Result<Value> {
-        let (provider, _) = biorouter::providers::provider_profiles::parse_profile_selector(account)
-            .ok()
-            .flatten()
-            .ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
-        let kind = CodingAgentKind::from_provider_id(provider).ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
+    pub(super) async fn sign_in_account(
+        &self,
+        call: &ModelsToolCall,
+        account: &str,
+    ) -> Result<Value> {
+        let (provider, _) =
+            biorouter::providers::provider_profiles::parse_profile_selector(account)
+                .ok()
+                .flatten()
+                .ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
+        let kind =
+            CodingAgentKind::from_provider_id(provider).ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
         let agent = match kind {
             CodingAgentKind::ClaudeCode => ModelSignInAgent::ClaudeCode,
             CodingAgentKind::Codex => ModelSignInAgent::Codex,
         };
-        let read = |row: accounts::AccountStatus| {
+        let read = |row: accounts::CodingAgentAccount| {
             json!({
                 "account": row.account,
                 "state": row.state,
@@ -367,12 +373,12 @@ impl ChatModelsHost {
             .await
             .map_err(|error| anyhow!(error.to_string()))?;
         match now.state {
-            AccountState::NotInstalled => bail!(
+            CodingAgentAccountState::NotInstalled => bail!(
                 "{} is not installed. Use models__change install with target {} first.",
                 kind.display_name(),
                 kind.provider_id()
             ),
-            AccountState::SignedIn | AccountState::SignedInApiKey => {
+            CodingAgentAccountState::SignedIn | CodingAgentAccountState::SignedInApiKey => {
                 let mut answer = read(now);
                 answer["already_signed_in"] = json!(true);
                 return Ok(answer);
@@ -380,7 +386,10 @@ impl ChatModelsHost {
             _ => {}
         }
         if let Some(progress) = &call.progress {
-            progress.say(format!("Waiting for you to sign in to {}", now.display_name), &[]);
+            progress.say(
+                format!("Waiting for you to sign in to {}", now.display_name),
+                &[],
+            );
         }
         let since = std::time::Instant::now();
         let id = account.to_string();
@@ -395,7 +404,11 @@ impl ChatModelsHost {
                 let id = id.clone();
                 async move {
                     accounts::probe_status(&id).await.is_ok_and(|row| {
-                        matches!(row.state, AccountState::SignedIn | AccountState::SignedInApiKey)
+                        matches!(
+                            row.state,
+                            CodingAgentAccountState::SignedIn
+                                | CodingAgentAccountState::SignedInApiKey
+                        )
                     })
                 }
             },
