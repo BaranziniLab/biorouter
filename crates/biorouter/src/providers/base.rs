@@ -6,6 +6,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::canonical::{map_to_canonical_model, CanonicalModelRegistry};
 use super::errors::ProviderError;
 use super::retry::RetryConfig;
+// Imported, not written as a path: utoipa names a schema reference after the path as
+// written, and `super::setup_fields::FieldPlace` became a reference to no schema.
+use super::setup_fields::FieldPlace;
 use crate::config::base::ConfigValue;
 use crate::conversation::message::Message;
 use crate::conversation::Conversation;
@@ -604,7 +607,7 @@ pub struct ConfigKey {
     /// Where the setup form places the key, from `setup_fields`' one placement rule.
     /// Absent on a key no listing annotated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub place: Option<super::setup_fields::FieldPlace>,
+    pub place: Option<FieldPlace>,
 }
 
 impl ConfigKey {
