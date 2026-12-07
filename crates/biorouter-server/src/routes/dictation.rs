@@ -2949,6 +2949,15 @@ struct InstallJob {
     outcome: Mutex<Option<Result<(), String>>>,
 }
 
+/// The speech model install `state` runs or last ran, as the status shows it, for a chat's
+/// `models__change install_speech_model` call waiting on its own install.
+pub(crate) fn install_view(state: &AppState, model: &str) -> Option<DictationInstallJob> {
+    lock(&state.dictation.shared.install)
+        .as_ref()
+        .filter(|job| job.model == model)
+        .map(|job| job.view())
+}
+
 impl InstallJob {
     fn running(&self) -> bool {
         lock(&self.outcome).is_none()
@@ -3050,7 +3059,7 @@ pub struct DictationBench {
 }
 
 /// A catalog speech model by id (a retired id stands for its replacement).
-fn speech_entry(id: &str) -> Result<&'static SttCatalogEntry, Refusal> {
+pub(crate) fn speech_entry(id: &str) -> Result<&'static SttCatalogEntry, Refusal> {
     match CATALOG.resolve(id.trim()) {
         Some((entry, _)) if entry.is_speech() => Ok(entry),
         _ => Err(Refusal::bad_request()),
@@ -3080,12 +3089,54 @@ pub async fn install_dictation_model(
     }
 }
 
+/// Who asks to change the installed speech models: a request whose headers carry (or lack)
+/// the person's proof, or a chat's `models__change` call the person allowed on a proof-backed
+/// card (Models PR 5). The card's proof stands where the route reads the header's; every other
+/// check (policy, the engine, the catalog, a running install) is the same for both.
+pub(crate) enum SpeechModelChanger<'a> {
+    Request(&'a HeaderMap),
+    ApprovedCard(&'a biorouter::pending_user_action::ProvenApproval),
+}
+
+impl SpeechModelChanger<'_> {
+    /// [`model_change_refusal`] and, for an install, the browser lock, for a request; nothing
+    /// for an approved card, whose proof a person gave.
+    fn refusal(&self, installing: bool) -> Option<Refusal> {
+        let SpeechModelChanger::Request(headers) = self else {
+            return None;
+        };
+        if let Some(refusal) = model_change_refusal(headers) {
+            return Some(refusal);
+        }
+        if installing
+            && user_action_proof(headers) == UserActionProof::NoKeyInstalled
+            && browser_install_locked()
+        {
+            return Some(Refusal::new(
+                StatusCode::FORBIDDEN,
+                "installLocked",
+                MSG_INSTALL_LOCKED,
+            ));
+        }
+        None
+    }
+}
+
 async fn start_install(
     state: &Arc<AppState>,
     headers: &HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, DictationInstallStarted), Refusal> {
     let request: DictationModelRequest = json_body(body)?;
+    start_install_as(state, SpeechModelChanger::Request(headers), &request.model).await
+}
+
+/// [`start_install`] for a parsed model id and a [`SpeechModelChanger`].
+pub(crate) async fn start_install_as(
+    state: &Arc<AppState>,
+    changer: SpeechModelChanger<'_>,
+    model: &str,
+) -> Result<(StatusCode, DictationInstallStarted), Refusal> {
     let policy = ManagedPolicy::load().dictation().clone();
     if !policy.enabled.is_allowed() {
         return Err(Refusal::policy(policy.enabled.allowance()));
@@ -3093,20 +3144,13 @@ async fn start_install(
     if let Some(error) = service::spawn_refusal() {
         return Err(refusal_of(&error, None));
     }
-    let entry = speech_entry(&request.model)?;
+    let entry = speech_entry(model)?;
     let allowance = policy.install(entry.id);
     if !allowance.allowed {
         return Err(Refusal::policy(allowance));
     }
-    if let Some(refusal) = model_change_refusal(headers) {
+    if let Some(refusal) = changer.refusal(true) {
         return Err(refusal);
-    }
-    if user_action_proof(headers) == UserActionProof::NoKeyInstalled && browser_install_locked() {
-        return Err(Refusal::new(
-            StatusCode::FORBIDDEN,
-            "installLocked",
-            MSG_INSTALL_LOCKED,
-        ));
     }
     let roots = Roots::current();
     let target = roots
@@ -3367,13 +3411,22 @@ async fn select(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<DictationSelection, Refusal> {
     let request: DictationSelectRequest = json_body(body)?;
+    select_as(state, SpeechModelChanger::Request(headers), request).await
+}
+
+/// [`select`] for a parsed request and a [`SpeechModelChanger`].
+pub(crate) async fn select_as(
+    state: &AppState,
+    changer: SpeechModelChanger<'_>,
+    request: DictationSelectRequest,
+) -> Result<DictationSelection, Refusal> {
     // MSG-POLICY first, as for an install: a choice that can never load is refused
     // whoever asks.
     let policy = ManagedPolicy::load().dictation().clone();
     if !policy.enabled.is_allowed() {
         return Err(Refusal::policy(policy.enabled.allowance()));
     }
-    if let Some(refusal) = model_change_refusal(headers) {
+    if let Some(refusal) = changer.refusal(false) {
         return Err(refusal);
     }
     let language = match request.language.as_deref() {

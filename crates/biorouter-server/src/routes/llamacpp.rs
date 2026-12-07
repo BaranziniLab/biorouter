@@ -143,7 +143,7 @@ pub struct LlamaCppDeleteResponse {
     pub status: LlamaCppStatusResponse,
 }
 
-fn catalog() -> Vec<LlamaCppModel> {
+pub(crate) fn catalog() -> Vec<LlamaCppModel> {
     let default_model = default_model_name();
     let accelerator_memory_gib = llamacpp_sidecar::accelerator_memory_gib();
     let accelerator_memory_kind = llamacpp_sidecar::accelerator_memory_kind();
@@ -313,9 +313,18 @@ async fn llamacpp_status() -> Json<LlamaCppStatusResponse> {
 async fn llamacpp_ensure(
     Json(req): Json<LlamaCppEnsureRequest>,
 ) -> Result<Json<LlamaCppStatusResponse>, (StatusCode, String)> {
+    start_model(&req.model).await?;
+    Ok(Json(status_response().await))
+}
+
+/// Start the sidecar on `requested` (downloading it on a first start), and wait for it to
+/// answer in the background: what `/llamacpp/ensure` does, and what a chat's
+/// `models__change download_local` runs once the person allowed it. Answers the model it
+/// started.
+pub(crate) async fn start_model(requested: &str) -> Result<String, (StatusCode, String)> {
     // Starting a model is for chatting with it, so a retired catalog name
     // starts the default model, exactly as a chat that names it would.
-    let (model, source) = resolve_chat_model_source(&req.model)
+    let (model, source) = resolve_chat_model_source(requested)
         .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
     let sidecar = llamacpp_sidecar::global();
@@ -326,6 +335,7 @@ async fn llamacpp_ensure(
 
     // Wait for readiness in the background (first run downloads the model);
     // clients poll /llamacpp/status for progress.
+    let started = model.clone();
     tokio::spawn(async move {
         if let Err(e) = llamacpp_sidecar::global()
             .wait_ready(Duration::from_secs(3600))
@@ -341,7 +351,7 @@ async fn llamacpp_ensure(
         );
     });
 
-    Ok(Json(status_response().await))
+    Ok(started)
 }
 
 #[utoipa::path(
