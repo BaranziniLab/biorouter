@@ -321,6 +321,19 @@ const MAX_IMAGE_SIZE_MB = 3;
 const TOKEN_LIMIT_DEFAULT = 128000; // fallback for custom models that the backend doesn't know about
 
 /**
+ * How old a cached provider catalog may be and still settle the window on a mount
+ * without asking the daemon again, when it names the chat's model. Any write the
+ * app's config context makes or learns of retires it sooner.
+ */
+const CATALOG_REUSE_MS = 30_000;
+
+/**
+ * When the cached catalog does not name the model, a new one is asked for, but
+ * composers mounting together (a tab switch under StrictMode, a split) share it.
+ */
+const CATALOG_UNNAMED_REUSE_MS = 1_000;
+
+/**
  * The context window a provider catalog names for `model`, or `null` when it
  * names none. One reader for the two catalogs the composer consults: the app's
  * cached copy and the fetch its own lookup starts (see `loadProviderDetails`).
@@ -1692,8 +1705,9 @@ export default function ChatInput({
     return matchingLimit ? matchingLimit.context_limit : null;
   };
 
-  // Load providers and get current model's token limit
-  const loadProviderDetails = async () => {
+  // Load providers and get current model's token limit. `refreshCatalog` asks the
+  // daemon for a new catalog whatever the cache holds (a local model's window after a turn).
+  const loadProviderDetails = async (refreshCatalog = false) => {
     // Only the newest lookup may settle the window, checked after every await.
     // The composer mounts before the chat's row names its binding (run 1
     // measures the app's selected model, run 2 the chat's pinned one), a person
@@ -1771,8 +1785,7 @@ export default function ChatInput({
       // The provider catalog. The app holds one cached copy (`ConfigContext`),
       // and the window is drawn from THAT the moment it names the model: from
       // the copy already in hand, or from the copy landing while this lookup's
-      // own fetch is still out. The fetch still runs, so a window that changed
-      // on the daemon replaces the cached one when it answers.
+      // own fetch is still out.
       //
       // Measured on a full reload of an open chat (2026-11-05): about a dozen
       // components fetch the catalog in the first 1.5 s while the cache is
@@ -1787,11 +1800,21 @@ export default function ChatInput({
         settle(limit, true);
         return true;
       };
-      takeCatalog(providersListRef.current);
+      const named = takeCatalog(providersListRef.current);
       catalogWaitRef.current = takeCatalog;
       let providers: ProviderDetails[];
       try {
-        providers = await getProviders(true);
+        // ⚠ Not a new catalog on every mount. The composer remounts on every tab
+        // switch (`key={tabKey}`), and a forced read here sent one
+        // `/config/providers` per switch, each paying the daemon's per-provider
+        // probes and queueing behind the page's other requests (2026-12-07: 28 to
+        // 40 requests per chat open). A cache that names the model is refreshed
+        // only once it is older than `CATALOG_REUSE_MS` or a write has passed
+        // since; one that does not name it is asked again, shared with any other
+        // composer asking in the same second.
+        providers = await getProviders(
+          refreshCatalog ? true : { maxAgeMs: named ? CATALOG_REUSE_MS : CATALOG_UNNAMED_REUSE_MS }
+        );
       } finally {
         if (catalogWaitRef.current === takeCatalog) catalogWaitRef.current = null;
       }
@@ -1842,7 +1865,7 @@ export default function ChatInput({
       previous !== ChatState.Idle &&
       (provider === 'ollama' || provider === 'llamacpp')
     ) {
-      void loadProviderDetails();
+      void loadProviderDetails(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatState, currentProvider, effectiveModel?.provider]);
