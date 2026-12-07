@@ -123,14 +123,18 @@ describe('useSkillUpdateNotices', () => {
     });
   });
 
-  it('claims for the served page in a browser', async () => {
+  it('claims for the served page in a browser, naming no provider', async () => {
+    // A served page's person is its cookie and Fetch Metadata; the provider `userActionHeaders`
+    // names in a browser marks a model, which the daemon refuses here.
     mocks.browser = true;
     mocks.claimSkillUpdateNotices.mockResolvedValue({ data: [] });
     render(<Probe />);
     await waitFor(() =>
-      expect(mocks.claimSkillUpdateNotices).toHaveBeenCalledWith(
-        expect.objectContaining({ body: { surface: 'served' } })
-      )
+      expect(mocks.claimSkillUpdateNotices).toHaveBeenCalledWith({
+        body: { surface: 'served' },
+        headers: {},
+        throwOnError: true,
+      })
     );
   });
 
