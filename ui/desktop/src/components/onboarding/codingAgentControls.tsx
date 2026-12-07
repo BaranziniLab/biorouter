@@ -257,7 +257,9 @@ export function useCodingAgents(
       setIsRechecking(true);
     }
     try {
-      const status = await fetchCodingAgentStatus();
+      // A person's re-check asks the CLIs now; the mount read may take the
+      // daemon's answer of the last few seconds.
+      const status = await fetchCodingAgentStatus({ refresh: !initial });
       lastCodingAgentStatus = Promise.resolve(status);
       if (!mountedRef.current) return;
       setAgents(status.agents);

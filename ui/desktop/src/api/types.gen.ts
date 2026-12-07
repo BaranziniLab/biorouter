@@ -11724,7 +11724,14 @@ export type CatalogRevisionResponse = CatalogRevisionResponses[keyof CatalogRevi
 export type CodingAgentsStatusData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Ask both CLIs now, and every named profile on its next read, rather than
+         * answer from a probe of the last few seconds. For a person's explicit
+         * check, never for a read on mount.
+         */
+        refresh?: boolean;
+    };
     url: '/coding_agents/status';
 };
 

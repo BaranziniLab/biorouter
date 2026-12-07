@@ -65,12 +65,20 @@ export interface CodingAgentStatusResponse {
 /**
  * Probe both CLIs.
  *
- * ⚠ Each call **spawns the vendor CLIs** (`--version` plus a credential probe),
+ * ⚠ A call can **spawn the vendor CLIs** (`--version` plus a credential probe),
  * which is why the card fetches on mount and on an explicit user action only, and
- * never polls.
+ * never polls. The daemon answers a plain read from a probe of the last few
+ * seconds when it has one; `refresh` asks both CLIs now, and is for a person's
+ * explicit check (Check again, I've signed in, the check after setup or an
+ * update), never for a read on mount.
  */
-export async function fetchCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
-  const { data } = await codingAgentsStatus({ throwOnError: true });
+export async function fetchCodingAgentStatus(
+  options: { refresh?: boolean } = {}
+): Promise<CodingAgentStatusResponse> {
+  const { data } = await codingAgentsStatus({
+    ...(options.refresh ? { query: { refresh: true } } : {}),
+    throwOnError: true,
+  });
   return data as CodingAgentStatusResponse;
 }
 
