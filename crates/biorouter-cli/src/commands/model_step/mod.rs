@@ -170,12 +170,12 @@ pub(crate) async fn take(host: &impl StepHost, step: &ModelStepRequest) -> Resul
                 ));
             }
             match (&status.install_command, &status.download_url) {
-                (Some(command), _) if status.requires_sudo || !host.terminal() => host.say(
-                    &format!(
+                (Some(command), _) if status.requires_sudo || !host.terminal() => {
+                    host.say(&format!(
                         "To install {}, run {command} in a terminal on this computer. {WAITING}",
                         status.display_name
-                    ),
-                ),
+                    ))
+                }
                 (Some(command), _) => install(host, &status, command).await,
                 (None, Some(url)) => host.say(&format!(
                     "Download {} from {url} and install it. {WAITING}",
@@ -220,7 +220,9 @@ async fn install(host: &impl StepHost, status: &DependencyStatus, command: &str)
         }
         Err(error) => {
             let _ = host.dismiss().await;
-            host.say(&format!("The installer could not start: {error}. {NOT_INSTALLED}"))
+            host.say(&format!(
+                "The installer could not start: {error}. {NOT_INSTALLED}"
+            ))
         }
     }
 }

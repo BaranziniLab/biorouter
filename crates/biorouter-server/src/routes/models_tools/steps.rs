@@ -159,7 +159,10 @@ pub(crate) fn after_install(target: ModelInstallTarget) {
 }
 
 /// The step card for `status`, from the daemon's own spec.
-pub(crate) fn install_step(target: ModelInstallTarget, status: &DependencyStatus) -> ModelStepRequest {
+pub(crate) fn install_step(
+    target: ModelInstallTarget,
+    status: &DependencyStatus,
+) -> ModelStepRequest {
     ModelStepRequest::Install {
         target,
         display_name: status.display_name.clone(),
@@ -207,7 +210,8 @@ impl ChatModelsHost {
     /// `install {target}`: the install step card, then a probe until the tool is found.
     pub(super) async fn install(&self, call: &ModelsToolCall) -> Result<Value> {
         let raw = tool_host::param_str(&call.params, "target")?;
-        let target = ModelInstallTarget::from_id(raw.trim()).ok_or_else(|| anyhow!(NOT_A_TARGET))?;
+        let target =
+            ModelInstallTarget::from_id(raw.trim()).ok_or_else(|| anyhow!(NOT_A_TARGET))?;
         let name = target.spec_name();
         let status = tool_status(name)
             .await
@@ -236,7 +240,9 @@ impl ChatModelsHost {
         }
         let step = install_step(target, &status);
         let end = wait_for_step(call, step, PROBE_EVERY, || async move {
-            tool_status(name).await.is_some_and(|status| status.installed)
+            tool_status(name)
+                .await
+                .is_some_and(|status| status.installed)
         })
         .await;
         match end {
@@ -395,9 +401,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let approvals = Arc::new(PendingUserActions::default());
         let call = call(Arc::clone(&approvals), dir.path());
-        let waiting = park_and_probe(&call, codex_step(), TEST_TTL, Duration::from_secs(3600), || async {
-            false
-        });
+        let waiting = park_and_probe(
+            &call,
+            codex_step(),
+            TEST_TTL,
+            Duration::from_secs(3600),
+            || async { false },
+        );
         let dismiss = async {
             loop {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -425,9 +435,13 @@ mod tests {
         let approvals = Arc::new(PendingUserActions::default());
         let call = call(Arc::clone(&approvals), dir.path());
         let stop = call.cancel.clone();
-        let waiting = park_and_probe(&call, codex_step(), TEST_TTL, Duration::from_secs(3600), || async {
-            false
-        });
+        let waiting = park_and_probe(
+            &call,
+            codex_step(),
+            TEST_TTL,
+            Duration::from_secs(3600),
+            || async { false },
+        );
         let stopping = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             stop.cancel();

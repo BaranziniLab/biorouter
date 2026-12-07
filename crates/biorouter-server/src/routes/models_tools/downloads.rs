@@ -43,7 +43,8 @@ pub const NOT_A_RUNTIME: &str = "download_local takes runtime llama_server or ol
 pub const NOT_A_LLAMA_SERVER_MODEL: &str =
     "That is not a model in Biorouter's Llama Server catalog. models__read models with provider llamacpp lists them.";
 /// Said when the person's allow carried no proof, which a proof-backed card should never do.
-const NO_PROVEN_ALLOW: &str = "The card was allowed without the person's proof, so nothing was changed.";
+const NO_PROVEN_ALLOW: &str =
+    "The card was allowed without the person's proof, so nothing was changed.";
 
 /// `bytes` as a person reads a download's size.
 pub(crate) fn size_words(bytes: u64) -> String {
@@ -324,7 +325,8 @@ impl ChatModelsHost {
     /// `install_speech_model {id}`.
     pub(super) async fn install_speech_model(&self, call: &ModelsToolCall) -> Result<Value> {
         let id = tool_host::model_param(&call.params, "id")?;
-        let entry = dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
+        let entry =
+            dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
         let summary = format!("Install the speech model {}?", entry.display_name);
         let lines = vec![
             format!(
@@ -396,7 +398,8 @@ impl ChatModelsHost {
     /// `select_speech_model {id}`.
     pub(super) async fn select_speech_model(&self, call: &ModelsToolCall) -> Result<Value> {
         let id = tool_host::model_param(&call.params, "id")?;
-        let entry = dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
+        let entry =
+            dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
         let summary = format!("Use the speech model {} for dictation?", entry.display_name);
         let lines = vec!["Dictation uses it from the next recording.".to_string()];
         let proven = self

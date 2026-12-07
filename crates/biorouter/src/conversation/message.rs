@@ -3057,10 +3057,10 @@ mod tests {
             )
             .to_string();
             assert_eq!(shown, "[ActionRequired: ModelStep install codex card-3]");
-            assert!(serde_json::from_value::<ModelInstallTarget>(
-                serde_json::json!("rm -rf /")
-            )
-            .is_err());
+            assert!(
+                serde_json::from_value::<ModelInstallTarget>(serde_json::json!("rm -rf /"))
+                    .is_err()
+            );
         }
     }
 }
