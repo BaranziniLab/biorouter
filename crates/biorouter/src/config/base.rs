@@ -39,6 +39,33 @@ fn override_lookup(env_key: &str) -> Option<String> {
         .flatten()
 }
 
+/// A stored setting as the text its reader parses ([`Config::get_param_text`]): a string as
+/// it is, a number or a switch as written, a list's items joined with commas. Nothing for a
+/// null or a mapping, which no such reader understands.
+fn stored_setting_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+        Value::Array(items) => Some(
+            items
+                .iter()
+                .filter_map(stored_setting_text)
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        Value::Null | Value::Object(_) => None,
+    }
+}
+
+/// Lets the sandbox crate and the developer server read their settings through
+/// [`Config::get_param_text`]. They cannot depend on this crate, so this process hands them
+/// a reader. Installed when the global configuration is first read, and by every process
+/// that runs the developer server; until it is, they read the environment alone, as they
+/// always did.
+pub fn install_sandbox_settings() {
+    biorouter_sandbox::host_settings::install(|key| Config::global().get_param_text(key));
+}
+
 /// Run `fut` with the given config overrides active for the duration of its
 /// execution (and any synchronous `get_secret`/`get_param` calls it makes).
 ///
@@ -932,7 +959,10 @@ impl Config {
     /// This will initialize the configuration with the default path (~/.config/biorouter/config.yaml)
     /// if it hasn't been initialized yet.
     pub fn global() -> &'static Config {
-        GLOBAL_CONFIG.get_or_init(Config::default)
+        GLOBAL_CONFIG.get_or_init(|| {
+            install_sandbox_settings();
+            Config::default()
+        })
     }
 
     /// [`Config::global`] if something has already initialized it, and `None`
@@ -2193,6 +2223,31 @@ impl Config {
             return Some(EnvShadow::Environment);
         }
         None
+    }
+
+    /// A setting's raw text, for a reader that parses the text itself: the environment
+    /// variable exactly as set, else a task-local override, else the value in `config.yaml`
+    /// written as text (`true`, `8`, a list joined with commas). `None` when none holds it,
+    /// or when the variable is set but is not valid text, which the old environment-only
+    /// readers also treated as unset.
+    ///
+    /// For the settings that were read only from the environment until the settings
+    /// registry made them settable (S6). The environment still wins over everything, and
+    /// each reader keeps its own parsing and default, so a process started with the variable
+    /// behaves exactly as it did. Unlike [`Self::get_param`], a provider profile's scoped
+    /// value never applies here, and an override never beats the environment.
+    pub fn get_param_text(&self, key: &str) -> Option<String> {
+        let env_key = key.to_uppercase();
+        match env::var(&env_key) {
+            Ok(text) => return Some(text),
+            Err(env::VarError::NotUnicode(_)) => return None,
+            Err(env::VarError::NotPresent) => {}
+        }
+        if let Some(text) = override_lookup(&env_key) {
+            return Some(text);
+        }
+        let stored = self.get_persisted_param::<Value>(key).ok()?;
+        stored_setting_text(&stored)
     }
 
     /// Reads the file used by destructive changes and older processes.
@@ -6514,6 +6569,58 @@ mod tests {
         // After the scope the override is gone and env is still untouched.
         assert!(config.get_secret::<String>(key).is_err());
         assert!(std::env::var(env_key).is_err());
+    }
+
+    /// The text readers of the settings that were environment only: the variable first,
+    /// verbatim, then a task-local override, then `config.yaml`, with a bool, a number or a
+    /// list read back as the text the environment would have held.
+    #[tokio::test]
+    #[serial]
+    async fn a_setting_read_as_text_prefers_the_environment_then_the_file() {
+        let config = new_test_config();
+        let key = "BIOROUTER_TEST_CONFIG_SETTING_TEXT";
+        assert_eq!(config.get_param_text(key), None);
+
+        config.set_param(key, serde_json::json!(8)).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("8"));
+        config.set_param(key, serde_json::json!(false)).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("false"));
+        config.set_param(key, serde_json::json!("strict")).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("strict"));
+        config
+            .set_param(key, serde_json::json!(["target/**", "*.log"]))
+            .unwrap();
+        assert_eq!(
+            config.get_param_text(key).as_deref(),
+            Some("target/**,*.log")
+        );
+
+        let overrides = HashMap::from([(key.to_string(), "from-override".to_string())]);
+        let inside = with_config_overrides(overrides.clone(), async { config.get_param_text(key) })
+            .await;
+        assert_eq!(inside.as_deref(), Some("from-override"));
+
+        // The environment wins over both, exactly as the old readers had it.
+        let _env = TestEnvVar::set(key, " off ");
+        assert_eq!(config.get_param_text(key).as_deref(), Some(" off "));
+        let inside = with_config_overrides(overrides, async { config.get_param_text(key) }).await;
+        assert_eq!(inside.as_deref(), Some(" off "));
+    }
+
+    /// The process-wide configuration hands the sandbox crate its reader, so the developer
+    /// server in this process reads its sandbox settings from `config.yaml` too.
+    #[test]
+    fn the_global_configuration_installs_the_sandbox_reader() {
+        let _ = Config::global();
+        assert!(biorouter_sandbox::host_settings::installed());
+        if std::env::var(biorouter_sandbox::shell_sandbox::MODE_KEY).is_err() {
+            assert_eq!(
+                biorouter_sandbox::host_settings::setting_text(
+                    biorouter_sandbox::shell_sandbox::MODE_KEY
+                ),
+                Config::global().get_param_text(biorouter_sandbox::shell_sandbox::MODE_KEY)
+            );
+        }
     }
 
     #[tokio::test]
