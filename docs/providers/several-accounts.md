@@ -8,7 +8,7 @@ Each provider starts with one account, its main account, which you set up the us
 
 ## Adding an account
 
-On the **Models** page or in **Settings > Models**, open the `⋯` menu on a provider's row and choose **Add another account**. The menu shows once the provider is set up.
+In **Models > Chat models**, or on the provider page, open the `⋯` menu on a provider's row and choose **Add another account**. The menu shows once the provider is set up.
 
 - **A provider with a key** (Versa API Azure, OpenAI, Anthropic and others): the dialog asks for a **Name** and then the same fields, in the same places, as the first setup. Fields with a default sit under **Advanced**, already filled. Biorouter checks the key before it saves the account, and the key goes only to the address the dialog shows, never to the first account's address.
 - **Claude Code or Codex**: the dialog asks for a **Name** only. **Add and sign in** saves the account, makes its own folder, and then shows the sign-in described below.
