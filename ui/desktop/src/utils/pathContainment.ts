@@ -223,8 +223,8 @@ function isSensitiveHomeSubpath(candidate: string, home: string): boolean {
 /**
  * Whether previewing `candidate` would expose an extremely-sensitive location
  * (system directory, SSH keys, keychains, launchd, cloud creds, browser
- * credential stores). Denied in EVERY mode. Symlink-aware: the path is
- * canonicalized first so a symlink cannot dodge the check.
+ * credential stores). Denied in EVERY mode. Symlink-aware: the canonical path
+ * is checked as well as the spelling, so a symlink cannot dodge the check.
  *
  * ⚠ The home-folder deny runs BEFORE the temp-tree exemption, and is asked of
  * the canonical home and of HOME as given. The exemption used to come first,
