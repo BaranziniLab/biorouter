@@ -1075,6 +1075,14 @@ export type CheckModelResponse = {
 
 export type CheckProviderRequest = {
     /**
+     * `"new"` checks `candidate` as a new account of `provider`, which is not saved
+     * yet. A candidate for an existing account names it as `provider` instead
+     * (`openai@work`). Either way the check runs in the account's sealed candidate
+     * scope, so a field left empty reads the account's own default and the key goes
+     * only to the address the form shows, never the first account's.
+     */
+    account?: string | null;
+    /**
      * W2-PRV-2. Values to check BEFORE they are saved: keys this provider
      * declares, applied as task-local overrides for the check only
      * (`with_config_overrides`, the mechanism provider auto-detection uses).
@@ -1229,6 +1237,11 @@ export type ConfigKey = {
      * When true, the provider's configure_oauth() method will be called instead of prompting for manual input
      */
     oauth_flow: boolean;
+    place?: FieldPlace | null;
+    /**
+     * A hint shown in an empty field and never saved, from `setup_fields`.
+     */
+    placeholder?: string | null;
     /**
      * Whether this key is required for the provider to function
      */
@@ -4040,6 +4053,16 @@ export type ExtensionResponse = {
     };
     warnings?: Array<string>;
 };
+
+/**
+ * What a field holds, which decides how it is shown.
+ */
+export type FieldKind = 'secret' | 'address' | 'setting';
+
+/**
+ * Where a field sits in the form.
+ */
+export type FieldPlace = 'main' | 'advanced' | 'hidden';
 
 /**
  * A file selection the person made, as `POST /crew/files` and its confirm route answer it:
@@ -7055,6 +7078,12 @@ export type ProviderCardLine = {
 };
 
 export type ProviderDetails = {
+    /**
+     * The name the person gave this account ("Lab"), or its main account (decision P-10).
+     * `None` for an unnamed main account. An unnamed stored account reads its alias. The chip
+     * and the chat header append it (" · Lab"), so two accounts on one model read apart.
+     */
+    account_name?: string | null;
     affiliation?: ProviderAffiliation | null;
     is_configured: boolean;
     metadata: ProviderMetadata;
@@ -7176,7 +7205,15 @@ export type ProviderMetadata = {
 export type ProviderProfile = {
     alias: string;
     configured_secrets: Array<string>;
+    /**
+     * The name the person gave the account ("Lab"), if any. Shown instead of the alias.
+     */
+    name?: string | null;
     provider: string;
+    /**
+     * The settings are withheld: a private account read without private standing.
+     */
+    reduced: boolean;
     selector: string;
     settings: {
         [key: string]: string;
@@ -7190,6 +7227,12 @@ export type ProviderProfileProvider = {
 };
 
 export type ProviderProfiles = {
+    /**
+     * Main accounts the person named (decision P-10), by provider id: `{"claude_code": "Home"}`.
+     */
+    main_names: {
+        [key: string]: string;
+    };
     profiles: Array<ProviderProfile>;
     providers: Array<ProviderProfileProvider>;
 };
@@ -7501,6 +7544,14 @@ export type RemovedPackage = PackageSummary & {
 export type Rename = {
     from: string;
     to: string;
+};
+
+/**
+ * Rename an account (`provider@alias`) or name a provider's main account (its provider id).
+ */
+export type RenameProviderAccount = {
+    name: string;
+    target: string;
 };
 
 export type ResetCategory = 'applications' | 'knowledge' | 'skills' | 'extensions' | 'schedules' | 'workflows' | 'history';
@@ -8721,6 +8772,56 @@ export type SetupError = {
 };
 
 /**
+ * One field of a provider's setup.
+ */
+export type SetupField = {
+    /**
+     * Filled in as a value, not a placeholder.
+     */
+    default?: string | null;
+    key: string;
+    kind: FieldKind;
+    place: FieldPlace;
+    /**
+     * A hint only, never saved.
+     */
+    placeholder?: string | null;
+    required: boolean;
+    /**
+     * The provider builds the same request with the key unset as with its default, so
+     * an account leaves the default implicit (decision P-3).
+     */
+    runtime_default: boolean;
+};
+
+/**
+ * What `GET /config/setup_fields/{target}` answers.
+ */
+export type SetupFieldsResponse = {
+    /**
+     * Whether the target is an account (saved or new) rather than the main setup.
+     */
+    account: boolean;
+    /**
+     * The documented line for a field a second account asks differently.
+     */
+    difference?: string | null;
+    /**
+     * The fields, in order, Hidden ones left out: they are sealed, never asked.
+     */
+    fields: Array<TargetSetupField>;
+    /**
+     * The provider the target belongs to.
+     */
+    provider: string;
+    /**
+     * Values withheld: a private target read without private standing.
+     */
+    reduced: boolean;
+    target: string;
+};
+
+/**
  * The account's Crew program, as the check found it.
  */
 export type SetupInstalled = {
@@ -9793,6 +9894,21 @@ export type TargetProgress = {
     target: CheckTarget;
 };
 
+/**
+ * One setup field and the target's own value for it.
+ */
+export type TargetSetupField = {
+    field: SetupField;
+    /**
+     * For a secret: whether one is saved for this target.
+     */
+    saved: boolean;
+    /**
+     * The current value of a setting or address; never a secret's.
+     */
+    value?: string | null;
+};
+
 export type TextContent = {
     _meta?: {
         [key: string]: unknown;
@@ -10187,8 +10303,13 @@ export type UpsertPermissionsQuery = {
     tool_permissions: Array<ToolPermission>;
 };
 
+/**
+ * Save an account. A new account the person named is sent with `name` and no `alias`: its
+ * alias is derived once from the name. An existing account is sent with its `alias`.
+ */
 export type UpsertProviderProfile = {
-    alias: string;
+    alias?: string | null;
+    name?: string | null;
     provider: string;
     values: {
         [key: string]: string;
@@ -12350,7 +12471,7 @@ export type UpsertProviderProfileData = {
 
 export type UpsertProviderProfileErrors = {
     /**
-     * Invalid profile or field
+     * Invalid profile, name or field
      */
     400: string;
     /**
@@ -12358,7 +12479,7 @@ export type UpsertProviderProfileErrors = {
      */
     403: string;
     /**
-     * The profile changed during the update
+     * The profile changed during the update, or the name is taken
      */
     409: string;
 };
@@ -12373,6 +12494,43 @@ export type UpsertProviderProfileResponses = {
 };
 
 export type UpsertProviderProfileResponse = UpsertProviderProfileResponses[keyof UpsertProviderProfileResponses];
+
+export type RenameProviderAccountData = {
+    body: RenameProviderAccount;
+    path?: never;
+    query?: never;
+    url: '/config/provider_profiles/rename';
+};
+
+export type RenameProviderAccountErrors = {
+    /**
+     * Not a name, or not an account
+     */
+    400: string;
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * The provider already has an account of that name
+     */
+    409: string;
+};
+
+export type RenameProviderAccountError = RenameProviderAccountErrors[keyof RenameProviderAccountErrors];
+
+export type RenameProviderAccountResponses = {
+    /**
+     * The account's name was saved
+     */
+    204: void;
+};
+
+export type RenameProviderAccountResponse = RenameProviderAccountResponses[keyof RenameProviderAccountResponses];
 
 export type DeleteProviderProfileData = {
     body?: never;
@@ -12400,7 +12558,7 @@ export type DeleteProviderProfileErrors = {
      */
     404: string;
     /**
-     * The profile is in use as the default
+     * The profile is the default, worker or Crew task model
      */
     409: string;
 };
@@ -12587,6 +12745,45 @@ export type SetConfigProviderResponses = {
      */
     200: unknown;
 };
+
+export type GetSetupFieldsData = {
+    body?: never;
+    path: {
+        /**
+         * A provider id or an account id
+         */
+        target: string;
+    };
+    query?: {
+        /**
+         * `new` for a second account that is not saved yet.
+         */
+        account?: string | null;
+    };
+    url: '/config/setup_fields/{target}';
+};
+
+export type GetSetupFieldsErrors = {
+    /**
+     * The target cannot hold accounts
+     */
+    400: string;
+    /**
+     * Unknown provider or account
+     */
+    404: string;
+};
+
+export type GetSetupFieldsError = GetSetupFieldsErrors[keyof GetSetupFieldsErrors];
+
+export type GetSetupFieldsResponses = {
+    /**
+     * The target's setup fields and values
+     */
+    200: SetupFieldsResponse;
+};
+
+export type GetSetupFieldsResponse = GetSetupFieldsResponses[keyof GetSetupFieldsResponses];
 
 export type GetSlashCommandsData = {
     body?: never;
