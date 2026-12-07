@@ -486,7 +486,8 @@ export default function ProviderCatalog({
    * resolves, so installing (or removing) a CLI and pressing "Check again" moves
    * the check along with the pill — F6 was those two disagreeing on one line.
    */
-  const agentControls = useCodingAgents(handleAgentConnected, refreshProviders);
+  // A visit reads a status probed within the last 30 s rather than spawning both CLIs again.
+  const agentControls = useCodingAgents(handleAgentConnected, refreshProviders, undefined, 'recent');
   const recheckAgents = agentControls.refresh;
 
   /**

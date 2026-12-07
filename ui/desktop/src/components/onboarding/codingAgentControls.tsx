@@ -22,6 +22,11 @@ import {
   type CodingAgentKind,
   type CodingAgentStatusResponse,
 } from './codingAgentStatus';
+import {
+  resetSharedCodingAgentStatusForTests,
+  shareCodingAgentStatus,
+  sharedCodingAgentStatus,
+} from './sharedCodingAgentStatus';
 import './onboarding.css';
 import { StatusPill, type PillTone } from './StatusPill';
 import { useViewPrimaryVariant } from './viewPrimary';
@@ -30,27 +35,56 @@ import { useViewPrimaryVariant } from './viewPrimary';
  * The last coding-agent status this renderer probed, shared by every surface.
  *
  * ⚠ Each probe spawns both vendor CLIs, so nothing may poll it. The catalog and
- * onboarding probe on mount and on an explicit re-check (`useCodingAgents`), and
- * record what they learned here; the model picker reads it through
- * {@link codingAgentStatusOnce}, which probes only if nothing has yet, so opening
- * Switch models never re-spawns what the catalog already asked (W2-PRV-5).
+ * onboarding probe on mount (unless a probe started within
+ * {@link CODING_AGENT_STATUS_REUSE_MS}) and on an explicit re-check
+ * (`useCodingAgents`), and record what they learned here; the model picker reads it
+ * through {@link codingAgentStatusOnce}, which probes only if nothing has yet, so
+ * opening Switch models never re-spawns what the catalog already asked (W2-PRV-5).
+ * The status itself is kept in `sharedCodingAgentStatus.ts`.
+ *
+ * {@link CODING_AGENT_STATUS_REUSE_MS} is how old a shared status may be and still
+ * answer a surface's mount probe. Every visit to the Models page mounts the catalog's
+ * agent rows, and each mount probed again (2026-12-07: 316 to 445 ms per probe, four
+ * CLI processes each, two per visit under StrictMode). A catalog mount inside this
+ * window reads the shared status, or the probe already out. An explicit re-check
+ * always probes.
  */
-let lastCodingAgentStatus: Promise<CodingAgentStatusResponse> | null = null;
+export const CODING_AGENT_STATUS_REUSE_MS = 30_000;
+
+/**
+ * Start a probe and share it. A failed probe is not kept: the status it replaced, if any,
+ * is shared again, and with none the next reader probes.
+ */
+function probeCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
+  const previous = sharedCodingAgentStatus();
+  const probe: Promise<CodingAgentStatusResponse> = fetchCodingAgentStatus().catch(
+    (error: unknown) => {
+      if (sharedCodingAgentStatus()?.status === probe) shareCodingAgentStatus(previous);
+      throw error;
+    }
+  );
+  shareCodingAgentStatus({ status: probe, startedAt: Date.now() });
+  return probe;
+}
 
 /** The shared status, probing once if no surface has probed yet. A failed probe is not kept. */
 export function codingAgentStatusOnce(): Promise<CodingAgentStatusResponse> {
-  if (!lastCodingAgentStatus) {
-    lastCodingAgentStatus = fetchCodingAgentStatus().catch((error: unknown) => {
-      lastCodingAgentStatus = null;
-      throw error;
-    });
-  }
-  return lastCodingAgentStatus;
+  return sharedCodingAgentStatus()?.status ?? probeCodingAgentStatus();
+}
+
+/**
+ * The shared status when its probe started within {@link CODING_AGENT_STATUS_REUSE_MS},
+ * else a new probe.
+ */
+function recentCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
+  const known = sharedCodingAgentStatus();
+  if (known && Date.now() - known.startedAt < CODING_AGENT_STATUS_REUSE_MS) return known.status;
+  return probeCodingAgentStatus();
 }
 
 /** Test-only: forget the shared status. */
 export function __resetCodingAgentStatusForTests(): void {
-  lastCodingAgentStatus = null;
+  resetSharedCodingAgentStatusForTests();
 }
 
 /**
@@ -205,6 +239,12 @@ export interface CodingAgentControls {
  * A recovery dialog can supply the status just read by Save as `initialAgents`
  * to avoid spawning the same probes again on mount.
  *
+ * `mountProbe` is `'recent'` only for the provider catalog: a Models page visit
+ * then reads a status probed within
+ * {@link CODING_AGENT_STATUS_REUSE_MS} rather than spawning the CLIs again. A setup
+ * recovery panel keeps `'fresh'`: it is remounted after a failed retry exactly to
+ * learn what changed.
+ *
  * `onRechecked` runs after an explicit re-check settles (never after the mount
  * probe). The catalog passes its provider-list refresh: the row's "Configured"
  * check comes from `GET /config/providers`, which requires the CLI to resolve,
@@ -216,7 +256,8 @@ export interface CodingAgentControls {
 export function useCodingAgents(
   onSuccess: (providerId: string) => void,
   onRechecked?: () => void,
-  initialAgents?: CodingAgentAvailability[]
+  initialAgents?: CodingAgentAvailability[],
+  mountProbe: 'fresh' | 'recent' = 'fresh'
 ): CodingAgentControls {
   const { upsert } = useConfig();
   const [agents, setAgents] = useState<CodingAgentAvailability[] | null>(initialAgents ?? null);
@@ -250,6 +291,9 @@ export function useCodingAgents(
     onRecheckedRef.current = onRechecked;
   }, [onRechecked]);
 
+  // Read once: whether a mount may take a recent shared status never changes for a surface.
+  const reuseRecentOnMount = useRef(mountProbe === 'recent');
+
   const refresh = useCallback(async (initial: boolean) => {
     if (initial) {
       setIsChecking(true);
@@ -257,8 +301,11 @@ export function useCodingAgents(
       setIsRechecking(true);
     }
     try {
-      const status = await fetchCodingAgentStatus();
-      lastCodingAgentStatus = Promise.resolve(status);
+      // The catalog's mount reads a recent shared status; a re-check the person asked for,
+      // and every other surface's mount, probes.
+      const status = await (initial && reuseRecentOnMount.current
+        ? recentCodingAgentStatus()
+        : probeCodingAgentStatus());
       if (!mountedRef.current) return;
       setAgents(status.agents);
       setLoadError(null);
