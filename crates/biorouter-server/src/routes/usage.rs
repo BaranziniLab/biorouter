@@ -344,10 +344,28 @@ pub async fn put_usage_limits(headers: HeaderMap, body: Bytes) -> Response {
         Ok(update) => update,
         Err(sentence) => return (StatusCode::BAD_REQUEST, sentence).into_response(),
     };
-    match UsageLimits::apply_update(Config::global(), &update) {
+    match write_usage_limits(&biorouter_server::auth::write_standing(&headers), &update) {
         Ok(stored) => Json(UsageLimitsResponse::from(&stored)).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(status) => status.into_response(),
     }
+}
+
+/// Store `update` in the usage limits, for a caller whose `standing` is the request's own:
+/// the write `PUT /usage/limits` makes once it has read a valid body, lifted out of the route
+/// (agent settings S2) so the settings capability can call the same owner. The limits are
+/// enforced in the reply loop, so they are a spending control and only the person may move
+/// them: without the person's proof nothing is written and the answer is 403, the status
+/// [`require_billing_user`] gives at the route's door. 500 when the store could not be
+/// written.
+pub fn write_usage_limits(
+    standing: &biorouter::settings::write_gate::WriteStanding,
+    update: &UsageLimitsUpdate,
+) -> Result<UsageLimits, StatusCode> {
+    if !standing.is_user_action() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    UsageLimits::apply_update(Config::global(), update)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub fn routes(state: Arc<AppState>) -> Router {
