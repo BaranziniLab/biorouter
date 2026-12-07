@@ -83,7 +83,7 @@ fn approval_text_names_each_rule() {
     );
     assert_eq!(
         text("safety.shell_sandbox"),
-        "looser (toward off) needs approval; from the next turn"
+        "looser (toward off) needs approval; after a restart"
     );
     assert!(text("terminal.classic").starts_with("refused: "));
     assert_eq!(text("display.tool_call_details"), "not settable yet");

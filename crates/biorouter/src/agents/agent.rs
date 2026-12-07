@@ -4640,7 +4640,7 @@ pub struct AgentConfig {
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
-    /// `None` — the production default — resolves it from the settings:
+    /// `None`, the production default, resolves it from the settings:
     /// `BIOROUTER_ALLOW_PROJECT_HOOKS` in the process environment, else that
     /// setting in `config.yaml`, else the `hooks` section's switch
     /// (`hooks::user_allows_project_hooks`). `Some(_)` states the answer instead.
