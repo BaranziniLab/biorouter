@@ -9,22 +9,33 @@ vi.mock('electron', () => ({
   ipcMain: { handle: () => {} },
   BrowserWindow: { getAllWindows: () => [] },
 }));
+const logged = vi.hoisted(() => ({ info: [] as string[], warn: [] as string[] }));
 vi.mock('./logger', () => ({
-  default: { info: () => {}, warn: () => {}, error: () => {} },
+  default: {
+    info: (line: string) => logged.info.push(line),
+    warn: (line: string) => logged.warn.push(line),
+    error: () => {},
+  },
 }));
 
+import { EventEmitter } from 'node:events';
 import {
   classifyTick,
+  describeStallContext,
   startMainThreadWatchdog,
   stopMainThreadWatchdog,
   STALL_THRESHOLD_MS,
   FREEZE_THRESHOLD_MS,
   TICK_MS,
+  type StallReport,
 } from './mainThreadWatchdog';
+import { createIpcActivity, instrumentIpcMain, type IpcMainLike } from './ipcActivity';
 
 afterEach(() => {
   stopMainThreadWatchdog();
   vi.useRealTimers();
+  logged.info.length = 0;
+  logged.warn.length = 0;
 });
 
 describe('classifyTick', () => {
@@ -112,5 +123,162 @@ describe('startMainThreadWatchdog', () => {
       vi.advanceTimersByTime(TICK_MS * 4);
       expect(seen).toEqual([]);
     });
+  });
+});
+
+/** Electron's `ipcMain`, as far as the IPC record touches it: handle() plus an emitter. */
+class FakeIpcMain extends EventEmitter implements IpcMainLike {
+  handlers = new Map<string, (...args: unknown[]) => unknown>();
+  handle(channel: string, listener: (...args: unknown[]) => unknown): void {
+    this.handlers.set(channel, listener);
+  }
+  invoke(channel: string, ...args: unknown[]): unknown {
+    return this.handlers.get(channel)?.({ sender: 'renderer' }, ...args);
+  }
+}
+
+describe('a stall line says what ran', () => {
+  it('names the handler that held the main thread and carries a load figure', () => {
+    withDecoupledClock((clock) => {
+      const activity = createIpcActivity();
+      const ipc = new FakeIpcMain();
+      instrumentIpcMain(ipc, activity);
+      // A handler that does what #88 did: blocks for 600 ms. The clock moves while
+      // the timer queue does not, exactly as a synchronous call behaves.
+      ipc.handle('perf:busy-loop', () => {
+        clock.advance(600);
+        return 'done';
+      });
+      ipc.on('logInfo', () => {});
+
+      const reports: StallReport[] = [];
+      startMainThreadWatchdog((r) => reports.push(r), {
+        activity,
+        loadavg: () => [5.125, 4.333, 3.9],
+        platform: 'darwin',
+      });
+
+      clock.advance(TICK_MS);
+      vi.advanceTimersByTime(TICK_MS);
+      expect(reports).toEqual([]);
+
+      clock.advance(100);
+      ipc.emit('logInfo', {}, 'a message the renderer logged');
+      expect(ipc.invoke('perf:busy-loop', '/a/path/that/must/not/be/logged')).toBe('done');
+      clock.advance(TICK_MS - 100);
+      vi.advanceTimersByTime(TICK_MS);
+
+      expect(reports).toHaveLength(1);
+      const [report] = reports;
+      expect(report.stalledMs).toBe(600);
+      expect(report.context?.load).toEqual([5.125, 4.333, 3.9]);
+      expect(report.context?.ipc.ran[0]).toEqual({ channel: 'perf:busy-loop', syncMs: 600 });
+
+      expect(logged.info).toHaveLength(1);
+      const [line] = logged.info;
+      expect(line).toContain('stalled 600ms');
+      expect(line).toContain('load 5.13 4.33 3.90');
+      expect(line).toContain('ipc during the stall: perf:busy-loop 600ms');
+      expect(line).toContain('recent ipc: perf:busy-loop, logInfo');
+      expect(line).not.toContain('/a/path');
+      expect(line).not.toContain('a message the renderer logged');
+    });
+  });
+
+  it('lists a handler still in flight when the freeze comes from somewhere else', () => {
+    withDecoupledClock((clock) => {
+      const activity = createIpcActivity();
+      const ipc = new FakeIpcMain();
+      instrumentIpcMain(ipc, activity);
+      ipc.handle('dep:check', () => new Promise(() => {}));
+
+      startMainThreadWatchdog(undefined, { activity, loadavg: () => [1, 1, 1], platform: 'linux' });
+      ipc.invoke('dep:check');
+      // A block no handler accounts for: the machine, a GC, an un-instrumented path.
+      clock.advance(TICK_MS + 1_500);
+      vi.advanceTimersByTime(TICK_MS);
+
+      expect(logged.warn).toHaveLength(1);
+      const [line] = logged.warn;
+      expect(line).toContain('blocked for 1500ms');
+      expect(line).toContain('ipc in flight 1: dep:check');
+      expect(line).toContain('At the time: load 1.00 1.00 1.00');
+    });
+  });
+
+  it('a stall well after a call does not blame that call', () => {
+    withDecoupledClock((clock) => {
+      const activity = createIpcActivity();
+      const ipc = new FakeIpcMain();
+      instrumentIpcMain(ipc, activity);
+      ipc.handle('get-update-state', () => {
+        clock.advance(5);
+        return {};
+      });
+      ipc.invoke('get-update-state');
+
+      const reports: StallReport[] = [];
+      startMainThreadWatchdog((r) => reports.push(r), { activity, loadavg: () => [2, 2, 2] });
+      for (let i = 0; i < 4; i++) {
+        clock.advance(TICK_MS);
+        vi.advanceTimersByTime(TICK_MS);
+      }
+      clock.advance(TICK_MS + 400);
+      vi.advanceTimersByTime(TICK_MS);
+
+      expect(reports).toHaveLength(1);
+      expect(reports[0].context?.ipc.ran).toEqual([]);
+      expect(reports[0].context?.ipc.recent).toEqual(['get-update-state']);
+    });
+  });
+
+  it('reports no load on Windows, where os.loadavg() is always zeros', () => {
+    withDecoupledClock((clock) => {
+      const reports: StallReport[] = [];
+      startMainThreadWatchdog((r) => reports.push(r), {
+        activity: createIpcActivity(),
+        loadavg: () => [0, 0, 0],
+        platform: 'win32',
+      });
+      clock.advance(TICK_MS + 300);
+      vi.advanceTimersByTime(TICK_MS);
+      expect(reports[0].context?.load).toBeNull();
+      expect(logged.info[0]).toContain('load n/a');
+    });
+  });
+});
+
+describe('describeStallContext', () => {
+  it('reads as one line with every part named', () => {
+    expect(
+      describeStallContext({
+        load: [12.5, 9, 7.25],
+        cores: 16,
+        ipc: {
+          ran: [
+            { channel: 'settings:read', syncMs: 410 },
+            { channel: 'open-external', syncMs: 3 },
+          ],
+          inFlight: 2,
+          inFlightChannels: ['dep:check', 'check-for-updates'],
+          recent: ['settings:read', 'open-external'],
+        },
+      })
+    ).toBe(
+      'load 12.50 9.00 7.25 on 16 cores; ' +
+        'ipc during the stall: settings:read 410ms, open-external 3ms; ' +
+        'ipc in flight 2: dep:check, check-for-updates; ' +
+        'recent ipc: settings:read, open-external'
+    );
+  });
+
+  it('says none rather than leaving a gap', () => {
+    expect(
+      describeStallContext({
+        load: null,
+        cores: 8,
+        ipc: { ran: [], inFlight: 0, inFlightChannels: [], recent: [] },
+      })
+    ).toBe('load n/a on 8 cores; ipc during the stall: none; ipc in flight 0');
   });
 });
