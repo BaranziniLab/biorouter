@@ -546,6 +546,22 @@ const EXPECTED: &[Site] = &[
     },
     Site {
         needle: "CallCapability::public_enforced(",
+        file: "crates/biorouter-server/src/routes/models_tools/steps.rs",
+        count: 1,
+        what: "NOT a production decider: `mod tests`' `call()` helper, the one \
+               `ModelsToolCall` the install and sign-in step tests (Models PR 5) park \
+               their cards from. It takes the most restrictive pair rather than a \
+               permissive one invented for a test's convenience. Counted for the same \
+               reason as the `crew_tools/mod.rs` and `apps.rs` helpers: a line-wise grep \
+               cannot tell a `#[cfg(test)]` block from production, and a filter that \
+               tried would blind the census to production too. In production a \
+               `models__change` call carries the capability its dispatch admitted \
+               (`ModelsClient` passes `meta.capability`); the host never builds one. \
+               Keep it one helper: a test that inlines the constructor moves the count \
+               off 1 and fires here",
+    },
+    Site {
+        needle: "CallCapability::public_enforced(",
         file: "crates/biorouter-cli/src/session/executed_calls.rs",
         count: 1,
         what: "NOT a production decider: the `#[cfg(test)] mod producer`'s \
