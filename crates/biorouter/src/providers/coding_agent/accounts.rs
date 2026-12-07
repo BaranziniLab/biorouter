@@ -610,14 +610,11 @@ pub async fn sign_out(account: &str) -> Result<CodingAgentAccount, AccountError>
 /// `sign_out` is [`SignOut::Skip`]), then its definition, its folder and its
 /// name go. Every door's removal is this one.
 pub async fn remove_account(account: &str, sign_out: SignOut) -> Result<(), AccountError> {
-    match provider_profiles::parse_profile_selector(account)? {
-        None => {
-            return Err(match CodingAgentKind::from_provider_id(account) {
-                Some(kind) => AccountError::MainAccount(kind.display_name()),
-                None => ProfileError::InvalidSelector.into(),
-            })
-        }
-        Some(_) => {}
+    if provider_profiles::parse_profile_selector(account)?.is_none() {
+        return Err(match CodingAgentKind::from_provider_id(account) {
+            Some(kind) => AccountError::MainAccount(kind.display_name()),
+            None => ProfileError::InvalidSelector.into(),
+        });
     }
     let profile = provider_profiles::get_profile(account)?;
     if provider_profiles::account_in_use(account)? {
