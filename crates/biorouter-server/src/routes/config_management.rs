@@ -6084,7 +6084,7 @@ mod moved_setting_config_tests {
         let stored = || Config::global().all_values().ok()?.get(KEY).cloned();
 
         // Tightening needs no proof, and lands.
-        upsert(json!(16), None)
+        let _ = upsert(json!(16), None)
             .await
             .expect("lowering a cap needs no proof");
         assert_eq!(stored(), Some(json!(16)));
@@ -6111,11 +6111,11 @@ mod moved_setting_config_tests {
         assert_eq!(stored(), Some(json!(16)));
 
         // The person may do both.
-        upsert(json!(32), Some(TEST_USER_ACTION_KEY))
+        let _ = upsert(json!(32), Some(TEST_USER_ACTION_KEY))
             .await
             .expect("the person may raise it");
         assert_eq!(stored(), Some(json!(32)));
-        remove_config(
+        let _ = remove_config(
             headers_with(Some(TEST_USER_ACTION_KEY)),
             Json(ConfigKeyQuery {
                 key: KEY.to_string(),
