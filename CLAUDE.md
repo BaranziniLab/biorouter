@@ -135,7 +135,7 @@ just check-everything               # Run all style/lint checks
 
 ⚠ **Frontend formatting is not enforced anywhere.** `lint:check` resolves to
 `typecheck && eslint && check:themes && check:contrast && check:tokens &&
-check:settings-registry` — no Prettier — and no workflow under
+check:settings-registry`, with no Prettier, and no workflow under
 `.github/workflows/` invokes Prettier either.
 Two things look like they do and do not: `just check-everything` prints
 "Checking UI code formatting..." and then runs `lint:check`; and the
