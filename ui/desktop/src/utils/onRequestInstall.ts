@@ -25,11 +25,27 @@ const DEP_FOR_TARGET: Record<string, string> = {
   node: 'node',
 };
 
+/**
+ * Names main's list may give one tool. `biorouter doctor` calls Node.js `node`; main's own
+ * probes, which answer when the bundled CLI cannot, call it `npm`.
+ */
+const SAME_DEPENDENCY: Record<string, readonly string[]> = {
+  node: ['node', 'npm'],
+};
+
 /** Main's dependency name for an install target, or `undefined` for one this app does not know. */
 export function dependencyForTarget(target: string): string | undefined {
   return Object.prototype.hasOwnProperty.call(DEP_FOR_TARGET, target)
     ? DEP_FOR_TARGET[target]
     : undefined;
+}
+
+/** Whether main's entry `entryName` is the tool asked for as `name`. */
+function isTheDependency(entryName: string, name: string): boolean {
+  const names = Object.prototype.hasOwnProperty.call(SAME_DEPENDENCY, name)
+    ? SAME_DEPENDENCY[name]
+    : [name];
+  return names.includes(entryName);
 }
 
 /** Whether this window's main process installs on the computer the daemon runs on. */
@@ -44,7 +60,7 @@ export async function readInstall(name: string): Promise<DependencyInfo | null> 
   if (typeof check !== 'function') return null;
   try {
     const deps = await check({ names: [name] });
-    return deps.find((dep) => dep.name === name) ?? null;
+    return deps.find((dep) => isTheDependency(dep.name, name)) ?? null;
   } catch {
     return null;
   }
@@ -85,13 +101,16 @@ export function useOnRequestInstall(name: string | undefined, enabled: boolean) 
     };
   }, [name, enabled]);
 
+  // Main runs and reports its own entry, by the name its list gives it.
+  const entryName = info?.name ?? name;
+
   useEffect(() => {
-    if (!name || !enabled) return;
+    if (!entryName || !enabled) return;
     const on = typeof window === 'undefined' ? undefined : window.electron?.on;
     if (typeof on !== 'function') return;
     return on('dependency-event', (_event, ...args) => {
       const payload = args[0] as DependencyEvent | undefined;
-      if (!payload || payload.dep !== name) return;
+      if (!payload || payload.dep !== entryName) return;
       if (payload.type === 'install-start') setRun({ state: 'running' });
       if (payload.type === 'install-done') {
         setRun(
@@ -104,20 +123,20 @@ export function useOnRequestInstall(name: string | undefined, enabled: boolean) 
         setRun({ state: 'failed', error: payload.error ?? '' });
       }
     });
-  }, [name, enabled]);
+  }, [entryName, enabled]);
 
   const start = useCallback(async () => {
-    if (!name) return;
+    if (!entryName) return;
     const install = typeof window === 'undefined' ? undefined : window.electron?.installDependency;
     if (typeof install !== 'function') return;
     setRun({ state: 'running' });
     try {
-      const answer = await install(name);
+      const answer = await install(entryName);
       if ('error' in answer) setRun({ state: 'failed', error: answer.error });
     } catch (error) {
       setRun({ state: 'failed', error: error instanceof Error ? error.message : String(error) });
     }
-  }, [name]);
+  }, [entryName]);
 
   return { info, read, run, start };
 }

@@ -205,6 +205,31 @@ describe('a model step card', () => {
     expect(screen.queryByTestId('model-step-install')).toBeNull();
   });
 
+  it('installs Node.js by the name main’s list gives it, node or npm', async () => {
+    // Main's own probes, used when the bundled CLI cannot answer, call Node.js `npm`.
+    desktop(true, [
+      {
+        ...MAIN_CODEX,
+        name: 'npm',
+        displayName: 'Node.js',
+        installCmd: 'brew install node',
+      },
+    ]);
+    render(
+      standalone(
+        streamed({
+          kind: 'install',
+          target: 'node',
+          displayName: 'Node.js (npx)',
+          requiresSudo: false,
+          commandForServer: 'brew install node',
+        })
+      )
+    );
+    fireEvent.click(await screen.findByTestId('model-step-install'));
+    await waitFor(() => expect(installDependency).toHaveBeenCalledWith('npm'));
+  });
+
   it('never runs a command that needs sudo: it offers a terminal instead', async () => {
     desktop(true, [
       {
