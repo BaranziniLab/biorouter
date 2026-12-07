@@ -164,10 +164,12 @@ impl CheckpointConfig {
     /// [`Self::from_settings`] over any reader of a setting's text, so the rules are
     /// testable without the process environment.
     fn from_reader(read: impl Fn(&str) -> Option<String>) -> Self {
-        let mut cfg = Self::default();
-        cfg.enabled = match read(CHECKPOINTS_KEY) {
-            Some(v) => truthy(&v),
-            None => enabled_when_unset(),
+        let mut cfg = Self {
+            enabled: match read(CHECKPOINTS_KEY) {
+                Some(v) => truthy(&v),
+                None => enabled_when_unset(),
+            },
+            ..Self::default()
         };
         if let Some(mb) = read("BIOROUTER_CHECKPOINT_MAX_FILE_MB") {
             if let Ok(mb) = mb.trim().parse::<u64>() {

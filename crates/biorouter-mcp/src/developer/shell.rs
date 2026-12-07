@@ -1276,8 +1276,8 @@ mod tests {
             "fn shell_sandbox_wrap(",
             "pub fn shell_sandbox_status_line(",
         ] {
-            let body = &source[source.find(function).unwrap()..];
-            let body = &body[..body.find("\n}").unwrap()];
+            let (_, body) = source.split_once(function).unwrap();
+            let (body, _) = body.split_once("\n}").unwrap();
             assert!(
                 body.contains("sandbox_in_force()"),
                 "{function} must read the pinned sandbox"
