@@ -111,7 +111,10 @@ async fn coding_agents_status(
     let probed = discovery::probe_all_with(freshness).await;
     refresh_stale_catalogs(&probed);
     Json(CodingAgentStatusResponse {
-        agents: probed.into_iter().map(|probed| probed.availability).collect(),
+        agents: probed
+            .into_iter()
+            .map(|probed| probed.availability)
+            .collect(),
     })
 }
 

@@ -742,9 +742,9 @@ fn start_probe(cache: &mut ProbeCache, key: ProbeKey) -> ProbeFlight {
         let started = Instant::now();
         let home = owned.home.as_deref();
         let answer = match owned.question {
-            Question::Version => {
-                Answer::Version(probe_version(&owned.exe, home.map(|home| (owned.kind, home))).await)
-            }
+            Question::Version => Answer::Version(
+                probe_version(&owned.exe, home.map(|home| (owned.kind, home))).await,
+            ),
             Question::Auth => Answer::Auth(check_auth(owned.kind, &owned.exe, home).await),
         };
         let found = Found {
@@ -760,7 +760,12 @@ fn start_probe(cache: &mut ProbeCache, key: ProbeKey) -> ProbeFlight {
         {
             cache.flying.remove(&owned);
         }
-        let current = cache.generation.get(&owned.kind).copied().unwrap_or_default() == generation;
+        let current = cache
+            .generation
+            .get(&owned.kind)
+            .copied()
+            .unwrap_or_default()
+            == generation;
         let latest = cache
             .found
             .get(&owned)
@@ -1222,7 +1227,9 @@ fi
             .iter()
             .all(|found| matches!(&found.answer, Answer::Auth(auth) if auth.is_subscription())));
         assert_eq!(runs(&count), 1, "eight readers at once share one process");
-        assert!(answers.iter().all(|found| found.started == answers[0].started));
+        assert!(answers
+            .iter()
+            .all(|found| found.started == answers[0].started));
 
         let again = ask(key(), Freshness::Recent).await;
         assert_eq!(runs(&count), 1, "a recent answer needs no process");
@@ -1236,9 +1243,13 @@ fi
         assert_eq!(runs(&count), 2, "and is kept for the next recent read");
         assert!(refilled.started > answers[0].started);
 
-        let full =
-            probe_resolved_with(kind, Some(exe.clone()), Some(home.as_path()), Freshness::Recent)
-                .await;
+        let full = probe_resolved_with(
+            kind,
+            Some(exe.clone()),
+            Some(home.as_path()),
+            Freshness::Recent,
+        )
+        .await;
         assert_eq!(runs(&count), 3, "only the version was not kept yet");
         assert_eq!(full.availability.version.as_deref(), Some("claude test"));
         assert_eq!(full.auth_checked_at, refilled.started);
@@ -1251,13 +1262,23 @@ fi
         ));
         tokio::time::sleep(Duration::from_millis(50)).await;
         forget_probes(kind);
-        assert!(matches!(running.await.unwrap().answer, Answer::Auth(auth) if auth.is_subscription()));
+        assert!(
+            matches!(running.await.unwrap().answer, Answer::Auth(auth) if auth.is_subscription())
+        );
         assert_eq!(runs(&count), 4);
         ask(key(), Freshness::Recent).await;
         assert_eq!(runs(&count), 5, "the profile's answer was forgotten");
-        ask(ProbeKey::new(kind, Question::Auth, &exe, None), Freshness::Recent).await;
+        ask(
+            ProbeKey::new(kind, Question::Auth, &exe, None),
+            Freshness::Recent,
+        )
+        .await;
         assert_eq!(runs(&count), 6, "the forgotten probe's answer was not kept");
-        ask(ProbeKey::new(kind, Question::Auth, &exe, None), Freshness::Recent).await;
+        ask(
+            ProbeKey::new(kind, Question::Auth, &exe, None),
+            Freshness::Recent,
+        )
+        .await;
         assert_eq!(runs(&count), 6);
     }
 
@@ -1282,7 +1303,10 @@ fi
             Answer::Auth(AuthState::Indeterminate { detail: "x".into() }),
             Answer::Version(None),
         ];
-        for ready in [Answer::Auth(subscription), Answer::Version(Some("1".into()))] {
+        for ready in [
+            Answer::Auth(subscription),
+            Answer::Version(Some("1".into())),
+        ] {
             let ready = found(ready);
             assert!(ready.is_recent(at + PROBE_SETTLED_FOR - Duration::from_millis(1)));
             assert!(!ready.is_recent(at + PROBE_SETTLED_FOR));
