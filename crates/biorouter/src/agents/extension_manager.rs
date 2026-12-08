@@ -2877,6 +2877,9 @@ impl ExtensionManager {
                             })?;
                         let (server_read, client_write) = tokio::io::duplex(65536);
                         let (client_read, server_write) = tokio::io::duplex(65536);
+                        // The developer server reads its sandbox and shell settings
+                        // through this process's configuration.
+                        crate::config::install_sandbox_settings();
                         // Pass the resolved working directory so in-process builtins
                         // that run shell commands (the developer extension) execute in
                         // the session's directory instead of the daemon's process cwd.

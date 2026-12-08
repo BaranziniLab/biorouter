@@ -1285,6 +1285,42 @@ fn every_config_key_the_code_reads_is_registered() {
     );
 }
 
+/// S6 (DESIGN, "Environment-only tunables"): after it, the only registered settings read from
+/// the environment alone are a terminal's own, which the terminal reads from the shell it was
+/// started in. Every other tunable the code read with a bare environment read is a
+/// `config.yaml` setting now, read from its variable first and then from the file. A new
+/// environment-only tunable fails here until it moves too or is a terminal's own.
+#[test]
+fn only_a_terminals_own_settings_are_environment_only() {
+    let environment_only: Vec<(&str, &str)> = registry()
+        .settings
+        .iter()
+        .filter_map(|entry| match &entry.store {
+            Store::Env { key } => Some((entry.id.as_str(), key.as_str())),
+            _ => None,
+        })
+        .collect();
+    let elsewhere: Vec<&str> = environment_only
+        .iter()
+        .filter(|(id, _)| registry().entry(id).map(|entry| entry.area) != Some(Area::Terminal))
+        .map(|(id, _)| *id)
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "settings read only from the environment outside the terminal: {elsewhere:?}"
+    );
+    let read = keys_the_code_reads().keys;
+    for (id, key) in &environment_only {
+        let file = read
+            .get(*key)
+            .unwrap_or_else(|| panic!("{id}: nothing reads {key}"));
+        assert!(
+            file.starts_with("biorouter-cli/"),
+            "{id}: {key} is read in {file}, outside the terminal"
+        );
+    }
+}
+
 /// The keys the reviewer of S1 named as invisible to the first census: each is read only
 /// through a constant whose value has none of the namespace prefixes.
 #[test]
@@ -1334,7 +1370,8 @@ fn the_scan_sees_keys_read_through_helpers() {
         WORKSPACE_SOURCE
             .files
             .iter()
-            .position(|(file, _)| file.ends_with(shown))
+            // A scanned path has the platform's separator, and the names below use `/`.
+            .position(|(file, _)| file.replace('\\', "/").ends_with(shown))
             .expect("the file is scanned")
     };
     for (name, file) in [
@@ -1614,12 +1651,16 @@ fn every_lock_kind_sits_where_its_policy_narrows_a_door() {
                 "elsewhere.decision_model",
                 "elsewhere.reset_provider",
             ]),
+            // The managed policy's `allow_project_hooks` wins over the person's switch
+            // (`HooksManager::with_config_and_managed`), whichever way it points.
+            Lock::ManagedHooks => BTreeSet::from(["safety.project_hooks"]),
         }
     };
     for lock in [
         Lock::ManagedPermissions,
         Lock::ManagedDictation,
         Lock::HostManaged,
+        Lock::ManagedHooks,
     ] {
         let attached: BTreeSet<&str> = registry()
             .settings

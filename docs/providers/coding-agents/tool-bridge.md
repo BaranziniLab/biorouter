@@ -91,9 +91,38 @@ that the grant still matches the attached extension. Loading a different server 
 name cannot inherit the old grant. The bridge enforces its advertised list again at `tools/call`,
 so an unadvertised name cannot be invoked directly to bypass this boundary.
 
-Delegated children have a separate, narrower runtime profile. A parent's ordinary extension
-grant does not automatically transfer to a child. The source's child-grant policy, rather than
-the parent's requested extension names, determines what the child actually receives.
+## A subagent holds what a subagent on any other model holds
+
+A child that runs on Claude Code or Codex, or that a Claude Code or Codex chat spawns, starts
+with the same roster a child on a public API model starts with, and its own bridge lists that
+roster's tools by the rules above.
+
+- **The spawn starts from the chat's roster.** A spawn through a coding-agent chat's bridge
+  (`coding_agent_bridge_subagent_context` in `agent.rs`) takes the chat's live extensions, as the
+  agent's own spawn does, and `subagent_tool::judge_child` then judges the child exactly as it
+  judges any child: `extensions` narrows the list, `add_extensions` and `remove_extensions` change
+  it, a private extension never reaches a public child (the parent is told which ones were left
+  out), and Models, Settings, Crew and Workspace Control never reach a subagent. What this turn's
+  plan bridged is held to the plan as well: a capability or extension is given with the tools the
+  plan listed and the live configuration still offers, and not at all once it was switched off,
+  reconfigured or reloaded after the plan was made. An add is judged on the capability every call
+  on this bridge is admitted on, the same capability the agent's own spawn uses.
+- **The child is granted and told its whole roster.** A coding-agent child's runtime profile
+  records every tool of what it loaded, as an API child's does, so a cold restore (a steer, a
+  follow-up, the person typing in its tab) loads the same tools back. Its prompt lists the names
+  its own bridge serves (`Agent::coding_agent_bridge_tool_names`), so it is never told about a tool
+  the bridge does not list.
+- **Workspace Control is refused at dispatch too.** A subagent never holds Workspace Control, so
+  its plan lists no workspace tool. `ChatBridgeDispatch::enforce_tool_access` also refuses a
+  workspace or spawn tool on a subagent's bridge with the agent's own sentences
+  (`is_workspace_tool_refused_for`), whatever a plan or a later reload might say.
+
+Two differences remain, and both are follow-ups. A bridged call's approval card parks on the
+child's own chat only (`BridgeGrant::await_approval`), where a direct child's ask also appears in
+the chat a person started (`approval_relay::begin_delegated_approval`); only an always-confirm ask
+reaches a subagent in the first place, because spawning needs Completely Autonomous mode. And
+`final_output` is never bridged, so a coding-agent child spawned with a `response` schema has no
+tool to return its structured result with, and the loop keeps asking it for one.
 
 ## A chat may ask for its own CLI to be updated, and only a person can say yes
 

@@ -710,6 +710,8 @@ pub enum Lock {
     ManagedDictation,
     #[serde(rename = "host_managed")]
     HostManaged,
+    #[serde(rename = "managed:hooks")]
+    ManagedHooks,
 }
 
 /// Which way a change moves along an entry's direction.

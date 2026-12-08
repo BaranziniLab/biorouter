@@ -153,27 +153,30 @@ impl Default for CheckpointConfig {
 }
 
 impl CheckpointConfig {
-    /// Build from env. Disabled by default (a defaults-changing feature must be
-    /// flag-gated); enabled by `BIOROUTER_CHECKPOINTS` truthy, or by `ALPHA`
-    /// truthy unless `BIOROUTER_CHECKPOINTS` is explicitly falsey.
-    pub fn from_env() -> Self {
-        let mut cfg = Self::default();
-        let explicit = std::env::var("BIOROUTER_CHECKPOINTS")
-            .ok()
-            .map(|v| truthy(&v));
-        cfg.enabled = match explicit {
-            Some(v) => v,
-            None => std::env::var("ALPHA")
-                .ok()
-                .map(|v| truthy(&v))
-                .unwrap_or(false),
+    /// Build from the settings, each read from its environment variable when set and
+    /// otherwise from `config.yaml`. Disabled by default (a defaults-changing feature must
+    /// be flag-gated); enabled by `BIOROUTER_CHECKPOINTS` truthy, or by `ALPHA` truthy
+    /// unless `BIOROUTER_CHECKPOINTS` is explicitly falsey.
+    pub fn from_settings() -> Self {
+        Self::from_reader(|key| crate::config::Config::global().get_param_text(key))
+    }
+
+    /// [`Self::from_settings`] over any reader of a setting's text, so the rules are
+    /// testable without the process environment.
+    fn from_reader(read: impl Fn(&str) -> Option<String>) -> Self {
+        let mut cfg = Self {
+            enabled: match read(CHECKPOINTS_KEY) {
+                Some(v) => truthy(&v),
+                None => enabled_when_unset(),
+            },
+            ..Self::default()
         };
-        if let Ok(mb) = std::env::var("BIOROUTER_CHECKPOINT_MAX_FILE_MB") {
+        if let Some(mb) = read("BIOROUTER_CHECKPOINT_MAX_FILE_MB") {
             if let Ok(mb) = mb.trim().parse::<u64>() {
                 cfg.max_file_bytes = mb.saturating_mul(1024 * 1024);
             }
         }
-        if let Ok(mb) = std::env::var("BIOROUTER_CHECKPOINT_MAX_TREE_MB") {
+        if let Some(mb) = read("BIOROUTER_CHECKPOINT_MAX_TREE_MB") {
             if let Ok(mb) = mb.trim().parse::<u64>() {
                 cfg.max_tree_bytes = mb.saturating_mul(1024 * 1024);
             }
@@ -186,6 +189,18 @@ impl CheckpointConfig {
             max_file_bytes: self.max_file_bytes,
         }
     }
+}
+
+/// The setting that turns checkpoints on.
+pub const CHECKPOINTS_KEY: &str = "BIOROUTER_CHECKPOINTS";
+
+/// Whether checkpoints are on when [`CHECKPOINTS_KEY`] is set nowhere: on for an `ALPHA`
+/// build, off otherwise.
+pub fn enabled_when_unset() -> bool {
+    std::env::var("ALPHA")
+        .ok()
+        .map(|v| truthy(&v))
+        .unwrap_or(false)
 }
 
 fn truthy(v: &str) -> bool {
@@ -209,6 +224,41 @@ mod tests {
         ] {
             assert_eq!(CheckpointKind::from_str(k.as_str()).unwrap(), k);
         }
+    }
+
+    /// The checkpoint settings parse the text each reads exactly as the environment-only
+    /// reader did: truthy words turn checkpoints on, anything else off, and a size that is
+    /// not a whole number keeps its default.
+    #[test]
+    fn checkpoint_settings_parse_as_before() {
+        let read = |pairs: &[(&str, &str)]| {
+            let pairs: Vec<(String, String)> = pairs
+                .iter()
+                .map(|(key, value)| (key.to_string(), value.to_string()))
+                .collect();
+            CheckpointConfig::from_reader(move |key| {
+                pairs
+                    .iter()
+                    .find(|(name, _)| name == key)
+                    .map(|(_, value)| value.clone())
+            })
+        };
+        for on in ["1", "true", " ON ", "yes"] {
+            assert!(read(&[(CHECKPOINTS_KEY, on)]).enabled, "{on:?}");
+        }
+        for off in ["0", "false", "off", "no", "maybe"] {
+            assert!(!read(&[(CHECKPOINTS_KEY, off)]).enabled, "{off:?}");
+        }
+        let sized = read(&[
+            ("BIOROUTER_CHECKPOINT_MAX_FILE_MB", " 4 "),
+            ("BIOROUTER_CHECKPOINT_MAX_TREE_MB", "lots"),
+        ]);
+        assert_eq!(sized.max_file_bytes, 4 * 1024 * 1024);
+        assert_eq!(
+            sized.max_tree_bytes,
+            CheckpointConfig::default().max_tree_bytes
+        );
+        assert_eq!(read(&[]).enabled, enabled_when_unset());
     }
 
     #[test]
