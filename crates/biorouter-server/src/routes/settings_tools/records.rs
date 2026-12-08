@@ -107,8 +107,16 @@ fn limit_change(
             let tokens = match units.get("tokens") {
                 None => LimitChange::Clear,
                 Some(amount) => match amount.as_f64() {
+                    // A token limit is a count: a fraction is refused, never stored rounded and
+                    // then reported as a value that did not move.
+                    Some(amount) if amount.is_finite() && amount.fract() != 0.0 => {
+                        return Err(format!(
+                            "{} counts whole tokens, such as {{\"tokens\": 50000}}.",
+                            entry.label
+                        ))
+                    }
                     Some(amount) if amount.is_finite() && amount >= 1.0 => {
-                        LimitChange::Set(amount.round() as i64)
+                        LimitChange::Set(amount as i64)
                     }
                     _ => return Err(wrong()),
                 },
@@ -388,6 +396,13 @@ mod tests {
             (LimitChange::Clear, LimitChange::Clear)
         );
         assert!(limit_change(monthly, &json!({ "euros": 5 })).is_err());
+        // A fraction of a token is refused with the unit, never stored rounded (S3R-4).
+        let fraction = limit_change(monthly, &json!({ "tokens": 1500.5 })).unwrap_err();
+        assert!(fraction.contains("whole tokens"), "{fraction}");
+        assert!(matches!(
+            limit_change(monthly, &json!({ "tokens": 1500.0 })).unwrap(),
+            (LimitChange::Set(1500), LimitChange::Clear)
+        ));
         assert!(limit_change(monthly, &json!({ "dollars": 0 })).is_err());
         assert!(limit_change(monthly, &json!("lots")).is_err());
     }

@@ -2245,6 +2245,13 @@ async fn permission_editor_tools(
             listed,
         )
         .await;
+        // And Settings'.
+        listed = biorouter::agents::settings_extension::offered_settings_tools(
+            &agent.extension_manager,
+            &session_id,
+            listed,
+        )
+        .await;
     }
     let mut tools: Vec<ToolInfo> = listed
         .into_iter()

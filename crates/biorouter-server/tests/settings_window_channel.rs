@@ -459,3 +459,67 @@ async fn a_truncated_answer_withholds_a_private_chats_delta() {
         .await
         .unwrap();
 }
+
+/// A machine-wide window delta whose value is an identifier (the microphone's device id) or a
+/// secret reaches only a caller with private standing, as a private chat's delta does; a
+/// cosmetic one beside it reaches every caller (S4 review).
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn an_identifying_window_value_reaches_only_the_persons_windows() {
+    let state = daemon().await;
+    let events = CatalogEvents::global();
+    let registry = biorouter::settings::registry();
+    let microphone = biorouter::settings::window::window_delta(
+        registry.entry("dictation.microphone").unwrap(),
+        json!("a1b2c3d4e5f6a7b8"),
+        None,
+        None,
+    )
+    .unwrap();
+    let theme = biorouter::settings::window::window_delta(
+        registry.entry("appearance.theme").unwrap(),
+        json!("dark"),
+        None,
+        None,
+    )
+    .unwrap();
+    let since = events.revision();
+    events.publish_settings(
+        CatalogChangeReason::Settings,
+        Vec::new(),
+        vec![microphone, theme],
+        None,
+    );
+    let ids = |delta: &CatalogDelta| -> Vec<String> {
+        settings_of(delta)
+            .into_iter()
+            .map(|delta| delta.id)
+            .collect()
+    };
+    assert_eq!(
+        ids(&poll(&state, since, 400, false).await),
+        ["appearance.theme"]
+    );
+    assert_eq!(
+        ids(&poll(&state, since, 400, true).await),
+        ["dictation.microphone", "appearance.theme"]
+    );
+    // Alone, it never answers a secret-only poll early.
+    let since = events.revision();
+    events.publish_settings(
+        CatalogChangeReason::Settings,
+        Vec::new(),
+        vec![biorouter::settings::window::window_delta(
+            registry.entry("dictation.microphone").unwrap(),
+            json!("default"),
+            None,
+            None,
+        )
+        .unwrap()],
+        None,
+    );
+    let started = std::time::Instant::now();
+    let delta = poll(&state, since, 400, false).await;
+    assert!(started.elapsed() >= Duration::from_millis(400));
+    assert!(delta.changes.is_empty(), "{:?}", delta.changes);
+}
