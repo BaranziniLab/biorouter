@@ -9,7 +9,11 @@
 //!   the dialog shows;
 //! - the main account can be named, and the name is listed;
 //! - a private account's settings are withheld from a caller without private standing, here
-//!   and in its setup fields, and a secret is served only as `saved`.
+//!   and in its setup fields, and a secret is served only as `saved`;
+//! - a Claude Code account's sign-out runs the vendor's own `auth logout` under the account's
+//!   folder and only for the person; a removal signs the account out first and only then
+//!   deletes the folder, and a removal whose sign-out fails is a 424 that changes nothing until
+//!   the person asks for it again with `anyway`.
 //!
 //! ⚠ Its own binary: the user-action digest is a process-global `OnceLock`.
 
@@ -302,6 +306,92 @@ async fn a_private_accounts_settings_need_private_standing() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
+/// The main setup's fields carry the main setup's own values, a secret only as `saved`, and a
+/// new account's fields carry none of them: the first account's address and key are never lent
+/// to a second one. A private provider's values are withheld without private standing.
+#[tokio::test]
+#[serial]
+async fn setup_fields_carry_each_targets_own_values() {
+    let app = daemon();
+    let config = biorouter::config::Config::global();
+    config
+        .set_param(
+            "VERSA_AZURE_ENDPOINT",
+            "https://routes-main.example.test/general",
+        )
+        .unwrap();
+    config
+        .set_secret(
+            "VERSA_AZURE_API_KEY",
+            &"routes-main-throwaway-key".to_string(),
+        )
+        .unwrap();
+    let field = |fields: &Value, key: &str| {
+        fields["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|field| field["field"]["key"] == key)
+            .unwrap_or_else(|| panic!("no {key} in {fields}"))
+            .clone()
+    };
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/config/setup_fields/versa_azure",
+        Caller::Proof,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("routes-main-throwaway-key"), "{body}");
+    let main: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(main["account"], false, "{main}");
+    assert_eq!(main["reduced"], false, "{main}");
+    assert_eq!(
+        field(&main, "VERSA_AZURE_ENDPOINT")["value"],
+        "https://routes-main.example.test/general"
+    );
+    assert_eq!(field(&main, "VERSA_AZURE_API_KEY")["saved"], true);
+    assert!(field(&main, "VERSA_AZURE_API_KEY")["value"].is_null());
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/config/setup_fields/versa_azure",
+        Caller::SecretOnly,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!body.contains("routes-main.example.test"), "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["reduced"],
+        true
+    );
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/config/setup_fields/versa_azure?account=new",
+        Caller::Proof,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body.contains("routes-main.example.test"),
+        "a new account reads nothing of the main setup: {body}"
+    );
+    let new: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(new["account"], true, "{new}");
+    assert_eq!(field(&new, "VERSA_AZURE_API_KEY")["saved"], false);
+
+    let _ = config.delete("VERSA_AZURE_ENDPOINT");
+    let _ = config.delete_secret("VERSA_AZURE_API_KEY");
+}
+
 /// `POST /config/check_provider` with a candidate for an account, new or saved, builds the
 /// provider in the account's sealed candidate scope: the typed key goes only to the address the
 /// form shows, and the first account's host is never asked. Two loopback hosts stand in for the
@@ -415,4 +505,242 @@ async fn an_account_candidate_never_reaches_the_first_accounts_host() {
     biorouter::providers::provider_profiles::delete_profile("openai@routes-work").unwrap();
     let _ = config.delete("OPENAI_HOST");
     let _ = config.delete_secret("OPENAI_API_KEY");
+}
+
+/// A fake `claude` for the removal and sign-out routes, in a temporary folder, named by
+/// `CLAUDE_CODE_COMMAND`. It answers `auth status` from a `signed-in` file in the folder it is
+/// given (`CLAUDE_CONFIG_DIR`), and its `auth logout` removes that file, or fails when the
+/// folder holds `logout-fails`. Every call is recorded as `<argv> | <CLAUDE_CONFIG_DIR> |
+/// <present or absent>`, the last saying whether the folder still existed when it ran.
+#[cfg(unix)]
+struct FakeClaude {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl FakeClaude {
+    fn install() -> Self {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let script = format!(
+            r#"#!/bin/sh
+folder="$CLAUDE_CONFIG_DIR"
+if [ -d "$folder" ]; then present=present; else present=absent; fi
+echo "$* | $folder | $present" >> "{calls}"
+if [ "$1 $2" = "auth status" ]; then
+  if [ -f "$folder/signed-in" ]; then
+    printf '{{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"%s"}}\n' "$folder"
+    exit 0
+  fi
+  printf '{{"loggedIn":false,"configDirectory":"%s"}}\n' "$folder"
+  exit 1
+fi
+if [ "$1 $2" = "auth logout" ]; then
+  if [ -f "$folder/logout-fails" ]; then exit 1; fi
+  rm -f "$folder/signed-in"
+  exit 0
+fi
+exit 2
+"#,
+            calls = dir.path().join("calls").display()
+        );
+        // Written by a child `sh`, never with `fs::write` from this process, so a fork on
+        // another thread cannot hold the file open for writing when it is run (`ETXTBSY`).
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+        biorouter::config::Config::global()
+            .set_param("CLAUDE_CODE_COMMAND", path.display().to_string())
+            .unwrap();
+        Self { dir }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn logouts(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter(|line| line.starts_with("auth logout |"))
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FakeClaude {
+    fn drop(&mut self) {
+        let _ = biorouter::config::Config::global().delete("CLAUDE_CODE_COMMAND");
+    }
+}
+
+/// A Claude Code account made through the route, with a sign-in in its folder.
+#[cfg(unix)]
+async fn signed_in_claude_account(app: &Router, name: &str) -> (String, std::path::PathBuf) {
+    let (status, body) = call(
+        app,
+        "POST",
+        "/config/provider_profiles",
+        Caller::Proof,
+        json!({"provider": "claude_code", "name": name, "values": {}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let created: Value = serde_json::from_str(&body).unwrap();
+    let selector = created["selector"].as_str().unwrap().to_string();
+    let home = biorouter::providers::provider_profiles::get_profile(&selector)
+        .unwrap()
+        .native_home()
+        .expect("a Claude Code account has a folder");
+    assert!(home.is_dir(), "the route makes the folder");
+    std::fs::write(home.join("signed-in"), "").unwrap();
+    (selector, home)
+}
+
+#[cfg(unix)]
+fn is_listed(listing: &Value, selector: &str) -> bool {
+    listing["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|profile| profile["selector"] == selector)
+}
+
+/// Sign-out runs the vendor's own `auth logout` under the account's folder, for the person
+/// only; the bare `auth status` before it proves the CLI reads that folder.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn a_sign_out_runs_the_vendors_logout_under_the_accounts_folder() {
+    let app = daemon();
+    let fake = FakeClaude::install();
+    let (selector, home) = signed_in_claude_account(&app, "Routes Sign Out").await;
+    let alias = selector.trim_start_matches("claude_code@");
+    let uri = format!("/config/provider_profiles/claude_code/{alias}/sign_out");
+    let folder = home.display().to_string();
+
+    let (status, body) = call(&app, "POST", &uri, Caller::SecretOnly, Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(fake.calls().is_empty(), "a refused sign-out runs nothing");
+    assert!(home.join("signed-in").exists());
+
+    let (status, body) = call(&app, "POST", &uri, Caller::Proof, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let row: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(row["state"], "not_signed_in", "{row}");
+    assert!(!home.join("signed-in").exists(), "the logout ran");
+    let calls = fake.calls();
+    assert_eq!(
+        calls.first().map(String::as_str),
+        Some(format!("auth status | {folder} | present").as_str()),
+        "the folder is proven before the logout: {calls:?}"
+    );
+    assert_eq!(
+        fake.logouts(),
+        vec![format!("auth logout | {folder} | present")],
+        "one logout, under the account's own folder: {calls:?}"
+    );
+    for line in &calls {
+        assert!(line.contains(&format!("| {folder} |")), "{calls:?}");
+    }
+
+    let (status, body) = call(
+        &app,
+        "DELETE",
+        &format!("/config/provider_profiles/claude_code/{alias}"),
+        Caller::Proof,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+}
+
+/// A removal signs the account out first and only then deletes its folder. A removal whose
+/// sign-out fails is a 424 that changes nothing, so the page can offer "Remove anyway", and
+/// only a second request with `anyway` removes it, without another logout.
+#[cfg(unix)]
+#[tokio::test]
+#[serial]
+async fn a_removal_signs_out_first_and_a_failed_sign_out_waits_for_anyway() {
+    let app = daemon();
+    let fake = FakeClaude::install();
+
+    // A sign-out the vendor's CLI does not confirm.
+    let (selector, home) = signed_in_claude_account(&app, "Routes Stuck").await;
+    std::fs::write(home.join("logout-fails"), "").unwrap();
+    let path = format!(
+        "/config/provider_profiles/claude_code/{}",
+        selector.trim_start_matches("claude_code@")
+    );
+    let (status, body) = call(&app, "DELETE", &path, Caller::Proof, Value::Null).await;
+    assert_eq!(status, StatusCode::FAILED_DEPENDENCY, "{body}");
+    assert_eq!(
+        body,
+        "Claude Code (Routes Stuck) did not confirm the sign-out."
+    );
+    assert!(home.is_dir(), "a failed sign-out keeps the folder");
+    assert!(home.join("signed-in").exists());
+    assert!(
+        !home.join(".signed-out").exists(),
+        "a sign-out that did not finish leaves no marker"
+    );
+    assert!(is_listed(
+        &listing(&app, Caller::SecretOnly).await,
+        &selector
+    ));
+    assert_eq!(fake.logouts().len(), 1, "{:?}", fake.calls());
+
+    let anyway = format!("{path}?anyway=true");
+    let (status, body) = call(&app, "DELETE", &anyway, Caller::SecretOnly, Value::Null).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(home.is_dir());
+    let (status, body) = call(&app, "DELETE", &anyway, Caller::Proof, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(!home.exists(), "the folder is removed");
+    assert!(!is_listed(
+        &listing(&app, Caller::SecretOnly).await,
+        &selector
+    ));
+    assert_eq!(
+        fake.logouts().len(),
+        1,
+        "Remove anyway runs no second logout: {:?}",
+        fake.calls()
+    );
+
+    // A sign-out that works: the logout runs while the folder is still there, then it goes.
+    let (selector, home) = signed_in_claude_account(&app, "Routes Clean").await;
+    let folder = home.display().to_string();
+    let path = format!(
+        "/config/provider_profiles/claude_code/{}",
+        selector.trim_start_matches("claude_code@")
+    );
+    let (status, body) = call(&app, "DELETE", &path, Caller::Proof, Value::Null).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        fake.logouts().last().map(String::as_str),
+        Some(format!("auth logout | {folder} | present").as_str()),
+        "the account was signed out before its folder was removed: {:?}",
+        fake.calls()
+    );
+    assert!(!home.exists(), "the folder is removed after the sign-out");
+    assert!(!is_listed(
+        &listing(&app, Caller::SecretOnly).await,
+        &selector
+    ));
 }
