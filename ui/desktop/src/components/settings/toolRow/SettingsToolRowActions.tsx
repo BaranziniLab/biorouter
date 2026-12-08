@@ -28,8 +28,8 @@ function refusalOf(error: unknown): string {
 
 /**
  * The buttons of a `settings__change` row in a live chat: Undo for each change that applied,
- * and Open in Settings on the section the call named. A saved or shared transcript names no
- * chat, so its row draws none (the caller passes no `sessionId`).
+ * and Open in Settings on the section the call named. History, a run's detail and a shared
+ * transcript draw none (`ToolCallWithResponse` mounts this only with `liveChat`).
  */
 export function SettingsToolRowActions({
   row,

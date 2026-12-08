@@ -90,6 +90,12 @@ interface BioRouterMessageProps {
    * failure it reports is announced. A row read back from history is not.
    */
   live?: boolean;
+  /**
+   * The message is in the person's live chat, not a record of one (History, a
+   * run's detail). Only then may a tool row offer a control that acts now,
+   * such as a settings change's Undo. See `ToolCallWithResponse`'s prop.
+   */
+  liveChat?: boolean;
 }
 
 export default function BioRouterMessage({
@@ -105,6 +111,7 @@ export default function BioRouterMessage({
   onRunInTerminal,
   workingDir,
   live = false,
+  liveChat = false,
 }: BioRouterMessageProps) {
   const contentRef = useRef<HTMLDivElement | null>(null);
   // Collapsed by default and sticky per message while it is mounted — a thought
@@ -426,6 +433,7 @@ export default function BioRouterMessage({
                   notifications={toolCallNotifications.get(toolRequest.id)}
                   isStreamingMessage={isStreaming}
                   turnActive={turnActive}
+                  liveChat={liveChat}
                   onOpenArtifact={onOpenArtifact}
                   workingDir={workingDir}
                 />
