@@ -155,7 +155,11 @@ out to be a decision model is stopped once it loads.
   its row in Models › Decision models then says so and offers **Download again**.
 - **Its own instance.** Port 11544, its own key file (`<pid>.decision.key`) and pidfile
   (`<pid>.decision.pid`), reaped with the chat instance's. A chat model switch never stops it, and
-  a decision request never waits on a chat generation.
+  a decision request never waits on a chat generation. It runs for as long as the process that
+  started it: the daemon keeps it after an install for the check that follows, while
+  `biorouter models decision pull` stops it before the command ends. The key file is removed
+  when the instance stops or fails its readiness check, and a server that never says which model
+  it loaded fails that check.
 - **One micro-batch.** The window is 16,384 tokens, and the batch and micro-batch are set to the
   same number, because a decision server needs the whole prompt in one micro-batch.
 - **Images.** Both read images through `--mmproj`: at most 4 per request, each at most 4 MiB, sent
