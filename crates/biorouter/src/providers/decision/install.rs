@@ -7,10 +7,12 @@
 //! the Ollama that `OLLAMA_HOST` names, and calls it installed only once that
 //! Ollama answers decisions with it.
 //!
-//! - **Offered, never automatic.** A download of 1.5 to 12 GB is the person's
-//!   choice. No agent tool calls the installer; its doors are the install
-//!   route (`/decisions/models/install`, which the Monitors dialog uses) and
-//!   `biorouter models decision pull`.
+//! - **Offered, never automatic.** A download of 1.5 to 20 GB is the person's
+//!   choice. Its doors are the install route (`/decisions/models/install`,
+//!   which the Monitors dialog and the Models page use), `biorouter models
+//!   decision pull`, and a chat's `models__change install_decision_model`,
+//!   which starts it only once the person allows its card. No tool of the
+//!   agent's own and no MCP server calls it.
 //! - **Only [`INSTALLABLE_DECISION_MODELS`].** The list bounds what a caller
 //!   holding the daemon secret can make the daemon download. `ollama pull`
 //!   stays for any other model.
@@ -38,6 +40,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures::future::BoxFuture;
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use url::Url;
@@ -152,6 +155,12 @@ const PLACE_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_PULL_LINE: usize = 64 * 1024;
 
 const OLLAMA_DOWNLOAD_URL: &str = "https://ollama.com/download";
+
+/// Said when a Clef entry is asked for and no llama-server binary is part of
+/// this install.
+pub const NO_LLAMA_SERVER: &str =
+    "Llama Server is not part of this install. It ships with the Biorouter desktop app; on a \
+     command-line install, set BIOROUTER_LLAMACPP_BIN to a llama-server binary.";
 
 /// The listed model `name` names: its exact name, or the name without the
 /// `:latest` tag Ollama adds to an untagged one (`clef-flash`).
@@ -302,9 +311,7 @@ impl InstallRefusal {
     fn no_llama_server() -> Self {
         Self::new(
             InstallRefusalKind::NoLlamaServer,
-            "Llama Server is not part of this install. It ships with the Biorouter desktop app; \
-             on a command-line install, set BIOROUTER_LLAMACPP_BIN to a llama-server binary."
-                .to_string(),
+            NO_LLAMA_SERVER.to_string(),
         )
     }
 
@@ -947,23 +954,40 @@ type JobSlot = Arc<Mutex<Option<(u64, InstallJob)>>>;
 
 /// Runs one install at a time in the background and reports it. The daemon
 /// uses the process-global [`installer`]; tests build their own over a
-/// base-URL resolver.
+/// base-URL resolver and, for the Clef entries, a fake Llama Server
+/// ([`DecisionInstaller::with_llama_server`]).
 pub struct DecisionInstaller {
     base: BaseResolver,
+    llama_server: Arc<dyn LlamaServerInstalls>,
     idle: Duration,
     job: JobSlot,
     starts: AtomicU64,
 }
 
 impl DecisionInstaller {
-    /// An installer for the Ollama `resolve` names when asked.
+    /// An installer for the Ollama `resolve` names when asked, and the bundled
+    /// Llama Server for the Clef entries.
     pub fn new(resolve: impl Fn() -> Result<Url, String> + Send + Sync + 'static) -> Self {
         Self {
             base: Box::new(resolve),
+            llama_server: Arc::new(BundledLlamaServer),
             idle: PULL_IDLE_TIMEOUT,
             job: Arc::new(Mutex::new(None)),
             starts: AtomicU64::new(0),
         }
+    }
+
+    /// The same installer with another Llama Server half (tests: a fake that
+    /// downloads nothing).
+    pub fn with_llama_server(mut self, llama_server: impl LlamaServerInstalls + 'static) -> Self {
+        self.llama_server = Arc::new(llama_server);
+        self
+    }
+
+    /// What installs the Clef entries: whether it is part of this install, and
+    /// which entries are on this computer.
+    pub fn llama_server(&self) -> &dyn LlamaServerInstalls {
+        self.llama_server.as_ref()
     }
 
     /// The installer for the configured `OLLAMA_HOST`, read at each start.
@@ -1065,7 +1089,7 @@ impl DecisionInstaller {
     ) -> Result<(), InstallRefusal> {
         let catalog = decision_catalog_entry(model.name)
             .ok_or_else(|| InstallRefusal::unlisted(model.name))?;
-        if crate::providers::llamacpp_sidecar::find_binary().is_none() {
+        if !self.llama_server.available() {
             return Err(InstallRefusal::no_llama_server());
         }
         let id = {
@@ -1083,7 +1107,7 @@ impl DecisionInstaller {
                 InstallJob {
                     model: model.name.to_string(),
                     state: InstallState::Downloading,
-                    completed_bytes: decision_server::downloaded_bytes(catalog),
+                    completed_bytes: self.llama_server.downloaded_bytes(catalog),
                     total_bytes: catalog.total_bytes(),
                     status: None,
                     error: None,
@@ -1097,9 +1121,11 @@ impl DecisionInstaller {
         );
         let slot = Arc::clone(&self.job);
         let idle = self.idle.max(LLAMA_SERVER_INSTALL_IDLE);
-        tokio::spawn(async move {
-            let progress_slot = Arc::clone(&slot);
-            let outcome = install_on_llama_server(catalog, idle, move |progress| {
+        let progress_slot = Arc::clone(&slot);
+        let installing = self.llama_server.install(
+            catalog,
+            idle,
+            Box::new(move |progress| {
                 update(&progress_slot, id, |job| {
                     job.state = match progress.stage {
                         PullStage::Downloading => InstallState::Downloading,
@@ -1111,8 +1137,10 @@ impl DecisionInstaller {
                         job.status = Some(progress.status);
                     }
                 });
-            })
-            .await;
+            }),
+        );
+        tokio::spawn(async move {
+            let outcome = installing.await;
             match &outcome {
                 Ok(_) => tracing::info!(model = catalog.name, "local decision model installed"),
                 Err(error) => {
@@ -1178,9 +1206,8 @@ impl DecisionInstaller {
                     let catalog = decision_catalog_entry(model.name);
                     InstallOffer {
                         model,
-                        installed: catalog.is_some_and(|catalog| {
-                            decision_server::files_state(catalog) == DecisionFilesState::Downloaded
-                        }),
+                        installed: catalog
+                            .is_some_and(|catalog| self.llama_server.downloaded(catalog)),
                         suitability: catalog.map(llama_server_suitability),
                     }
                 }
@@ -1205,6 +1232,53 @@ pub const LLAMA_SERVER_INSTALL_IDLE: Duration = Duration::from_secs(600);
 
 /// How often a Llama Server install reports the bytes on disk.
 const LLAMA_SERVER_PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+/// What installs a Clef entry. The daemon's installer uses
+/// [`BundledLlamaServer`], whose download is [`install_on_llama_server`], the
+/// one `biorouter models decision pull` runs too; a test hands in a fake that
+/// downloads nothing.
+pub trait LlamaServerInstalls: Send + Sync {
+    /// Whether a llama-server binary is part of this install.
+    fn available(&self) -> bool;
+    /// Whether every file of `catalog` is on this computer.
+    fn downloaded(&self, catalog: &DecisionCatalogEntry) -> bool;
+    /// Bytes of `catalog` on this computer, partial downloads included.
+    fn downloaded_bytes(&self, catalog: &DecisionCatalogEntry) -> u64;
+    /// Download and check `catalog`, reporting progress, until it answers as a
+    /// decision model or fails.
+    fn install(
+        &self,
+        catalog: &'static DecisionCatalogEntry,
+        idle: Duration,
+        on_progress: Box<dyn FnMut(PullProgress) + Send>,
+    ) -> BoxFuture<'static, DecisionResult<DecisionModelEntry>>;
+}
+
+/// The decision instance of the bundled Llama Server.
+pub struct BundledLlamaServer;
+
+impl LlamaServerInstalls for BundledLlamaServer {
+    fn available(&self) -> bool {
+        crate::providers::llamacpp_sidecar::find_binary().is_some()
+    }
+
+    fn downloaded(&self, catalog: &DecisionCatalogEntry) -> bool {
+        decision_server::files_state(catalog) == DecisionFilesState::Downloaded
+    }
+
+    fn downloaded_bytes(&self, catalog: &DecisionCatalogEntry) -> u64 {
+        decision_server::downloaded_bytes(catalog)
+    }
+
+    fn install(
+        &self,
+        catalog: &'static DecisionCatalogEntry,
+        idle: Duration,
+        on_progress: Box<dyn FnMut(PullProgress) + Send>,
+    ) -> BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+        Box::pin(install_on_llama_server(catalog, idle, on_progress))
+    }
+}
 
 /// How `catalog` fits this computer, beside the configured local chat model.
 pub fn llama_server_suitability(catalog: &DecisionCatalogEntry) -> (DecisionSuitability, String) {
@@ -1932,11 +2006,13 @@ mod tests {
         found
     }
 
-    /// A download of 1.5 to 12 GB is the person's choice, so no agent tool
-    /// reaches the installer: nothing in the agent's own tools
+    /// A download of 1.5 to 20 GB is the person's choice, so no agent tool
+    /// reaches the installer on its own: nothing in the agent's own tools
     /// (`crates/biorouter/src/agents`) or the MCP servers
-    /// (`crates/biorouter-mcp/src`) names it. Its doors are the install route
-    /// and `biorouter models decision pull`, outside both.
+    /// (`crates/biorouter-mcp/src`) names it. Its doors are the install route,
+    /// `biorouter models decision pull` and the daemon's Model setup host
+    /// (`models__change install_decision_model`, after the person's card), all
+    /// outside both.
     #[test]
     fn no_agent_tool_reaches_the_installer() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2022,5 +2098,135 @@ mod tests {
             [TEV1]
         );
         server.verify().await;
+    }
+
+    /// A Llama Server that downloads nothing: it reports half of the entry,
+    /// then all of it, and counts each install it was asked for.
+    struct FakeLlamaServer {
+        available: bool,
+        fails: bool,
+        installs: Arc<AtomicU64>,
+    }
+
+    impl LlamaServerInstalls for FakeLlamaServer {
+        fn available(&self) -> bool {
+            self.available
+        }
+
+        fn downloaded(&self, _: &DecisionCatalogEntry) -> bool {
+            false
+        }
+
+        fn downloaded_bytes(&self, _: &DecisionCatalogEntry) -> u64 {
+            0
+        }
+
+        fn install(
+            &self,
+            catalog: &'static DecisionCatalogEntry,
+            _: Duration,
+            mut on_progress: Box<dyn FnMut(PullProgress) + Send>,
+        ) -> BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+            self.installs.fetch_add(1, Ordering::SeqCst);
+            let fails = self.fails;
+            Box::pin(async move {
+                let total = catalog.total_bytes();
+                on_progress(PullProgress {
+                    stage: PullStage::Downloading,
+                    status: "downloading".to_string(),
+                    completed_bytes: total / 2,
+                    total_bytes: total,
+                });
+                // Long enough that a second start in the test finds it running.
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                if fails {
+                    return Err(pull_failed(catalog.name, "the fake failed".to_string()));
+                }
+                on_progress(PullProgress {
+                    stage: PullStage::Verifying,
+                    status: "success".to_string(),
+                    completed_bytes: total,
+                    total_bytes: total,
+                });
+                Ok(super::super::llama_server::llama_server_entry(catalog))
+            })
+        }
+    }
+
+    fn fake_llama_server(available: bool, fails: bool) -> (DecisionInstaller, Arc<AtomicU64>) {
+        let installs = Arc::new(AtomicU64::new(0));
+        let installer = DecisionInstaller::new(|| Err("no Ollama in this test".to_string()))
+            .with_llama_server(FakeLlamaServer {
+                available,
+                fails,
+                installs: Arc::clone(&installs),
+            });
+        (installer, installs)
+    }
+
+    /// A Clef entry installs through the installer's Llama Server, never
+    /// through Ollama (whose host does not even resolve here), and its job is
+    /// followed to installed or failed as an Ollama pull's is.
+    #[tokio::test]
+    async fn a_clef_entry_installs_through_the_installers_llama_server() {
+        let (installer, installs) = fake_llama_server(true, false);
+        installer.start("clef-flash-9b").await.expect("starts");
+        let job = installer.job().expect("a job");
+        assert_eq!(job.model, "clef-flash-9b");
+        installer
+            .start("clef-flash-9b")
+            .await
+            .expect("the same model joins");
+        let done = finished(&installer).await;
+        assert_eq!(done.state, InstallState::Installed, "{done:?}");
+        let total = decision_catalog_entry("clef-flash-9b")
+            .unwrap()
+            .total_bytes();
+        assert_eq!((done.completed_bytes, done.total_bytes), (total, total));
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+
+        let (failing, _) = fake_llama_server(true, true);
+        failing.start("clef-27b").await.expect("starts");
+        let failed = finished(&failing).await;
+        assert_eq!(failed.state, InstallState::Failed);
+        assert_eq!(failed.error.as_deref(), Some("the fake failed"));
+    }
+
+    /// The Ollama checks refuse a Clef entry before anything is sent: it is
+    /// not an Ollama pull, so the Ollama doors cannot download it by mistake.
+    #[tokio::test]
+    async fn the_ollama_preflight_refuses_a_clef_entry_and_sends_nothing() {
+        let server = ollama(&two_layer_pull(), &["decision"], loads()).await;
+        let refusal = preflight(Ok(base(&server)), "clef-27b").await.unwrap_err();
+        assert_eq!(refusal.kind, InstallRefusalKind::Unlisted);
+        assert_eq!(
+            refusal.message,
+            "Clef 27B runs on Llama Server, not Ollama; install it with `biorouter models \
+             decision pull clef-27b`."
+        );
+        let sent = server.received_requests().await.unwrap_or_default();
+        assert!(sent.is_empty(), "nothing was sent: {sent:?}");
+    }
+
+    /// With no llama-server binary a Clef install is refused before any job
+    /// starts, and the snapshot asks the installer's Llama Server which Clef
+    /// entries are on this computer.
+    #[tokio::test]
+    async fn a_clef_entry_without_llama_server_is_refused_and_starts_nothing() {
+        let (installer, installs) = fake_llama_server(false, false);
+        let refusal = installer.start("clef-27b").await.unwrap_err();
+        assert_eq!(refusal.kind, InstallRefusalKind::NoLlamaServer);
+        assert_eq!(refusal.message, NO_LLAMA_SERVER);
+        assert_eq!(installer.job(), None);
+        assert_eq!(installs.load(Ordering::SeqCst), 0);
+        assert!(!installer
+            .llama_server()
+            .downloaded(decision_catalog_entry("clef-27b").unwrap()));
+        let snapshot = installer.snapshot().await;
+        assert!(snapshot
+            .offers
+            .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::LlamaServer)
+            .all(|offer| !offer.installed));
     }
 }

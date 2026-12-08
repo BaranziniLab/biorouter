@@ -35,9 +35,13 @@
 //! - a bridged call with no time left to show a card opens none and changes nothing;
 //! - a model name that is not one word (a second line, a bracketed phrase, over 200
 //!   characters) is refused before any card is drawn;
-//! - a public chat reads a private provider's model list by name only.
+//! - a public chat reads a private provider's model list by name only;
+//! - `install_decision_model` for a Clef entry parks a card naming its download, its image
+//!   projector, its fit for this computer and the bundled Llama Server, and starts the download
+//!   only once the person allows the card: a denied or stopped card starts nothing.
 //!
-//! **Offline**: every provider it talks to is a loopback server.
+//! **Offline**: every provider it talks to is a loopback server, and the decision installer's
+//! Llama Server is a fake that downloads nothing.
 //! **One runtime** and **its own binary**: the user-action digest, the host and the pending
 //! actions are process-global.
 
@@ -52,6 +56,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use biorouter::agents::default_worker::{WORKER_MODEL_KEY, WORKER_PROVIDER_KEY};
 use biorouter::config::Config;
+use biorouter::decision::error::DecisionResult;
+use biorouter::decision::model::DecisionModelEntry;
 use biorouter::model_setup::credentials;
 use biorouter::model_setup::tool_host::{
     self, ModelsTool, ModelsToolCall, ToolProgress, NOT_A_MODEL_NAME,
@@ -61,6 +67,10 @@ use biorouter::pending_user_action::PendingUserActions;
 use biorouter::privacy::affiliation::ModelAffiliation;
 use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
+use biorouter::providers::decision::install::{
+    DecisionInstaller, InstallState, LlamaServerInstalls, PullProgress, PullStage,
+};
+use biorouter::providers::llamacpp::{decision_catalog_entry, DecisionCatalogEntry};
 use biorouter::session::session_manager::{SessionManager, SessionType};
 use biorouter_server::routes::models_tools::{
     ADDRESS_CHANGED_WHILE_OPEN, CARD_OPEN, NO_TIME_LEFT, STOPPED_WHILE_OPEN,
@@ -92,8 +102,62 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 
 static STATE: tokio::sync::OnceCell<Arc<AppState>> = tokio::sync::OnceCell::const_new();
 
+/// How many installs the fake Llama Server was asked for.
+static CLEF_INSTALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// A Llama Server that downloads nothing: it is part of this install, holds no Clef file, and
+/// an install reports half the entry and then all of it.
+struct FakeLlamaServer;
+
+impl LlamaServerInstalls for FakeLlamaServer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn downloaded(&self, _: &DecisionCatalogEntry) -> bool {
+        false
+    }
+
+    fn downloaded_bytes(&self, _: &DecisionCatalogEntry) -> u64 {
+        0
+    }
+
+    fn install(
+        &self,
+        catalog: &'static DecisionCatalogEntry,
+        _: Duration,
+        mut on_progress: Box<dyn FnMut(PullProgress) + Send>,
+    ) -> futures::future::BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+        CLEF_INSTALLS.fetch_add(1, SeqCst);
+        Box::pin(async move {
+            let total = catalog.total_bytes();
+            on_progress(PullProgress {
+                stage: PullStage::Downloading,
+                status: "downloading".to_string(),
+                completed_bytes: total / 2,
+                total_bytes: total,
+            });
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            on_progress(PullProgress {
+                stage: PullStage::Verifying,
+                status: "success".to_string(),
+                completed_bytes: total,
+                total_bytes: total,
+            });
+            Ok(biorouter::providers::decision::llama_server::llama_server_entry(catalog))
+        })
+    }
+}
+
+/// The host's decision installer: no Ollama (its host does not resolve, so nothing is sent),
+/// and the fake Llama Server.
+static DECISIONS: LazyLock<DecisionInstaller> = LazyLock::new(|| {
+    DecisionInstaller::new(|| Err("no Ollama in this test".to_string()))
+        .with_llama_server(FakeLlamaServer)
+});
+
 /// The daemon's state, made once, with the desktop's user-action digest and the Model setup
-/// host installed, as `biorouterd agent` installs them.
+/// host installed, as `biorouterd agent` installs them, over [`DECISIONS`].
 async fn state() -> Arc<AppState> {
     STATE
         .get_or_init(|| async {
@@ -101,7 +165,10 @@ async fn state() -> Arc<AppState> {
                 <sha2::Sha256 as sha2::Digest>::digest(USER_KEY.as_bytes()).into();
             biorouter_server::auth::install_user_action_digest(Some(digest));
             let state = AppState::new().await.expect("app state");
-            biorouter_server::routes::models_tools::install(state.clone());
+            biorouter_server::routes::models_tools::install_with_decision_installer(
+                state.clone(),
+                &DECISIONS,
+            );
             assert!(tool_host::get().is_some(), "the host did not install");
             state
         })
@@ -2041,6 +2108,108 @@ fn a_public_chat_reads_a_private_providers_models_by_name_only() {
         assert!(
             public["models"].is_array(),
             "a public provider was reduced: {public}"
+        );
+    });
+}
+
+/// A chat can install a Clef decision model: the call parks a card (not the Ollama route's
+/// refusal) naming the download, the model and its projector, the fit for this computer and
+/// the bundled Llama Server, and the download starts only once the person allows it.
+#[test]
+#[serial]
+fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
+    run(async {
+        let session = chat("clef-install").await;
+        let params = json!({"name": "clef-27b"});
+        let started = || CLEF_INSTALLS.load(SeqCst);
+        let before = started();
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params.clone(),
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a denied card"),
+            "The person declined. Nothing was changed."
+        );
+        let prompt = prompt_of(&cards[0]);
+        let catalog = decision_catalog_entry("clef-27b").unwrap();
+        let (_, fit) = biorouter::providers::decision::install::llama_server_suitability(catalog);
+        for words in [
+            "Install the decision model Clef 27B?",
+            "About 20.2 GB from Hugging Face: 19.5 GB for the model plus a 0.63 GB image projector",
+            fit.as_str(),
+            "It runs on this computer, on the Llama Server bundled with Biorouter.",
+        ] {
+            assert!(
+                prompt.contains(words),
+                "{words:?} is not on the card: {prompt}"
+            );
+        }
+        assert!(!prompt.contains("Ollama"), "{prompt}");
+        assert_eq!(cards[0].data["toolName"], "models__change");
+        assert_eq!(started(), before, "a denied card started a download");
+        assert_eq!(DECISIONS.job(), None);
+
+        // Stopped while the card is open: nothing starts either.
+        let caller = Caller::public();
+        let cancel = caller.cancel.clone();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params.clone(),
+            vec![stop(&cancel)],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(answer.expect_err("a stopped card"), STOPPED_WHILE_OPEN);
+        assert_eq!(started(), before, "a stopped card started a download");
+        assert_eq!(DECISIONS.job(), None);
+
+        // Allowed: the download starts after the answer, never while the card is open, and is
+        // followed to installed with progress in the tool row.
+        let allow_while_nothing_started: Answer = Box::new(move |_| {
+            assert_eq!(
+                CLEF_INSTALLS.load(SeqCst),
+                before,
+                "the download started before the person answered"
+            );
+            json!({"action": "allow_once"})
+        });
+        let (caller, mut progress) = Caller::public().with_progress();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params,
+            vec![allow_while_nothing_started],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        let answer = answer.expect("an allowed install runs");
+        assert_eq!(answer["name"], "clef-27b", "{answer}");
+        assert_eq!(answer["runtime"], "llama_server", "{answer}");
+        assert_eq!(answer["installed"], true, "{answer}");
+        assert_eq!(started(), before + 1);
+        let job = DECISIONS.job().expect("the install's job");
+        assert_eq!(
+            (job.model.as_str(), job.state),
+            ("clef-27b", InstallState::Installed)
+        );
+        let lines = live_lines(&mut progress);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("Downloading Clef 27B")),
+            "{lines:?}"
         );
     });
 }
