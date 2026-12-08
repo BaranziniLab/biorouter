@@ -1,4 +1,5 @@
 import { catalogChanges } from '../api';
+import { userActionHeaders } from './userAction';
 import type { CatalogChanged, CatalogDelta, CatalogExtensionChange, SettingDelta } from '../api';
 
 /**
@@ -30,6 +31,11 @@ export const CATALOG_CHANGED_EVENT = 'catalog:changed';
 export interface CatalogSubscriptionOptions {
   /** Called for every delta that reports a change. */
   onChange: (delta: CatalogDelta) => void;
+  /**
+   * Called for every poll that came back, changed or not: a heartbeat that keeps running while
+   * the window is hidden and its timers are throttled (the window's settings snapshot rides it).
+   */
+  onPoll?: (delta: CatalogDelta) => void;
   /** Injected in tests. Defaults to the generated client. */
   poll?: (since: number, signal?: AbortSignal) => Promise<CatalogDelta | undefined>;
   /** Injected in tests. */
@@ -70,7 +76,13 @@ const defaultPoll = async (
   since: number,
   signal?: AbortSignal
 ): Promise<CatalogDelta | undefined> => {
-  const response = await catalogChanges({ query: { since }, signal });
+  // The proof (or a browser's stated model) reaches a private chat's setting changes: the daemon
+  // shows a chat-scoped change only to a caller who reaches that chat (`routes/catalog.rs`).
+  const response = await catalogChanges({
+    query: { since },
+    signal,
+    headers: await userActionHeaders(),
+  });
   return response.data;
 };
 
@@ -122,6 +134,7 @@ export function subscribeToCatalog(options: CatalogSubscriptionOptions): () => v
       const moved = delta.revision !== since;
       since = delta.revision;
 
+      options.onPoll?.(delta);
       const changed = (delta.changes ?? []).length > 0 || delta.truncated === true;
       if (restarted || (moved && changed)) {
         options.onChange(delta);

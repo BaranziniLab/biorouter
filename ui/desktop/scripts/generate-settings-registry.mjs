@@ -70,6 +70,41 @@ const appWindow = byStore('app_window');
 const main = byStore('main');
 
 const json = (value) => JSON.stringify(value, null, 2);
+
+/**
+ * What a window checks before it applies a window-owned or main-owned delta (agent-settings S4):
+ * the value's type, the scope, whether a delta may set it at all, and whether a window reports it
+ * in its snapshot. `reportable` restates the daemon's `window::reportable` (not sensitive, no
+ * person or delegated rule, not held, not chat-scoped), which refuses a snapshot naming anything
+ * else.
+ */
+const windowType = (type) => {
+  if (!type) return null;
+  switch (type.kind) {
+    case 'enum':
+    case 'keyed':
+      return { kind: 'enum', values: type.values.map((value) => value.value) };
+    case 'bool':
+      return { kind: 'bool' };
+    case 'int':
+      return { kind: 'int', min: type.min, max: type.max };
+    case 'text':
+      return { kind: 'text', pattern: type.pattern };
+    case 'shortcut':
+      return { kind: 'shortcut' };
+    default:
+      problems.push(`window entries hold no ${type.kind} value yet; teach the generator one`);
+      return null;
+  }
+};
+const windowSpec = (entry) => {
+  const person = entry.rule.kind === 'person' || entry.rule.kind === 'delegated';
+  const out = { type: windowType(entry.type), scope: entry.scope };
+  if (entry.held) out.refuse = 'held';
+  else if (person) out.refuse = 'person';
+  out.reportable = !entry.sensitive_value && !person && !entry.held && entry.scope !== 'chat';
+  return out;
+};
 const union = (values) =>
   values.length ? values.map((value) => JSON.stringify(value)).join(' | ') : 'never';
 
@@ -136,6 +171,28 @@ export type AppWindowSettingId = ${union(appWindow.map((entry) => entry.id))};
 /** Entries the main process stores (\`settings.json\`, \`dictation/*.json\`). */
 export type MainSettingId = ${union(main.map((entry) => entry.id))};
 
+/** A window-owned or main-owned value's type, as a window checks it before applying a delta. */
+export type WindowValueType =
+  | { kind: 'enum'; values: readonly string[] }
+  | { kind: 'bool' }
+  | { kind: 'int'; min: number; max: number }
+  | { kind: 'text'; pattern: string }
+  | { kind: 'shortcut' };
+
+/** What a window checks before it applies a delta, and whether it reports the value. */
+export interface WindowSettingSpec {
+  type: WindowValueType | null;
+  scope: 'machine' | 'app_window' | 'chat';
+  /** Never applied from a delta: not settable yet (\`held\`), or only the person sets it. */
+  refuse?: 'held' | 'person';
+  /** A window reports it in its snapshot (the daemon refuses a snapshot naming anything else). */
+  reportable: boolean;
+}
+
+export const WINDOW_SETTINGS: Readonly<
+  Record<AppWindowSettingId | MainSettingId, WindowSettingSpec>
+> = ${json(Object.fromEntries([...appWindow, ...main].map((entry) => [entry.id, windowSpec(entry)])))};
+
 export function isSettingId(value: string): value is SettingId {
   return Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, value);
 }
@@ -162,6 +219,11 @@ export function settingIdForCapability(key: string): SettingId | undefined {
     : undefined;
 }
 `;
+
+if (problems.length) {
+  console.error(problems.join('\n'));
+  process.exit(1);
+}
 
 /* ── the reference page ── */
 const sectionPath = (entry) => (entry.ui ? registry.sections[entry.ui.section] : null);

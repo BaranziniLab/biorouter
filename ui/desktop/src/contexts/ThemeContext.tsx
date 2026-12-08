@@ -2,7 +2,8 @@ import { useFontSize } from '../hooks/useFontSize';
 import { suspendTransitionsForThemeChange } from '../styles/motion';
 import { THEME_FAMILY_IDS } from '../styles/themes.generated';
 import { parseThemeAppearanceView } from '../utils/themeAppearance';
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
+import { registerGroupApplier } from '../settings/windowOwners';
 
 type ThemePreference = 'light' | 'dark' | 'system';
 type ResolvedTheme = 'light' | 'dark';
@@ -146,14 +147,31 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   );
   const [themeFamily, setThemeFamilyState] = useState<ThemeFamily>(loadThemeFamily);
 
-  const setUserThemePreference = useCallback(
-    (preference: ThemePreference) => {
-      setUserThemePreferenceState(preference);
-      saveThemePreference(preference);
+  // The other axis is read from refs, never from a render's closure: two quick clicks (mode, then
+  // palette) must broadcast the pair the person chose, not the palette with the mode one render old.
+  // The refs move with every write, so a window applier (agent-settings S4) reads back at once.
+  const preferenceRef = useRef(userThemePreference);
+  const familyRef = useRef(themeFamily);
 
-      const resolved = resolveTheme(preference);
-      setResolvedTheme(resolved);
+  /** Hold, store and show one mode-and-palette pair. Broadcasts nothing. */
+  const commitAppearance = useCallback((preference: ThemePreference, family: ThemeFamily) => {
+    preferenceRef.current = preference;
+    familyRef.current = family;
+    setUserThemePreferenceState(preference);
+    saveThemePreference(preference);
+    const resolved = resolveTheme(preference);
+    setResolvedTheme(resolved);
+    setThemeFamilyState(family);
+    saveThemeFamily(family);
+    applyThemeToDocument(resolved);
+    applyFamilyToDocument(family);
+    return resolved;
+  }, []);
 
+  /** A person's choice in this window: commit it, then tell the other windows the whole pair. */
+  const broadcastAppearance = useCallback(
+    (preference: ThemePreference, family: ThemeFamily) => {
+      const resolved = commitAppearance(preference, family);
       // Broadcast to other windows via Electron (carry the family so windows converge).
       // ⚠ Optional-called on the METHOD, not only the bridge: a `biorouter serve`
       // browser installs a bridge with no other windows and no such method, and a
@@ -162,26 +180,38 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         mode: resolved,
         useSystemTheme: preference === 'system',
         theme: resolved,
-        themeFamily,
-      });
-    },
-    [themeFamily]
-  );
-
-  const setThemeFamily = useCallback(
-    (family: ThemeFamily) => {
-      setThemeFamilyState(family);
-      saveThemeFamily(family);
-      applyFamilyToDocument(family);
-
-      window.electron?.broadcastThemeChange?.({
-        mode: resolvedTheme,
-        useSystemTheme: userThemePreference === 'system',
-        theme: resolvedTheme,
         themeFamily: family,
       });
     },
-    [resolvedTheme, userThemePreference]
+    [commitAppearance]
+  );
+
+  const setUserThemePreference = useCallback(
+    (preference: ThemePreference) => broadcastAppearance(preference, familyRef.current),
+    [broadcastAppearance]
+  );
+
+  const setThemeFamily = useCallback(
+    (family: ThemeFamily) => broadcastAppearance(preferenceRef.current, family),
+    [broadcastAppearance]
+  );
+
+  // A chat's change to the appearance (agent-settings S4): every window receives the delta and
+  // applies it itself, so this lands one mode-and-palette pair here and broadcasts nothing.
+  useEffect(
+    () =>
+      registerGroupApplier('appearance', {
+        read: (id) => (id === 'appearance.theme' ? preferenceRef.current : familyRef.current),
+        write: (values) => {
+          const mode = values['appearance.theme'];
+          const family = values['appearance.palette'];
+          commitAppearance(
+            mode === 'light' || mode === 'dark' || mode === 'system' ? mode : preferenceRef.current,
+            isThemeFamily(family) ? family : familyRef.current
+          );
+        },
+      }),
+    [commitAppearance]
   );
 
   // Listen for system theme changes when preference is 'system'
@@ -214,12 +244,14 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
           ? 'dark'
           : 'light';
 
+      preferenceRef.current = newPreference;
       setUserThemePreferenceState(newPreference);
       saveThemePreference(newPreference);
       setResolvedTheme(resolveTheme(newPreference));
 
       // The native app menu broadcasts without a family; only converge when present.
       if (isThemeFamily(themeData.themeFamily)) {
+        familyRef.current = themeData.themeFamily;
         setThemeFamilyState(themeData.themeFamily);
         saveThemeFamily(themeData.themeFamily);
         applyFamilyToDocument(themeData.themeFamily);

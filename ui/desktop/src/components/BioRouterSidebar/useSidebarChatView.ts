@@ -13,12 +13,32 @@ import {
 } from './sidebarChatView';
 
 /**
+ * Every mounted view of this window, so a write here (a person's choice in one list, or a chat's
+ * change applied by `settings/appliers.ts`) moves them all. The `storage` event below carries a
+ * write to the other windows, and fires only in the windows that did not write.
+ */
+const viewListeners = new Set<(view: SidebarChatView) => void>();
+
+/** Store the view and show it in every list of this window. */
+export function setSidebarChatView(next: SidebarChatView): void {
+  writeSidebarChatView(next);
+  for (const listener of viewListeners) listener(next);
+}
+
+/**
  * The person's sidebar view (Group by, Sort by), remembered per viewer and kept
  * in step across windows: a change in one window arrives in the others through
  * the `storage` event, which fires only in the windows that did not write.
  */
 export function useSidebarChatView(): [SidebarChatView, (view: SidebarChatView) => void] {
   const [view, setViewState] = useState<SidebarChatView>(() => readSidebarChatView());
+
+  useEffect(() => {
+    viewListeners.add(setViewState);
+    return () => {
+      viewListeners.delete(setViewState);
+    };
+  }, []);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -33,7 +53,7 @@ export function useSidebarChatView(): [SidebarChatView, (view: SidebarChatView) 
 
   const setView = useCallback((next: SidebarChatView) => {
     setViewState(next);
-    writeSidebarChatView(next);
+    setSidebarChatView(next);
   }, []);
 
   return [view, setView];

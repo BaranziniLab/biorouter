@@ -149,7 +149,9 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-const readFontSize = () => unsavedFontSize ?? loadFontSize();
+/** The size this window shows now, a choice storage would not keep included. */
+export const currentFontSize = (): FontSize => unsavedFontSize ?? loadFontSize();
+const readFontSize = currentFontSize;
 
 export function useFontSize() {
   const fontSize = useSyncExternalStore(subscribe, readFontSize);

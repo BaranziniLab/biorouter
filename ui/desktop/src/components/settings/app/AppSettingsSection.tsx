@@ -19,6 +19,10 @@ import { aboutCopy, appearanceCopy, generalCopy } from './copy';
 import FeedbackLinks from './FeedbackLinks';
 import ExternalBackendSection from './ExternalBackendSection';
 import BrowserSettingsSection from './BrowserSettingsSection';
+import { setDockIcon, setMenuBarIcon, type MenuBarDockState } from '../../../settings/menuBarDock';
+import { useSettingRevision } from '../../../settings/useSettingValue';
+
+const MAIN_ROWS = ['general.menu_bar_icon', 'general.dock_icon', 'general.prevent_sleep'] as const;
 
 /** Whether costs are shown; on unless the person turned them off (and on when storage is closed). */
 function readShowPricing(): boolean {
@@ -66,6 +70,13 @@ export default function AppSettingsSection() {
   // reports its own version and updates itself (SD-19), so it shows the updater.
   const shouldShowUpdates = !pinnedVersion || isBrowserSurface();
 
+  // A chat's change, applied by this window (`settings/appliers.ts`), re-reads the rows in place.
+  const mainRevision = useSettingRevision(MAIN_ROWS);
+  const costsRevision = useSettingRevision('display.show_costs');
+  useEffect(() => {
+    if (costsRevision > 0) setShowPricing(readShowPricing());
+  }, [costsRevision]);
+
   useEffect(() => {
     // A state that cannot be read leaves the setting at what the last read said and, with none, at
     // its default, which is on for all three, rather than a switch that never appears.
@@ -81,38 +92,27 @@ export default function AppSettingsSection() {
     read('menuBarIcon', () => window.electron.getMenuBarIconState(), setMenuBarIconEnabled);
     read('wakelock', () => window.electron.getWakelockState(), setWakelockEnabled);
     if (isMacOS) read('dockIcon', () => window.electron.getDockIconState(), setDockIconEnabled);
-  }, [isMacOS, setMenuBarIconEnabled, setWakelockEnabled, setDockIconEnabled]);
+  }, [isMacOS, setMenuBarIconEnabled, setWakelockEnabled, setDockIconEnabled, mainRevision]);
+
+  // At least one of the two must stay on, or the app has no visible handle (`menuBarDock.ts`,
+  // which a chat's change goes through too).
+  const showMenuBarDock = (next: MenuBarDockState) => {
+    if (next.menuBar !== undefined) setMenuBarIconEnabled(next.menuBar);
+    if (next.dock !== undefined) setDockIconEnabled(next.dock);
+  };
 
   const handleMenuBarIconToggle = async () => {
     if (menuBarIconEnabled === undefined) return;
-    const newState = !menuBarIconEnabled;
-    // At least one of the two must stay on, or the app has no visible handle.
-    if (!newState && dockIconEnabled === false && isMacOS) {
-      const success = await window.electron.setDockIcon(true);
-      if (success) {
-        setDockIconEnabled(true);
-      }
-    }
-    const success = await window.electron.setMenuBarIcon(newState);
-    if (success) {
-      setMenuBarIconEnabled(newState);
-    }
+    const state = { menuBar: menuBarIconEnabled, dock: dockIconEnabled };
+    showMenuBarDock(await setMenuBarIcon(!menuBarIconEnabled, state, { isMacOS }));
   };
 
   const handleDockIconToggle = async () => {
     if (dockIconEnabled === undefined) return;
-    const newState = !dockIconEnabled;
-    if (!newState && menuBarIconEnabled === false) {
-      const success = await window.electron.setMenuBarIcon(true);
-      if (success) {
-        setMenuBarIconEnabled(true);
-      }
-    }
+    const state = { menuBar: menuBarIconEnabled, dock: dockIconEnabled };
+    // The page's one second hold guards a stray click; a chat's change does not replay it.
     disableDockSwitch();
-    const success = await window.electron.setDockIcon(newState);
-    if (success) {
-      setDockIconEnabled(newState);
-    }
+    showMenuBarDock(await setDockIcon(!dockIconEnabled, state, { isMacOS }));
   };
 
   const handleWakelockToggle = async () => {
@@ -127,7 +127,11 @@ export default function AppSettingsSection() {
   const handleShowPricingToggle = (checked: boolean) => {
     setShowPricing(checked);
     localStorage.setItem('show_pricing', String(checked));
-    window.dispatchEvent(new CustomEvent('storage'));
+    // A real `StorageEvent` naming the key, which the cost readout hears; a bare `storage` event
+    // has no `key`, and the reasoning-effort store's listener threw on it.
+    window.dispatchEvent(
+      new StorageEvent('storage', { key: 'show_pricing', newValue: String(checked) })
+    );
   };
 
   const openNotificationsLabel = isMacOS

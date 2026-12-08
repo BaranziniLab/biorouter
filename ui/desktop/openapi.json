@@ -13605,6 +13605,46 @@
         ]
       }
     },
+    "/settings/client-state": {
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "put_client_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The report was taken (an answer refused by a chat's reach, or for a change no longer waiting, counts for nothing)"
+          },
+          "400": {
+            "description": "Not a window report, or a snapshot naming a setting a window may not report (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the request does not carry the person's proof (plain text)"
+          },
+          "503": {
+            "description": "This daemon has no window channel (plain text)"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/skills/catalog": {
       "get": {
         "tags": [
@@ -15775,6 +15815,27 @@
           "propertyName": "type"
         }
       },
+      "AppliedChange": {
+        "type": "object",
+        "description": "A change a window applied.",
+        "required": [
+          "changeId",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "description": "What it holds now, read back after the owner's function ran."
+          },
+          "before": {
+            "description": "What the window held before it applied the change."
+          },
+          "changeId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ApplySkillUpdatesRequest": {
         "type": "object",
         "properties": {
@@ -17221,6 +17282,49 @@
             "$ref": "#/components/schemas/NoticeSurface"
           }
         }
+      },
+      "ClientState": {
+        "type": "object",
+        "description": "One window's report (`PUT /settings/client-state`). It names no chat: a chat-scoped change's\nchat is the one the daemon recorded when it issued the change id.",
+        "required": [
+          "clientId",
+          "surface"
+        ],
+        "properties": {
+          "applied": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppliedChange"
+            }
+          },
+          "clientId": {
+            "type": "string",
+            "description": "The window's own id for this run, kept in memory only."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedChange"
+            }
+          },
+          "snapshot": {
+            "type": "object",
+            "description": "The window's window-owned and main-owned values by registry id. Never a sensitive,\nperson-only, held or chat-scoped entry.",
+            "additionalProperties": {}
+          },
+          "surface": {
+            "$ref": "#/components/schemas/ClientSurface"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientSurface": {
+        "type": "string",
+        "description": "Which surface a window runs in.",
+        "enum": [
+          "desktop",
+          "served"
+        ]
       },
       "ClusterMode": {
         "type": "string",
@@ -33169,6 +33273,37 @@
             "nullable": true
           }
         }
+      },
+      "SkipReason": {
+        "type": "string",
+        "description": "Why a window did not apply a change.",
+        "enum": [
+          "chat_not_open",
+          "moved",
+          "unmoved",
+          "refused"
+        ]
+      },
+      "SkippedChange": {
+        "type": "object",
+        "description": "A change a window did not apply.",
+        "required": [
+          "changeId",
+          "reason"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string"
+          },
+          "now": {
+            "description": "For [`SkipReason::Moved`], the value the window holds.",
+            "nullable": true
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SkipReason"
+          }
+        },
+        "additionalProperties": false
       },
       "SlashCommand": {
         "type": "object",

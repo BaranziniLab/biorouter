@@ -15,13 +15,13 @@ import {
   formatCount,
   formatShare,
   formatTokensCompact,
-  isUsageRange,
   modelBreakdown,
   rangeStartSeconds,
   streakFootnote,
   type ModelUsage,
   type UsageRange,
 } from '../../utils/usageStats';
+import { homeUsageRangeStore } from './homeUsageRange';
 import { distinctModelLabels, modelDisplayName } from '../bottom_menu/modelLabel';
 import { InfoTip } from '../ui/info-tip';
 import { SegmentedControl } from '../ui/segmented-control';
@@ -53,26 +53,9 @@ import { HeatmapLegend, StreakGlyph, UsageHeatmap, UsageHeatmapLoading } from '.
  * and a Longest streak tile in place of Favorite model.
  */
 
-export const HOME_USAGE_RANGE_STORAGE_KEY = 'biorouter-home-usage-range';
+export { HOME_USAGE_RANGE_STORAGE_KEY } from './homeUsageRange';
 
 type UsageTab = 'overview' | 'models';
-
-function readStoredRange(): UsageRange {
-  try {
-    const stored = window.localStorage.getItem(HOME_USAGE_RANGE_STORAGE_KEY);
-    return isUsageRange(stored) ? stored : DEFAULT_USAGE_RANGE;
-  } catch {
-    return DEFAULT_USAGE_RANGE;
-  }
-}
-
-function storeRange(range: UsageRange) {
-  try {
-    window.localStorage.setItem(HOME_USAGE_RANGE_STORAGE_KEY, range);
-  } catch {
-    // Blocked storage: the range still applies for this visit.
-  }
-}
 
 const RANGE_OPTIONS = USAGE_RANGES.map((range) => ({
   value: range,
@@ -318,7 +301,10 @@ function UsageFootnote({ activity }: { activity: ActivityWindow }) {
 }
 
 export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) {
-  const [range, setRange] = React.useState<UsageRange>(readStoredRange);
+  const range = React.useSyncExternalStore<UsageRange>(
+    homeUsageRangeStore.subscribe,
+    homeUsageRangeStore.get
+  );
   const [tab, setTab] = React.useState<UsageTab>('overview');
   // Panels fade in only once the person has switched tabs; the first is at rest.
   const [tabSwitched, setTabSwitched] = React.useState(false);
@@ -326,10 +312,7 @@ export function HomeUsageCard({ window: activity }: { window: ActivityWindow }) 
   const modelsAvailable = report.status !== 'unavailable';
   const activeTab: UsageTab = modelsAvailable ? tab : 'overview';
 
-  const onRangeChange = (next: UsageRange) => {
-    setRange(next);
-    storeRange(next);
-  };
+  const onRangeChange = (next: UsageRange) => homeUsageRangeStore.set(next);
 
   return (
     <section

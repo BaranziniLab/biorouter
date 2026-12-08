@@ -24,6 +24,7 @@ import {
   readStoredSidebarWidth,
   writeStoredSidebarWidth,
 } from './sidebarWidth';
+import { registerGroupApplier } from '../../settings/windowOwners';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -220,6 +221,27 @@ function SidebarProvider({
     [setOpenProp, open]
   );
 
+  // A chat's change to "Sidebar open" lands through this setter, as a click on the toggle does
+  // (agent-settings S4, `settings/appliers.ts`). The ref follows the write at once, so the applier
+  // reads back what it wrote before the render that shows it.
+  const openRef = React.useRef(open);
+  openRef.current = open;
+  const setOpenRef = React.useRef(setOpen);
+  setOpenRef.current = setOpen;
+  React.useEffect(
+    () =>
+      registerGroupApplier('sidebar_open', {
+        read: () => openRef.current,
+        write: (values) => {
+          const next = values['layout.sidebar_open'];
+          if (typeof next !== 'boolean') return;
+          setOpenRef.current(next);
+          openRef.current = next;
+        },
+      }),
+    []
+  );
+
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
     return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
@@ -269,6 +291,27 @@ function SidebarProvider({
   // got.
   // ---------------------------------------------------------------------------
   const [width, setWidth] = React.useState<number>(() => readStoredSidebarWidth());
+  // A chat's change to the sidebar's width lands here as the resize handle's does
+  // (agent-settings S4, `settings/appliers.ts`). It reads and writes THIS window's width, never the
+  // stored one: every window applies the change itself, and a window that read the width another
+  // window had just stored would think it already applied and keep its old width on screen.
+  const widthRef = React.useRef(width);
+  widthRef.current = width;
+  React.useEffect(
+    () =>
+      registerGroupApplier('sidebar_width', {
+        read: () => widthRef.current,
+        write: (values) => {
+          const next = values['layout.sidebar_width'];
+          if (typeof next !== 'number') return;
+          const clamped = clampSidebarWidth(next);
+          widthRef.current = clamped;
+          setWidth(clamped);
+          writeStoredSidebarWidth(clamped);
+        },
+      }),
+    []
+  );
   const [isResizing, setIsResizing] = React.useState(false);
   const resizeFrameRef = React.useRef<number | null>(null);
   const pendingWidthRef = React.useRef<number | null>(null);
