@@ -169,7 +169,7 @@ describe('provider profile configuration', () => {
 
   it('sends a new account by its name, and lets the daemon derive its id', async () => {
     showDialog();
-    expect(screen.getByRole('dialog', { name: 'Add OpenAI account' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Add another OpenAI account' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
       target: { value: '  Wet   Lab ' },
     });

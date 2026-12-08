@@ -19,7 +19,7 @@ import { useModelAndProvider } from '../../../ModelAndProviderContext';
 import { ProviderDetails, removeCustomProvider } from '../../../../api';
 import { Button } from '../../../ui/button';
 import { InfoTip } from '../../../ui/info-tip';
-import { providerSetupCopy } from '../copy';
+import { catalogCopy, providerSetupCopy } from '../copy';
 import { restOnDialog } from '../../models/dialogFocus';
 import CodingAgentSetupRecovery from './CodingAgentSetupRecovery';
 import {
@@ -517,7 +517,7 @@ export default function ProviderConfigurationModal({
             {onAddProfile && (
               <div>
                 <Button variant="secondary" disabled={isSubmitting} onClick={onAddProfile}>
-                  Add profile
+                  {catalogCopy.addAnotherAccount(provider.metadata.display_name)}
                 </Button>
               </div>
             )}

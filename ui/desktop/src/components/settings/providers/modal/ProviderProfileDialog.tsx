@@ -32,6 +32,7 @@ import {
   cleanAccountName,
   sameAccountName,
 } from '../accountName';
+import { catalogCopy } from '../copy';
 import { providerFieldName } from './subcomponents/forms/DefaultProviderSetupForm';
 import {
   ProviderSetupFields,
@@ -319,7 +320,7 @@ export function ProviderProfileDialog({
             ? `Configure ${accountName(profile)}`
             : native
               ? accountSignInCopy.addTitle(providerName)
-              : `Add ${providerName} account`
+              : catalogCopy.addAnotherAccount(providerName)
       }
       titleClassName={removing ? 'text-text-danger' : undefined}
       subtitle={removing ? removalConsequence : undefined}

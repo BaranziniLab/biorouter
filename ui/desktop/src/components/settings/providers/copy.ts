@@ -57,6 +57,11 @@ export const catalogCopy = {
   /** A provider row's `⋯` menu (the Models page and Settings), named by its row. */
   rowMenu: (name: string) => `More actions for ${name}`,
   addAccount: 'Add another account',
+  /**
+   * The same action where the provider is not named around it: a provider's dialog and its
+   * onboarding row ("Add another OpenAI account"), as the add dialog it opens is titled.
+   */
+  addAnotherAccount: (name: string) => `Add another ${name} account`,
   rename: 'Rename',
   removeAccount: 'Remove account…',
   /** The rename field's accessible name. */
