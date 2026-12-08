@@ -1333,7 +1333,9 @@ fn a_terminal_file_is_recognised_with_either_separator() {
     assert!(read_in_the_terminal("biorouter-cli/src/session/output.rs"));
     assert!(read_in_the_terminal(r"biorouter-cli\src\session\output.rs"));
     assert!(!read_in_the_terminal("biorouter/src/agents/reply_parts.rs"));
-    assert!(!read_in_the_terminal(r"biorouter\src\agents\reply_parts.rs"));
+    assert!(!read_in_the_terminal(
+        r"biorouter\src\agents\reply_parts.rs"
+    ));
 }
 
 /// The keys the reviewer of S1 named as invisible to the first census: each is read only
