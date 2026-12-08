@@ -739,7 +739,7 @@ export type CatalogBundle = {
     state: SkillState;
 };
 
-export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import';
+export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import' | 'settings';
 
 export type CatalogChanged = {
     extensions?: Array<CatalogExtensionChange>;
@@ -765,6 +765,13 @@ export type CatalogChanged = {
      * is stale after it.
      */
     sessionId?: string | null;
+    /**
+     * Settings that changed (agent-settings design, "Live propagation"): one
+     * delta per setting, every delta of one chat's `set` call in one event.
+     * A daemon-owned delta carries no value (the client re-reads it); a
+     * window-owned or main-owned one carries the value the windows apply.
+     */
+    settings?: Array<SettingDelta>;
     skills?: Array<CatalogSkillChange>;
 };
 
@@ -777,6 +784,11 @@ export type CatalogDelta = {
      * The current revision. A client stores this and passes it as `since`.
      */
     revision: number;
+    /**
+     * This daemon's clock when it answered, so a client can compare a
+     * [`SettingDelta::expires_at_ms`] without trusting its own clock.
+     */
+    serverNowMs?: number;
     /**
      * The client fell further behind than the buffer holds, so `changes` is
      * not a complete history. **Refetch the inventory** rather than applying
@@ -8753,10 +8765,72 @@ export type SetSlashCommandRequest = {
     slash_command?: string | null;
 };
 
+/**
+ * One setting that changed, as the catalog feed announces it.
+ */
+export type SettingDelta = {
+    /**
+     * The journal's id for this change, when a chat made it.
+     */
+    changeId?: string | null;
+    /**
+     * The value an approval card showed as the one it replaces; a window that
+     * holds another refuses to apply. Window-owned and main-owned only.
+     */
+    expectedBefore?: unknown;
+    /**
+     * After this server time (milliseconds since the epoch) a window drops the
+     * delta unapplied. Window-owned and main-owned only.
+     */
+    expiresAtMs?: number | null;
+    /**
+     * The applier group a window applies it with (`appearance`), for
+     * window-owned and main-owned settings.
+     */
+    group?: string | null;
+    /**
+     * The registry id, keyed as `id[key]` for one key of a keyed family.
+     */
+    id: string;
+    owner: SettingOwner;
+    /**
+     * For a chat-scoped setting, the one chat whose value changed.
+     */
+    sessionId?: string | null;
+    /**
+     * The new value. Window-owned and main-owned settings only: a daemon-owned
+     * value is re-read, so a sensitive one never rides the feed.
+     */
+    value?: unknown;
+};
+
+/**
+ * Who owns a setting's value, and so who applies a [`SettingDelta`].
+ */
+export type SettingOwner = 'daemon' | 'appWindow' | 'main';
+
 export type Settings = {
     biorouter_model?: string | null;
     biorouter_provider?: string | null;
     temperature?: number | null;
+};
+
+/**
+ * What an Undo did.
+ */
+export type SettingsUndoResponse = {
+    /**
+     * The journal's id for the Undo itself.
+     */
+    changeId: string;
+    /**
+     * The line the chat shows: "Undone: Approval mode is back to Manual".
+     */
+    note: string;
+    /**
+     * Whether the note was added to the chat (it is not while a turn runs).
+     */
+    noted: boolean;
 };
 
 /**
@@ -19742,6 +19816,58 @@ export type DecidePhaseGateResponses = {
 };
 
 export type DecidePhaseGateResponse = DecidePhaseGateResponses[keyof DecidePhaseGateResponses];
+
+export type UndoSettingChangeData = {
+    body?: never;
+    path: {
+        /**
+         * The chat that made the change
+         */
+        session_id: string;
+        /**
+         * The change to revert, as the tool row shows it
+         */
+        change_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/settings/changes/{change_id}/undo';
+};
+
+export type UndoSettingChangeErrors = {
+    /**
+     * Invalid session id (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * No such chat, or no such change of this chat (plain text)
+     */
+    404: unknown;
+    /**
+     * Not reverted: the setting moved since, the reverse needs the person in Settings, or the approval was refused; the body is the sentence that says why (plain text)
+     */
+    409: unknown;
+    /**
+     * This daemon has no settings host (plain text)
+     */
+    503: unknown;
+};
+
+export type UndoSettingChangeResponses = {
+    /**
+     * The change was reverted
+     */
+    200: SettingsUndoResponse;
+};
+
+export type UndoSettingChangeResponse = UndoSettingChangeResponses[keyof UndoSettingChangeResponses];
 
 export type GetSessionSubagentsData = {
     body?: never;

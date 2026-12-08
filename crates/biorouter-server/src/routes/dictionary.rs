@@ -2096,7 +2096,9 @@ fn authority_of(caller: &HttpCaller) -> DictionaryAuthority {
     }
 }
 
-async fn settings_answer(caller: &HttpCaller) -> Answer<DictionarySettings> {
+/// The dictionary's settings as they are, with what `caller` may do. The settings capability
+/// reads its two dictionary entries through this (`routes::settings_tools::records`).
+pub(crate) async fn settings_answer(caller: &HttpCaller) -> Answer<DictionarySettings> {
     let view = on_store(|store| store.view()).await?;
     let settings = view.settings();
     Ok(DictionarySettings {

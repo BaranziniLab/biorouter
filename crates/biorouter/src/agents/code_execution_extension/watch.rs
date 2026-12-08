@@ -12,7 +12,7 @@ mod durable;
 const TRANSFER_STATUS: &str = "code_execution__transfer_status";
 
 pub(crate) use durable::watch_supplier_config;
-pub use durable::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
+pub use durable::{restore_job_watches, restore_watch_agent, saved_watch_count, WatchAgentLoader};
 
 use super::wait::{self, CheckReading, Until, WaitEnd, WaitForParams, WaitPlan, WaitUntilParam};
 use super::{CodeExecutionClient, CollectedArtifacts, ManagedCheck};

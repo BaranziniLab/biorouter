@@ -20,8 +20,13 @@ import {
 } from '../api';
 import { forgetHostConfiguredProvider, userActionHeaders } from '../utils/userAction';
 import { isBrowserSurface } from '../utils/surface';
-import { newlyInstalledExtensions, subscribeToCatalog } from '../utils/catalogSubscription';
-import type { CatalogDelta } from '../api';
+import {
+  catalogDeltaParts,
+  newlyInstalledExtensions,
+  subscribeToCatalog,
+} from '../utils/catalogSubscription';
+import type { CatalogDelta, SettingDelta } from '../api';
+import { handleSettingDeltas } from '../settings/useSettingValue';
 import { toastService } from '../toasts';
 import {
   PRIVACY_TIERS_KEY,
@@ -144,6 +149,81 @@ const APP_MODEL_SELECTION_KEYS: ReadonlySet<string> = new Set([
   'BIOROUTER_WORKER_PROVIDER',
   'BIOROUTER_WORKER_MODEL',
 ]);
+
+/**
+ * The catalog feed's handlers, one per field of `CatalogChanged` (agent-settings design, "Live
+ * propagation"). A design that extends the event adds its field's function here rather than
+ * editing one shared block. `rereadConfig` is shared by every handler of one poll, so the config
+ * is read at most once per poll.
+ */
+
+/**
+ * The extension inventory moved (#112). The delta itself is deliberately NOT applied: it says
+ * something moved, and this refetches. Applying a partial history and believing yourself current
+ * is the same stale-inventory bug one layer down.
+ */
+function onExtensionChanges(
+  delta: CatalogDelta,
+  refreshExtensions: () => Promise<unknown>,
+  rereadConfig: () => Promise<void>
+): void {
+  // ⚠ `.catch`, not `void`. These are fire-and-forget by intent, but "nobody is waiting for the
+  // result" is not the same as "nobody handles a failure": a bare `void` on a rejecting promise is
+  // an unhandled rejection, and that is how a merely-unreachable daemon reached the log as an
+  // uncaught TypeError instead of a console warning.
+  refreshExtensions().catch((error: unknown) =>
+    console.warn('Catalogue changed, but the extension list could not be refreshed:', error)
+  );
+  rereadConfig().catch((error: unknown) =>
+    console.warn('Catalogue changed, but the config could not be re-read:', error)
+  );
+
+  // ⚠ OFFER, never attach. A running chat snapshots the extensions it started with, and an
+  // install made somewhere else (another terminal, another window) is not that chat's decision
+  // to have made. An agent asked to install one *in* a chat attaches it itself, because there the
+  // user did ask; here they did not, so this says the row is now there and leaves the click to
+  // them.
+  for (const extension of newlyInstalledExtensions(delta)) {
+    toastService.success({
+      title: extension.name,
+      msg: 'Extension installed. Turn it on for this chat from the extensions menu below the composer.',
+    });
+  }
+}
+
+/**
+ * The skill inventory moved. The skill surfaces refetch on the `catalog:changed` window event;
+ * this re-reads the config because a Context's switch is a config key.
+ */
+function onSkillChanges(rereadConfig: () => Promise<void>): void {
+  rereadConfig().catch((error: unknown) =>
+    console.warn('Skills changed, but the config could not be re-read:', error)
+  );
+}
+
+/**
+ * Model setup moved. The Models page re-reads `GET /models/status` on the window event; this
+ * re-reads the config, which holds the provider and model keys.
+ */
+function onModelChanges(rereadConfig: () => Promise<void>): void {
+  rereadConfig().catch((error: unknown) =>
+    console.warn('Model setup changed, but the config could not be re-read:', error)
+  );
+}
+
+/**
+ * Settings moved. A daemon-owned delta re-reads the config, forgets what this window last heard
+ * and tells the open rows (`useSettingValue`). Window-owned and main-owned deltas are applied by
+ * the window applier, not here.
+ */
+function onSettingChanges(
+  settings: readonly SettingDelta[],
+  rereadConfig: () => Promise<void>
+): void {
+  handleSettingDeltas(settings, { rereadConfig }).catch((error: unknown) =>
+    console.warn('A setting changed, but this window could not catch up:', error)
+  );
+}
 
 export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
   const [config, setConfig] = useState<ConfigResponse['config']>({});
@@ -579,9 +659,8 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
    * the composer's picker to toggle, and they were told to open a new chat.
    *
    * One long poll, invalidating one cache, feeding every surface that reads it.
-   * The delta itself is deliberately NOT applied: it says something moved, and
-   * this refetches. Applying a partial history and believing yourself current is
-   * the same stale-inventory bug one layer down.
+   * Each field of a change has its own handler (`onExtensionChanges` and its
+   * siblings above the provider).
    */
   /**
    * The subscription's handler, held in a ref so the effect below can mount
@@ -599,33 +678,18 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
   useEffect(() => {
     onCatalogChangeRef.current = (delta: CatalogDelta) => {
-      // An install, an enable or an import writes config too. `reloadConfigAfterWrite`
-      // below forgets as well; this says so where the change arrives.
+      // Any change may have written config (an install, an enable, an import, a setting), so
+      // no read issued after it may be answered from before it. `reloadConfigAfterWrite`
+      // forgets as well; this says so where the change arrives.
       forgetConfigReads();
-      // ⚠ `.catch`, not `void`. These are fire-and-forget by intent, but
-      // "nobody is waiting for the result" is not the same as "nobody handles a
-      // failure": a bare `void` on a rejecting promise is an unhandled
-      // rejection, and that is how a merely-unreachable daemon reached the log
-      // as an uncaught TypeError instead of a console warning.
-      refreshExtensions().catch((error: unknown) =>
-        console.warn('Catalogue changed, but the extension list could not be refreshed:', error)
-      );
-      reloadConfigAfterWrite().catch((error: unknown) =>
-        console.warn('Catalogue changed, but the config could not be re-read:', error)
-      );
-
-      // ⚠ OFFER, never attach. A running chat snapshots the extensions it
-      // started with, and an install made somewhere else — another terminal,
-      // another window — is not that chat's decision to have made. An agent
-      // asked to install one *in* a chat attaches it itself, because there
-      // the user did ask; here they did not, so this says the row is now
-      // there and leaves the click to them.
-      for (const extension of newlyInstalledExtensions(delta)) {
-        toastService.success({
-          title: extension.name,
-          msg: 'Extension installed. Turn it on for this chat from the extensions menu below the composer.',
-        });
-      }
+      const parts = catalogDeltaParts(delta);
+      // One config read per poll, shared by every handler that needs it.
+      let configRead: Promise<void> | null = null;
+      const rereadConfig = () => (configRead ??= reloadConfigAfterWrite());
+      if (parts.extensions) onExtensionChanges(delta, refreshExtensions, rereadConfig);
+      if (parts.skills) onSkillChanges(rereadConfig);
+      if (parts.models) onModelChanges(rereadConfig);
+      if (parts.settings.length > 0) onSettingChanges(parts.settings, rereadConfig);
     };
   }, [forgetConfigReads, refreshExtensions, reloadConfigAfterWrite]);
 

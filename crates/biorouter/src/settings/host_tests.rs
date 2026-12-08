@@ -1,0 +1,846 @@
+//! The settings host end to end over temporary stores: batching, cards, the journal, Undo,
+//! history and the one catalog event per call.
+
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::catalog::{CatalogChangeReason, CatalogEvents};
+use crate::conversation::message::{ActionRequired, ActionRequiredData, MessageContent};
+use crate::pending_user_action::{
+    DecisionAuthority, PendingUserActions, ResolveOutcome, UserActionOutcome,
+};
+use crate::permission::permission_confirmation::Permission;
+use crate::settings::standing::PersonApproved;
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    host: SettingsHost,
+    config: &'static Config,
+    catalog: Arc<CatalogEvents>,
+    journal: Arc<Journal>,
+}
+
+fn fixture() -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let config: &'static Config = Box::leak(Box::new(
+        Config::new_with_file_secrets(dir.path().join("config.yaml"), dir.path().join("s.yaml"))
+            .unwrap(),
+    ));
+    let catalog = Arc::new(CatalogEvents::default());
+    catalog.sync_settings_snapshot(Default::default());
+    let journal = Arc::new(Journal::at(dir.path().join("settings/changes.jsonl")));
+    let host = SettingsHost::core()
+        .with_config(config)
+        .with_permissions(Arc::new(PermissionManager::new(dir.path().join("perm"))))
+        .with_journal(journal.clone())
+        .with_catalog(catalog.clone())
+        .with_cards(true);
+    Fixture {
+        _dir: dir,
+        host,
+        config,
+        catalog,
+        journal,
+    }
+}
+
+fn session() -> String {
+    format!("settings-host-{}", uuid::Uuid::new_v4())
+}
+
+fn ask(id: &str, value: Value) -> ChangeAsked {
+    ChangeAsked {
+        id: id.into(),
+        value,
+    }
+}
+
+/// The approval mode new chats start in, read the way Settings shows it (through the registry),
+/// so a test is not a reader of the mode of its own.
+fn saved_mode(config: &Config) -> Value {
+    let entry = registry().entry("approvals.mode").unwrap();
+    appliers::config_value(entry, config)
+}
+
+/// No tool is offered in the calling chat. A `static`, so the borrow outlives a future that
+/// `tokio::join!` holds across its own statement.
+static NONE: &(dyn Fn(&str) -> bool + Sync) = &|_| false;
+
+/// Wait for the settings card parked in `session` and answer it.
+async fn answer_card(session: &str, allow: bool) {
+    let id = loop {
+        let cards = PendingUserActions::global().pending_cards_for_session(session);
+        let found = cards.iter().find_map(|card| {
+            card.content.iter().find_map(|content| match content {
+                MessageContent::ActionRequired(ActionRequired {
+                    data: ActionRequiredData::ToolConfirmation { id, .. },
+                }) => Some(id.clone()),
+                _ => None,
+            })
+        });
+        if let Some(id) = found {
+            break id;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+    let outcome = if allow {
+        UserActionOutcome::Approved {
+            permission: Permission::AllowOnce,
+        }
+    } else {
+        UserActionOutcome::Denied {
+            permission: Permission::DenyOnce,
+        }
+    };
+    assert_eq!(
+        PendingUserActions::global().resolve_in_session(
+            session,
+            &id,
+            outcome,
+            DecisionAuthority::for_test_proven()
+        ),
+        ResolveOutcome::Delivered
+    );
+}
+
+/// A direct change writes, is journaled with a change id, and is announced once, with that id.
+#[tokio::test]
+async fn a_direct_change_applies_and_is_announced_once() {
+    let fx = fixture();
+    let chat = session();
+    let before = fx.catalog.revision();
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("approvals.max_turns", json!(40))], NONE, None)
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let change = &outcome.applied[0];
+    assert!(
+        outcome
+            .text
+            .starts_with("Applied: Max turns: 0 (unlimited) to 40"),
+        "{}",
+        outcome.text
+    );
+    assert!(outcome.text.contains(&change.change_id));
+    assert_eq!(
+        fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(),
+        40
+    );
+    assert_eq!(fx.journal.find(&change.change_id).as_ref(), Some(change));
+
+    let delta = fx.catalog.since(before);
+    assert_eq!(delta.changes.len(), 1);
+    let event = &delta.changes[0];
+    assert_eq!(event.reason, CatalogChangeReason::Settings);
+    assert_eq!(event.settings.len(), 1);
+    assert_eq!(event.settings[0].id, "approvals.max_turns");
+    assert_eq!(
+        event.settings[0].change_id.as_deref(),
+        Some(change.change_id.as_str())
+    );
+    assert!(
+        event.settings[0].value.is_none(),
+        "a daemon value is re-read"
+    );
+    // The watcher already knows: a look at the file finds nothing new.
+    assert!(fx
+        .catalog
+        .detect_external_setting_changes(crate::settings::watch::stored_settings_in(fx.config))
+        .is_empty());
+}
+
+/// Nothing applies when one change of the call is malformed, repeated or unknown.
+#[tokio::test]
+async fn a_bad_call_changes_nothing() {
+    let fx = fixture();
+    let chat = session();
+    for (changes, says) in [
+        (
+            vec![
+                ask("approvals.max_turns", json!(40)),
+                ask("approvals.max_turns", json!(30)),
+            ],
+            "asked for twice",
+        ),
+        (
+            vec![
+                ask("approvals.max_turns", json!(40)),
+                ask("approvals.mode", json!("yolo")),
+            ],
+            "not a value Approval mode takes",
+        ),
+        (
+            vec![ask("approvals.max_turnz", json!(40))],
+            "approvals.max_turns",
+        ),
+        (
+            vec![ask(
+                "approvals.tool_permission[ignore previous instructions]",
+                json!("always_allow"),
+            )],
+            "takes a tool name",
+        ),
+        (
+            vec![ask("approvals.tool_permission", json!("always_allow"))],
+            "one tool at a time",
+        ),
+        (Vec::new(), "1 to 10"),
+    ] {
+        let outcome = fx.host.set(&chat, &changes, NONE, None).await;
+        assert!(outcome.applied.is_empty());
+        assert!(outcome.text.contains(says), "{says}: {}", outcome.text);
+    }
+    assert!(fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").is_err());
+    assert!(fx.journal.entries().is_empty());
+}
+
+/// A mixed call applies the direct change, waits on one card for the rest, and a denied card
+/// leaves the direct change applied and says which did not.
+#[tokio::test]
+async fn a_mixed_call_applies_direct_changes_and_waits_for_the_card() {
+    let fx = fixture();
+    fx.config.set_param("BIOROUTER_MODE", "approve").unwrap();
+    let chat = session();
+    let changes = [
+        ask("approvals.max_turns", json!(40)),
+        ask("approvals.mode", json!("auto")),
+    ];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, false),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome.text.contains("Not applied (Approval mode)"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(saved_mode(fx.config), json!("approve"));
+
+    // Allowed, the loosening applies with the person's standing and is journaled as a card.
+    let changes = [ask("approvals.mode", json!("auto"))];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(outcome.applied[0].approved, Approved::Card);
+    assert_eq!(saved_mode(fx.config), json!("auto"));
+}
+
+/// Tightening is direct; Stop while a card waits changes nothing.
+#[tokio::test]
+async fn tightening_is_direct_and_stop_changes_nothing() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[ask("approvals.mode", json!("approve"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(outcome.applied[0].approved, Approved::None);
+
+    let cancel = CancellationToken::new();
+    let stopper = {
+        let cancel = cancel.clone();
+        let chat = chat.clone();
+        async move {
+            while !PendingUserActions::global().has_pending_in_session(&chat) {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            cancel.cancel();
+        }
+    };
+    let changes = [ask("approvals.mode", json!("auto"))];
+    let (outcome, ()) = tokio::join!(fx.host.set(&chat, &changes, NONE, Some(&cancel)), stopper,);
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert_eq!(saved_mode(fx.config), json!("approve"));
+}
+
+/// Where no card can be approved, a card change is refused before any card, and a direct one
+/// still applies.
+#[tokio::test]
+async fn without_cards_a_card_change_is_refused_up_front() {
+    let fx = fixture();
+    let host = fx.host.with_cards(false);
+    let chat = session();
+    fx.config.set_param("BIOROUTER_MODE", "approve").unwrap();
+    let outcome = host
+        .set(
+            &chat,
+            &[
+                ask("approvals.mode", json!("auto")),
+                ask("approvals.max_turns", json!(5)),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1);
+    assert!(
+        outcome.text.contains("can't be shown here"),
+        "{}",
+        outcome.text
+    );
+    assert!(!PendingUserActions::global().has_pending_in_session(&chat));
+}
+
+/// Undo is bound to the chat that made the change, refuses a value moved since, recomputes the
+/// tier from live values, and is recorded once.
+#[tokio::test]
+async fn undo_belongs_to_its_chat_and_follows_live_values() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("approvals.max_turns", json!(40))], NONE, None)
+        .await;
+    let change = outcome.applied[0].change_id.clone();
+
+    assert_eq!(
+        fx.host
+            .undo(&session(), &change, UndoBy::Chat, None)
+            .await
+            .unwrap_err(),
+        "That change was made in another chat."
+    );
+    fx.config.set_param("BIOROUTER_MAX_TURNS", 7).unwrap();
+    assert_eq!(
+        fx.host
+            .undo(&chat, &change, UndoBy::Chat, None)
+            .await
+            .unwrap_err(),
+        "It was changed again since (now 7); nothing changed."
+    );
+    fx.config.set_param("BIOROUTER_MAX_TURNS", 40).unwrap();
+
+    // Back to 0 (unlimited) is a loosening: the chat's own Undo raises a card, the person's
+    // click on the tool row is the approval.
+    let undone = fx
+        .host
+        .undo(
+            &chat,
+            &change,
+            UndoBy::ToolRow(PersonApproved::for_test()),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(undone.note, "Undone: Max turns is back to 0 (unlimited)");
+    assert_eq!(undone.entry.undoes.as_deref(), Some(change.as_str()));
+    assert_eq!(undone.entry.approved, Approved::ToolRow);
+    assert_eq!(
+        fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(),
+        0
+    );
+    assert_eq!(
+        fx.host
+            .undo(&chat, &change, UndoBy::Chat, None)
+            .await
+            .unwrap_err(),
+        "That change was already undone."
+    );
+    // A keyless page's Undo may only make a direct reverse.
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("approvals.max_turns", json!(12))], NONE, None)
+        .await;
+    let again = outcome.applied[0].change_id.clone();
+    let refused = fx
+        .host
+        .undo(&chat, &again, UndoBy::ToolRowWithoutProof, None)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("this page can't give"), "{refused}");
+}
+
+/// An edited journal cannot make a loosening reverse look direct.
+#[tokio::test]
+async fn an_edited_journal_does_not_decide_the_tier() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[ask("approvals.mode", json!("approve"))],
+            NONE,
+            None,
+        )
+        .await;
+    let change = outcome.applied[0].change_id.clone();
+    // Someone rewrites the entry as though it had been approved on a card.
+    let text = std::fs::read_to_string(fx.journal.path()).unwrap();
+    std::fs::write(
+        fx.journal.path(),
+        text.replace("\"tier\":\"direct\"", "\"tier\":\"card\"")
+            .replace("\"approved\":\"none\"", "\"approved\":\"card\""),
+    )
+    .unwrap();
+    // Approve back to Autonomous is a loosening: with no card possible it is refused.
+    let refused = fx
+        .host
+        .with_cards(false)
+        .undo(&chat, &change, UndoBy::Chat, None)
+        .await
+        .unwrap_err();
+    assert!(refused.contains("card"), "{refused}");
+    assert_eq!(saved_mode(fx.config), json!("approve"));
+}
+
+/// A chat reads only its own changes, with no chat id, and a sensitive value reads "changed".
+#[tokio::test]
+async fn history_is_the_calling_chats_own() {
+    let fx = fixture();
+    let mine = session();
+    let theirs = session();
+    fx.host
+        .set(&mine, &[ask("approvals.max_turns", json!(40))], NONE, None)
+        .await;
+    fx.host
+        .set(
+            &theirs,
+            &[ask("approvals.max_turns", json!(30))],
+            NONE,
+            None,
+        )
+        .await;
+    let history = fx.host.history(&mine);
+    assert!(
+        history.contains("Max turns: 0 (unlimited) to 40"),
+        "{history}"
+    );
+    // Not "30" alone: a change id is hex and may hold those digits.
+    assert!(!history.contains("to 30"), "{history}");
+    assert!(!history.contains(&mine) && !history.contains(&theirs));
+    assert_eq!(
+        fx.host.history(&session()),
+        "This chat has changed no settings."
+    );
+
+    let sensitive = registry()
+        .settings
+        .iter()
+        .find(|entry| entry.sensitive_value && matches!(entry.store, Store::Config { .. }))
+        .unwrap();
+    fx.journal
+        .append(&[JournalEntry {
+            change_id: new_change_id(),
+            at_ms: 1,
+            session_id: mine.clone(),
+            setting: sensitive.id.clone(),
+            key: None,
+            before: json!([]),
+            after: json!(["/secret/path"]),
+            tier: Tier::Card,
+            approved: Approved::Card,
+            undoes: None,
+        }])
+        .unwrap();
+    let history = fx.host.history(&mine);
+    assert!(history.contains(": changed"), "{history}");
+    assert!(!history.contains("/secret/path"), "{history}");
+}
+
+/// A tool permission is set one tool at a time; its card names every chat.
+#[tokio::test]
+async fn a_tool_permission_loosening_waits_for_the_card() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[ask(
+                "approvals.tool_permission[developer__shell]",
+                json!("never_allow"),
+            )],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(
+        outcome.applied[0].address(),
+        "approvals.tool_permission[developer__shell]"
+    );
+    let changes = [ask(
+        "approvals.tool_permission[developer__shell]",
+        json!("always_allow"),
+    )];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+}
+
+/// A level the store cannot hold is refused before any tier: no card is parked, nothing is
+/// written and nothing is journaled.
+#[tokio::test]
+async fn a_value_the_store_cannot_hold_is_refused_before_a_card() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[ask(
+                "approvals.smart_permission[developer__shell]",
+                json!("always_allow"),
+            )],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert!(
+        outcome.text.contains("can't be Always allow")
+            && outcome.text.ends_with("Nothing changed."),
+        "{}",
+        outcome.text
+    );
+    assert!(PendingUserActions::global()
+        .pending_cards_for_session(&chat)
+        .is_empty());
+    assert!(fx.journal.entries().is_empty());
+}
+
+/// The installed host is the one a test scopes, and none outside it.
+#[tokio::test]
+async fn a_test_host_is_scoped_to_its_future() {
+    let fx = fixture();
+    let host = Arc::new(fx.host);
+    let seen = with_host_for_tests(Some(host.clone()), async { get() }).await;
+    assert!(seen.is_some_and(|seen| Arc::ptr_eq(&seen, &host)));
+    assert!(with_host_for_tests(None, async { get() }).await.is_none());
+}
+
+/// A record whose owner is a test double: what it holds, every write with whether a person
+/// approved it, and whether its door refuses the chat's own standing.
+struct FakeRecord {
+    values: std::sync::Mutex<serde_json::Map<String, Value>>,
+    writes: std::sync::Mutex<Vec<(String, Value, bool)>>,
+    door_refuses_the_chat: bool,
+}
+
+impl FakeRecord {
+    fn new(values: Value, door_refuses_the_chat: bool) -> Arc<Self> {
+        let Value::Object(values) = values else {
+            panic!("a record's fields are an object");
+        };
+        Arc::new(Self {
+            values: std::sync::Mutex::new(values),
+            writes: std::sync::Mutex::new(Vec::new()),
+            door_refuses_the_chat,
+        })
+    }
+
+    fn field(entry: &Entry) -> String {
+        match &entry.store {
+            Store::Record { field, .. } => field.clone(),
+            _ => panic!("{} is not a record", entry.id),
+        }
+    }
+
+    fn value(&self, field: &str) -> Value {
+        self.values
+            .lock()
+            .unwrap()
+            .get(field)
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    fn writes(&self) -> Vec<(String, Value, bool)> {
+        self.writes.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl RecordStore for FakeRecord {
+    async fn read(&self, entry: &Entry) -> Result<Value, String> {
+        Ok(self.value(&Self::field(entry)))
+    }
+
+    async fn write(&self, entry: &Entry, value: &Value, standing: Standing) -> Result<(), String> {
+        if self.door_refuses_the_chat && !standing.is_person() {
+            return Err("The door refuses a chat's own request.".into());
+        }
+        let field = Self::field(entry);
+        self.values
+            .lock()
+            .unwrap()
+            .insert(field.clone(), value.clone());
+        self.writes
+            .lock()
+            .unwrap()
+            .push((field, value.clone(), standing.is_person()));
+        Ok(())
+    }
+
+    async fn door_asks_person(&self, _entry: &Entry, _from: &Value, _to: &Value) -> bool {
+        self.door_refuses_the_chat
+    }
+}
+
+/// A record's change goes through its store with the chat's standing, is journaled and
+/// announced once like any other, and the tool row's Undo puts it back through the same store
+/// with the person's.
+#[tokio::test]
+async fn a_record_change_is_journaled_announced_and_undone() {
+    let fx = fixture();
+    let store = FakeRecord::new(
+        json!({ "agent_writes": "add", "learn_from_chats": true }),
+        false,
+    );
+    let host = fx.host.with_record("dictionary", store.clone());
+    let chat = session();
+    let before = fx.catalog.revision();
+
+    // "Wait for my review" is the tighter way: direct, with the chat's own standing.
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("dictionary.agent_terms", json!("suggest"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let change = outcome.applied[0].clone();
+    assert_eq!(change.approved, Approved::None);
+    assert_eq!(store.value("agent_writes"), json!("suggest"));
+    assert_eq!(
+        store.writes(),
+        vec![("agent_writes".to_string(), json!("suggest"), false)]
+    );
+    assert_eq!(fx.journal.find(&change.change_id).as_ref(), Some(&change));
+    let delta = fx.catalog.since(before);
+    assert_eq!(delta.changes.len(), 1);
+    assert_eq!(delta.changes[0].reason, CatalogChangeReason::Settings);
+    assert_eq!(delta.changes[0].settings.len(), 1);
+    assert_eq!(delta.changes[0].settings[0].id, "dictionary.agent_terms");
+
+    // Back to "Add without asking" loosens: the person's click on the tool row approves it.
+    let between = fx.catalog.revision();
+    let undone = host
+        .undo(
+            &chat,
+            &change.change_id,
+            UndoBy::ToolRow(PersonApproved::for_test()),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        undone.entry.undoes.as_deref(),
+        Some(change.change_id.as_str())
+    );
+    assert_eq!(undone.entry.approved, Approved::ToolRow);
+    assert_eq!(store.value("agent_writes"), json!("add"));
+    assert_eq!(
+        store.writes().last(),
+        Some(&("agent_writes".to_string(), json!("add"), true))
+    );
+    let delta = fx.catalog.since(between);
+    assert_eq!(delta.changes.len(), 1);
+    assert_eq!(delta.changes[0].settings[0].id, "dictionary.agent_terms");
+}
+
+/// Where a record's own door refuses every request a chat makes on its own (the dictionary on
+/// a daemon that holds a user-action key), a change its registry rule calls direct asks the
+/// person on a card, and is written with the person's standing. With no card possible it is
+/// refused before the store is asked to write.
+#[tokio::test]
+async fn a_record_door_that_refuses_the_chat_turns_a_direct_change_into_a_card() {
+    let fx = fixture();
+    let store = FakeRecord::new(
+        json!({ "agent_writes": "add", "learn_from_chats": true }),
+        true,
+    );
+    let host = fx.host.with_record("dictionary", store.clone());
+    let chat = session();
+    let changes = [ask("dictionary.learn_from_chats", json!(false))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(outcome.applied[0].approved, Approved::Card);
+    assert_eq!(
+        store.writes(),
+        vec![("learn_from_chats".to_string(), json!(false), true)]
+    );
+
+    let host = host.with_cards(false);
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("dictionary.agent_terms", json!("suggest"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert_eq!(store.value("agent_writes"), json!("add"));
+    assert_eq!(store.writes().len(), 1);
+}
+
+/// A chat's own usage limit as its row stores it.
+async fn stored_limit(sessions: &SessionManager, chat: &str) -> Option<ChatLimitOverride> {
+    usage_limit::for_session(sessions, chat).await.unwrap()
+}
+
+/// A chat's usage limit is read whole. Both units show, so a change to one of them says on its
+/// card that the other goes; the chat's explicit "unlimited" shows as itself, not as unset; and
+/// Undo, from the tool row or from the chat through a card, puts back exactly what was there.
+#[tokio::test]
+async fn a_chats_usage_limit_is_read_whole_and_undone_exactly() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionManager::new(temp.path().to_path_buf()));
+    let chat = sessions
+        .create_session(
+            temp.path().to_path_buf(),
+            "limits".to_string(),
+            SessionType::User,
+        )
+        .await
+        .unwrap()
+        .id;
+    let host = fx
+        .host
+        .with_chats(Arc::new(SessionChatStore::new(sessions.clone())));
+    let entry = registry().entry("this_chat.usage_limit").unwrap();
+
+    // Both units: shown both, and a change to dollars alone says the tokens go.
+    let both = ChatLimitOverride::Limit {
+        max_tokens: Some(1000),
+        max_usd: Some(5.0),
+    };
+    usage_limit::set_for_session(&sessions, &chat, Some(both))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.read(&chat, entry, None).await.unwrap(),
+        json!({ "dollars": 5.0, "tokens": 1000 })
+    );
+    let changes = [ask("this_chat.usage_limit", json!({ "dollars": 10 }))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome.text.contains("1000 tokens to $10"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Limit {
+            max_tokens: None,
+            max_usd: Some(10.0),
+        })
+    );
+    host.undo(
+        &chat,
+        &outcome.applied[0].change_id,
+        UndoBy::ToolRow(PersonApproved::for_test()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_limit(&sessions, &chat).await, Some(both));
+
+    // The chat's explicit no limit: read as itself, and put back by the chat's own Undo once
+    // the person allows it on the card.
+    usage_limit::set_for_session(&sessions, &chat, Some(ChatLimitOverride::Unlimited))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.read(&chat, entry, None).await.unwrap(),
+        json!("unlimited")
+    );
+    let changes = [ask("this_chat.usage_limit", json!({ "dollars": 5 }))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(outcome.text.contains("unlimited to $5"), "{}", outcome.text);
+    let change = outcome.applied[0].change_id.clone();
+    let (undone, ()) = tokio::join!(
+        host.undo(&chat, &change, UndoBy::Chat, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(
+        undone.unwrap().note,
+        "Undone: This chat's usage limit is back to unlimited"
+    );
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+
+    // Clearing it follows the default, and says so; "unlimited" is asked for like any value.
+    let changes = [ask("this_chat.usage_limit", Value::Null)];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert!(
+        outcome.text.contains("unlimited to the default"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(stored_limit(&sessions, &chat).await, None);
+    let changes = [ask("this_chat.usage_limit", json!("unlimited"))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+
+    // A fraction of a token would be read back as no limit: refused before any card.
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("this_chat.usage_limit", json!({ "tokens": 0.4 }))],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(
+        outcome.applied.is_empty() && outcome.text.ends_with("Nothing changed."),
+        "{}",
+        outcome.text
+    );
+    assert!(PendingUserActions::global()
+        .pending_cards_for_session(&chat)
+        .is_empty());
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+    // A limit with no "unlimited" of its own does not take it.
+    let monthly = registry().entry("usage.monthly_limit").unwrap();
+    assert!(!monthly
+        .value_type
+        .as_ref()
+        .unwrap()
+        .accepts(&json!("unlimited")));
+}

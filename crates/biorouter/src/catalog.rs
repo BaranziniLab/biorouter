@@ -69,6 +69,9 @@ pub enum CatalogChangeReason {
     /// The catalogue changed underneath this process — a CLI install, a deep
     /// link, a hand-edited `config.yaml`.
     Import,
+    /// A chat changed a setting through the settings capability. A setting a
+    /// hand edit or another process moved is announced as [`Self::Import`].
+    Settings,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -148,6 +151,81 @@ pub struct CatalogChanged {
     /// observer and `model_setup::changed`), never with a key's value.
     #[serde(default)]
     pub models: bool,
+    /// Settings that changed (agent-settings design, "Live propagation"): one
+    /// delta per setting, every delta of one chat's `set` call in one event.
+    /// A daemon-owned delta carries no value (the client re-reads it); a
+    /// window-owned or main-owned one carries the value the windows apply.
+    #[serde(default)]
+    pub settings: Vec<SettingDelta>,
+}
+
+/// Who owns a setting's value, and so who applies a [`SettingDelta`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum SettingOwner {
+    /// The daemon wrote it (`config.yaml`, `permission.yaml`, a capability
+    /// default, a record, a chat's state). A client re-reads it.
+    Daemon,
+    /// The app's windows own it (local storage). Every window applies it.
+    AppWindow,
+    /// The desktop's main process owns it (`settings.json`).
+    Main,
+}
+
+/// One setting that changed, as the catalog feed announces it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingDelta {
+    /// The registry id, keyed as `id[key]` for one key of a keyed family.
+    pub id: String,
+    pub owner: SettingOwner,
+    /// The applier group a window applies it with (`appearance`), for
+    /// window-owned and main-owned settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The new value. Window-owned and main-owned settings only: a daemon-owned
+    /// value is re-read, so a sensitive one never rides the feed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    /// The value an approval card showed as the one it replaces; a window that
+    /// holds another refuses to apply. Window-owned and main-owned only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_before: Option<serde_json::Value>,
+    /// The journal's id for this change, when a chat made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<String>,
+    /// After this server time (milliseconds since the epoch) a window drops the
+    /// delta unapplied. Window-owned and main-owned only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_ms: Option<u64>,
+    /// For a chat-scoped setting, the one chat whose value changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+impl SettingDelta {
+    /// A daemon-owned setting moved: clients re-read it.
+    pub fn daemon(id: impl Into<String>, change_id: Option<String>) -> Self {
+        Self {
+            id: id.into(),
+            owner: SettingOwner::Daemon,
+            group: None,
+            value: None,
+            expected_before: None,
+            change_id,
+            expires_at_ms: None,
+            session_id: None,
+        }
+    }
+}
+
+/// Milliseconds since the epoch on this daemon's clock, the clock a
+/// [`SettingDelta::expires_at_ms`] is written in.
+pub fn server_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 /// What a client gets back from a poll.
@@ -163,6 +241,10 @@ pub struct CatalogDelta {
     /// it.
     #[serde(default)]
     pub truncated: bool,
+    /// This daemon's clock when it answered, so a client can compare a
+    /// [`SettingDelta::expires_at_ms`] without trusting its own clock.
+    #[serde(default)]
+    pub server_now_ms: u64,
 }
 
 #[derive(Default)]
@@ -184,6 +266,10 @@ pub struct CatalogEvents {
     /// *not* make. Without it every write would be seen twice: once by the
     /// choke point that made it and once by the watcher a moment later.
     last: Mutex<Option<CatalogSnapshot>>,
+    /// The registry's `config.yaml` settings as this process last knew them,
+    /// for the same reason as `last`: the settings host updates it in the step
+    /// it writes, so the watcher announces only what moved under it.
+    settings_last: Mutex<Option<SettingsSnapshot>>,
 }
 
 impl Default for CatalogEvents {
@@ -193,9 +279,14 @@ impl Default for CatalogEvents {
             buffer: Mutex::new(Buffer::default()),
             notify: Notify::new(),
             last: Mutex::new(None),
+            settings_last: Mutex::new(None),
         }
     }
 }
+
+/// The registry's `config.yaml` settings: config key to its stored value
+/// (absent when the file does not hold the key).
+pub type SettingsSnapshot = BTreeMap<String, serde_json::Value>;
 
 fn skill_rows(skills: &[String], change: CatalogEntryChange) -> Vec<CatalogSkillChange> {
     skills
@@ -241,19 +332,29 @@ impl CatalogEvents {
             // the file watcher below rewrites its snapshot on every touch.
             return self.revision();
         }
-        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
-        let change = CatalogChanged {
+        self.push(|revision| CatalogChanged {
             revision,
             reason,
             extensions,
             skills,
             session_id,
             models: false,
-        };
+            settings: Vec::new(),
+        })
+    }
+
+    /// Stamp the next revision on the change `make` builds, hold it in the
+    /// buffer and wake every parked poll. Every publisher goes through here.
+    fn push(&self, make: impl FnOnce(u64) -> CatalogChanged) -> u64 {
+        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let change = make(revision);
         debug!(
-            "catalog revision {revision}: {:?}, {} extension change(s)",
+            "catalog revision {revision}: {:?}, {} extension, {} skill and {} setting change(s){}",
             change.reason,
-            change.extensions.len()
+            change.extensions.len(),
+            change.skills.len(),
+            change.settings.len(),
+            if change.models { ", models" } else { "" }
         );
         {
             let mut buffer = self.buffer();
@@ -269,34 +370,47 @@ impl CatalogEvents {
         revision
     }
 
+    /// Settings changed. `reason` is [`CatalogChangeReason::Settings`] for a
+    /// chat-made change and [`CatalogChangeReason::Import`] for one the config
+    /// watcher found; `extensions` rides along when the watcher found both in
+    /// one look. Nothing to say is not an event.
+    pub fn publish_settings(
+        &self,
+        reason: CatalogChangeReason,
+        extensions: Vec<CatalogExtensionChange>,
+        settings: Vec<SettingDelta>,
+        session_id: Option<String>,
+    ) -> u64 {
+        if extensions.is_empty() && settings.is_empty() {
+            return self.revision();
+        }
+        self.push(|revision| CatalogChanged {
+            revision,
+            reason,
+            extensions,
+            skills: Vec::new(),
+            session_id,
+            models: false,
+            settings,
+        })
+    }
+
     /// Wake catalog consumers after a per-session attachment change is
     /// durable. The machine-wide extension and skill inventory may be
     /// unchanged, but chat-scoped pickers still need to refetch their enabled
     /// state. This deliberately bypasses [`Self::publish`]'s empty-change
     /// guard: the session id is the changed state.
     pub fn publish_session_refresh(&self, session_id: impl Into<String>) -> u64 {
-        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
-        let change = CatalogChanged {
+        let session_id = session_id.into();
+        self.push(|revision| CatalogChanged {
             revision,
             reason: CatalogChangeReason::Update,
             extensions: Vec::new(),
             skills: Vec::new(),
-            session_id: Some(session_id.into()),
+            session_id: Some(session_id),
             models: false,
-        };
-        debug!("catalog revision {revision}: session attachment state changed");
-        {
-            let mut buffer = self.buffer();
-            buffer.changes.push(change);
-            if buffer.changes.len() > BUFFER {
-                let dropped = buffer.changes.remove(0);
-                buffer.oldest = dropped.revision + 1;
-            } else if buffer.oldest == 0 {
-                buffer.oldest = revision;
-            }
-        }
-        self.notify.notify_waiters();
-        revision
+            settings: Vec::new(),
+        })
     }
 
     /// Model setup changed (see [`CatalogChanged::models`]). Like
@@ -304,28 +418,15 @@ impl CatalogEvents {
     /// empty-change guard: the extension and skill inventory is unchanged, and
     /// the models flag is the change.
     pub fn publish_models_changed(&self) -> u64 {
-        let revision = self.revision.fetch_add(1, Ordering::SeqCst) + 1;
-        let change = CatalogChanged {
+        self.push(|revision| CatalogChanged {
             revision,
             reason: CatalogChangeReason::Update,
             extensions: Vec::new(),
             skills: Vec::new(),
             session_id: None,
             models: true,
-        };
-        debug!("catalog revision {revision}: model setup changed");
-        {
-            let mut buffer = self.buffer();
-            buffer.changes.push(change);
-            if buffer.changes.len() > BUFFER {
-                let dropped = buffer.changes.remove(0);
-                buffer.oldest = dropped.revision + 1;
-            } else if buffer.oldest == 0 {
-                buffer.oldest = revision;
-            }
-        }
-        self.notify.notify_waiters();
-        revision
+            settings: Vec::new(),
+        })
     }
 
     /// A skill package landed on disk: `skills` are its component skill names,
@@ -389,6 +490,7 @@ impl CatalogEvents {
                 revision,
                 changes: Vec::new(),
                 truncated: false,
+                server_now_ms: server_now_ms(),
             };
         }
         let truncated = buffer.oldest > since + 1 && buffer.oldest > 1;
@@ -401,6 +503,7 @@ impl CatalogEvents {
                 .cloned()
                 .collect(),
             truncated,
+            server_now_ms: server_now_ms(),
         }
     }
 
@@ -430,6 +533,59 @@ impl CatalogEvents {
         };
         *last = Some(now);
         changes
+    }
+
+    /// Record the registry's `config.yaml` settings as they stand now, without
+    /// publishing: once at startup for the baseline.
+    pub fn sync_settings_snapshot(&self, values: SettingsSnapshot) {
+        *self
+            .settings_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(values);
+    }
+
+    /// Record that this process wrote `key` (`None`: removed it), so the
+    /// watcher does not announce the write a second time. The settings host
+    /// calls it in the step it writes. Before a baseline exists there is
+    /// nothing to keep current.
+    pub fn sync_setting_value(&self, key: &str, value: Option<serde_json::Value>) {
+        let mut last = self
+            .settings_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(snapshot) = last.as_mut() {
+            match value {
+                Some(value) => {
+                    snapshot.insert(key.to_string(), value);
+                }
+                None => {
+                    snapshot.remove(key);
+                }
+            }
+        }
+    }
+
+    /// Compare the registry's settings in `config.yaml` against the last known
+    /// values and adopt them. Returns the keys whose stored value moved. The
+    /// first call adopts silently, like [`Self::detect_external_change`].
+    pub fn detect_external_setting_changes(&self, values: SettingsSnapshot) -> Vec<String> {
+        let mut last = self
+            .settings_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let moved = match last.as_ref() {
+            None => Vec::new(),
+            Some(before) => {
+                let mut keys: std::collections::BTreeSet<&String> = before.keys().collect();
+                keys.extend(values.keys());
+                keys.into_iter()
+                    .filter(|key| before.get(*key) != values.get(*key))
+                    .cloned()
+                    .collect()
+            }
+        };
+        *last = Some(values);
+        moved
     }
 
     /// Park until the revision moves past `since`, or `timeout` elapses.
@@ -481,6 +637,7 @@ pub fn spawn_config_watcher() {
         // Establish the baseline without publishing: a daemon that has just
         // started has not changed anything.
         CatalogEvents::global().sync_snapshot(&crate::config::extensions::get_all_extensions());
+        CatalogEvents::global().sync_settings_snapshot(crate::settings::watch::stored_settings());
         let mut seen = file_stamp(&path);
         loop {
             tokio::time::sleep(WATCH_INTERVAL).await;
@@ -491,9 +648,21 @@ pub fn spawn_config_watcher() {
             seen = stamp;
             let entries = crate::config::extensions::get_all_extensions();
             let changes = CatalogEvents::global().detect_external_change(&entries);
+            // Settings moved under this process too: a `biorouter configure`
+            // run, a classic CLI `/t`, a hand edit. Announced in the same event
+            // as the extension rows the same look found.
+            let settings = crate::settings::watch::moved_settings(
+                CatalogEvents::global()
+                    .detect_external_setting_changes(crate::settings::watch::stored_settings()),
+            );
             // A rewrite with identical contents — which `save_extensions_map`
             // produces on every write — moves the mtime and nothing else.
-            CatalogEvents::global().publish(CatalogChangeReason::Import, changes, Vec::new(), None);
+            CatalogEvents::global().publish_settings(
+                CatalogChangeReason::Import,
+                changes,
+                settings,
+                None,
+            );
         }
     });
 }

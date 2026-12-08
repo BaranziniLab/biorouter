@@ -86,7 +86,7 @@ pub use watch::cancel_watches_for_session as cancel_job_watches_for_session;
 /// dispatched status result).
 pub use watch::retire_watches_seen_ending as retire_job_watches_seen_ending;
 pub(crate) use watch::watch_supplier_config;
-pub use watch::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
+pub use watch::{restore_job_watches, restore_watch_agent, saved_watch_count, WatchAgentLoader};
 
 const MAX_JS_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_JS_RESULT_BYTES: usize = 4 * 1024 * 1024;

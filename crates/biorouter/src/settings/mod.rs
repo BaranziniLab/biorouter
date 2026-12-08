@@ -8,25 +8,37 @@
 //! `docs/configuration/settings-reference.md` are built from
 //! (`ui/desktop/scripts/generate-settings-registry.mjs`).
 //!
-//! This module is read only: [`search`], [`render`] and [`effective`] answer what the model
-//! asks, and nothing here writes a setting. The write path (`policy`, `standing`, the
-//! appliers and the journal) builds on it. [`write_gate`] is the first piece of it: the gates
-//! a configuration write passes, which `/config/upsert` and `/config/remove` ask and which
-//! answer whether a write may land without writing anything themselves.
+//! [`search`], [`render`] and [`effective`] answer what the model asks. The write path builds
+//! on them: [`policy`] decides how a change may happen (`tier_for`), [`standing`] says who is
+//! behind it, [`approval`] builds and parks the card, [`write_gate`] holds the gates a
+//! configuration write passes (which the configuration routes and a chat's write all ask),
+//! [`appliers`] write through each owner's own function, [`records`] reaches the two privacy
+//! records through theirs, [`journal`] records what a chat changed for Undo, and [`host`] runs
+//! one call end to end. [`watch`] tells an open window when `config.yaml` moved under it.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
 
+pub mod appliers;
+pub mod approval;
 pub mod effective;
 pub mod from_environment;
+pub mod host;
+pub mod journal;
+pub mod policy;
+pub mod records;
 pub mod registry;
 pub mod render;
 pub mod search;
+pub mod standing;
 pub mod unregistered;
+pub mod watch;
 pub mod write_gate;
 
 #[cfg(test)]
 mod census_tests;
+#[cfg(test)]
+mod floor_tests;
 #[cfg(test)]
 mod golden_tiers_tests;
 #[cfg(test)]

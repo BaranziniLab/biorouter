@@ -13344,6 +13344,69 @@
         ]
       }
     },
+    "/sessions/{session_id}/settings/changes/{change_id}/undo": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "undo_setting_change",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "The chat that made the change",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change_id",
+            "in": "path",
+            "description": "The change to revert, as the tool row shows it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change was reverted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsUndoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session id (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)"
+          },
+          "404": {
+            "description": "No such chat, or no such change of this chat (plain text)"
+          },
+          "409": {
+            "description": "Not reverted: the setting moved since, the reverse needs the person in Settings, or the approval was refused; the body is the sentence that says why (plain text)"
+          },
+          "503": {
+            "description": "This daemon has no settings host (plain text)"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/subagents": {
       "get": {
         "tags": [
@@ -16569,7 +16632,8 @@
           "update",
           "enable",
           "disable",
-          "import"
+          "import",
+          "settings"
         ]
       },
       "CatalogChanged": {
@@ -16603,6 +16667,13 @@
             "description": "The session the change was made from, when it was made from one.\n\n⚠ Present so a surface can offer \"attach to this chat\" — **not** a\ndelivery scope. The change is machine-wide and every session's inventory\nis stale after it.",
             "nullable": true
           },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingDelta"
+            },
+            "description": "Settings that changed (agent-settings design, \"Live propagation\"): one\ndelta per setting, every delta of one chat's `set` call in one event.\nA daemon-owned delta carries no value (the client re-reads it); a\nwindow-owned or main-owned one carries the value the windows apply."
+          },
           "skills": {
             "type": "array",
             "items": {
@@ -16628,6 +16699,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The current revision. A client stores this and passes it as `since`.",
+            "minimum": 0
+          },
+          "serverNowMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "This daemon's clock when it answered, so a client can compare a\n[`SettingDelta::expires_at_ms`] without trusting its own clock.",
             "minimum": 0
           },
           "truncated": {
@@ -32025,6 +32102,62 @@
           }
         }
       },
+      "SettingDelta": {
+        "type": "object",
+        "description": "One setting that changed, as the catalog feed announces it.",
+        "required": [
+          "id",
+          "owner"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "description": "The journal's id for this change, when a chat made it.",
+            "nullable": true
+          },
+          "expectedBefore": {
+            "description": "The value an approval card showed as the one it replaces; a window that\nholds another refuses to apply. Window-owned and main-owned only.",
+            "nullable": true
+          },
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "After this server time (milliseconds since the epoch) a window drops the\ndelta unapplied. Window-owned and main-owned only.",
+            "nullable": true,
+            "minimum": 0
+          },
+          "group": {
+            "type": "string",
+            "description": "The applier group a window applies it with (`appearance`), for\nwindow-owned and main-owned settings.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The registry id, keyed as `id[key]` for one key of a keyed family."
+          },
+          "owner": {
+            "$ref": "#/components/schemas/SettingOwner"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "For a chat-scoped setting, the one chat whose value changed.",
+            "nullable": true
+          },
+          "value": {
+            "description": "The new value. Window-owned and main-owned settings only: a daemon-owned\nvalue is re-read, so a sensitive one never rides the feed.",
+            "nullable": true
+          }
+        }
+      },
+      "SettingOwner": {
+        "type": "string",
+        "description": "Who owns a setting's value, and so who applies a [`SettingDelta`].",
+        "enum": [
+          "daemon",
+          "appWindow",
+          "main"
+        ]
+      },
       "Settings": {
         "type": "object",
         "properties": {
@@ -32040,6 +32173,29 @@
             "type": "number",
             "format": "float",
             "nullable": true
+          }
+        }
+      },
+      "SettingsUndoResponse": {
+        "type": "object",
+        "description": "What an Undo did.",
+        "required": [
+          "note",
+          "changeId",
+          "noted"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "description": "The journal's id for the Undo itself."
+          },
+          "note": {
+            "type": "string",
+            "description": "The line the chat shows: \"Undone: Approval mode is back to Manual\"."
+          },
+          "noted": {
+            "type": "boolean",
+            "description": "Whether the note was added to the chat (it is not while a turn runs)."
           }
         }
       },

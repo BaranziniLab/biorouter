@@ -660,6 +660,61 @@ describe('backend-owned capability defaults', () => {
 });
 
 /**
+ * The split catalog handler (agent-settings design, "Live propagation"). A chat that changes a
+ * setting publishes a settings-only change: this window re-reads its config once and tells the
+ * open rows, and does not refetch the extension inventory it did not touch.
+ */
+describe('ConfigContext settings deltas', () => {
+  it('re-reads the config once, skips the extension list, and announces the moved setting', async () => {
+    let served = false;
+    mocks.catalogChanges.mockImplementation(({ query }: { query: { since: number } }) => {
+      if (query.since >= 7 || served) return new Promise(() => {});
+      served = true;
+      return Promise.resolve({
+        data: {
+          revision: 7,
+          truncated: false,
+          changes: [
+            {
+              revision: 7,
+              reason: 'settings',
+              extensions: [],
+              skills: [],
+              sessionId: 's1',
+              settings: [
+                { id: 'approvals.mode', owner: 'daemon', changeId: 'c1' },
+                { id: 'approvals.max_turns', owner: 'daemon', changeId: 'c1' },
+              ],
+            },
+          ],
+        },
+      });
+    });
+    const heard: unknown[] = [];
+    const listener = (event: Event) => heard.push((event as CustomEvent).detail);
+    window.addEventListener('biorouter-setting-changed', listener);
+
+    try {
+      renderProbe();
+      await waitFor(() => expect(heard).toHaveLength(1));
+    } finally {
+      window.removeEventListener('biorouter-setting-changed', listener);
+    }
+
+    expect(heard[0]).toEqual({
+      ids: ['approvals.mode', 'approvals.max_turns'],
+      changes: [
+        { id: 'approvals.mode', changeId: 'c1' },
+        { id: 'approvals.max_turns', changeId: 'c1' },
+      ],
+    });
+    // The mount reads each once; the settings change adds one config read and no extension read.
+    expect(mocks.readAllConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.getExtensions).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
  * A page mounts many components that each ask the same few config keys and the provider
  * catalog. These reads are shared while out and reused briefly, and never across a write:
  * every write this context makes or learns of forgets them before anyone can read again.
