@@ -350,6 +350,45 @@ describe('llamaServerStore', () => {
     );
   });
 
+  /**
+   * The Models page's sections each ask for the status as they mount, all in
+   * one commit and all seeing none yet: one request answers them all.
+   */
+  it('sends one status request for the callers that ask before any status is known', async () => {
+    let answer!: (value: ReturnType<typeof statusResponse>) => void;
+    mockLlamacppStatus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    const asks = [
+      llamaServerStore.refresh(),
+      llamaServerStore.refresh(),
+      llamaServerStore.refresh(),
+    ];
+    expect(mockLlamacppStatus).toHaveBeenCalledTimes(1);
+
+    answer(statusResponse({ state: 'ready' }));
+    const answers = await Promise.all(asks);
+    expect(answers.map((status) => status.sidecar.state)).toEqual(['ready', 'ready', 'ready']);
+    expect(llamaServerStore.getSnapshot().status?.sidecar.state).toBe('ready');
+  });
+
+  it('reads again for a refresh asked once a status is known, and after a failed first read', async () => {
+    mockLlamacppStatus.mockRejectedValueOnce(new Error('daemon not up yet'));
+    await expect(llamaServerStore.refresh()).rejects.toThrow('daemon not up yet');
+    expect(llamaServerStore.getSnapshot().status).toBeNull();
+
+    // The failed read is not shared: the next caller asks again.
+    await llamaServerStore.refresh();
+    expect(mockLlamacppStatus).toHaveBeenCalledTimes(2);
+
+    // A refresh once a status is known follows a change, so it is its own read.
+    await Promise.all([llamaServerStore.refresh(), llamaServerStore.refresh()]);
+    expect(mockLlamacppStatus).toHaveBeenCalledTimes(4);
+  });
+
   it('poll-less operations (Ollama pull) track scoped messages and never poll', async () => {
     const opId = llamaServerStore.beginOperation('install', 'qwen3.8-27b', 'Preparing install...', {
       poll: false,

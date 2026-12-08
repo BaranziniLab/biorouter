@@ -1601,6 +1601,28 @@ pub fn get_all_extension_names() -> Vec<String> {
     extensions.keys().cloned().collect()
 }
 
+/// The configured names a new extension of the person's own may not take: every key of the
+/// read map except one held only by a person capability's own client (Model setup, Settings),
+/// because an extension of the person's own may take that key and the capability then gives
+/// way to it ([`left_to_the_person`]). The CLI's name prompt asks this, so it does not answer
+/// "already exists" to a name every extension write accepts.
+pub fn names_a_new_extension_cannot_take() -> Vec<String> {
+    names_a_new_extension_cannot_take_in(entries_of(&get_extensions_map()))
+}
+
+/// [`names_a_new_extension_cannot_take`] over the (map key, entry) pairs of a given read map.
+pub fn names_a_new_extension_cannot_take_in<'a>(
+    entries: impl IntoIterator<Item = (&'a str, &'a ExtensionEntry)>,
+) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(|(_, entry)| {
+            crate::agents::person_tools::capability_of_client(&entry.config).is_none()
+        })
+        .map(|(key, _)| key.to_string())
+        .collect()
+}
+
 pub fn is_extension_enabled(key: &str) -> bool {
     let extensions = get_extensions_map();
     let key = resolve_map_key(&extensions, key);

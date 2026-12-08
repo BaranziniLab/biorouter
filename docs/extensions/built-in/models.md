@@ -47,7 +47,7 @@ A chat on a public model reads private providers by name and state only: no addr
 | `remove_account` | A stored account and what stops working. | A Claude Code or Codex account is signed out first, then removed. Refused while it is the default, worker or Crew task model, and for a main account. |
 | `download_local` | A model from Biorouter's catalog, its download size and the runtime, Ollama or Llama Server. | The model downloads on this computer, with progress in the tool's row. Stop ends an Ollama download, and Ollama keeps what it downloaded. |
 | `install_decision_model` | A decision model from the installable list, its size and its runtime. | It installs as **Models** > **Decision models** does. |
-| `install_speech_model`, `select_speech_model` | A speech model for dictation. | It installs, or becomes dictation's model from the next recording. |
+| `install_speech_model`, `select_speech_model` | A speech model for dictation. | It installs, or becomes dictation's model from the next recording. Your Allow is the proof the Speech models page asks for, so it is not asked again; a managed policy, the engine and the catalog still decide, as they do there. |
 
 `set_up_provider` also takes an account id (`openai@work`, from the `accounts` read) and edits that account only; `remove_provider_key` refuses an account id and names `remove_account`. Accounts are explained in [Several accounts](../../providers/several-accounts.md).
 

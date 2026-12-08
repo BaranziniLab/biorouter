@@ -5,6 +5,7 @@ import { errorMessage } from '../../../utils/conversionUtils';
 import {
   checkOllamaStatus,
   deleteOllamaModel,
+  getOllamaSetup,
   ollamaTagsForModelFile,
   pullOllamaModel,
   type PullProgress,
@@ -50,6 +51,23 @@ const progressLabel = (progress: PullProgress) => {
   }
   return progress.status;
 };
+
+/**
+ * The daemon's own Ollama server, in the form the renderer fetches, or null
+ * when this window cannot manage it (a daemon on another computer, or an
+ * `OLLAMA_HOST` the window may not fetch). The status check, the pull's
+ * result check and the delete must all go to that server: the default
+ * `127.0.0.1:11434` is a different server whenever `OLLAMA_HOST` names another
+ * port, so a pull there "succeeded" and was then not found in the list.
+ */
+async function reachableOllamaHost(): Promise<string | null> {
+  try {
+    const setup = await getOllamaSetup();
+    return setup.reachable ? setup.host : null;
+  } catch {
+    return null;
+  }
+}
 
 // Named by the catalog's display name, as the row above it is (T1 F2).
 const operationFallbackLabel = (operation: LlamaServerOperation, name: string) =>
@@ -281,17 +299,24 @@ export default function LocalModelInventory() {
         const ollamaPullIsLoadable =
           llamaServerStore.getSnapshot().status?.system.accelerator_memory_kind !== 'apple_unified';
         if (model.ollama_name && ollamaPullIsLoadable) {
-          const ollama = await checkOllamaStatus();
+          // Only the daemon's own Ollama, and only when this window can reach
+          // it; otherwise the daemon's own download below.
+          const host = await reachableOllamaHost();
+          const ollama = host ? await checkOllamaStatus(host) : null;
           // The Ollama check may settle after this flow lost the operation
           // (deadline timeout, or a newer retry superseded it). A stale flow
           // must stop here: beginning the fallback operation below would
           // supersede the newer operation and its timers.
           if (llamaServerStore.getSnapshot().operation?.id !== opId) return;
-          if (ollama.isRunning) {
+          if (host && ollama?.isRunning) {
             llamaServerStore.setOperationMessage(opId, `Pulling ${model.ollama_name} from Ollama…`);
-            const pulled = await pullOllamaModel(model.ollama_name, (progress) => {
-              llamaServerStore.setOperationMessage(opId, progressLabel(progress));
-            });
+            const pulled = await pullOllamaModel(
+              model.ollama_name,
+              (progress) => {
+                llamaServerStore.setOperationMessage(opId, progressLabel(progress));
+              },
+              host
+            );
             if (!pulled.ok) {
               throw new Error(localModelsCopy.pullFailed(model.ollama_name, pulled.error));
             }
@@ -397,8 +422,9 @@ export default function LocalModelInventory() {
         let deletedSomething = false;
         let deletedTags: string[] = [];
         if (model.download_source === 'ollama' && model.ollama_name) {
-          const ollama = await checkOllamaStatus();
-          if (!ollama.isRunning) {
+          const host = await reachableOllamaHost();
+          const ollama = host ? await checkOllamaStatus(host) : null;
+          if (!host || !ollama?.isRunning) {
             throw new Error(localModelsCopy.deleteResult.ollamaNotRunning);
           }
           // The tags that hold the file this row lists — NOT `ollama_name`.
@@ -406,7 +432,7 @@ export default function LocalModelInventory() {
           // from a GGUF tag beside it, so deleting `ollama_name` removed the
           // model the Ollama provider chats with and left this one in place.
           const tags = model.model_path
-            ? await ollamaTagsForModelFile(model.model_path, model.ollama_name)
+            ? await ollamaTagsForModelFile(model.model_path, model.ollama_name, host)
             : [];
           if (tags.length === 0) {
             throw new Error(
@@ -414,7 +440,7 @@ export default function LocalModelInventory() {
             );
           }
           for (const tag of tags) {
-            if (!(await deleteOllamaModel(tag))) {
+            if (!(await deleteOllamaModel(tag, host))) {
               throw new Error(localModelsCopy.deleteResult.tagRefused(tag));
             }
             deletedTags = [...deletedTags, tag];

@@ -37,6 +37,7 @@ import {
   applyImport,
   keepSuggesting,
   learnFromChatsGate,
+  loadDictionarySettings,
   refreshDictionarySettings,
   setLearnFromChats,
   useDictionarySettings,
@@ -453,8 +454,11 @@ describe('suggestions from chats', () => {
   it('reads the settings alone into the page’s store, and drops a read a newer one overtook', async () => {
     const slow = new Deferred<ReturnType<typeof answer>>();
     api.getDictionarySettings
+      .mockResolvedValueOnce(answer(200, settings()))
       .mockImplementationOnce(() => slow.promise)
       .mockResolvedValueOnce(answer(200, settings({ learn_from_chats: true })));
+    // Once the store holds settings, each read is its own, and a newer one overtakes an older.
+    await refreshDictionarySettings();
     const older = refreshDictionarySettings();
     await refreshDictionarySettings();
     expect(getDictionarySnapshot().settings?.learn_from_chats).toBe(true);
@@ -462,6 +466,25 @@ describe('suggestions from chats', () => {
     await older;
     expect(getDictionarySnapshot().settings?.learn_from_chats).toBe(true);
     expect(api.listDictionaryEntries).not.toHaveBeenCalled();
+  });
+
+  /**
+   * The Models page asks for the settings from its Speech models rows and its first-install
+   * choice as it mounts, and the development renderer runs each effect twice: four requests for
+   * one answer. Until the store holds settings, the read in flight answers every caller.
+   */
+  it('sends one settings request for the callers that ask before any settings are known', async () => {
+    const slow = new Deferred<ReturnType<typeof answer>>();
+    api.getDictionarySettings.mockImplementation(() => slow.promise);
+    const refreshes = [refreshDictionarySettings(), refreshDictionarySettings()];
+    const loads = [loadDictionarySettings(), loadDictionarySettings()];
+    await waitFor(() => expect(api.getDictionarySettings).toHaveBeenCalled());
+    slow.resolve(answer(200, settings({ learn_from_chats: true })));
+    await Promise.all(refreshes);
+    const loaded = await Promise.all(loads);
+    expect(api.getDictionarySettings).toHaveBeenCalledTimes(1);
+    expect(loaded.map((value) => value?.learn_from_chats)).toEqual([true, true]);
+    expect(getDictionarySnapshot().settings?.learn_from_chats).toBe(true);
   });
 
   it('gives Settings and the page one value: a write from either moves both', async () => {

@@ -131,8 +131,12 @@ glob_re() {
 # The push filter lines for the RUST_READS pattern $1: the pattern, then, when
 # it has a `**/`, the pattern with every `**/` matching no folder.
 filter_lines() {
+  # The pattern sits in a variable, quoted where it is used: bash 3.2 (macOS's
+  # /bin/bash) keeps single quotes written inside a double-quoted ${1//...}, so
+  # "${1//'**/'/}" replaced nothing there and --check failed where bash 5 passed.
+  local z='**/'
   printf '%s\n' "$1"
-  [[ "$1" != *'**/'* ]] || printf '%s\n' "${1//'**/'/}"
+  [[ "$1" != *"$z"* ]] || printf '%s\n' "${1//"$z"/}"
 }
 
 # One path a pattern matches: `**/` as nothing, other wildcards as "probe".
@@ -1211,6 +1215,13 @@ self_test() {
   }
   expect_check "apps-smoke.yml's push filter reordered" fail filter_reordered \
     ".github/workflows/apps-smoke.yml: on.push.paths must be"
+
+  # The derivation itself, in whatever bash runs this: macOS's /bin/bash 3.2
+  # once kept the quote marks of the pattern and wrote docs/website/'//*.md.
+  got=$(filter_lines 'a/**/b/**/*.md')
+  [ "$got" = "$(printf '%s\n' 'a/**/b/**/*.md' 'a/b/*.md')" ] \
+    || fail "filter_lines under bash $BASH_VERSION derived '$(sed -n 2p <<<"$got")' from a/**/b/**/*.md, expected a/b/*.md"
+  passed=$((passed + 1))
 
   # The line derived from a `**/` pattern, with no folder in that place.
   local zero_folder=''
