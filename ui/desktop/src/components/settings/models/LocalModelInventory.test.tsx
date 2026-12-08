@@ -26,13 +26,27 @@ const mockCheckOllamaStatus = vi.fn();
 const mockPullOllamaModel = vi.fn();
 const mockDeleteOllamaModel = vi.fn();
 const mockOllamaTagsForModelFile = vi.fn();
+const mockGetOllamaSetup = vi.fn();
 
 vi.mock('../../../utils/ollamaDetection', () => ({
   checkOllamaStatus: (...args: unknown[]) => mockCheckOllamaStatus(...args),
   deleteOllamaModel: (...args: unknown[]) => mockDeleteOllamaModel(...args),
+  getOllamaSetup: (...args: unknown[]) => mockGetOllamaSetup(...args),
   ollamaTagsForModelFile: (...args: unknown[]) => mockOllamaTagsForModelFile(...args),
   pullOllamaModel: (...args: unknown[]) => mockPullOllamaModel(...args),
 }));
+
+/** The daemon's Ollama server as `GET /ollama/recommended` describes it. */
+const DEFAULT_OLLAMA = 'http://127.0.0.1:11434';
+/** An `OLLAMA_HOST` on another port: a different server from the default. */
+const OTHER_PORT = 'http://127.0.0.1:12345';
+const ollamaSetup = (overrides: Record<string, unknown> = {}) => ({
+  recommendations: {},
+  host: DEFAULT_OLLAMA,
+  reachable: true,
+  private: true,
+  ...overrides,
+});
 
 const mockToastError = vi.fn();
 const mockToastSuccess = vi.fn();
@@ -120,6 +134,7 @@ describe('LocalModelInventory', () => {
     resetLlamaServerStoreForTests();
     mockLlamacppStatus.mockResolvedValue(statusResponse());
     mockCheckOllamaStatus.mockResolvedValue({ isRunning: false });
+    mockGetOllamaSetup.mockResolvedValue(ollamaSetup());
   });
 
   afterEach(() => {
@@ -690,6 +705,46 @@ describe('LocalModelInventory', () => {
   });
 
   /**
+   * The row checked and pulled against 127.0.0.1:11434 whatever the daemon's
+   * `OLLAMA_HOST` said: with Ollama on another port the pull went to the
+   * daemon's server and its result was then looked for on a different one.
+   */
+  it("checks and pulls on the daemon's own Ollama server", async () => {
+    mockGetOllamaSetup.mockResolvedValue(ollamaSetup({ host: OTHER_PORT }));
+    mockCheckOllamaStatus.mockResolvedValue({ isRunning: true, host: OTHER_PORT });
+    mockPullOllamaModel.mockResolvedValue({ ok: true });
+    render(<LocalModelInventory />);
+
+    fireEvent.click(await screen.findByText('Install'));
+
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+    expect(mockCheckOllamaStatus).toHaveBeenCalledWith(OTHER_PORT);
+    expect(mockPullOllamaModel).toHaveBeenCalledWith(
+      'qwen3.8:27b',
+      expect.any(Function),
+      OTHER_PORT
+    );
+    expect(mockLlamacppEnsure).not.toHaveBeenCalled();
+  });
+
+  it("leaves the install to the daemon when this window cannot reach the daemon's Ollama", async () => {
+    mockGetOllamaSetup.mockResolvedValue(ollamaSetup({ reachable: false }));
+    mockCheckOllamaStatus.mockResolvedValue({ isRunning: true });
+    mockLlamacppEnsure.mockResolvedValue(statusResponse({ state: 'starting' }));
+    render(<LocalModelInventory />);
+
+    fireEvent.click(await screen.findByText('Install'));
+
+    await waitFor(() =>
+      expect(mockLlamacppEnsure).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { model: 'qwen3.8-27b' } })
+      )
+    );
+    expect(mockCheckOllamaStatus).not.toHaveBeenCalled();
+    expect(mockPullOllamaModel).not.toHaveBeenCalled();
+  });
+
+  /**
    * A 64 GB Intel Mac clears every memory figure. The confirmation follows the
    * daemon's `cpu_only` verdict, and calls the memory system RAM, not VRAM.
    */
@@ -820,9 +875,30 @@ describe('LocalModelInventory', () => {
       await confirmDelete();
 
       await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
-      expect(mockOllamaTagsForModelFile).toHaveBeenCalledWith(GGUF_BLOB, 'qwen3.8:27b');
-      expect(mockDeleteOllamaModel.mock.calls).toEqual([['qwen3.8:27b-q4_K_M']]);
+      expect(mockOllamaTagsForModelFile).toHaveBeenCalledWith(
+        GGUF_BLOB,
+        'qwen3.8:27b',
+        DEFAULT_OLLAMA
+      );
+      expect(mockDeleteOllamaModel.mock.calls).toEqual([['qwen3.8:27b-q4_K_M', DEFAULT_OLLAMA]]);
       expect(mockToastSuccess.mock.calls[0][0].msg).toMatch(/qwen3\.8:27b-q4_K_M/);
+    });
+
+    it("finds and deletes the tag on the daemon's own Ollama server", async () => {
+      mockGetOllamaSetup.mockResolvedValue(ollamaSetup({ host: OTHER_PORT }));
+      mockOllamaTagsForModelFile.mockResolvedValue(['qwen3.8:27b-q4_K_M']);
+      render(<LocalModelInventory />);
+
+      await confirmDelete();
+
+      await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
+      expect(mockCheckOllamaStatus).toHaveBeenCalledWith(OTHER_PORT);
+      expect(mockOllamaTagsForModelFile).toHaveBeenCalledWith(
+        GGUF_BLOB,
+        'qwen3.8:27b',
+        OTHER_PORT
+      );
+      expect(mockDeleteOllamaModel.mock.calls).toEqual([['qwen3.8:27b-q4_K_M', OTHER_PORT]]);
     });
 
     it('deletes nothing, and says how, when no tag can be matched to the file', async () => {
