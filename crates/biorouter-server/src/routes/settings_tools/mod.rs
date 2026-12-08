@@ -4,17 +4,24 @@
 //! share: the core stores (`config.yaml`, capability defaults, `permission.yaml`), the calling
 //! chat's own state on the session row, and what only the daemon knows: how many scheduled runs
 //! and background watches an approval-mode change reaches, and the live agent of the calling
-//! chat, which follows a new approval mode at once (decision O-4). The records other services
-//! own (privacy, mixing, usage, dictionary, dictation history) are registered once their doors'
-//! bodies take a standing (S2); until then the tier rule says they are changed in Settings.
+//! chat, which follows a new approval mode at once (decision O-4).
+//!
+//! Its `config.yaml` writes pass the configuration routes' whole refusal chain
+//! ([`RouteConfigGate`]), in the routes' order and with their sentences, and the records other
+//! services own are reached through their owners behind their own doors: the privacy master
+//! switch and the mixing policy in the core ([`SettingsHost::with_privacy_records`]), the usage
+//! limits, the dictionary and the dictation history here ([`records`]).
 //!
 //! Nothing here offers a tool to a model. The settings capability (S5) calls this host.
+
+pub mod records;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use biorouter::config::BioRouterMode;
 use biorouter::session::SessionManager;
+use biorouter::settings::appliers::RouteConfigGate;
 use biorouter::settings::approval::ReachCounts;
 use biorouter::settings::host::{self, SessionChatStore, SettingsHost, Surroundings};
 
@@ -61,6 +68,14 @@ impl Surroundings for DaemonSurroundings {
 /// The host for this daemon.
 pub fn host(state: Arc<AppState>) -> SettingsHost {
     SettingsHost::core()
+        .with_config_gate(Arc::new(RouteConfigGate))
+        .with_privacy_records()
+        .with_record(records::USAGE, Arc::new(records::UsageRecord))
+        .with_record(records::DICTIONARY, Arc::new(records::DictionaryRecord))
+        .with_record(
+            records::DICTATION_HISTORY,
+            Arc::new(records::DictationHistoryRecord),
+        )
         .with_chats(Arc::new(SessionChatStore::new(Arc::new(
             SessionManager::instance(),
         ))))

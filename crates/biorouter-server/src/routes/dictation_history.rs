@@ -802,7 +802,9 @@ fn authority_of(caller: &HttpCaller) -> DictationHistoryAuthority {
     }
 }
 
-async fn settings_answer(caller: &HttpCaller) -> Answer<DictationHistorySettings> {
+/// The history's switches as they are, with what `caller` may do. The settings capability
+/// reads its two dictation history entries through this (`routes::settings_tools::records`).
+pub(crate) async fn settings_answer(caller: &HttpCaller) -> Answer<DictationHistorySettings> {
     let store = shared_history();
     let settings = tokio::task::spawn_blocking(move || store.settings())
         .await
