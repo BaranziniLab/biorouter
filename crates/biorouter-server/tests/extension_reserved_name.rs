@@ -191,7 +191,9 @@ async fn a_chat_level_attach_under_a_reserved_key_is_refused() {
     for name in ["crew", "Crew"] {
         let (status, body) = attach(&app, &chat.id, own(name)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {body}");
-        assert_eq!(body, CREW_SENTENCE, "{name}");
+        // The agent routes answer an error as `{"message": …}`.
+        let body: serde_json::Value = serde_json::from_str(&body).expect("a JSON error body");
+        assert_eq!(body["message"], CREW_SENTENCE, "{name}");
     }
     assert!(
         app.peek_agent(&chat.id).await.is_none(),
@@ -218,9 +220,10 @@ async fn a_chat_level_attach_under_a_reserved_key_is_refused() {
 #[serial_test::serial]
 async fn a_whole_extensions_map_carrying_a_reserved_key_is_refused() {
     let app = AppState::new().await.unwrap();
-    let before = stored_rows();
-
+    // Read first: a read may itself write the stored map (a migration), and the refused write
+    // below must change nothing after it.
     let mut carrying_crew = configured_map();
+    let before = stored_rows();
     carrying_crew.insert(
         "crew".to_string(),
         serde_json::to_value(ExtensionEntry {
