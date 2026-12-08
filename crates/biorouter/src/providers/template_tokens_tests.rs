@@ -136,7 +136,7 @@ fn profiled(inner: Arc<dyn Provider>) -> Arc<dyn Provider> {
         settings: BTreeMap::new(),
         configured_secrets: BTreeSet::new(),
     };
-    Arc::new(ProfiledProvider::new(inner, &profile))
+    Arc::new(ProfiledProvider::new(inner, &profile, "Test"))
 }
 
 fn recording(inner: Arc<dyn Provider>) -> Arc<dyn Provider> {

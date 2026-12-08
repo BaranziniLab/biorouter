@@ -248,6 +248,19 @@ fn current_value(config: &Config, key: &str) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
 }
 
+/// The current value of `key` for `target`: an account's (`openai@work`) own saved
+/// setting and never the global one, or the global value for a provider's main setup.
+pub(crate) fn target_value(config: &Config, target: &str, key: &str) -> Option<String> {
+    use crate::providers::provider_profiles::{get_profile, parse_profile_selector};
+    match parse_profile_selector(target) {
+        Ok(Some(_)) => get_profile(target)
+            .ok()
+            .and_then(|profile| profile.settings.get(key).cloned())
+            .filter(|text| !text.trim().is_empty()),
+        _ => current_value(config, key),
+    }
+}
+
 /// The regional host an AWS provider signs requests for, when no endpoint
 /// override names one.
 fn aws_regional_host(provider: &str, config: &Config, keys: &[ResolvedKey]) -> Option<String> {
@@ -255,8 +268,8 @@ fn aws_regional_host(provider: &str, config: &Config, keys: &[ResolvedKey]) -> O
         .iter()
         .find(|key| key.name == "AWS_REGION")
         .and_then(|key| key.current.clone().or(key.declared_default.clone()))?;
-    let profile = current_value(config, "AWS_PROFILE");
-    let service = match provider {
+    let profile = target_value(config, provider, "AWS_PROFILE");
+    let service = match crate::providers::provider_profiles::canonical_provider_name(provider) {
         "sagemaker_tgi" => format!("runtime.sagemaker.{region}.amazonaws.com"),
         _ => format!("bedrock-runtime.{region}.amazonaws.com"),
     };
@@ -398,7 +411,7 @@ pub fn describe_among(
         .map(|declared| ResolvedKey {
             name: declared.name.clone(),
             declared_default: declared.default.clone(),
-            current: current_value(config, &declared.name),
+            current: target_value(config, &metadata.name, &declared.name),
         })
         .collect();
     if let Some(versa) = versa_address(&metadata.name) {
@@ -415,16 +428,17 @@ pub fn describe_among(
         .filter(|declared| declared.secret)
         .map(|declared| declared.name.clone())
         .collect();
-    let host_override = match metadata.name.as_str() {
-        "aws_bedrock" | "sagemaker_tgi"
-            if !keys
-                .iter()
-                .any(|key| key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()) =>
-        {
-            aws_regional_host(&metadata.name, config, &keys)
-        }
-        _ => None,
-    };
+    let host_override =
+        match crate::providers::provider_profiles::canonical_provider_name(&metadata.name) {
+            "aws_bedrock" | "sagemaker_tgi"
+                if !keys.iter().any(|key| {
+                    key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()
+                }) =>
+            {
+                aws_regional_host(&metadata.name, config, &keys)
+            }
+            _ => None,
+        };
     judge(&keys, host_override, key_names, None)
 }
 

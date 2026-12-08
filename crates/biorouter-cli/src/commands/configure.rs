@@ -27,6 +27,7 @@ use biorouter::providers::provider_test::test_provider_configuration;
 // copy that used to live here had to be pinned to the provider's test cases.
 use biorouter::providers::coding_agent::catalog::{CatalogRead, CatalogReason, CatalogSource};
 use biorouter::providers::decision::chat::is_decision_chat_provider;
+use biorouter::providers::setup_fields::FieldPlace;
 use biorouter::providers::utils::is_ollama_cloud_model;
 use biorouter::providers::{create, providers, retry_operation, RetryConfig};
 use biorouter::session::SessionType;
@@ -1648,12 +1649,37 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
 
     // Configure required provider keys
     for key in &provider_meta.config_keys {
-        if !key.required {
+        if !key.required || key.place == Some(FieldPlace::Hidden) {
             continue;
         }
 
         // First check if the value is set via environment variable
         let from_env = std::env::var(&key.name).ok();
+
+        // Decision P-7: a required key with a default sits under Advanced, as in the
+        // desktop's first setup, so the dialog asks for the key only. With nothing
+        // saved, its default is kept as pressing Enter on the prefilled prompt did,
+        // and the optional settings below offer it for a change.
+        if let (Some(FieldPlace::Advanced), Some(default), None, false) = (
+            key.place,
+            key.default.as_ref(),
+            from_env.as_ref(),
+            key.oauth_flow,
+        ) {
+            let saved = if key.secret {
+                config.get_secret::<String>(&key.name).is_ok()
+            } else {
+                config.get_param::<String>(&key.name).is_ok()
+            };
+            if !saved {
+                typed.push(TypedSetting {
+                    name: key.name.clone(),
+                    secret: key.secret,
+                    value: default.clone(),
+                });
+            }
+            continue;
+        }
 
         match from_env {
             Some(env_value) => {
@@ -1753,7 +1779,8 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     let optional_keys: Vec<_> = provider_meta
         .config_keys
         .iter()
-        .filter(|k| !k.required)
+        .filter(|k| !k.required || (k.place == Some(FieldPlace::Advanced) && !k.oauth_flow))
+        .filter(|k| k.place != Some(FieldPlace::Hidden))
         .collect();
     if !optional_keys.is_empty() {
         let mut select = cliclack::multiselect(format!(
@@ -1798,6 +1825,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
                 }
                 input.interact()?
             };
+            typed.retain(|setting| setting.name != key.name);
             typed.push(TypedSetting {
                 name: key.name.clone(),
                 secret: key.secret,

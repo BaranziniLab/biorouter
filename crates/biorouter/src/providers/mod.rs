@@ -51,6 +51,7 @@ pub mod readiness;
 pub(crate) mod retry;
 #[cfg(feature = "aws-providers")]
 pub mod sagemaker_tgi;
+pub mod setup_fields;
 pub mod snowflake;
 #[cfg(test)]
 mod template_tokens_tests;
@@ -74,8 +75,9 @@ pub use destination_keys::is_destination_key;
 pub use factory::builtin_provider_metadata;
 pub(crate) use factory::create_from_persisted;
 pub use factory::{
-    create, create_from_saved_session, create_with_default_model, create_with_named_model,
-    provider_profile_metadata, providers, refresh_custom_providers,
+    create, create_account_candidate, create_from_saved_session, create_with_default_model,
+    create_with_named_model, name_main_account_notice, provider_profile_metadata, providers,
+    refresh_custom_providers,
 };
 pub use retry::{retry_operation, RetryConfig};
 

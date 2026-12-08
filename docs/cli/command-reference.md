@@ -185,6 +185,17 @@ Credential fields are written to the configured credential store. Save profiles 
 and Biorouter configuration root the daemon runs under. The desktop and served settings use
 the same profile store, and the model picker shows profiles by their aliases.
 
+`models profile set` asks what the desktop's account dialog asks, from the same list of setup
+fields: the fields above the fold first, then the Advanced ones only if you choose to change them.
+It never asks for a field the first setup keeps out of the form, such as Versa API Azure's
+deployment name. A value equal to the provider's own default is not saved, so the account keeps
+following that default. `biorouter configure` places a provider's fields the same way: a
+required field that has a default is saved with it and offered among the optional settings.
+
+An AWS Bedrock account takes an AWS profile name and a region, like the first setup, or a Bedrock
+API key. The account signs only with that profile's own credentials, and refuses a profile whose
+`credential_source` is this computer's environment, container or instance identity.
+
 Update an existing alias to rotate a credential for that account. Give another account its own
 alias so both remain selectable and each chat keeps its account choice.
 
@@ -200,9 +211,37 @@ biorouter models profile login codex@personal
 biorouter models profile exec codex@personal -- --help
 ```
 
-Use `biorouter models profile remove <provider@alias>` to remove a profile. If a chat needs a
-removed profile, choose an account for the chat before continuing. Local model providers such
-as Ollama and Llama Server are selected by their provider and model names.
+Give an account a name to tell it apart in model pickers and in the chat ("Claude Code (Lab)",
+"Claude Opus 5.5 · Lab"). A new account can be created by its name alone: its alias is derived
+once from the name. `rename` changes only the name, so the alias, the account's chats and the
+default, worker and Crew task models that use it stay as they are. Naming a provider without an
+alias names its main account.
+
+```bash
+biorouter models profile set claude_code --name "Wet Lab"   # creates claude_code@wet-lab
+biorouter models profile set openai@work --name Work        # saves the account, then names it
+biorouter models profile rename claude_code@wet-lab "Lab 2"
+biorouter models profile rename claude_code Home            # names the main account
+```
+
+A name is 1 to 40 letters, digits, spaces, dots, hyphens or underscores, and is unique per
+provider with case folded: "You already have a Claude Code account named Lab." `list` shows each
+account's name beside its alias.
+
+Use `biorouter models profile remove <provider@alias>` to remove a profile. Removal is refused
+while the account is the default, worker or Crew task model; choose a different one first. A Claude
+Code or Codex account is signed out first, then its folder goes too; if the sign-out cannot finish,
+`remove <provider@alias> --anyway` removes it without signing out. If a
+chat needs a removed profile, choose an account for the chat before continuing. Local model
+providers such as Ollama and Llama Server are selected by their provider and model names.
+
+`logout <provider@alias>` signs a Claude Code or Codex account out with the vendor's own command,
+after checking that the CLI uses the account's folder. `logout` and `remove` refuse a bare
+`claude_code` or `codex`: the main account is yours to sign out. `list` shows each Claude Code and
+Codex account's sign-in state; the full address shows only at your own terminal.
+
+`set`, `rename`, `logout` and `remove` refuse to run in a chat's shell: change accounts yourself in
+a terminal on this computer. See [Several accounts](../providers/several-accounts.md).
 
 `models local` works on the shared model store directly, so it needs no running app or daemon.
 `local list` labels each downloaded model with the copy Llama Server would start from: the

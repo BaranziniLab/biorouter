@@ -11,6 +11,9 @@ export const modelStepCopy = {
   /** An install card whose name did not survive sanitising. */
   thisTool: 'this tool',
   signInTitle: (name: string) => `Sign in to ${name}`,
+  /** A stored account before its name is read: "Claude Code account lab". */
+  accountFallback: (cli: string, account: string) =>
+    `${cli} account ${account.slice(account.indexOf('@') + 1)}`,
   /** Under an install card whose button runs here. */
   runsHere: 'Runs on this computer.',
   /** Behind the install title's info icon. */

@@ -398,6 +398,7 @@ import { fetchRegistryWithLastGood } from './utils/registryCache';
 import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
+import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
 import {
   diagnosticsArchiveBytes,
   diagnosticsArchiveFilename,
@@ -8177,6 +8178,136 @@ function disposeTerminalSession(sessionId: string) {
   return terminalSessions.release(sessionId);
 }
 
+/** What a terminal pane runs: the program, its argv under node-pty and piped, where, how big. */
+type TerminalPaneProgram = {
+  file: string;
+  ptyArgs: string[];
+  processArgs: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  cols: number;
+  rows: number;
+};
+
+/**
+ * Start a terminal pane's program and register it as `sessionId` for `owner`. This is the one
+ * place a pane's process starts: `terminal:create` runs the person's shell through it, and
+ * `terminal:sign-in` a Claude Code or Codex account's sign-in argv. node-pty when it loaded, else
+ * a piped child. `scripts/console-window-census.test.mjs` pins node-pty to this one call. Throws
+ * what the spawn throws, for the caller to answer.
+ */
+function startTerminalPane(
+  owner: Electron.WebContents,
+  sessionId: string,
+  pty: NodePtyModule | null,
+  program: TerminalPaneProgram
+): TerminalBackend {
+  const { cols, rows, cwd } = program;
+  let didExit = false;
+
+  const registerSession = (session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>) => {
+    const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
+    owner.once('destroyed', handleOwnerDestroyed);
+    terminalSessions.add(sessionId, {
+      ...session,
+      removeOwnerDestroyedListener: () => {
+        owner.removeListener('destroyed', handleOwnerDestroyed);
+      },
+    });
+  };
+  const sendData = (data: string) => {
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:data', { sessionId, data });
+    }
+  };
+  const sendExit = (exitCode: number | null, signal?: string | number | null) => {
+    if (didExit) return;
+    didExit = true;
+    const session = terminalSessions.forget(sessionId);
+    session?.removeOwnerDestroyedListener();
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:exit', {
+        sessionId,
+        exitCode,
+        signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
+      });
+    }
+  };
+
+  if (pty) {
+    const ptyProcess = pty.spawn(program.file, program.ptyArgs, {
+      cols,
+      cwd,
+      env: program.env,
+      name: 'xterm-256color',
+      rows,
+    });
+    const dataDisposer = ptyProcess.onData(sendData);
+    const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
+      dataDisposer.dispose();
+      exitDisposer.dispose();
+      sendExit(exitCode, signal);
+    });
+    registerSession({
+      backend: 'pty',
+      cwd,
+      ownerId: owner.id,
+      write: (data) => ptyProcess.write(data),
+      resize: (nextCols, nextRows) => {
+        ptyProcess.resize(
+          terminalSize(nextCols, cols, 24, 500),
+          terminalSize(nextRows, rows, 8, 200)
+        );
+      },
+      dispose: () => {
+        didExit = true;
+        dataDisposer.dispose();
+        exitDisposer.dispose();
+        ptyProcess.kill();
+      },
+    });
+    return 'pty';
+  }
+
+  const child = spawn(program.file, program.processArgs, {
+    cwd,
+    env: program.env,
+    stdio: 'pipe',
+    windowsHide: true,
+  });
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  const handleStdout = (data: string) => sendData(data);
+  const handleStderr = (data: string) => sendData(data);
+  const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
+  const handleError = (error: Error) => {
+    sendData(`\r\n${error.message}\r\n`);
+    sendExit(1, null);
+  };
+  child.stdout.on('data', handleStdout);
+  child.stderr.on('data', handleStderr);
+  child.on('close', handleClose);
+  child.on('error', handleError);
+  registerSession({
+    backend: 'process',
+    cwd,
+    ownerId: owner.id,
+    write: (data) => {
+      child.stdin.write(data);
+    },
+    resize: () => {},
+    dispose: () => {
+      didExit = true;
+      child.stdout.removeListener('data', handleStdout);
+      child.stderr.removeListener('data', handleStderr);
+      child.removeListener('close', handleClose);
+      child.removeListener('error', handleError);
+      child.kill();
+    },
+  });
+  return 'process';
+}
+
 // D-DROP: a file dropped or pasted into Crew is shared after ONE confirmation in a
 // native dialog. The rules (what is refused, what the dialog says, the re-checks)
 // live in `utils/crewSharePath.ts`; this is only the Electron and daemon wiring.
@@ -8512,7 +8643,6 @@ function registerCliInstallHandlers() {
     const { shellPath, ptyArgs, processArgs } = terminalShell();
     const sessionId = crypto.randomUUID();
     const owner = event.sender;
-    let didExit = false;
 
     // Loaded BEFORE the teardown registration, not inside the try below, so the
     // span from "this window's shells can be released" to "this session is in
@@ -8527,115 +8657,21 @@ function registerCliInstallHandlers() {
     // webContents, idempotently, so it survives the renderer being replaced.
     registerTerminalOwnerTeardown(owner);
 
-    const registerSession = (
-      session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>
-    ): void => {
-      const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
-      owner.once('destroyed', handleOwnerDestroyed);
-      terminalSessions.add(sessionId, {
-        ...session,
-        removeOwnerDestroyedListener: () => {
-          owner.removeListener('destroyed', handleOwnerDestroyed);
-        },
-      });
-    };
-
-    const sendData = (data: string) => {
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:data', { sessionId, data });
-      }
-    };
-    const sendExit = (exitCode: number | null, signal?: string | number | null) => {
-      if (didExit) return;
-      didExit = true;
-      const session = terminalSessions.forget(sessionId);
-      session?.removeOwnerDestroyedListener();
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:exit', {
-          sessionId,
-          exitCode,
-          signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
-        });
-      }
-    };
-
     try {
       const sessionLimit = maxTerminalSessionsPerOwner();
       if (terminalSessions.countForOwner(owner.id) >= sessionLimit) {
         return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
       }
-      if (pty) {
-        const ptyProcess = pty.spawn(shellPath, ptyArgs, {
-          cols,
-          cwd,
-          env: terminalEnv(),
-          name: 'xterm-256color',
-          rows,
-        });
-        const dataDisposer = ptyProcess.onData(sendData);
-        const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
-          dataDisposer.dispose();
-          exitDisposer.dispose();
-          sendExit(exitCode, signal);
-        });
-        registerSession({
-          backend: 'pty',
-          cwd,
-          ownerId: owner.id,
-          write: (data) => ptyProcess.write(data),
-          resize: (nextCols, nextRows) => {
-            ptyProcess.resize(
-              terminalSize(nextCols, cols, 24, 500),
-              terminalSize(nextRows, rows, 8, 200)
-            );
-          },
-          dispose: () => {
-            didExit = true;
-            dataDisposer.dispose();
-            exitDisposer.dispose();
-            ptyProcess.kill();
-          },
-        });
-        return { success: true, sessionId, cwd, backend: 'pty' as const };
-      }
-
-      const child = spawn(shellPath, processArgs, {
+      const backend = startTerminalPane(owner, sessionId, pty, {
+        file: shellPath,
+        ptyArgs,
+        processArgs,
         cwd,
         env: terminalEnv(),
-        stdio: 'pipe',
-        windowsHide: true,
+        cols,
+        rows,
       });
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      const handleStdout = (data: string) => sendData(data);
-      const handleStderr = (data: string) => sendData(data);
-      const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
-      const handleError = (error: Error) => {
-        sendData(`\r\n${error.message}\r\n`);
-        sendExit(1, null);
-      };
-      child.stdout.on('data', handleStdout);
-      child.stderr.on('data', handleStderr);
-      child.on('close', handleClose);
-      child.on('error', handleError);
-      registerSession({
-        backend: 'process',
-        cwd,
-        ownerId: owner.id,
-        write: (data) => {
-          child.stdin.write(data);
-        },
-        resize: () => {},
-        dispose: () => {
-          didExit = true;
-          child.stdout.removeListener('data', handleStdout);
-          child.stderr.removeListener('data', handleStderr);
-          child.removeListener('close', handleClose);
-          child.removeListener('error', handleError);
-          child.kill();
-        },
-      });
-      return { success: true, sessionId, cwd, backend: 'process' as const };
+      return { success: true, sessionId, cwd, backend };
     } catch (error) {
       return { success: false, error: (error as Error).message };
     }
@@ -8671,6 +8707,71 @@ function registerCliInstallHandlers() {
     disposeTerminalSession(sessionId);
     return { success: true };
   });
+
+  // Provider accounts: sign a Claude Code or Codex account in. The renderer sends the account id
+  // and nothing else. Main checks it against the selector rule, builds the argv from its own
+  // bundled `biorouter` (never one on PATH), and starts a pane whose program is that argv, with no
+  // shell, in the home folder. `utils/accountSignIn.ts` holds the rules.
+  const accountSignInLaunch = (account: unknown) => {
+    if (!isSignInAccount(account)) return null;
+    let cli: string;
+    try {
+      cli = getBiorouterCliBinaryPath(app);
+    } catch {
+      return null;
+    }
+    return signInLaunch(cli, account, {
+      home: os.homedir(),
+      terminalEnv: terminalEnv(),
+      pathRoot: process.env.BIOROUTER_PATH_ROOT,
+      platform: process.platform,
+    });
+  };
+
+  // The line the card shows before the click, and whether Sign in can work in this copy.
+  ipcMain.handle('terminal:sign-in-line', async (_event, account: unknown) => {
+    const launch = accountSignInLaunch(account);
+    return launch ? { available: true, line: launch.line } : { available: false };
+  });
+
+  ipcMain.handle(
+    'terminal:sign-in',
+    async (event, account: unknown, options?: { cols?: number; rows?: number }) => {
+      if (!isSignInAccount(account))
+        return { success: false, error: 'That is not a Claude Code or Codex account.' };
+      const launch = accountSignInLaunch(account);
+      if (!launch)
+        return {
+          success: false,
+          error: 'This copy of Biorouter has no command-line app to sign in with.',
+        };
+      const owner = event.sender;
+      const cols = terminalSize(options?.cols, 80, 24, 500);
+      const rows = terminalSize(options?.rows, 18, 8, 200);
+      const sessionId = crypto.randomUUID();
+      // Loaded before the teardown registration, as `terminal:create` does, so nothing awaits
+      // between "this window's panes can be released" and "this pane is registered".
+      const pty = await loadNodePty();
+      registerTerminalOwnerTeardown(owner);
+      const sessionLimit = maxTerminalSessionsPerOwner();
+      if (terminalSessions.countForOwner(owner.id) >= sessionLimit)
+        return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
+      try {
+        const backend = startTerminalPane(owner, sessionId, pty, {
+          file: launch.file,
+          ptyArgs: launch.args,
+          processArgs: launch.args,
+          cwd: launch.cwd,
+          env: launch.env,
+          cols,
+          rows,
+        });
+        return { success: true, sessionId, cwd: launch.cwd, backend, line: launch.line };
+      } catch (error) {
+        return { success: false, error: (error as Error).message };
+      }
+    }
+  );
 
   // Launch the installed CLI in the user's terminal app. Assumes `biorouter`
   // is already on PATH (the renderer checks `cli:status` first and offers the

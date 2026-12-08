@@ -52,6 +52,7 @@
 //! tools, over MCP, executed by BioRouter's dispatcher — so every existing gate
 //! still fires on them. See [`super::coding_agent::bridge`] once that lands.
 
+pub mod accounts;
 pub mod appserver;
 pub mod bridge;
 pub mod bridge_http;

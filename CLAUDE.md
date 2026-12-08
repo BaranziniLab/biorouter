@@ -1138,6 +1138,18 @@ compliance page is required reading before research data goes near either.
   app. A chat asks through `models__change install` / `sign_in`, which park a `ModelStep` card
   (`routes/models_tools/steps.rs`) that holds no input and can only be dismissed; the daemon
   probes for the tool and withdraws the card. The sign-in stays the person's, in their terminal.
+- ⚠ **A stored account (`claude_code@lab`) signs in from the app; the main account never does**
+  (provider accounts, P-1). **Sign in** sends main ONLY the account id over `terminal:sign-in`
+  (`utils/accountSignIn.ts`); main checks it against the selector rule, builds the argv from its
+  own bundled `biorouter` (`models profile login <id>`, no `PATH` fallback) and starts it in a pty
+  with no shell, cwd the home folder. Never route it through `runInTerminal`, which types a string
+  into whatever a pane runs, and never let a step card or a daemon reply carry a command that
+  runs. Sign-out and removal go through `coding_agent/accounts.rs` alone (route, chat action and
+  CLI), refuse a bare `claude_code`/`codex` from every door, and prove the folder first (Claude's
+  `configDirectory`, Codex's empty-home `login status`) so a CLI that ignores the folder cannot
+  sign out the person's own login. A full address reaches only a caller with the user-action
+  proof (`reduce_address`); everyone else gets the hint. Guide:
+  [`docs/providers/several-accounts.md`](docs/providers/several-accounts.md).
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with

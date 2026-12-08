@@ -66,6 +66,9 @@ Model setup lets you see and set up the person's models from this chat.
 - After switch_chat, finish your reply; the new model answers the next message.
 - install and sign_in open a step card: the person runs the install with a click, or signs in in their own terminal. Never run an installer or a sign-in command yourself.
 - To update an installed Claude Code or Codex CLI, use extensionmanager__update_coding_agent_cli.
+- To add a second account, call add_account.
+- Sign-in happens on the vendor's page, in the person's browser.
+- Never ask for a key in chat.
 - If models__change is not offered, say where setup works: the Models page in the Biorouter app (or in this browser when Biorouter runs in one), or biorouter models setup <provider> in a terminal.";
 
 /// Which of Model setup's tools a chat that holds its own client is offered, sampled once by
@@ -555,6 +558,8 @@ mod tests {
         let instructions = info.instructions.as_deref().unwrap();
         assert!(instructions.contains("Never ask the person to paste a key"));
         assert!(instructions.contains("One card at a time"));
+        assert!(instructions.contains("To add a second account, call add_account."));
+        assert!(instructions.contains("Never ask for a key in chat."));
         assert_eq!(info.server_info.title.as_deref(), Some(LABEL));
         let names: Vec<_> = ModelsTool::ALL
             .map(tool_definition)

@@ -716,6 +716,22 @@ const REGISTRY: &[Guard] = &[
                        MODULE's name. The Models routes name no chat; they resolve the caller \
                        with `http_caller` and ask `model_details_standing`, each its own row",
             },
+            Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::http_caller`: the MODULE's name. The \
+                       account routes name no chat; `http_caller` and `model_details_standing` \
+                       are each their own row",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::http_caller`: the MODULE's name. The \
+                       setup fields route names no chat; `http_caller` and \
+                       `model_details_standing` are each their own row",
+            },
         ],
     },
     Guard {
@@ -963,6 +979,23 @@ const REGISTRY: &[Guard] = &[
                        once to ask `model_details_standing`: private rows and job details are \
                        reduced, and a private target refused, for a caller without it. The \
                        import names the function once",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`GET /config/provider_profiles`, resolving the caller once for the whole \
+                       list to ask `model_details_standing`: a private provider's account \
+                       settings are withheld from a caller without it. The import names the \
+                       function once",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`GET /config/setup_fields/{target}`, resolving the caller once to ask \
+                       `model_details_standing`: a private provider's saved values are reduced \
+                       for a caller without it. The import names the function once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/knowledge.rs",
@@ -1472,14 +1505,32 @@ const REGISTRY: &[Guard] = &[
                   proof, a private provider stated in `X-Caller-Provider`, or a `serve` \
                   daemon's Private operator tier (SD-10)",
         status: Status::Wired,
-        sites: &[Site {
-            file: "crates/biorouter-server/src/routes/models.rs",
-            counts: c(1, 0, 0),
-            kind: SiteKind::Guard,
-            what: "`standing`, which every Models route asks once: reduced rows and job views \
-                   (`reduce_for`, `reduce_job`), Check all leaving private rows out, and the \
-                   refusal of a private target to start or cancel",
-        }],
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`standing`, which every Models route asks once: reduced rows and job \
+                       views (`reduce_for`, `reduce_job`), Check all leaving private rows out, \
+                       and the refusal of a private target to start or cancel",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The account list: a private provider's account settings (its address \
+                       among them) are cleared and the row marked reduced for a caller without \
+                       private standing; names, the person's own labels, stay",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The setup form of a private provider or account: its saved values are \
+                       left out for a caller without private standing, the same reduction the \
+                       Models routes make",
+            },
+        ],
     },
     Guard {
         ident: "lists_dictionary_entry",

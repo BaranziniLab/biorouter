@@ -2,6 +2,44 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import InstitutionalSetupCard from './InstitutionalSetupCard';
 import { institutionalCopy } from './copy';
+import type { ProviderDetails } from '../../api';
+
+/**
+ * The two Versa rows as the daemon serves them: the setup fields (`providers/setup_fields.rs`)
+ * carry the endpoint and version defaults, taken from the provider modules' own constants.
+ */
+const versaRow = (name: string, keys: Array<[string, boolean, string | null]>) =>
+  ({
+    name,
+    is_configured: false,
+    provider_type: 'Builtin',
+    metadata: {
+      name,
+      display_name: name,
+      description: '',
+      default_model: '',
+      known_models: [],
+      model_doc_link: '',
+      config_keys: keys.map(([key, secret, value]) => ({
+        name: key,
+        required: value === null,
+        secret,
+        default: value,
+        place: value === null ? 'main' : 'advanced',
+      })),
+    },
+  }) as unknown as ProviderDetails;
+const VERSA_AZURE = versaRow('versa_azure', [
+  ['VERSA_AZURE_API_KEY', true, null],
+  ['VERSA_AZURE_ENDPOINT', false, 'https://unified-api.ucsf.edu/general'],
+  ['VERSA_AZURE_API_VERSION', false, '2025-01-01-preview'],
+]);
+const VERSA_BEDROCK = versaRow('versa_bedrock', [
+  ['VERSA_BEDROCK_ACCESS_KEY_ID', true, null],
+  ['VERSA_BEDROCK_SECRET_ACCESS_KEY', true, null],
+  ['VERSA_BEDROCK_ENDPOINT', false, 'https://unified-api.ucsf.edu/general/awsai'],
+  ['VERSA_BEDROCK_REGION', false, 'us-west-2'],
+]);
 
 const mockUpsert = vi.fn();
 const mockCheckProvider = vi.fn();
@@ -24,7 +62,7 @@ const PUBLIC_AZURE_KEYS = [
 /** Types a key, optionally edits Advanced, and waits for the connect to finish. */
 async function connectVersaAzure(advanced: { endpoint?: string; apiVersion?: string } = {}) {
   const onSuccess = vi.fn();
-  render(<InstitutionalSetupCard flavor="azure" onSuccess={onSuccess} />);
+  render(<InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={onSuccess} />);
   fireEvent.change(screen.getByLabelText(/API Key/i), { target: { value: 'a-key' } });
   if (advanced.endpoint !== undefined || advanced.apiVersion !== undefined) {
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
@@ -46,7 +84,9 @@ async function connectVersaAzure(advanced: { endpoint?: string; apiVersion?: str
 
 async function connectVersaBedrock() {
   const onSuccess = vi.fn();
-  render(<InstitutionalSetupCard flavor="bedrock" onSuccess={onSuccess} />);
+  render(
+    <InstitutionalSetupCard flavor="bedrock" provider={VERSA_BEDROCK} onSuccess={onSuccess} />
+  );
   fireEvent.change(screen.getByLabelText(/Access Key ID/i), { target: { value: 'an-id' } });
   fireEvent.change(screen.getByLabelText(/Secret Access Key/i), { target: { value: 'a-secret' } });
   fireEvent.click(screen.getByRole('button', { name: institutionalCopy.connect }));
@@ -112,7 +152,7 @@ describe('InstitutionalSetupCard', () => {
   });
 
   it('offers the endpoint and API version in Advanced, and no deployment', () => {
-    render(<InstitutionalSetupCard flavor="azure" onSuccess={vi.fn()} />);
+    render(<InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
     // Fields named in words; the config key each one writes is the label's InfoTip, so a screen
     // reader still hears it when it reaches the field.
@@ -169,7 +209,7 @@ describe('InstitutionalSetupCard', () => {
       'Versa API Azure rejected these credentials: Invalid client id or secret'
     );
     const onSuccess = vi.fn();
-    render(<InstitutionalSetupCard flavor="azure" onSuccess={onSuccess} />);
+    render(<InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={onSuccess} />);
     fireEvent.change(screen.getByLabelText(/API Key/i), { target: { value: 'a-key' } });
     fireEvent.click(screen.getByRole('button', { name: institutionalCopy.connect }));
     expect(
@@ -184,7 +224,9 @@ describe('InstitutionalSetupCard', () => {
   // FR-R1-6 / FR-S-6: the row that opens this form is the gateway, so the form has no switch of
   // its own; and the button kept only a spinner while it worked, losing its name and its width.
   it('sets up the gateway its row names, with no gateway switch of its own', () => {
-    render(<InstitutionalSetupCard flavor="bedrock" onSuccess={vi.fn()} />);
+    render(
+      <InstitutionalSetupCard flavor="bedrock" provider={VERSA_BEDROCK} onSuccess={vi.fn()} />
+    );
     expect(screen.queryByRole('radiogroup')).toBeNull();
     expect(screen.getByLabelText(institutionalCopy.accessKeyId)).toBeInTheDocument();
     expect(screen.queryByLabelText(institutionalCopy.apiKey)).toBeNull();
@@ -194,7 +236,9 @@ describe('InstitutionalSetupCard', () => {
   // a muddy brown in dark) beside Public's grey "Detect provider". The same rule now: secondary
   // until it can act, coral once the keys it needs are in.
   it('keeps Connect secondary until both Bedrock keys are in', () => {
-    render(<InstitutionalSetupCard flavor="bedrock" onSuccess={vi.fn()} />);
+    render(
+      <InstitutionalSetupCard flavor="bedrock" provider={VERSA_BEDROCK} onSuccess={vi.fn()} />
+    );
     const connect = screen.getByRole('button', { name: institutionalCopy.connect });
     expect(connect).toBeDisabled();
     expect(connect.className).not.toContain('bg-background-accent');
@@ -212,7 +256,7 @@ describe('InstitutionalSetupCard', () => {
   });
 
   it('keeps Connect secondary until the Azure key is in', () => {
-    render(<InstitutionalSetupCard flavor="azure" onSuccess={vi.fn()} />);
+    render(<InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={vi.fn()} />);
     const connect = screen.getByRole('button', { name: institutionalCopy.connect });
     expect(connect.className).not.toContain('bg-background-accent');
     fireEvent.change(screen.getByLabelText(/API Key/i), { target: { value: 'a-key' } });
@@ -222,7 +266,7 @@ describe('InstitutionalSetupCard', () => {
   it('keeps its words while it connects', async () => {
     let settle!: () => void;
     mockCheckProvider.mockReturnValueOnce(new Promise<void>((resolve) => (settle = resolve)));
-    render(<InstitutionalSetupCard flavor="azure" onSuccess={vi.fn()} />);
+    render(<InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/API Key/i), { target: { value: 'a-key' } });
     fireEvent.click(screen.getByRole('button', { name: institutionalCopy.connect }));
     const busy = await screen.findByRole('button', { name: institutionalCopy.connecting });
@@ -250,13 +294,17 @@ describe('InstitutionalSetupCard: machine strings are not spellchecked (V4-R7-5)
   }
 
   it('leaves the Azure endpoint and API version alone', () => {
-    const { container } = render(<InstitutionalSetupCard flavor="azure" onSuccess={vi.fn()} />);
+    const { container } = render(
+      <InstitutionalSetupCard flavor="azure" provider={VERSA_AZURE} onSuccess={vi.fn()} />
+    );
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
     expectEveryAdvancedFieldIsMachine(container, 2);
   });
 
   it('leaves the Bedrock endpoint and region alone', () => {
-    const { container } = render(<InstitutionalSetupCard flavor="bedrock" onSuccess={vi.fn()} />);
+    const { container } = render(
+      <InstitutionalSetupCard flavor="bedrock" provider={VERSA_BEDROCK} onSuccess={vi.fn()} />
+    );
     fireEvent.click(screen.getByRole('button', { name: /Advanced/i }));
     expectEveryAdvancedFieldIsMachine(container, 2);
   });

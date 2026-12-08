@@ -1087,6 +1087,14 @@ export type CheckModelResponse = {
 
 export type CheckProviderRequest = {
     /**
+     * `"new"` checks `candidate` as a new account of `provider`, which is not saved
+     * yet. A candidate for an existing account names it as `provider` instead
+     * (`openai@work`). Either way the check runs in the account's sealed candidate
+     * scope, so a field left empty reads the account's own default and the key goes
+     * only to the address the form shows, never the first account's.
+     */
+    account?: string | null;
+    /**
      * W2-PRV-2. Values to check BEFORE they are saved: keys this provider
      * declares, applied as task-local overrides for the check only
      * (`with_config_overrides`, the mechanism provider auto-detection uses).
@@ -1159,6 +1167,52 @@ export type ClaimSkillNoticesRequest = {
 };
 
 export type ClusterMode = 'public' | 'private';
+
+/**
+ * One account's row. `address` and `folder` are the person's only:
+ * [`crate::model_setup::reduce_address`] drops them for everyone else.
+ */
+export type CodingAgentAccount = {
+    /**
+     * `provider@slug`, or the bare provider id for the main account.
+     */
+    account: string;
+    address?: string | null;
+    checkedAt?: string | null;
+    detail?: string | null;
+    /**
+     * "Claude Code (Lab)", or "Claude Code" for an unnamed main account.
+     */
+    displayName: string;
+    folder?: string | null;
+    /**
+     * The first character and the domain of the address (P-4).
+     */
+    hint?: string | null;
+    /**
+     * The command a person runs to sign this account in.
+     */
+    loginCommand: string;
+    main: boolean;
+    name?: string | null;
+    plan?: string | null;
+    provider: string;
+    /**
+     * The display name of another account signed in to the same vendor
+     * account (P-11), told from the full addresses inside the daemon.
+     */
+    sameAccountAs?: string | null;
+    state: CodingAgentAccountState;
+};
+
+/**
+ * What one account's folder holds, as a word the interface and a model read.
+ */
+export type CodingAgentAccountState = 'not_checked' | 'not_installed' | 'not_signed_in' | 'signed_in' | 'signed_in_api_key' | 'unknown';
+
+export type CodingAgentAccountsResponse = {
+    accounts: Array<CodingAgentAccount>;
+};
 
 /**
  * Which vendor CLI. Kept as an enum rather than a string so the match arms that
@@ -1241,6 +1295,11 @@ export type ConfigKey = {
      * When true, the provider's configure_oauth() method will be called instead of prompting for manual input
      */
     oauth_flow: boolean;
+    place?: FieldPlace | null;
+    /**
+     * A hint shown in an empty field and never saved, from `setup_fields`.
+     */
+    placeholder?: string | null;
     /**
      * Whether this key is required for the provider to function
      */
@@ -4110,6 +4169,16 @@ export type ExtensionResponse = {
 };
 
 /**
+ * What a field holds, which decides how it is shown.
+ */
+export type FieldKind = 'secret' | 'address' | 'setting';
+
+/**
+ * Where a field sits in the form.
+ */
+export type FieldPlace = 'main' | 'advanced' | 'hidden';
+
+/**
  * A file selection the person made, as `POST /crew/files` and its confirm route answer it:
  * the capability a transfer is started with, and what was chosen.
  */
@@ -6122,6 +6191,12 @@ export type ModelStepRequest = {
     requiresSudo: boolean;
     target: ModelInstallTarget;
 } | {
+    /**
+     * A stored account (`claude_code@lab`), for a sign-in into that account's own
+     * folder. `None` is the main account. Never run: the app builds the command from
+     * this id itself, after checking it is an account id.
+     */
+    account?: string | null;
     agent: ModelSignInAgent;
     kind: 'signIn';
 };
@@ -7175,6 +7250,12 @@ export type ProviderCardLine = {
 };
 
 export type ProviderDetails = {
+    /**
+     * The name the person gave this account ("Lab"), or its main account (decision P-10).
+     * `None` for an unnamed main account. An unnamed stored account reads its alias. The chip
+     * and the chat header append it (" · Lab"), so two accounts on one model read apart.
+     */
+    account_name?: string | null;
     affiliation?: ProviderAffiliation | null;
     is_configured: boolean;
     metadata: ProviderMetadata;
@@ -7295,8 +7376,21 @@ export type ProviderMetadata = {
 
 export type ProviderProfile = {
     alias: string;
+    /**
+     * How many saved chats are on this account, for the line a removal's confirmation shows
+     * ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
+     */
+    chats: number;
     configured_secrets: Array<string>;
+    /**
+     * The name the person gave the account ("Lab"), if any. Shown instead of the alias.
+     */
+    name?: string | null;
     provider: string;
+    /**
+     * The settings are withheld: a private account read without private standing.
+     */
+    reduced: boolean;
     selector: string;
     settings: {
         [key: string]: string;
@@ -7310,6 +7404,12 @@ export type ProviderProfileProvider = {
 };
 
 export type ProviderProfiles = {
+    /**
+     * Main accounts the person named (decision P-10), by provider id: `{"claude_code": "Home"}`.
+     */
+    main_names: {
+        [key: string]: string;
+    };
     profiles: Array<ProviderProfile>;
     providers: Array<ProviderProfileProvider>;
 };
@@ -7621,6 +7721,14 @@ export type RemovedPackage = PackageSummary & {
 export type Rename = {
     from: string;
     to: string;
+};
+
+/**
+ * Rename an account (`provider@alias`) or name a provider's main account (its provider id).
+ */
+export type RenameProviderAccount = {
+    name: string;
+    target: string;
 };
 
 export type ResetCategory = 'applications' | 'knowledge' | 'skills' | 'extensions' | 'schedules' | 'workflows' | 'history';
@@ -8903,6 +9011,56 @@ export type SetupError = {
 };
 
 /**
+ * One field of a provider's setup.
+ */
+export type SetupField = {
+    /**
+     * Filled in as a value, not a placeholder.
+     */
+    default?: string | null;
+    key: string;
+    kind: FieldKind;
+    place: FieldPlace;
+    /**
+     * A hint only, never saved.
+     */
+    placeholder?: string | null;
+    required: boolean;
+    /**
+     * The provider builds the same request with the key unset as with its default, so
+     * an account leaves the default implicit (decision P-3).
+     */
+    runtime_default: boolean;
+};
+
+/**
+ * What `GET /config/setup_fields/{target}` answers.
+ */
+export type SetupFieldsResponse = {
+    /**
+     * Whether the target is an account (saved or new) rather than the main setup.
+     */
+    account: boolean;
+    /**
+     * The documented line for a field a second account asks differently.
+     */
+    difference?: string | null;
+    /**
+     * The fields, in order, Hidden ones left out: they are sealed, never asked.
+     */
+    fields: Array<TargetSetupField>;
+    /**
+     * The provider the target belongs to.
+     */
+    provider: string;
+    /**
+     * Values withheld: a private target read without private standing.
+     */
+    reduced: boolean;
+    target: string;
+};
+
+/**
  * The account's Crew program, as the check found it.
  */
 export type SetupInstalled = {
@@ -9975,6 +10133,21 @@ export type TargetProgress = {
     target: CheckTarget;
 };
 
+/**
+ * One setup field and the target's own value for it.
+ */
+export type TargetSetupField = {
+    field: SetupField;
+    /**
+     * For a secret: whether one is saved for this target.
+     */
+    saved: boolean;
+    /**
+     * The current value of a setting or address; never a secret's.
+     */
+    value?: string | null;
+};
+
 export type TextContent = {
     _meta?: {
         [key: string]: unknown;
@@ -10369,8 +10542,13 @@ export type UpsertPermissionsQuery = {
     tool_permissions: Array<ToolPermission>;
 };
 
+/**
+ * Save an account. A new account the person named is sent with `name` and no `alias`: its
+ * alias is derived once from the name. An existing account is sent with its `alias`.
+ */
 export type UpsertProviderProfile = {
-    alias: string;
+    alias?: string | null;
+    name?: string | null;
     provider: string;
     values: {
         [key: string]: string;
@@ -11999,6 +12177,50 @@ export type CatalogRevisionResponses = {
 
 export type CatalogRevisionResponse = CatalogRevisionResponses[keyof CatalogRevisionResponses];
 
+export type CodingAgentAccountsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/coding_agents/accounts';
+};
+
+export type CodingAgentAccountsResponses = {
+    /**
+     * Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds
+     */
+    200: CodingAgentAccountsResponse;
+};
+
+export type CodingAgentAccountsResponse2 = CodingAgentAccountsResponses[keyof CodingAgentAccountsResponses];
+
+export type CodingAgentAccountStatusData = {
+    body?: never;
+    path: {
+        /**
+         * A stored account (`claude_code@lab`), or a main account's provider id
+         */
+        account: string;
+    };
+    query?: never;
+    url: '/coding_agents/accounts/{account}/status';
+};
+
+export type CodingAgentAccountStatusErrors = {
+    /**
+     * Not a Claude Code or Codex account
+     */
+    404: unknown;
+};
+
+export type CodingAgentAccountStatusResponses = {
+    /**
+     * That one account's state, read now (a reading under two seconds old is reused)
+     */
+    200: CodingAgentAccount;
+};
+
+export type CodingAgentAccountStatusResponse = CodingAgentAccountStatusResponses[keyof CodingAgentAccountStatusResponses];
+
 export type CodingAgentsStatusData = {
     body?: never;
     path?: never;
@@ -12015,7 +12237,7 @@ export type CodingAgentsStatusData = {
 
 export type CodingAgentsStatusResponses = {
     /**
-     * Install and sign-in state for each coding-agent CLI
+     * Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint
      */
     200: CodingAgentStatusResponse;
 };
@@ -12539,7 +12761,7 @@ export type UpsertProviderProfileData = {
 
 export type UpsertProviderProfileErrors = {
     /**
-     * Invalid profile or field
+     * Invalid profile, name or field
      */
     400: string;
     /**
@@ -12547,7 +12769,7 @@ export type UpsertProviderProfileErrors = {
      */
     403: string;
     /**
-     * The profile changed during the update
+     * The profile changed during the update, or the name is taken
      */
     409: string;
 };
@@ -12563,6 +12785,43 @@ export type UpsertProviderProfileResponses = {
 
 export type UpsertProviderProfileResponse = UpsertProviderProfileResponses[keyof UpsertProviderProfileResponses];
 
+export type RenameProviderAccountData = {
+    body: RenameProviderAccount;
+    path?: never;
+    query?: never;
+    url: '/config/provider_profiles/rename';
+};
+
+export type RenameProviderAccountErrors = {
+    /**
+     * Not a name, or not an account
+     */
+    400: string;
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * The provider already has an account of that name
+     */
+    409: string;
+};
+
+export type RenameProviderAccountError = RenameProviderAccountErrors[keyof RenameProviderAccountErrors];
+
+export type RenameProviderAccountResponses = {
+    /**
+     * The account's name was saved
+     */
+    204: void;
+};
+
+export type RenameProviderAccountResponse = RenameProviderAccountResponses[keyof RenameProviderAccountResponses];
+
 export type DeleteProviderProfileData = {
     body?: never;
     path: {
@@ -12575,7 +12834,13 @@ export type DeleteProviderProfileData = {
          */
         alias: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Remove a Claude Code or Codex account without signing it out, after a removal that
+         * could not sign it out ("Remove anyway").
+         */
+        anyway?: boolean;
+    };
     url: '/config/provider_profiles/{provider}/{alias}';
 };
 
@@ -12589,21 +12854,71 @@ export type DeleteProviderProfileErrors = {
      */
     404: string;
     /**
-     * The profile is in use as the default
+     * The profile is the default, worker or Crew task model
      */
     409: string;
+    /**
+     * The account could not be signed out; it may be removed anyway
+     */
+    424: string;
 };
 
 export type DeleteProviderProfileError = DeleteProviderProfileErrors[keyof DeleteProviderProfileErrors];
 
 export type DeleteProviderProfileResponses = {
     /**
-     * Provider account removed
+     * Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name
      */
     204: void;
 };
 
 export type DeleteProviderProfileResponse = DeleteProviderProfileResponses[keyof DeleteProviderProfileResponses];
+
+export type SignOutProviderAccountData = {
+    body?: never;
+    path: {
+        /**
+         * `claude_code` or `codex`
+         */
+        provider: string;
+        /**
+         * Account alias
+         */
+        alias: string;
+    };
+    query?: never;
+    url: '/config/provider_profiles/{provider}/{alias}/sign_out';
+};
+
+export type SignOutProviderAccountErrors = {
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * A main account, which Biorouter never signs out
+     */
+    409: string;
+    /**
+     * The sign-out could not be confirmed
+     */
+    424: string;
+};
+
+export type SignOutProviderAccountError = SignOutProviderAccountErrors[keyof SignOutProviderAccountErrors];
+
+export type SignOutProviderAccountResponses = {
+    /**
+     * The account after the vendor's own sign-out ran under its folder
+     */
+    200: CodingAgentAccount;
+};
+
+export type SignOutProviderAccountResponse = SignOutProviderAccountResponses[keyof SignOutProviderAccountResponses];
 
 export type GetProviderSetupAccessData = {
     body?: never;
@@ -12776,6 +13091,45 @@ export type SetConfigProviderResponses = {
      */
     200: unknown;
 };
+
+export type GetSetupFieldsData = {
+    body?: never;
+    path: {
+        /**
+         * A provider id or an account id
+         */
+        target: string;
+    };
+    query?: {
+        /**
+         * `new` for a second account that is not saved yet.
+         */
+        account?: string | null;
+    };
+    url: '/config/setup_fields/{target}';
+};
+
+export type GetSetupFieldsErrors = {
+    /**
+     * The target cannot hold accounts
+     */
+    400: string;
+    /**
+     * Unknown provider or account
+     */
+    404: string;
+};
+
+export type GetSetupFieldsError = GetSetupFieldsErrors[keyof GetSetupFieldsErrors];
+
+export type GetSetupFieldsResponses = {
+    /**
+     * The target's setup fields and values
+     */
+    200: SetupFieldsResponse;
+};
+
+export type GetSetupFieldsResponse = GetSetupFieldsResponses[keyof GetSetupFieldsResponses];
 
 export type GetSlashCommandsData = {
     body?: never;

@@ -88,6 +88,11 @@ export function modelDisplayName(id: string): string {
 export interface ProviderNameEntry {
   name: string;
   metadata?: { display_name?: string | null } | null;
+  /**
+   * The account's name ("Lab"): the name a person gave a stored account (`claude_code@lab`), else
+   * its alias, or the name they gave a provider's main account. Absent for an unnamed main account.
+   */
+  account_name?: string | null;
 }
 
 /**
@@ -97,20 +102,52 @@ export interface ProviderNameEntry {
  * so the list helpers below name a provider without a request of their own.
  */
 let providerNames: ReadonlyMap<string, string> = new Map();
+/** Each account's name by its provider key, from the same list. */
+let accountNames: ReadonlyMap<string, string> = new Map();
 
 /** Remember the provider list's names, in place of the ones remembered before. */
 export function rememberProviderNames(providers: readonly ProviderNameEntry[]): void {
   const names = new Map<string, string>();
+  const accounts = new Map<string, string>();
   for (const provider of providers) {
     const name = provider.metadata?.display_name?.trim();
     if (provider.name && name) names.set(provider.name, name);
+    const account = provider.account_name?.trim();
+    if (provider.name && account) accounts.set(provider.name, account);
   }
   providerNames = names;
+  accountNames = accounts;
 }
 
 /** The provider's catalog name, or `null` while the provider list does not name it. */
 export function providerDisplayName(key: string | null | undefined): string | null {
   return key ? (providerNames.get(key) ?? null) : null;
+}
+
+/**
+ * The account a chat runs on, as the model chip and the chat header append it ("Opus 5.5 · Lab"),
+ * so two accounts on one model read apart. It is the name the person gave the account, else a
+ * stored account's alias (`claude_code@lab` reads "lab"), else the name they gave the provider's
+ * main account. An unnamed main account adds nothing: `null`.
+ *
+ * `providers` reads a list the caller holds; without one, the list remembered last.
+ */
+export function accountLabel(
+  provider: string | null | undefined,
+  providers?: readonly ProviderNameEntry[]
+): string | null {
+  if (!provider) return null;
+  const named = providers
+    ? providers.find((entry) => entry.name === provider)?.account_name?.trim()
+    : accountNames.get(provider);
+  if (named) return named;
+  const at = provider.indexOf('@');
+  return at > 0 && at < provider.length - 1 ? provider.slice(at + 1) : null;
+}
+
+/** A model's name with the account it runs on, when there is one: "Opus 5.5 · Lab". */
+export function withAccount(modelName: string, account: string | null | undefined): string {
+  return account ? `${modelName} · ${account}` : modelName;
 }
 
 /** One row of a list of models, as {@link distinguishModels} reads it. */

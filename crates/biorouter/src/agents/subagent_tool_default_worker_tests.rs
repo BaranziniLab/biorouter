@@ -314,6 +314,54 @@ async fn a_public_worker_under_a_private_chat_falls_back_to_the_chat_model() {
     assert!(note.contains("this chat is private"), "{note}");
 }
 
+/// DR-19 for an account: a Claude Code account is public like its provider, so
+/// as the default worker under a private chat its subagent runs on the chat's
+/// model, and the parent is told why. The CLI is an existing file, which the
+/// provider only looks up and never runs.
+#[tokio::test]
+async fn a_claude_code_account_as_worker_under_a_private_chat_falls_back() {
+    use crate::providers::provider_profiles;
+    let profile = provider_profiles::create_account(
+        "claude_code",
+        "Claude Code",
+        "Worker Fallback Lab",
+        &[],
+        Default::default(),
+    )
+    .expect("an account");
+    let account = profile.selector();
+    let cli = tempfile::NamedTempFile::new().unwrap();
+    let parent = local_private_chat();
+    let task_config = TaskConfig::new(
+        Arc::clone(&parent),
+        "parent-1",
+        std::path::Path::new("."),
+        vec![],
+    );
+    let mut config = overrides(Some((account.as_str(), "claude-opus-5-5")), OFF_BOX);
+    config.insert(
+        "CLAUDE_CODE_COMMAND".to_string(),
+        cli.path().display().to_string(),
+    );
+    let resolved = crate::config::with_config_overrides(
+        config,
+        resolve_child_privacy(task_config, &unnamed()),
+    )
+    .await;
+    provider_profiles::delete_profile(&account).unwrap();
+    let (child, privacy) = resolved.expect("the default never fails a spawn");
+    assert!(Arc::ptr_eq(&child.provider, &parent));
+    assert_eq!(
+        child.privacy_tier,
+        crate::privacy::SessionClassification::Private
+    );
+    let note = privacy.default_worker_note.expect("the parent is told");
+    assert!(
+        note.contains("that model is public and this chat is private"),
+        "{note}"
+    );
+}
+
 /// R4 for the default: a public chat's subagent never gains private reach
 /// through a private worker.
 #[tokio::test]
