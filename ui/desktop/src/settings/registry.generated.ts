@@ -1643,7 +1643,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'dictation.language': {
     area: 'dictation',
-    label: 'Language',
+    label: 'Dictation language',
     class: 'V',
     store: {
       kind: 'config',
@@ -1954,7 +1954,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'terminal.tool_output': {
     area: 'terminal',
-    label: 'Tool output shown',
+    label: 'Hide tool output below',
     class: 'C',
     store: {
       kind: 'config',

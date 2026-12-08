@@ -610,12 +610,16 @@ async fn a_persons_chat_reads_and_changes_through_the_host() {
         )
         .await;
         assert_eq!(reset.is_error, Some(false), "{}", text_of(&reset));
-        assert_eq!(
-            fx.config
-                .get_param::<String>("BIOROUTER_CLI_THEME")
-                .unwrap(),
-            "ansi"
+        // A reset removes the key, so the theme follows its default (L8).
+        assert!(
+            text_of(&reset).contains("Terminal theme: Light to ANSI"),
+            "{}",
+            text_of(&reset)
         );
+        assert!(fx
+            .config
+            .get_param::<String>("BIOROUTER_CLI_THEME")
+            .is_err());
 
         let undo = call(
             &client,
@@ -630,6 +634,96 @@ async fn a_persons_chat_reads_and_changes_through_the_host() {
             text_of(&undo).contains("no settings change"),
             "{}",
             text_of(&undo)
+        );
+    })
+    .await;
+}
+
+/// describe answers what it was asked however the model addressed it: an area's name sent as
+/// `id`, a setting's id sent as `area`, and a `query` with no `id` (L5). A key the registry
+/// leaves out says where it is changed, on every read (L7).
+#[tokio::test]
+async fn describe_answers_an_area_a_setting_or_a_search_from_any_param() {
+    let fx = host_fixture(true);
+    let (_dir, _manager, session, client) = persons_chat().await;
+    host::with_host_for_tests(Some(fx.host.clone()), async {
+        let area = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "describe",
+            json!({"id": "approvals"}),
+        )
+        .await;
+        assert_eq!(area.is_error, Some(false), "{}", text_of(&area));
+        assert!(
+            text_of(&area).contains("approvals.max_turns |"),
+            "{}",
+            text_of(&area)
+        );
+
+        let one = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "describe",
+            json!({"area": "approvals.max_turns"}),
+        )
+        .await;
+        assert_eq!(one.is_error, Some(false), "{}", text_of(&one));
+        assert!(text_of(&one).contains("Example: set"), "{}", text_of(&one));
+
+        let found = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "describe",
+            json!({"query": "dark mode"}),
+        )
+        .await;
+        assert_eq!(found.is_error, Some(false), "{}", text_of(&found));
+        assert!(
+            text_of(&found).contains("appearance.theme"),
+            "{}",
+            text_of(&found)
+        );
+
+        let models_place = "Change it in Models > Chat models.";
+        let left_out = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "describe",
+            json!({"id": "OLLAMA_HOST"}),
+        )
+        .await;
+        assert_eq!(left_out.is_error, Some(true));
+        assert!(
+            text_of(&left_out).ends_with(models_place),
+            "{}",
+            text_of(&left_out)
+        );
+        let got = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "get",
+            json!({"ids": ["OLLAMA_HOST"]}),
+        )
+        .await;
+        assert!(text_of(&got).ends_with(models_place), "{}", text_of(&got));
+        let searched = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "search",
+            json!({"query": "OLLAMA_HOST"}),
+        )
+        .await;
+        assert!(
+            text_of(&searched).starts_with("OLLAMA_HOST is not a chat setting ("),
+            "{}",
+            text_of(&searched)
         );
     })
     .await;

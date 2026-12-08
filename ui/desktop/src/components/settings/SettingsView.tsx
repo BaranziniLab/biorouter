@@ -29,6 +29,14 @@ export type SettingsViewOptions = {
 const HIGHLIGHT_MS = 1600;
 /** How long to wait for a deep-linked section that loads asynchronously before giving up. */
 const FIND_SECTION_MS = 2000;
+/**
+ * How long a deep-linked section is kept in view after the scroll while the sections above it
+ * finish loading (Privacy, Usage): each one that grows pushes the target down, and the Danger
+ * zone at the foot of the App tab used to land the person on Privacy instead (S5-6).
+ */
+const SETTLE_SECTION_MS = 1500;
+/** What the person does that hands the scroll back to them. */
+const TAKE_SCROLL_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
 const TABS: SettingsTab[] = ['models', 'chat', 'app'];
 
@@ -107,12 +115,52 @@ export default function SettingsView({
   // (and cleans up) the moment it clears `pendingSection`, which must not cancel the highlight's
   // own end.
   const highlight = useRef<{ target: HTMLElement; end: () => void } | null>(null);
+  // What stops keeping a deep-linked section in view; held outside the effect for the same reason.
+  const settle = useRef<(() => void) | null>(null);
   useEffect(
     () => () => {
       highlight.current?.end();
+      settle.current?.();
     },
     []
   );
+
+  /** Keep `section` at the top while the page above it is still growing: whenever the scroller's
+   *  height changes, scroll to it again, at once. The person's own wheel, touch, click or key
+   *  ends it, and so does the time limit. */
+  const keepInView = (section: HTMLElement) => {
+    settle.current?.();
+    const scroller = section.closest<HTMLElement>('[data-radix-scroll-area-viewport]');
+    if (!scroller) return;
+    let height = scroller.scrollHeight;
+    let frame = 0;
+    let stopped = false;
+    const started = performance.now();
+    const stop = () => {
+      stopped = true;
+      window.cancelAnimationFrame(frame);
+      for (const type of TAKE_SCROLL_EVENTS) window.removeEventListener(type, stop, true);
+      if (settle.current === stop) settle.current = null;
+    };
+    const check = () => {
+      // A frame already queued when the person took the scroll does nothing.
+      if (stopped) return;
+      if (scroller.scrollHeight !== height) {
+        height = scroller.scrollHeight;
+        section.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+      if (performance.now() - started < SETTLE_SECTION_MS) {
+        frame = window.requestAnimationFrame(check);
+      } else {
+        stop();
+      }
+    };
+    for (const type of TAKE_SCROLL_EVENTS) {
+      window.addEventListener(type, stop, { capture: true, passive: true });
+    }
+    frame = window.requestAnimationFrame(check);
+    settle.current = stop;
+  };
 
   /** Wash `target` (`.br-highlight`) until its animation ends, with a timer for a renderer that
    *  never runs one (and for reduced motion's hold, which ends on its own schedule). */
@@ -151,6 +199,7 @@ export default function SettingsView({
           block: 'start',
         });
         highlightRow(section.querySelector<HTMLElement>('.biorouter-settings-row') ?? section);
+        keepInView(section);
         setPendingSection(null);
         return;
       }
@@ -162,7 +211,7 @@ export default function SettingsView({
     };
     frame = window.requestAnimationFrame(find);
     return () => window.cancelAnimationFrame(frame);
-    // `highlightRow` reads only refs; a new pending section or tab is the trigger.
+    // `highlightRow` and `keepInView` read only refs; a new pending section or tab is the trigger.
   }, [pendingSection, activeTab]);
 
   useEffect(() => {

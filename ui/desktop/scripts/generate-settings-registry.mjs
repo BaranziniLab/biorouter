@@ -261,8 +261,13 @@ function valuesText(entry) {
         return 'a list of checks, each `shell` or `output_contains` (a command), or `file_exists`, `file_non_empty` or `json_schema` (a path)';
       }
       return `a list of ${type.item.replace('_', ' ')}s`;
-    case 'limit':
-      return `a limit in ${type.units.join(' or ')}${type.unlimited ? ', or unlimited' : ''}`;
+    case 'limit': {
+      // The shape `render.rs`'s `limit_shape` names: a bare number is no limit.
+      const examples = type.units
+        .map((unit) => (unit === 'dollars' ? '`{"dollars": 200}`' : '`{"tokens": 500000}`'))
+        .join(' or ');
+      return type.unlimited ? `${examples}, \`"unlimited"\`, or none` : `${examples}, or none`;
+    }
     default:
       return '';
   }
@@ -323,7 +328,10 @@ function approvalText(entry) {
     case 'delegated':
       return 'another tool';
     case 'refused':
-      return `refused: ${rule.reason}`;
+      // An environment read names its variable, as `policy.rs`'s `refusal_reason` does.
+      return entry.store.kind === 'env'
+        ? `refused: ${rule.reason} Set \`${entry.store.key}\` there.`
+        : `refused: ${rule.reason}`;
     case 'by_direction': {
       const loosen = rule.loosen === 'card_and_os_auth' ? 'approval and sign-in' : 'approval';
       const direction = rule.direction;

@@ -205,7 +205,7 @@ Area `dictation`: speech input.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `dictation.language` | **Language**. The language dictation listens for, as a language code. Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
+| `dictation.language` | **Dictation language**. The language dictation listens for, as a language code. Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
 | `dictation.microphone` | **Microphone**. Which microphone dictation records from, by the browser's device id; System default when unset. Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
 | `dictation.noise_reduction` | **Noise reduction**. Reduce background noise while recording. Models > Speech models. | `true`, `false` | off | the app's `biorouter:dictation-viewer` (`noiseReduction`) | V | direct |
 | `dictation.floating_button` | **Dictation button**. Show the microphone button in the composer. Models > Speech models. | `true`, `false` | on | the app's `biorouter:dictation-viewer` (`showButton`) | V | direct |
@@ -235,8 +235,8 @@ Area `usage`: spending limits.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > App > Usage. | a limit in dollars or tokens | none | the usage record | $ | needs approval |
-| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > App > Usage. | a limit in dollars or tokens | none | the usage record | $ | needs approval |
+| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
 
 ## Privacy
 
@@ -257,7 +257,7 @@ Area `this_chat`: effort, compaction, limit.
 |----|---------|--------|---------|-----------|-------|----------|
 | `this_chat.effort` | **Effort**. How hard this chat's model thinks. Deep raises the output budget and the cost. | `quick`, `normal`, `deep` | `normal` | the app's `biorouter.reasoningEffort.v2:session:{session}` | V | direct |
 | `this_chat.auto_compaction` | **This chat's auto-compaction**. Summarise this chat when its context is this full. 0 turns it off. | 0 to 99, 0 means off | `80` | the chat | V | direct |
-| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | a limit in dollars or tokens, or unlimited | none | the chat | $ | needs approval |
+| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | `{"dollars": 200}` or `{"tokens": 500000}`, `"unlimited"`, or none | none | the chat | $ | needs approval |
 
 ## Terminal
 
@@ -266,7 +266,7 @@ Area `terminal`: classic CLI.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `terminal.theme` | **Terminal theme**. The classic CLI's colours. | `light`, `dark`, `ansi` | `ansi` | `BIOROUTER_CLI_THEME` in `config.yaml` | C | direct |
-| `terminal.tool_output` | **Tool output shown**. The least important tool output the classic CLI prints: 0.8 high only, 0.2 medium, 0 all. | 0 to 1, priority | `0.5` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
+| `terminal.tool_output` | **Hide tool output below**. A floor: the classic CLI hides tool output ranked below it, so higher hides more. 0 shows all, 0.2 hides the least important, 0.8 shows only the most important. | 0 to 1, priority | `0` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
 | `terminal.show_cost` | **Cost line**. Print what each reply cost in the classic CLI. | `true`, `false` | off | `BIOROUTER_CLI_SHOW_COST` in `config.yaml` | C | direct |
 | `terminal.edit_mode` | **Edit mode**. The classic CLI's line editing keys. | `emacs`, `vi` | `emacs` | `EDIT_MODE` in `config.yaml` | C | direct |
 | `terminal.newline_key` | **Newline key**. The letter that, with Control, adds a new line in the terminal. | text, for example `j` | `j` | `BIOROUTER_CLI_NEWLINE_KEY` in `config.yaml` | C | direct |
@@ -274,10 +274,10 @@ Area `terminal`: classic CLI.
 | `terminal.debug` | **Debug output**. Print full tool output and details in the classic CLI. | `true`, `false` | off | `BIOROUTER_DEBUG` in `config.yaml` | C | direct |
 | `terminal.system_prompt_file` | **System prompt file**. A file whose text the classic CLI puts in front of Biorouter's instructions; you choose it. |  |  | `BIOROUTER_SYSTEM_PROMPT_FILE_PATH` in `config.yaml` | X | only the person |
 | `terminal.system_prompt_mode` | **System prompt file mode**. Whether the prompt file comes before Biorouter's instructions or replaces them. | `compose`, `replace` | `compose` | `BIOROUTER_SYSTEM_PROMPT_OVERRIDE_MODE` in `config.yaml` | X | toward `replace` needs approval |
-| `terminal.show_thinking` | **Show thinking**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.dictation_key` | **Terminal dictation key**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_KEY` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.dictation_device` | **Terminal microphone**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_DEVICE` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.classic` | **Classic CLI**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_CLASSIC` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
+| `terminal.show_thinking` | **Show thinking**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_SHOW_THINKING` there. |
+| `terminal.dictation_key` | **Terminal dictation key**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_KEY` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_KEY` there. |
+| `terminal.dictation_device` | **Terminal microphone**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_DEVICE` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_DEVICE` there. |
+| `terminal.classic` | **Classic CLI**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_CLASSIC` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_CLASSIC` there. |
 
 ## Advanced
 

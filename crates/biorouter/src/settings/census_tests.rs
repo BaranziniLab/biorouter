@@ -2541,3 +2541,274 @@ fn the_instruction_file_names_take_effect_at_the_next_turn() {
     );
     assert_eq!(entry.effect, Effect::NextTurn);
 }
+
+/// The spellings a values text names (`light, dark, system`; `on, off`; `0 to 1000 calls,
+/// 0 off`; `{"dollars": 200} or {"tokens": 500000}, "unlimited", or none`), read back out of
+/// the text itself, so a text that names a spelling the type refuses cannot ship.
+fn spellings_named_by(value_type: &ValueType, text: &str) -> Vec<Value> {
+    let words = |list: &str| -> Vec<Value> {
+        list.split(", ")
+            .map(|word| Value::String(word.to_string()))
+            .collect()
+    };
+    match value_type {
+        ValueType::Enum { .. } | ValueType::Bool { .. } => words(text),
+        ValueType::Keyed { .. } => words(text.strip_prefix("per key: ").unwrap_or(text)),
+        ValueType::Int { .. } | ValueType::Number { .. } | ValueType::Percent { .. } => {
+            let (range, zero) = match text.split_once(", 0 ") {
+                Some((range, meaning)) => (range, Some(meaning)),
+                None => (text, None),
+            };
+            let (min, max) = range.split_once(" to ").expect("a range reads min to max");
+            let mut named = vec![Value::String(min.into()), Value::String(max.into())];
+            if let Some(meaning) = zero {
+                named.push(Value::String(meaning.into()));
+            }
+            named
+        }
+        ValueType::Text { .. } => vec![Value::String(
+            text.strip_prefix("text like ").unwrap_or(text).into(),
+        )],
+        ValueType::Shortcut => vec![Value::String("none".into())],
+        ValueType::List { .. } => Vec::new(),
+        ValueType::Limit { .. } => {
+            static OBJECT: Lazy<Regex> =
+                Lazy::new(|| Regex::new(r"\{[^{}]*\}").expect("the object pattern"));
+            let mut named: Vec<Value> = OBJECT
+                .find_iter(text)
+                .map(|found| serde_json::from_str(found.as_str()).expect("the shape parses"))
+                .collect();
+            if text.contains("\"unlimited\"") {
+                named.push(Value::String("unlimited".into()));
+            }
+            named.push(Value::String("none".into()));
+            named
+        }
+    }
+}
+
+/// M1: every spelling the search and describe lines name for a value is one a change takes.
+/// "on, off" for a switch that stores `true` and `false`, and "0 off" for a number, were both
+/// refused before the change normalised them.
+#[test]
+fn every_value_the_values_text_names_is_accepted() {
+    let mut refused = Vec::new();
+    for entry in &registry().settings {
+        let Some(value_type) = entry.value_type.as_ref() else {
+            continue;
+        };
+        let Some(text) = super::render::values_text(entry) else {
+            continue;
+        };
+        let named = spellings_named_by(value_type, &text);
+        if named.is_empty() && !matches!(value_type, ValueType::List { .. }) {
+            refused.push(format!("{}: nothing read out of \"{text}\"", entry.id));
+        }
+        for spelling in named {
+            let value = value_type.normalize(&spelling);
+            if !value_type.accepts(&value) {
+                refused.push(format!(
+                    "{}: {spelling} (named by \"{text}\") is refused as {value}",
+                    entry.id
+                ));
+            }
+        }
+    }
+    assert!(
+        refused.is_empty(),
+        "values texts name spellings a change refuses:\n{}",
+        refused.join("\n")
+    );
+}
+
+/// M1: a spelling names exactly the value its canonical form names, so the tier a change gets
+/// never depends on how the model spelled it. Each switch word, each choice's label and folded
+/// value, each number with its unit and each limit written as words is checked through
+/// `tier_for` against the canonical value.
+#[test]
+fn a_spelling_never_moves_a_tier() {
+    use super::policy::{test_support, tier_for};
+    use super::registry::switch_words;
+    let registry = registry();
+    let stores = test_support::everything();
+    let process = test_support::process(&stores);
+    let mut moved = Vec::new();
+    for entry in registry.settings.iter().filter(|entry| entry.is_settable()) {
+        let Some(value_type) = entry.value_type.as_ref() else {
+            continue;
+        };
+        let key = matches!(value_type, ValueType::Keyed { .. }).then_some("developer__shell");
+        let pairs: Vec<(Value, Value)> = match value_type {
+            ValueType::Bool { on, off } => {
+                let (on_words, off_words) = switch_words(on, off);
+                on_words
+                    .into_iter()
+                    .map(|word| (Value::String(word.to_uppercase()), Value::Bool(true)))
+                    .chain(
+                        off_words
+                            .into_iter()
+                            .map(|word| (Value::String(word), Value::Bool(false))),
+                    )
+                    .collect()
+            }
+            ValueType::Enum { values } | ValueType::Keyed { values } => values
+                .iter()
+                .flat_map(|candidate| {
+                    let canonical = Value::String(candidate.value.clone());
+                    [
+                        (Value::String(candidate.label.clone()), canonical.clone()),
+                        (Value::String(candidate.value.to_uppercase()), canonical),
+                    ]
+                })
+                .collect(),
+            ValueType::Int { unit, example, .. } => vec![(
+                Value::String(format!("{example} {unit}")),
+                Value::from(*example),
+            )],
+            ValueType::Number { unit, example, .. } => vec![(
+                Value::String(format!("{example} {unit}")),
+                serde_json::json!(example),
+            )],
+            ValueType::Percent { example, .. } => vec![(
+                Value::String(format!("{example}%")),
+                serde_json::json!(example),
+            )],
+            ValueType::Limit { .. } => vec![
+                (
+                    Value::String("$200".into()),
+                    serde_json::json!({"dollars": 200}),
+                ),
+                (
+                    Value::String("200 USD".into()),
+                    serde_json::json!({"dollars": 200}),
+                ),
+                (
+                    Value::String("500,000 tokens".into()),
+                    serde_json::json!({"tokens": 500000}),
+                ),
+            ],
+            _ => Vec::new(),
+        };
+        let from = entry.default.clone().unwrap_or(Value::Null);
+        for (spelling, canonical) in pairs {
+            let value = value_type.normalize(&spelling);
+            let as_number = |value: &Value| value.as_f64();
+            let same = value == canonical
+                || (as_number(&value).is_some() && as_number(&value) == as_number(&canonical));
+            if !same {
+                moved.push(format!(
+                    "{}: {spelling} names {value}, not {canonical}",
+                    entry.id
+                ));
+                continue;
+            }
+            let spelled = tier_for(registry, entry, key, &from, &value, &process).tier;
+            let written = tier_for(registry, entry, key, &from, &canonical, &process).tier;
+            if spelled != written {
+                moved.push(format!(
+                    "{}: {spelling} is {spelled:?} where {canonical} is {written:?}",
+                    entry.id
+                ));
+            }
+        }
+    }
+    assert!(
+        moved.is_empty(),
+        "a spelling moves a value or a tier:\n{}",
+        moved.join("\n")
+    );
+}
+
+/// M1: a switch's own labels never name the other side ("Open" for on is not an off word), and
+/// a choice's labels and values name one value each, so folding a spelling is never a guess.
+#[test]
+fn every_spelling_names_one_value() {
+    use super::registry::switch_words;
+    let mut ambiguous = Vec::new();
+    for entry in &registry().settings {
+        match entry.value_type.as_ref() {
+            Some(ValueType::Bool { on, off }) => {
+                let (on_words, off_words) = switch_words(on, off);
+                for word in &on_words {
+                    if off_words.contains(word) {
+                        ambiguous.push(format!("{}: \"{word}\" is both on and off", entry.id));
+                    }
+                }
+            }
+            Some(ValueType::Enum { values } | ValueType::Keyed { values }) => {
+                let mut named: BTreeMap<String, &str> = BTreeMap::new();
+                for candidate in values {
+                    for word in [&candidate.value, &candidate.label] {
+                        let folded = word.to_lowercase();
+                        if let Some(other) = named.insert(folded.clone(), &candidate.value) {
+                            if other != candidate.value {
+                                ambiguous.push(format!(
+                                    "{}: \"{folded}\" names both {other} and {}",
+                                    entry.id, candidate.value
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        ambiguous.is_empty(),
+        "spellings that name two values:\n{}",
+        ambiguous.join("\n")
+    );
+}
+
+/// M5: a refusal for a setting read from the environment names its variable, on the tier's
+/// reason and on the approval line, whether or not the entry carries its own reason. The name
+/// is derived from the store in `policy::refusal_reason`, so no entry can leave it out.
+#[test]
+fn every_environment_refusal_names_its_variable() {
+    use super::policy::{refusal_reason, test_support, tier_for};
+    let registry = registry();
+    let stores = test_support::everything();
+    let process = test_support::process(&stores);
+    let mut silent = Vec::new();
+    for entry in &registry.settings {
+        let Store::Env { key } = &entry.store else {
+            continue;
+        };
+        let reason = refusal_reason(entry).unwrap_or_default();
+        if !reason.contains(key.as_str()) {
+            silent.push(format!("{}: the reason \"{reason}\" omits {key}", entry.id));
+        }
+        let decision = tier_for(
+            registry,
+            entry,
+            None,
+            &Value::Null,
+            entry.default.as_ref().unwrap_or(&Value::Null),
+            &process,
+        );
+        if decision.tier != Tier::Refused
+            || !decision
+                .reason
+                .as_deref()
+                .is_some_and(|said| said.contains(key.as_str()))
+        {
+            silent.push(format!(
+                "{}: the tier says {:?} {:?}",
+                entry.id, decision.tier, decision.reason
+            ));
+        }
+        let line = super::render::approval_text(registry, entry);
+        if !line.contains(key.as_str()) {
+            silent.push(format!(
+                "{}: the approval line \"{line}\" omits {key}",
+                entry.id
+            ));
+        }
+    }
+    assert!(
+        silent.is_empty(),
+        "environment refusals that do not name their variable:\n{}",
+        silent.join("\n")
+    );
+}

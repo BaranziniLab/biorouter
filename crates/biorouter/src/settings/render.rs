@@ -16,13 +16,23 @@ use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
 use super::registry::{
-    Area, Direction, Entry, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE, UNLIMITED,
+    Area, Direction, Entry, LimitUnit, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE, UNLIMITED,
 };
 use super::search::{nearest_ids, SearchResult};
 
 /// How a value is read for rendering: the daemon passes its effective reader, tests pass a
 /// fixed table.
 pub type Reader<'r> = dyn Fn(&Entry) -> Effective + 'r;
+
+/// Whether a tool (prefixed, `models__change`) is offered in the calling chat: a setting owned
+/// by another capability names its tool only where the chat has it, and the person's place
+/// otherwise, as its tier does (E17).
+pub type Offered<'r> = dyn Fn(&str) -> bool + 'r;
+
+/// Every tool offered: the text a pointer reads wherever its tool exists.
+pub fn every_tool(_tool: &str) -> bool {
+    true
+}
 
 /// Why a value is not shown: the sentence for a source that carries none.
 pub fn unread_text(source: Source) -> &'static str {
@@ -166,20 +176,37 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             )
             .into(),
         },
-        ValueType::Limit { units, unlimited } => {
-            let units = units
-                .iter()
-                .map(|unit| unit.as_str())
-                .collect::<Vec<_>>()
-                .join(" or ");
-            if *unlimited {
-                format!("{units}, {UNLIMITED}, or none to follow the default")
-            } else {
-                format!("{units} or none")
-            }
-        }
+        ValueType::Limit { units, unlimited } => limit_shape(units, *unlimited),
     };
     Some(text)
+}
+
+/// The shape a limit takes, with an example per unit: `{"dollars": 200} or
+/// {"tokens": 500000}, or none`, and `"unlimited"` where the limit takes it. One text for the
+/// search and describe lines, the refusal and each owner's own refusal (E16): a bare number
+/// names no unit, so only the shape says what to send.
+pub fn limit_shape(units: &[LimitUnit], unlimited: bool) -> String {
+    let examples = units
+        .iter()
+        .map(|unit| match unit {
+            LimitUnit::Dollars => r#"{"dollars": 200}"#,
+            LimitUnit::Tokens => r#"{"tokens": 500000}"#,
+        })
+        .collect::<Vec<_>>()
+        .join(" or ");
+    if unlimited {
+        format!("{examples}, \"{UNLIMITED}\", or none to follow the default")
+    } else {
+        format!("{examples}, or none")
+    }
+}
+
+/// [`limit_shape`] for a limit entry; every limit takes dollars and tokens unless it says.
+pub fn limit_shape_of(entry: &Entry) -> String {
+    match &entry.value_type {
+        Some(ValueType::Limit { units, unlimited }) => limit_shape(units, *unlimited),
+        _ => limit_shape(&[LimitUnit::Dollars, LimitUnit::Tokens], false),
+    }
 }
 
 fn range_text(min: &str, max: &str, unit: &str, zero_means: Option<&str>) -> String {
@@ -213,8 +240,14 @@ fn tier_phrase(tier: Tier) -> &'static str {
     }
 }
 
-/// How a change is approved, as one clause.
+/// How a change is approved, as one clause, where every tool is offered.
 pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
+    approval_text_in(registry, entry, &every_tool)
+}
+
+/// How a change is approved, as one clause, in a chat that is offered the tools `offered`
+/// says: a pointer whose tool the chat lacks is the person's, at its place.
+pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_>) -> String {
     if entry.held.is_some() {
         return "not settable yet".into();
     }
@@ -226,16 +259,22 @@ pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
                 action,
             },
             _,
-        ) => {
+        ) if offered(tool) => {
             return match action {
                 Some(action) => format!("use {tool} {action}"),
                 None => format!("use {tool}"),
             };
         }
-        (Store::Pointer { tool: None, .. }, _) | (_, Rule::Person) => {
+        // A pointer with no tool, or one whose tool this chat is not offered, is the person's.
+        (Store::Pointer { .. }, _) | (_, Rule::Person) => {
             return format!("only the person: {place}");
         }
-        (_, Rule::Refused { reason }) => return format!("refused: {reason}"),
+        (_, Rule::Refused { .. }) | (Store::Env { .. }, _) => {
+            return format!(
+                "refused: {}",
+                super::policy::refusal_reason(entry).unwrap_or_default()
+            );
+        }
         (_, Rule::Delegated) => return "owned by another tool".into(),
         (_, Rule::Direct) => "direct".to_string(),
         (_, Rule::Card) => "needs approval".to_string(),
@@ -285,7 +324,7 @@ pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
 
 /// One line for one setting.
 pub fn line(registry: &Registry, entry: &Entry, effective: &Effective) -> String {
-    line_for(registry, entry, None, effective)
+    line_for(registry, entry, None, effective, &every_tool)
 }
 
 fn line_for(
@@ -293,6 +332,7 @@ fn line_for(
     entry: &Entry,
     key: Option<&str>,
     effective: &Effective,
+    offered: &Offered<'_>,
 ) -> String {
     let address = match key {
         Some(key) => format!("{}[{key}]", entry.id),
@@ -310,7 +350,7 @@ fn line_for(
             parts.push(values);
         }
     }
-    parts.push(approval_text(registry, entry));
+    parts.push(approval_text_in(registry, entry, offered));
     parts.join(" | ")
 }
 
@@ -330,13 +370,25 @@ pub fn describe_root(registry: &Registry) -> String {
     out.join("\n")
 }
 
-/// `describe {area}`, `{area, group}` and `{area, page}`.
+/// `describe {area}`, `{area, group}` and `{area, page}`, where every tool is offered.
 pub fn describe_area(
     registry: &Registry,
     area: Area,
     group: Option<&str>,
     page: usize,
     read: &Reader<'_>,
+) -> Result<String, String> {
+    describe_area_in(registry, area, group, page, read, &every_tool)
+}
+
+/// [`describe_area`] in a chat offered the tools `offered` says.
+pub fn describe_area_in(
+    registry: &Registry,
+    area: Area,
+    group: Option<&str>,
+    page: usize,
+    read: &Reader<'_>,
+    offered: &Offered<'_>,
 ) -> Result<String, String> {
     let info = registry
         .area_info(area)
@@ -423,7 +475,7 @@ pub fn describe_area(
         format!("{title}:")
     }];
     for entry in selected.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
-        out.push(line(registry, entry, &read(entry)));
+        out.push(line_for(registry, entry, None, &read(entry), offered));
     }
     Ok(out.join("\n"))
 }
@@ -468,12 +520,23 @@ pub fn example_payload(entry: &Entry) -> Option<String> {
 }
 
 /// `describe {id}`: everything about one setting. `keys` are a keyed family's valid keys with
-/// their current level, as the caller read them.
+/// their current level, as the caller read them. Every tool is offered.
 pub fn describe_entry(
     registry: &Registry,
     entry: &Entry,
     effective: &Effective,
     keys: &[(String, Option<String>)],
+) -> String {
+    describe_entry_in(registry, entry, effective, keys, &every_tool)
+}
+
+/// [`describe_entry`] in a chat offered the tools `offered` says.
+pub fn describe_entry_in(
+    registry: &Registry,
+    entry: &Entry,
+    effective: &Effective,
+    keys: &[(String, Option<String>)],
+    offered: &Offered<'_>,
 ) -> String {
     let place = registry
         .place_of(entry)
@@ -529,7 +592,10 @@ pub fn describe_entry(
         out.push(format!("Now: {value} ({}).", effective.source.as_str()));
     }
 
-    out.push(format!("Approval: {}.", approval_text(registry, entry)));
+    out.push(format!(
+        "Approval: {}.",
+        approval_text_in(registry, entry, offered)
+    ));
     if !entry.reaches.is_empty() {
         let reaches: Vec<&str> = entry.reaches.iter().map(|reach| reach.phrase()).collect();
         out.push(format!("Also reaches: {}.", reaches.join(", ")));
@@ -563,15 +629,25 @@ pub fn describe_entry(
     out.join("\n")
 }
 
-/// `get {ids}`: one line per id, unknown ids answered with the nearest.
+/// `get {ids}`: one line per id, unknown ids answered with the nearest. Every tool is offered.
 pub fn get(registry: &Registry, ids: &[&str], read: &Reader<'_>) -> String {
+    get_in(registry, ids, read, &every_tool)
+}
+
+/// [`get`] in a chat offered the tools `offered` says.
+pub fn get_in(
+    registry: &Registry,
+    ids: &[&str],
+    read: &Reader<'_>,
+    offered: &Offered<'_>,
+) -> String {
     ids.iter()
         .map(|id| match registry.entry(id) {
             Some(entry) => match value_text(entry, &read(entry)) {
                 Some(value) => format!("{id} = {value} ({})", read(entry).source.as_str()),
                 None => match &entry.store {
                     Store::Pointer { .. } | Store::Action => {
-                        format!("{id}: {}", approval_text(registry, entry))
+                        format!("{id}: {}", approval_text_in(registry, entry, offered))
                     }
                     _ => format!("{id}: {}", unread_text(read(entry).source)),
                 },
@@ -593,12 +669,23 @@ pub fn unknown_id(registry: &Registry, id: &str) -> String {
     }
 }
 
-/// The answer to a search.
+/// The answer to a search, where every tool is offered.
 pub fn search_answer(
     registry: &Registry,
     query: &str,
     result: &SearchResult<'_>,
     read: &Reader<'_>,
+) -> String {
+    search_answer_in(registry, query, result, read, &every_tool)
+}
+
+/// [`search_answer`] in a chat offered the tools `offered` says.
+pub fn search_answer_in(
+    registry: &Registry,
+    query: &str,
+    result: &SearchResult<'_>,
+    read: &Reader<'_>,
+    offered: &Offered<'_>,
 ) -> String {
     if result.hits.is_empty() {
         let areas: Vec<&str> = result
@@ -616,7 +703,13 @@ pub fn search_answer(
         .hits
         .iter()
         .map(|hit| {
-            let mut text = line_for(registry, hit.entry, hit.key.as_deref(), &read(hit.entry));
+            let mut text = line_for(
+                registry,
+                hit.entry,
+                hit.key.as_deref(),
+                &read(hit.entry),
+                offered,
+            );
             if let Some(value) = hit.value {
                 text.push_str(&format!(" | matches {value}"));
             }

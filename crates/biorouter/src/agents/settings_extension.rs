@@ -40,8 +40,9 @@ use crate::agents::{
 use crate::session::SessionManager;
 use crate::settings::host::{self, ChangeAsked, SettingsHost, UndoBy, MAX_CHANGES};
 use crate::settings::journal::JournalEntry;
-use crate::settings::registry::{registry, Area, Entry, Registry, PAGE_SIZE};
+use crate::settings::registry::{registry, Area, Entry, Registry, Store, PAGE_SIZE};
 use crate::settings::render;
+use crate::settings::unregistered;
 use crate::settings::{Effective, Source};
 
 /// The `PLATFORM_EXTENSIONS` key, and the prefix its tools carry.
@@ -457,12 +458,7 @@ async fn read(
             let query = text_param(params, "query")?
                 .ok_or("search needs a query, such as {\"query\": \"dark mode\"}.")?;
             let tools = chat_tool_names(extensions, session_id).await;
-            let result = crate::settings::search::search(registry, &query, &tools);
-            let entries: Vec<&Entry> = result.hits.iter().map(|hit| hit.entry).collect();
-            let values = Values::of(host, session_id, &entries).await;
-            Ok(render::search_answer(registry, &query, &result, &|entry| {
-                values.read(entry)
-            }))
+            Ok(search_answer(host, session_id, registry, &query, &tools).await)
         }
         "get" => {
             let ids = match params.get("ids") {
@@ -477,6 +473,8 @@ async fn read(
             if ids.is_empty() || ids.len() > MAX_GET_IDS {
                 return Err(format!("get reads 1 to {MAX_GET_IDS} ids."));
             }
+            let tools = chat_tool_names(extensions, session_id).await;
+            let offered = |tool: &str| tools.iter().any(|name| name == tool);
             let mut lines = Vec::with_capacity(ids.len());
             for id in &ids {
                 let entry = registry.entry(base_id(id));
@@ -493,12 +491,18 @@ async fn read(
                     }
                     (Some(entry), None) => {
                         let values = Values::of(host, session_id, &[entry]).await;
-                        lines.push(render::get(registry, &[id.as_str()], &|entry| {
-                            values.read(entry)
-                        }));
+                        lines.push(render::get_in(
+                            registry,
+                            &[id.as_str()],
+                            &|entry| values.read(entry),
+                            &offered,
+                        ));
                     }
                     (Some(entry), Some(_)) => lines.push(format!("{} takes no key.", entry.id)),
-                    (None, _) => lines.push(render::unknown_id(registry, id)),
+                    (None, _) => lines.push(
+                        unregistered::answer(id)
+                            .unwrap_or_else(|| render::unknown_id(registry, id)),
+                    ),
                 }
             }
             Ok(lines.join("\n"))
@@ -508,7 +512,37 @@ async fn read(
     }
 }
 
-/// `describe {}`, `{area, group?, page?}`, `{id}` and `{id, query}`.
+/// A search's answer in the calling chat: the matching settings, each pointer naming its tool
+/// only where the chat has it, after a line for a configuration key the query names that the
+/// registry leaves out on purpose (`OLLAMA_HOST`: where it is changed instead).
+async fn search_answer(
+    host: &SettingsHost,
+    session_id: &str,
+    registry: &'static Registry,
+    query: &str,
+    tools: &[String],
+) -> String {
+    let result = crate::settings::search::search(registry, query, tools);
+    let entries: Vec<&Entry> = result.hits.iter().map(|hit| hit.entry).collect();
+    let values = Values::of(host, session_id, &entries).await;
+    let offered = |tool: &str| tools.iter().any(|name| name == tool);
+    let found = render::search_answer_in(
+        registry,
+        query,
+        &result,
+        &|entry| values.read(entry),
+        &offered,
+    );
+    match unregistered::named_in(query) {
+        Some(line) if result.hits.is_empty() => line,
+        Some(line) => format!("{line}\n{found}"),
+        None => found,
+    }
+}
+
+/// `describe {}`, `{area, group?, page?}`, `{id}` and `{id, query}`. An area's name sent as
+/// `id`, or a setting's id sent as `area`, is answered as what it names, and a `query` with no
+/// `id` is a search (E05, E16): describe never answers a question it was not asked.
 async fn describe(
     host: &SettingsHost,
     extensions: Option<&ExtensionManager>,
@@ -516,11 +550,41 @@ async fn describe(
     registry: &'static Registry,
     params: &Map<String, Value>,
 ) -> Result<String, String> {
-    if let Some(id) = text_param(params, "id")? {
-        let entry = registry
-            .entry(base_id(&id))
-            .ok_or_else(|| render::unknown_id(registry, &id))?;
-        let query = text_param(params, "query")?;
+    let id_param = text_param(params, "id")?;
+    let area_param = text_param(params, "area")?;
+    let query_param = text_param(params, "query")?;
+    // An area named where a setting's id goes.
+    if let Some(id) = &id_param {
+        if registry.entry(base_id(id)).is_none() && area_param.is_none() {
+            if let Ok(area) = area_of(id) {
+                return describe_area_of(host, extensions, session_id, registry, area, params)
+                    .await;
+            }
+        }
+    }
+    // A setting's id named where an area goes.
+    let id_param = match (&id_param, &area_param) {
+        (None, Some(area)) if area_of(area).is_err() && registry.entry(base_id(area)).is_some() => {
+            Some(area.clone())
+        }
+        _ => id_param,
+    };
+    if id_param.is_none() {
+        if let Some(query) = &query_param {
+            let tools = chat_tool_names(extensions, session_id).await;
+            return Ok(search_answer(host, session_id, registry, query, &tools).await);
+        }
+    }
+    if let Some(id) = id_param {
+        let entry = match registry.entry(base_id(&id)) {
+            Some(entry) => entry,
+            None => {
+                return Err(
+                    unregistered::answer(&id).unwrap_or_else(|| render::unknown_id(registry, &id))
+                )
+            }
+        };
+        let query = query_param;
         if !entry.is_keyed() {
             if query.is_some() {
                 return Err(format!(
@@ -529,7 +593,15 @@ async fn describe(
                 ));
             }
             let effective = host.effective_of(session_id, entry).await;
-            return Ok(render::describe_entry(registry, entry, &effective, &[]));
+            let tools = chat_tool_names(extensions, session_id).await;
+            let offered = |tool: &str| tools.iter().any(|name| name == tool);
+            return Ok(render::describe_entry_in(
+                registry,
+                entry,
+                &effective,
+                &[],
+                &offered,
+            ));
         }
         let mut keys = chat_tool_names(extensions, session_id).await;
         if let Some(query) = &query {
@@ -569,10 +641,22 @@ async fn describe(
         let effective = Effective::of(None, Source::NotReadHere);
         return Ok(render::describe_entry(registry, entry, &effective, &levels));
     }
-    let Some(area) = text_param(params, "area")? else {
+    let Some(area) = area_param else {
         return Ok(render::describe_root(registry));
     };
     let area = area_of(&area)?;
+    describe_area_of(host, extensions, session_id, registry, area, params).await
+}
+
+/// `describe {area, group?, page?}` for an area already resolved.
+async fn describe_area_of(
+    host: &SettingsHost,
+    extensions: Option<&ExtensionManager>,
+    session_id: &str,
+    registry: &'static Registry,
+    area: Area,
+    params: &Map<String, Value>,
+) -> Result<String, String> {
     let group = text_param(params, "group")?;
     let page = match params.get("page") {
         None | Some(Value::Null) => 1,
@@ -586,9 +670,16 @@ async fn describe(
         .filter(|entry| group.is_none() || entry.group() == group.as_deref())
         .collect();
     let values = Values::of(host, session_id, &entries).await;
-    render::describe_area(registry, area, group.as_deref(), page, &|entry| {
-        values.read(entry)
-    })
+    let tools = chat_tool_names(extensions, session_id).await;
+    let offered = |tool: &str| tools.iter().any(|name| name == tool);
+    render::describe_area_in(
+        registry,
+        area,
+        group.as_deref(),
+        page,
+        &|entry| values.read(entry),
+        &offered,
+    )
 }
 
 /// A value as the tool row shows it: "set" or "not set" for a sensitive value.
@@ -697,11 +788,23 @@ fn changes_asked(action: &str, params: &Map<String, Value>) -> Result<Vec<Change
                     let entry = registry.entry(base_id(&id)).ok_or_else(|| {
                         format!("{} Nothing changed.", render::unknown_id(registry, &id))
                     })?;
+                    let default = entry.default.clone();
                     let value = if entry.is_keyed() {
                         // A tool permission resets to unset: the approval mode decides.
                         Value::Null
+                    } else if matches!(entry.store, Store::Config { .. })
+                        && default.as_ref().is_some_and(|default| !default.is_null())
+                        && entry
+                            .value_type
+                            .as_ref()
+                            .is_some_and(|value_type| !value_type.accepts(&Value::Null))
+                    {
+                        // A `config.yaml` setting resets by removing its key (the host reads
+                        // `null` there as "back to the default"), so it follows the default
+                        // rather than holding today's (S6-7).
+                        Value::Null
                     } else {
-                        entry.default.clone().ok_or_else(|| {
+                        default.ok_or_else(|| {
                             format!("{} has no default to reset to; nothing changed.", entry.id)
                         })?
                     };

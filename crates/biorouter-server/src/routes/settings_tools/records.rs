@@ -91,8 +91,9 @@ fn limit_change(
 ) -> Result<(LimitChange<i64>, LimitChange<f64>), String> {
     let wrong = || {
         format!(
-            "{} takes an amount in dollars or tokens, or none.",
-            entry.label
+            "{} takes {}.",
+            entry.label,
+            biorouter::settings::render::limit_shape_of(entry)
         )
     };
     match value {
@@ -111,7 +112,7 @@ fn limit_change(
                     // then reported as a value that did not move.
                     Some(amount) if amount.is_finite() && amount.fract() != 0.0 => {
                         return Err(format!(
-                            "{} counts whole tokens, such as {{\"tokens\": 50000}}.",
+                            "{} counts whole tokens, such as {{\"tokens\": 500000}}.",
                             entry.label
                         ))
                     }

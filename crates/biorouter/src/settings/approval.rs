@@ -392,7 +392,9 @@ fn applies_line(change: &CardChange<'_>, counts: ReachCounts) -> String {
 /// The first sentence of [`applies_line`]: which chats, and when.
 fn applies_in_chats(change: &CardChange<'_>, unattended: &str) -> String {
     let entry = change.entry;
-    match entry.effect {
+    // The sandbox applies a tightening now and a loosening after a restart: the card says the
+    // one this move gets.
+    match entry.effect_of(change.from, change.to) {
         Effect::ThisChatAndNewChats => {
             let mut line = format!("Applies now to this chat, to new chats{unattended}.");
             if change.open_chats_keep {
@@ -628,7 +630,7 @@ mod tests {
         .unwrap();
         let first = card.summary.lines().next().unwrap();
         assert_eq!(
-            first, "Change Language from auto to en\u{2026}?",
+            first, "Change Dictation language from auto to en\u{2026}?",
             "{}",
             card.summary
         );

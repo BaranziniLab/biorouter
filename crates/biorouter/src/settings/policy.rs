@@ -171,14 +171,8 @@ pub fn tier_for(
             format!("This setting can't be changed from a chat until {check}."),
         );
     }
-    if let Store::Env { key } = &entry.store {
-        return Decision::because(
-            Tier::Refused,
-            format!("{key} is read from the environment Biorouter starts with; set it there."),
-        );
-    }
-    if let Rule::Refused { reason } = &entry.rule {
-        return Decision::because(Tier::Refused, reason.clone());
+    if let Some(reason) = refusal_reason(entry) {
+        return Decision::because(Tier::Refused, reason);
     }
     if let Store::Config { key } = &entry.store {
         if let Some(shadow) = (process.shadow)(key) {
@@ -282,6 +276,26 @@ fn card_here(tier: Tier, process: &Process<'_>, place: &str) -> Decision {
 
 /// The sentence a served page's chat reads for a setting only the desktop app holds.
 pub const DESKTOP_APP_SETTING: &str = "This is a desktop app setting.";
+/// The answer a served page's chat gets for changing one (SV-2): where it is changed, in a
+/// sentence the host follows with "Nothing changed."
+pub const DESKTOP_APP_CHANGE: &str =
+    "This is a desktop app setting; change it in the Biorouter desktop app.";
+
+/// Why an entry can never be changed from a chat, for its tier and its approval line: an
+/// environment read names its variable (derived from the store, so no entry can leave it out),
+/// and a refused entry gives its own reason. `None` for every other entry.
+pub fn refusal_reason(entry: &Entry) -> Option<String> {
+    match (&entry.store, &entry.rule) {
+        (Store::Env { key }, Rule::Refused { reason }) => {
+            Some(format!("{} Set {key} there.", reason.trim_end()))
+        }
+        (Store::Env { key }, _) => Some(format!(
+            "{key} is read from the environment Biorouter starts with; set it there."
+        )),
+        (_, Rule::Refused { reason }) => Some(reason.clone()),
+        _ => None,
+    }
+}
 
 /// Where a setting is changed when this host lacks its store, or, on a served daemon, when the
 /// served page does not hold it.

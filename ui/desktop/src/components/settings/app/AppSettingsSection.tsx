@@ -77,6 +77,15 @@ export default function AppSettingsSection() {
   useEffect(() => {
     if (costsRevision > 0) setShowPricing(readShowPricing());
   }, [costsRevision]);
+  // Another window's change reaches this one as a `storage` event naming the key (or none, when
+  // storage was cleared).
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === 'show_pricing') setShowPricing(readShowPricing());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     // A state that cannot be read leaves the setting at what the last read said and, with none, at

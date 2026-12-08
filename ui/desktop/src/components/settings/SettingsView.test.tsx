@@ -302,6 +302,55 @@ describe('Settings scrolling', () => {
     expect(viewport().scrollTop).toBe(0);
   });
 
+  it('keeps the section in view while the sections above it load, until the person scrolls (S5-6)', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'setTimeout', 'clearTimeout'] });
+    let height = 1000;
+    renderSettings({ section: 'modes' });
+    Object.defineProperty(viewport(), 'scrollHeight', { configurable: true, get: () => height });
+    const section = screen.getByTestId('section-approvals');
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // A section above finishes loading and the page grows: the target is scrolled to again, at once.
+    height = 1400;
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    expect(scrollIntoView.mock.contexts[1]).toBe(section);
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'auto', block: 'start' });
+
+    // The person scrolls: the page is theirs again, however it grows.
+    act(() => {
+      window.dispatchEvent(new Event('wheel'));
+    });
+    height = 1800;
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops keeping the section in view after a moment', async () => {
+    vi.useFakeTimers({
+      toFake: ['requestAnimationFrame', 'setTimeout', 'clearTimeout', 'performance'],
+    });
+    let height = 1000;
+    renderSettings({ section: 'modes' });
+    Object.defineProperty(viewport(), 'scrollHeight', { configurable: true, get: () => height });
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    const calls = scrollIntoView.mock.calls.length;
+    height = 1400;
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(scrollIntoView).toHaveBeenCalledTimes(calls);
+  });
+
   it('jumps instead of gliding when the person prefers reduced motion', async () => {
     const matchMedia = window.matchMedia;
     window.matchMedia = ((query: string) => ({
