@@ -2382,6 +2382,8 @@ fn key_account_changes_wait_for_a_proof_backed_card() {
             "{}",
             prompt_of(&cards[0])
         );
+        // A rename deletes nothing, so its card reads "Modifies data", not "Destructive".
+        assert_eq!(cards[0].data["risk"], "medium", "{:?}", cards[0]);
         assert_eq!(
             provider_profiles::account_label_for(account).as_deref(),
             Some("Tools Office")
@@ -2436,6 +2438,8 @@ fn key_account_changes_wait_for_a_proof_backed_card() {
             "{}",
             prompt_of(&cards[0])
         );
+        // Removing deletes the saved key and settings: it stays "Destructive".
+        assert_eq!(cards[0].data["risk"], "high", "{:?}", cards[0]);
         assert!(!has_account(account));
     });
 }

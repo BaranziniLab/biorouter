@@ -503,6 +503,19 @@ impl ChatModelsHost {
         summary: String,
         lines: Vec<String>,
     ) -> Result<Option<ProvenApproval>> {
+        self.approve_graded(call, summary, lines, ToolRisk::High)
+            .await
+    }
+
+    /// [`Self::approve`], with the card's risk grade said by the action: High ("Destructive")
+    /// for every change but one that deletes nothing and is undone the same way it was made.
+    async fn approve_graded(
+        &self,
+        call: &ModelsToolCall,
+        summary: String,
+        lines: Vec<String>,
+        risk: ToolRisk,
+    ) -> Result<Option<ProvenApproval>> {
         let ttl = within_call(APPROVAL_TTL);
         if ttl.is_zero() {
             bail!(NO_TIME_LEFT);
@@ -523,7 +536,7 @@ impl ChatModelsHost {
             arguments,
             // A prompt offers Allow once and Deny, never Always allow.
             prompt: Some(prompt),
-            risk: Some(ToolRisk::High),
+            risk: Some(risk),
             preview: Some(preview),
             requires_user_proof: true,
         });
@@ -732,10 +745,14 @@ impl ChatModelsHost {
             .await
             .map(|metadata| metadata.display_name)
             .unwrap_or_else(|_| known.metadata.display_name.clone());
-        self.approve(
+        // A rename changes only the name a person reads, deletes nothing and is undone by
+        // renaming it back, so its card says "Modifies data", not "Destructive". Removing an
+        // account keeps High: it deletes the saved key, or signs out and removes the folder.
+        self.approve_graded(
             call,
             format!("Rename {} to {name}.", known.metadata.display_name),
             vec![format!("New name: {name}")],
+            ToolRisk::Medium,
         )
         .await?;
         provider_profiles::rename_account(&account, &plain, &name)
