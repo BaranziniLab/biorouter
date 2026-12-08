@@ -187,6 +187,50 @@
         }
       }
     },
+    "/action-required/model-step/dismiss": {
+      "post": {
+        "tags": [
+          "super::routes::action_required"
+        ],
+        "summary": "Dismiss a model step card: an install or a coding agent sign-in a chat asked for.",
+        "description": "Held to [`dismiss_crew_step`]'s rule: the call that parked the card is released as\ncancelled and says nothing was installed or signed in; a dismissal grants nothing, because a\nmodel step accepts no outcome but cancelled (`UserActionRequest::ModelStep`). It names a\nchat, so it asks `session_reach` first, and it reaches only a model step card in that chat.",
+        "operationId": "dismiss_model_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelStepDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed: the call that parked the card was released",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "403": {
+            "description": "Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)"
+          },
+          "404": {
+            "description": "No model step card with that ID is waiting in that chat",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/action-required/secrets": {
       "post": {
         "tags": [
@@ -1474,6 +1518,60 @@
         }
       }
     },
+    "/coding_agents/accounts": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_accounts",
+        "responses": {
+          "200": {
+            "description": "Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccountsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/coding_agents/accounts/{account}/status": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_account_status",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "A stored account (`claude_code@lab`), or a main account's provider id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "That one account's state, read now (a reading under two seconds old is reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Claude Code or Codex account"
+          }
+        }
+      }
+    },
     "/coding_agents/status": {
       "get": {
         "tags": [
@@ -1493,7 +1591,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Install and sign-in state for each coding-agent CLI",
+            "description": "Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint",
             "content": {
               "application/json": {
                 "schema": {
@@ -2189,7 +2287,7 @@
             }
           },
           "400": {
-            "description": "Invalid profile or field",
+            "description": "Invalid profile, name or field",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2209,7 +2307,70 @@
             }
           },
           "409": {
-            "description": "The profile changed during the update",
+            "description": "The profile changed during the update, or the name is taken",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/rename": {
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "rename_provider_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameProviderAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account's name was saved"
+          },
+          "400": {
+            "description": "Not a name, or not an account",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The provider already has an account of that name",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2245,11 +2406,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "anyway",
+            "in": "query",
+            "description": "Remove a Claude Code or Codex account without signing it out, after a removal that\ncould not sign it out (\"Remove anyway\").",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Provider account removed"
+            "description": "Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name"
           },
           "403": {
             "description": "This action requires a person",
@@ -2272,7 +2442,97 @@
             }
           },
           "409": {
-            "description": "The profile is in use as the default",
+            "description": "The profile is the default, worker or Crew task model",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The account could not be signed out; it may be removed anyway",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/{provider}/{alias}/sign_out": {
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "sign_out_provider_account",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "`claude_code` or `codex`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alias",
+            "in": "path",
+            "description": "Account alias",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account after the vendor's own sign-out ran under its folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A main account, which Biorouter never signs out",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The sign-out could not be confirmed",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2493,6 +2753,67 @@
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): this route writes BIOROUTER_PROVIDER, which decides what privacy capability new chats start at, so it requires proof the request came from the user"
+          }
+        }
+      }
+    },
+    "/config/setup_fields/{target}": {
+      "get": {
+        "tags": [
+          "super::routes::setup_fields"
+        ],
+        "operationId": "get_setup_fields",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "description": "A provider id or an account id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "`new` for a second account that is not saved yet.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The target's setup fields and values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupFieldsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The target cannot hold accounts",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown provider or account",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -10908,6 +11229,48 @@
         }
       }
     },
+    "/ollama/pull": {
+      "post": {
+        "tags": [
+          "super::routes::ollama"
+        ],
+        "operationId": "ollama_pull",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OllamaPullRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{\"status\":\"success\"}` or `{\"error\":\"...\"}`",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a model Biorouter's catalog names"
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "409": {
+            "description": "Another download runs, or OLLAMA_HOST is not this computer or does not resolve"
+          },
+          "503": {
+            "description": "Ollama is not running on this computer"
+          }
+        }
+      }
+    },
     "/ollama/recommended": {
       "get": {
         "tags": [
@@ -15295,6 +15658,29 @@
                 "$ref": "#/components/schemas/CrewStepRequest"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A model setup step only the person can take, opened by `models__change`: installing a\nmodel runtime or a coding agent, or signing in to a coding agent.\n\nShaped like [`Self::CrewStep`], and held to the same rule: **the card is the ask, never\nthe answer.** The daemon names only a target from a closed list and the facts it reads\nfrom its own install spec; the model supplies none of it. On the desktop the card asks\nthe app for the command it will run and shows that, so what the card shows is what runs,\nafter the person's click. The parked call learns the result by probing for the tool, and\nthe card can only be dismissed: `UserActionRequest::ModelStep` accepts no outcome but\nCancelled, TimedOut or Failed.",
+            "required": [
+              "id",
+              "step",
+              "actionType"
+            ],
+            "properties": {
+              "actionType": {
+                "type": "string",
+                "enum": [
+                  "modelStep"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/components/schemas/ModelStepRequest"
+              }
+            }
           }
         ],
         "discriminator": {
@@ -17046,6 +17432,11 @@
           "provider"
         ],
         "properties": {
+          "account": {
+            "type": "string",
+            "description": "`\"new\"` checks `candidate` as a new account of `provider`, which is not saved\nyet. A candidate for an existing account names it as `provider` instead\n(`openai@work`). Either way the check runs in the account's sealed candidate\nscope, so a field left empty reads the account's own default and the key goes\nonly to the address the form shows, never the first account's.",
+            "nullable": true
+          },
           "candidate": {
             "type": "object",
             "description": "W2-PRV-2. Values to check BEFORE they are saved: keys this provider\ndeclares, applied as task-local overrides for the check only\n(`with_config_overrides`, the mechanism provider auto-detection uses).\nNothing is written, so a rejected key never replaces a working one.",
@@ -17151,6 +17542,102 @@
           "public",
           "private"
         ]
+      },
+      "CodingAgentAccount": {
+        "type": "object",
+        "description": "One account's row. `address` and `folder` are the person's only:\n[`crate::model_setup::reduce_address`] drops them for everyone else.",
+        "required": [
+          "account",
+          "provider",
+          "displayName",
+          "main",
+          "state",
+          "loginCommand"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "`provider@slug`, or the bare provider id for the main account."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "displayName": {
+            "type": "string",
+            "description": "\"Claude Code (Lab)\", or \"Claude Code\" for an unnamed main account."
+          },
+          "folder": {
+            "type": "string",
+            "nullable": true
+          },
+          "hint": {
+            "type": "string",
+            "description": "The first character and the domain of the address (P-4).",
+            "nullable": true
+          },
+          "loginCommand": {
+            "type": "string",
+            "description": "The command a person runs to sign this account in."
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "plan": {
+            "type": "string",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string"
+          },
+          "sameAccountAs": {
+            "type": "string",
+            "description": "The display name of another account signed in to the same vendor\naccount (P-11), told from the full addresses inside the daemon.",
+            "nullable": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/CodingAgentAccountState"
+          }
+        }
+      },
+      "CodingAgentAccountState": {
+        "type": "string",
+        "description": "What one account's folder holds, as a word the interface and a model read.",
+        "enum": [
+          "not_checked",
+          "not_installed",
+          "not_signed_in",
+          "signed_in",
+          "signed_in_api_key",
+          "unknown"
+        ]
+      },
+      "CodingAgentAccountsResponse": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodingAgentAccount"
+            }
+          }
+        }
       },
       "CodingAgentKind": {
         "type": "string",
@@ -17342,6 +17829,19 @@
           "oauth_flow": {
             "type": "boolean",
             "description": "Whether this key should be configured using OAuth device code flow\nWhen true, the provider's configure_oauth() method will be called instead of prompting for manual input"
+          },
+          "place": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FieldPlace"
+              }
+            ],
+            "nullable": true
+          },
+          "placeholder": {
+            "type": "string",
+            "description": "A hint shown in an empty field and never saved, from `setup_fields`.",
+            "nullable": true
           },
           "required": {
             "type": "boolean",
@@ -23031,6 +23531,24 @@
           }
         }
       },
+      "FieldKind": {
+        "type": "string",
+        "description": "What a field holds, which decides how it is shown.",
+        "enum": [
+          "secret",
+          "address",
+          "setting"
+        ]
+      },
+      "FieldPlace": {
+        "type": "string",
+        "description": "Where a field sits in the form.",
+        "enum": [
+          "main",
+          "advanced",
+          "hidden"
+        ]
+      },
       "FileCapability": {
         "type": "object",
         "description": "A file selection the person made, as `POST /crew/files` and its confirm route answer it:\nthe capability a transfer is started with, and what was chosen.",
@@ -26620,6 +27138,16 @@
           }
         }
       },
+      "ModelInstallTarget": {
+        "type": "string",
+        "description": "What an install step card installs: a closed list.",
+        "enum": [
+          "claude_code",
+          "codex",
+          "ollama",
+          "node"
+        ]
+      },
       "ModelRef": {
         "type": "object",
         "required": [
@@ -26717,6 +27245,14 @@
           }
         }
       },
+      "ModelSignInAgent": {
+        "type": "string",
+        "description": "Which coding agent a sign-in step card is for.",
+        "enum": [
+          "claude_code",
+          "codex"
+        ]
+      },
       "ModelStatus": {
         "type": "object",
         "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
@@ -26730,6 +27266,96 @@
               "$ref": "#/components/schemas/ModelRow"
             }
           }
+        }
+      },
+      "ModelStepDismissRequest": {
+        "type": "object",
+        "description": "Dismissing a model step card (`POST /action-required/model-step/dismiss`).",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The card's ID, as the `modelStep` message carries it."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The chat the card is in."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelStepRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Install a tool on the daemon's computer.",
+            "required": [
+              "target",
+              "displayName",
+              "requiresSudo",
+              "kind"
+            ],
+            "properties": {
+              "commandForServer": {
+                "type": "string",
+                "description": "The daemon's own install command for its computer, shown as text to run in a\nterminal where the app cannot run it (an external backend, an older app).",
+                "nullable": true
+              },
+              "displayName": {
+                "type": "string",
+                "description": "The tool's name as people know it, from the daemon's install spec."
+              },
+              "downloadUrl": {
+                "type": "string",
+                "description": "A download page, where there is no command (Ollama on macOS and Windows).",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "install"
+                ]
+              },
+              "requiresSudo": {
+                "type": "boolean",
+                "description": "The install command needs `sudo`, so the app never runs it."
+              },
+              "target": {
+                "$ref": "#/components/schemas/ModelInstallTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sign in to a coding agent: the vendor's own command, in the person's own terminal.",
+            "required": [
+              "agent",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "A stored account (`claude_code@lab`), for a sign-in into that account's own\nfolder. `None` is the main account. Never run: the app builds the command from\nthis id itself, after checking it is an account id.",
+                "nullable": true
+              },
+              "agent": {
+                "$ref": "#/components/schemas/ModelSignInAgent"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "signIn"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The step an [`ActionRequiredData::ModelStep`] card opens.",
+        "discriminator": {
+          "propertyName": "kind"
         }
       },
       "ModelUsageRow": {
@@ -27333,6 +27959,19 @@
           "not_this_computer",
           "invalid_host"
         ]
+      },
+      "OllamaPullRequest": {
+        "type": "object",
+        "description": "A chat model to download into the Ollama on this computer.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama\nServer catalog lists."
+          }
+        }
       },
       "OllamaReadiness": {
         "type": "object",
@@ -28568,6 +29207,11 @@
           "provider_type"
         ],
         "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "The name the person gave this account (\"Lab\"), or its main account (decision P-10).\n`None` for an unnamed main account. An unnamed stored account reads its alias. The chip\nand the chat header append it (\" · Lab\"), so two accounts on one model read apart.",
+            "nullable": true
+          },
           "affiliation": {
             "allOf": [
               {
@@ -28689,11 +29333,19 @@
           "alias",
           "selector",
           "settings",
-          "configured_secrets"
+          "configured_secrets",
+          "reduced",
+          "chats"
         ],
         "properties": {
           "alias": {
             "type": "string"
+          },
+          "chats": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many saved chats are on this account, for the line a removal's confirmation shows\n(\"Chats on it (2) will ask you to choose another model\"). A count, never a chat's name.",
+            "minimum": 0
           },
           "configured_secrets": {
             "type": "array",
@@ -28701,8 +29353,17 @@
               "type": "string"
             }
           },
+          "name": {
+            "type": "string",
+            "description": "The name the person gave the account (\"Lab\"), if any. Shown instead of the alias.",
+            "nullable": true
+          },
           "provider": {
             "type": "string"
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "The settings are withheld: a private account read without private standing."
           },
           "selector": {
             "type": "string"
@@ -28741,9 +29402,17 @@
         "type": "object",
         "required": [
           "profiles",
-          "providers"
+          "providers",
+          "main_names"
         ],
         "properties": {
+          "main_names": {
+            "type": "object",
+            "description": "Main accounts the person named (decision P-10), by provider id: `{\"claude_code\": \"Home\"}`.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "profiles": {
             "type": "array",
             "items": {
@@ -29369,6 +30038,23 @@
             "type": "string"
           }
         }
+      },
+      "RenameProviderAccount": {
+        "type": "object",
+        "description": "Rename an account (`provider@alias`) or name a provider's main account (its provider id).",
+        "required": [
+          "target",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ResetCategory": {
         "type": "string",
@@ -31677,6 +32363,85 @@
           }
         }
       },
+      "SetupField": {
+        "type": "object",
+        "description": "One field of a provider's setup.",
+        "required": [
+          "key",
+          "kind",
+          "required",
+          "place",
+          "runtime_default"
+        ],
+        "properties": {
+          "default": {
+            "type": "string",
+            "description": "Filled in as a value, not a placeholder.",
+            "nullable": true
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "place": {
+            "$ref": "#/components/schemas/FieldPlace"
+          },
+          "placeholder": {
+            "type": "string",
+            "description": "A hint only, never saved.",
+            "nullable": true
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "runtime_default": {
+            "type": "boolean",
+            "description": "The provider builds the same request with the key unset as with its default, so\nan account leaves the default implicit (decision P-3)."
+          }
+        }
+      },
+      "SetupFieldsResponse": {
+        "type": "object",
+        "description": "What `GET /config/setup_fields/{target}` answers.",
+        "required": [
+          "target",
+          "provider",
+          "account",
+          "fields",
+          "reduced"
+        ],
+        "properties": {
+          "account": {
+            "type": "boolean",
+            "description": "Whether the target is an account (saved or new) rather than the main setup."
+          },
+          "difference": {
+            "type": "string",
+            "description": "The documented line for a field a second account asks differently.",
+            "nullable": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetSetupField"
+            },
+            "description": "The fields, in order, Hidden ones left out: they are sealed, never asked."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider the target belongs to."
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "Values withheld: a private target read without private standing."
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
       "SetupInstalled": {
         "type": "object",
         "description": "The account's Crew program, as the check found it.",
@@ -33867,6 +34632,28 @@
           }
         }
       },
+      "TargetSetupField": {
+        "type": "object",
+        "description": "One setup field and the target's own value for it.",
+        "required": [
+          "field",
+          "saved"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SetupField"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "For a secret: whether one is saved for this target."
+          },
+          "value": {
+            "type": "string",
+            "description": "The current value of a setting or address; never a secret's.",
+            "nullable": true
+          }
+        }
+      },
       "TextContent": {
         "type": "object",
         "required": [
@@ -34901,14 +35688,19 @@
       },
       "UpsertProviderProfile": {
         "type": "object",
+        "description": "Save an account. A new account the person named is sent with `name` and no `alias`: its\nalias is derived once from the name. An existing account is sent with its `alias`.",
         "required": [
           "provider",
-          "alias",
           "values"
         ],
         "properties": {
           "alias": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
           },
           "provider": {
             "type": "string"
