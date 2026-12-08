@@ -48,10 +48,22 @@ pub fn llama_server_entry(catalog: &DecisionCatalogEntry) -> DecisionModelEntry 
 /// The downloaded local decision models, for the listing: a model whose files
 /// are not all here is not offered to an automatic choice.
 pub fn downloaded_entries() -> Vec<DecisionModelEntry> {
+    downloaded_entries_in(&crate::providers::llamacpp_sidecar::model_cache_dir())
+}
+
+/// [`downloaded_entries`] from `cache_dir`. A model one of whose files failed or warned its
+/// check in this process stays listed with that sentence as its `load_refusal`, so the listing
+/// says why it is not used and an automatic choice skips it.
+fn downloaded_entries_in(cache_dir: &std::path::Path) -> Vec<DecisionModelEntry> {
     DECISION_MODEL_CATALOG
         .iter()
-        .filter(|catalog| server::files_state(catalog) == DecisionFilesState::Downloaded)
-        .map(llama_server_entry)
+        .filter(|catalog| {
+            server::files_state_in(cache_dir, catalog) == DecisionFilesState::Downloaded
+        })
+        .map(|catalog| DecisionModelEntry {
+            load_refusal: server::file_warning_in(cache_dir, catalog),
+            ..llama_server_entry(catalog)
+        })
         .collect()
 }
 
@@ -214,6 +226,42 @@ mod tests {
             assert!(caps.max_images > 0);
             assert_eq!(model.model_ref().provider, LLAMACPP_DECISION_PROVIDER);
         }
+    }
+
+    /// DM3: a downloaded model whose file did not match its pin stays listed with the check's
+    /// sentence, and the other downloaded model is listed as usable.
+    #[test]
+    fn a_model_whose_file_failed_its_check_is_listed_with_the_reason() {
+        use crate::providers::llamacpp_verify::{note_verdict, FileVerdict};
+        let cache = tempfile::tempdir().unwrap();
+        for catalog in DECISION_MODEL_CATALOG {
+            for file in catalog.files() {
+                let path = server::entry_dir_in(cache.path(), catalog).join(file.file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(&path, b"GGUF").unwrap();
+            }
+        }
+        let refused = &DECISION_MODEL_CATALOG[0];
+        let sentence = "That file does not match the published file, so Biorouter will not use \
+                        it.";
+        let path = server::entry_dir_in(cache.path(), refused).join(refused.model_file.file);
+        note_verdict(&path, &FileVerdict::Refused(sentence.to_string()));
+
+        let entries = downloaded_entries_in(cache.path());
+        assert_eq!(entries.len(), DECISION_MODEL_CATALOG.len());
+        for entry in &entries {
+            if entry.model == refused.name {
+                assert_eq!(entry.load_refusal.as_deref(), Some(sentence));
+            } else {
+                assert_eq!(entry.load_refusal, None, "{}", entry.model);
+            }
+        }
+
+        // A check that matches again clears the reason.
+        note_verdict(&path, &FileVerdict::Matches);
+        assert!(downloaded_entries_in(cache.path())
+            .iter()
+            .all(|entry| entry.load_refusal.is_none()));
     }
 
     #[test]

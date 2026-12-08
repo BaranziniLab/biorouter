@@ -66,7 +66,7 @@ export const catalogCopy = {
    * One sentence: what stops working. The default, worker and Crew task model refuse it. `chats`
    * is how many saved chats are on the account, when the daemon says ("Chats on it (2) …").
    */
-  removeMessage: (native: boolean, chats?: number) => {
+  removeMessage: (native: boolean, chats?: number | null) => {
     const onIt = typeof chats === 'number' ? `Chats on it (${chats})` : 'Chats on it';
     return native
       ? `${onIt} will ask you to choose another model. It is signed out on this computer first.`

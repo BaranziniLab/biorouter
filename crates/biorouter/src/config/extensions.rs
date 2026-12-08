@@ -618,6 +618,37 @@ pub fn reserved_extension_name_refusal(name: &str) -> Option<String> {
     reserved_key_refusal(&IndexMap::new(), &key, &entry)
 }
 
+/// The sentence a chat-level attach of `config` is refused with, when its key belongs to one of
+/// Biorouter's own capabilities: the refusal every extension write makes, asked of the entry the
+/// attach would hold under the key its name takes. Biorouter's own client for the key, and an
+/// extension of the person's own under Model setup's or Settings' key, are not refused.
+pub fn reserved_extension_config_refusal(config: &ExtensionConfig) -> Option<String> {
+    let entry = ExtensionEntry {
+        enabled: true,
+        config: config.clone(),
+    };
+    reserved_key_refusal(&IndexMap::new(), &config.key(), &entry)
+}
+
+/// The sentence a raw write of the whole `extensions` configuration key is refused with, when
+/// `value` carries an extension of the person's own under a key that belongs to one of
+/// Biorouter's own capabilities: the next read would drop that row, so it would sit in
+/// `config.yaml` and never load. Each entry is asked as [`try_set_extension`] asks it, against
+/// the map as the write would leave it. `None` for any other key, for a value that is not a map,
+/// and for the platform's own entries (Crew switched off, say).
+pub fn reserved_extension_map_refusal(key: &str, value: &serde_json::Value) -> Option<String> {
+    if key != EXTENSIONS_CONFIG_KEY {
+        return None;
+    }
+    let serde_yaml::Value::Mapping(raw) = serde_yaml::to_value(value).ok()? else {
+        return None;
+    };
+    let extensions = parsed_extensions_map(raw);
+    extensions
+        .iter()
+        .find_map(|(stored_key, entry)| reserved_key_refusal(&extensions, stored_key, entry))
+}
+
 /// The capability that keeps the key an extension of the person's own called `name` would
 /// take, by the name the person knows it by, for a door whose sentence is its own (a `.brxt`
 /// bundle cannot be renamed, so "choose another name" is no help there).
@@ -1570,6 +1601,28 @@ pub fn get_all_extension_names() -> Vec<String> {
     extensions.keys().cloned().collect()
 }
 
+/// The configured names a new extension of the person's own may not take: every key of the
+/// read map except one held only by a person capability's own client (Model setup, Settings),
+/// because an extension of the person's own may take that key and the capability then gives
+/// way to it ([`left_to_the_person`]). The CLI's name prompt asks this, so it does not answer
+/// "already exists" to a name every extension write accepts.
+pub fn names_a_new_extension_cannot_take() -> Vec<String> {
+    names_a_new_extension_cannot_take_in(entries_of(&get_extensions_map()))
+}
+
+/// [`names_a_new_extension_cannot_take`] over the (map key, entry) pairs of a given read map.
+pub fn names_a_new_extension_cannot_take_in<'a>(
+    entries: impl IntoIterator<Item = (&'a str, &'a ExtensionEntry)>,
+) -> Vec<String> {
+    entries
+        .into_iter()
+        .filter(|(_, entry)| {
+            crate::agents::person_tools::capability_of_client(&entry.config).is_none()
+        })
+        .map(|(key, _)| key.to_string())
+        .collect()
+}
+
 pub fn is_extension_enabled(key: &str) -> bool {
     let extensions = get_extensions_map();
     let key = resolve_map_key(&extensions, key);
@@ -2262,6 +2315,70 @@ mod platform_extension_tests {
             assert_eq!(reserved_extension_name_refusal(name), None, "{name}");
             assert!(write_target(&extensions, own(name)).is_ok(), "{name}");
         }
+    }
+
+    /// RK1 and RK2: a chat-level attach and a raw write of the whole map are refused with the
+    /// sentence every extension write gives, and Biorouter's own entries still pass.
+    #[test]
+    fn an_attach_or_a_whole_map_that_the_read_would_drop_is_refused() {
+        let own = |name: &str| ExtensionConfig::stdio(name, "mine", "lab-server", 30_u64);
+        let crew_sentence = "\"crew\" is a name Biorouter uses for its own Crew capability, so \
+                             choose another name for this extension.";
+
+        assert_eq!(
+            reserved_extension_config_refusal(&own("crew")).as_deref(),
+            Some(crew_sentence)
+        );
+        assert_eq!(
+            reserved_extension_config_refusal(&own("Crew")).as_deref(),
+            Some(crew_sentence)
+        );
+        assert!(reserved_extension_config_refusal(&own("skills")).is_some());
+        let crew_itself = ExtensionConfig::Platform {
+            name: "crew".to_string(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        };
+        assert_eq!(reserved_extension_config_refusal(&crew_itself), None);
+        assert_eq!(reserved_extension_config_refusal(&own("models")), None);
+        assert_eq!(reserved_extension_config_refusal(&own("lab-tools")), None);
+
+        let entry = |config: ExtensionConfig, enabled: bool| {
+            serde_json::to_value(ExtensionEntry { enabled, config }).unwrap()
+        };
+        let carrying_crew = serde_json::json!({
+            "lab": entry(own("lab"), true),
+            "crew": entry(own("crew"), true),
+        });
+        assert_eq!(
+            reserved_extension_map_refusal("extensions", &carrying_crew).as_deref(),
+            Some(crew_sentence)
+        );
+        // A hand-written map key holds the platform key whatever the entry is named.
+        let under_crew_key = serde_json::json!({ "crew": entry(own("lab"), true) });
+        assert_eq!(
+            reserved_extension_map_refusal("extensions", &under_crew_key).as_deref(),
+            Some(crew_sentence)
+        );
+        let platform_off = serde_json::json!({
+            "lab": entry(own("lab"), true),
+            "crew": entry(crew_itself, false),
+            "models": entry(own("models"), true),
+        });
+        assert_eq!(
+            reserved_extension_map_refusal("extensions", &platform_off),
+            None
+        );
+        assert_eq!(
+            reserved_extension_map_refusal("BIOROUTER_MODEL", &carrying_crew),
+            None,
+            "only the extensions key is asked"
+        );
+        assert_eq!(
+            reserved_extension_map_refusal("extensions", &serde_json::json!("not a map")),
+            None
+        );
     }
 
     #[test]

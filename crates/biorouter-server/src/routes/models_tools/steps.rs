@@ -202,12 +202,57 @@ fn agent_kind(agent: ModelSignInAgent) -> CodingAgentKind {
     }
 }
 
-/// Signed in, on a subscription or with an API key: the sign-in step is done either way.
+/// Signed in, on a subscription or with an API key: the sign-in step's card closes either way,
+/// so a person who has only an API key is not left waiting. Only a subscription is a signed-in
+/// coding agent for Biorouter ([`sign_in_answer`]).
 fn signed_in(auth: &AuthState) -> bool {
     matches!(
         auth,
         AuthState::SignedInSubscription { .. } | AuthState::SignedInWithApiKey
     )
+}
+
+/// What a coding agent signed in with an API key is told: Biorouter's provider for it runs only
+/// on the person's subscription and refuses an API-key sign-in
+/// (`coding_agent::unavailable_error`).
+fn api_key_note(display_name: &str, login_command: &str) -> String {
+    format!(
+        "{display_name} is signed in with an API key, which Biorouter's {display_name} provider \
+         cannot use: it runs only on your subscription. To use it, run `{login_command}` in a \
+         terminal and sign in with your subscription."
+    )
+}
+
+/// The answer to `sign_in {agent}` for the CLI's sign-in `auth`: `signed_in` only on a
+/// subscription, and an API-key sign-in says so with [`api_key_note`].
+fn sign_in_answer(kind: CodingAgentKind, auth: &AuthState, login_command: &str) -> Value {
+    let mut answer = json!({
+        "agent": kind.provider_id(),
+        "signed_in": auth.is_subscription(),
+        "subscription": auth.is_subscription(),
+    });
+    if matches!(auth, AuthState::SignedInWithApiKey) {
+        answer["signed_in_with_api_key"] = json!(true);
+        answer["note"] = json!(api_key_note(kind.display_name(), login_command));
+    }
+    answer
+}
+
+/// The answer to `sign_in {account}` for one stored account: its state, plan and hint, never the
+/// address or the folder. An account signed in with an API key is told, as the main account is,
+/// that Biorouter's provider cannot use it.
+fn account_answer(row: accounts::CodingAgentAccount) -> Value {
+    let mut answer = json!({
+        "account": row.account,
+        "state": row.state,
+        "plan": row.plan,
+        "account_hint": row.hint,
+        "same_account_as": row.same_account_as,
+    });
+    if row.state == CodingAgentAccountState::SignedInApiKey {
+        answer["note"] = json!(api_key_note(&row.display_name, &row.login_command));
+    }
+    answer
 }
 
 impl ChatModelsHost {
@@ -288,12 +333,9 @@ impl ChatModelsHost {
             );
         }
         if signed_in(&now.auth) {
-            return Ok(json!({
-                "agent": kind.provider_id(),
-                "signed_in": true,
-                "already_signed_in": true,
-                "subscription": now.auth.is_subscription(),
-            }));
+            let mut answer = sign_in_answer(kind, &now.auth, &now.login_command);
+            answer["already_signed_in"] = json!(now.auth.is_subscription());
+            return Ok(answer);
         }
         if let Some(progress) = &call.progress {
             progress.say(
@@ -321,11 +363,7 @@ impl ChatModelsHost {
                     "a coding agent signed in",
                 );
                 let auth = discovery::probe(kind).await.auth;
-                Ok(json!({
-                    "agent": kind.provider_id(),
-                    "signed_in": true,
-                    "subscription": auth.is_subscription(),
-                }))
+                Ok(sign_in_answer(kind, &auth, &now.login_command))
             }
             StepEnd::Dismissed => bail!(SIGN_IN_DISMISSED),
             StepEnd::Stopped => bail!("{STEP_STOPPED} Nothing was signed in."),
@@ -360,15 +398,6 @@ impl ChatModelsHost {
             CodingAgentKind::ClaudeCode => ModelSignInAgent::ClaudeCode,
             CodingAgentKind::Codex => ModelSignInAgent::Codex,
         };
-        let read = |row: accounts::CodingAgentAccount| {
-            json!({
-                "account": row.account,
-                "state": row.state,
-                "plan": row.plan,
-                "account_hint": row.hint,
-                "same_account_as": row.same_account_as,
-            })
-        };
         let now = accounts::probe_status(account)
             .await
             .map_err(|error| anyhow!(error.to_string()))?;
@@ -379,8 +408,9 @@ impl ChatModelsHost {
                 kind.provider_id()
             ),
             CodingAgentAccountState::SignedIn | CodingAgentAccountState::SignedInApiKey => {
-                let mut answer = read(now);
-                answer["already_signed_in"] = json!(true);
+                let subscription = now.state == CodingAgentAccountState::SignedIn;
+                let mut answer = account_answer(now);
+                answer["already_signed_in"] = json!(subscription);
                 return Ok(answer);
             }
             _ => {}
@@ -429,7 +459,7 @@ impl ChatModelsHost {
                 let row = accounts::probe_status(account)
                     .await
                     .map_err(|error| anyhow!(error.to_string()))?;
-                Ok(read(row))
+                Ok(account_answer(row))
             }
             StepEnd::Dismissed => bail!(SIGN_IN_DISMISSED),
             StepEnd::Stopped => bail!("{STEP_STOPPED} Nothing was signed in."),

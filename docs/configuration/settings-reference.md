@@ -245,7 +245,7 @@ Area `privacy`: privacy tiers, mixing.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `privacy.tiers` | **Privacy tiers**. Keep chats that touch a private model or source away from public models. Settings > App > Privacy. | `true`, `false` | on | the privacy_master_switch record | X | off needs approval and sign-in |
-| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. Settings > App > Privacy. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
+| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. It has no control yet. Settings > App > Configuration. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
 | `privacy.disclosure_acknowledgement` | **Privacy disclosure acknowledgement**. Your acknowledgement of the privacy statement; only you give it. Settings > App > Privacy. |  |  |  | X | only the person |
 | `privacy.declassify_chat` | **Declassify a chat**. Return a private chat to public; only you can. |  |  |  | X | only the person |
 

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigData } from '../../../types/config';
@@ -33,7 +33,7 @@ vi.mock('../../../toasts', () => ({
   toastSuccess: mocks.toastSuccess,
 }));
 
-import ConfigSettings, { PRIVACY_SETTINGS_PATH } from './ConfigSettings';
+import ConfigSettings, { MIXING_HAS_NO_CONTROL, PRIVACY_SETTINGS_PATH } from './ConfigSettings';
 import { configCopy } from './copy';
 
 // The config `GET /config` serves: the record is an OBJECT (W2-PRV-8).
@@ -84,7 +84,24 @@ describe('ConfigSettings and the privacy settings', () => {
     expect(summary).toHaveTextContent('2026-09-27T10:00:00Z');
     expect(summary).toHaveTextContent(`Changed in${PRIVACY_SETTINGS_PATH}`);
     expect(summary).toHaveTextContent('Cross-institution mixingstandard');
-    expect(summary).toHaveTextContent(`These are changed in ${PRIVACY_SETTINGS_PATH}`);
+    expect(summary).toHaveTextContent(`Privacy tiers are changed in ${PRIVACY_SETTINGS_PATH}`);
+  });
+
+  // Preview 1, S2-3: Privacy holds only the tiers switch, so the summary does not send a person
+  // there to change the mixing policy; it says the policy has no control yet.
+  it('names Privacy for the tiers switch only, and says mixing has no control yet', async () => {
+    const summary = within(await openEditor()).getByTestId('config-privacy-summary');
+    expect(summary).not.toHaveTextContent('These are changed in');
+    expect(summary).toHaveTextContent(MIXING_HAS_NO_CONTROL);
+    expect(MIXING_HAS_NO_CONTROL).not.toMatch(/Privacy/);
+
+    // With no mixing policy in the file, the sentence about it goes with its row.
+    mocks.config = { ...served };
+    delete mocks.config.BIOROUTER_PRIVACY_MIXING_POLICY;
+    cleanup();
+    const plain = within(await openEditor()).getByTestId('config-privacy-summary');
+    expect(plain).not.toHaveTextContent('Cross-institution mixing');
+    expect(within(plain).getByRole('button', { name: 'Go to Privacy' })).toBeInTheDocument();
   });
 
   it('offers none of the three as a field with a Save', async () => {

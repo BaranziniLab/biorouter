@@ -178,6 +178,11 @@ async fn a_name_the_catalog_does_not_list_is_refused_before_ollama_is_asked() {
         "{body}"
     );
     assert!(body.contains("ollama pull someone/else:latest"), "{body}");
+    // It names what the catalog downloads, so the person can pick one.
+    assert!(
+        body.contains(biorouter::providers::ollama::OLLAMA_RECOMMENDED_MODELS[0].tag),
+        "{body}"
+    );
     assert_eq!(
         REQUESTS.load(Ordering::SeqCst),
         before,

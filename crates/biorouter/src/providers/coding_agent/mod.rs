@@ -611,6 +611,16 @@ mod tests {
             !bridge.contains("bridge::CHILD_TOOL_CALL_TIMEOUT`"),
             "tool-bridge.md names a constant that no longer exists"
         );
+        // The registry recovery drops the person tools by the chat's own clients, Model setup's
+        // and Settings' with Crew's, not by Crew's name test alone, which the page used to name.
+        assert!(
+            bridge.contains("person_tools::comes_only_from_the_chats_roster"),
+            "tool-bridge.md does not name the registry recovery's filter"
+        );
+        assert!(
+            !bridge.contains("crew_extension::is_crew_tool"),
+            "tool-bridge.md names Crew's name test as the registry recovery's filter"
+        );
     }
 
     /// True when `name` occurs in `line` as a whole identifier, so

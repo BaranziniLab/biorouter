@@ -294,11 +294,7 @@ impl InstallRefusal {
             .iter()
             .map(|model| model.name)
             .collect::<Vec<_>>();
-        // "a, b, c and d": the last two joined by "and".
-        let names = match names.split_last() {
-            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-            _ => names.join(""),
-        };
+        let names = and_list(&names);
         Self::new(
             InstallRefusalKind::Unlisted,
             format!(
@@ -474,9 +470,31 @@ pub fn catalog_chat_pull(name: &str) -> Option<CatalogPull> {
         .find(|pull| same_model(pull.tag, name.trim()))
 }
 
-/// Said for a chat model the catalog does not name.
+/// "a, b, c and d": the last two joined by "and".
+fn and_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
+}
+
+/// Said for a chat model the catalog does not name. It names what the catalog downloads, one
+/// tag per model (the recommended pair first), as the decision installer's refusal does, so the
+/// person can pick one of them or pull another with Ollama itself.
 pub fn not_a_catalog_pull(name: &str) -> String {
-    format!("`{name}` is not a model Biorouter downloads. Pull it with `ollama pull {name}`.")
+    let mut models: Vec<&str> = Vec::new();
+    let mut tags: Vec<&str> = Vec::new();
+    for pull in catalog_chat_pulls() {
+        if !models.contains(&pull.display_name) {
+            models.push(pull.display_name);
+            tags.push(pull.tag);
+        }
+    }
+    format!(
+        "`{name}` is not a model Biorouter downloads. It downloads {}; pull any other with \
+         `ollama pull {name}`.",
+        and_list(&tags)
+    )
 }
 
 /// [`preflight`] for a chat model: a name the catalog does not list is refused first, sending
@@ -1156,6 +1174,14 @@ impl DecisionInstaller {
             });
         });
         Ok(())
+    }
+
+    /// The refusal [`Self::start`] gives `name` while another model installs, asked before
+    /// anything is started or a person is asked to allow it (a chat's install card). `None`
+    /// when nothing else is installing, when `name` itself is, and for a name not offered,
+    /// which `start` refuses in its own words.
+    pub fn busy_refusal(&self, name: &str) -> Option<InstallRefusal> {
+        self.join_or_busy(installable(name)?).err()
     }
 
     /// `Ok(true)` when `wanted` is the model already installing, a refusal
@@ -2228,5 +2254,33 @@ mod tests {
             .iter()
             .filter(|offer| offer.model.runtime == InstallRuntime::LlamaServer)
             .all(|offer| !offer.installed));
+    }
+
+    /// A chat model the catalog does not list is refused with what the catalog downloads, one
+    /// tag per model and the recommended pair first, as the decision installer's refusal names
+    /// what it installs. The opening and the `ollama pull` close stay as they were.
+    #[test]
+    fn an_uncatalogued_chat_model_is_refused_with_the_catalog_named() {
+        let refusal = not_a_catalog_pull("llama-evil:1b");
+        assert!(
+            refusal
+                .starts_with("`llama-evil:1b` is not a model Biorouter downloads. It downloads "),
+            "{refusal}"
+        );
+        assert!(
+            refusal.ends_with("; pull any other with `ollama pull llama-evil:1b`."),
+            "{refusal}"
+        );
+        let recommended = crate::providers::ollama::OLLAMA_RECOMMENDED_MODELS;
+        let mut at = 0;
+        for model in recommended {
+            let found = refusal
+                .get(at..)
+                .and_then(|rest| rest.find(model.tag))
+                .unwrap_or_else(|| panic!("{} missing or out of order: {refusal}", model.tag));
+            at += found + model.tag.len();
+        }
+        // The quantisation variants of a listed model are not named again.
+        assert!(!refusal.contains("q4_K_M"), "{refusal}");
     }
 }

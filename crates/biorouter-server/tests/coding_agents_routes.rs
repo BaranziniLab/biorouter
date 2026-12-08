@@ -190,6 +190,59 @@ exit 2
         assert!(body.to_string().contains(ADDRESS), "{body}");
     }
 
+    /// A person's "Check again" (`GET /coding_agents/status?refresh=true`) forgets every probe
+    /// answer kept for either CLI, a stored account's included: that account's sign-in, kept
+    /// for recent readers such as `GET /config/providers`, is asked again on the next read, so
+    /// a sign-out made in a terminal shows at once. Fails if the route stops calling
+    /// `forget_probes`, since a plain read answers from the kept probe for 30 seconds.
+    #[tokio::test]
+    #[serial]
+    async fn check_again_forgets_the_sign_in_kept_for_an_account() {
+        use biorouter::providers::coding_agent::discovery::{
+            probe_native_profile_auth, AuthState, CodingAgentKind,
+        };
+
+        install_the_desktop_key();
+        let fake = FakeClis::new();
+        let _env = env_lock::lock_env([
+            (
+                "CLAUDE_CODE_COMMAND",
+                Some(fake.claude.to_string_lossy().into_owned()),
+            ),
+            (
+                "CODEX_COMMAND",
+                Some(fake.codex.to_string_lossy().into_owned()),
+            ),
+        ]);
+        let state = AppState::new().await.unwrap();
+        let (lab, home) = account("Routes Check Again", true);
+        let kind = CodingAgentKind::ClaudeCode;
+
+        assert!(probe_native_profile_auth(kind, &home)
+            .await
+            .is_subscription());
+        // Signed out in a terminal Biorouter cannot watch.
+        std::fs::remove_file(home.join("signed-in")).unwrap();
+        assert!(
+            probe_native_profile_auth(kind, &home)
+                .await
+                .is_subscription(),
+            "a recent reader answers from the kept probe"
+        );
+
+        let (status, body) = get(state, "/coding_agents/status?refresh=true", false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            probe_native_profile_auth(kind, &home).await,
+            AuthState::SignedOut,
+            "Check again forgot the kept answer"
+        );
+
+        provider_profiles::delete_profile(&lab).unwrap();
+        let _ = std::fs::remove_dir_all(home);
+        accounts::invalidate_all();
+    }
+
     #[tokio::test]
     #[serial]
     async fn one_account_is_read_from_its_own_folder_and_only_the_person_sees_where() {

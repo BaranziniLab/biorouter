@@ -7,13 +7,16 @@
 > bundled Llama Server, with image input. Secrets go only into a password box. A person confirms
 > every change in a card, and every card that leads to a saved key being sent says where it goes.
 > After each setup, Biorouter runs a real check.
-> **Status:** Proposed (revision 4, 2026-12-05: the third review's findings fixed; see "Changes in
-> revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10 and added
-> local Clef). PR 1, the check service, its routes and the CLI, PR 2, the Models page, and PR 4,
-> the chat tools, are built; what each does differently from this text is in "What PR 1 built",
-> "What PR 2 built" and "What PR 4 built" near the end, and the page itself is described in
-> [The Models page](../desktop-ui/models-page.md). PR 3's extractions are built and recorded in
-> [privacy tiers](../security/privacy-tiers.md). PRs 5 and 6 are not built.
+> **Status:** Current: built (design revision 4, 2026-12-05: the third review's findings fixed; see
+> "Changes in revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10
+> and added local Clef). All six pull requests are built. For PR 1 (the check service, its routes
+> and the CLI), PR 2 (the Models page) and PR 4 (the chat tools), what each does differently from
+> this text is in "What PR 1 built", "What PR 2 built" and "What PR 4 built" near the end, and the
+> page itself is described in [The Models page](../desktop-ui/models-page.md). PR 3's extractions
+> are recorded in [privacy tiers](../security/privacy-tiers.md). PR 5, installs and sign-in (pull
+> request 652), and PR 6, local Clef decision models (pull request 655, with the chat install in
+> 669), are described in their sections here; the user guide for the chat tools is
+> [Model setup](../extensions/built-in/models.md).
 > Line numbers below were read at d178166e0 and drift as the code moves.
 > **Audience:** The maintainer who will approve the plan, and the agents who will build it in the
 > six pull requests listed at the end.
@@ -918,7 +921,7 @@ card is already open in this chat."
 | `sign_in` (PR 5) | `{ agent: claude_code \| codex }` | Sign-in step card (below) | The person signs in in a terminal; the call waits and re-checks |
 | `download_local` (PR 5) | `{ runtime: llama_server \| ollama, model }`, a catalog name only | Approval card naming the download size | Llama Server ensure, or the Ollama pull service, with progress |
 | `install_decision_model` (PR 5) | `{ name }`, from the one installable list | Approval card naming the size, the runtime and, for Llama Server entries, the image projector and the memory suitability | The `/decisions/models/install` installer. An Ollama entry passes the Ollama checks before its card; a Clef entry asks no Ollama, and a computer without a llama-server binary is told so before any card. It reads the one installable list, so it covers PR 6's Clef entries |
-| `install_speech_model`, `select_speech_model` (PR 5) | `{ id }` | Approval card | The dictation service functions, with `model_change_refusal` and `browser_install_locked` unchanged |
+| `install_speech_model`, `select_speech_model` (PR 5) | `{ id }` | Approval card | The dictation service functions. The card is proof-backed, so the route's two person checks, `model_change_refusal` and `browser_install_locked`, do not run again after Allow (`SpeechModelChanger::ApprovedCard`); the managed policy, engine, catalog and running-install checks do. A keyless daemon never offers `models__change`, so the browser lock has nothing to add |
 
 There is no action that sets a chat's decision models, phase gates, classification or
 `public_basis.v1`. There is also no action for custom providers or for an address on its own: a

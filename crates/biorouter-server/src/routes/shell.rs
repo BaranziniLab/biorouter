@@ -2970,6 +2970,32 @@ mod tests {
         writer.finish().unwrap().into_inner()
     }
 
+    /// Runs `operation` again while it is refused only because the package's
+    /// lease still reads as held. A child process another test thread starts
+    /// with `fork` holds a copy of every descriptor open at the fork, a lease's
+    /// lock file included, until it execs. So on a loaded machine the lease an
+    /// install or update just dropped can read as held for a moment, and the
+    /// next operation on the same package is refused as already in progress
+    /// (CI run 48114686335). A lease still held after ten seconds fails the
+    /// test. Never wrap an operation whose refusal is what a test checks.
+    async fn once_the_lease_is_free<T, Fut>(mut operation: impl FnMut() -> Fut) -> anyhow::Result<T>
+    where
+        Fut: std::future::Future<Output = anyhow::Result<T>>,
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match operation().await {
+                Err(error)
+                    if error.to_string().contains("already in progress")
+                        && std::time::Instant::now() < deadline =>
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
     /// A legitimate read inside the allowlist works.
     ///
     /// This one passes against the original implementation too, and that is the
@@ -4202,9 +4228,11 @@ mod tests {
             fs::read(install_dir.join("README.md")).unwrap(),
             b"original note"
         );
-        install_reviewed_with(&bundle, options(), &headers, |_, _| async { Ok(()) })
-            .await
-            .unwrap();
+        once_the_lease_is_free(|| {
+            install_reviewed_with(&bundle, options(), &headers, |_, _| async { Ok(()) })
+        })
+        .await
+        .unwrap();
         assert_eq!(
             fs::read(install_dir.join("README.md")).unwrap(),
             b"new note"
@@ -4212,13 +4240,13 @@ mod tests {
         let registered = biorouter::config::extensions::get_extension_entry_by_name(name).unwrap();
         assert!(registered.enabled);
         let sessions = biorouter::session::SessionManager::new(tmp.path().join("sessions-after"));
-        assert!(
+        assert!(once_the_lease_is_free(|| {
             biorouter::extension_install::removal::remove_configured_extension(
-                name, &sessions, true
+                name, &sessions, true,
             )
-            .await
-            .unwrap()
-        );
+        })
+        .await
+        .unwrap());
         assert!(!install_dir.exists());
     }
 
@@ -4253,7 +4281,7 @@ mod tests {
             let reviewed = office_zip(&entries);
             let bundle = tmp.path().join("pinning.brxt");
             fs::write(&bundle, &reviewed).unwrap();
-            let options = BrxtInstallOptions {
+            let options = || BrxtInstallOptions {
                 extension_name: name.into(),
                 registry_source: None,
                 values: Default::default(),
@@ -4261,9 +4289,11 @@ mod tests {
                 reviewed_sha256: Some(hex::encode(Sha256::digest(&reviewed))),
             };
             let seen = std::sync::Mutex::new(None);
-            let installed = install_reviewed_with(&bundle, options, &headers, |_, lock| {
-                *seen.lock().unwrap() = Some(lock);
-                async { Ok(()) }
+            let installed = once_the_lease_is_free(|| {
+                install_reviewed_with(&bundle, options(), &headers, |_, lock| {
+                    *seen.lock().unwrap() = Some(lock);
+                    async { Ok(()) }
+                })
             })
             .await
             .unwrap();
@@ -4275,13 +4305,44 @@ mod tests {
             );
         }
         let sessions = biorouter::session::SessionManager::new(tmp.path().join("sessions"));
-        assert!(
+        assert!(once_the_lease_is_free(|| {
             biorouter::extension_install::removal::remove_configured_extension(
-                name, &sessions, true
+                name, &sessions, true,
             )
+        })
+        .await
+        .unwrap());
+    }
+
+    /// `once_the_lease_is_free` does what the install and update tests rely on:
+    /// a lease that reads as held for a moment after its operation dropped it
+    /// (here a second descriptor on the same lock file, as a forked child holds
+    /// until it execs) delays the next operation on the package instead of
+    /// failing it.
+    #[tokio::test]
+    async fn a_lease_held_for_a_moment_delays_the_next_operation_instead_of_failing_it() {
+        use biorouter::extension_install::{removal, transaction::acquire_package_lease};
+        let tmp = TempDir::new().unwrap();
+        let name = "lease-moment-fixture";
+        let sessions = biorouter::session::SessionManager::new(tmp.path().join("sessions"));
+        let held = acquire_package_lease(name).unwrap();
+        let refused = removal::remove_configured_extension(name, &sessions, true)
             .await
-            .unwrap()
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("already in progress"),
+            "{refused}"
         );
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            drop(held);
+        });
+        let removed =
+            once_the_lease_is_free(|| removal::remove_configured_extension(name, &sessions, true))
+                .await
+                .unwrap();
+        assert!(!removed, "nothing was configured under {name}");
+        release.await.unwrap();
     }
 
     #[test]
@@ -4411,9 +4472,11 @@ mod tests {
             "original note"
         );
         // The fixture ships no uv.lock: built with a plain sync, and said.
-        let lock = update_reviewed_with(&package, request(), |_, lock| async move {
-            assert!(lock.is_missing());
-            Ok(())
+        let lock = once_the_lease_is_free(|| {
+            update_reviewed_with(&package, request(), |_, lock| async move {
+                assert!(lock.is_missing());
+                Ok(())
+            })
         })
         .await
         .unwrap();
@@ -4469,7 +4532,7 @@ mod tests {
             let bytes = office_zip(&entries);
             let package = staging.path().join(format!("{version}.brxt"));
             fs::write(&package, &bytes).unwrap();
-            let request = BrxtUpdateRequest {
+            let request = || BrxtUpdateRequest {
                 folder_name: name.into(),
                 installed: installed.clone(),
                 version: version.into(),
@@ -4479,9 +4542,11 @@ mod tests {
                 accept_unpinned: lock.is_none(),
             };
             let seen = std::sync::Mutex::new(None);
-            let lock = update_reviewed_with(&package, request, |_, lock| {
-                *seen.lock().unwrap() = Some(lock);
-                async { Ok(()) }
+            let lock = once_the_lease_is_free(|| {
+                update_reviewed_with(&package, request(), |_, lock| {
+                    *seen.lock().unwrap() = Some(lock);
+                    async { Ok(()) }
+                })
             })
             .await
             .unwrap();

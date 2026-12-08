@@ -41,7 +41,9 @@ pub struct ProviderProfile {
     reduced: bool,
     /// How many saved chats are on this account, for the line a removal's confirmation shows
     /// ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
-    chats: u64,
+    /// Absent on a reduced row: a private account's use is withheld with its settings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chats: Option<u64>,
 }
 
 impl ProviderProfile {
@@ -54,7 +56,7 @@ impl ProviderProfile {
             settings: profile.settings,
             configured_secrets: profile.configured_secrets.into_iter().collect(),
             reduced: false,
-            chats: 0,
+            chats: None,
         }
     }
 }
@@ -146,8 +148,9 @@ pub async fn list_provider_profiles(
         }
     }
 
-    // A private account's settings (its address among them) are withheld from a caller without
-    // private standing, as other model-setup reads are. Names are the person's labels and stay.
+    // A private account's settings (its address among them) and how many chats use it are
+    // withheld from a caller without private standing, as other model-setup reads are. Names are
+    // the person's labels and stay.
     let standing = http_caller(&headers).await.model_details_standing();
     let names = provider_profiles::account_names();
     let sessions = SessionManager::instance();
@@ -157,11 +160,15 @@ pub async fn list_provider_profiles(
         if !standing && private.contains(&profile.provider) {
             profile.settings.clear();
             profile.reduced = true;
+            profiles.push(profile);
+            continue;
         }
-        profile.chats = sessions
-            .count_sessions_on_provider(&profile.selector)
-            .await
-            .unwrap_or(0);
+        profile.chats = Some(
+            sessions
+                .count_sessions_on_provider(&profile.selector)
+                .await
+                .unwrap_or(0),
+        );
         profiles.push(profile);
     }
     Ok(Json(ProviderProfiles {

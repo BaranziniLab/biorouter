@@ -2720,6 +2720,9 @@ fn unproven_person_capability_start<'a>(
                                       the chat crosses an institutional boundary, which is the \
                                       normal case.",
                        body = String),
+        (status = 400, description = "Refused: the extension's name takes a key one of \
+                                      Biorouter's own capabilities holds (Crew, Skills), so the \
+                                      body is the sentence asking for another name"),
         (status = 401, description = "Unauthorized - invalid secret key"),
         (status = 403, description = "Refused by a privacy or subagent-control boundary: the named \
                                       chat is private/absent, or is a subagent, and the request \
@@ -2779,6 +2782,17 @@ async fn agent_add_extension(
     // the capability outright (`person_tools::attach_refusal`).
     if let Some(refusal) = unproven_person_capability_attach(&request.config, &headers) {
         return Err(refusal);
+    }
+    // A chat-level attach under a key one of Biorouter's own capabilities holds (Crew, Skills)
+    // is refused with the sentence every extension write gives: the attach would be a silent
+    // no-op beside the capability's client, or would take its key from it.
+    if let Some(sentence) =
+        biorouter::config::extensions::reserved_extension_config_refusal(&request.config)
+    {
+        return Err(ErrorResponse {
+            status: StatusCode::BAD_REQUEST,
+            message: sentence,
+        });
     }
     let agent = state.get_agent(request.session_id.clone()).await?;
 
@@ -8403,6 +8417,11 @@ mod person_capability_attach_tests {
             .expect("the person capability check");
         let agent = handler.find("state.get_agent(").expect("the agent fetch");
         assert!(reach < check && check < agent);
+        // RK1: the reserved key refusal leaves no agent behind either.
+        let reserved = handler
+            .find("reserved_extension_config_refusal(")
+            .expect("the reserved key check");
+        assert!(reach < reserved && reserved < agent);
     }
 }
 

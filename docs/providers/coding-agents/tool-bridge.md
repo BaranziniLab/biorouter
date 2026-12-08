@@ -160,10 +160,14 @@ get none. Four things keep the bridge in step with it:
 - **Crew tools come from the chat's roster, never from the registry.**
   `prepare_coding_agent_bridge_plan` recovers audited capability tools from
   `get_prefixed_tools_for_capability`, and that registry lists every Crew tool whatever the chat
-  is. So it drops Crew tools from what it recovers (`crew_extension::is_crew_tool`), and the
-  bridge takes them only from `tools`, the roster the standing already narrowed. Without that, a
-  subagent, an app's chat or a scheduled run would be offered a Crew tool that dispatch then
-  refuses.
+  is. So it drops from what it recovers every tool that comes only from the chat's own roster:
+  Crew's, Model setup's and Settings', told apart by the chat's own built-in clients
+  (`person_tools::comes_only_from_the_chats_roster`), so the tools of a person's own extension
+  keyed `models` or `settings` still cross as any extension's do. It then withholds the tools
+  only a person's own chat is offered (the Biorouter Browser's and the Dictionary's), and a preset
+  child's clamp removes what the spawn's preset leaves out. The bridge takes the person tools only
+  from `tools`, the roster the standing already narrowed. Without that, a subagent, an app's chat
+  or a scheduled run would be offered a Crew tool that dispatch then refuses.
 - **A granted chat keeps its grant's tool limit.** A chat that holds a Crew grant may call only
   the worker tools and the checklist (`authorize_session_tool`, gate B-1). The bridge plan
   applies that rule to every candidate, the tools it recovers from the registry included, so a

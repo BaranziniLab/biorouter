@@ -396,6 +396,9 @@
               }
             }
           },
+          "400": {
+            "description": "Refused: the extension's name takes a key one of Biorouter's own capabilities holds (Crew, Skills), so the body is the sentence asking for another name"
+          },
           "401": {
             "description": "Unauthorized - invalid secret key"
           },
@@ -2866,7 +2869,7 @@
             }
           },
           "400": {
-            "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited)"
+            "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds"
           },
           "403": {
             "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
@@ -29718,8 +29721,7 @@
           "selector",
           "settings",
           "configured_secrets",
-          "reduced",
-          "chats"
+          "reduced"
         ],
         "properties": {
           "alias": {
@@ -29728,7 +29730,8 @@
           "chats": {
             "type": "integer",
             "format": "int64",
-            "description": "How many saved chats are on this account, for the line a removal's confirmation shows\n(\"Chats on it (2) will ask you to choose another model\"). A count, never a chat's name.",
+            "description": "How many saved chats are on this account, for the line a removal's confirmation shows\n(\"Chats on it (2) will ask you to choose another model\"). A count, never a chat's name.\nAbsent on a reduced row: a private account's use is withheld with its settings.",
+            "nullable": true,
             "minimum": 0
           },
           "configured_secrets": {

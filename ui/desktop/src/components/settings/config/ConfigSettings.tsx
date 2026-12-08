@@ -40,7 +40,7 @@ import { MIXING_POLICY_KEY } from '../../../utils/crossAffiliation';
  * and the record is a report the daemon composes on every read, which it shows
  * as an object: this editor rendered it as `[object Object]` with a Save that
  * wrote a line nothing reads. All three are shown read-only instead, with the
- * way to their real control.
+ * way to the switch's real control (the mixing policy has none yet).
  */
 export const PRIVACY_CONFIG_KEYS: readonly string[] = [
   PRIVACY_TIERS_KEY,
@@ -50,6 +50,13 @@ export const PRIVACY_CONFIG_KEYS: readonly string[] = [
 
 /** Where the privacy switch lives, as every surface names it. */
 export const PRIVACY_SETTINGS_PATH = 'Settings > App > Privacy';
+
+/**
+ * How the cross-institution mixing policy is changed today: it is not, from the app. Privacy
+ * holds only the tiers switch, so the summary no longer sends a person there for it (preview 1,
+ * S2-3). A control for it is the owner's question.
+ */
+export const MIXING_HAS_NO_CONTROL = 'Cross-institution mixing has no control in the app yet.';
 
 const ORIGIN_WORDS: Record<PrivacyTiersOrigin, string> = {
   settings: PRIVACY_SETTINGS_PATH,
@@ -472,7 +479,8 @@ export default function ConfigSettings() {
 /**
  * W2-PRV-8 — the privacy settings this editor used to show as free text, as
  * what they are: the switch's state and its record, read-only, and the mixing
- * policy, with the one place each is changed.
+ * policy, with where the switch is changed and the fact that the policy has no
+ * control yet.
  */
 function PrivacyConfigSummary({ config, onOpen }: { config: ConfigData; onOpen: () => void }) {
   const hasAny = PRIVACY_CONFIG_KEYS.some((key) => config[key] !== undefined);
@@ -480,6 +488,7 @@ function PrivacyConfigSummary({ config, onOpen }: { config: ConfigData; onOpen: 
   const enabled = privacyTiersEnabledFromConfig(config[PRIVACY_TIERS_KEY]);
   const record = privacyTiersRecordFromConfig(config[PRIVACY_TIERS_RECORD_KEY]);
   const mixing = config[MIXING_POLICY_KEY];
+  const showsMixing = typeof mixing === 'string' && mixing !== '';
   const rows: [string, string][] = [
     ['Privacy tiers', enabled ? 'On' : 'Off'],
     ...(record
@@ -489,9 +498,7 @@ function PrivacyConfigSummary({ config, onOpen }: { config: ConfigData; onOpen: 
           ['Changed in', ORIGIN_WORDS[record.origin]],
         ] as [string, string][])
       : []),
-    ...(typeof mixing === 'string' && mixing
-      ? ([['Cross-institution mixing', mixing]] as [string, string][])
-      : []),
+    ...(showsMixing ? ([['Cross-institution mixing', mixing]] as [string, string][]) : []),
   ];
   return (
     <div data-testid="config-privacy-summary" className="br-config-summary">
@@ -508,7 +515,7 @@ function PrivacyConfigSummary({ config, onOpen }: { config: ConfigData; onOpen: 
         ))}
       </dl>
       <p className="mt-2 text-supporting text-text-muted">
-        These are changed in {PRIVACY_SETTINGS_PATH}, which asks you to confirm.{' '}
+        Privacy tiers are changed in {PRIVACY_SETTINGS_PATH}, which asks you to confirm.{' '}
         <button
           type="button"
           onClick={onOpen}
@@ -516,6 +523,7 @@ function PrivacyConfigSummary({ config, onOpen }: { config: ConfigData; onOpen: 
         >
           Go to Privacy
         </button>
+        {showsMixing ? <> {MIXING_HAS_NO_CONTROL}</> : null}
       </p>
     </div>
   );

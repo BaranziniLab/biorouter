@@ -35,6 +35,7 @@ use crate::agents::{
 use crate::model_setup::tool_host::{
     self, ModelSetupHost, ModelsTool, ModelsToolCall, ToolProgress,
 };
+use crate::providers::coding_agent::discovery::CodingAgentKind;
 use crate::session::SessionManager;
 
 /// The `PLATFORM_EXTENSIONS` key, and the prefix its tools carry.
@@ -64,12 +65,35 @@ Model setup lets you see and set up the person's models from this chat.
 - Never ask the person to paste a key into the chat. Use models__change set_up_provider, which opens a password box they fill in.
 - Report a failed check with the fix line the result gives.
 - After switch_chat, finish your reply; the new model answers the next message.
-- install and sign_in open a step card: the person runs the install with a click, or signs in in their own terminal. Never run an installer or a sign-in command yourself.
+- Where models__change is offered, install and sign_in open a step card: the person runs the install with a click, or signs in in their own terminal. Never run an installer or a sign-in command yourself.
 - To update an installed Claude Code or Codex CLI, use extensionmanager__update_coding_agent_cli.
 - To add a second account, call add_account.
 - Sign-in happens on the vendor's page, in the person's browser.
 - Never ask for a key in chat.
 - If models__change is not offered, say where setup works: the Models page in the Biorouter app (or in this browser when Biorouter runs in one), or biorouter models setup <provider> in a terminal.";
+
+/// The model's instructions: [`INSTRUCTIONS`], then the install and sign-in commands of the two
+/// coding-agent CLIs on the computer Biorouter runs on. Where `models__change` is withheld (a
+/// browser connected to `biorouter serve`, a terminal chat) no page or card offers an Install
+/// button, so a chat asked to install one hands the person the command for that computer's
+/// terminal, the one the desktop's card would have run ([`CodingAgentKind::install_hint`]).
+fn instructions() -> String {
+    let commands: Vec<String> = CodingAgentKind::all()
+        .into_iter()
+        .map(|kind| {
+            format!(
+                "{}: `{}`, then `{}`",
+                kind.display_name(),
+                kind.install_hint(),
+                kind.login_command()
+            )
+        })
+        .collect();
+    format!(
+        "{INSTRUCTIONS}\n- To install Claude Code or Codex where models__change is not offered, there is no Install button to point to: give the person the command to run in a terminal on the computer Biorouter runs on. {}.",
+        commands.join("; ")
+    )
+}
 
 /// Which of Model setup's tools a chat that holds its own client is offered, sampled once by
 /// each reader.
@@ -291,7 +315,7 @@ impl ModelsClient {
                     icons: None,
                     website_url: None,
                 },
-                instructions: Some(INSTRUCTIONS.into()),
+                instructions: Some(instructions()),
             },
             context,
             progress_routes: Mutex::default(),
@@ -560,6 +584,17 @@ mod tests {
         assert!(instructions.contains("One card at a time"));
         assert!(instructions.contains("To add a second account, call add_account."));
         assert!(instructions.contains("Never ask for a key in chat."));
+        // Where models__change is withheld (a served browser, a terminal chat) there is no
+        // Install button, so the chat hands over the command for the server's terminal, and
+        // never sends the person to a Settings tab that holds no model setup.
+        assert!(instructions.contains("there is no Install button to point to"));
+        for kind in CodingAgentKind::all() {
+            assert!(instructions.contains(kind.install_hint()), "{kind:?}");
+            assert!(instructions.contains(kind.login_command()), "{kind:?}");
+        }
+        // Spelled in two pieces so the repository's copy guard does not read this line.
+        let old_place = ["Settings", "Models"].join(" > ");
+        assert!(!instructions.contains(&old_place));
         assert_eq!(info.server_info.title.as_deref(), Some(LABEL));
         let names: Vec<_> = ModelsTool::ALL
             .map(tool_definition)

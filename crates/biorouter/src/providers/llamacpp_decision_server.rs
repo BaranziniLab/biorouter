@@ -348,23 +348,16 @@ fn set_current_api_key(key: Option<String>) {
     *DECISION_API_KEY.lock().unwrap_or_else(|e| e.into_inner()) = key;
 }
 
+/// Forget the key of a launch that stopped or failed readiness: no request may use it any more,
+/// and its per-launch key file (`<pid>.decision.key`) is removed rather than left behind.
+fn forget_launch_key() {
+    set_current_api_key(None);
+    let _ = std::fs::remove_file(sidecar::key_file_path_for_in(&sidecar::run_dir(), KIND));
+}
+
 /// The process-wide decision instance.
 pub fn global() -> &'static DecisionSidecar {
-    DECISION_SIDECAR.get_or_init(|| DecisionSidecar {
-        inner: Mutex::new(Inner {
-            child: None,
-            log_tasks: Vec::new(),
-            port: None,
-            model: None,
-            log_tail: Arc::new(StdMutex::new(VecDeque::new())),
-            last_error: None,
-            downloading: false,
-            checked: false,
-            request_slots: Arc::new(tokio::sync::Semaphore::new(1)),
-        }),
-        startup: Mutex::new(()),
-        switch: Arc::new(tokio::sync::RwLock::new(())),
-    })
+    DECISION_SIDECAR.get_or_init(DecisionSidecar::new)
 }
 
 /// Hashes (or reads the record of) every file of `entry` and refuses one that
@@ -409,6 +402,43 @@ async fn verify_files(entry: &'static DecisionCatalogEntry, just_downloaded: boo
     })
     .await
     .map_err(|e| anyhow!("The check of {}'s files stopped: {e}", entry.display_name))?
+}
+
+/// How many times the decision server is asked which model it loaded before a launch that never
+/// answers is refused, and the pause between asks.
+const IDENTITY_PROBE_ATTEMPTS: u32 = 3;
+const IDENTITY_PROBE_PAUSE: Duration = Duration::from_millis(500);
+
+/// Why the server on `port` may not answer decisions for `entry`: it says it serves another kind
+/// of model, or it never says which model it loaded, after `attempts` asks `pause` apart. `None`
+/// when it says it serves a decision model.
+async fn identity_refusal(
+    entry: &DecisionCatalogEntry,
+    port: u16,
+    key: &str,
+    attempts: u32,
+    pause: Duration,
+) -> Option<String> {
+    for attempt in 0..attempts.max(1) {
+        if attempt > 0 {
+            tokio::time::sleep(pause).await;
+        }
+        match serves_a_decision_model(port, key).await {
+            Some(true) => return None,
+            Some(false) => {
+                return Some(format!(
+                    "{} did not load as a decision model, so it cannot answer decisions.",
+                    entry.display_name
+                ))
+            }
+            None => {}
+        }
+    }
+    Some(format!(
+        "The decision server for {} did not say which model it loaded, so it is not used for \
+         decisions. Try again.",
+        entry.display_name
+    ))
 }
 
 /// True when the server on `port` says it serves a decision model.
@@ -516,6 +546,24 @@ fn spawn_decision_server(
 }
 
 impl DecisionSidecar {
+    fn new() -> Self {
+        DecisionSidecar {
+            inner: Mutex::new(Inner {
+                child: None,
+                log_tasks: Vec::new(),
+                port: None,
+                model: None,
+                log_tail: Arc::new(StdMutex::new(VecDeque::new())),
+                last_error: None,
+                downloading: false,
+                checked: false,
+                request_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+            }),
+            startup: Mutex::new(()),
+            switch: Arc::new(tokio::sync::RwLock::new(())),
+        }
+    }
+
     fn serving(inner: &mut Inner, entry: &DecisionCatalogEntry) -> bool {
         inner.model.is_some_and(|model| model.name == entry.name)
             && matches!(inner.child.as_mut().map(Child::try_wait), Some(Ok(None)))
@@ -647,6 +695,7 @@ impl DecisionSidecar {
                 inner.child = None;
                 inner.last_error = Some(message.clone());
                 sidecar::clear_pidfile_for(KIND);
+                forget_launch_key();
                 return Err(anyhow!(message));
             }
             if sidecar::health_ok(port, STATUS_PROBE_TIMEOUT).await {
@@ -668,7 +717,7 @@ impl DecisionSidecar {
                         }
                         sidecar::finish_log_tasks(&mut inner.log_tasks).await;
                         sidecar::clear_pidfile_for(KIND);
-                        set_current_api_key(None);
+                        forget_launch_key();
                         inner.last_error = Some(error.to_string());
                         Err(error)
                     }
@@ -701,11 +750,18 @@ impl DecisionSidecar {
             verify_files(entry, true).await?;
         }
         let key = current_api_key().unwrap_or_default();
-        if serves_a_decision_model(port, &key).await == Some(false) {
-            return Err(anyhow!(
-                "{} did not load as a decision model, so it cannot answer decisions.",
-                entry.display_name
-            ));
+        // Fails closed: a server that never says which model it loaded is not trusted to answer
+        // decisions.
+        if let Some(refusal) = identity_refusal(
+            entry,
+            port,
+            &key,
+            IDENTITY_PROBE_ATTEMPTS,
+            IDENTITY_PROBE_PAUSE,
+        )
+        .await
+        {
+            return Err(anyhow!(refusal));
         }
         Ok(())
     }
@@ -796,7 +852,7 @@ impl DecisionSidecar {
         }
         sidecar::finish_log_tasks(&mut inner.log_tasks).await;
         sidecar::clear_pidfile_for(KIND);
-        set_current_api_key(None);
+        forget_launch_key();
         inner.model = None;
         inner.port = None;
         inner.checked = false;
@@ -1071,6 +1127,152 @@ mod tests {
             let (_, message) = decision_suitability(entry, Some(8), "vram", 0);
             assert!(!message.contains('\u{2014}'), "{message}");
         }
+    }
+
+    /// A loopback stand-in for a decision llama-server: `/health` answers, and `/v1/models`
+    /// answers with `models` (a JSON body) or with text that is not one.
+    async fn stand_in_server(models: Option<serde_json::Value>) -> wiremock::MockServer {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let answer = match models {
+            Some(models) => ResponseTemplate::new(200).set_body_json(models),
+            None => ResponseTemplate::new(200).set_body_string("loading"),
+        };
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(answer)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    fn models_with(modalities: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "data": [{ "id": "stand-in", "architecture": { "output_modalities": modalities } }]
+        })
+    }
+
+    /// DM2: the identity probe fails closed. A server that says it serves a decision model
+    /// passes, one that says it serves another kind of model is refused, and one that never
+    /// says is refused after a bounded number of asks.
+    #[tokio::test]
+    async fn the_identity_probe_refuses_a_server_that_never_says_what_it_loaded() {
+        let pause = Duration::from_millis(10);
+
+        let decision = stand_in_server(Some(models_with(&["decisions"]))).await;
+        let port = decision.address().port();
+        assert_eq!(identity_refusal(clef(), port, "k", 3, pause).await, None);
+
+        let chat = stand_in_server(Some(models_with(&["text"]))).await;
+        let refusal = identity_refusal(clef(), chat.address().port(), "k", 3, pause)
+            .await
+            .expect("a chat model is refused");
+        assert!(
+            refusal.contains("did not load as a decision model"),
+            "{refusal}"
+        );
+
+        let silent = stand_in_server(None).await;
+        let refusal = identity_refusal(clef(), silent.address().port(), "k", 3, pause)
+            .await
+            .expect("a server that never says is refused");
+        assert!(
+            refusal.contains("did not say which model it loaded"),
+            "{refusal}"
+        );
+        assert!(!refusal.contains('\u{2014}'), "{refusal}");
+        let asks = silent
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/v1/models")
+            .count();
+        assert_eq!(asks, 3, "the probe is asked a bounded number of times");
+
+        // Nothing listening at all.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert!(identity_refusal(clef(), port, "k", 2, pause)
+            .await
+            .is_some());
+    }
+
+    /// DM2 and DM6 through the readiness path: a launch whose server never says which model it
+    /// loaded is not ready, its process is stopped, and its key file is removed.
+    #[cfg(unix)]
+    #[tokio::test]
+    #[serial_test::serial(decision_launch_key)]
+    async fn a_launch_that_fails_its_identity_check_is_stopped_and_its_key_file_removed() {
+        let server = stand_in_server(None).await;
+        let instance = DecisionSidecar::new();
+        let key_file =
+            sidecar::write_api_key_file_for_in(&sidecar::run_dir(), KIND, "launch-key").unwrap();
+        set_current_api_key(Some("launch-key".to_string()));
+        let child = Command::new("sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        {
+            let mut inner = instance.inner.lock().await;
+            inner.child = Some(child);
+            inner.port = Some(server.address().port());
+            inner.model = Some(clef());
+        }
+
+        let error = instance
+            .wait_ready(Duration::from_secs(30))
+            .await
+            .expect_err("a server that never says what it loaded is not ready");
+        assert!(
+            error
+                .to_string()
+                .contains("did not say which model it loaded"),
+            "{error}"
+        );
+        assert!(instance.inner.lock().await.child.is_none());
+        assert!(!key_file.exists(), "the launch's key file is removed");
+        assert_eq!(current_api_key(), None);
+    }
+
+    /// DM6: a stopped launch, and one that died while starting, leave no key file behind.
+    #[tokio::test]
+    #[serial_test::serial(decision_launch_key)]
+    async fn a_stopped_or_dead_launch_leaves_no_key_file() {
+        let instance = DecisionSidecar::new();
+        let key_file =
+            sidecar::write_api_key_file_for_in(&sidecar::run_dir(), KIND, "launch-key").unwrap();
+        set_current_api_key(Some("launch-key".to_string()));
+        instance.stop().await;
+        assert!(!key_file.exists(), "a stop removes the key file");
+        assert_eq!(current_api_key(), None);
+
+        let key_file =
+            sidecar::write_api_key_file_for_in(&sidecar::run_dir(), KIND, "launch-key").unwrap();
+        set_current_api_key(Some("launch-key".to_string()));
+        {
+            let mut inner = instance.inner.lock().await;
+            inner.port = Some(1);
+            inner.model = Some(clef());
+        }
+        let error = instance
+            .wait_ready(Duration::from_secs(5))
+            .await
+            .expect_err("a launch with no process is not ready");
+        assert!(
+            error.to_string().contains("stopped while starting"),
+            "{error}"
+        );
+        assert!(!key_file.exists(), "a dead launch's key file is removed");
+        assert_eq!(current_api_key(), None);
     }
 
     #[tokio::test]

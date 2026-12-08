@@ -48,7 +48,13 @@
 //!   before its folder goes, and a main account is never signed out or removed;
 //! - Gate A refuses a private chat's switch to a Claude Code account;
 //! - `models__read accounts` reduces a private account for a public chat to its id, provider and
-//!   tier.
+//!   tier;
+//! - `install` and `sign_in {agent}` refuse a target or agent outside the closed list, answer
+//!   at once for a tool already installed, and with no person to ask park nothing and say what
+//!   to run on this computer;
+//! - `download_local`, `install_speech_model` and `select_speech_model` refuse a runtime outside
+//!   the list, a model no catalog names, an Ollama that is not running and an unknown speech
+//!   model before any card is drawn.
 //!
 //! **Offline**: every provider it talks to is a loopback server, and the decision installer's
 //! Llama Server is a fake that downloads nothing.
@@ -117,8 +123,11 @@ static STATE: tokio::sync::OnceCell<Arc<AppState>> = tokio::sync::OnceCell::cons
 static CLEF_INSTALLS: AtomicUsize = AtomicUsize::new(0);
 
 /// A Llama Server that downloads nothing: it is part of this install, holds no Clef file, and
-/// an install reports half the entry and then all of it.
+/// an install reports half the entry and then all of it. Clef-Flash 9B's install takes
+/// [`SLOW_INSTALL`], so a test can ask for another install while it runs.
 struct FakeLlamaServer;
+
+const SLOW_INSTALL: Duration = Duration::from_secs(3);
 
 impl LlamaServerInstalls for FakeLlamaServer {
     fn available(&self) -> bool {
@@ -148,7 +157,12 @@ impl LlamaServerInstalls for FakeLlamaServer {
                 completed_bytes: total / 2,
                 total_bytes: total,
             });
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(if catalog.name == "clef-flash-9b" {
+                SLOW_INSTALL
+            } else {
+                Duration::from_millis(200)
+            })
+            .await;
             on_progress(PullProgress {
                 stage: PullStage::Verifying,
                 status: "success".to_string(),
@@ -2134,6 +2148,13 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         let params = json!({"name": "clef-27b"});
         let started = || CLEF_INSTALLS.load(SeqCst);
         let before = started();
+        let job_before = DECISIONS.job();
+        assert!(
+            job_before
+                .as_ref()
+                .is_none_or(|job| !job.state.is_running()),
+            "another test left an install running: {job_before:?}"
+        );
 
         let (answer, cards, _) = call(
             &session,
@@ -2165,7 +2186,7 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         assert!(!prompt.contains("Ollama"), "{prompt}");
         assert_eq!(cards[0].data["toolName"], "models__change");
         assert_eq!(started(), before, "a denied card started a download");
-        assert_eq!(DECISIONS.job(), None);
+        assert_eq!(DECISIONS.job(), job_before);
 
         // Stopped while the card is open: nothing starts either.
         let caller = Caller::public();
@@ -2182,7 +2203,7 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(answer.expect_err("a stopped card"), STOPPED_WHILE_OPEN);
         assert_eq!(started(), before, "a stopped card started a download");
-        assert_eq!(DECISIONS.job(), None);
+        assert_eq!(DECISIONS.job(), job_before);
 
         // Allowed: the download starts after the answer, never while the card is open, and is
         // followed to installed with progress in the tool row.
@@ -2222,6 +2243,60 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
                 .any(|line| line.starts_with("Downloading Clef 27B")),
             "{lines:?}"
         );
+    });
+}
+
+/// While another decision model installs, a chat's install of a second one is refused with
+/// the installer's own sentence before any card is parked: the person is never asked to allow
+/// an install that would fail because the first one is running.
+#[test]
+#[serial]
+fn a_decision_install_while_another_runs_is_refused_before_its_card() {
+    run(async {
+        let session = chat("decision-install-busy").await;
+        assert!(
+            DECISIONS.job().is_none_or(|job| !job.state.is_running()),
+            "another test left an install running"
+        );
+        let started = || CLEF_INSTALLS.load(SeqCst);
+        DECISIONS
+            .start("clef-flash-9b")
+            .await
+            .expect("the first install starts");
+        let before = started();
+        let busy = DECISIONS
+            .busy_refusal("clef-27b")
+            .expect("the first install is running")
+            .message;
+
+        for name in ["clef-27b", "tev1:0.8b"] {
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                "install_decision_model",
+                json!({ "name": name }),
+                vec![allow()],
+            )
+            .await;
+            assert!(cards.is_empty(), "{name}: a card was parked: {cards:?}");
+            assert_eq!(
+                answer.expect_err("a busy install is refused"),
+                busy,
+                "{name}"
+            );
+        }
+        assert_eq!(started(), before, "a second install started");
+
+        // The first install finishes, and the next one may start.
+        let deadline = tokio::time::Instant::now() + SLOW_INSTALL + Duration::from_secs(30);
+        while DECISIONS.job().is_some_and(|job| job.state.is_running()) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the first install never finished"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(DECISIONS.busy_refusal("clef-27b"), None);
     });
 }
 
@@ -2514,8 +2589,9 @@ fn a_public_chat_reads_a_private_account_reduced() {
 
 /// A fake `claude`, named by `CLAUDE_CODE_COMMAND` while it lives. It answers `auth status`
 /// from a `signed-in` file in the folder it is given (`CLAUDE_CONFIG_DIR`), naming that folder,
-/// and its `auth logout` removes the file. Each call is recorded as `<argv> | <folder> |
-/// <present or absent>`.
+/// and its `auth logout` removes the file. Once [`FakeClaude::sign_in_with_api_key`] has run,
+/// every `auth status` reports an API-key sign-in. Each call is recorded as `<argv> | <folder>
+/// | <present or absent>`.
 #[cfg(unix)]
 struct FakeClaude {
     dir: tempfile::TempDir,
@@ -2534,6 +2610,10 @@ if [ -d "$folder" ]; then present=present; else present=absent; fi
 echo "$* | $folder | $present" >> "{calls}"
 if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
 if [ "$1 $2" = "auth status" ]; then
+  if [ -f "{api_key}" ]; then
+    printf '{{"loggedIn":true,"authMethod":"api_key"}}\n'
+    exit 0
+  fi
   if [ -n "$folder" ] && [ -f "$folder/signed-in" ]; then
     printf '{{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"%s"}}\n' "$folder"
     exit 0
@@ -2544,7 +2624,8 @@ fi
 if [ "$1 $2" = "auth logout" ]; then rm -f "$folder/signed-in"; exit 0; fi
 exit 2
 "#,
-            calls = dir.path().join("calls").display()
+            calls = dir.path().join("calls").display(),
+            api_key = dir.path().join("api-key").display()
         );
         // Written by a child `sh`, so no fork on another thread holds it open for writing
         // when it runs (`ETXTBSY`).
@@ -2575,6 +2656,11 @@ exit 2
             .collect()
     }
 
+    /// From now on, `auth status` reports an API-key sign-in.
+    fn sign_in_with_api_key(&self) {
+        std::fs::write(self.dir.path().join("api-key"), "").unwrap();
+    }
+
     fn logouts(&self) -> Vec<String> {
         self.calls()
             .into_iter()
@@ -2588,6 +2674,42 @@ impl Drop for FakeClaude {
     fn drop(&mut self) {
         let _ = Config::global().delete("CLAUDE_CODE_COMMAND");
     }
+}
+
+/// A Claude Code signed in with an API key is not a signed-in coding agent for Biorouter, whose
+/// Claude Code provider runs only on a subscription and refuses an API-key sign-in: `sign_in`
+/// answers at once, without a card, that it is not signed in and why, naming the command that
+/// signs in with the subscription.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn an_api_key_sign_in_is_not_a_signed_in_coding_agent() {
+    run(async {
+        let fake = FakeClaude::install();
+        fake.sign_in_with_api_key();
+        let session = chat("claude-api-key").await;
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_in",
+            json!({"agent": "claude_code"}),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        let answer = answer.expect("an answer");
+        assert_eq!(answer["signed_in"], false, "{answer}");
+        assert_eq!(answer["already_signed_in"], false, "{answer}");
+        assert_eq!(answer["subscription"], false, "{answer}");
+        assert_eq!(answer["signed_in_with_api_key"], true, "{answer}");
+        let note = answer["note"].as_str().expect("a note says why");
+        assert!(
+            note.starts_with("Claude Code is signed in with an API key"),
+            "{note}"
+        );
+        assert!(note.contains("only on your subscription"), "{note}");
+        assert!(!note.contains('\u{2014}'), "{note}");
+    });
 }
 
 #[cfg(unix)]
@@ -2827,5 +2949,239 @@ fn claude_code_account_changes_wait_for_a_proof_backed_card() {
         );
         assert!(!home.exists(), "the folder is removed");
         assert!(!has_account(account));
+    });
+}
+
+// ---------------------------------------------------------------------------
+// install, sign_in (agent form) and the download actions, through the host.
+// ---------------------------------------------------------------------------
+
+/// Call `models__change action` from `session` the way a chat with no person to ask calls it
+/// (`POST /agent/call_tool`): under `user_surface::without_human_surface`.
+async fn call_with_no_person(session: &str, action: &str, params: Value) -> Result<Value, String> {
+    state().await;
+    let host = tool_host::get().expect("the host is installed");
+    let call = tool_call(
+        Caller::public(),
+        session,
+        ModelsTool::Change,
+        action,
+        params,
+    );
+    biorouter::user_surface::without_human_surface(host.call(call))
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// A folder for `PATH` holding executable scripts named as given, written by a child `sh` so no
+/// fork on another thread holds one open for writing when it runs (`ETXTBSY`). With no script,
+/// a `PATH` where no tool is found, so no real CLI on this machine is ever run.
+#[cfg(unix)]
+fn path_with(scripts: &[(&str, &str)]) -> tempfile::TempDir {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    for (name, body) in scripts {
+        let path = dir.path().join(name);
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(body.as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+    }
+    dir
+}
+
+/// `install` and `sign_in {agent}` answer through the host: a target or agent outside the
+/// closed list is refused before anything runs, a tool already installed answers at once with
+/// no card, and with no person to ask, install and sign-in park nothing and say what to run
+/// (or where to download) on this computer. `PATH` names only fake tools, so no real CLI on
+/// this machine is ever started.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn install_and_sign_in_answer_through_the_host() {
+    run(async {
+        let session = chat("install-and-sign-in").await;
+
+        // Outside the closed lists: refused, no card.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "install",
+            json!({"target": "gemini_cli"}),
+            vec![allow()],
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        assert_eq!(
+            answer.expect_err("not a target"),
+            "install takes one of these targets: claude_code, codex, ollama or node."
+        );
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_in",
+            json!({"agent": "gemini_cli"}),
+            vec![allow()],
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        assert_eq!(
+            answer.expect_err("not an agent"),
+            "sign_in takes one of these agents: claude_code or codex."
+        );
+
+        // Already installed: the answer at once, no card. The `claude` on PATH is a fake.
+        let fake_path = path_with(&[(
+            "claude",
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '2.1.400 (Claude Code)'; exit 0; fi\nexit 2\n",
+        )]);
+        {
+            let _path = env_lock::lock_env([(
+                "PATH",
+                Some(fake_path.path().to_string_lossy().into_owned()),
+            )]);
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                "install",
+                json!({"target": "claude_code"}),
+                vec![allow()],
+            )
+            .await;
+            assert!(cards.is_empty(), "{cards:?}");
+            let answer = answer.expect("an installed tool answers");
+            assert_eq!(answer["target"], "claude_code", "{answer}");
+            assert_eq!(answer["already_installed"], true, "{answer}");
+            assert_eq!(answer["version"], "2.1.400 (Claude Code)", "{answer}");
+        }
+
+        // No person to ask: install says where to get it and parks nothing. Nothing is on PATH.
+        let empty_path = path_with(&[]);
+        {
+            let _path = env_lock::lock_env([(
+                "PATH",
+                Some(empty_path.path().to_string_lossy().into_owned()),
+            )]);
+            let answer = call_with_no_person(&session, "install", json!({"target": "ollama"}))
+                .await
+                .expect_err("nothing is installed with no person to ask");
+            assert!(
+                answer.starts_with("No card could be shown here, so nothing was installed."),
+                "{answer}"
+            );
+            // The download page on macOS and Windows, the install command on Linux.
+            assert!(answer.contains("ollama.com"), "{answer}");
+            assert!(open_card_ids(&session).is_empty());
+        }
+
+        // No person to ask: sign-in names the vendor's own command and parks nothing. The
+        // fake `claude` reports the main account signed out.
+        let fake = FakeClaude::install();
+        let answer = call_with_no_person(&session, "sign_in", json!({"agent": "claude_code"}))
+            .await
+            .expect_err("nothing is signed in with no person to ask");
+        assert_eq!(
+            answer,
+            "No card could be shown here. To sign in to Claude Code, run `claude auth login` in a terminal on this computer."
+        );
+        assert!(open_card_ids(&session).is_empty());
+        assert!(
+            fake.calls()
+                .iter()
+                .any(|line| line.starts_with("auth status |")),
+            "{:?}",
+            fake.calls()
+        );
+    });
+}
+
+/// `download_local`, `install_speech_model` and `select_speech_model` refuse before any card:
+/// a runtime outside the closed list, a model no catalog names (a chat never pulls a tag
+/// Biorouter does not list), an Ollama that is not running, and a speech model Biorouter does
+/// not ship. Nothing reaches an Ollama.
+#[test]
+#[serial]
+fn the_download_actions_refuse_before_any_card() {
+    run(async {
+        let config = Config::global();
+        let session = chat("download-actions").await;
+        // An address on this computer where nothing listens.
+        let closed = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        config
+            .set_param("OLLAMA_HOST", format!("http://127.0.0.1:{closed}"))
+            .unwrap();
+
+        let refused = |answer: Result<Value, String>| answer.expect_err("refused before any card");
+        type Expected = Box<dyn Fn(&str) -> bool>;
+        let cases: Vec<(&str, Value, Expected)> = vec![
+            (
+                "download_local",
+                json!({"runtime": "vllm", "model": "qwen3.8:27b"}),
+                Box::new(|answer: &str| {
+                    answer == "download_local takes runtime llama_server or ollama."
+                }),
+            ),
+            (
+                "download_local",
+                json!({"runtime": "ollama", "model": "llama-evil:1b"}),
+                Box::new(|answer: &str| {
+                    answer.starts_with("`llama-evil:1b` is not a model Biorouter downloads.")
+                        && answer.contains("ollama pull llama-evil:1b")
+                }),
+            ),
+            (
+                "download_local",
+                json!({"runtime": "llama_server", "model": "llama-evil-1b"}),
+                Box::new(|answer: &str| {
+                    answer.starts_with("That is not a model in Biorouter's Llama Server catalog.")
+                }),
+            ),
+            (
+                "download_local",
+                json!({"runtime": "ollama", "model": "qwen3.8:27b"}),
+                Box::new(move |answer: &str| {
+                    answer.starts_with(&format!(
+                        "Ollama is not running at http://127.0.0.1:{closed}"
+                    ))
+                }),
+            ),
+            (
+                "install_speech_model",
+                json!({"id": "no-such-speech-model"}),
+                Box::new(|answer: &str| answer.contains("no speech model no-such-speech-model")),
+            ),
+            (
+                "select_speech_model",
+                json!({"id": "no-such-speech-model"}),
+                Box::new(|answer: &str| answer.contains("no speech model no-such-speech-model")),
+            ),
+        ];
+        for (action, params, expected) in cases {
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                action,
+                params.clone(),
+                vec![allow()],
+            )
+            .await;
+            assert!(cards.is_empty(), "{action} {params}: {cards:?}");
+            let answer = refused(answer);
+            assert!(expected(&answer), "{action} {params}: {answer}");
+        }
+        assert!(open_card_ids(&session).is_empty());
+        let _ = config.delete("OLLAMA_HOST");
     });
 }

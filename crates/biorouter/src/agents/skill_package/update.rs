@@ -963,8 +963,24 @@ fn keep_what_the_person_did(root: &Path, item: &mut SkillUpdateItem, person_wrot
         item.state = UpdateState::Stopped;
         item.action = None;
         item.reason = None;
+    } else if item.state == UpdateState::Stopped {
+        // Resumed after this run decided the row: it must not say Stopped beside
+        // automatic updates until the next run looks again.
+        item.state = resumed_state(item, receipt.archive_sha256.as_deref());
     }
     *item != before
+}
+
+/// What a row a person resumed says until the next run decides it again, so it never reads
+/// Stopped beside automatic updates. The row keeps what its last run saw: the published
+/// digest it was decided against is the installed copy's (up to date), another one (a release
+/// the next run brings in), or none (BAAM did not list the skill).
+fn resumed_state(item: &SkillUpdateItem, installed_sha256: Option<&str>) -> UpdateState {
+    match item.digest.as_deref() {
+        Some(published) if Some(published) == installed_sha256 => UpdateState::UpToDate,
+        Some(_) => UpdateState::UpdateListed,
+        None => UpdateState::NotListed,
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
@@ -3248,6 +3264,7 @@ impl Engine<'_> {
             None => bail!("no skill named `{id}` is installed in Biorouter's skills folder"),
         };
         let registry_id = receipt.registry_id.clone();
+        let installed_sha256 = receipt.archive_sha256.clone();
         self.write_receipt(receipt, expect, RunMode::PERSON).await?;
         let result = match (mode, kept) {
             (UpdatesMode::Off, true) => HistoryResult::Kept,
@@ -3277,6 +3294,10 @@ impl Engine<'_> {
                     item.state = UpdateState::Stopped;
                     item.action = None;
                     item.reason = None;
+                } else if item.state == UpdateState::Stopped {
+                    // Resumed: the row no longer says Stopped, whether or not a check
+                    // follows (the agent tool's resume runs none, and a check can fail).
+                    item.state = resumed_state(item, installed_sha256.as_deref());
                 }
             }
             if mode == UpdatesMode::Off {
