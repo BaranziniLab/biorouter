@@ -787,7 +787,7 @@ pub async fn get_extensions() -> Result<Json<ExtensionResponse>, StatusCode> {
 )]
 pub async fn add_extension(
     Json(extension_query): Json<ExtensionQuery>,
-) -> Result<Json<String>, StatusCode> {
+) -> Result<Json<String>, (StatusCode, String)> {
     let extensions = biorouter::config::get_all_extensions();
     let key = biorouter::config::extensions::name_to_key(&extension_query.name);
 
@@ -797,12 +797,26 @@ pub async fn add_extension(
         enabled: extension_query.enabled,
         config: extension_query.config,
     })
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    .map_err(extension_write_failure)?;
 
     if is_update {
         Ok(Json(format!("Updated extension {}", extension_query.name)))
     } else {
         Ok(Json(format!("Added extension {}", extension_query.name)))
+    }
+}
+
+/// What `POST /config/extensions` answers when the write fails. A name Biorouter keeps for one of
+/// its own capabilities is a 400 whose body is the one sentence the person is shown (the desktop's
+/// Add custom extension dialog shows it and stays open); any other failure is a bare 500, as it
+/// always was.
+fn extension_write_failure(error: ConfigError) -> (StatusCode, String) {
+    match error {
+        ConfigError::ReservedExtensionName(refusal) => (StatusCode::BAD_REQUEST, refusal),
+        error => {
+            tracing::error!(%error, "Could not save the extension configuration");
+            (StatusCode::INTERNAL_SERVER_ERROR, String::new())
+        }
     }
 }
 

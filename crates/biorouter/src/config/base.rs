@@ -150,6 +150,11 @@ pub enum ConfigError {
     /// confirmed. Says nothing about the values involved.
     #[error("The save failed and the previously saved state could not be confirmed")]
     IndeterminateSavedState,
+    /// An extension of the person's own was refused a key that the next read gives to one of
+    /// Biorouter's own capabilities (`config::extensions::reserved_extension_name_refusal`).
+    /// The text is the one sentence the person is shown, naming the capability.
+    #[error("{0}")]
+    ReservedExtensionName(String),
 }
 
 impl From<serde_json::Error> for ConfigError {

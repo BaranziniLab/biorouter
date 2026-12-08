@@ -5,6 +5,7 @@ import { Button } from './ui/button';
 import { InfoTip } from './ui/info-tip';
 import { extractExtensionName } from './settings/extensions/utils';
 import { addExtensionFromDeepLink } from './settings/extensions/deeplink';
+import { extensionWriteRefusal } from './settings/extensions/extensionWriteRefusal';
 import type { ExtensionConfig } from '../api/types.gen';
 import { View, ViewOptions } from '../utils/navigationUtils';
 import { useConfig } from './ConfigContext';
@@ -270,7 +271,10 @@ export function ExtensionInstallModal({ addExtension, setView }: ExtensionInstal
       // Only dismiss modal after successful installation
       dismissModal();
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Installation failed';
+      // A name Biorouter keeps for its own capability comes back as one sentence for the person.
+      const errorMessage =
+        extensionWriteRefusal(error) ??
+        (error instanceof Error ? error.message : 'Installation failed');
       console.error('Extension installation failed:', error);
 
       setModalState((prev) => ({

@@ -461,13 +461,7 @@ fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>)
         // key. It may be older than the capability, so it keeps its entry, its name and its
         // switch, and the capability is not offered in this configuration. Every other
         // platform key is reserved, below.
-        if PERSON_ONLY
-            .iter()
-            .any(|capability| capability.extension_key() == *key)
-            && extensions
-                .iter()
-                .any(|(stored_key, entry)| persons_own_holds(stored_key, entry, key))
-        {
+        if left_to_the_person(key, entries_of(extensions)) {
             extensions.retain(|_, entry| !platform_entry_matches_key(entry, key));
             log_key_left_to_the_person(key);
             continue;
@@ -484,13 +478,13 @@ fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>)
             });
         let colliding_keys = extensions
             .iter()
-            .filter(|(stored_key, entry)| *stored_key == key || entry.config.key() == *key)
+            .filter(|(stored_key, entry)| holds_key(stored_key, entry, key))
             .map(|(stored_key, _)| stored_key.clone())
             .collect::<Vec<_>>();
         let has_non_platform_collision = colliding_keys.iter().any(|stored_key| {
             extensions
                 .get(stored_key)
-                .is_some_and(|entry| !platform_entry_matches_key(entry, key))
+                .is_some_and(|entry| dropped_for_key(stored_key, entry, key))
         });
         for stored_key in colliding_keys {
             extensions.shift_remove(&stored_key);
@@ -517,11 +511,125 @@ fn inject_platform_extensions(extensions: &mut IndexMap<String, ExtensionEntry>)
     }
 }
 
+/// `extensions` as (map key, entry) pairs, the shape [`left_to_the_person`] reads.
+fn entries_of(
+    extensions: &IndexMap<String, ExtensionEntry>,
+) -> impl Iterator<Item = (&str, &ExtensionEntry)> {
+    extensions.iter().map(|(key, entry)| (key.as_str(), entry))
+}
+
+/// Whether `entry`, stored under `stored_key`, holds the extension key `key`: under that map
+/// key, or by its own name.
+fn holds_key(stored_key: &str, entry: &ExtensionEntry, key: &str) -> bool {
+    stored_key == key || entry.config.key() == key
+}
+
+/// Whether a read that gives the platform key `key` to Biorouter's own capability drops
+/// `entry`, stored under `stored_key`, for holding it: it holds the key and is not that
+/// capability's own client.
+fn dropped_for_key(stored_key: &str, entry: &ExtensionEntry, key: &str) -> bool {
+    holds_key(stored_key, entry, key) && !platform_entry_matches_key(entry, key)
+}
+
+/// Whether the platform key `key` is a person capability's (Model setup, Settings) that gives
+/// way to an extension of the person's own, because one of `entries` holds it.
+fn left_to_the_person<'a>(
+    key: &str,
+    mut entries: impl Iterator<Item = (&'a str, &'a ExtensionEntry)>,
+) -> bool {
+    PERSON_ONLY
+        .iter()
+        .any(|capability| capability.extension_key() == key)
+        && entries.any(|(stored_key, entry)| persons_own_holds(stored_key, entry, key))
+}
+
+/// The platform key the next read would take from `entry` if it were written under
+/// `stored_key` into `extensions`, dropping it: the same three tests
+/// [`inject_platform_extensions`] makes (the key is offered, it is not left to an extension
+/// of the person's own, and the entry holds it without being Biorouter's own client), asked of
+/// the map as the write would leave it. `None` when the entry would be read back.
+fn platform_key_taken_from(
+    extensions: &IndexMap<String, ExtensionEntry>,
+    stored_key: &str,
+    entry: &ExtensionEntry,
+) -> Option<&'static str> {
+    let mut keys: Vec<&'static str> = PLATFORM_EXTENSIONS.keys().copied().collect();
+    // One answer for one write, whatever order the registry's hash map iterates in.
+    keys.sort_unstable();
+    keys.into_iter().find(|key| {
+        !crate::agents::extension::is_not_yet_offered(key)
+            && dropped_for_key(stored_key, entry, key)
+            && !left_to_the_person(
+                key,
+                entries_of(extensions)
+                    .filter(|(other, _)| *other != stored_key)
+                    .chain(std::iter::once((stored_key, entry))),
+            )
+    })
+}
+
+/// The sentence a write of `entry` under `stored_key` is refused with, when the next read
+/// would give its key to one of Biorouter's own capabilities and drop it.
+fn reserved_key_refusal(
+    extensions: &IndexMap<String, ExtensionEntry>,
+    stored_key: &str,
+    entry: &ExtensionEntry,
+) -> Option<String> {
+    let key = platform_key_taken_from(extensions, stored_key, entry)?;
+    Some(format!(
+        "\"{key}\" is a name Biorouter uses for its own {} capability, so choose another name \
+         for this extension.",
+        capability_label(key)
+    ))
+}
+
+/// What the person calls the capability behind the platform key `key`: its row's name.
+fn capability_label(key: &str) -> String {
+    let name = PLATFORM_EXTENSIONS.get(key).map_or(key, |def| def.name);
+    bundled_extension_display_name(name)
+        .or_else(|| bundled_extension_display_name(key))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let mut chars = name.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        })
+}
+
+/// An extension of the person's own called `name`, under the key the name takes: what a door
+/// asks about before it has built the whole entry.
+fn persons_own_named(name: &str) -> (String, ExtensionEntry) {
+    let entry = ExtensionEntry {
+        enabled: true,
+        config: ExtensionConfig::stdio(name, "", "", DEFAULT_EXTENSION_TIMEOUT),
+    };
+    (name_to_key(name), entry)
+}
+
+/// The sentence an extension of the person's own called `name` is refused with, when its key
+/// belongs to one of Biorouter's own capabilities, so a door can ask before it builds the
+/// entry (the CLI's name prompt). It is the refusal every extension write makes
+/// ([`try_set_extension`], [`set_extension_silent`]), asked of an entry of the person's own
+/// under the key the name takes.
+pub fn reserved_extension_name_refusal(name: &str) -> Option<String> {
+    let (key, entry) = persons_own_named(name);
+    reserved_key_refusal(&IndexMap::new(), &key, &entry)
+}
+
+/// The capability that keeps the key an extension of the person's own called `name` would
+/// take, by the name the person knows it by, for a door whose sentence is its own (a `.brxt`
+/// bundle cannot be renamed, so "choose another name" is no help there).
+pub fn reserved_extension_name_capability(name: &str) -> Option<String> {
+    let (key, entry) = persons_own_named(name);
+    platform_key_taken_from(&IndexMap::new(), &key, &entry).map(capability_label)
+}
+
 /// Whether `entry` is an extension of the person's own (of any kind but a platform client)
 /// that holds `key`, under that map key or by its own name.
 fn persons_own_holds(stored_key: &str, entry: &ExtensionEntry, key: &str) -> bool {
-    !matches!(entry.config, ExtensionConfig::Platform { .. })
-        && (stored_key == key || entry.config.key() == key)
+    !matches!(entry.config, ExtensionConfig::Platform { .. }) && holds_key(stored_key, entry, key)
 }
 
 /// Say once per process that a person capability is not offered because the person's own
@@ -826,6 +934,30 @@ fn stored_write_key(
     Ok(key)
 }
 
+/// Where a write of `entry` goes in `extensions`, and the entry as it is written: the one
+/// decision both writers ([`try_set_extension`], [`set_extension_silent`]) make, so every door
+/// that adds or updates an extension (the HTTP route the desktop's dialogs use, the CLI, an
+/// install) is refused the same way.
+///
+/// ⚠ An extension of the person's own under a key the next read gives to one of Biorouter's own
+/// capabilities is refused here, with the sentence the person is shown
+/// ([`super::ConfigError::ReservedExtensionName`]). Written, it was kept in `config.yaml` and
+/// dropped by every read ([`inject_platform_extensions`]), so the dialog said "added" for an
+/// extension that never loaded. The test is the read's own, so the two cannot disagree: the
+/// capability's own entry (its switch) is written, and so is an extension of the person's own
+/// under Model setup's key, which the read keeps.
+fn write_target(
+    extensions: &IndexMap<String, ExtensionEntry>,
+    entry: ExtensionEntry,
+) -> Result<(String, ExtensionEntry), super::ConfigError> {
+    let entry = current_entry_in(extensions, entry);
+    let key = stored_write_key(extensions, &entry.config.key())?;
+    if let Some(refusal) = reserved_key_refusal(extensions, &key, &entry) {
+        return Err(super::ConfigError::ReservedExtensionName(refusal));
+    }
+    Ok((key, entry))
+}
+
 /// Write an entry **without announcing it**, for a caller that will publish a
 /// richer catalogue event itself.
 ///
@@ -839,8 +971,7 @@ fn stored_write_key(
 /// unless you are the one publishing.
 pub fn set_extension_silent(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
     let (mut extensions, original) = extensions_for_write()?;
-    let entry = current_entry_in(&extensions, entry);
-    let key = stored_write_key(&extensions, &entry.config.key())?;
+    let (key, entry) = write_target(&extensions, entry)?;
     extensions.insert(key, entry);
     try_save_extensions_map(extensions, &original)?;
     crate::catalog::CatalogEvents::global().sync_snapshot(&get_all_extensions());
@@ -856,9 +987,8 @@ pub fn set_extension(entry: ExtensionEntry) {
 pub fn try_set_extension(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
     use crate::catalog::{CatalogChangeReason, CatalogEntryChange};
     let (mut extensions, original) = extensions_for_write()?;
-    let entry = current_entry_in(&extensions, entry);
+    let (stored_key, entry) = write_target(&extensions, entry)?;
     let key = entry.config.key();
-    let stored_key = stored_write_key(&extensions, &key)?;
     let previous = extensions.get(&stored_key).cloned();
     // ⚠ An identical rewrite is not a change. `syncBundledExtensions` and the
     // capability migrations both re-save entries at every startup, and
@@ -2054,6 +2184,84 @@ mod platform_extension_tests {
             ExtensionConfig::Platform { ref name, .. } if name == "skills"
         ));
         assert!(!extensions.contains_key("custom-key"));
+    }
+
+    /// The write half of the rule above: an extension of the person's own that the next read
+    /// would drop for holding a reserved platform key is refused at the decision both writers
+    /// make, with one sentence naming the capability, instead of being saved, announced as
+    /// added and never loaded. The capability's own entry (its switch) still writes, and so
+    /// does an extension of the person's own keyed `models`, which the read keeps.
+    #[test]
+    fn a_write_the_next_read_would_drop_is_refused_with_one_sentence() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let config =
+            Config::new_with_file_secrets(path.clone(), dir.path().join("secrets.yaml")).unwrap();
+        let own = |name: &str| ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::stdio(name, "mine", "lab-server", 30_u64),
+        };
+
+        let (extensions, _) = extensions_for_write_in(&config).unwrap();
+        for (name, label) in [("crew", "Crew"), ("Crew", "Crew"), ("skills", "Skills")] {
+            let key = name_to_key(name);
+            match write_target(&extensions, own(name)) {
+                Err(crate::config::ConfigError::ReservedExtensionName(sentence)) => {
+                    assert_eq!(
+                        sentence,
+                        format!(
+                            "\"{key}\" is a name Biorouter uses for its own {label} capability, \
+                             so choose another name for this extension."
+                        )
+                    );
+                    assert_eq!(
+                        crate::config::ConfigError::ReservedExtensionName(sentence.clone())
+                            .to_string(),
+                        sentence,
+                        "the error is the sentence alone"
+                    );
+                    assert_eq!(reserved_extension_name_refusal(name), Some(sentence));
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+            assert_eq!(
+                reserved_extension_name_capability(name).as_deref(),
+                Some(label)
+            );
+        }
+        // A hand-written map key holds the platform key whatever the entry is named, as the
+        // read's test has it.
+        assert!(reserved_key_refusal(&extensions, "crew", &own("lab")).is_some());
+
+        // The capability's own switch writes, off and back on.
+        let mut crew_off = extensions["crew"].clone();
+        crew_off.enabled = false;
+        let (key, written) = write_target(&extensions, crew_off.clone()).unwrap();
+        assert_eq!((key.as_str(), &written), ("crew", &crew_off));
+
+        // The person's own `models` writes and is read back as theirs.
+        assert_eq!(reserved_extension_name_refusal("models"), None);
+        assert_eq!(reserved_extension_name_capability("models"), None);
+        let theirs = own("models");
+        let (key, written) = write_target(&extensions, theirs.clone()).unwrap();
+        assert_eq!((key.as_str(), &written), ("models", &theirs));
+        let (mut map, original) = extensions_for_write_in(&config).unwrap();
+        map.insert(key, written);
+        try_save_extensions_map_in(&config, map, &original).unwrap();
+        let read = configured_extensions_map_in(&config, true);
+        assert_eq!(read.get("models"), Some(&theirs));
+        assert!(!holds_platform(&read, "models"));
+
+        // A capability not yet offered keeps no key from the person, and an ordinary name is
+        // nobody's.
+        for name in crate::agents::extension::NOT_YET_OFFERED
+            .iter()
+            .copied()
+            .chain(["lab-tools", "Lab Crew"])
+        {
+            assert_eq!(reserved_extension_name_refusal(name), None, "{name}");
+            assert!(write_target(&extensions, own(name)).is_ok(), "{name}");
+        }
     }
 
     #[test]
