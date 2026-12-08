@@ -12898,10 +12898,12 @@ impl Agent {
         .await
     }
 
-    /// Settings' two tools: offered only in a person's own chat with a host; where no card can
-    /// be approved `settings__change` is still offered for the changes that need none. Dispatch,
-    /// the tool and `GET /agent/tools` ask the same rule (`SettingsToolStanding::offers`).
-    async fn offered_settings_tools(&self, session_id: &str, tools: Vec<Tool>) -> Vec<Tool> {
+    /// Model setup's tools ([`Self::offered_models_tools`]), then Settings' two: offered only in
+    /// a person's own chat with a host; where no card can be approved `settings__change` is
+    /// still offered for the changes that need none. Dispatch, the tool and `GET /agent/tools`
+    /// ask the same rule (`SettingsToolStanding::offers`).
+    async fn offered_person_tools(&self, session_id: &str, tools: Vec<Tool>) -> Vec<Tool> {
+        let tools = self.offered_models_tools(session_id, tools).await;
         crate::agents::settings_extension::offered_settings_tools(
             &self.extension_manager,
             session_id,
@@ -13055,10 +13057,7 @@ impl Agent {
         }
 
         if matches!(audience, ToolAudience::Model) {
-            prefixed_tools = self.offered_models_tools(session_id, prefixed_tools).await;
-            prefixed_tools = self
-                .offered_settings_tools(session_id, prefixed_tools)
-                .await;
+            prefixed_tools = self.offered_person_tools(session_id, prefixed_tools).await;
             match crate::crew::manager() {
                 Ok(crew) => {
                     // AO-12: which Crew tools this chat is offered (a granted chat its two
