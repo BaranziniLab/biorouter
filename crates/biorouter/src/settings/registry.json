@@ -4325,9 +4325,10 @@
       "store": {"kind": "pointer", "tool": "skills__updateSkills"},
       "scope": "machine",
       "effect": "now",
+      "reaches": ["background"],
       "class": "V",
       "rule": {"kind": "delegated"},
-      "surfaces": ["desktop", "served", "terminal"],
+      "surfaces": ["desktop", "terminal"],
       "place": "Skills"
     },
     {

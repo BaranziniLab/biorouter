@@ -134,8 +134,9 @@ just check-everything               # Run all style/lint checks
 ```
 
 ⚠ **Frontend formatting is not enforced anywhere.** `lint:check` resolves to
-`typecheck && eslint && check:themes && check:contrast && check:tokens` — no
-Prettier — and no workflow under `.github/workflows/` invokes Prettier either.
+`typecheck && eslint && check:themes && check:contrast && check:tokens &&
+check:settings-registry`, with no Prettier, and no workflow under
+`.github/workflows/` invokes Prettier either.
 Two things look like they do and do not: `just check-everything` prints
 "Checking UI code formatting..." and then runs `lint:check`; and the
 `lint-staged` block in `ui/desktop/package.json` runs `prettier --write` but
@@ -1270,7 +1271,7 @@ was removed to make it true:
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
 - **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  `sessions/SharedSessionView.tsx`; the Skills page (`skills/SkillsView.tsx`)
   mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with

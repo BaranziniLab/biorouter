@@ -26,7 +26,7 @@ This holds on all three surfaces that render a transcript:
 | Saved session (History, and a schedule's run detail) | `components/sessions/SessionHistoryView.tsx` | `useArtifactPanel`, read-only |
 | Shared session (a transcript that left the machine) | `components/sessions/SharedSessionView.tsx` | `useArtifactPanel`, read-only |
 
-One page that renders no transcript mounts the same panel: Settings › Skills
+One page that renders no transcript mounts the same panel: the Skills page
 (`components/skills/SkillsView.tsx`), where a skill's or a package's "Show provenance" opens its
 `PROVENANCE.md` as a file artifact, read-only, and nothing opens until the person asks.
 

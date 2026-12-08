@@ -1,6 +1,8 @@
 import type { Outcome, RowState, StepResult } from '../../api';
 import { modelCheckRowCopy, statusWords } from './copy';
 import { ModelCheckList } from './ModelCheckList';
+import { useExtensionsListIfProvided } from '../ConfigContext';
+import { CAPABILITIES, yieldsToPersonsOwn } from '../settings/capabilities/capabilities';
 
 /**
  * A model check in the chat: what the row of a `models__change` check (or setup), or of a
@@ -56,13 +58,30 @@ const outcomeOf = (value: unknown): Outcome | null =>
 const outcomeWord = (outcome: Outcome): string =>
   outcome === 'skipped' ? modelCheckRowCopy.stopped : statusWords[OUTCOME_STATE[outcome]];
 
-/** Whether a call's row draws a check. */
-export function isModelCheckCall(name: string, args: Json | undefined): boolean {
+/**
+ * Whether a call's row draws a check. `theirs` says a `models` extension of the person's own holds
+ * the key ({@link useModelSetupIsTheirs}): the daemon then offers no Model setup, so a `models__`
+ * call is theirs and its row is drawn as any tool's is.
+ */
+export function isModelCheckCall(name: string, args: Json | undefined, theirs = false): boolean {
+  if (theirs) return false;
   const action = args?.action;
   return (
     (name === 'models__change' && (action === 'check' || action === 'set_up_provider')) ||
     (name === 'models__read' && action === 'checks')
   );
+}
+
+const MODEL_SETUP = CAPABILITIES.find((capability) => capability.key === 'models');
+
+/**
+ * Whether the `models` key is a person's own extension's, told by the configuration
+ * (`/config/extensions`), never by a tool's name. False until the configuration is read and
+ * outside a `ConfigProvider`.
+ */
+export function useModelSetupIsTheirs(): boolean {
+  const extensions = useExtensionsListIfProvided();
+  return MODEL_SETUP !== undefined && yieldsToPersonsOwn(MODEL_SETUP, extensions, extensions);
 }
 
 /** A finished `ModelCheck`, named for the person. */

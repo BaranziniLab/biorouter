@@ -29534,7 +29534,7 @@
             "properties": {
               "keptSavedCopies": {
                 "type": "integer",
-                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nThe Skills page restores or deletes them.",
                 "minimum": 0
               },
               "notice": {

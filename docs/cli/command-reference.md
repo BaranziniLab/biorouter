@@ -1936,7 +1936,14 @@ Install and manage skills.
 **Subcommands:**
 
 - **`install <SOURCE>`**: Install a skill or skill package from a `.zip` or a repository URL. `--force` replaces one already installed; `--as <bundle|individual>` answers the question a source that could be either one package or several separate skills raises
-- **`list`**: List installed skills and their enabled state
+- **`list`**: List installed skills and their enabled state, with the version and update state of each one installed from BAAM. `--backups` also lists the copies kept when a BAAM skill was updated, switched or restored
+- **`update [IDS]...`**: Check BAAM for updates and apply the clean ones at once. A skill you changed, or one whose update failed, is listed and asked about, defaulting to no; a copy of your version is kept when it is replaced. With ids (skill folder names), only those are reviewed. Skills installed from anywhere else are never touched
+  - `--check`: Report only and change nothing. The exit code is not zero when an update failed
+  - `-y`, `--yes`: Answer yes for every waiting skill
+  - `--stop <ID>` / `--resume <ID>`: Stop or resume one skill's automatic updates
+  - `--restore <ID>`: Put back a kept copy of a skill and stop its automatic updates. The newest copy, unless `--backup <NAME>` names one
+  - `--delete-backups <ID>`: Delete a skill's kept copies, or only the one `--backup <NAME>` names. The skill itself is not touched
+  - `--history`: Print the update history, newest first, for the named skills if any
 - **`enable <NAME>`** / **`disable <NAME>`**: Turn a skill on or off without removing it. `<NAME>` is a skill name, a bundle name, or a slug as `skill list` shows it
 - **`remove <NAME>`**: Remove an installed skill
 
@@ -1944,7 +1951,9 @@ Install and manage skills.
 
 ```bash
 biorouter skill install https://github.com/BaranziniLab/biorouter-skills
-biorouter skill list
+biorouter skill list --backups
+biorouter skill update --check
+biorouter skill update --restore r-scripting
 biorouter skill disable code-review
 ```
 
