@@ -238,6 +238,23 @@ fn sign_in_answer(kind: CodingAgentKind, auth: &AuthState, login_command: &str) 
     answer
 }
 
+/// The answer to `sign_in {account}` for one stored account: its state, plan and hint, never the
+/// address or the folder. An account signed in with an API key is told, as the main account is,
+/// that Biorouter's provider cannot use it.
+fn account_answer(row: accounts::CodingAgentAccount) -> Value {
+    let mut answer = json!({
+        "account": row.account,
+        "state": row.state,
+        "plan": row.plan,
+        "account_hint": row.hint,
+        "same_account_as": row.same_account_as,
+    });
+    if row.state == CodingAgentAccountState::SignedInApiKey {
+        answer["note"] = json!(api_key_note(&row.display_name, &row.login_command));
+    }
+    answer
+}
+
 impl ChatModelsHost {
     /// `install {target}`: the install step card, then a probe until the tool is found.
     pub(super) async fn install(&self, call: &ModelsToolCall) -> Result<Value> {
@@ -381,21 +398,6 @@ impl ChatModelsHost {
             CodingAgentKind::ClaudeCode => ModelSignInAgent::ClaudeCode,
             CodingAgentKind::Codex => ModelSignInAgent::Codex,
         };
-        // An account signed in with an API key is told, as the main account is, that Biorouter's
-        // provider cannot use it.
-        let read = |row: accounts::CodingAgentAccount| {
-            let mut answer = json!({
-                "account": row.account,
-                "state": row.state,
-                "plan": row.plan,
-                "account_hint": row.hint,
-                "same_account_as": row.same_account_as,
-            });
-            if row.state == CodingAgentAccountState::SignedInApiKey {
-                answer["note"] = json!(api_key_note(&row.display_name, &row.login_command));
-            }
-            answer
-        };
         let now = accounts::probe_status(account)
             .await
             .map_err(|error| anyhow!(error.to_string()))?;
@@ -407,7 +409,7 @@ impl ChatModelsHost {
             ),
             CodingAgentAccountState::SignedIn | CodingAgentAccountState::SignedInApiKey => {
                 let subscription = now.state == CodingAgentAccountState::SignedIn;
-                let mut answer = read(now);
+                let mut answer = account_answer(now);
                 answer["already_signed_in"] = json!(subscription);
                 return Ok(answer);
             }
@@ -457,7 +459,7 @@ impl ChatModelsHost {
                 let row = accounts::probe_status(account)
                     .await
                     .map_err(|error| anyhow!(error.to_string()))?;
-                Ok(read(row))
+                Ok(account_answer(row))
             }
             StepEnd::Dismissed => bail!(SIGN_IN_DISMISSED),
             StepEnd::Stopped => bail!("{STEP_STOPPED} Nothing was signed in."),
