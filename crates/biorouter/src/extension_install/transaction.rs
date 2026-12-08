@@ -1099,12 +1099,22 @@ impl ExtensionInstallTransaction {
     ///
     /// Asked before anything is locked or written: a marketplace row names the
     /// extension it lists ([`Self::expect_extension`]), and a bundle that is
-    /// another one is not it.
+    /// another one is not it. A bundle named for one of Biorouter's own
+    /// capabilities is refused here too, before it is unpacked and built: its
+    /// config write would be refused for the same reason, after the work.
     fn manifest_to_install(&self, bundle: &BrxtBundle) -> Result<BrxtManifest, String> {
         let bundled = bundle.manifest();
-        match bundle_refusal(&bundled.name, self.expected_extension.as_deref()) {
-            Some(refusal) => Err(refusal),
-            None => Ok(installed_manifest(bundled.clone())),
+        if let Some(refusal) = bundle_refusal(&bundled.name, self.expected_extension.as_deref()) {
+            return Err(refusal);
+        }
+        let manifest = installed_manifest(bundled.clone());
+        match crate::config::extensions::reserved_extension_name_capability(&manifest.name) {
+            Some(capability) => Err(format!(
+                "The bundle is the `{}` extension, a name Biorouter uses for its own {capability} \
+                 capability, so nothing was installed.",
+                manifest.name
+            )),
+            None => Ok(manifest),
         }
     }
 

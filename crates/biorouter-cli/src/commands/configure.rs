@@ -9,7 +9,8 @@ use biorouter::agents::{extension::Envs, ExtensionConfig};
 use biorouter::config::declarative_providers::{create_custom_provider, remove_custom_provider};
 use biorouter::config::extensions::{
     get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, set_extension, set_extension_enabled,
+    name_to_key, reserved_extension_name_refusal, set_extension, set_extension_enabled,
+    try_set_extension,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionLevel;
@@ -2054,16 +2055,25 @@ fn prompt_extension_name(placeholder: &str) -> anyhow::Result<String> {
         cliclack::input("What would you like to call this extension?")
             .placeholder(placeholder)
             .validate(move |input: &String| {
-                if input.is_empty() {
-                    Err("Please enter a name")
-                } else if extensions.contains(input) {
-                    Err("An extension with this name already exists")
-                } else {
-                    Ok(())
-                }
+                extension_name_problem(&extensions, input).map_or(Ok(()), Err)
             })
             .interact()?,
     )
+}
+
+/// Why `input` cannot name a new extension, asked before the rest of the extension is: a
+/// name Biorouter keeps for one of its own capabilities is refused with the sentence every
+/// extension write is refused with, so the person can choose another at once.
+fn extension_name_problem(existing: &[String], input: &str) -> Option<String> {
+    if input.is_empty() {
+        Some("Please enter a name".to_string())
+    } else if let Some(refusal) = reserved_extension_name_refusal(input) {
+        Some(refusal)
+    } else if existing.iter().any(|name| name == input) {
+        Some("An extension with this name already exists".to_string())
+    } else {
+        None
+    }
 }
 
 fn collect_env_vars() -> anyhow::Result<(HashMap<String, String>, Vec<String>)> {
@@ -2170,7 +2180,7 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
         .map(|(_, name, desc)| (name.to_string(), desc.to_string()))
         .unwrap_or_else(|| (extension.clone(), extension.clone()));
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::Builtin {
             name: extension.clone(),
@@ -2180,7 +2190,7 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
             description,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Enabled {} extension", style(extension).green()))?;
     Ok(())
@@ -2209,7 +2219,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
     let description = prompt_extension_description()?;
     let (envs, env_keys) = collect_env_vars()?;
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::Stdio {
             name: name.clone(),
@@ -2222,7 +2232,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
             bundled: None,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -2252,7 +2262,7 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
     let envs = HashMap::new();
     let env_keys = Vec::new();
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::StreamableHttp {
             name: name.clone(),
@@ -2265,7 +2275,7 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
             bundled: None,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -4542,5 +4552,35 @@ mod issue_526_secret_entry_tests {
             .downcast_ref::<NeedsTerminal>()
             .expect("the typed refusal main maps to exit 2");
         assert_eq!(refusal.to_string(), SECRET_ENTRY_IS_A_PERSONS);
+    }
+}
+
+#[cfg(test)]
+mod extension_name_tests {
+    use super::extension_name_problem;
+
+    /// The CLI's name prompt refuses a name Biorouter keeps for one of its own capabilities
+    /// with the sentence every extension write is refused with, before the rest of the
+    /// extension is asked for.
+    #[test]
+    fn a_reserved_name_is_refused_at_the_prompt_with_the_write_sentence() {
+        let existing = vec!["lab-tools".to_string()];
+        assert_eq!(
+            extension_name_problem(&existing, "crew").as_deref(),
+            Some(
+                "\"crew\" is a name Biorouter uses for its own Crew capability, so choose \
+                 another name for this extension."
+            )
+        );
+        assert!(extension_name_problem(&existing, "Skills").is_some());
+        assert_eq!(
+            extension_name_problem(&existing, "").as_deref(),
+            Some("Please enter a name")
+        );
+        assert_eq!(
+            extension_name_problem(&existing, "lab-tools").as_deref(),
+            Some("An extension with this name already exists")
+        );
+        assert_eq!(extension_name_problem(&existing, "lab-crew"), None);
     }
 }

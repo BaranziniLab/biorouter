@@ -17,6 +17,7 @@ import { PrivacyBadge } from '../../../ui/PrivacyBadge';
 import { classifyExtension } from '../extensionPrivacy';
 import ExtensionCredentialsDialog from './ExtensionCredentialsDialog';
 import { EXTENSION_MODAL_COPY as COPY } from '../copy';
+import { ExtensionWriteRefused } from '../extensionWriteRefusal';
 import './extension-modal.css';
 import { CreditLine } from '../../../baam/CreditTip';
 import type { ItemCredit } from '../../../baam/credits';
@@ -66,7 +67,13 @@ interface ExtensionModalProps {
   title: string;
   initialData: ExtensionFormData;
   onClose: () => void;
-  onSubmit: (formData: ExtensionFormData) => void;
+  /**
+   * Save the form. A caller that waits for the daemon returns the promise: the dialog stays open
+   * until it settles, and a rejection with {@link ExtensionWriteRefused} (a name Biorouter keeps
+   * for one of its own capabilities) is shown under the form while the dialog stays open, so
+   * the person can change the name without typing the rest again.
+   */
+  onSubmit: (formData: ExtensionFormData) => void | Promise<void>;
   onDelete?: (name: string) => void;
   submitLabel: string;
   modalType: 'add' | 'edit';
@@ -112,6 +119,16 @@ export default function ExtensionModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const submitErrorRef = useRef<HTMLParagraphElement>(null);
+  // A caller that closes the dialog itself before its save settles (the edit and deep link
+  // paths) unmounts it, and closing it a second time when the save ends would close whatever
+  // dialog the person opened meanwhile.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isBuiltin = formData.type === 'builtin';
 
@@ -384,17 +401,22 @@ export default function ExtensionModal({
               ? Number(finalFormData.timeout)
               : finalFormData.timeout,
         };
-        onSubmit(dataToSubmit);
-        onClose();
+        await onSubmit(dataToSubmit);
+        if (mountedRef.current) onClose();
       } else {
         console.error('Failed to store one or more secrets');
         setSubmitError(COPY.saveFailed);
       }
     } catch (error) {
-      console.error('Error during submission:', error);
-      setSubmitError(COPY.saveFailed);
+      if (error instanceof ExtensionWriteRefused) {
+        // Not a fault: the daemon said why, in a sentence written for the person.
+        setSubmitError(error.message);
+      } else {
+        console.error('Error during submission:', error);
+        setSubmitError(COPY.saveFailed);
+      }
     } finally {
-      setSubmitting(false);
+      if (mountedRef.current) setSubmitting(false);
     }
   };
 

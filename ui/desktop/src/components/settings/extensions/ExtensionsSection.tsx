@@ -7,6 +7,7 @@ import ExtensionModal from './modal/ExtensionModal';
 import { createExtensionConfig, ExtensionFormData, extensionToFormData, nameToKey } from './utils';
 
 import { activateExtensionDefault, deleteExtension, toggleExtensionDefault } from './index';
+import { ExtensionWriteRefused } from './extensionWriteRefusal';
 import { isCapabilityExtension } from '../capabilities/capabilities';
 import {
   CHATRECALL_KEY,
@@ -251,10 +252,12 @@ export default function ExtensionsSection({
     setIsModalOpen(true);
   };
 
+  /**
+   * The dialog stays open while the daemon is asked, and closes itself when this resolves. A
+   * refusal the person can act on (a name Biorouter keeps for one of its own capabilities) is
+   * rethrown, so the dialog shows the sentence and keeps what was typed.
+   */
   const handleAddExtension = async (formData: ExtensionFormData) => {
-    // Close the modal immediately
-    handleModalClose();
-
     const extensionConfig = createExtensionConfig(formData);
     try {
       await activateExtensionDefault({
@@ -262,14 +265,14 @@ export default function ExtensionsSection({
         extensionConfig: extensionConfig,
       });
     } catch (error) {
+      if (error instanceof ExtensionWriteRefused) throw error;
       console.error('Failed to add extension:', error);
-    } finally {
-      await fetchExtensions();
-      if (onModalClose) {
-        setTimeout(() => {
-          onModalClose(formData.name);
-        }, 200);
-      }
+    }
+    await fetchExtensions();
+    if (onModalClose) {
+      setTimeout(() => {
+        onModalClose(formData.name);
+      }, 200);
     }
   };
 
