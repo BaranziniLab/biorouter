@@ -1158,6 +1158,14 @@ impl DecisionInstaller {
         Ok(())
     }
 
+    /// The refusal [`Self::start`] gives `name` while another model installs, asked before
+    /// anything is started or a person is asked to allow it (a chat's install card). `None`
+    /// when nothing else is installing, when `name` itself is, and for a name not offered,
+    /// which `start` refuses in its own words.
+    pub fn busy_refusal(&self, name: &str) -> Option<InstallRefusal> {
+        self.join_or_busy(installable(name)?).err()
+    }
+
     /// `Ok(true)` when `wanted` is the model already installing, a refusal
     /// when another one is, `Ok(false)` when none is.
     fn join_or_busy(&self, wanted: &InstallableDecisionModel) -> Result<bool, InstallRefusal> {

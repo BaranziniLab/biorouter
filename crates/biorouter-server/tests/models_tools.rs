@@ -117,8 +117,11 @@ static STATE: tokio::sync::OnceCell<Arc<AppState>> = tokio::sync::OnceCell::cons
 static CLEF_INSTALLS: AtomicUsize = AtomicUsize::new(0);
 
 /// A Llama Server that downloads nothing: it is part of this install, holds no Clef file, and
-/// an install reports half the entry and then all of it.
+/// an install reports half the entry and then all of it. Clef-Flash 9B's install takes
+/// [`SLOW_INSTALL`], so a test can ask for another install while it runs.
 struct FakeLlamaServer;
+
+const SLOW_INSTALL: Duration = Duration::from_secs(3);
 
 impl LlamaServerInstalls for FakeLlamaServer {
     fn available(&self) -> bool {
@@ -148,7 +151,12 @@ impl LlamaServerInstalls for FakeLlamaServer {
                 completed_bytes: total / 2,
                 total_bytes: total,
             });
-            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::sleep(if catalog.name == "clef-flash-9b" {
+                SLOW_INSTALL
+            } else {
+                Duration::from_millis(200)
+            })
+            .await;
             on_progress(PullProgress {
                 stage: PullStage::Verifying,
                 status: "success".to_string(),
@@ -2134,6 +2142,13 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         let params = json!({"name": "clef-27b"});
         let started = || CLEF_INSTALLS.load(SeqCst);
         let before = started();
+        let job_before = DECISIONS.job();
+        assert!(
+            job_before
+                .as_ref()
+                .is_none_or(|job| !job.state.is_running()),
+            "another test left an install running: {job_before:?}"
+        );
 
         let (answer, cards, _) = call(
             &session,
@@ -2165,7 +2180,7 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         assert!(!prompt.contains("Ollama"), "{prompt}");
         assert_eq!(cards[0].data["toolName"], "models__change");
         assert_eq!(started(), before, "a denied card started a download");
-        assert_eq!(DECISIONS.job(), None);
+        assert_eq!(DECISIONS.job(), job_before);
 
         // Stopped while the card is open: nothing starts either.
         let caller = Caller::public();
@@ -2182,7 +2197,7 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
         assert_eq!(cards.len(), 1, "{cards:?}");
         assert_eq!(answer.expect_err("a stopped card"), STOPPED_WHILE_OPEN);
         assert_eq!(started(), before, "a stopped card started a download");
-        assert_eq!(DECISIONS.job(), None);
+        assert_eq!(DECISIONS.job(), job_before);
 
         // Allowed: the download starts after the answer, never while the card is open, and is
         // followed to installed with progress in the tool row.
@@ -2222,6 +2237,60 @@ fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
                 .any(|line| line.starts_with("Downloading Clef 27B")),
             "{lines:?}"
         );
+    });
+}
+
+/// While another decision model installs, a chat's install of a second one is refused with
+/// the installer's own sentence before any card is parked: the person is never asked to allow
+/// an install that would fail because the first one is running.
+#[test]
+#[serial]
+fn a_decision_install_while_another_runs_is_refused_before_its_card() {
+    run(async {
+        let session = chat("decision-install-busy").await;
+        assert!(
+            DECISIONS.job().is_none_or(|job| !job.state.is_running()),
+            "another test left an install running"
+        );
+        let started = || CLEF_INSTALLS.load(SeqCst);
+        DECISIONS
+            .start("clef-flash-9b")
+            .await
+            .expect("the first install starts");
+        let before = started();
+        let busy = DECISIONS
+            .busy_refusal("clef-27b")
+            .expect("the first install is running")
+            .message;
+
+        for name in ["clef-27b", "tev1:0.8b"] {
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                "install_decision_model",
+                json!({ "name": name }),
+                vec![allow()],
+            )
+            .await;
+            assert!(cards.is_empty(), "{name}: a card was parked: {cards:?}");
+            assert_eq!(
+                answer.expect_err("a busy install is refused"),
+                busy,
+                "{name}"
+            );
+        }
+        assert_eq!(started(), before, "a second install started");
+
+        // The first install finishes, and the next one may start.
+        let deadline = tokio::time::Instant::now() + SLOW_INSTALL + Duration::from_secs(30);
+        while DECISIONS.job().is_some_and(|job| job.state.is_running()) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the first install never finished"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(DECISIONS.busy_refusal("clef-27b"), None);
     });
 }
 
