@@ -2140,7 +2140,13 @@ mod tests {
             (
                 "biorouter/src/providers/decision/install.rs",
                 "a decision model installed into the Ollama on this computer, from the route or \
-                 `biorouter models decision pull`",
+                 `biorouter models decision pull`, or a catalog chat model pulled through \
+                 `POST /ollama/pull` or a chat's `download_local`",
+            ),
+            (
+                "biorouter-server/src/routes/models_tools/steps.rs",
+                "a coding agent CLI or Ollama installed, or a coding agent signed in, after a \
+                 chat's step card",
             ),
             (
                 "biorouter-server/src/routes/dictation.rs",

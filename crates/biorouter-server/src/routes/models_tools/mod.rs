@@ -48,6 +48,9 @@ use serde_json::{json, Map, Value};
 use crate::routes::crew_tools::{within_call, within_the_bridge};
 use crate::state::AppState;
 
+mod downloads;
+mod steps;
+
 /// How long an approval card waits for the person.
 pub(crate) const APPROVAL_TTL: Duration = Duration::from_secs(600);
 /// How long a call waits for its check job before answering with the job's id.
@@ -374,6 +377,12 @@ impl ChatModelsHost {
             "set_crew_task_model" => self.set_crew_task_model(call).await,
             "switch_chat" => self.switch_chat(call).await,
             "remove_provider_key" => self.remove_provider_key(call).await,
+            "install" => self.install(call).await,
+            "sign_in" => self.sign_in(call).await,
+            "download_local" => self.download_local(call).await,
+            "install_decision_model" => self.install_decision_model(call).await,
+            "install_speech_model" => self.install_speech_model(call).await,
+            "select_speech_model" => self.select_speech_model(call).await,
             other => bail!(
                 "models__change has no action {other}. Its actions: {}.",
                 tool_host::CHANGE_ACTIONS.join(", ")

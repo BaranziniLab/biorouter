@@ -11,6 +11,7 @@ import { InfoTip } from '../ui/info-tip';
 import { homeFolder, tildePath } from '../../utils/folderPath';
 import { isBrowserSurface } from '../../utils/surface';
 import { userActionHeaders } from '../../utils/userAction';
+import { installsOnTheDaemonsComputer, useOnRequestInstall } from '../../utils/onRequestInstall';
 import { codingAgentUpdate } from '../../api';
 import { agentCopy } from './copy';
 import {
@@ -557,6 +558,49 @@ function UpdateButton({
   );
 }
 
+/**
+ * Install the CLI on a row whose CLI was not found, after the person's click (models page design
+ * PR 5). ⚠ The button runs main's own entry for the CLI (`dep:install`), and it is drawn only when
+ * that entry's command is the one the row shows, so what the row shows is what runs. Main installs
+ * on the computer it runs on, so the button is drawn only where main started the daemon itself;
+ * in a `biorouter serve` browser or with an external backend the row shows the command alone.
+ */
+function InstallButton({
+  agent,
+  controls,
+}: {
+  agent: CodingAgentAvailability;
+  controls: CodingAgentControls;
+}) {
+  const here = installsOnTheDaemonsComputer();
+  const dep = agent.kind === 'codex' ? 'codex' : 'claude';
+  const { info, run, start } = useOnRequestInstall(dep, here);
+  const { refresh } = controls;
+  useEffect(() => {
+    // The row's state moved, or did not: read it again once the installer ends.
+    if (run.state === 'done' || run.state === 'failed') void refresh(false);
+  }, [run.state, refresh]);
+  if (!here || !info || !info.installCmd || info.requiresSudo) return null;
+  if (info.installCmd !== agent.installHint) return null;
+  return (
+    <>
+      <Button
+        type="button"
+        onClick={() => void start()}
+        disabled={run.state === 'running' || controls.isRechecking}
+        data-testid={`coding-agent-install-${agent.providerId}`}
+      >
+        {run.state === 'running' ? agentCopy.installing : agentCopy.install}
+      </Button>
+      {run.state === 'failed' ? (
+        <span role="status" className="text-supporting text-text-muted">
+          {agentCopy.installFailed}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** What the last update did, in the daemon's one sentence. */
 function UpdateOutcome({
   agent,
@@ -599,10 +643,12 @@ export function CodingAgentBody({
   // "Use <agent>" is coral unless another open panel in the tab holds the view's primary (FR-R5-2).
   const primaryVariant = useViewPrimaryVariant();
   switch (agent.auth.state) {
-    // 1. Nothing installed. The install command is SHOWN, never run: installing
-    //    another vendor's toolchain is the user's decision, and Anthropic's
-    //    installer is a piped shell script. There is deliberately no
-    //    "Install for me" button anywhere here.
+    // 1. Nothing installed. The install command is shown, and it runs only after
+    //    the person's click on Install, which runs main's own entry for the CLI:
+    //    the same command the row shows, on this computer (models page design
+    //    PR 5). Installing another vendor's toolchain stays the person's
+    //    decision, so nothing installs it unasked, and a chat asks through a
+    //    card that shows the command the same way.
     case 'not_installed':
       return (
         <div className="space-y-2">
@@ -614,9 +660,10 @@ export function CodingAgentBody({
           </Instruction>
           <CommandBlock command={agent.installHint} />
           <Actions>
+            <InstallButton agent={agent} controls={controls} />
             <RecheckButton agent={agent} controls={controls} />
-            {/* A shell the user types the install line into is still the user
-                installing it. What is prohibited is Biorouter running it. */}
+            {/* A shell the person types the install line into is still the
+                person installing it. */}
             <TerminalOption agent={agent} controls={controls} />
           </Actions>
           <EmbeddedTerminal agent={agent} controls={controls} />

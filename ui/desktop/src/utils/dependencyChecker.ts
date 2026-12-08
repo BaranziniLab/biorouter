@@ -463,6 +463,89 @@ function buildInstallInfo(
   };
 }
 
+// ─── Tools installed on request ───────────────────────────────────────────────
+
+/**
+ * A tool a person installs only when they ask for it: a coding agent CLI, or Ollama. The startup
+ * check and `biorouter doctor` leave these out, so nobody is asked to install what they did not
+ * want; the Models page and a chat's install card ask main for one by name.
+ */
+export type OnRequestDep = 'claude' | 'codex' | 'ollama';
+
+interface InstallRow {
+  cmd: string;
+  requiresSudo: boolean;
+  downloadUrl: string;
+}
+
+const ON_REQUEST_DISPLAY_NAMES: Record<OnRequestDep, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  ollama: 'Ollama',
+};
+
+/**
+ * How each tool installs, per system. Held equal, row for row, to `on_request_install` in
+ * `crates/biorouter/src/system.rs` by its test `the_desktop_install_commands_match_these`, so the
+ * command a card shows is the daemon's in a matched build. Each row stays on one line for it.
+ */
+// prettier-ignore
+export const ON_REQUEST_INSTALLS: Record<OnRequestDep, Record<'darwin' | 'win32' | 'linux', InstallRow>> = {
+  claude: {
+    darwin: { cmd: 'curl -fsSL https://claude.ai/install.sh | bash', requiresSudo: false, downloadUrl: '' },
+    win32: { cmd: 'npm install -g @anthropic-ai/claude-code', requiresSudo: false, downloadUrl: '' },
+    linux: { cmd: 'curl -fsSL https://claude.ai/install.sh | bash', requiresSudo: false, downloadUrl: '' },
+  },
+  codex: {
+    darwin: { cmd: 'npm install -g @openai/codex@latest', requiresSudo: false, downloadUrl: '' },
+    win32: { cmd: 'npm install -g @openai/codex@latest', requiresSudo: false, downloadUrl: '' },
+    linux: { cmd: 'npm install -g @openai/codex@latest', requiresSudo: false, downloadUrl: '' },
+  },
+  ollama: {
+    darwin: { cmd: '', requiresSudo: false, downloadUrl: 'https://ollama.com/download' },
+    win32: { cmd: '', requiresSudo: false, downloadUrl: 'https://ollama.com/download' },
+    linux: { cmd: 'curl -fsSL https://ollama.com/install.sh | sh', requiresSudo: true, downloadUrl: 'https://ollama.com/download' },
+  },
+};
+
+export function isOnRequestDep(name: string): name is OnRequestDep {
+  return Object.prototype.hasOwnProperty.call(ON_REQUEST_INSTALLS, name);
+}
+
+/** This system's row of {@link ON_REQUEST_INSTALLS}. */
+export function onRequestInstallRow(
+  name: OnRequestDep,
+  platform: typeof process.platform = process.platform
+): InstallRow {
+  const key = platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'win32' : 'linux';
+  return ON_REQUEST_INSTALLS[name][key];
+}
+
+/** An on-request tool, probed now. */
+async function checkOnRequestDependency(name: OnRequestDep): Promise<DependencyInfo> {
+  const version = await probeVersion(name, ['--version']);
+  const row = onRequestInstallRow(name);
+  return {
+    name,
+    displayName: ON_REQUEST_DISPLAY_NAMES[name],
+    version,
+    installed: version !== null,
+    installCmd: row.cmd,
+    requiresSudo: row.requiresSudo,
+    downloadUrl: row.downloadUrl,
+    required: false,
+  };
+}
+
+/** `name`'s entry: an on-request tool probed now, or the startup list's. */
+export async function findDependency(
+  name: string,
+  opts?: { force?: boolean }
+): Promise<DependencyInfo | undefined> {
+  if (isOnRequestDep(name)) return checkOnRequestDependency(name);
+  return (await checkAllDependencies(opts)).find((d) => d.name === name);
+}
+
 // ─── Dependency check ─────────────────────────────────────────────────────────
 
 let _distro: LinuxDistro | null = null;
@@ -728,7 +811,7 @@ function runInstallCommand(dep: string, cmd: string, send: SendFn): void {
       if (code === 0) {
         // Re-probe to get the version. `force` because the install just changed
         // the very state the cache is holding.
-        const info = (await checkAllDependencies({ force: true })).find((d) => d.name === dep);
+        const info = await findDependency(dep, { force: true });
         if (info?.installed) {
           send({
             type: 'install-done',
@@ -767,9 +850,15 @@ export function registerDependencyIpcHandlers(): void {
   if (_registered) return;
   _registered = true;
 
-  ipcMain.handle('dep:check', async (_event, opts?: { force?: boolean }) => {
+  ipcMain.handle('dep:check', async (_event, opts?: { force?: boolean; names?: string[] }) => {
     try {
-      return await checkAllDependencies({ force: opts?.force });
+      const deps = await checkAllDependencies({ force: opts?.force });
+      // The on-request tools a caller names (a Models row, a chat's install card), probed now.
+      const asked = (Array.isArray(opts?.names) ? opts.names : [])
+        .filter((name): name is OnRequestDep => typeof name === 'string' && isOnRequestDep(name))
+        .filter((name) => !deps.some((d) => d.name === name));
+      const extra = await Promise.all([...new Set(asked)].map(checkOnRequestDependency));
+      return [...deps, ...extra];
     } catch (err) {
       log.error('[DependencyChecker] check error:', err);
       return [];
@@ -777,8 +866,17 @@ export function registerDependencyIpcHandlers(): void {
   });
 
   ipcMain.handle('dep:install', async (_event, dep: string) => {
-    const info = (await checkAllDependencies()).find((d) => d.name === dep);
+    const info = typeof dep === 'string' ? await findDependency(dep) : undefined;
     if (!info) return { error: `Unknown dependency: ${dep}` };
+    // An on-request tool whose installer needs sudo (Ollama on Linux) is never run from the
+    // app: its card shows the command for a terminal instead.
+    if (isOnRequestDep(info.name) && info.requiresSudo) {
+      return { error: `${info.displayName} installs with sudo. Run its command in a terminal.` };
+    }
+    // Ollama on macOS and Windows ships an application, not a command: nothing to run.
+    if (!info.installCmd) {
+      return { error: `${info.displayName} installs from its download page.` };
+    }
 
     const win = BrowserWindow.fromWebContents(_event.sender);
     if (!win) return { error: 'No window found' };

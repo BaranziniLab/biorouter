@@ -187,6 +187,50 @@
         }
       }
     },
+    "/action-required/model-step/dismiss": {
+      "post": {
+        "tags": [
+          "super::routes::action_required"
+        ],
+        "summary": "Dismiss a model step card: an install or a coding agent sign-in a chat asked for.",
+        "description": "Held to [`dismiss_crew_step`]'s rule: the call that parked the card is released as\ncancelled and says nothing was installed or signed in; a dismissal grants nothing, because a\nmodel step accepts no outcome but cancelled (`UserActionRequest::ModelStep`). It names a\nchat, so it asks `session_reach` first, and it reaches only a model step card in that chat.",
+        "operationId": "dismiss_model_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelStepDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed: the call that parked the card was released",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "403": {
+            "description": "Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)"
+          },
+          "404": {
+            "description": "No model step card with that ID is waiting in that chat",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/action-required/secrets": {
       "post": {
         "tags": [
@@ -10908,6 +10952,48 @@
         }
       }
     },
+    "/ollama/pull": {
+      "post": {
+        "tags": [
+          "super::routes::ollama"
+        ],
+        "operationId": "ollama_pull",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OllamaPullRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{\"status\":\"success\"}` or `{\"error\":\"...\"}`",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a model Biorouter's catalog names"
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "409": {
+            "description": "Another download runs, or OLLAMA_HOST is not this computer or does not resolve"
+          },
+          "503": {
+            "description": "Ollama is not running on this computer"
+          }
+        }
+      }
+    },
     "/ollama/recommended": {
       "get": {
         "tags": [
@@ -15293,6 +15379,29 @@
               },
               "step": {
                 "$ref": "#/components/schemas/CrewStepRequest"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A model setup step only the person can take, opened by `models__change`: installing a\nmodel runtime or a coding agent, or signing in to a coding agent.\n\nShaped like [`Self::CrewStep`], and held to the same rule: **the card is the ask, never\nthe answer.** The daemon names only a target from a closed list and the facts it reads\nfrom its own install spec; the model supplies none of it. On the desktop the card asks\nthe app for the command it will run and shows that, so what the card shows is what runs,\nafter the person's click. The parked call learns the result by probing for the tool, and\nthe card can only be dismissed: `UserActionRequest::ModelStep` accepts no outcome but\nCancelled, TimedOut or Failed.",
+            "required": [
+              "id",
+              "step",
+              "actionType"
+            ],
+            "properties": {
+              "actionType": {
+                "type": "string",
+                "enum": [
+                  "modelStep"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/components/schemas/ModelStepRequest"
               }
             }
           }
@@ -26620,6 +26729,16 @@
           }
         }
       },
+      "ModelInstallTarget": {
+        "type": "string",
+        "description": "What an install step card installs: a closed list.",
+        "enum": [
+          "claude_code",
+          "codex",
+          "ollama",
+          "node"
+        ]
+      },
       "ModelRef": {
         "type": "object",
         "required": [
@@ -26717,6 +26836,14 @@
           }
         }
       },
+      "ModelSignInAgent": {
+        "type": "string",
+        "description": "Which coding agent a sign-in step card is for.",
+        "enum": [
+          "claude_code",
+          "codex"
+        ]
+      },
       "ModelStatus": {
         "type": "object",
         "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
@@ -26730,6 +26857,91 @@
               "$ref": "#/components/schemas/ModelRow"
             }
           }
+        }
+      },
+      "ModelStepDismissRequest": {
+        "type": "object",
+        "description": "Dismissing a model step card (`POST /action-required/model-step/dismiss`).",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The card's ID, as the `modelStep` message carries it."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The chat the card is in."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelStepRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Install a tool on the daemon's computer.",
+            "required": [
+              "target",
+              "displayName",
+              "requiresSudo",
+              "kind"
+            ],
+            "properties": {
+              "commandForServer": {
+                "type": "string",
+                "description": "The daemon's own install command for its computer, shown as text to run in a\nterminal where the app cannot run it (an external backend, an older app).",
+                "nullable": true
+              },
+              "displayName": {
+                "type": "string",
+                "description": "The tool's name as people know it, from the daemon's install spec."
+              },
+              "downloadUrl": {
+                "type": "string",
+                "description": "A download page, where there is no command (Ollama on macOS and Windows).",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "install"
+                ]
+              },
+              "requiresSudo": {
+                "type": "boolean",
+                "description": "The install command needs `sudo`, so the app never runs it."
+              },
+              "target": {
+                "$ref": "#/components/schemas/ModelInstallTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sign in to a coding agent: the vendor's own command, in the person's own terminal.",
+            "required": [
+              "agent",
+              "kind"
+            ],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/ModelSignInAgent"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "signIn"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The step an [`ActionRequiredData::ModelStep`] card opens.",
+        "discriminator": {
+          "propertyName": "kind"
         }
       },
       "ModelUsageRow": {
@@ -27333,6 +27545,19 @@
           "not_this_computer",
           "invalid_host"
         ]
+      },
+      "OllamaPullRequest": {
+        "type": "object",
+        "description": "A chat model to download into the Ollama on this computer.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama\nServer catalog lists."
+          }
+        }
       },
       "OllamaReadiness": {
         "type": "object",

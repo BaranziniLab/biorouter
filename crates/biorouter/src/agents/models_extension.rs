@@ -64,6 +64,8 @@ Model setup lets you see and set up the person's models from this chat.
 - Never ask the person to paste a key into the chat. Use models__change set_up_provider, which opens a password box they fill in.
 - Report a failed check with the fix line the result gives.
 - After switch_chat, finish your reply; the new model answers the next message.
+- install and sign_in open a step card: the person runs the install with a click, or signs in in their own terminal. Never run an installer or a sign-in command yourself.
+- To update an installed Claude Code or Codex CLI, use extensionmanager__update_coding_agent_cli.
 - If models__change is not offered, say where setup works: the Models page in the Biorouter app (or in this browser when Biorouter runs in one), or biorouter models setup <provider> in a terminal.";
 
 /// Which of Model setup's tools a chat that holds its own client is offered, sampled once by

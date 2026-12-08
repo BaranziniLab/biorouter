@@ -167,6 +167,20 @@ export function getCrewStepContent(
   );
 }
 
+/**
+ * The model step card a message carries (`actionType: 'modelStep'`): an install or a coding agent
+ * sign-in a chat's `models__change` asked for. Like a Crew step, it holds no input and can only be
+ * dismissed (`POST /action-required/model-step/dismiss`).
+ */
+export function getModelStepContent(
+  message: Message
+): (ActionRequired & { type: 'actionRequired' }) | undefined {
+  return message.content.find(
+    (content): content is ActionRequired & { type: 'actionRequired' } =>
+      content.type === 'actionRequired' && content.data.actionType === 'modelStep'
+  );
+}
+
 export function hasCompletedToolCalls(message: Message): boolean {
   const toolRequests = getToolRequests(message);
   return toolRequests.length > 0;

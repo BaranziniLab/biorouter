@@ -1977,6 +1977,9 @@ fn format_message_for_compacting(msg: &Message) -> String {
                 ActionRequiredData::CrewStep { step, .. } => {
                     format!("action_required(crew_step): {}", step.kind())
                 }
+                ActionRequiredData::ModelStep { step, .. } => {
+                    format!("action_required(model_step): {}", step.kind())
+                }
             },
             MessageContent::FrontendToolRequest(req) => {
                 if let Ok(call) = &req.tool_call {

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   CODING_AGENT_CHECK_FAILED,
@@ -179,7 +179,7 @@ describe('the coding-agent controls', () => {
   });
 
   describe('not_installed', () => {
-    it('shows the install hint as a copyable command and never offers to run it', async () => {
+    it('shows the install hint as a copyable command, and no Install where main did not start the daemon', async () => {
       respondWith(claude({ state: 'not_installed' }));
       render(<AgentsHost onSuccess={vi.fn()} />);
 
@@ -187,7 +187,9 @@ describe('the coding-agent controls', () => {
         await screen.findByText('npm install -g @anthropic-ai/claude-code@latest')
       ).toBeInTheDocument();
       expect(screen.getByText('Not installed')).toBeInTheDocument();
-      // No button anywhere volunteers to install another vendor's toolchain.
+      // This window's main did not start the daemon (no BIOROUTER_LOCAL_BACKEND), so it could
+      // only install on the wrong computer: no button offers to (the Install button's own
+      // tests below cover the window that may).
       for (const button of screen.getAllByRole('button')) {
         expect(button.textContent ?? '').not.toMatch(/^install/i);
       }
@@ -763,5 +765,115 @@ describe('a catalog mount reads a recent status; a re-check probes', () => {
       expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
     );
     expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the Install button', () => {
+  const originalElectron = window.electron;
+  let install: ReturnType<typeof vi.fn>;
+  let emit: ((payload: unknown) => void) | null;
+
+  /** A window whose main started the daemon, answering `dep:check` with `entry` (or entries). */
+  function onThisComputer(entry: Record<string, unknown> | Record<string, unknown>[] | null) {
+    install = vi.fn(async () => ({ started: true }));
+    emit = null;
+    const entries = entry === null ? [] : Array.isArray(entry) ? entry : [entry];
+    window.electron = {
+      checkDependencies: vi.fn(async () => entries),
+      installDependency: install,
+      on: vi.fn((channel: string, callback: (event: unknown, payload: unknown) => void) => {
+        if (channel === 'dependency-event') emit = (payload) => callback({}, payload);
+        return () => {};
+      }),
+    } as unknown as typeof window.electron;
+    vi.stubGlobal('appConfig', {
+      get: (key: string) => (key === 'BIOROUTER_LOCAL_BACKEND' ? true : undefined),
+      getAll: () => ({}),
+    });
+  }
+
+  const mainClaude = {
+    name: 'claude',
+    displayName: 'Claude Code',
+    version: null,
+    installed: false,
+    installCmd: 'npm install -g @anthropic-ai/claude-code@latest',
+    requiresSudo: false,
+    downloadUrl: '',
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockIsBrowserSurface.mockReturnValue(false);
+    respondWith(claude({ state: 'not_installed' }));
+  });
+
+  afterEach(() => {
+    window.electron = originalElectron;
+    vi.unstubAllGlobals();
+  });
+
+  it('runs main’s entry by name after the click, then reads the status again', async () => {
+    onThisComputer(mainClaude);
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    const button = await screen.findByTestId('coding-agent-install-claude_code');
+    expect(button).toHaveTextContent(agentCopy.install);
+    expect(install).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(install).toHaveBeenCalledWith('claude'));
+    expect(install).toHaveBeenCalledTimes(1);
+
+    act(() => emit?.({ type: 'install-done', dep: 'claude', installed: true, version: '2.1.0' }));
+    await waitFor(() => expect(mockFetchStatus).toHaveBeenCalledTimes(2));
+  });
+
+  it('sits on the not-installed row only, and Update on the installed row: never both', async () => {
+    onThisComputer([
+      mainClaude,
+      {
+        ...mainClaude,
+        name: 'codex',
+        displayName: 'Codex',
+        installed: true,
+        installCmd: 'npm install -g @openai/codex@latest',
+      },
+    ]);
+    respondWith(
+      claude({ state: 'not_installed' }),
+      codex({ state: 'signed_out' }, { path: '/opt/homebrew/bin/codex' })
+    );
+    render(<AgentsHost onSuccess={vi.fn()} />);
+
+    expect(await screen.findByTestId('coding-agent-update-codex')).toBeInTheDocument();
+    expect(await screen.findByTestId('coding-agent-install-claude_code')).toBeInTheDocument();
+    expect(screen.queryByTestId('coding-agent-install-codex')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('coding-agent-update-claude_code')).not.toBeInTheDocument();
+  });
+
+  it('is not drawn when main would run a different command than the row shows', async () => {
+    onThisComputer({ ...mainClaude, installCmd: 'curl -fsSL https://claude.ai/install.sh | bash' });
+    render(<AgentsHost onSuccess={vi.fn()} />);
+    await screen.findByText('npm install -g @anthropic-ai/claude-code@latest');
+    await waitFor(() => expect(window.electron.checkDependencies).toHaveBeenCalled());
+    expect(screen.queryByTestId('coding-agent-install-claude_code')).not.toBeInTheDocument();
+  });
+
+  it('is not drawn for a command that needs sudo', async () => {
+    onThisComputer({ ...mainClaude, requiresSudo: true });
+    render(<AgentsHost onSuccess={vi.fn()} />);
+    await waitFor(() => expect(window.electron.checkDependencies).toHaveBeenCalled());
+    expect(screen.queryByTestId('coding-agent-install-claude_code')).not.toBeInTheDocument();
+  });
+
+  it('is not drawn in a served browser, which shows the command alone', async () => {
+    onThisComputer(mainClaude);
+    mockIsBrowserSurface.mockReturnValue(true);
+    render(<AgentsHost onSuccess={vi.fn()} />);
+    expect(
+      await screen.findByText('npm install -g @anthropic-ai/claude-code@latest')
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('coding-agent-install-claude_code')).not.toBeInTheDocument();
+    expect(window.electron.checkDependencies).not.toHaveBeenCalled();
   });
 });

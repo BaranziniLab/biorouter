@@ -1096,6 +1096,15 @@ compliance page is required reading before research data goes near either.
   user-action proof; the tool parks a `requires_user_proof` card, so Auto mode, "Always allow" and
   a coding-agent child's bridge cannot grant it; `biorouter serve` withholds the tool and disables
   the button. Keep all three behind that proof.
+- ⚠ **Installing runs only after the person's click on a card or row that shows the command**
+  (models page design PR 5). The command is main's own entry (`ON_REQUEST_INSTALLS` in
+  `dependencyChecker.ts`, held equal to `system::on_request_install` by
+  `the_desktop_install_commands_match_these`), and **Install** runs that entry by name
+  (`dep:install`), so what is shown is what runs. The button exists only where main started the
+  daemon (`BIOROUTER_LOCAL_BACKEND`); a `sudo` command (Ollama on Linux) is never run from the
+  app. A chat asks through `models__change install` / `sign_in`, which park a `ModelStep` card
+  (`routes/models_tools/steps.rs`) that holds no input and can only be dismissed; the daemon
+  probes for the tool and withdraws the card. The sign-in stays the person's, in their terminal.
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with

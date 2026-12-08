@@ -2865,6 +2865,24 @@ mod tests {
         );
     }
 
+    /// Wait until nobody holds `name`'s package lease, then let it go. A child
+    /// process another test thread starts with `fork` (std falls back to it for
+    /// a bare program name under a custom PATH) holds a copy of every descriptor
+    /// open at the fork, this lease's lock file included, until it execs. So on
+    /// a loaded machine the lease an install just dropped can still read as held
+    /// for a moment, and a second install of the same name straight after it
+    /// would be refused as already in progress.
+    async fn wait_until_the_lease_is_free(name: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while let Err(error) = acquire_package_lease(name) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the package lease for `{name}` stayed held: {error:#}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
     /// One read of the archive feeds both its digest and what is installed. A
     /// file replaced on disk after it was hashed must not reach the package,
     /// pinned or not, so the digest a report carries (and a retry is pinned
@@ -2882,6 +2900,7 @@ mod tests {
         assert_ne!(archive_sha256(&swapped).unwrap(), hashed_sha);
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for pin in [None, Some(hashed_sha.clone())] {
+            wait_until_the_lease_is_free(&name).await;
             let archive = dir.path().join("bundle.brxt");
             std::fs::copy(&hashed, &archive).unwrap();
             let bundles = local_bundles::LocalBundles::default();

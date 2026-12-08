@@ -13,21 +13,32 @@
 //! Neither route names a chat, a knowledge base or anything a chat produced, so
 //! neither goes through `session_reach`; both sit behind the daemon's secret
 //! key like `/llamacpp/*`.
+//!
+//! `POST /ollama/pull` downloads a chat model into the Ollama on this computer: only a model
+//! Biorouter's catalog names, only into an Ollama on this computer, and only with the person's
+//! proof (Models design, "Proofs, door by door"). It is the one pull path: the desktop's
+//! onboarding card and local model list call it rather than Ollama's own `/api/pull`.
 
 use std::sync::Arc;
 
+use axum::http::HeaderMap;
+use axum::response::Response;
+use axum::routing::post;
 use axum::{extract::Query, http::StatusCode, routing::get, Json, Router};
 use biorouter::config::Config;
 use biorouter::model::ModelConfig;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::base::Provider;
+use biorouter::providers::decision::install::{self, PullProgress, PullStage};
 use biorouter::providers::ollama::{
     resolve_ollama_base_url, sizing_memory, OllamaProvider, OLLAMA_DEFAULT_MODEL, OLLAMA_HOST,
     OLLAMA_RECOMMENDED_MIN_MEMORY_GIB, OLLAMA_RECOMMENDED_MODELS,
 };
+use biorouter_server::auth::{user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
+use crate::routes::errors::ErrorResponse;
 use crate::state::AppState;
 
 pub use biorouter::providers::ollama::OllamaReadiness;
@@ -327,6 +338,158 @@ async fn ollama_context_window(
     }))
 }
 
+/// Refused to a caller that holds the daemon secret but not the user-action key.
+pub const PULL_NEEDS_USER: &str = "Only the person using Biorouter can download a model. A \
+     model or an ordinary API credential cannot start it.";
+/// Said while another download from this route runs.
+pub const PULL_BUSY: &str =
+    "Another model is still downloading. Wait for it to finish, then try again.";
+
+/// Refused on a daemon that holds no user-action key (`biorouter serve`): no person can be
+/// proven here, so the server's own terminal runs the download.
+fn pull_no_user_key(tag: Option<&str>) -> String {
+    let command = match tag {
+        Some(tag) => format!("`ollama pull {tag}`"),
+        None => "`ollama pull` with the model's name".to_string(),
+    };
+    format!(
+        "This backend cannot ask a person to approve a download. Run {command} in a terminal on \
+         the server."
+    )
+}
+
+/// A chat model to download into the Ollama on this computer.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct OllamaPullRequest {
+    /// A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama
+    /// Server catalog lists.
+    pub model: String,
+}
+
+/// The one download this route runs at a time.
+static PULLING: std::sync::Mutex<bool> = std::sync::Mutex::new(false);
+
+/// Holds [`PULLING`] until the download it was taken for ends. A chat's `download_local`
+/// takes the same slot, so the page and a chat never pull two models at once.
+pub(crate) struct PullSlot;
+
+impl PullSlot {
+    pub(crate) fn take() -> Option<Self> {
+        let mut busy = PULLING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *busy {
+            return None;
+        }
+        *busy = true;
+        Some(Self)
+    }
+}
+
+impl Drop for PullSlot {
+    fn drop(&mut self) {
+        *PULLING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
+    }
+}
+
+/// Ends the download task when the response is dropped: a closed page or a lost connection
+/// stops it, and Ollama keeps what it downloaded, so downloading again resumes it.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn refusal(status: StatusCode, message: impl Into<String>) -> ErrorResponse {
+    ErrorResponse {
+        message: message.into(),
+        status,
+    }
+}
+
+/// One progress line, in Ollama's own shape, so a reader of `ollama pull`'s stream reads this
+/// one too.
+fn progress_line(progress: &PullProgress) -> String {
+    let mut line = serde_json::json!({ "status": progress.status });
+    if progress.total_bytes > 0 {
+        line["completed"] = progress.completed_bytes.into();
+        line["total"] = progress.total_bytes.into();
+    }
+    if progress.stage == PullStage::Verifying {
+        line["status"] = "verifying".into();
+    }
+    format!("{line}\n")
+}
+
+#[utoipa::path(
+    post,
+    path = "/ollama/pull",
+    request_body = OllamaPullRequest,
+    responses(
+        (status = 200, description = "Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{\"status\":\"success\"}` or `{\"error\":\"...\"}`", content_type = "application/x-ndjson", body = String),
+        (status = 400, description = "Not a model Biorouter's catalog names"),
+        (status = 403, description = "The user-action proof is required"),
+        (status = 409, description = "Another download runs, or OLLAMA_HOST is not this computer or does not resolve"),
+        (status = 503, description = "Ollama is not running on this computer"),
+    ),
+)]
+pub async fn ollama_pull(
+    headers: HeaderMap,
+    Json(request): Json<OllamaPullRequest>,
+) -> Result<Response, ErrorResponse> {
+    let catalogued = install::catalog_chat_pull(&request.model);
+    match user_action_proof(&headers) {
+        UserActionProof::Proven => {}
+        UserActionProof::Unproven => return Err(refusal(StatusCode::FORBIDDEN, PULL_NEEDS_USER)),
+        UserActionProof::NoKeyInstalled => {
+            return Err(refusal(
+                StatusCode::FORBIDDEN,
+                pull_no_user_key(catalogued.map(|pull| pull.tag)),
+            ))
+        }
+    }
+    let (pull, base) = install::chat_preflight(install::configured_ollama_base(), &request.model)
+        .await
+        .map_err(|refused| {
+            refusal(
+                StatusCode::from_u16(refused.kind.http_status()).unwrap_or(StatusCode::BAD_REQUEST),
+                refused.message,
+            )
+        })?;
+    let slot = PullSlot::take().ok_or_else(|| refusal(StatusCode::CONFLICT, PULL_BUSY))?;
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let task = tokio::spawn(async move {
+        let _slot = slot;
+        let progress = sender.clone();
+        let result = install::pull_chat_model(&base, pull.tag, move |report| {
+            let _ = progress.send(progress_line(&report));
+        })
+        .await;
+        let last = match result {
+            Ok(()) => serde_json::json!({ "status": "success" }),
+            Err(error) => serde_json::json!({ "error": error.to_string() }),
+        };
+        let _ = sender.send(format!("{last}\n"));
+    });
+    let guard = AbortOnDrop(task);
+    let stream = futures::stream::unfold((receiver, guard), |(mut receiver, guard)| async move {
+        let line = receiver.recv().await?;
+        Some((
+            Ok::<_, std::convert::Infallible>(axum::body::Bytes::from(line)),
+            (receiver, guard),
+        ))
+    });
+    Response::builder()
+        .header("Content-Type", "application/x-ndjson")
+        .header("Cache-Control", "no-store")
+        .body(axum::body::Body::from_stream(stream))
+        .map_err(|error| ErrorResponse::internal(error.to_string()))
+}
+
 /// Stateless router, exposed separately so tests can drive the routes
 /// without constructing an `AppState`.
 pub fn router() -> Router {
@@ -334,6 +497,7 @@ pub fn router() -> Router {
         .route("/ollama/recommended", get(ollama_recommended))
         .route("/ollama/status", get(ollama_status))
         .route("/ollama/context_window", get(ollama_context_window))
+        .route("/ollama/pull", post(ollama_pull))
 }
 
 pub fn routes(_state: Arc<AppState>) -> Router {
@@ -449,5 +613,47 @@ mod tests {
         ] {
             assert_eq!(serde_json::to_value(status).unwrap(), wire);
         }
+    }
+
+    /// A daemon with no user-action key (`biorouter serve`) cannot prove a person, so its refusal
+    /// names the command to run on the server, with the catalog's tag when the name is one.
+    #[test]
+    fn a_keyless_refusal_names_the_command_for_the_server() {
+        let tag = install::catalog_chat_pulls()[0].tag;
+        let said = pull_no_user_key(Some(tag));
+        assert!(said.contains(&format!("`ollama pull {tag}`")), "{said}");
+        assert!(said.contains("in a terminal on the server"), "{said}");
+        assert!(pull_no_user_key(None).contains("`ollama pull` with the model's name"));
+    }
+
+    /// An unproven request is refused, keyed or keyless, and the refusal is a sentence. (Other
+    /// lib tests in this binary may install a key, so either refusal may answer.)
+    #[tokio::test]
+    async fn an_unproven_pull_is_refused_with_a_sentence() {
+        use tower::ServiceExt;
+        let tag = install::catalog_chat_pulls()[0].tag;
+        let response = router()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/ollama/pull")
+                    .header("Content-Type", "application/json")
+                    .header("X-User-Action", "not-a-key")
+                    .body(axum::body::Body::from(
+                        serde_json::json!({ "model": tag }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(
+            body.contains(PULL_NEEDS_USER) || body.contains("in a terminal on the server"),
+            "{body}"
+        );
     }
 }

@@ -27,9 +27,10 @@ use biorouter::config::declarative_providers::{
 use biorouter::conversation::message::{
     ActionRequired, ActionRequiredData, CrewSignInTarget, CrewStepRequest, CrewVaultAction,
     FrontendToolRequest, Message, MessageContent, MessageMetadata, MessageProvenance,
-    ProvenanceKind, ProviderCardLine, RedactedThinkingContent, SecretDestination, SecretFieldHint,
-    SecretFieldKind, SecretKeyRequest, SystemNotificationContent, SystemNotificationType,
-    ThinkingContent, TokenState, ToolConfirmationRequest, ToolRequest, ToolResponse,
+    ModelInstallTarget, ModelSignInAgent, ModelStepRequest, ProvenanceKind, ProviderCardLine,
+    RedactedThinkingContent, SecretDestination, SecretFieldHint, SecretFieldKind, SecretKeyRequest,
+    SystemNotificationContent, SystemNotificationType, ThinkingContent, TokenState,
+    ToolConfirmationRequest, ToolRequest, ToolResponse,
 };
 use biorouter::conversation::tool_preview::{ToolPreview, ToolPreviewLine, ToolPreviewLineKind};
 use biorouter::permission::tool_risk::ToolRisk;
@@ -490,6 +491,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::folder_access::revoke_folder_access,
         super::routes::action_required::submit_secrets,
         super::routes::action_required::dismiss_crew_step,
+        super::routes::action_required::dismiss_model_step,
         super::routes::catalog::catalog_changes,
         super::routes::session_meta::session_changes,
         super::routes::catalog::catalog_revision,
@@ -580,6 +582,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::ollama::ollama_recommended,
         super::routes::ollama::ollama_context_window,
         super::routes::ollama::ollama_status,
+        super::routes::ollama::ollama_pull,
         super::routes::dictation::dictation_status,
         super::routes::dictation::create_dictation_stream,
         super::routes::dictation::append_dictation_audio,
@@ -849,6 +852,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::action_required::SubmitSecretsRequest,
         super::routes::action_required::CrewStepResponseRequest,
         super::routes::action_required::CrewStepOutcome,
+        super::routes::action_required::ModelStepDismissRequest,
         biorouter::catalog::CatalogDelta,
         biorouter::session_meta::SessionMetaDelta,
         biorouter::session_meta::SessionMetaChanged,
@@ -1037,6 +1041,10 @@ impl utoipa::Modify for ApiKeySecurity {
         CrewStepRequest,
         CrewSignInTarget,
         CrewVaultAction,
+        // Referenced by `ActionRequiredData::ModelStep` (Models PR 5).
+        ModelStepRequest,
+        ModelInstallTarget,
+        ModelSignInAgent,
         ToolPreview,
         ToolPreviewLine,
         ToolPreviewLineKind,
@@ -1288,6 +1296,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::ollama::OllamaRecommendationsResponse,
         super::routes::ollama::OllamaContextWindowResponse,
         super::routes::ollama::OllamaReadiness,
+        super::routes::ollama::OllamaPullRequest,
         super::routes::dictation::DictationTargetKind,
         super::routes::dictation::DictationStreamRequest,
         super::routes::dictation::DictationStreamCreated,

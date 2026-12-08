@@ -52,6 +52,7 @@ import {
   createUserMessage,
   getCompactingMessage,
   getCrewStepContent,
+  getModelStepContent,
   getElicitationContent,
   getSecretRequestContent,
   getThinkingMessage,
@@ -215,14 +216,15 @@ function withCardEndings(proof: Record<string, string>): Record<string, string> 
 
 /**
  * Whether `message` carries a card that waits for the person (WI-17's (f)): an approval, a
- * question, a credential card or a Crew step. A changed host key's Crew step is a notice: it
- * waits for nothing, so the chat is not waiting on it.
+ * question, a credential card, a Crew step or a model step. A changed host key's Crew step is a
+ * notice: it waits for nothing, so the chat is not waiting on it.
  */
 function waitsForThePerson(message: Message): boolean {
   if (
     getToolConfirmationContent(message) !== undefined ||
     getElicitationContent(message) !== undefined ||
-    getSecretRequestContent(message) !== undefined
+    getSecretRequestContent(message) !== undefined ||
+    getModelStepContent(message) !== undefined
   ) {
     return true;
   }
@@ -249,7 +251,7 @@ function cardIdOf(message: Message): string | undefined {
 }
 
 /** The kinds of card the daemon never stores, which only a stream can draw. */
-const DECISION_CARDS = new Set(['toolConfirmation', 'secretRequest', 'crewStep']);
+const DECISION_CARDS = new Set(['toolConfirmation', 'secretRequest', 'crewStep', 'modelStep']);
 
 /** The ID of the decision card `message` carries ({@link DECISION_CARDS}), if any. */
 function decisionCardIdOf(message: Message): string | undefined {

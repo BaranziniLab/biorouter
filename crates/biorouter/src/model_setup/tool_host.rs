@@ -44,6 +44,12 @@ pub const CHANGE_ACTIONS: &[&str] = &[
     "set_crew_task_model",
     "switch_chat",
     "remove_provider_key",
+    "install",
+    "sign_in",
+    "download_local",
+    "install_decision_model",
+    "install_speech_model",
+    "select_speech_model",
 ];
 
 /// Said when `models__change` reaches a host that only reads.
@@ -345,7 +351,13 @@ fn action_params(tool: ModelsTool) -> Value {
             "set_worker": {"provider": "a provider id", "model": "a model name", "clear": "true to use the chat's own model"},
             "set_crew_task_model": {"provider": "a provider id", "model": "a model name", "same_as_new_chats": "true to follow the new-chat model"},
             "switch_chat": {"provider": "a provider id", "model": "a model name"},
-            "remove_provider_key": {"provider": "a provider id"}
+            "remove_provider_key": {"provider": "a provider id"},
+            "install": {"target": "claude_code, codex, ollama or node"},
+            "sign_in": {"agent": "claude_code or codex"},
+            "download_local": {"runtime": "llama_server or ollama", "model": "a catalog model name from models__read models"},
+            "install_decision_model": {"name": "a decision model from the installable list"},
+            "install_speech_model": {"id": "a speech model id"},
+            "select_speech_model": {"id": "an installed speech model id"}
         }),
     }
 }
@@ -357,7 +369,7 @@ pub fn describe(tool: ModelsTool) -> Value {
         "actions": action_params(tool),
         "notes": match tool {
             ModelsTool::Read => "No action sends a request to a provider. Provider ids come from status.",
-            ModelsTool::Change => "Every action except describe opens a card the person answers. Never ask for a key in the chat: set_up_provider opens a password box.",
+            ModelsTool::Change => "Every action except describe opens a card the person answers. Never ask for a key in the chat: set_up_provider opens a password box. install shows the command and runs it only after the person's click; sign_in shows the vendor's own sign-in command for the person's terminal. To update an installed coding agent CLI, use extensionmanager__update_coding_agent_cli.",
         }
     })
 }
