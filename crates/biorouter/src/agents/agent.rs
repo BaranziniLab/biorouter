@@ -12866,15 +12866,20 @@ impl Agent {
         }
     }
 
-    /// Both filters above, after one read of the chat's kind. The model's list asks it, and so
-    /// does the coding-agent bridge for the capability tools it recovers from the registry,
-    /// which no roster filter has narrowed: without it a Claude Code or Codex subagent or
-    /// scheduled run was offered every browser tool again, each refused at dispatch.
+    /// Both filters above, after one read of the chat's kind, and Biorouter Copilot's where
+    /// nobody can answer its card (SD-8: `serve` without `--computer-use-approval`). The model's
+    /// list asks it, and so does the coding-agent bridge for the capability tools it recovers
+    /// from the registry, which no roster filter has narrowed: without it a Claude Code or Codex
+    /// subagent or scheduled run was offered every browser tool again, each refused at dispatch.
     async fn withhold_tools_only_a_persons_chat_is_offered(
         &self,
         session_id: &str,
         tools: &mut Vec<Tool>,
     ) {
+        crate::security::computer_use::withhold_where_nobody_can_approve(
+            crate::security::computer_use::consent_available(),
+            tools,
+        );
         let session_type = self
             .config
             .session_manager

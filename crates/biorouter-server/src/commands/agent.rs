@@ -369,6 +369,12 @@ async fn install_user_action_proof() -> Option<[u8; 32]> {
         launcher_declared_a_key,
         biorouter_server::launch::operator_allowed_public_decision_models_in_env(),
     );
+    // SD-8 for Biorouter Copilot: with neither the person's key nor a `serve
+    // --computer-use-approval` passphrase, no answer to its card can land, so the
+    // model is not offered it and a direct call is refused before a card is raised.
+    biorouter::security::computer_use::set_consent_available(
+        biorouter_server::auth::computer_use_approval_possible(digest.is_some()),
+    );
     digest
 }
 

@@ -2271,6 +2271,9 @@ impl ExtensionManager {
         // person at all (a scheduled run, `/agent/call_tool`) `permit_for` refuses with its own
         // sentence.
         if status.grant.is_none() && !crate::user_surface::no_human_surface() {
+            // SD-8: a server where nobody can answer the card (`serve` without
+            // `--computer-use-approval`) never offers Copilot; a direct call is refused here.
+            computer_use::refuse_without_an_approver(computer_use::consent_available())?;
             computer_use::refuse_unless_a_window_holds(session_id)?;
             // A host with no workspace services (the CLI's own process) shows the card only at
             // its prompt, which polls the chat the person is in and never a subagent's, so a

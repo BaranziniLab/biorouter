@@ -96,6 +96,21 @@ pub fn install_computer_use_action_digest(digest: Option<[u8; 32]>) {
     let _ = COMPUTER_USE_ACTION_DIGEST.set(digest);
 }
 
+/// Whether anybody can ever answer Biorouter Copilot's card on this daemon (SD-8): the person's
+/// own key, or the passphrase `serve --computer-use-approval` installed. These are exactly the
+/// two answers [`computer_use_action_proof`] admits; holding neither, it answers
+/// `NoKeyInstalled` to every Allow.
+pub fn computer_use_approval_possible(user_key_installed: bool) -> bool {
+    approval_possible(
+        user_key_installed,
+        COMPUTER_USE_ACTION_DIGEST.get().and_then(Option::as_ref),
+    )
+}
+
+fn approval_possible(user_key_installed: bool, computer_use_digest: Option<&[u8; 32]>) -> bool {
+    user_key_installed || computer_use_digest.is_some()
+}
+
 /// Browser approval authority for Biorouter Copilot is deliberately separate from
 /// general user authority.
 /// The launcher passes only a digest on stdin; neither the browser cookie nor the
@@ -3029,6 +3044,31 @@ mod computer_use_proof_tests {
         assert_eq!(attempts.len(), COMPUTER_USE_ATTEMPT_BUDGET);
         prune_computer_use_attempts(&mut attempts, now + COMPUTER_USE_ATTEMPT_WINDOW);
         assert!(attempts.is_empty());
+    }
+
+    /// SD-8: Copilot is offered exactly where an answer can land, which is where
+    /// `computer_use_proof_with_digest` can answer `Proven`.
+    #[test]
+    fn copilot_approval_is_possible_only_with_the_persons_key_or_a_serve_passphrase() {
+        let digest: [u8; 32] =
+            <sha2::Sha256 as sha2::Digest>::digest(b"human-held-computer-key").into();
+        assert!(approval_possible(true, None), "the desktop app's own key");
+        assert!(
+            approval_possible(false, Some(&digest)),
+            "serve --computer-use-approval"
+        );
+        assert!(
+            !approval_possible(false, None),
+            "serve with neither: every Allow answers NoKeyInstalled"
+        );
+        assert_eq!(
+            computer_use_proof_with_digest(
+                &axum::http::HeaderMap::new(),
+                UserActionProof::NoKeyInstalled,
+                None
+            ),
+            UserActionProof::NoKeyInstalled
+        );
     }
 
     #[test]
