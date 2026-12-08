@@ -8,9 +8,9 @@ use biorouter::agents::Agent;
 use biorouter::agents::{extension::Envs, ExtensionConfig};
 use biorouter::config::declarative_providers::{create_custom_provider, remove_custom_provider};
 use biorouter::config::extensions::{
-    get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, reserved_extension_name_refusal, set_extension, set_extension_enabled,
-    try_set_extension,
+    get_all_extensions, get_enabled_extensions, get_extension_by_name, name_to_key,
+    names_a_new_extension_cannot_take, reserved_extension_name_refusal, set_extension,
+    set_extension_enabled, try_set_extension,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionLevel;
@@ -2078,7 +2078,9 @@ fn prompt_extension_description() -> anyhow::Result<String> {
 }
 
 fn prompt_extension_name(placeholder: &str) -> anyhow::Result<String> {
-    let extensions = get_all_extension_names();
+    // Not every key of the read map: Model setup's and Settings' own entries give way to an
+    // extension of the person's own under their key, so `models` is not "already" taken.
+    let extensions = names_a_new_extension_cannot_take();
     Ok(
         cliclack::input("What would you like to call this extension?")
             .placeholder(placeholder)
@@ -4610,5 +4612,54 @@ mod extension_name_tests {
             Some("An extension with this name already exists")
         );
         assert_eq!(extension_name_problem(&existing, "lab-crew"), None);
+    }
+
+    /// A person may call their own extension `models` or `settings` (Model setup and Settings
+    /// give way to it), so the prompt does not answer "already exists" because the read map
+    /// holds Biorouter's own entry under that key. A real duplicate is still refused.
+    #[test]
+    fn a_person_capability_key_held_by_biorouter_is_not_already_taken() {
+        use biorouter::agents::ExtensionConfig;
+        use biorouter::config::extensions::names_a_new_extension_cannot_take_in;
+        use biorouter::config::ExtensionEntry;
+
+        let platform = |name: &str| ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            },
+        };
+        let own = |name: &str| ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::stdio(name, "", "", 300u64),
+        };
+        let mut read = vec![
+            ("models", platform("models")),
+            ("settings", platform("settings")),
+            ("lab-tools", own("lab-tools")),
+        ];
+        let pairs = |read: &[(&'static str, ExtensionEntry)]| {
+            names_a_new_extension_cannot_take_in(read.iter().map(|(key, entry)| (*key, entry)))
+        };
+
+        let existing = pairs(&read[..]);
+        assert_eq!(existing, vec!["lab-tools".to_string()]);
+        assert_eq!(extension_name_problem(&existing, "models"), None);
+        assert_eq!(extension_name_problem(&existing, "settings"), None);
+        assert_eq!(
+            extension_name_problem(&existing, "lab-tools").as_deref(),
+            Some("An extension with this name already exists")
+        );
+
+        // The person's own `models` is theirs, so a second one is a duplicate.
+        read[0].1 = own("models");
+        let existing = pairs(&read[..]);
+        assert_eq!(
+            extension_name_problem(&existing, "models").as_deref(),
+            Some("An extension with this name already exists")
+        );
     }
 }
