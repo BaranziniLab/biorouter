@@ -310,7 +310,10 @@ pub struct DetectableProvidersResponse {
         (status = 400, description = "Refused (issue #56, DR-27): \
                                       `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', \
                                       'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which \
-                                      must be a whole number of at least 0 (0 means unlimited)"),
+                                      must be a whole number of at least 0 (0 means unlimited). \
+                                      Also `extensions`, when the map carries an extension of the \
+                                      person's own under a key one of Biorouter's own \
+                                      capabilities holds"),
         (status = 403, description = "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy \
                                       switch and may only be written from Settings > App > \
                                       Privacy, \
@@ -353,6 +356,15 @@ pub async fn upsert_config(
     };
     if let Some(refused) = config_write_refusal(config, &query.key, change, &standing).await {
         return Err(route_refusal(refused));
+    }
+    // A raw write of the whole `extensions` map is refused when it carries an extension of the
+    // person's own under a key one of Biorouter's own capabilities holds: the next read would
+    // drop that row, so it would sit in config.yaml and never load. The sentence is the one
+    // every extension write gives.
+    if let Some(sentence) =
+        biorouter::config::extensions::reserved_extension_map_refusal(&query.key, &query.value)
+    {
+        return Err((StatusCode::BAD_REQUEST, sentence));
     }
 
     // Issue #56 Task 42, DR-22. The master switch does NOT go through
