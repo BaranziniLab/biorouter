@@ -109,6 +109,27 @@ impl<'a> ConfigChange<'a> {
             Self::Remove { is_secret } => DestinationChange::Remove { is_secret },
         }
     }
+
+    /// The value the key holds after the change, or `None` for a removal.
+    fn written(self) -> Option<&'a Value> {
+        match self {
+            Self::Write { value, .. } => Some(value),
+            Self::Remove { .. } => None,
+        }
+    }
+}
+
+/// Which door a configuration write came through, which decides whether S6's rule for the
+/// settings that moved out of the environment is asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteDoor {
+    /// `POST /config/upsert` and `POST /config/remove`: every guard, S6's rule included.
+    ConfigRoutes,
+    /// A reviewed extension bundle's declared secret. It lands in the credential store, which
+    /// no reader of a moved setting reads (`Config::get_param` reads the environment, then
+    /// `config.yaml`), so S6's rule is not asked, as the bundle check did not ask it before
+    /// agent settings S2 moved these gates.
+    BundleSecret,
 }
 
 /// Which kind of refusal, for a caller that answers with a status: 400, 403 and 409, as the
@@ -142,18 +163,21 @@ impl ConfigRefusal {
 /// Why `change` to `key` may not go ahead, or `None` when it may: every gate the
 /// configuration routes ask, in their order.
 ///
-/// A write meets [`config_guard_refusal`]'s gates, then the mixing policy's refusal of the
-/// secret store, then the shape of the few values the daemon knows (`BIOROUTER_MAX_TURNS`),
-/// then whether a provider name names a provider this daemon can build. A removal meets the
-/// guards alone. The master switch and the mixing policy pass with the request still to be
-/// judged by their owners, which the caller asks next.
+/// A write meets [`config_guard_refusal`]'s gates (S6's rule for the settings that moved out of
+/// the environment included), then the mixing policy's refusal of the secret store, then the
+/// shape of the few values the daemon knows (`BIOROUTER_MAX_TURNS`), then whether a provider
+/// name names a provider this daemon can build. A removal meets the guards alone. The master
+/// switch and the mixing policy pass with the request still to be judged by their owners,
+/// which the caller asks next.
 pub async fn config_write_refusal(
     config: &Config,
     key: &str,
     change: ConfigChange<'_>,
     standing: &WriteStanding,
 ) -> Option<ConfigRefusal> {
-    if let Some(refused) = config_guard_refusal(config, key, change, standing).await {
+    if let Some(refused) =
+        config_guard_refusal(config, key, change, standing, WriteDoor::ConfigRoutes).await
+    {
         return Some(refused);
     }
     let ConfigChange::Write {
@@ -184,14 +208,16 @@ pub async fn config_write_refusal(
 }
 
 /// The privacy and spending guards every configuration write and removal passes, in order:
-/// the master switch's door, the mixing policy's (removal only), the usage limits, the
-/// capability keys and the destination keys. A reviewed extension bundle's declared secrets
-/// pass these and no more.
+/// the master switch's door, the mixing policy's (removal only), the usage limits, S6's rule
+/// for the settings that moved out of the environment (through [`WriteDoor::ConfigRoutes`]
+/// only), the capability keys and the destination keys. A reviewed extension bundle's
+/// declared secrets ([`WriteDoor::BundleSecret`]) pass these and no more.
 pub async fn config_guard_refusal(
     config: &Config,
     key: &str,
     change: ConfigChange<'_>,
     standing: &WriteStanding,
+    door: WriteDoor,
 ) -> Option<ConfigRefusal> {
     let is_switch = crate::privacy::is_privacy_tiers_key(key);
     match change {
@@ -263,6 +289,16 @@ pub async fn config_guard_refusal(
     // proof `PUT /usage/limits` asks for.
     if let Some(refused) = usage_limits_refusal(key, standing) {
         return Some(refused);
+    }
+    // The settings that were read only from the environment until S6 (the shell sandbox,
+    // checkpoints, project hooks, the cost caps) could not be loosened through these routes
+    // before they moved into `config.yaml`, so loosening one still needs the person. A
+    // removal hands one back to its default, which can be looser (a strict sandbox is off
+    // when unset).
+    if door == WriteDoor::ConfigRoutes {
+        if let Some(refused) = moved_setting_refusal(config, key, change.written(), standing) {
+            return Some(refused);
+        }
     }
     // Issue #56 DR-16, open question 24. A handful of keys decide what capability the next
     // session comes up with (`restore_provider_from_session` falls back to the config
@@ -374,6 +410,30 @@ pub const USAGE_LIMITS_NEED_USER: &str =
 fn usage_limits_refusal(key: &str, standing: &WriteStanding) -> Option<ConfigRefusal> {
     (crate::config::usage::is_usage_limits_key(key) && !standing.is_user_action())
         .then(|| ConfigRefusal::new(RefusalKind::Forbidden, USAGE_LIMITS_NEED_USER))
+}
+
+/// What a configuration write or removal says when it would loosen one of the settings that
+/// moved out of the environment without the person's proof. Written for a model, because a
+/// model is who reaches it.
+pub const MOVED_SETTING_NEEDS_USER: &str =
+    "Loosening this setting needs the person at the keyboard, and this request carried no \
+     proof it came from them. Nothing was changed. Do not retry; the same call will be \
+     refused again. Tightening it needs no proof.";
+
+/// The refusal for a write (`to` is the value) or removal (`to` is `None`) of a setting that
+/// was read only from the environment until S6, when the change would loosen it and carries
+/// no user-action proof ([`crate::settings::loosening_needs_person`]), or `None` when it may
+/// go ahead. Before the move a write to `config.yaml` changed nothing about these settings,
+/// so this keeps an unproven caller exactly where it was. Independent of the privacy master
+/// switch: the sandbox and the cost caps are not privacy controls.
+pub fn moved_setting_refusal(
+    config: &Config,
+    key: &str,
+    to: Option<&Value>,
+    standing: &WriteStanding,
+) -> Option<ConfigRefusal> {
+    (!standing.is_user_action() && super::loosening_needs_person(config, key, to))
+        .then(|| ConfigRefusal::new(RefusalKind::Forbidden, MOVED_SETTING_NEEDS_USER))
 }
 
 /// The one sentence both verbs refuse the master switch with. One copy, so the two channels
@@ -663,6 +723,67 @@ mod tests {
         assert!(usage_limits_refusal("usage", &standing(false, None)).is_some());
     }
 
+    /// S6's rule for the settings that moved out of the environment is asked by the
+    /// configuration routes' chain, in both verbs, and not of a bundle's declared secret,
+    /// which lands in the credential store no reader of those settings reads. The
+    /// provider-choice proof is not the person's proof here either.
+    #[tokio::test]
+    async fn only_the_config_routes_ask_the_moved_settings_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "BIOROUTER_SHELL_SANDBOX: strict\n").unwrap();
+        let config = Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+        let off = json!("off");
+        let write = ConfigChange::Write {
+            value: &off,
+            is_secret: false,
+            confirm: None,
+        };
+        let remove = ConfigChange::Remove { is_secret: false };
+        let asked = |change, standing, door| {
+            let config = &config;
+            async move {
+                config_guard_refusal(config, "BIOROUTER_SHELL_SANDBOX", change, &standing, door)
+                    .await
+            }
+        };
+        for unproven in [
+            standing(false, Some(RefusalReader::Agent)),
+            standing(false, None),
+        ] {
+            for change in [write, remove] {
+                let refused = asked(change, unproven, WriteDoor::ConfigRoutes)
+                    .await
+                    .expect("loosening the sandbox without the person's proof is refused");
+                assert_eq!(refused.kind, RefusalKind::Forbidden);
+                assert_eq!(refused.message, MOVED_SETTING_NEEDS_USER);
+                assert_eq!(asked(change, unproven, WriteDoor::BundleSecret).await, None);
+            }
+        }
+        for change in [write, remove] {
+            assert_eq!(
+                asked(change, standing(true, None), WriteDoor::ConfigRoutes).await,
+                None
+            );
+        }
+        // Keeping the value in force moves nothing.
+        let strict = json!("strict");
+        let keep = ConfigChange::Write {
+            value: &strict,
+            is_secret: false,
+            confirm: None,
+        };
+        assert_eq!(
+            asked(
+                keep,
+                standing(false, Some(RefusalReader::Agent)),
+                WriteDoor::ConfigRoutes
+            )
+            .await,
+            None
+        );
+    }
+
     /// The two proofs stay apart in a standing, as they do in a request: SD-18's
     /// served person is proven for the provider keys and for nothing else.
     #[test]
@@ -717,6 +838,8 @@ mod tests {
                 "ConfigChange::Remove",
                 "is_mixing_policy_key(",
                 "usage_limits_refusal(",
+                "door == WriteDoor::ConfigRoutes",
+                "moved_setting_refusal(",
                 "privacy_tiers_enabled()",
                 "is_capability_key(",
                 "is_provider_choice_proven()",
@@ -727,6 +850,7 @@ mod tests {
             "pub async fn config_write_refusal(",
             &[
                 "config_guard_refusal(",
+                "WriteDoor::ConfigRoutes",
                 "is_mixing_policy_key(",
                 "config_value_refusal(",
                 "provider_name_refusal(",

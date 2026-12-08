@@ -18,6 +18,7 @@
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
 
 pub mod effective;
+pub mod from_environment;
 pub mod registry;
 pub mod render;
 pub mod search;
@@ -31,6 +32,7 @@ mod golden_tiers_tests;
 #[cfg(test)]
 mod tests;
 
-pub use effective::{effective, Effective, Source};
+pub use effective::{effective, unset_value, Effective, Source};
+pub use from_environment::loosening_needs_person;
 pub use registry::{registry, Area, Class, Entry, Registry, Rule, Store, Tier};
 pub use unregistered::{unregistered_reason, UNREGISTERED_CONFIG_KEYS};

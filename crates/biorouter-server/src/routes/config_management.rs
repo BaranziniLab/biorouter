@@ -24,7 +24,7 @@ use biorouter::providers::providers as get_providers;
 use biorouter::providers::{retry_operation, RetryConfig};
 use biorouter::settings::write_gate::{
     config_guard_refusal, config_write_refusal, ConfigChange, ConfigRefusal, RefusalKind,
-    RefusalReader, CANNOT_CONFIRM_A_PERSON, DESKTOP_KEY_MISSING,
+    RefusalReader, WriteDoor, CANNOT_CONFIRM_A_PERSON, DESKTOP_KEY_MISSING,
 };
 use biorouter::{
     agents::execute_commands, agents::ExtensionConfig, config::permission::PermissionLevel,
@@ -306,7 +306,9 @@ pub struct DetectableProvidersResponse {
                                       relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system \
                                       authentication that did not happen, or the `usage` limits \
                                       section was written without proof the request came from \
-                                      the user"),
+                                      the user, or a setting that was read only from the \
+                                      environment (the shell sandbox, checkpoints, project hooks, \
+                                      a cap) would be loosened without that proof"),
         (status = 409, description = "Refused by a privacy boundary (issue #56, DR-16): the key \
                                       decides what privacy capability new chats start at, so \
                                       writing it requires proof the request came from the user. \
@@ -440,7 +442,10 @@ pub(super) async fn check_bundle_secret_write(
         confirm: None,
     };
     let standing = biorouter_server::auth::write_standing(headers);
-    if let Some(refused) = config_guard_refusal(Config::global(), key, change, &standing).await {
+    let door = WriteDoor::BundleSecret;
+    if let Some(refused) =
+        config_guard_refusal(Config::global(), key, change, &standing, door).await
+    {
         anyhow::bail!("{}", refused.message);
     }
     Ok(())
@@ -458,7 +463,10 @@ pub(super) async fn check_bundle_secret_write(
                                       never removed, and (issue #56, DR-27) \
                                       `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, \
                                       or the `usage` limits section was removed without proof \
-                                      the request came from the user"),
+                                      the request came from the user, or removing a setting that \
+                                      was read only from the environment (the shell sandbox, \
+                                      checkpoints, project hooks, a cap) would loosen it without \
+                                      that proof"),
         (status = 404, description = "Configuration key not found"),
         (status = 409, description = "Refused by a privacy boundary (issue #56, DR-16): the key \
                                       decides what privacy capability new chats start at, and a \
@@ -3574,6 +3582,9 @@ mod tests {
                 "custom_provider_move_refusal(",
                 &["declarative_providers::update_custom_provider("][..],
             ),
+            // S6's moved settings are asked inside `config_write_refusal`
+            // (`settings::write_gate`'s `the_chain_asks_its_gates_in_the_routes_order`
+            // holds them after the usage limits), so the two rows above cover them.
         ] {
             let body = body_of(handler);
             let gated_at = body
@@ -5202,7 +5213,14 @@ mod usage_limits_config_tests {
                 confirm: None,
             };
             let standing = write_standing(&headers_with(user_action));
-            config_guard_refusal(Config::global(), key, change, &standing).await
+            config_guard_refusal(
+                Config::global(),
+                key,
+                change,
+                &standing,
+                WriteDoor::ConfigRoutes,
+            )
+            .await
         };
         assert!(refused("usage", Some(TEST_USER_ACTION_KEY)).await.is_none());
         assert!(refused("BIOROUTER_MAX_TURNS", None).await.is_none());
@@ -5278,10 +5296,215 @@ mod usage_limits_config_tests {
             assert_eq!(said(key, Some(TEST_USER_ACTION_KEY)).await, Ok(()), "{key}");
         }
         assert_eq!(said("S2_PIN_BUNDLE_SECRET", None).await, Ok(()));
+        // Nor S6's rule for the settings that moved out of the environment, which only the
+        // configuration routes ask (`WriteDoor::ConfigRoutes`): a bundle's secret lands in
+        // the credential store, which no reader of those settings reads. The routes refuse
+        // this unproven cap, which its reader cannot parse.
+        assert_eq!(
+            said("BIOROUTER_SUBAGENT_MAX_CONCURRENT", None).await,
+            Ok(())
+        );
         assert_eq!(
             said(biorouter::privacy::mixing::MIXING_POLICY_CONFIG_KEY, None).await,
             Ok(()),
             "the bundle check never asked the mixing policy's own questions"
         );
+    }
+}
+
+/// The settings that moved out of the environment (S6): an unproven caller may tighten one
+/// through the generic config routes but not loosen it, as it could not before the move.
+#[cfg(test)]
+mod moved_setting_config_tests {
+    use super::*;
+    use crate::routes::session::diverge_tests::{
+        install_test_user_action_key, TEST_USER_ACTION_KEY,
+    };
+    use biorouter::settings::write_gate::MOVED_SETTING_NEEDS_USER;
+    use serde_json::json;
+    use serial_test::serial;
+
+    fn headers_with(user_action: Option<&str>) -> http::HeaderMap {
+        let mut headers = http::HeaderMap::new();
+        headers.insert("X-Secret-Key", "test".parse().unwrap());
+        if let Some(key) = user_action {
+            headers.insert("X-User-Action", key.parse().unwrap());
+        }
+        headers
+    }
+
+    /// The S6 gate as this route answers it: `settings::write_gate` owns it since S2, read
+    /// with the standing this request's own headers give.
+    fn moved_setting_refusal(
+        config: &Config,
+        key: &str,
+        to: Option<&Value>,
+        headers: &http::HeaderMap,
+    ) -> Option<(StatusCode, String)> {
+        biorouter::settings::write_gate::moved_setting_refusal(
+            config,
+            key,
+            to,
+            &biorouter_server::auth::write_standing(headers),
+        )
+        .map(route_refusal)
+    }
+
+    fn config_with(yaml: &str) -> (tempfile::TempDir, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, yaml).unwrap();
+        let config = Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+        (dir, config)
+    }
+
+    #[test]
+    #[serial]
+    fn loosening_needs_the_proof_and_tightening_does_not() {
+        install_test_user_action_key();
+        let (_dir, config) = config_with("BIOROUTER_SHELL_SANDBOX: strict\n");
+        let unproven = headers_with(None);
+        let proven = headers_with(Some(TEST_USER_ACTION_KEY));
+        let off = json!("off");
+
+        let refused =
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &unproven)
+                .expect("switching the sandbox off without proof is refused");
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(refused.1, MOVED_SETTING_NEEDS_USER);
+        // Removing it hands it back to off.
+        assert!(
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", None, &unproven).is_some()
+        );
+        // The person may.
+        assert!(
+            moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", Some(&off), &proven)
+                .is_none()
+        );
+        assert!(moved_setting_refusal(&config, "BIOROUTER_SHELL_SANDBOX", None, &proven).is_none());
+
+        // Tightening is open to every caller.
+        let (_dir, unset) = config_with("{}\n");
+        let strict = json!("strict");
+        assert!(
+            moved_setting_refusal(&unset, "BIOROUTER_SHELL_SANDBOX", Some(&strict), &unproven)
+                .is_none()
+        );
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+            Some(&json!(2)),
+            &unproven
+        )
+        .is_none());
+        // Raising a cost cap or allowing project hooks is not.
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+            Some(&json!(64)),
+            &unproven
+        )
+        .is_some());
+        // Nor is a number its reader cannot parse, which puts the cap back to its default.
+        for padded in [" 2", "2 "] {
+            assert!(moved_setting_refusal(
+                &unset,
+                "BIOROUTER_SUBAGENT_MAX_CONCURRENT",
+                Some(&json!(padded)),
+                &unproven
+            )
+            .is_some());
+        }
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_ALLOW_PROJECT_HOOKS",
+            Some(&json!(true)),
+            &unproven
+        )
+        .is_some());
+        // Nor is allowing them through the `hooks` section's own switch.
+        let allow = json!({ "allow_project_hooks": true });
+        if std::env::var_os("BIOROUTER_ALLOW_PROJECT_HOOKS").is_none() {
+            assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &unproven).is_some());
+            // Nor the section written as text, which the hooks loader parses to the same
+            // mapping when it reads `config.yaml` back.
+            let as_text = json!("{\"allow_project_hooks\": true}");
+            assert!(moved_setting_refusal(&unset, "hooks", Some(&as_text), &unproven).is_some());
+        }
+        assert!(moved_setting_refusal(&unset, "hooks", Some(&allow), &proven).is_none());
+        // A setting that is free both ways, and every other key, are untouched.
+        assert!(moved_setting_refusal(
+            &unset,
+            "BIOROUTER_TODO_MAX_ITEMS",
+            Some(&json!(9000)),
+            &unproven
+        )
+        .is_none());
+        assert!(
+            moved_setting_refusal(&unset, "BIOROUTER_MAX_TURNS", Some(&json!(0)), &unproven)
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn the_routes_refuse_an_unproven_loosening_before_they_write() {
+        install_test_user_action_key();
+        const KEY: &str = "BIOROUTER_SUBAGENT_MAX_INFLIGHT";
+        let upsert = |value: Value, proof: Option<&str>| {
+            upsert_config(
+                headers_with(proof),
+                Json(UpsertConfigQuery {
+                    key: KEY.to_string(),
+                    value,
+                    is_secret: false,
+                    confirm: None,
+                }),
+            )
+        };
+        let stored = || Config::global().all_values().ok()?.get(KEY).cloned();
+
+        // Tightening needs no proof, and lands.
+        let _ = upsert(json!(16), None)
+            .await
+            .expect("lowering a cap needs no proof");
+        assert_eq!(stored(), Some(json!(16)));
+
+        // Raising it again does, and nothing is written.
+        let refused = upsert(json!(32), None)
+            .await
+            .expect_err("raising a cap without proof is refused");
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(refused.1, MOVED_SETTING_NEEDS_USER);
+        assert_eq!(stored(), Some(json!(16)));
+
+        // Removing it would raise it back to its default of 64.
+        let refused = remove_config(
+            headers_with(None),
+            Json(ConfigKeyQuery {
+                key: KEY.to_string(),
+                is_secret: false,
+            }),
+        )
+        .await
+        .expect_err("removing a lowered cap without proof is refused");
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(stored(), Some(json!(16)));
+
+        // The person may do both.
+        let _ = upsert(json!(32), Some(TEST_USER_ACTION_KEY))
+            .await
+            .expect("the person may raise it");
+        assert_eq!(stored(), Some(json!(32)));
+        let _ = remove_config(
+            headers_with(Some(TEST_USER_ACTION_KEY)),
+            Json(ConfigKeyQuery {
+                key: KEY.to_string(),
+                is_secret: false,
+            }),
+        )
+        .await
+        .expect("the person may remove it");
+        assert_eq!(stored(), None);
     }
 }
