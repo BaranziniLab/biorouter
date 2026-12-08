@@ -301,22 +301,30 @@ impl StoredCodexAuth {
     }
 }
 
-/// The address and plan a ChatGPT sign-in's `id_token` names (`email`, and the
-/// `chatgpt_plan_type` of its OpenAI claims), read in memory and never logged.
-/// `None` for a file that does not parse, is not a ChatGPT sign-in with tokens,
-/// or has no readable `id_token`. The account probe's fallback when Codex's
-/// `account/read` cannot answer.
-pub(crate) fn sign_in_claims(bytes: &[u8]) -> Option<(Option<String>, Option<String>)> {
+/// What a ChatGPT sign-in's `id_token` names, read in memory and never logged.
+pub(crate) struct SignInClaims {
+    /// `email`.
+    pub email: Option<String>,
+    /// `chatgpt_plan_type` of its OpenAI claims.
+    pub plan: Option<String>,
+    /// The ChatGPT workspace: `chatgpt_account_id` of its OpenAI claims, else
+    /// the stored `account_id`. One login's personal and team workspaces have
+    /// different ids; `sub` names the login and is never used here.
+    pub workspace: Option<String>,
+}
+
+/// The address, plan and workspace a ChatGPT sign-in's `id_token` names, read
+/// in memory and never logged. `None` for a file that does not parse, is not a
+/// ChatGPT sign-in with tokens, or has no readable `id_token`. The account
+/// probe's fallback when Codex's `account/read` cannot answer, and the only
+/// source of a Codex workspace, for the main account and a stored one alike.
+pub(crate) fn sign_in_claims(bytes: &[u8]) -> Option<SignInClaims> {
     let stored = StoredCodexAuth::parse(bytes)?;
     if !stored.is_chatgpt_sign_in() {
         return None;
     }
-    let claims = stored
-        .tokens
-        .as_ref()?
-        .id_token
-        .as_deref()
-        .and_then(jwt_claims)?;
+    let tokens = stored.tokens.as_ref()?;
+    let claims = tokens.id_token.as_deref().and_then(jwt_claims)?;
     let text = |value: Option<&Value>| {
         value
             .and_then(Value::as_str)
@@ -324,13 +332,19 @@ pub(crate) fn sign_in_claims(bytes: &[u8]) -> Option<(Option<String>, Option<Str
             .filter(|text| !text.is_empty())
             .map(str::to_string)
     };
-    let email = text(claims.get("email"));
-    let plan = text(
-        claims
-            .get("https://api.openai.com/auth")
-            .and_then(|auth| auth.get("chatgpt_plan_type")),
-    );
-    Some((email, plan))
+    let openai = claims.get("https://api.openai.com/auth");
+    Some(SignInClaims {
+        email: text(claims.get("email")),
+        plan: text(openai.and_then(|auth| auth.get("chatgpt_plan_type"))),
+        workspace: text(openai.and_then(|auth| auth.get("chatgpt_account_id"))).or_else(|| {
+            tokens
+                .account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        }),
+    })
 }
 
 /// The claims of a JWT, read in memory and never logged.

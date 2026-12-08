@@ -213,12 +213,28 @@ pub fn invalidate_all() {
 pub fn record_main(kind: CodingAgentKind, auth: &AuthState) {
     record(
         kind.provider_id(),
-        AccountReading {
-            auth: auth.clone(),
-            config_directory: None,
-            workspace: None,
-        },
+        main_reading(kind, auth.clone(), &discovery::codex_home()),
     );
+}
+
+/// What a main account's probe found, as a reading [`same_account_as`] can
+/// compare. Claude Code's `auth status` names the address. Codex's `login
+/// status` names neither the address nor the workspace, so for a ChatGPT
+/// sign-in both come from its own `auth.json` in `codex_home`, read in memory
+/// with no spawn: the file and the claims a stored Codex account's workspace
+/// is read from ([`AccountReading::workspace`]).
+fn main_reading(kind: CodingAgentKind, auth: AuthState, codex_home: &Path) -> AccountReading {
+    let from_file = match kind {
+        CodingAgentKind::Codex if auth.is_subscription() => {
+            discovery::codex_reading_from_auth_file(codex_home)
+        }
+        _ => None,
+    };
+    from_file.unwrap_or(AccountReading {
+        auth,
+        config_directory: None,
+        workspace: None,
+    })
 }
 
 /// Which account an id names.
@@ -286,8 +302,9 @@ fn kind_of(account: &str) -> Option<CodingAgentKind> {
 }
 
 /// Who a reading is signed in as, for telling two folders of one vendor
-/// account apart: the address, case folded, and for Codex the workspace too,
-/// since one ChatGPT login can hold a personal and a team workspace.
+/// account apart: the address, case folded, and for Codex the workspace too
+/// (the account id its `auth.json` names), since one ChatGPT login can hold a
+/// personal and a team workspace.
 fn identity(kind: CodingAgentKind, reading: &AccountReading) -> Option<(String, Option<String>)> {
     let AuthState::SignedInSubscription {
         account: Some(address),
@@ -433,11 +450,7 @@ pub async fn probe_status(account: &str) -> Result<CodingAgentAccount, AccountEr
         let reading = match &target {
             Target::Main(kind) => {
                 let availability = discovery::probe(*kind).await;
-                AccountReading {
-                    auth: availability.auth,
-                    config_directory: None,
-                    workspace: None,
-                }
+                main_reading(*kind, availability.auth, &discovery::codex_home())
             }
             Target::Stored { kind, home, .. } => discovery::probe_account(*kind, home).await,
         };
@@ -746,6 +759,105 @@ mod tests {
             ),
             None
         );
+    }
+
+    /// A Codex folder signed in with ChatGPT: `email`, and the workspace as
+    /// `chatgpt_account_id`, in its `auth.json`'s `id_token`.
+    fn codex_folder(email: &str, workspace: &str) -> tempfile::TempDir {
+        use base64::Engine;
+        let claims = serde_json::json!({
+            "email": email,
+            "sub": "one-login",
+            "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": workspace}
+        });
+        let jwt = format!(
+            "e30.{}.sig",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let auth = serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"id_token": jwt, "access_token": "a", "refresh_token": "r"}
+        });
+        std::fs::write(folder.path().join("auth.json"), auth.to_string()).unwrap();
+        folder
+    }
+
+    /// Codex's `login status` names neither the address nor the workspace, so
+    /// the main Codex reading takes both from its own `auth.json`, the file a
+    /// stored account's workspace is read from. A stored account in the same
+    /// workspace of the same login is then the same account; one in another
+    /// workspace is not. Claude Code's main reading reads no file.
+    #[test]
+    fn the_main_codex_reading_names_the_address_and_workspace_its_file_names() {
+        let names = provider_profiles::AccountNames::default();
+        let main_home = codex_folder("Ada@Example.com", "acct-personal");
+        let login_status = AuthState::SignedInSubscription {
+            plan: None,
+            account: None,
+        };
+        let main = main_reading(
+            CodingAgentKind::Codex,
+            login_status.clone(),
+            main_home.path(),
+        );
+        assert_eq!(
+            main.auth,
+            AuthState::SignedInSubscription {
+                plan: Some("pro".into()),
+                account: Some("Ada@Example.com".into())
+            }
+        );
+        assert_eq!(main.workspace.as_deref(), Some("acct-personal"));
+
+        let mut entries = HashMap::new();
+        entries.insert("codex".to_string(), cached(main));
+        let same = codex_folder("ada@example.com", "acct-personal");
+        let stored = discovery::codex_reading_from_auth_file(same.path()).unwrap();
+        assert_eq!(
+            same_account_as(
+                "codex@c2",
+                CodingAgentKind::Codex,
+                &stored,
+                &entries,
+                &names
+            )
+            .as_deref(),
+            Some("Codex")
+        );
+        let team = codex_folder("ada@example.com", "acct-team");
+        let stored = discovery::codex_reading_from_auth_file(team.path()).unwrap();
+        assert_eq!(
+            same_account_as(
+                "codex@team",
+                CodingAgentKind::Codex,
+                &stored,
+                &entries,
+                &names
+            ),
+            None
+        );
+
+        // Not signed in with a plan: the state stands and no file is read.
+        let signed_out = main_reading(
+            CodingAgentKind::Codex,
+            AuthState::SignedOut,
+            main_home.path(),
+        );
+        assert_eq!(signed_out.auth, AuthState::SignedOut);
+        assert_eq!(signed_out.workspace, None);
+        // No readable sign-in file: the state the login reported, no address.
+        let empty = tempfile::tempdir().unwrap();
+        let bare = main_reading(CodingAgentKind::Codex, login_status.clone(), empty.path());
+        assert_eq!(bare.auth, login_status);
+        // Claude Code's `auth status` already names the address.
+        let claude = main_reading(
+            CodingAgentKind::ClaudeCode,
+            login_status.clone(),
+            main_home.path(),
+        );
+        assert_eq!(claude.auth, login_status);
+        assert_eq!(claude.workspace, None);
     }
 
     #[tokio::test]

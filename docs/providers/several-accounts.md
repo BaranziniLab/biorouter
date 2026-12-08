@@ -50,7 +50,7 @@ The main account has no **Sign in** or **Sign out**. Its folder is your own Clau
 
 | The row says | What it means | What to do |
 |---|---|---|
-| Same account as Claude Code. | This folder is signed in to the vendor account another folder already holds, so both draw on one plan. | Nothing, if you meant it. Otherwise **Sign out** and sign in with the other account. |
+| Same account as Claude Code. | This folder is signed in to the vendor account another folder already holds, so both draw on one plan. For Codex, that means the same ChatGPT login in the same workspace: a personal and a team workspace of one login are two accounts. | Nothing, if you meant it. Otherwise **Sign out** and sign in with the other account. |
 | Signed in with an API key. | The folder holds an API key, not a plan. Claude Code and Codex accounts in Biorouter use your plan. | **Sign out**, then **Sign in** with your plan. |
 | Claude Code used a different folder than Biorouter gave it. | The installed CLI ignored the account's folder, so Biorouter cannot tell which account it read. | Update the CLI, then **Check again**. |
 

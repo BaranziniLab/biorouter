@@ -1104,7 +1104,11 @@ pub struct AccountReading {
     /// The folder Claude Code says it read (`configDirectory`), when it says.
     pub config_directory: Option<PathBuf>,
     /// The ChatGPT workspace a Codex sign-in is in, which tells a personal and a
-    /// team workspace of one login apart.
+    /// team workspace of one login apart: the account id its own `auth.json`
+    /// names ([`codex_reading_from_auth_file`]). The main account's `login
+    /// status` names no workspace, so a stored account's is read from its file
+    /// too, never from `account/read`'s `workspaceName`, and the two compare by
+    /// one measure.
     pub workspace: Option<String>,
 }
 
@@ -1165,9 +1169,10 @@ pub fn folder_never_signed_in(home: &Path) -> bool {
 /// [`AuthState::Indeterminate`] ([`OTHER_FOLDER`]).
 ///
 /// Codex: `codex login status` under a throwaway home for the state, then, for a
-/// plan sign-in, `account/read` over `codex app-server` for the address, plan
-/// and workspace. When `account/read` cannot answer, the state stands with no
-/// address.
+/// plan sign-in, `account/read` over `codex app-server` for the address and
+/// plan, and the folder's own `auth.json` for the workspace. When `account/read`
+/// cannot answer, the address and plan come from that file too, else the state
+/// stands with no address.
 pub async fn probe_account(kind: CodingAgentKind, home: &Path) -> AccountReading {
     let Some(exe) = resolve_configured(kind) else {
         return AccountReading::of(AuthState::NotInstalled);
@@ -1228,25 +1233,37 @@ async fn probe_codex_account(exe: &Path, home: &Path) -> AccountReading {
     let read = codex_account_read(exe, home)
         .await
         .and_then(|read| parse_account_read(&read));
+    let file = codex_reading_from_auth_file(home);
     match read {
-        Some(reading) if reading.auth.is_subscription() => reading,
+        // The workspace comes from the account's own file, as the main
+        // account's does (`AccountReading::workspace`).
+        Some(mut reading) if reading.auth.is_subscription() => {
+            reading.workspace = file.and_then(|file| file.workspace);
+            reading
+        }
         // `account/read` could not answer, or disagreed with `login status`:
         // the address and plan the account's own `id_token` names, read in
         // memory, else the state the login reported with no address.
-        _ => codex_reading_from_auth_file(home).unwrap_or_else(|| AccountReading::of(auth)),
+        _ => file.unwrap_or_else(|| AccountReading::of(auth)),
     }
 }
 
-/// The address and plan a Codex account's `auth.json` names in its `id_token`
-/// claims, read in memory and never logged. `None` for a file that is absent,
-/// is not a ChatGPT sign-in with tokens, or carries no readable `id_token`.
+/// The address, plan and workspace a Codex sign-in's `auth.json` names in its
+/// `id_token` claims, read in memory with no spawn and never logged. `home` is
+/// a stored account's folder, or the main account's `CODEX_HOME`. `None` for a
+/// file that is absent, is not a ChatGPT sign-in with tokens, or carries no
+/// readable `id_token`.
 pub fn codex_reading_from_auth_file(home: &Path) -> Option<AccountReading> {
     let bytes = std::fs::read(home.join("auth.json")).ok()?;
-    let (account, plan) = super::super::codex::sign_in_claims(&bytes)?;
-    Some(AccountReading::of(AuthState::SignedInSubscription {
-        plan,
-        account,
-    }))
+    let claims = super::super::codex::sign_in_claims(&bytes)?;
+    Some(AccountReading {
+        auth: AuthState::SignedInSubscription {
+            plan: claims.plan,
+            account: claims.email,
+        },
+        config_directory: None,
+        workspace: claims.workspace,
+    })
 }
 
 /// `account/read {"refreshToken": false}` over `codex app-server`, under a
@@ -1291,7 +1308,9 @@ async fn codex_account_read(exe: &Path, home: &Path) -> Option<serde_json::Value
 
 /// The answer of Codex's `account/read`: `account` is `null`, a ChatGPT sign-in
 /// (`{type: "chatgpt", email, planType, workspaceName}`), an API key, or a cloud
-/// provider's key. `None` for an answer of another shape.
+/// provider's key. `None` for an answer of another shape. `workspaceName` is
+/// not read: the workspace comes from the sign-in's own file
+/// ([`AccountReading::workspace`]).
 pub fn parse_account_read(value: &serde_json::Value) -> Option<AccountReading> {
     let account = value.get("account")?;
     if account.is_null() {
@@ -1306,14 +1325,10 @@ pub fn parse_account_read(value: &serde_json::Value) -> Option<AccountReading> {
             .map(str::to_string)
     };
     match account.get("type").and_then(serde_json::Value::as_str)? {
-        "chatgpt" => Some(AccountReading {
-            auth: AuthState::SignedInSubscription {
-                plan: text("planType"),
-                account: text("email"),
-            },
-            config_directory: None,
-            workspace: text("workspaceName"),
-        }),
+        "chatgpt" => Some(AccountReading::of(AuthState::SignedInSubscription {
+            plan: text("planType"),
+            account: text("email"),
+        })),
         "apiKey" | "amazonBedrock" | "gcp" => {
             Some(AccountReading::of(AuthState::SignedInWithApiKey))
         }
@@ -1884,7 +1899,9 @@ fi
                 account: Some("ada@example.com".into())
             }
         );
-        assert_eq!(reading.workspace.as_deref(), Some("Lab"));
+        // The workspace is the account id the sign-in's own file names, the one
+        // measure the main account (whose `login status` names none) shares.
+        assert_eq!(reading.workspace, None);
         let signed_out = serde_json::json!({"account": null});
         assert_eq!(
             parse_account_read(&signed_out).unwrap().auth,
@@ -1902,32 +1919,61 @@ fi
     }
 
     /// When `account/read` cannot answer, the address and plan come from the
-    /// account's own `id_token`; a key sign-in, a file with no tokens or no file
-    /// gives nothing.
+    /// account's own `id_token`, and the workspace always does: its
+    /// `chatgpt_account_id`, else the stored `account_id`, never the login's
+    /// `sub`. A key sign-in, a file with no tokens or no file gives nothing.
     #[test]
-    fn the_id_token_fallback_reads_the_address_and_plan() {
+    fn the_id_token_fallback_reads_the_address_plan_and_workspace() {
         use base64::Engine;
+        let jwt = |claims: serde_json::Value| {
+            format!(
+                "e30.{}.sig",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+            )
+        };
         let claims = serde_json::json!({
             "email": "ada@example.com",
+            "sub": "login-1",
             "https://api.openai.com/auth": {"chatgpt_plan_type": "plus", "chatgpt_account_id": "acct-1"}
         });
-        let jwt = format!(
-            "e30.{}.sig",
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
-        );
         let home = tempfile::tempdir().unwrap();
         assert!(codex_reading_from_auth_file(home.path()).is_none());
         let signed_in = serde_json::json!({
             "auth_mode": "chatgpt",
-            "tokens": {"id_token": jwt, "access_token": "a", "refresh_token": "r"}
+            "tokens": {"id_token": jwt(claims), "access_token": "a", "refresh_token": "r", "account_id": "acct-stored"}
         });
         std::fs::write(home.path().join("auth.json"), signed_in.to_string()).unwrap();
+        let reading = codex_reading_from_auth_file(home.path()).unwrap();
         assert_eq!(
-            codex_reading_from_auth_file(home.path()).unwrap().auth,
+            reading.auth,
             AuthState::SignedInSubscription {
                 plan: Some("plus".into()),
                 account: Some("ada@example.com".into())
             }
+        );
+        assert_eq!(reading.workspace.as_deref(), Some("acct-1"));
+        // No workspace in the claims: the stored id, never `sub`.
+        let no_workspace = serde_json::json!({"email": "ada@example.com", "sub": "login-1"});
+        let stored_id = serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"id_token": jwt(no_workspace.clone()), "access_token": "a", "refresh_token": "r", "account_id": "acct-stored"}
+        });
+        std::fs::write(home.path().join("auth.json"), stored_id.to_string()).unwrap();
+        assert_eq!(
+            codex_reading_from_auth_file(home.path())
+                .unwrap()
+                .workspace
+                .as_deref(),
+            Some("acct-stored")
+        );
+        let neither = serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"id_token": jwt(no_workspace), "access_token": "a", "refresh_token": "r"}
+        });
+        std::fs::write(home.path().join("auth.json"), neither.to_string()).unwrap();
+        assert_eq!(
+            codex_reading_from_auth_file(home.path()).unwrap().workspace,
+            None
         );
         let key = serde_json::json!({"auth_mode": "apikey", "OPENAI_API_KEY": "k"});
         std::fs::write(home.path().join("auth.json"), key.to_string()).unwrap();

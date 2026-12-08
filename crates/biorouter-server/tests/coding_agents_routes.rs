@@ -23,6 +23,7 @@ mod keyed {
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
+    use biorouter::providers::coding_agent::accounts;
     use biorouter::providers::provider_profiles;
     use biorouter_server::state::AppState;
     use serde_json::Value;
@@ -243,5 +244,128 @@ exit 2
             let (status, body) = get(state.clone(), refused, true).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{refused}: {body}");
         }
+    }
+
+    /// A Codex `auth.json` signed in with ChatGPT as `ADDRESS` (upper case here,
+    /// so the comparison must fold it) in `workspace`, written into `folder`.
+    fn codex_sign_in(folder: &Path, workspace: &str) {
+        use base64::Engine;
+        let claims = serde_json::json!({
+            "email": ADDRESS.to_uppercase(),
+            "sub": "one-login",
+            "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": workspace}
+        });
+        let jwt = format!(
+            "e30.{}.sig",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let auth = serde_json::json!({
+            "auth_mode": "chatgpt",
+            "tokens": {"id_token": jwt, "access_token": "a", "refresh_token": "r"}
+        });
+        std::fs::write(folder.join("auth.json"), auth.to_string()).unwrap();
+    }
+
+    /// A stored Codex account with its folder made and signed in to `workspace`.
+    fn codex_account(name: &str, workspace: &str) -> String {
+        let profile =
+            provider_profiles::create_account("codex", "Codex", name, &[], Default::default())
+                .unwrap();
+        provider_profiles::provision_native_home(&profile).unwrap();
+        let home = profile.native_home().expect("a Codex account has a folder");
+        codex_sign_in(&home, workspace);
+        profile.selector()
+    }
+
+    /// The main Codex account's `login status` names no address and no
+    /// workspace, as the real one does; a stored account's comes from
+    /// `account/read` (this fake answers the address and one workspace name
+    /// for every folder). Signed in to the same ChatGPT login and workspace as
+    /// the main Codex, a stored account reads "same as Codex", whether the main
+    /// account was read by its own route (`probe_status("codex")`) or by
+    /// `/coding_agents/status`; in another workspace of that login it does not.
+    #[tokio::test]
+    #[serial]
+    async fn a_stored_codex_account_in_the_main_accounts_workspace_is_the_same_account() {
+        install_the_desktop_key();
+        let fake = FakeClis::new();
+        let codex = fake.dir.path().join("codex-signed-in");
+        write_script(
+            &codex,
+            &format!(
+                r#"#!/bin/sh
+while [ "$1" = "-c" ]; do shift 2; done
+if [ "$1" = "--version" ]; then echo 'codex-cli 0.174.0'; exit 0; fi
+if [ "$1 $2" = "login status" ]; then
+  if [ -f "$CODEX_HOME/auth.json" ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+  echo 'Not logged in'; exit 1
+fi
+if [ "$1" = "app-server" ]; then
+  read -r line
+  printf '{{"jsonrpc":"2.0","id":1,"result":{{}}}}\n'
+  read -r line
+  printf '{{"jsonrpc":"2.0","id":2,"result":{{"account":{{"type":"chatgpt","email":"{ADDRESS}","planType":"pro","workspaceName":"Personal"}}}}}}\n'
+  read -r line
+  exit 0
+fi
+exit 2
+"#
+            ),
+        );
+        let main_home = fake.dir.path().join("main-codex");
+        std::fs::create_dir_all(&main_home).unwrap();
+        codex_sign_in(&main_home, "acct-personal");
+        let _env = env_lock::lock_env([
+            (
+                "CLAUDE_CODE_COMMAND",
+                Some(fake.claude.to_string_lossy().into_owned()),
+            ),
+            ("CODEX_COMMAND", Some(codex.to_string_lossy().into_owned())),
+            ("CODEX_HOME", Some(main_home.to_string_lossy().into_owned())),
+        ]);
+        let state = AppState::new().await.unwrap();
+        // A reading another test left in the process-global cache is not this one.
+        accounts::invalidate_all();
+        let same = codex_account("Routes Codex Same", "acct-personal");
+        let team = codex_account("Routes Codex Team", "acct-team");
+
+        let (status, body) = get(state.clone(), "/coding_agents/accounts/codex/status", true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], "signed_in", "{body}");
+        assert_eq!(
+            body["address"].as_str().map(str::to_lowercase).as_deref(),
+            Some(ADDRESS),
+            "{body}"
+        );
+
+        let uri = format!("/coding_agents/accounts/{same}/status");
+        let (status, body) = get(state.clone(), &uri, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], "signed_in", "{body}");
+        assert_eq!(body["sameAccountAs"], "Codex", "{body}");
+        let uri = format!("/coding_agents/accounts/{team}/status");
+        let (status, body) = get(state.clone(), &uri, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["state"], "signed_in", "{body}");
+        assert!(absent(&body["sameAccountAs"]), "{body}");
+
+        // The main account read by `/coding_agents/status` instead.
+        accounts::invalidate_all();
+        let (status, body) = get(state.clone(), "/coding_agents/status", false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let uri = format!("/coding_agents/accounts/{same}/status");
+        let (status, body) = get(state.clone(), &uri, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["sameAccountAs"], "Codex", "{body}");
+
+        for account in [&same, &team] {
+            let home = provider_profiles::get_profile(account)
+                .unwrap()
+                .native_home()
+                .unwrap();
+            provider_profiles::delete_profile(account).unwrap();
+            let _ = std::fs::remove_dir_all(home);
+        }
+        accounts::invalidate_all();
     }
 }
