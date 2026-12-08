@@ -219,10 +219,16 @@ A row says one thing about itself. A ready agent that is configured shows **Conf
 **Ready** pill shows until the agent is set up, and every state that needs attention keeps its pill.
 In an open row the CLI's version is a line of its own, and where the CLI lives is that line's tooltip.
 
-Sign-in is deliberately **not** part of "configured". Learning it means running the CLI, and
-`GET /config/providers` runs for every provider on every settings open, under the three-second
-budget described below. The pill says whether you are signed in; a turn that reaches a signed-out
-CLI fails with the vendor's own login command.
+Sign-in is deliberately **not** part of "configured" for the Claude Code and Codex rows. Learning
+it means running the CLI, and `GET /config/providers` runs for every provider on every settings
+open, under the three-second budget described below. The pill says whether you are signed in; a
+turn that reaches a signed-out CLI fails with the vendor's own login command.
+
+A named profile (such as `claude_code@work`, signed in with `biorouter models profile login`) is
+the one exception: its row is configured only while its own account home is signed in, so
+`GET /config/providers` asks each named profile's sign-in on every call. It takes a kept answer
+when there is one (see [How long an answer is kept](#how-long-an-answer-is-kept)), so a
+profile costs at most one check per window, not one per call.
 
 ## Verifying from the command line
 
@@ -238,10 +244,37 @@ codex login status
 The port is `3000` for a `biorouterd` you started yourself; the desktop app starts its own daemon
 on an **ephemeral** port, so query that one only through the app.
 
-`GET /coding_agents/status` spawns both CLIs, so it takes a moment — a cold `claude` start was
-measured at about 3.5 seconds, and the probe's own ceiling is 20 seconds per CLI. This is exactly
-why the sign-in check is *not* part of `GET /config/providers`, which builds every configured
-provider under a three-second budget.
+A read of `GET /coding_agents/status` with nothing kept runs both CLIs (a version and a sign-in
+check each), so it takes a moment: a cold `claude` start was measured at about 3.5 seconds, and
+the probe's own ceiling is 20 seconds per CLI. This is why the sign-in check of the Claude Code and
+Codex rows is *not* part of `GET /config/providers`, which builds every configured provider under
+a three-second budget.
+
+### How long an answer is kept
+
+The daemon keeps what each CLI said (its version, and its sign-in) for a short while, so a page
+that reads the status every time it opens does not start four processes each time:
+
+- A ready answer (a version line, or a subscription sign-in) is kept for 30 seconds.
+- Anything else (signed out, signed in with an API key, no answer) is kept for 5 seconds, because
+  you are probably fixing it right now.
+- The time counts from when the CLI answered, and reads that arrive while a check is running
+  wait for that one check rather than starting another.
+
+So a change you make in a terminal (a sign-in, a sign-out, an update) can take up to 5 seconds to
+show on a page that opens, or 30 seconds when the kept answer was a ready one. **Check again**
+(**I've signed in** on a signed-out row) shows it at once: it asks with `?refresh=true`, which
+drops every kept answer for both CLIs, named profiles included, and asks both CLIs now. The
+re-read after an update, **Try again** after a failed check and the Configure dialog's check
+after a save ask the same way, and updating a CLI from Biorouter drops what was kept about it.
+
+```bash
+# ask both CLIs now, whatever was kept
+curl -s 'http://127.0.0.1:3000/coding_agents/status?refresh=true' | jq
+```
+
+Every other check (a provider's own credential check, the Models page's checks, the model list's
+sign-in check) asks the CLI as it is, and what it finds replaces the kept answer.
 
 ## Related documentation
 

@@ -6,8 +6,9 @@
 //! a model listing and a live credential check all do this, so whoever can
 //! change the host decides who receives the key. Over HTTP that has to be the
 //! user: `/config/upsert` and `/config/remove` ask for the user-action proof
-//! before they change one of these keys (`routes/config_management.rs` in
-//! `biorouter-server`), the same proof the capability keys in
+//! before they change one of these keys
+//! ([`crate::settings::write_gate::destination_change_refusal`], which the routes
+//! in `biorouter-server` ask), the same proof the capability keys in
 //! [`crate::privacy::CAPABILITY_CONFIG_KEYS`] need.
 //!
 //! The classification is checked, not remembered. A test scans every

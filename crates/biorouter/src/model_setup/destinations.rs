@@ -5,10 +5,12 @@
 //!
 //! - [`leaves_destination_unchanged`] and [`declared_defaults`]: whether a
 //!   change to a destination key ([`crate::providers::is_destination_key`])
-//!   moves where a provider sends its requests. `/config/upsert`,
-//!   `/config/remove` and `destination_change_refusal` in `biorouter-server`
-//!   call them; they moved here from `routes/config_management.rs` with no
-//!   change in what they answer, so a later card writer applies the same rule.
+//!   moves where a provider sends its requests.
+//!   [`crate::settings::write_gate::destination_change_refusal`], which
+//!   `/config/upsert` and `/config/remove` ask, calls them; they moved here from
+//!   `routes/config_management.rs` with no change in what they answer, so a later
+//!   card writer applies the same rule, and agent settings S2 moved the gate that
+//!   calls them beside them in this crate.
 //! - [`describe`]: the address a provider, decision or chat target's key goes
 //!   to now, whether that is the address the provider declares, and the one
 //!   plain line a person reads before a check sends the key. Every surface that
@@ -625,14 +627,19 @@ mod tests {
         );
     }
 
-    /// The destination rule has one definition: the HTTP config routes call
-    /// these, and no other file defines them.
+    /// The destination rule has one definition: the configuration write gates
+    /// call these, and no other file defines them. Agent settings S2 moved the
+    /// gate from the HTTP config routes into `settings::write_gate`, so the
+    /// caller asserted here moved with it, and the routes are still held to not
+    /// defining the rule.
     #[test]
     fn destination_rule_has_one_definition() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let routes =
             std::fs::read_to_string(root.join("biorouter-server/src/routes/config_management.rs"))
                 .expect("config routes");
+        let gate = std::fs::read_to_string(root.join("biorouter/src/settings/write_gate.rs"))
+            .expect("the configuration write gates");
         for name in [
             "fn leaves_destination_unchanged",
             "fn declared_defaults",
@@ -640,13 +647,13 @@ mod tests {
             "enum DestinationChange",
         ] {
             assert!(
-                !routes.contains(name),
-                "{name} must live in model_setup::destinations, not the routes"
+                !routes.contains(name) && !gate.contains(name),
+                "{name} must live in model_setup::destinations, not the routes or the gates"
             );
         }
         assert!(
-            routes.contains("model_setup::destinations"),
-            "the config routes call the core destination rule"
+            gate.contains("model_setup::destinations"),
+            "the configuration write gates call the core destination rule"
         );
         // Built at run time, so this test's own text is not counted.
         let needle = format!("fn {}(", "leaves_destination_unchanged");

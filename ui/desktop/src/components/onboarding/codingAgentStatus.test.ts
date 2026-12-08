@@ -42,6 +42,28 @@ describe('the coding-agent status reads', () => {
     });
   });
 
+  // A plain read lets the daemon answer from a probe of the last few seconds,
+  // so a page that reads on mount starts no CLI process when one just ran.
+  it('send no refresh for a plain read', async () => {
+    mocks.codingAgentsStatus.mockResolvedValue({ data: { agents: [] } });
+    await fetchCodingAgentStatus();
+    await fetchCodingAgentStatus({ refresh: false });
+    for (const call of mocks.codingAgentsStatus.mock.calls) {
+      expect(call[0]).not.toHaveProperty('query');
+    }
+  });
+
+  // A person's explicit check asks both CLIs now, still with the proof.
+  it('ask the daemon to probe now for an explicit check', async () => {
+    mocks.codingAgentsStatus.mockResolvedValue({ data: { agents: [] } });
+    await expect(fetchCodingAgentStatus({ refresh: true })).resolves.toEqual({ agents: [] });
+    expect(mocks.codingAgentsStatus).toHaveBeenCalledWith({
+      query: { refresh: true },
+      headers: { 'X-User-Action': 'the-person' },
+      throwOnError: true,
+    });
+  });
+
   it('read one account by its id, with the proof', async () => {
     mocks.codingAgentAccountStatus.mockResolvedValue({ data: { account: 'codex@lab' } });
     await fetchAccountStatus('codex@lab');

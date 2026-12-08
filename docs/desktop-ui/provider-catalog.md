@@ -603,10 +603,17 @@ The coding-agent rows are accordions in **both** modes. Their content is a live 
 and the guidance for it, which a modal cannot carry and which a settings user needs exactly
 as much as a first-run user does.
 
-⚠ `GET /coding_agents/status` **spawns both vendor CLIs**. The probe is mounted once, at
-the catalog, and never per row; it runs on mount and on an explicit "Check again", never on
-a timer. `ProviderCatalog.test.tsx` asserts the call count across a tab change and a minute
-of fake timers.
+⚠ `GET /coding_agents/status` **can run both vendor CLIs**. The daemon keeps each CLI's
+answer for a short while (30 seconds when ready, 5 seconds otherwise, shared by reads that
+arrive together), so a plain read usually runs nothing, and `?refresh=true` drops every kept
+answer and asks both CLIs now. The probe is mounted once, at the catalog, and never per row; it
+runs on mount (a plain read, which may take the kept answer) and on an explicit "Check again"
+(with `refresh=true`, like the re-read after an update and the Configure dialog's check after a
+save), never on a timer. `ProviderCatalog.test.tsx` asserts the call count across a tab change
+and a minute of fake timers. A named profile's row is the one place `GET /config/providers`
+reads a sign-in, and it takes the same kept answer, so a burst of provider reads costs one check
+per profile per window. Details:
+[how long an answer is kept](../providers/coding-agents/installing-and-signing-in.md#how-long-an-answer-is-kept).
 
 ### One row, one answer about "installed"
 

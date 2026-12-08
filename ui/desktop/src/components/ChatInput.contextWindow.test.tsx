@@ -52,6 +52,8 @@ vi.mock('./MentionPopover', () => {
 vi.mock('../api', () => ({
   getSession: vi.fn(async () => ({ data: null })),
   llamacppStatus: vi.fn(async () => ({ data: {} })),
+  // The server says nothing, so a local model's window comes from the catalog.
+  ollamaContextWindow: vi.fn(async () => ({ data: null })),
   updateWorkingDir: vi.fn(async () => ({ data: {} })),
 }));
 
@@ -292,5 +294,39 @@ describe('ChatInput context window from the cached catalog', () => {
 
     expect(ring()).toHaveAccessibleName(/of 200k$/);
     expect(ring()).not.toHaveAccessibleName(/of 128k$/);
+  });
+});
+
+// The composer remounts on every tab switch, and each mount used to force a new
+// `/config/providers`. It now asks for a recent catalog: one that names the chat's model
+// is reused for 30 s, one that does not is asked again but shared within a second, and
+// only the end of a local model's turn (whose window can move) forces a new one.
+describe('ChatInput asks for a recent provider catalog, not a forced one', () => {
+  it('reuses a cached catalog that names the model for up to 30 s', async () => {
+    mocks.providersList = PROVIDERS;
+    mocks.getProviders.mockResolvedValue(PROVIDERS);
+    render(chat(PINNED));
+    await waitFor(() => expect(mocks.getProviders).toHaveBeenCalledTimes(1));
+    expect(mocks.getProviders).toHaveBeenCalledWith({ maxAgeMs: 30_000 });
+    await waitFor(() => expect(ring()).toHaveAccessibleName(/of 200k$/));
+  });
+
+  it('shares a new catalog within a second when the cache does not name the model', async () => {
+    mocks.getProviders.mockResolvedValue(PROVIDERS);
+    render(chat(PINNED));
+    await waitFor(() => expect(mocks.getProviders).toHaveBeenCalledTimes(1));
+    expect(mocks.getProviders).toHaveBeenCalledWith({ maxAgeMs: 1_000 });
+    await waitFor(() => expect(ring()).toHaveAccessibleName(/of 200k$/));
+  });
+
+  it('forces a new catalog when a local model’s turn ends', async () => {
+    const local: PinnedModelView = { provider: 'ollama', model: 'qwen3.8:27b' };
+    mocks.getProviders.mockResolvedValue(PROVIDERS);
+    const view = render(opening(ChatState.Streaming, local));
+    await waitFor(() => expect(mocks.getProviders).toHaveBeenCalledTimes(1));
+    expect(mocks.getProviders).not.toHaveBeenCalledWith(true);
+
+    view.rerender(opening(ChatState.Idle, local));
+    await waitFor(() => expect(mocks.getProviders).toHaveBeenCalledWith(true));
   });
 });

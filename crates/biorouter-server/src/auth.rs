@@ -438,6 +438,48 @@ pub fn is_provider_choice_proven(headers: &axum::http::HeaderMap) -> bool {
     matches!(provider_choice_proof(headers), UserActionProof::Proven)
 }
 
+/// Who reads a refusal to change a provider choice, or `None` for a caller
+/// [`provider_choice_proof`] admits, whom nothing refuses (SD-18: the person in
+/// a served page may move a provider choice as the desktop's person may).
+///
+/// The gate is the same for every reader; only the sentence differs. A desktop
+/// daemon whose key did not arrive (`launch::expected_a_user_action_key`) is a
+/// fault a restart repairs, so its reader is told that rather than sent to the
+/// host computer.
+pub fn provider_choice_reader(
+    headers: &axum::http::HeaderMap,
+) -> Option<biorouter::settings::write_gate::RefusalReader> {
+    use biorouter::settings::write_gate::RefusalReader;
+    match provider_choice_proof(headers) {
+        UserActionProof::Proven => None,
+        UserActionProof::Unproven => Some(RefusalReader::Agent),
+        UserActionProof::NoKeyInstalled => Some(if crate::launch::expected_a_user_action_key() {
+            RefusalReader::DesktopWithoutItsKey
+        } else {
+            RefusalReader::HostComputer
+        }),
+    }
+}
+
+/// What a request proved about who asked, for a configuration write's gates
+/// (agent settings S2): [`is_user_action`] for the usage limits, the mixing
+/// policy and the master switch's record, and [`provider_choice_reader`] for the
+/// capability and destination keys. The two proofs stay apart, as they are in
+/// the request: SD-18's served person is proven for the provider choices and
+/// for nothing else.
+///
+/// The one way a route turns its headers into a
+/// [`biorouter::settings::write_gate::WriteStanding`];
+/// `privacy_guard_wiring` counts who calls it.
+pub fn write_standing(
+    headers: &axum::http::HeaderMap,
+) -> biorouter::settings::write_gate::WriteStanding {
+    biorouter::settings::write_gate::WriteStanding::from_request_proofs(
+        is_user_action(headers),
+        provider_choice_reader(headers),
+    )
+}
+
 /// Whether `headers` carry the cookie of the document a serve daemon served.
 /// Any value of it counts: a browser also sends a stale one a previous launch
 /// set at a longer path, and sends it first (`routes::web_ui::session_cookies`).
@@ -1360,15 +1402,28 @@ mod tests {
                 "async fn agent_add_extension",
                 "PrivateExtensionOverHttp",
             ),
+            // Agent settings S2: the two config routes read their standing from
+            // their own headers and hand it to `settings::write_gate`, whose
+            // capability gate asks it (pinned below).
             (
                 config_rs,
                 "pub async fn upsert_config",
-                "is_provider_choice_proven(",
+                "write_standing(&headers)",
+            ),
+            (
+                config_rs,
+                "pub async fn upsert_config",
+                "config_write_refusal(",
             ),
             (
                 config_rs,
                 "pub async fn remove_config",
-                "is_provider_choice_proven(",
+                "write_standing(&headers)",
+            ),
+            (
+                config_rs,
+                "pub async fn remove_config",
+                "config_write_refusal(",
             ),
             (
                 config_rs,
@@ -1390,6 +1445,34 @@ mod tests {
         assert!(
             !body_of(agent_rs, "async fn agent_remove_extension").contains("is_user_action("),
             "the body scan is over-reading: a handler with no guard reported one"
+        );
+
+        // The standing the two config routes hand on is this file's reading of
+        // their headers (SD-18's served person is proven for a provider choice
+        // and for nothing else), and the capability gate it reaches asks it.
+        let auth_rs = include_str!("auth.rs");
+        assert!(
+            body_of(auth_rs, "pub fn write_standing(").contains("provider_choice_reader(headers)"),
+            "`write_standing` no longer reads the provider-choice proof"
+        );
+        assert!(
+            body_of(auth_rs, "pub fn provider_choice_reader(")
+                .contains("provider_choice_proof(headers)"),
+            "`provider_choice_reader` no longer asks `provider_choice_proof`"
+        );
+        let gate_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../biorouter/src/settings/write_gate.rs");
+        let gate_rs = std::fs::read_to_string(&gate_path)
+            .unwrap_or_else(|e| panic!("could not read {}: {e}", gate_path.display()));
+        assert!(
+            body_of(&gate_rs, "pub async fn config_guard_refusal(")
+                .contains("is_capability_key(key)"),
+            "the configuration write gates no longer ask about capability keys"
+        );
+        assert!(
+            body_of(&gate_rs, "pub async fn config_guard_refusal(")
+                .contains("standing.is_provider_choice_proven()"),
+            "the capability gate no longer asks the standing for the provider-choice proof"
         );
     }
 

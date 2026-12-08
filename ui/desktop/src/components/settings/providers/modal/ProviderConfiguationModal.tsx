@@ -214,7 +214,7 @@ export default function ProviderConfigurationModal({
       // The provider check can succeed by listing static models without ever
       // authenticating the CLI. Model selection requires a separate live probe.
       if (codingAgentKind) {
-        const status = await fetchCodingAgentStatus();
+        const status = await fetchCodingAgentStatus({ refresh: true });
         if (!isCurrent()) return;
         const agent = status.agents.find((item) => item.kind === codingAgentKind);
         if (!agent?.path || agent.auth.state !== 'signed_in_subscription') {

@@ -187,8 +187,13 @@ fn record(account: &str, reading: AccountReading) {
 }
 
 /// Forget what was read about one account: after a sign-in, sign-out or
-/// removal, the next read probes again.
+/// removal, the next read probes again. That includes the sign-in answer kept
+/// for its folder by `discovery`, which `GET /config/providers` reads, so a
+/// folder just signed out is not offered as signed in for the next 30 seconds.
 pub fn invalidate(account: &str) {
+    if let Ok(Target::Stored { kind, home, .. }) = target(account) {
+        discovery::forget_account_probes(kind, &home);
+    }
     with_cache(|cache| {
         cache.entries.remove(account);
         cache.attempted.remove(account);
@@ -637,6 +642,8 @@ pub async fn remove_account(account: &str, sign_out: SignOut) -> Result<(), Acco
         let _ = std::fs::write(marker(&home), b"");
     }
     provider_profiles::delete_profile(account)?;
+    // The profile is gone, so `invalidate` can no longer find the folder.
+    discovery::forget_account_probes(kind, &home);
     invalidate(account);
     match std::fs::remove_dir_all(&home) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -871,6 +878,39 @@ exit 2
 
         fn calls(dir: &Path) -> String {
             std::fs::read_to_string(dir.join("calls")).unwrap_or_default()
+        }
+
+        /// `invalidate`, which every sign-in, sign-out and removal calls,
+        /// forgets the sign-in answer `discovery` keeps for the account's
+        /// folder, so `GET /config/providers` does not offer a folder just
+        /// signed out as signed in. Takes the update tests' lock, because a
+        /// kind-wide forget beside it would drop the seeded answer early.
+        #[tokio::test]
+        async fn invalidating_an_account_forgets_its_folders_kept_sign_in() {
+            use crate::providers::provider_profiles::{delete_profile, save_profile};
+            let _serial = crate::providers::coding_agent::update::UPDATE_TEST_LOCK
+                .lock()
+                .await;
+            let bin = tempfile::tempdir().unwrap();
+            let exe = fake_claude(bin.path(), None);
+            let profile =
+                save_profile("claude_code", "forgets-probes", &[], Default::default()).unwrap();
+            let account = profile.selector();
+            let home = profile.native_home().unwrap();
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join("signed-in"), "").unwrap();
+            let kind = CodingAgentKind::ClaudeCode;
+
+            let kept = discovery::probe_auth(kind, &exe, Some(home.as_path())).await;
+            let seeded = discovery::keeps_an_answer_for(kind, &home);
+            invalidate(&account);
+            let forgotten = !discovery::keeps_an_answer_for(kind, &home);
+            delete_profile(&account).unwrap();
+            let _ = std::fs::remove_dir_all(&home);
+
+            assert!(kept.is_subscription(), "{kept:?}");
+            assert!(seeded, "the probe kept its answer for the folder");
+            assert!(forgotten, "invalidate forgot the folder's kept answer");
         }
 
         #[tokio::test]
