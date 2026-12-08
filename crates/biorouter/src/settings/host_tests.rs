@@ -1200,9 +1200,11 @@ async fn a_served_host_names_desktop_app_settings() {
             None,
         )
         .await;
+    // The window-owned one is refused at its read, so its line comes first; the main-owned one,
+    // whose store a served host does not write, is refused by its tier.
     assert_eq!(
         outcome.text,
-        "Show in menu bar: This is a desktop app setting.\nOpen links in: This is a desktop app setting.",
+        "Open links in: This is a desktop app setting.\nShow in menu bar: This is a desktop app setting.",
     );
 
     let terminal = fixture();
