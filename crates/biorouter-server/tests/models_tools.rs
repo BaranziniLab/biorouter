@@ -3008,7 +3008,8 @@ fn the_download_actions_refuse_before_any_card() {
             .unwrap();
 
         let refused = |answer: Result<Value, String>| answer.expect_err("refused before any card");
-        let cases: Vec<(&str, Value, Box<dyn Fn(&str) -> bool>)> = vec![
+        type Expected = Box<dyn Fn(&str) -> bool>;
+        let cases: Vec<(&str, Value, Expected)> = vec![
             (
                 "download_local",
                 json!({"runtime": "vllm", "model": "qwen3.8:27b"}),
