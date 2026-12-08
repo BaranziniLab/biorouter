@@ -8,8 +8,8 @@
 //! - a rename keeps the account id and slug, and a taken name is refused with the sentence
 //!   the dialog shows;
 //! - the main account can be named, and the name is listed;
-//! - a private account's settings are withheld from a caller without private standing, here
-//!   and in its setup fields, and a secret is served only as `saved`;
+//! - a private account's settings and how many chats use it are withheld from a caller without
+//!   private standing, here and in its setup fields, and a secret is served only as `saved`;
 //! - a Claude Code account's sign-out runs the vendor's own `auth logout` under the account's
 //!   folder and only for the person; a removal signs the account out first and only then
 //!   deletes the folder, and a removal whose sign-out fails is a 424 that changes nothing until
@@ -248,6 +248,24 @@ async fn a_private_accounts_settings_need_private_standing() {
     assert!(!body.contains("routes-throwaway-key"), "{body}");
     let selector = "versa_azure@routes-private";
 
+    // One saved chat on the account: how many chats use a private account is its use, withheld
+    // with its settings.
+    let sessions = biorouter::session::SessionManager::instance();
+    let chat = sessions
+        .create_session(
+            std::env::temp_dir(),
+            "Routes private chat".into(),
+            biorouter::session::SessionType::User,
+        )
+        .await
+        .unwrap();
+    sessions
+        .update(&chat.id)
+        .provider_name(selector)
+        .apply()
+        .await
+        .unwrap();
+
     let reduced = listing(&app, Caller::SecretOnly).await;
     let row = listed(&reduced, selector);
     assert_eq!(row["reduced"], true);
@@ -255,6 +273,10 @@ async fn a_private_accounts_settings_need_private_standing() {
     assert_eq!(
         row["name"], "Routes Private",
         "a name is the person's label and stays"
+    );
+    assert!(
+        row.get("chats").is_none(),
+        "a reduced row does not say how many chats use the account: {row}"
     );
 
     let whole = listing(&app, Caller::Proof).await;
@@ -264,6 +286,8 @@ async fn a_private_accounts_settings_need_private_standing() {
         row["settings"]["VERSA_AZURE_ENDPOINT"],
         "https://lab.example.test/general"
     );
+    assert_eq!(row["chats"], 1, "private standing reads the count: {row}");
+    sessions.delete_session(&chat.id).await.unwrap();
 
     let fields_uri = format!("/config/setup_fields/{selector}");
     let (status, body) = call(&app, "GET", &fields_uri, Caller::SecretOnly, Value::Null).await;

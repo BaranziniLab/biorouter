@@ -7379,8 +7379,9 @@ export type ProviderProfile = {
     /**
      * How many saved chats are on this account, for the line a removal's confirmation shows
      * ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
+     * Absent on a reduced row: a private account's use is withheld with its settings.
      */
-    chats: number;
+    chats?: number | null;
     configured_secrets: Array<string>;
     /**
      * The name the person gave the account ("Lab"), if any. Shown instead of the alias.
@@ -11289,6 +11290,10 @@ export type AgentAddExtensionData = {
 
 export type AgentAddExtensionErrors = {
     /**
+     * Refused: the extension's name takes a key one of Biorouter's own capabilities holds (Crew, Skills), so the body is the sentence asking for another name
+     */
+    400: unknown;
+    /**
      * Unauthorized - invalid secret key
      */
     401: unknown;
@@ -13156,7 +13161,7 @@ export type UpsertConfigData = {
 
 export type UpsertConfigErrors = {
     /**
-     * Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited)
+     * Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds
      */
     400: unknown;
     /**
