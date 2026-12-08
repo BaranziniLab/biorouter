@@ -8,14 +8,24 @@
 //! A daemon restart is handled by the shape rather than by a special case: the
 //! revision resets to 0, so a client holding a higher number sees a *lower* one
 //! come back and refetches.
+//!
+//! A chat-scoped settings delta (`this_chat.effort`, a chat's auto-compaction or
+//! usage limit) names its chat and, for a window-owned one, carries the value.
+//! It is shown only to a caller `GET /sessions` would show that chat to
+//! (`HttpCaller::lists_session`, on the chat's row as it is now), and a delta
+//! withheld from the caller never answers the poll early (agent-settings S4).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::{extract::Query, extract::State, routing::get, Json, Router};
-use biorouter::catalog::{CatalogDelta, CatalogEvents};
+use axum::{extract::Query, extract::State, http::HeaderMap, routing::get, Json, Router};
+use biorouter::catalog::{CatalogChanged, CatalogDelta, CatalogEvents};
+use biorouter::privacy::SessionClassification;
 use serde::Deserialize;
 use utoipa::IntoParams;
+
+use crate::routes::session_reach::HttpCaller;
 
 use crate::state::AppState;
 
@@ -56,7 +66,8 @@ pub struct CatalogChangesQuery {
     )
 )]
 pub async fn catalog_changes(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Query(query): Query<CatalogChangesQuery>,
 ) -> Json<CatalogDelta> {
     let wait = query
@@ -64,11 +75,92 @@ pub async fn catalog_changes(
         .map(Duration::from_millis)
         .unwrap_or(MAX_WAIT)
         .min(MAX_WAIT);
-    Json(
-        CatalogEvents::global()
-            .wait_for_change(query.since, wait)
-            .await,
-    )
+    let events = CatalogEvents::global();
+    // Resolved once for the life of the poll. A caller admitted to a private chat is
+    // admitted to every chat, so it is answered without reading a row.
+    let caller = crate::routes::session_reach::http_caller(&headers).await;
+    if caller.lists_session(SessionClassification::Private) {
+        return Json(events.wait_for_change(query.since, wait).await);
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    // The highest revision already looked at and found nothing for this caller in: a
+    // withheld delta still moves the revision, so parking on `since` would spin.
+    let mut examined = query.since;
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let mut delta = events.wait_for_change(examined, left).await;
+        if delta.truncated {
+            return Json(delta);
+        }
+        let moved = delta.revision > examined;
+        delta.changes = visible_changes(&state, &caller, std::mem::take(&mut delta.changes)).await;
+        // ⚠ A delta withheld from this caller does NOT answer the poll: it parks on to
+        // the deadline as it would had nothing changed, so how soon a poll returns says
+        // nothing about a chat the caller could not open.
+        if !delta.changes.is_empty() || !moved || tokio::time::Instant::now() >= deadline {
+            return Json(delta);
+        }
+        examined = delta.revision;
+    }
+}
+
+/// `changes` without the chat-scoped settings deltas of chats `caller` could not open AS
+/// THEY ARE NOW, read back through the narrow row read `GET /sessions/changes` uses. A chat
+/// that is gone, or a store that cannot be read, withholds its deltas (the fail-closed
+/// side). An event left with nothing to say is dropped; every other event is untouched.
+async fn visible_changes(
+    state: &AppState,
+    caller: &HttpCaller,
+    changes: Vec<CatalogChanged>,
+) -> Vec<CatalogChanged> {
+    let mut named: Vec<String> = changes
+        .iter()
+        .flat_map(|change| change.settings.iter())
+        .filter_map(|delta| delta.session_id.clone())
+        .collect();
+    if named.is_empty() {
+        return changes;
+    }
+    named.sort();
+    named.dedup();
+    let shown: HashSet<String> = match state
+        .session_manager()
+        .storage()
+        .session_meta_rows(&named)
+        .await
+    {
+        Ok(rows) => rows
+            .into_iter()
+            .filter(|row| {
+                caller.lists_session(
+                    row.privacy_tier
+                        .as_deref()
+                        .map(SessionClassification::from_stored)
+                        .unwrap_or(SessionClassification::Private),
+                )
+            })
+            .map(|row| row.session_id)
+            .collect(),
+        Err(_) => HashSet::new(),
+    };
+    changes
+        .into_iter()
+        .filter_map(|mut change| {
+            let had = change.settings.len();
+            change.settings.retain(|delta| {
+                delta
+                    .session_id
+                    .as_ref()
+                    .is_none_or(|chat| shown.contains(chat))
+            });
+            let emptied = had > 0
+                && change.settings.is_empty()
+                && change.extensions.is_empty()
+                && change.skills.is_empty()
+                && !change.models;
+            (!emptied).then_some(change)
+        })
+        .collect()
 }
 
 /// The current catalogue revision, without waiting.

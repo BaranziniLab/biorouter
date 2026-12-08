@@ -11,12 +11,15 @@
 //!
 //! The host holds the daemon-owned stores itself (`config.yaml`, capability defaults,
 //! `permission.yaml`, the calling chat's own state) and reaches the records other services own
-//! through [`RecordStore`]s the daemon registers, behind each service's own gate. Nothing here
-//! offers a tool to a model: the settings capability (S5) calls this host, and so does the tool
-//! row's Undo route.
+//! through [`RecordStore`]s the daemon registers, behind each service's own gate. A window-owned
+//! or main-owned setting goes through the daemon's [`WindowChannel`] instead: the app's windows
+//! apply it with the owner's own function and answer, and the journal records what a window
+//! reported (S4). Nothing here offers a tool to a model: the settings capability (S5) calls this
+//! host, and so does the tool row's Undo route.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use regex::Regex;
@@ -27,10 +30,13 @@ use super::appliers::{self, same, shown_text, ConfigGate, CoreConfigGate};
 use super::approval::{self, CardChange, ReachCounts};
 use super::effective::{effective, shown, stored};
 use super::journal::{new_change_id, Journal, JournalEntry};
-use super::policy::{tier_for, Decision, Process, StoreSet};
-use super::registry::{registry, Entry, Lock, Registry, Store, Tier, ValueType, UNLIMITED};
+use super::policy::{tier_for, Decision, Process, StoreSet, DESKTOP_APP_SETTING};
+use super::registry::{
+    registry, Entry, Lock, Registry, Scope, Store, Surface, Tier, ValueType, UNLIMITED,
+};
 use super::render::{unknown_id, values_text};
 use super::standing::{Approved, PersonApproved, Standing};
+use super::window::{self, answer_text, WindowAnswer, WindowChannel, NO_WINDOW};
 use crate::agents::usage_limit::{self, ChatLimitOverride};
 use crate::catalog::{CatalogChangeReason, CatalogEvents, CatalogExtensionChange, SettingDelta};
 use crate::config::permission::PermissionManager;
@@ -310,6 +316,10 @@ pub struct SettingsHost {
     records: BTreeMap<String, Arc<dyn RecordStore>>,
     chats: Option<Arc<dyn ChatStore>>,
     surroundings: Arc<dyn Surroundings>,
+    /// The app's windows, for window-owned and main-owned settings.
+    windows: Option<Arc<WindowChannel>>,
+    /// A `biorouter serve` daemon: the windows are browser pages, with no main process.
+    served: bool,
     /// The chats with a settings card open: one at a time per chat.
     open_cards: Mutex<HashSet<String>>,
 }
@@ -337,6 +347,8 @@ impl SettingsHost {
             records: BTreeMap::new(),
             chats: None,
             surroundings: Arc::new(NoSurroundings),
+            windows: None,
+            served: false,
             open_cards: Mutex::new(HashSet::new()),
         }
     }
@@ -418,6 +430,30 @@ impl SettingsHost {
         self
     }
 
+    /// The app's windows: window-owned settings are delivered through `channel`, and so are
+    /// main-owned ones when `main` (a desktop daemon). A `biorouter serve` daemon passes `false`:
+    /// its windows are browser pages, so a setting the served page does not show answers "This
+    /// is a desktop app setting."
+    pub fn with_windows(mut self, channel: Arc<WindowChannel>, main: bool) -> Self {
+        self.stores.app_window = true;
+        self.stores.main = main;
+        self.served = !main;
+        self.windows = Some(channel);
+        self
+    }
+
+    /// The channel to the app's windows, when this host has one.
+    pub fn windows(&self) -> Option<&Arc<WindowChannel>> {
+        self.windows.as_ref()
+    }
+
+    /// The freshest value an open window reported for a window-owned or main-owned setting, and
+    /// its age; `None` when no window reported within a minute (`no_window`). A chat-scoped
+    /// setting is never reported: a window does not say which chats it has open.
+    pub fn window_value(&self, id: &str) -> Option<(Value, Duration)> {
+        self.windows.as_ref()?.value(id)
+    }
+
     pub fn journal(&self) -> &Journal {
         &self.journal
     }
@@ -484,6 +520,7 @@ impl SettingsHost {
             shadow: &shadow,
             locked: &locked,
             door_asks_person,
+            served: self.served,
         };
         tier_for(self.registry, entry, key, from, to, &process)
     }
@@ -513,8 +550,35 @@ impl SettingsHost {
                 Some(chats) => chats.read(session_id, entry).await,
                 None => Err("That setting is not read here.".into()),
             },
+            Store::AppWindow { .. } | Store::Main { .. } => self.window_read(entry),
             _ => Err("That setting is not read here.".into()),
         }
+    }
+
+    /// A window-owned or main-owned value, from the freshest window snapshot: [`NO_WINDOW`] when
+    /// no window reported within a minute, so a change answers before any card is raised. A
+    /// chat-scoped one reads unset while a window is open; the window that has the chat open
+    /// checks its own value.
+    fn window_read(&self, entry: &Entry) -> Result<Value, String> {
+        let Some(windows) = &self.windows else {
+            return Err("That setting is not read here.".into());
+        };
+        // A served page never reports a setting it does not show: say where it lives instead of
+        // waiting on a window that will never answer for it.
+        if self.served && !entry.surfaces.contains(&Surface::Served) {
+            return Err(DESKTOP_APP_SETTING.into());
+        }
+        if entry.scope == Scope::Chat {
+            return if windows.has_fresh_window() {
+                Ok(Value::Null)
+            } else {
+                Err(NO_WINDOW.into())
+            };
+        }
+        windows
+            .value(&entry.id)
+            .map(|(value, _)| value)
+            .ok_or_else(|| NO_WINDOW.into())
     }
 
     /// Write one change through its owner's applier.
@@ -666,12 +730,24 @@ impl SettingsHost {
             });
         }
         let (direct, carded) = sort_plans(plans, &mut done.lines);
+        let (direct_windows, direct): (Vec<_>, Vec<_>) =
+            direct.into_iter().partition(|plan| is_window(plan.entry));
 
         self.apply_all(
             session_id,
             &direct,
             Standing::Agent,
             Approved::None,
+            &mut done,
+        )
+        .await;
+        // Phase one: the direct window changes, as one event, before any card is raised.
+        self.deliver_all(
+            session_id,
+            &direct_windows,
+            Approved::None,
+            false,
+            cancel,
             &mut done,
         )
         .await;
@@ -686,8 +762,21 @@ impl SettingsHost {
                     } else {
                         Approved::Card
                     };
+                    let (carded_windows, carded): (Vec<_>, Vec<_>) =
+                        carded.into_iter().partition(|plan| is_window(plan.entry));
                     self.apply_all(session_id, &carded, standing, approved, &mut done)
                         .await;
+                    // Phase two: the approved window changes, each expecting the value the
+                    // card showed.
+                    self.deliver_all(
+                        session_id,
+                        &carded_windows,
+                        approved,
+                        true,
+                        cancel,
+                        &mut done,
+                    )
+                    .await;
                 }
                 Err(refusal) => {
                     let names: Vec<String> = carded.iter().map(label_of).collect();
@@ -769,6 +858,79 @@ impl SettingsHost {
         }
     }
 
+    /// Deliver one phase's window-owned and main-owned changes to the windows as one event, and
+    /// journal what a window applied, with the value that window held before. `after_card`
+    /// makes each delta expect the value the card showed, so a window holding another refuses.
+    async fn deliver_all(
+        &self,
+        session_id: &str,
+        plans: &[Planned<'_>],
+        approved: Approved,
+        after_card: bool,
+        cancel: Option<&CancellationToken>,
+        done: &mut Progress,
+    ) {
+        if plans.is_empty() {
+            return;
+        }
+        let Some(windows) = &self.windows else {
+            for plan in plans {
+                done.lines.push(format!(
+                    "{}: That setting is not written here.",
+                    label_of(plan)
+                ));
+            }
+            return;
+        };
+        let mut deltas = Vec::with_capacity(plans.len());
+        let mut issued = Vec::with_capacity(plans.len());
+        for plan in plans {
+            let expected =
+                (after_card && plan.entry.scope != Scope::Chat).then(|| plan.from.clone());
+            match window::window_delta(plan.entry, plan.to.clone(), expected, Some(session_id)) {
+                Some(delta) => {
+                    issued.push((delta.change_id.clone().unwrap_or_default(), plan));
+                    deltas.push(delta);
+                }
+                None => done.lines.push(format!(
+                    "{}: That setting is not written here.",
+                    label_of(plan)
+                )),
+            }
+        }
+        let answers: HashMap<String, WindowAnswer> =
+            windows.deliver(deltas, cancel).await.into_iter().collect();
+        for (change_id, plan) in issued {
+            let answer = answers
+                .get(&change_id)
+                .cloned()
+                .unwrap_or(WindowAnswer::NoWindow);
+            match answer {
+                WindowAnswer::Applied { before, after } => {
+                    let journal = JournalEntry {
+                        change_id,
+                        at_ms: crate::catalog::server_now_ms(),
+                        session_id: session_id.to_string(),
+                        setting: plan.entry.id.clone(),
+                        key: plan.key.clone(),
+                        before,
+                        after,
+                        tier: plan.decision.tier,
+                        approved,
+                        undoes: None,
+                    };
+                    done.lines.push(applied_line(plan, &journal));
+                    done.applied.push(journal);
+                }
+                other => done.lines.push(format!(
+                    "{}: {}",
+                    label_of(plan),
+                    answer_text(plan.entry, &other).unwrap_or_default()
+                )),
+            }
+        }
+    }
+
     /// Raise one card for `plans` in `session_id` and wait for the person.
     async fn with_card(
         &self,
@@ -837,8 +999,10 @@ impl SettingsHost {
         if let Err(error) = self.journal.append(applied) {
             tracing::warn!(%error, "Could not record a settings change in the journal");
         }
+        // A window-owned or main-owned change already reached the windows as its own delta.
         let deltas: Vec<SettingDelta> = applied
             .iter()
+            .filter(|change| !self.registry.entry(&change.setting).is_some_and(is_window))
             .map(|change| {
                 let mut delta =
                     SettingDelta::daemon(change.address(), Some(change.change_id.clone()));
@@ -853,7 +1017,8 @@ impl SettingsHost {
             })
             .collect();
         // Each applier already brought the watcher's baseline up to date right after its write,
-        // so a card's wait never lets the watcher announce a change a second time.
+        // so a card's wait never lets the watcher announce a change a second time. Nothing to
+        // say (window changes only) is not an event.
         self.catalog
             .publish_settings(CatalogChangeReason::Settings, rows, deltas, None);
     }
@@ -884,7 +1049,14 @@ impl SettingsHost {
             .entry(&original.setting)
             .ok_or_else(|| "That setting no longer exists.".to_string())?;
         let key = original.key.as_deref();
-        let live = self.read(session_id, entry, key).await?;
+        // A chat's own window value is checked by the window that has the chat open, against
+        // the change's `after`; here only that a window is open at all.
+        let live = if is_window(entry) && entry.scope == Scope::Chat {
+            self.window_read(entry)?;
+            original.after.clone()
+        } else {
+            self.read(session_id, entry, key).await?
+        };
         if !same(&live, &original.after) {
             return Err(format!(
                 "It was changed again since (now {}); nothing changed.",
@@ -907,15 +1079,23 @@ impl SettingsHost {
             decision,
         };
         let (standing, approved) = self.undo_standing(session_id, &plan, by, cancel).await?;
-        let row = self.write(session_id, &plan, &plan.to, standing).await?;
+        let (row, before, after, new_id) = if is_window(entry) {
+            let (before, after, new_id) = self
+                .deliver_undo(session_id, &plan, &original.after, cancel)
+                .await?;
+            (None, before, after, new_id)
+        } else {
+            let row = self.write(session_id, &plan, &plan.to, standing).await?;
+            (row, plan.from.clone(), plan.to.clone(), new_change_id())
+        };
         let journal = JournalEntry {
-            change_id: new_change_id(),
+            change_id: new_id,
             at_ms: crate::catalog::server_now_ms(),
             session_id: session_id.to_string(),
             setting: entry.id.clone(),
             key: plan.key.clone(),
-            before: plan.from.clone(),
-            after: plan.to.clone(),
+            before,
+            after,
             tier: plan.decision.tier,
             approved,
             undoes: Some(change_id.to_string()),
@@ -937,6 +1117,46 @@ impl SettingsHost {
             ),
             entry: journal,
         })
+    }
+
+    /// An Undo's reverse of a window-owned or main-owned change, through the windows: the
+    /// delta expects the change's `after`, so a window holding another value refuses. The
+    /// window's `before` and `after` and the new change id, or the sentence that says why
+    /// nothing changed.
+    async fn deliver_undo(
+        &self,
+        session_id: &str,
+        plan: &Planned<'_>,
+        expected: &Value,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<(Value, Value, String), String> {
+        let windows = self
+            .windows
+            .as_ref()
+            .ok_or_else(|| "That setting is not written here.".to_string())?;
+        let delta = window::window_delta(
+            plan.entry,
+            plan.to.clone(),
+            Some(expected.clone()),
+            Some(session_id),
+        )
+        .ok_or_else(|| "That setting is not written here.".to_string())?;
+        let change_id = delta.change_id.clone().unwrap_or_default();
+        let answer = windows
+            .deliver(vec![delta], cancel)
+            .await
+            .into_iter()
+            .next()
+            .map(|(_, answer)| answer)
+            .unwrap_or(WindowAnswer::NoWindow);
+        match answer {
+            WindowAnswer::Applied { before, after } => Ok((before, after, change_id)),
+            WindowAnswer::Moved { now } => Err(format!(
+                "It was changed again since (now {}); nothing changed.",
+                shown_text(plan.entry, &now)
+            )),
+            other => Err(answer_text(plan.entry, &other).unwrap_or_default()),
+        }
     }
 
     /// Who writes an Undo's reverse, and how it was approved: the chat's own standing for a
@@ -1105,6 +1325,11 @@ fn sort_plans<'r>(
     (direct, carded)
 }
 
+/// Whether the app's windows (or main) hold `entry`'s value.
+fn is_window(entry: &Entry) -> bool {
+    window::owner_of(entry).is_some()
+}
+
 fn label_of(plan: &Planned<'_>) -> String {
     match &plan.key {
         Some(key) => format!("{} ({key})", plan.entry.label),
@@ -1112,14 +1337,16 @@ fn label_of(plan: &Planned<'_>) -> String {
     }
 }
 
+/// "Applied: ..." with the values the journal records: what a window held before, for a
+/// window-owned change.
 fn applied_line(plan: &Planned<'_>, journal: &JournalEntry) -> String {
     let what = if plan.entry.sensitive_value {
         "changed".to_string()
     } else {
         format!(
             "{} to {}",
-            shown_text(plan.entry, &plan.from),
-            shown_text(plan.entry, &plan.to)
+            shown_text(plan.entry, &journal.before),
+            shown_text(plan.entry, &journal.after)
         )
     };
     format!(

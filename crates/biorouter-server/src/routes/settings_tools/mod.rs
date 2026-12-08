@@ -10,7 +10,9 @@
 //! ([`RouteConfigGate`]), in the routes' order and with their sentences, and the records other
 //! services own are reached through their owners behind their own doors: the privacy master
 //! switch and the mixing policy in the core ([`SettingsHost::with_privacy_records`]), the usage
-//! limits, the dictionary and the dictation history here ([`records`]).
+//! limits, the dictionary and the dictation history here ([`records`]). Window-owned and
+//! main-owned settings reach the app's windows through one [`WindowChannel`] (S4), which the
+//! windows answer on `PUT /settings/client-state`.
 //!
 //! Nothing here offers a tool to a model. The settings capability (S5) calls this host.
 
@@ -19,11 +21,13 @@ pub mod records;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use biorouter::catalog::CatalogEvents;
 use biorouter::config::BioRouterMode;
 use biorouter::session::SessionManager;
 use biorouter::settings::appliers::RouteConfigGate;
 use biorouter::settings::approval::ReachCounts;
 use biorouter::settings::host::{self, SessionChatStore, SettingsHost, Surroundings};
+use biorouter::settings::window::WindowChannel;
 
 use crate::state::AppState;
 
@@ -65,8 +69,10 @@ impl Surroundings for DaemonSurroundings {
     }
 }
 
-/// The host for this daemon.
-pub fn host(state: Arc<AppState>) -> SettingsHost {
+/// The host for this daemon. `main` says the windows are the desktop app's, with a main
+/// process behind them; a `biorouter serve` daemon passes `false` (its windows are browser
+/// pages).
+pub fn host(state: Arc<AppState>, main: bool) -> SettingsHost {
     SettingsHost::core()
         .with_config_gate(Arc::new(RouteConfigGate))
         .with_privacy_records()
@@ -80,10 +86,14 @@ pub fn host(state: Arc<AppState>) -> SettingsHost {
             SessionManager::instance(),
         ))))
         .with_surroundings(Arc::new(DaemonSurroundings::new(state)))
+        .with_windows(
+            Arc::new(WindowChannel::new(CatalogEvents::global().clone())),
+            main,
+        )
 }
 
 /// Publish this daemon's settings host. Called once at startup, beside Crew's and Model
-/// setup's.
-pub fn install(state: Arc<AppState>) {
-    host::install(Arc::new(host(state)));
+/// setup's; `main` is false on a `biorouter serve` daemon (`serve_ui` set).
+pub fn install(state: Arc<AppState>, main: bool) {
+    host::install(Arc::new(host(state, main)));
 }

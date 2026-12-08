@@ -640,6 +640,16 @@ const REGISTRY: &[Guard] = &[
                        that names one chat",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(0, 1, 1),
+                kind: SiteKind::Unrelated,
+                what: "the MODULE: its `use` of `HttpCaller` and the qualifier on \
+                       `session_reach::http_caller` for `GET /catalog/changes`, which filters \
+                       the chat-scoped settings deltas it reports through `lists_session` \
+                       rather than refusing (agent-settings S4): a feed, not a route that names \
+                       one chat",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/session_events.rs",
                 counts: c(2, 2, 0),
                 kind: SiteKind::Guard,
@@ -678,11 +688,14 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`reach_chat`, the one helper both `GET /sessions/{id}/usage-limit` and `PUT \
                        /sessions/{id}/usage-limit` call before reading or writing the named \
-                       chat's limit, and that `POST /sessions/{id}/settings/changes/{change}/undo` \
-                       (`routes/settings.rs`) calls before it reverts a change of the named chat. \
-                       The ref is the module qualifier on the same line as the call. The PUT then \
-                       also needs the user-action proof on a keyed daemon, so a model cannot lift \
-                       its own limit, and so does the Undo; that proof is not this gate",
+                       chat's limit, that `POST /sessions/{id}/settings/changes/{change}/undo` \
+                       (`routes/settings.rs`) calls before it reverts a change of the named chat, \
+                       and that `PUT /settings/client-state` (`routes/settings.rs`, S4) calls on \
+                       the chat a chat-scoped change was issued for before a window's answer to \
+                       it counts. The ref is the module qualifier on the same line as the call. \
+                       The PUT then also needs the user-action proof on a keyed daemon, so a \
+                       model cannot lift its own limit, and so do the Undo and the window \
+                       report; that proof is not this gate",
             },
             Site {
                 file: SESSION_REACH,
@@ -1026,6 +1039,14 @@ const REGISTRY: &[Guard] = &[
                        switch (measured on 1038a113)",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /catalog/changes`, resolved ONCE for the life of the long poll: a \
+                       chat-scoped settings delta names its chat and, for a window-owned one \
+                       such as `this_chat.effort`, carries the value (agent-settings S4)",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/session.rs",
                 counts: c(5, 0, 0),
                 kind: SiteKind::Guard,
@@ -1126,6 +1147,17 @@ const REGISTRY: &[Guard] = &[
                        independent QA 2026-09-14). The second call asks it once at `Private`, \
                        so a caller that could open every chat is answered without reading a row \
                        back",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(2, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /catalog/changes` (agent-settings S4): asked once at `Private`, so a \
+                       caller that could open every chat is answered without reading a row, \
+                       and, through `visible_changes`, of the chat each chat-scoped settings \
+                       delta names, AS IT IS NOW. A withheld delta is dropped from the answer \
+                       and the poll parks on to its deadline, so how soon it returns says \
+                       nothing about a chat the caller could not open",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/session.rs",
@@ -4930,6 +4962,58 @@ fn only_the_provider_routes_adopt() {
     assert!(
         !write.contains("adopt_"),
         "`write_default_provider` adopts; it must write the two keys and nothing else"
+    );
+}
+
+/// **The person in the served page is admitted only where a record says so** (SD-18 to
+/// SD-23).
+///
+/// `auth::served_person_present` reads the served document's `HttpOnly` cookie and the
+/// Fetch Metadata of a same-origin page script. A function that asks it admits the person
+/// in a `biorouter serve` page on a daemon that holds no key, which SD-18 forbids without a
+/// record. Each production caller below has one: SD-18's provider proof
+/// (`provider_choice_proof`), SD-19's update (`from_the_page`), SD-20's dictation history
+/// (`http_caller`'s `served_person` field), SD-21's skill updates and package removal
+/// (`a_person_asked`, `brxt_uninstall`), and SD-23's window report (`report_surface`). The
+/// definition itself is the first row.
+#[test]
+fn the_served_person_is_admitted_only_where_a_record_says() {
+    let tree = scan_tree();
+    let mut expected: Vec<(String, String)> = [
+        (SERVER_AUTH, "served_person_present"),
+        (SERVER_AUTH, "provider_choice_proof"),
+        (
+            "crates/biorouter-server/src/routes/serve_update.rs",
+            "from_the_page",
+        ),
+        (
+            "crates/biorouter-server/src/routes/session_reach.rs",
+            "http_caller",
+        ),
+        (
+            "crates/biorouter-server/src/routes/settings.rs",
+            "report_surface",
+        ),
+        (
+            "crates/biorouter-server/src/routes/shell.rs",
+            "brxt_uninstall",
+        ),
+        (
+            "crates/biorouter-server/src/routes/skills.rs",
+            "a_person_asked",
+        ),
+    ]
+    .iter()
+    .map(|(file, within)| (file.to_string(), within.to_string()))
+    .collect();
+    expected.sort();
+    assert_eq!(
+        lines_naming(&tree, "served_person_present("),
+        expected,
+        "`served_person_present` is asked outside the functions whose admission of the person \
+         in the served page a serve decision records (file, enclosing fn). A new caller admits \
+         that person on a new route: write its SD record in docs/deployment/serve-decisions.md \
+         and add its row here."
     );
 }
 

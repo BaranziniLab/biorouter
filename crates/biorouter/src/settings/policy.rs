@@ -35,7 +35,7 @@ use crate::config::{BioRouterMode, EnvShadow};
 use crate::privacy::is_capability_key;
 use crate::providers::destination_keys::is_destination_key;
 
-use super::registry::{Class, Entry, Lock, Movement, Registry, Rule, Store, Tier};
+use super::registry::{Class, Entry, Lock, Movement, Registry, Rule, Store, Surface, Tier};
 
 /// The stores a settings host writes. A store the host lacks answers step 2.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -104,6 +104,10 @@ pub struct Process<'a> {
     /// on one that holds none, so a lowering their registry rule calls direct is a card where
     /// their door gates it. `false` for every other store.
     pub door_asks_person: bool,
+    /// The host runs on a `biorouter serve` daemon: its windows are browser pages, so a
+    /// window-owned or main-owned setting the served page does not show is a desktop app
+    /// setting there.
+    pub served: bool,
 }
 
 /// How a change is approved, and the sentence that says why when it is not applied here.
@@ -193,8 +197,11 @@ pub fn tier_for(
     let persons = matches!(entry.store, Store::Action)
         || matches!(entry.rule, Rule::Person | Rule::Delegated)
         || entry.class == Class::Destructive;
-    if !persons && !process.stores.writes(&entry.store) {
-        return Decision::because(Tier::Refused, missing_store(entry, place));
+    let desktop_only = process.served
+        && matches!(entry.store, Store::AppWindow { .. } | Store::Main { .. })
+        && !entry.surfaces.contains(&Surface::Served);
+    if !persons && (desktop_only || !process.stores.writes(&entry.store)) {
+        return Decision::because(Tier::Refused, missing_store(entry, place, process.served));
     }
 
     // 3. Locked.
@@ -273,9 +280,14 @@ fn card_here(tier: Tier, process: &Process<'_>, place: &str) -> Decision {
     Decision::of(tier)
 }
 
-/// Where a setting is changed when this host lacks its store.
-fn missing_store(entry: &Entry, place: &str) -> String {
+/// The sentence a served page's chat reads for a setting only the desktop app holds.
+pub const DESKTOP_APP_SETTING: &str = "This is a desktop app setting.";
+
+/// Where a setting is changed when this host lacks its store, or, on a served daemon, when the
+/// served page does not hold it.
+fn missing_store(entry: &Entry, place: &str, served: bool) -> String {
     match &entry.store {
+        Store::AppWindow { .. } | Store::Main { .. } if served => DESKTOP_APP_SETTING.into(),
         Store::AppWindow { .. } | Store::Main { .. } => format!(
             "This is a setting of the Biorouter app window; change it in {place} or ask in a desktop chat."
         ),
@@ -356,6 +368,7 @@ pub(crate) mod test_support {
             shadow: &|_| None,
             locked: &|_, _| false,
             door_asks_person: false,
+            served: false,
         }
     }
 }

@@ -844,3 +844,377 @@ async fn a_chats_usage_limit_is_read_whole_and_undone_exactly() {
         .unwrap()
         .accepts(&json!("unlimited")));
 }
+
+// Window-owned and main-owned settings (S4): delivered to the windows, journaled from their
+// answers.
+
+use crate::catalog::SettingOwner;
+use crate::settings::window::{
+    AppliedChange, ClientState, ClientSurface, SkipReason, SkippedChange, WindowChannel,
+};
+
+/// A host whose windows are `windows`: a desktop daemon's when `main`, a served one's when not.
+fn window_fixture(main: bool) -> (Fixture, Arc<WindowChannel>) {
+    let dir = tempfile::tempdir().unwrap();
+    let config: &'static Config = Box::leak(Box::new(
+        Config::new_with_file_secrets(dir.path().join("config.yaml"), dir.path().join("s.yaml"))
+            .unwrap(),
+    ));
+    let catalog = Arc::new(CatalogEvents::default());
+    catalog.sync_settings_snapshot(Default::default());
+    let journal = Arc::new(Journal::at(dir.path().join("settings/changes.jsonl")));
+    let windows = Arc::new(WindowChannel::new(catalog.clone()));
+    let host = SettingsHost::core()
+        .with_config(config)
+        .with_permissions(Arc::new(PermissionManager::new(dir.path().join("perm"))))
+        .with_journal(journal.clone())
+        .with_catalog(catalog.clone())
+        .with_cards(true)
+        .with_windows(windows.clone(), main);
+    (
+        Fixture {
+            _dir: dir,
+            host,
+            config,
+            catalog,
+            journal,
+        },
+        windows,
+    )
+}
+
+/// One window's snapshot.
+fn snapshot(client: &str, surface: ClientSurface, values: &[(&str, Value)]) -> ClientState {
+    ClientState {
+        client_id: client.into(),
+        surface,
+        applied: Vec::new(),
+        skipped: Vec::new(),
+        snapshot: values
+            .iter()
+            .map(|(id, value)| (id.to_string(), value.clone()))
+            .collect(),
+    }
+}
+
+/// What a test window does with a delta.
+enum Reply {
+    Apply(Value),
+    Skip(SkipReason, Option<Value>),
+}
+
+/// A window that answers the next `count` window deltas published after `since` with `reply`,
+/// and returns them in the order they arrived, with whether a card was waiting in `chat` when
+/// each event arrived.
+async fn a_window(
+    catalog: &CatalogEvents,
+    windows: &WindowChannel,
+    chat: &str,
+    mut since: u64,
+    count: usize,
+    reply: impl Fn(&SettingDelta) -> Reply,
+) -> Vec<(SettingDelta, bool)> {
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        let delta = catalog
+            .wait_for_change(since, std::time::Duration::from_secs(10))
+            .await;
+        since = delta.revision;
+        for change in delta.changes {
+            let card_waiting = !PendingUserActions::global()
+                .pending_cards_for_session(chat)
+                .is_empty();
+            for setting in change.settings {
+                if setting.owner == SettingOwner::Daemon {
+                    continue;
+                }
+                let mut state = snapshot("test-window", ClientSurface::Desktop, &[]);
+                let change_id = setting.change_id.clone().unwrap();
+                match reply(&setting) {
+                    Reply::Apply(before) => state.applied.push(AppliedChange {
+                        change_id,
+                        before,
+                        after: setting.value.clone().unwrap(),
+                    }),
+                    Reply::Skip(reason, now) => state.skipped.push(SkippedChange {
+                        change_id,
+                        reason,
+                        now,
+                    }),
+                }
+                windows.accept(state).unwrap();
+                seen.push((setting, card_waiting));
+            }
+        }
+    }
+    seen
+}
+
+/// A window-owned change goes to the windows as one delta with its value, and is journaled with
+/// the `before` the window reported, not the snapshot's; `finish` announces nothing more.
+#[tokio::test]
+async fn a_window_change_is_journaled_with_the_windows_before() {
+    let (fx, windows) = window_fixture(true);
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[("appearance.theme", json!("light"))],
+        ))
+        .unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let asks = [ask("appearance.theme", json!("dark"))];
+    let (outcome, seen) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Apply(
+            json!("system")
+        )),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let change = &outcome.applied[0];
+    assert_eq!(change.before, json!("system"));
+    assert_eq!(change.after, json!("dark"));
+    assert_eq!(seen[0].0.change_id.as_ref(), Some(&change.change_id));
+    assert_eq!(seen[0].0.expected_before, None);
+    assert!(
+        outcome.text.starts_with("Applied: Theme: System to Dark"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(fx.journal.find(&change.change_id).as_ref(), Some(change));
+    // One event: the delivery. `finish` publishes no window entry as a daemon delta.
+    let events = fx.catalog.since(since).changes;
+    assert_eq!(events.len(), 1);
+    assert!(events[0]
+        .settings
+        .iter()
+        .all(|delta| delta.owner == SettingOwner::AppWindow));
+
+    // The tool row's Undo goes through the windows too, expecting the change's `after`.
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[("appearance.theme", json!("dark"))],
+        ))
+        .unwrap();
+    let since = fx.catalog.revision();
+    let (undone, seen) = tokio::join!(
+        fx.host.undo(&chat, &change.change_id, UndoBy::Chat, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Apply(
+            json!("dark")
+        )),
+    );
+    let undone = undone.unwrap();
+    assert_eq!(undone.note, "Undone: Theme is back to System");
+    assert_eq!(seen[0].0.value, Some(json!("system")));
+    assert_eq!(seen[0].0.expected_before, Some(json!("dark")));
+    assert_eq!(
+        undone.entry.undoes.as_deref(),
+        Some(change.change_id.as_str())
+    );
+    assert_eq!(undone.entry.before, json!("dark"));
+    assert_eq!(fx.journal.find(&undone.entry.change_id), Some(undone.entry));
+}
+
+/// With no window open, a window entry answers "No Biorouter window answered" before any card
+/// is raised for it, and nothing is published or journaled.
+#[tokio::test]
+async fn no_window_answers_before_any_card() {
+    let (fx, _windows) = window_fixture(true);
+    let chat = session();
+    let since = fx.catalog.revision();
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        fx.host.set(
+            &chat,
+            &[
+                ask("appearance.theme", json!("dark")),
+                ask("dictation.anywhere", json!(true)),
+            ],
+            NONE,
+            None,
+        ),
+    )
+    .await
+    .expect("no card, no wait");
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert!(
+        outcome
+            .text
+            .contains("Theme: No Biorouter window answered; nothing changed."),
+        "{}",
+        outcome.text
+    );
+    assert!(
+        outcome
+            .text
+            .contains("No Biorouter window answered; nothing changed."),
+        "{}",
+        outcome.text
+    );
+    assert!(PendingUserActions::global()
+        .pending_cards_for_session(&chat)
+        .is_empty());
+    assert_eq!(fx.catalog.revision(), since);
+    assert!(fx.journal.made_by(&chat).is_empty());
+}
+
+/// Direct window changes go out before the card, as one event; the approved ones after it,
+/// each expecting the value the card showed; daemon changes keep their one event at the end.
+#[tokio::test]
+async fn window_changes_go_out_once_per_phase() {
+    let (fx, windows) = window_fixture(true);
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[
+                ("appearance.theme", json!("light")),
+                ("appearance.palette", json!("parchment")),
+                ("dictation.anywhere", json!(false)),
+            ],
+        ))
+        .unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let changes = [
+        ask("appearance.theme", json!("dark")),
+        ask("appearance.palette", json!("alma-mater")),
+        ask("dictation.anywhere", json!(true)),
+        ask("approvals.max_turns", json!(40)),
+    ];
+    let (outcome, seen, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 3, |delta| {
+            Reply::Apply(match delta.id.as_str() {
+                "appearance.theme" => json!("light"),
+                "appearance.palette" => json!("parchment"),
+                _ => json!(false),
+            })
+        }),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 4, "{}", outcome.text);
+    let ids: Vec<&str> = seen.iter().map(|(delta, _)| delta.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "appearance.theme",
+            "appearance.palette",
+            "dictation.anywhere"
+        ]
+    );
+    // The direct pair arrived before any card; the approved one after it, expecting `false`.
+    assert!(!seen[0].1 && !seen[1].1);
+    assert_eq!(seen[2].0.owner, SettingOwner::Main);
+    assert_eq!(seen[2].0.expected_before, Some(json!(false)));
+    let events = fx.catalog.since(since).changes;
+    assert_eq!(events.len(), 3, "{events:?}");
+    assert_eq!(events[0].settings.len(), 2);
+    assert_eq!(events[1].settings.len(), 1);
+    assert_eq!(
+        events[2]
+            .settings
+            .iter()
+            .map(|delta| (delta.id.as_str(), delta.owner))
+            .collect::<Vec<_>>(),
+        [("approvals.max_turns", SettingOwner::Daemon)]
+    );
+    let anywhere = outcome
+        .applied
+        .iter()
+        .find(|change| change.setting == "dictation.anywhere")
+        .unwrap();
+    assert_eq!(anywhere.approved, Approved::Card);
+}
+
+/// A window that did not apply answers in a daemon store's words, and nothing is journaled.
+#[tokio::test]
+async fn a_window_that_did_not_apply_reads_like_a_daemon_store() {
+    let (fx, windows) = window_fixture(true);
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[("appearance.text_size", json!("standard"))],
+        ))
+        .unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let asks = [ask("appearance.text_size", json!("large"))];
+    let (outcome, _) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Skip(
+            SkipReason::Unmoved,
+            None
+        )),
+    );
+    let entry = registry().entry("appearance.text_size").unwrap();
+    assert_eq!(
+        outcome.text,
+        format!("{}: {}", entry.label, appliers::unmoved(entry))
+    );
+    assert!(fx.journal.made_by(&chat).is_empty());
+
+    // A chat's effort, where no window has the chat open.
+    let since = fx.catalog.revision();
+    let asks = [ask("this_chat.effort", json!("deep"))];
+    let (outcome, seen) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Skip(
+            SkipReason::ChatNotOpen,
+            None
+        )),
+    );
+    assert_eq!(seen[0].0.session_id.as_deref(), Some(chat.as_str()));
+    assert_eq!(
+        outcome.text,
+        "Effort: Open this chat to change its effort; nothing changed."
+    );
+}
+
+/// On a served daemon a setting the served page does not show is a desktop app setting; on a
+/// host with no windows (the terminal) a window setting keeps S3's sentence.
+#[tokio::test]
+async fn a_served_host_names_desktop_app_settings() {
+    let (fx, windows) = window_fixture(false);
+    windows
+        .accept(snapshot(
+            "served-page",
+            ClientSurface::Served,
+            &[("display.show_costs", json!(true))],
+        ))
+        .unwrap();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[
+                ask("general.menu_bar_icon", json!(false)),
+                ask("display.open_links_in", json!("default")),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome.text,
+        "Show in menu bar: This is a desktop app setting.\nOpen links in: This is a desktop app setting.",
+    );
+
+    let terminal = fixture();
+    let outcome = terminal
+        .host
+        .set(&chat, &[ask("appearance.theme", json!("dark"))], NONE, None)
+        .await;
+    assert!(
+        outcome
+            .text
+            .contains("This is a setting of the Biorouter app window"),
+        "{}",
+        outcome.text
+    );
+}
