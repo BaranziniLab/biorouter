@@ -523,3 +523,174 @@ async fn a_test_host_is_scoped_to_its_future() {
     assert!(seen.is_some_and(|seen| Arc::ptr_eq(&seen, &host)));
     assert!(with_host_for_tests(None, async { get() }).await.is_none());
 }
+
+/// A record whose owner is a test double: what it holds, every write with whether a person
+/// approved it, and whether its door refuses the chat's own standing.
+struct FakeRecord {
+    values: std::sync::Mutex<serde_json::Map<String, Value>>,
+    writes: std::sync::Mutex<Vec<(String, Value, bool)>>,
+    door_refuses_the_chat: bool,
+}
+
+impl FakeRecord {
+    fn new(values: Value, door_refuses_the_chat: bool) -> Arc<Self> {
+        let Value::Object(values) = values else {
+            panic!("a record's fields are an object");
+        };
+        Arc::new(Self {
+            values: std::sync::Mutex::new(values),
+            writes: std::sync::Mutex::new(Vec::new()),
+            door_refuses_the_chat,
+        })
+    }
+
+    fn field(entry: &Entry) -> String {
+        match &entry.store {
+            Store::Record { field, .. } => field.clone(),
+            _ => panic!("{} is not a record", entry.id),
+        }
+    }
+
+    fn value(&self, field: &str) -> Value {
+        self.values
+            .lock()
+            .unwrap()
+            .get(field)
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    fn writes(&self) -> Vec<(String, Value, bool)> {
+        self.writes.lock().unwrap().clone()
+    }
+}
+
+#[async_trait::async_trait]
+impl RecordStore for FakeRecord {
+    async fn read(&self, entry: &Entry) -> Result<Value, String> {
+        Ok(self.value(&Self::field(entry)))
+    }
+
+    async fn write(&self, entry: &Entry, value: &Value, standing: Standing) -> Result<(), String> {
+        if self.door_refuses_the_chat && !standing.is_person() {
+            return Err("The door refuses a chat's own request.".into());
+        }
+        let field = Self::field(entry);
+        self.values
+            .lock()
+            .unwrap()
+            .insert(field.clone(), value.clone());
+        self.writes
+            .lock()
+            .unwrap()
+            .push((field, value.clone(), standing.is_person()));
+        Ok(())
+    }
+
+    async fn door_asks_person(&self, _entry: &Entry, _from: &Value, _to: &Value) -> bool {
+        self.door_refuses_the_chat
+    }
+}
+
+/// A record's change goes through its store with the chat's standing, is journaled and
+/// announced once like any other, and the tool row's Undo puts it back through the same store
+/// with the person's.
+#[tokio::test]
+async fn a_record_change_is_journaled_announced_and_undone() {
+    let fx = fixture();
+    let store = FakeRecord::new(
+        json!({ "agent_writes": "add", "learn_from_chats": true }),
+        false,
+    );
+    let host = fx.host.with_record("dictionary", store.clone());
+    let chat = session();
+    let before = fx.catalog.revision();
+
+    // "Wait for my review" is the tighter way: direct, with the chat's own standing.
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("dictionary.agent_terms", json!("suggest"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let change = outcome.applied[0].clone();
+    assert_eq!(change.approved, Approved::None);
+    assert_eq!(store.value("agent_writes"), json!("suggest"));
+    assert_eq!(
+        store.writes(),
+        vec![("agent_writes".to_string(), json!("suggest"), false)]
+    );
+    assert_eq!(fx.journal.find(&change.change_id).as_ref(), Some(&change));
+    let delta = fx.catalog.since(before);
+    assert_eq!(delta.changes.len(), 1);
+    assert_eq!(delta.changes[0].reason, CatalogChangeReason::Settings);
+    assert_eq!(delta.changes[0].settings.len(), 1);
+    assert_eq!(delta.changes[0].settings[0].id, "dictionary.agent_terms");
+
+    // Back to "Add without asking" loosens: the person's click on the tool row approves it.
+    let between = fx.catalog.revision();
+    let undone = host
+        .undo(
+            &chat,
+            &change.change_id,
+            UndoBy::ToolRow(PersonApproved::for_test()),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        undone.entry.undoes.as_deref(),
+        Some(change.change_id.as_str())
+    );
+    assert_eq!(undone.entry.approved, Approved::ToolRow);
+    assert_eq!(store.value("agent_writes"), json!("add"));
+    assert_eq!(
+        store.writes().last(),
+        Some(&("agent_writes".to_string(), json!("add"), true))
+    );
+    let delta = fx.catalog.since(between);
+    assert_eq!(delta.changes.len(), 1);
+    assert_eq!(delta.changes[0].settings[0].id, "dictionary.agent_terms");
+}
+
+/// Where a record's own door refuses every request a chat makes on its own (the dictionary on
+/// a daemon that holds a user-action key), a change its registry rule calls direct asks the
+/// person on a card, and is written with the person's standing. With no card possible it is
+/// refused before the store is asked to write.
+#[tokio::test]
+async fn a_record_door_that_refuses_the_chat_turns_a_direct_change_into_a_card() {
+    let fx = fixture();
+    let store = FakeRecord::new(
+        json!({ "agent_writes": "add", "learn_from_chats": true }),
+        true,
+    );
+    let host = fx.host.with_record("dictionary", store.clone());
+    let chat = session();
+    let changes = [ask("dictionary.learn_from_chats", json!(false))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(outcome.applied[0].approved, Approved::Card);
+    assert_eq!(
+        store.writes(),
+        vec![("learn_from_chats".to_string(), json!(false), true)]
+    );
+
+    let host = host.with_cards(false);
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("dictionary.agent_terms", json!("suggest"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert_eq!(store.value("agent_writes"), json!("add"));
+    assert_eq!(store.writes().len(), 1);
+}

@@ -11,10 +11,10 @@
 //! [`search`], [`render`] and [`effective`] answer what the model asks. The write path builds
 //! on them: [`policy`] decides how a change may happen (`tier_for`), [`standing`] says who is
 //! behind it, [`approval`] builds and parks the card, [`write_gate`] holds the gates a
-//! configuration write passes (which `/config/upsert`, `/config/remove` and a chat's write all
-//! ask), [`appliers`] write through each owner's own function, [`journal`] records what a chat
-//! changed for Undo, and [`host`] runs one call end to end. [`watch`] tells an open window when
-//! `config.yaml` moved under it.
+//! configuration write passes (which the configuration routes and a chat's write all ask),
+//! [`appliers`] write through each owner's own function, [`records`] reaches the two privacy
+//! records through theirs, [`journal`] records what a chat changed for Undo, and [`host`] runs
+//! one call end to end. [`watch`] tells an open window when `config.yaml` moved under it.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
@@ -26,6 +26,7 @@ pub mod from_environment;
 pub mod host;
 pub mod journal;
 pub mod policy;
+pub mod records;
 pub mod registry;
 pub mod render;
 pub mod search;

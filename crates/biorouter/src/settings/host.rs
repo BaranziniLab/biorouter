@@ -50,6 +50,14 @@ pub trait RecordStore: Send + Sync {
     async fn read(&self, entry: &Entry) -> Result<Value, String>;
     /// Write it. Refuses with the door's own sentence when `standing` does not pass its gate.
     async fn write(&self, entry: &Entry, value: &Value, standing: Standing) -> Result<(), String>;
+    /// Whether this record's own door, asked now, would refuse the chat's own standing
+    /// ([`Standing::Agent`]) the move from `from` to `to`. When it would, the tier rule asks a
+    /// card for a move its registry rule calls direct ([`Process::door_asks_person`]), so the
+    /// chat is never weaker than the door and never offered a direct change the door refuses.
+    /// Asked before the decision, so it reads the door's state, never a value.
+    async fn door_asks_person(&self, _entry: &Entry, _from: &Value, _to: &Value) -> bool {
+        false
+    }
 }
 
 /// The calling chat's own state (`this_chat.*`).
@@ -89,6 +97,9 @@ pub fn managed_lock(lock: Lock, key: Option<&str>) -> bool {
         Lock::ManagedPermissions => key.is_some_and(|tool| policy.permission_for(tool).is_some()),
         Lock::ManagedDictation => policy.dictation().managed,
         Lock::HostManaged => false,
+        // The managed policy's `allow_project_hooks` wins over the person's switch whichever
+        // way it points.
+        Lock::ManagedHooks => policy.project_hooks_override().is_some(),
     }
 }
 
@@ -381,6 +392,23 @@ impl SettingsHost {
         self
     }
 
+    /// The two privacy records, whose owners live in this crate: the master switch
+    /// (`privacy.tiers`) and the cross-institution mixing policy (`privacy.mixing`), each
+    /// written through its owner behind the configuration routes' chain
+    /// ([`super::records`]). Over this host's configuration, so call it after
+    /// [`Self::with_config`].
+    pub fn with_privacy_records(self) -> Self {
+        let config = self.config;
+        self.with_record(
+            super::records::PRIVACY_MASTER_SWITCH,
+            Arc::new(super::records::PrivacySwitchRecord::new(config)),
+        )
+        .with_record(
+            super::records::PRIVACY_MIXING,
+            Arc::new(super::records::MixingRecord::new(config)),
+        )
+    }
+
     pub fn with_chats(mut self, chats: Arc<dyn ChatStore>) -> Self {
         self.stores.chat = true;
         self.chats = Some(chats);
@@ -414,29 +442,37 @@ impl SettingsHost {
             .unwrap_or(BioRouterMode::Auto)
     }
 
-    fn decide(
+    async fn decide(
         &self,
         entry: &Entry,
         key: Option<&str>,
         from: &Value,
         to: &Value,
-        offered_tool: &dyn Fn(&str) -> bool,
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
     ) -> Decision {
         self.decide_with_cards(entry, key, from, to, offered_tool, self.cards_now())
+            .await
     }
 
     /// [`Self::decide`] with `cards` saying whether a card tier can be met here. The tool
     /// row's Undo passes `true`: there the person's click is the approval, or, on a page that
     /// cannot prove a click, the card tier is refused with the row's own sentence.
-    fn decide_with_cards(
+    async fn decide_with_cards(
         &self,
         entry: &Entry,
         key: Option<&str>,
         from: &Value,
         to: &Value,
-        offered_tool: &dyn Fn(&str) -> bool,
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
         cards: bool,
     ) -> Decision {
+        let door_asks_person = match &entry.store {
+            Store::Record { record, .. } => match self.records.get(record) {
+                Some(store) => store.door_asks_person(entry, from, to).await,
+                None => false,
+            },
+            _ => false,
+        };
         let shadow = |key: &str| Config::env_shadow(key);
         let surroundings = self.surroundings.clone();
         let locked = move |lock: Lock, key: Option<&str>| surroundings.locked(lock, key);
@@ -449,6 +485,7 @@ impl SettingsHost {
             offered_tool,
             shadow: &shadow,
             locked: &locked,
+            door_asks_person,
         };
         tier_for(self.registry, entry, key, from, to, &process)
     }
@@ -501,6 +538,7 @@ impl SettingsHost {
                 to,
                 &self.catalog,
             )
+            .await
             .map(|()| None),
             Store::ExtensionDefault { .. } => appliers::apply_extension_default(
                 entry,
@@ -618,7 +656,9 @@ impl SettingsHost {
                     continue;
                 }
             };
-            let decision = self.decide(entry, key.as_deref(), &from, &to, offered_tool);
+            let decision = self
+                .decide(entry, key.as_deref(), &from, &to, offered_tool)
+                .await;
             plans.push(Planned {
                 entry,
                 key,
@@ -858,8 +898,9 @@ impl SettingsHost {
             UndoBy::Chat => self.cards_now(),
             UndoBy::ToolRow(_) | UndoBy::ToolRowWithoutProof => true,
         };
-        let decision =
-            self.decide_with_cards(entry, key, &live, &original.before, &|_| false, cards);
+        let decision = self
+            .decide_with_cards(entry, key, &live, &original.before, &|_| false, cards)
+            .await;
         let plan = Planned {
             entry,
             key: original.key.clone(),

@@ -13,40 +13,113 @@
 //! Values cross this module as Settings shows them (a percent as 80); [`stored`] turns one into
 //! what the owner stores. `Value::Null` is "unset".
 
+use async_trait::async_trait;
 use serde_json::Value;
 
 use super::effective::{effective, stored};
 use super::registry::{Entry, PermissionFamily, Store, ValueType};
 use super::render::format_value;
 use super::standing::Standing;
+use super::write_gate::{config_write_refusal, ConfigChange, WriteStanding};
 use crate::catalog::{CatalogEvents, CatalogExtensionChange};
 use crate::config::permission::{PermissionLevel, PermissionManager};
 use crate::config::{Config, EnvShadow};
 
-/// The gate a `config` write passes before it lands: the chain the person's own door runs
-/// (`config_write_refusal` in the server), entered with the call's [`Standing`].
+/// The gate a `config` write passes before it lands, entered with the call's [`Standing`].
+#[async_trait]
 pub trait ConfigGate: Send + Sync {
-    /// The sentence that refuses writing `value` (as stored) to `key`, or `None`.
-    fn refusal(&self, key: &str, value: &Value, standing: Standing) -> Option<String>;
+    /// The sentence that refuses writing `value` (as stored; `Null` removes the key) to `key`
+    /// in `config`, or `None`.
+    async fn refusal(
+        &self,
+        config: &Config,
+        key: &str,
+        value: &Value,
+        standing: Standing,
+    ) -> Option<String>;
 }
 
-/// The gate a host that holds no server routes uses: the keys no settings write may touch.
-/// The tier rule already sends them to the person; this refuses them again at the write.
+/// What [`CoreConfigGate`] says: a capability or destination key is the person's, on the
+/// Models page.
+pub const MODELS_KEY_REFUSAL: &str =
+    "Only you can change this, in Settings > Models; nothing changed.";
+
+/// The gate a host with no daemon around it uses: the keys no settings write may touch. The
+/// tier rule already sends them to the person; this refuses them again at the write.
 pub struct CoreConfigGate;
 
+#[async_trait]
 impl ConfigGate for CoreConfigGate {
-    fn refusal(&self, key: &str, _value: &Value, _standing: Standing) -> Option<String> {
-        (crate::privacy::is_capability_key(key)
-            || crate::providers::destination_keys::is_destination_key(key))
-        .then(|| "Only you can change this, in Settings > Models; nothing changed.".to_string())
+    async fn refusal(
+        &self,
+        _config: &Config,
+        key: &str,
+        _value: &Value,
+        _standing: Standing,
+    ) -> Option<String> {
+        core_refusal(key)
     }
 }
 
-/// Whether two values are the same setting value: numbers compare as numbers, so 70 and 70.0
-/// are one percent.
+fn core_refusal(key: &str) -> Option<String> {
+    (crate::privacy::is_capability_key(key)
+        || crate::providers::destination_keys::is_destination_key(key))
+    .then(|| MODELS_KEY_REFUSAL.to_string())
+}
+
+/// The gate the daemon's host installs (agent settings S3, Part B): [`CoreConfigGate`]'s floor,
+/// then the whole chain the configuration routes ask ([`config_write_refusal`]), in their order
+/// and with their sentences, entered with the [`WriteStanding`] the call's [`Standing`] gives.
+/// A chat's `config` write is therefore refused wherever the person's own door would refuse a
+/// caller holding only the daemon secret, and an approved card passes where the person's own
+/// request passes.
+pub struct RouteConfigGate;
+
+#[async_trait]
+impl ConfigGate for RouteConfigGate {
+    async fn refusal(
+        &self,
+        config: &Config,
+        key: &str,
+        value: &Value,
+        standing: Standing,
+    ) -> Option<String> {
+        if let Some(refused) = core_refusal(key) {
+            return Some(refused);
+        }
+        let write_as = WriteStanding::from_settings(standing);
+        // A settings write stores an ordinary value: never into the credential store, and
+        // never with the master switch's typed phrase (the switch is a record, not a key).
+        let change = match value {
+            Value::Null => ConfigChange::Remove { is_secret: false },
+            value => ConfigChange::Write {
+                value,
+                is_secret: false,
+                confirm: None,
+            },
+        };
+        config_write_refusal(config, key, change, &write_as)
+            .await
+            .map(|refused| refused.message)
+    }
+}
+
+/// Whether two values are the same setting value: numbers compare as numbers at any depth, so
+/// 70 and 70.0 are one percent and `{"dollars": 5}` is `{"dollars": 5.0}`.
 pub fn same(a: &Value, b: &Value) -> bool {
-    match (a.as_f64(), b.as_f64()) {
-        (Some(x), Some(y)) if a.is_number() && b.is_number() => (x - y).abs() < 1e-9,
+    match (a, b) {
+        (Value::Number(_), Value::Number(_)) => match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() < 1e-9,
+            _ => a == b,
+        },
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, value)| y.get(key).is_some_and(|other| same(value, other)))
+        }
         _ => a == b,
     }
 }
@@ -119,7 +192,7 @@ fn stored_in_file(config: &Config, key: &str) -> Option<Value> {
 }
 
 /// Write a `config` setting. `expected` is the value the decision was made against.
-pub fn apply_config(
+pub async fn apply_config(
     entry: &Entry,
     config: &Config,
     gate: &dyn ConfigGate,
@@ -139,7 +212,7 @@ pub fn apply_config(
         return Err(moved(entry, &now));
     }
     let value = stored(entry, to.clone());
-    if let Some(refusal) = gate.refusal(key, &value, standing) {
+    if let Some(refusal) = gate.refusal(config, key, &value, standing).await {
         return Err(refusal);
     }
     let written = if value.is_null() {
@@ -328,16 +401,23 @@ mod tests {
     }
 
     struct Refuse;
+    #[async_trait]
     impl ConfigGate for Refuse {
-        fn refusal(&self, key: &str, _value: &Value, standing: Standing) -> Option<String> {
+        async fn refusal(
+            &self,
+            _config: &Config,
+            key: &str,
+            _value: &Value,
+            standing: Standing,
+        ) -> Option<String> {
             (!standing.is_person()).then(|| format!("{key} needs the person"))
         }
     }
 
     /// The config applier writes, reports the source, refuses a moved value, refuses what its
     /// gate refuses, and keeps the watcher's snapshot current.
-    #[test]
-    fn the_config_applier_writes_once_and_refuses_a_moved_value() {
+    #[tokio::test]
+    async fn the_config_applier_writes_once_and_refuses_a_moved_value() {
         let dir = tempfile::tempdir().unwrap();
         let config = config_in(dir.path());
         let entry = registry().entry("approvals.max_turns").unwrap();
@@ -355,6 +435,7 @@ mod tests {
             &json!(40),
             &catalog,
         )
+        .await
         .unwrap();
         assert_eq!(config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(), 40);
         // The snapshot already holds the write, so the watcher stays quiet.
@@ -372,6 +453,7 @@ mod tests {
             &json!(10),
             &catalog,
         )
+        .await
         .unwrap_err();
         assert_eq!(error, "It changed while waiting (now 40); nothing changed.");
 
@@ -385,6 +467,7 @@ mod tests {
             &json!(10),
             &catalog,
         )
+        .await
         .unwrap_err();
         assert_eq!(refused, "BIOROUTER_MAX_TURNS needs the person");
         apply_config(
@@ -396,13 +479,14 @@ mod tests {
             &json!(10),
             &catalog,
         )
+        .await
         .unwrap();
         assert_eq!(config_value(entry, &config), json!(10));
     }
 
     /// A percent is written as its owner stores it and read back as Settings shows it.
-    #[test]
-    fn a_percent_round_trips() {
+    #[tokio::test]
+    async fn a_percent_round_trips() {
         let dir = tempfile::tempdir().unwrap();
         let config = config_in(dir.path());
         let entry = registry()
@@ -432,6 +516,7 @@ mod tests {
             &json!(70),
             &CatalogEvents::default(),
         )
+        .await
         .unwrap();
         let raw: f64 = config.get_param(key).unwrap();
         assert!((raw - 0.7).abs() < 1e-9, "{raw}");
@@ -623,14 +708,75 @@ mod tests {
     }
 
     /// The core gate refuses the keys a chat never writes, whoever stands behind the write.
-    #[test]
-    fn the_core_gate_keeps_capability_and_destination_keys() {
+    #[tokio::test]
+    async fn the_core_gate_keeps_capability_and_destination_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config_in(dir.path());
         assert!(CoreConfigGate
-            .refusal("BIOROUTER_PROVIDER", &json!("x"), Standing::Agent)
+            .refusal(&config, "BIOROUTER_PROVIDER", &json!("x"), Standing::Agent)
+            .await
             .is_some());
         assert!(CoreConfigGate
-            .refusal("BIOROUTER_MAX_TURNS", &json!(3), Standing::Agent)
+            .refusal(&config, "BIOROUTER_MAX_TURNS", &json!(3), Standing::Agent)
+            .await
             .is_none());
+    }
+
+    /// The daemon's gate runs the configuration routes' chain: the chat's own request is
+    /// refused where the route refuses a caller holding only the daemon secret, with the
+    /// route's sentence, and the same request approved on a card passes where the person's
+    /// own request from the app passes.
+    #[tokio::test]
+    async fn the_route_gate_answers_as_the_routes_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config_in(dir.path());
+        let person = Standing::PersonApproved(PersonApproved::for_test());
+        // A capability key: refused whoever asks (the person sets it on the Models page).
+        for standing in [Standing::Agent, person] {
+            assert_eq!(
+                RouteConfigGate
+                    .refusal(&config, "BIOROUTER_PROVIDER", &json!("openai"), standing)
+                    .await
+                    .as_deref(),
+                Some(MODELS_KEY_REFUSAL)
+            );
+        }
+        // The usage limits: the route's sentence for the chat, nothing for the person.
+        let limits = json!({ "monthly_dollar_limit": 5 });
+        assert_eq!(
+            RouteConfigGate
+                .refusal(&config, "usage", &limits, Standing::Agent)
+                .await
+                .as_deref(),
+            Some(super::super::write_gate::USAGE_LIMITS_NEED_USER)
+        );
+        assert_eq!(
+            RouteConfigGate
+                .refusal(&config, "usage", &limits, person)
+                .await,
+            None
+        );
+        // A value of the wrong shape is the route's own refusal, for anyone.
+        assert!(RouteConfigGate
+            .refusal(&config, "BIOROUTER_MAX_TURNS", &json!("many"), person)
+            .await
+            .is_some());
+        assert_eq!(
+            RouteConfigGate
+                .refusal(&config, "BIOROUTER_MAX_TURNS", &json!(3), Standing::Agent)
+                .await,
+            None
+        );
+        // Removing the master switch is refused at its door, for anyone.
+        assert!(RouteConfigGate
+            .refusal(
+                &config,
+                crate::privacy::PRIVACY_TIERS_CONFIG_KEY,
+                &Value::Null,
+                person
+            )
+            .await
+            .is_some());
     }
 
     #[test]
@@ -638,5 +784,13 @@ mod tests {
         assert!(same(&json!(70), &json!(70.0)));
         assert!(!same(&json!(70), &json!("70")));
         assert!(same(&Value::Null, &Value::Null));
+        // At any depth: a limit read back as a float is the limit written as an integer.
+        assert!(same(&json!({ "dollars": 5 }), &json!({ "dollars": 5.0 })));
+        assert!(!same(&json!({ "dollars": 5 }), &json!({ "tokens": 5 })));
+        assert!(!same(
+            &json!({ "dollars": 5 }),
+            &json!({ "dollars": 5, "tokens": 1 })
+        ));
+        assert!(same(&json!([1, { "a": 2 }]), &json!([1.0, { "a": 2.0 }])));
     }
 }

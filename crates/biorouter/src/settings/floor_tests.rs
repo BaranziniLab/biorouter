@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::appliers::{
     apply_config, apply_extension_default, apply_permission, config_value, extension_default_value,
-    permission_value, same, store_refusal, ConfigGate, CoreConfigGate,
+    permission_value, same, store_refusal, ConfigGate, CoreConfigGate, RouteConfigGate,
 };
 use super::effective::{effective, stored};
 use super::host::{ChangeAsked, SettingsHost};
@@ -93,22 +93,26 @@ fn daemon_config_entries() -> impl Iterator<Item = (&'static Entry, &'static str
         .filter_map(|entry| config_key(entry).map(|key| (entry, key)))
 }
 
-/// Census 3. No settings write reaches a capability or destination key: the gate refuses it
+/// Census 3. No settings write reaches a capability or destination key: both gates refuse it
 /// for the agent and for an approved card alike (the person sets those on the Models page),
 /// and no tier ever makes one direct.
-#[test]
-fn capability_and_destination_keys_are_never_written_by_settings() {
+#[tokio::test]
+async fn capability_and_destination_keys_are_never_written_by_settings() {
+    let (_gate_dir, gate_config) = temp_config();
+    let gates: [&dyn ConfigGate; 2] = [&CoreConfigGate, &RouteConfigGate];
     for key in crate::privacy::CAPABILITY_CONFIG_KEYS {
         for standing in [
             Standing::Agent,
             Standing::PersonApproved(PersonApproved::for_test()),
         ] {
-            assert!(
-                CoreConfigGate
-                    .refusal(key, &json!("anything"), standing)
-                    .is_some(),
-                "{key} passed the settings gate"
-            );
+            for gate in gates {
+                assert!(
+                    gate.refusal(gate_config, key, &json!("anything"), standing)
+                        .await
+                        .is_some(),
+                    "{key} passed the settings gate"
+                );
+            }
         }
     }
     let stores = test_support::everything();
@@ -125,20 +129,15 @@ fn capability_and_destination_keys_are_never_written_by_settings() {
             let from = config_value(entry, config);
             let decision = tier_for(registry(), entry, None, &from, &to, &process);
             assert_ne!(decision.tier, Tier::Direct, "{} is direct", entry.id);
-            assert!(
-                apply_config(
-                    entry,
-                    config,
-                    &CoreConfigGate,
-                    Standing::Agent,
-                    &from,
-                    &to,
-                    &catalog
-                )
-                .is_err(),
-                "{} was written",
-                entry.id
-            );
+            for gate in gates {
+                assert!(
+                    apply_config(entry, config, gate, Standing::Agent, &from, &to, &catalog)
+                        .await
+                        .is_err(),
+                    "{} was written",
+                    entry.id
+                );
+            }
             assert!(
                 !config.all_values().unwrap().contains_key(key),
                 "{} reached config.yaml",
@@ -150,9 +149,13 @@ fn capability_and_destination_keys_are_never_written_by_settings() {
 
 /// Census 4. For every daemon `config` entry and every pair of its values whose tier is
 /// direct, the write gate, entered with the agent's standing, refuses nothing: the registry
-/// never claims "direct" for a write its door would refuse.
-#[test]
-fn the_door_floor_holds() {
+/// never claims "direct" for a write its door would refuse. Asked of both gates: the core one
+/// and the daemon's, which runs the configuration routes' whole refusal chain against a
+/// configuration that holds `from`, as the route would see it. The tier is asked of the value
+/// the host reads from that configuration (an unset key reads as its default), because that is
+/// the value a chat's change is decided against.
+#[tokio::test]
+async fn the_door_floor_holds() {
     let stores = test_support::everything();
     let process = test_support::process(&stores);
     let mut direct_pairs = 0;
@@ -161,18 +164,28 @@ fn the_door_floor_holds() {
         let mut froms = values.clone();
         froms.push(Value::Null);
         for from in &froms {
+            let (_dir, config) = temp_config();
+            if !from.is_null() {
+                config
+                    .set_param(key, stored(entry, from.clone()))
+                    .unwrap_or_else(|error| panic!("{} holds {from}: {error}", entry.id));
+            }
+            let live = config_value(entry, config);
             for to in &values {
-                if tier_for(registry(), entry, None, from, to, &process).tier != Tier::Direct {
+                if tier_for(registry(), entry, None, &live, to, &process).tier != Tier::Direct {
                     continue;
                 }
                 direct_pairs += 1;
-                let refusal =
-                    CoreConfigGate.refusal(key, &stored(entry, to.clone()), Standing::Agent);
-                assert!(
-                    refusal.is_none(),
-                    "{} {from} to {to} is direct, and the gate refuses it: {refusal:?}",
-                    entry.id
-                );
+                let written = stored(entry, to.clone());
+                let gates: [&dyn ConfigGate; 2] = [&CoreConfigGate, &RouteConfigGate];
+                for gate in gates {
+                    let refusal = gate.refusal(config, key, &written, Standing::Agent).await;
+                    assert!(
+                        refusal.is_none(),
+                        "{} {from} to {to} is direct, and the gate refuses it: {refusal:?}",
+                        entry.id
+                    );
+                }
             }
         }
     }
@@ -219,6 +232,7 @@ async fn every_entry_round_trips() {
                 &to,
                 &catalog,
             )
+            .await
             .unwrap_or_else(|refusal| panic!("{} to {to}: {refusal}", entry.id));
             let shown = effective(entry, config).value.unwrap_or(Value::Null);
             let wanted = if to.is_null() {
@@ -362,7 +376,8 @@ fn every_permission_level_round_trips() {
 
 /// Census 10, the first half: nothing in the settings write path calls the HTTP upsert route or
 /// its handler. Settings writes through the owners' own functions behind the host's gate, so a
-/// route added to `/config/upsert` later cannot be reached around.
+/// route added to the upsert route later cannot be reached around. Comments may name the
+/// route (the write gate's say which route its checks came from); code may not.
 #[test]
 fn settings_never_calls_the_http_upsert() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -389,8 +404,18 @@ fn settings_never_calls_the_http_upsert() {
             continue;
         }
         let source = std::fs::read_to_string(&file).unwrap();
-        for word in forbidden {
-            assert!(!source.contains(word), "{} names {word}", file.display());
+        for (number, line) in source.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for word in forbidden {
+                assert!(
+                    !line.contains(word),
+                    "{}:{} names {word}",
+                    file.display(),
+                    number + 1
+                );
+            }
         }
     }
 }

@@ -15,7 +15,9 @@
 //! 4. the door needs more than a click (the person's own rule, class D, an act, a capability
 //!    or destination key);
 //! 5. to 7. the entry's own rule and the direction of the change ([`Entry::static_tier`]),
-//!    with the per-tool permission rule for an unset level;
+//!    with the per-tool permission rule for an unset level, and a direct change of a record
+//!    whose own door would refuse the chat this move asking a card instead (step 6, "in each
+//!    direction the door gates": [`Process::door_asks_person`]);
 //! 8. ACP: cosmetic changes and tightening only;
 //! 9. everything else is direct.
 //!
@@ -96,6 +98,12 @@ pub struct Process<'a> {
     pub shadow: &'a dyn Fn(&str) -> Option<EnvShadow>,
     /// Whether an administrator's lock holds this entry (for a keyed family, this key).
     pub locked: &'a dyn Fn(Lock, Option<&str>) -> bool,
+    /// Whether the record's own door, asked now, would refuse the chat's own standing this
+    /// move (`RecordStore::door_asks_person`). The dictionary and the dictation history ask
+    /// the user-action proof for every write on a daemon that holds a key and only for a raise
+    /// on one that holds none, so a lowering their registry rule calls direct is a card where
+    /// their door gates it. `false` for every other store.
+    pub door_asks_person: bool,
 }
 
 /// How a change is approved, and the sentence that says why when it is not applied here.
@@ -211,6 +219,12 @@ pub fn tier_for(
     let tier = match (&entry.store, from.is_null() || to.is_null()) {
         (Store::Permission { .. }, true) => permission_tier(entry, from, to, process.mode),
         _ => entry.static_tier(from, to),
+    };
+    // Step 6 again, for a door whose answer depends on the daemon: a chat is never weaker than
+    // its door, so a move the door gates is a card here too.
+    let tier = match (tier, &entry.store) {
+        (Tier::Direct, Store::Record { .. }) if process.door_asks_person => Tier::Card,
+        (tier, _) => tier,
     };
     match tier {
         Tier::Card | Tier::CardAndOsAuth => return card_here(tier, process, place),
@@ -341,6 +355,7 @@ pub(crate) mod test_support {
             offered_tool: &|_| true,
             shadow: &|_| None,
             locked: &|_, _| false,
+            door_asks_person: false,
         }
     }
 }
@@ -646,6 +661,47 @@ mod tests {
                 &acp
             ),
             Tier::Refused
+        );
+    }
+
+    /// Step 6 for a record whose door gates a lowering too (the dictionary and the dictation
+    /// history on a daemon that holds a key): the direct lowering asks a card, a raise stays a
+    /// card, and where no card can be shown the lowering is refused before any card.
+    #[test]
+    fn a_record_door_that_gates_a_lowering_turns_it_into_a_card() {
+        let stores = everything();
+        let mut gated = process(&stores);
+        gated.door_asks_person = true;
+        for (id, from, to) in [
+            ("dictionary.learn_from_chats", json!(true), json!(false)),
+            ("dictionary.agent_terms", json!("add"), json!("suggest")),
+            ("dictation.history", json!(true), json!(false)),
+            ("dictation.public_by_default", json!(true), json!(false)),
+        ] {
+            assert_eq!(tier(id, from.clone(), to.clone()), Tier::Direct, "{id}");
+            assert_eq!(
+                tier_with(id, None, from.clone(), to.clone(), &gated),
+                Tier::Card,
+                "{id}"
+            );
+            assert_eq!(
+                tier_with(id, None, to.clone(), from.clone(), &gated),
+                Tier::Card,
+                "{id} raised"
+            );
+            let mut keyless = process(&stores);
+            keyless.door_asks_person = true;
+            keyless.cards = false;
+            assert_eq!(
+                tier_with(id, None, from, to, &keyless),
+                Tier::Refused,
+                "{id}"
+            );
+        }
+        // A config entry never asks its door this way: its gate is the configuration chain.
+        assert_eq!(
+            tier_with("approvals.max_turns", None, json!(40), json!(10), &gated),
+            Tier::Direct
         );
     }
 

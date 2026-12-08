@@ -17,6 +17,7 @@
 
 use serde_json::Value;
 
+use super::standing::Standing;
 use crate::config::Config;
 use crate::model_setup::destinations::{
     declared_defaults, leaves_destination_unchanged, DestinationChange,
@@ -47,9 +48,17 @@ pub enum RefusalReader {
 /// the mixing policy and the master switch's record ask this), and whether it carried the
 /// proof the provider choices ask for, with who a refusal is written for when it did not (the
 /// capability and destination keys ask this; SD-18 adds the person in a `biorouter serve`
-/// page). The fields are private and there is no `Default`, so the one way to make one is
-/// [`WriteStanding::from_request_proofs`], which `privacy_guard_wiring` pins to the daemon's
-/// own reading of a request.
+/// page). The fields are private and there is no `Default`, so there are two ways to make
+/// one, both pinned by `privacy_guard_wiring`:
+///
+/// * [`WriteStanding::from_request_proofs`], the daemon's own reading of a request. It stays
+///   `pub` because its one caller, `biorouter_server::auth::write_standing`, is in another
+///   crate, and Rust has no visibility between `pub(crate)` and `pub`; the census is what
+///   holds it to that caller.
+/// * [`WriteStanding::from_settings`], a settings change's [`Standing`] (agent settings S3).
+///   It takes nothing but the standing, so it can give a person's proof only to a
+///   [`Standing::PersonApproved`], whose token `person_approved_is_minted_only_where_the_design_says`
+///   pins; the standing is the seal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteStanding {
     user_action: bool,
@@ -68,6 +77,24 @@ impl WriteStanding {
         Self {
             user_action,
             provider_choice_refused_for,
+        }
+    }
+
+    /// The standing a settings change carries to its owners' gates (agent settings S3): the
+    /// chat's own request is a caller holding only the daemon secret on a daemon that holds a
+    /// key (no proof, and a provider-choice refusal written for a model), and a change the
+    /// person approved on a card, or by clicking the tool row's Undo, carries both proofs, as
+    /// the person's own request from the app does.
+    pub fn from_settings(standing: Standing) -> Self {
+        match standing {
+            Standing::Agent => Self {
+                user_action: false,
+                provider_choice_refused_for: Some(RefusalReader::Agent),
+            },
+            Standing::PersonApproved(_) => Self {
+                user_action: true,
+                provider_choice_refused_for: None,
+            },
         }
     }
 
