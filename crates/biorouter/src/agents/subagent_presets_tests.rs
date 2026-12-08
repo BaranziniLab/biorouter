@@ -1181,27 +1181,6 @@ fn no_tools_accepts_an_empty_extensions_list() {
     assert!(spawn_preset_refusal(&params, &[bundled("chatrecall")]).is_none());
 }
 
-/// The coding-agent bridge's pre-spawn check matches a name the way
-/// `extensions` narrows, by key or by the label a person sees, so a child is
-/// not refused an extension it holds for being named by its label; one it
-/// does not hold is still refused.
-#[test]
-fn a_bridged_spawn_accepts_an_extension_it_holds_named_by_its_label() {
-    let available = vec![bundled("webdocuments"), bundled("computercontroller")];
-    assert!(unsupported_bridged_extension_names(
-        &json!({ "extensions": ["Web & Documents", "Biorouter Copilot"] }),
-        &available
-    )
-    .is_empty());
-    assert_eq!(
-        unsupported_bridged_extension_names(
-            &json!({ "extensions": ["Web & Documents", "Developer"] }),
-            &available[..1]
-        ),
-        ["Developer"]
-    );
-}
-
 /// `only_extensions` with `add_skills` passes the preset check once Skills is
 /// one of the named extensions, by label or by key.
 #[test]

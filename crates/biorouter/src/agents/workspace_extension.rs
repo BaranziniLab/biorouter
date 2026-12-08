@@ -2817,8 +2817,8 @@ impl WorkspaceClient {
     /// session id, so one conversation cannot saturate the daemon's turn locks
     /// while independent conversations keep their own budgets.
     fn injected_turn_cap() -> usize {
-        std::env::var("BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS")
-            .ok()
+        crate::config::Config::global()
+            .get_param_text("BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS")
             .and_then(|v| v.parse().ok())
             .filter(|&n: &usize| n > 0)
             .unwrap_or(4)

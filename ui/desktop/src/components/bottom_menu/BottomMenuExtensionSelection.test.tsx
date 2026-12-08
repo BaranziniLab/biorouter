@@ -106,6 +106,14 @@ vi.mock('../ConfigContext', () => ({
         description: 'Agent drafter capability',
         enabled: false,
       },
+      // The daemon lists Model setup's own entry unless an extension of the person's holds
+      // its key, so a configuration without it is one where theirs does.
+      {
+        type: 'platform',
+        name: 'models',
+        description: 'Model setup capability',
+        enabled: true,
+      },
       {
         type: 'stdio',
         name: 'example',
@@ -992,9 +1000,12 @@ describe('BottomMenuExtensionSelection', () => {
       fireEvent.click(disclosure());
       field.focus();
 
-      // End: the last row that can be switched. Rows with nothing to add from are
-      // disabled, so the highlight passes them by: here that is Chat Recall.
+      // End: the last row that can be switched, Model setup. Rows with nothing to add from
+      // are disabled, so the highlight passes them by: one up from Model setup is Chat Recall.
       fireEvent.keyDown(field, { key: 'End' });
+      const setup = screen.getByRole('option', { name: 'Model setup' });
+      await waitFor(() => expect(field).toHaveAttribute('aria-activedescendant', setup.id));
+      fireEvent.keyDown(field, { key: 'ArrowUp' });
       const recall = screen.getByRole('option', { name: 'Chat Recall' });
       await waitFor(() => expect(field).toHaveAttribute('aria-activedescendant', recall.id));
       fireEvent.keyDown(field, { key: 'Enter' });

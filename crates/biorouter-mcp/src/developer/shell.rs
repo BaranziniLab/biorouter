@@ -4,6 +4,7 @@ pub use biorouter_sandbox::console::{no_console_window, no_console_window_std};
 pub use biorouter_sandbox::environment::{
     is_daemon_private_env_key, strip_daemon_private_env, strip_daemon_private_env_std,
 };
+use biorouter_sandbox::host_settings::setting_text;
 use biorouter_sandbox::shell_sandbox::{
     self, SandboxMode, SandboxPolicy, SandboxReport, SandboxTier,
 };
@@ -276,12 +277,122 @@ pub(crate) fn env_flag_truthy(value: &str) -> bool {
     )
 }
 
-fn env_truthy(name: &str) -> bool {
-    env::var(name).map(|v| env_flag_truthy(&v)).unwrap_or(false)
+/// The setting that lets sandboxed shell commands reach the network.
+pub const SANDBOX_NETWORK_KEY: &str = "BIOROUTER_SHELL_SANDBOX_NETWORK";
+
+/// The shell sandbox a command runs under: its mode and whether it may reach the network.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SandboxInForce {
+    pub(crate) mode: SandboxMode,
+    pub(crate) network: bool,
 }
 
-/// Env knob for the foreground shell budget (issue #72). Seconds; `0` disables
-/// the watchdog entirely.
+/// How strict a mode is, so two can be compared.
+fn strictness(mode: SandboxMode) -> u8 {
+    match mode {
+        SandboxMode::Off => 0,
+        SandboxMode::Auto => 1,
+        SandboxMode::Strict => 2,
+    }
+}
+
+/// What `config.yaml` said about the sandbox when this process first read it.
+///
+/// The sandbox confines a model's shell, and `config.yaml` is a file the model can write: a
+/// sandboxed command whose working folder holds it, or the text editor, which runs outside the
+/// sandbox. So a value read from `config.yaml` tightens the sandbox at once, but it loosens it
+/// no further than it stood when this process first read it; a looser value applies after
+/// Biorouter restarts. (The developer server runs inside the daemon, so this process is the
+/// daemon, or one terminal session.) The environment variable, which nothing a tool writes can
+/// change for a running process, applies exactly as it is set, as it always did.
+#[derive(Debug, Default)]
+pub(crate) struct SandboxPin {
+    mode: Option<SandboxMode>,
+    network: Option<bool>,
+}
+
+impl SandboxPin {
+    /// The sandbox in force, from `read` (a setting's text, the environment first) and
+    /// `from_environment` (whether the environment holds a setting), and whether a looser
+    /// value from `config.yaml` was held back. The first read from `config.yaml` is the pin.
+    pub(crate) fn in_force(
+        &mut self,
+        read: impl Fn(&str) -> Option<String>,
+        from_environment: impl Fn(&str) -> bool,
+    ) -> (SandboxInForce, bool) {
+        let mut held_back = false;
+
+        let asked = SandboxMode::parse(read(shell_sandbox::MODE_KEY).as_deref());
+        let mode = if from_environment(shell_sandbox::MODE_KEY) {
+            asked
+        } else {
+            let pinned = *self.mode.get_or_insert(asked);
+            if strictness(asked) < strictness(pinned) {
+                held_back = true;
+                pinned
+            } else {
+                asked
+            }
+        };
+
+        let asked = read(SANDBOX_NETWORK_KEY).is_some_and(|v| env_flag_truthy(&v));
+        let network = if from_environment(SANDBOX_NETWORK_KEY) {
+            asked
+        } else {
+            let pinned = *self.network.get_or_insert(asked);
+            if asked && !pinned {
+                held_back = true;
+            }
+            asked && pinned
+        };
+
+        (SandboxInForce { mode, network }, held_back)
+    }
+}
+
+/// The shell sandbox in force in this process (see [`SandboxPin`]). The first developer
+/// server calls it when it starts, so the pin is what `config.yaml` said then.
+///
+/// The Linux backend setting is pinned at the same moment, and any later change to it in
+/// `config.yaml` waits for a restart: a backend the host cannot run would turn `auto` into no
+/// sandbox at all ([`shell_sandbox::backend_setting`]).
+pub(crate) fn sandbox_in_force() -> SandboxInForce {
+    static PIN: std::sync::Mutex<SandboxPin> = std::sync::Mutex::new(SandboxPin {
+        mode: None,
+        network: None,
+    });
+    shell_sandbox::pin_backend_setting();
+    let (in_force, held_back) = PIN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .in_force(setting_text, |key| env::var_os(key).is_some());
+    if held_back {
+        warn_looser_sandbox_held_back_once(in_force);
+    }
+    in_force
+}
+
+/// Warn (once per process) that `config.yaml` now asks for a looser sandbox than this
+/// process runs, so the change is not silent.
+fn warn_looser_sandbox_held_back_once(in_force: SandboxInForce) {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        tracing::warn!(
+            "config.yaml now asks for a looser shell sandbox than this process started with; \
+             it keeps {:?} with network {}, and the looser setting applies after Biorouter \
+             restarts",
+            in_force.mode,
+            if in_force.network {
+                "allowed"
+            } else {
+                "denied"
+            }
+        );
+    });
+}
+
+/// The setting for the foreground shell budget (issue #72), in the environment or
+/// `config.yaml`. Seconds; `0` disables the watchdog entirely.
 pub const FOREGROUND_TIMEOUT_ENV: &str = "BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS";
 
 /// Default wall-clock budget for a **foreground** shell command.
@@ -305,7 +416,7 @@ pub const FOREGROUND_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration:
 /// output looked identical to a hung agent.
 pub const FOREGROUND_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(15);
 
-/// Pure core of [`foreground_timeout_from_env`]: `None` (unset) keeps the
+/// Pure core of [`foreground_timeout_from_settings`]: `None` (unset) keeps the
 /// default, `Some("0")` disables the watchdog, anything unparseable keeps the
 /// default rather than silently running unbounded.
 pub(crate) fn parse_foreground_timeout(raw: Option<&str>) -> Option<std::time::Duration> {
@@ -326,11 +437,11 @@ pub(crate) fn parse_foreground_timeout(raw: Option<&str>) -> Option<std::time::D
     }
 }
 
-/// The foreground shell budget this process was started with. Read once, at
-/// `DeveloperServer` construction, so the value cannot change under a running
-/// command.
-pub fn foreground_timeout_from_env() -> Option<std::time::Duration> {
-    parse_foreground_timeout(env::var(FOREGROUND_TIMEOUT_ENV).ok().as_deref())
+/// The foreground shell budget: the environment variable when set, else the setting in
+/// `config.yaml`. Read once, at `DeveloperServer` construction, so the value cannot change
+/// under a running command.
+pub fn foreground_timeout_from_settings() -> Option<std::time::Duration> {
+    parse_foreground_timeout(setting_text(FOREGROUND_TIMEOUT_ENV).as_deref())
 }
 
 /// `1m30s`-style rendering for the durations this module reports to a human and
@@ -348,15 +459,15 @@ pub fn humanize_secs(elapsed: std::time::Duration) -> String {
 /// Build the mechanism-neutral [`SandboxPolicy`] for the shell tool: writable
 /// roots are the session working dir (the natural project root) plus the process
 /// temp dir; everything else on the filesystem is read-only; outbound network is
-/// denied unless `BIOROUTER_SHELL_SANDBOX_NETWORK` is truthy. Unchanged from
-/// BR-64.
-fn build_sandbox_policy(working_dir: Option<&std::path::Path>) -> SandboxPolicy {
+/// denied unless `network` (`BIOROUTER_SHELL_SANDBOX_NETWORK` in force, see
+/// [`sandbox_in_force`]) allows it. Unchanged from BR-64.
+fn build_sandbox_policy(working_dir: Option<&std::path::Path>, network: bool) -> SandboxPolicy {
     let mut roots = Vec::new();
     if let Some(dir) = working_dir {
         roots.push(dir.to_path_buf());
     }
     roots.push(env::temp_dir());
-    SandboxPolicy::new(roots).with_network(env_truthy("BIOROUTER_SHELL_SANDBOX_NETWORK"))
+    SandboxPolicy::new(roots).with_network(network)
 }
 
 /// Warn (once per process) that the sandbox was requested but is unavailable, so
@@ -386,7 +497,8 @@ fn shell_sandbox_wrap(
     program: &str,
     working_dir: Option<&std::path::Path>,
 ) -> Result<Option<(String, Vec<String>)>, String> {
-    let mode = SandboxMode::from_env();
+    let in_force = sandbox_in_force();
+    let mode = in_force.mode;
     if mode == SandboxMode::Off {
         return Ok(None);
     }
@@ -420,7 +532,7 @@ fn shell_sandbox_wrap(
         ));
     }
 
-    let policy = build_sandbox_policy(working_dir);
+    let policy = build_sandbox_policy(working_dir, in_force.network);
     match backend.wrap(&policy, program) {
         Ok(w) => Ok(Some((w.program, w.prefix_args))),
         Err(e) => match mode {
@@ -442,8 +554,8 @@ fn shell_sandbox_wrap(
 /// The model sees it, so it can reason about a denial instead of retrying
 /// blindly, and it is what a user screenshots in a bug report.
 pub fn shell_sandbox_status_line(working_dir: Option<&std::path::Path>) -> Option<String> {
-    let mode = SandboxMode::from_env();
-    if mode == SandboxMode::Off {
+    let in_force = sandbox_in_force();
+    if in_force.mode == SandboxMode::Off {
         return None;
     }
     let report = shell_sandbox::detect().probe();
@@ -452,7 +564,7 @@ pub fn shell_sandbox_status_line(working_dir: Option<&std::path::Path>) -> Optio
         return Some("[sandbox: none, command ran with full user authority]".to_string());
     }
 
-    let policy = build_sandbox_policy(working_dir);
+    let policy = build_sandbox_policy(working_dir, in_force.network);
     let roots: Vec<String> = policy
         .writable_roots
         .iter()
@@ -1064,6 +1176,133 @@ mod tests {
             return;
         }
         assert!(matches!(shell_sandbox_wrap("/bin/sh", None), Ok(None)));
+    }
+
+    /// A sandboxed command whose working folder holds `config.yaml`, or the text editor,
+    /// can write the shell sandbox's settings there. Read from `config.yaml`, a setting
+    /// tightens the sandbox at once but loosens it only after a restart, so the next
+    /// command cannot run outside the sandbox the person chose. The environment variable
+    /// still applies exactly as set.
+    #[test]
+    fn a_looser_sandbox_written_to_config_waits_for_a_restart() {
+        use std::cell::RefCell;
+        use std::collections::HashMap;
+
+        let file: RefCell<HashMap<&str, &str>> =
+            RefCell::new(HashMap::from([(shell_sandbox::MODE_KEY, "strict")]));
+        let read = |key: &str| file.borrow().get(key).map(|value| value.to_string());
+        let no_environment = |_: &str| false;
+        let in_force = |mode, network| SandboxInForce { mode, network };
+
+        let mut pin = SandboxPin::default();
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Strict, false), false)
+        );
+
+        // A command switches the sandbox off and lets it reach the network: the next
+        // command still runs strict, with the network denied, and the hold is reported.
+        file.borrow_mut().insert(shell_sandbox::MODE_KEY, "off");
+        file.borrow_mut().insert(SANDBOX_NETWORK_KEY, "true");
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Strict, false), true)
+        );
+        file.borrow_mut().insert(shell_sandbox::MODE_KEY, "auto");
+        assert_eq!(
+            pin.in_force(read, no_environment).0,
+            in_force(SandboxMode::Strict, false)
+        );
+
+        // The environment variable is taken as it is, as before.
+        let mode_from_environment = |key: &str| key == shell_sandbox::MODE_KEY;
+        assert_eq!(
+            pin.in_force(read, mode_from_environment).0,
+            in_force(SandboxMode::Auto, false)
+        );
+
+        // Started with no sandbox: turning it on applies at once, and turning it back
+        // off returns to where the process started.
+        let file: RefCell<HashMap<&str, &str>> = RefCell::new(HashMap::new());
+        let read = |key: &str| file.borrow().get(key).map(|value| value.to_string());
+        let mut pin = SandboxPin::default();
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Off, false), false)
+        );
+        file.borrow_mut().insert(shell_sandbox::MODE_KEY, "strict");
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Strict, false), false)
+        );
+        file.borrow_mut().insert(shell_sandbox::MODE_KEY, "off");
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Off, false), false)
+        );
+
+        // Started with the network allowed: denying it applies at once.
+        file.borrow_mut().insert(SANDBOX_NETWORK_KEY, "true");
+        let mut pin = SandboxPin::default();
+        assert!(pin.in_force(read, no_environment).0.network);
+        file.borrow_mut().insert(SANDBOX_NETWORK_KEY, "false");
+        assert_eq!(
+            pin.in_force(read, no_environment),
+            (in_force(SandboxMode::Off, false), false)
+        );
+    }
+
+    /// Every read of the sandbox's mode in this crate goes through the pin, so no command
+    /// runs under a looser sandbox than [`SandboxPin`] allows.
+    #[test]
+    fn the_shell_reads_the_sandbox_only_through_the_pin() {
+        let unpinned = concat!("SandboxMode::", "from_settings");
+        let mut stack = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut readers = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|ext| ext == "rs")
+                    && std::fs::read_to_string(&path).unwrap().contains(unpinned)
+                {
+                    readers.push(path);
+                }
+            }
+        }
+        assert!(
+            readers.is_empty(),
+            "{unpinned} read directly in {readers:?}"
+        );
+
+        let source = include_str!("shell.rs");
+        for function in [
+            "fn shell_sandbox_wrap(",
+            "pub fn shell_sandbox_status_line(",
+        ] {
+            let (_, body) = source.split_once(function).unwrap();
+            let (body, _) = body.split_once("\n}").unwrap();
+            assert!(
+                body.contains("sandbox_in_force()"),
+                "{function} must read the pinned sandbox"
+            );
+        }
+
+        // The Linux backend setting is pinned with the mode and the network switch, so a
+        // backend written to `config.yaml` after Developer starts waits for a restart too.
+        let (_, body) = source
+            .split_once("pub(crate) fn sandbox_in_force(")
+            .unwrap();
+        let (body, _) = body.split_once("\n}").unwrap();
+        assert!(
+            body.contains("shell_sandbox::pin_backend_setting();"),
+            "sandbox_in_force must pin the backend setting"
+        );
+        assert!(
+            include_str!("rmcp_developer.rs").contains("super::shell::sandbox_in_force();"),
+            "Developer must take the pin when it starts"
+        );
     }
 
     // ---- issue #24: shell PATH augmentation ----------------------------------

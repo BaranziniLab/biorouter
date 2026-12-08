@@ -1401,13 +1401,7 @@ pub type ProviderStreamItem = (
 /// before it is persisted or replayed (`agent.rs`), so session history is
 /// identical either way.
 pub fn tool_call_batching_enabled() -> bool {
-    match std::env::var("BIOROUTER_TOOL_CALL_BATCHING") {
-        Ok(v) => !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        ),
-        Err(_) => true,
-    }
+    crate::agents::tool_dispatch_limits::switch_on_unless_off("BIOROUTER_TOOL_CALL_BATCHING")
 }
 
 /// A message stream yields partial text content but complete tool calls, all within the Message object

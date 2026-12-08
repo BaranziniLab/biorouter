@@ -23,6 +23,27 @@ export const MAX_ERROR_MESSAGE_LENGTH = 70;
 // with the list the menu renders, so a capability added there cannot silently
 // go on being counted here as something the user installed.
 
+/** One extension of a chat's roster: its name and what kind of extension it is. */
+export type RosterEntry = { name: string; type?: string };
+
+/**
+ * The extensions a chat holds, as `/agent/resume` returns its session (`enabled_extensions.v0`
+ * in its extension data). Empty when the session carries none, so a caller falls back to names.
+ */
+export function sessionRoster(
+  session: { extension_data?: Record<string, unknown> | null } | null | undefined
+): RosterEntry[] {
+  const roster = session?.extension_data?.['enabled_extensions.v0'] as
+    | { extensions?: unknown }
+    | undefined;
+  if (!Array.isArray(roster?.extensions)) return [];
+  return roster.extensions.flatMap((entry): RosterEntry[] => {
+    const record = entry as { name?: unknown; type?: unknown } | null;
+    if (typeof record?.name !== 'string') return [];
+    return [{ name: record.name, type: typeof record.type === 'string' ? record.type : undefined }];
+  });
+}
+
 /**
  * Creates recovery hints for the "Ask biorouter" feature when extension loading fails
  */
@@ -162,10 +183,14 @@ export function withdrawExtensionFailureToasts(): void {
  * @param results - Array of extension load results from the backend
  * @param sessionId - The chat these results belong to. Omit for non-chat callers
  *                    (settings, manual extension add), which always toast.
+ * @param roster - The chat's own extensions ({@link sessionRoster}), so a result is told by what
+ *                 its extension is, not by its name alone: an extension of the person's own
+ *                 named `models` is theirs, and Model setup is the one that ships.
  */
 export function showExtensionLoadResults(
   allResults: ExtensionLoadResult[] | null | undefined,
-  sessionId?: string
+  sessionId?: string,
+  roster: readonly RosterEntry[] = []
 ): void {
   if (!allResults || allResults.length === 0) {
     return;
@@ -191,7 +216,10 @@ export function showExtensionLoadResults(
   //
   // One predicate now, from the catalog the chip uses, so the two cannot drift
   // apart again.
-  const shipsWithBiorouter = (name: string) => isCapabilityExtension({ name });
+  // By identity where the chat's roster says what the extension is: a result's name alone cannot
+  // tell Model setup from an extension of the person's own under the same name.
+  const shipsWithBiorouter = (name: string) =>
+    isCapabilityExtension(roster.find((entry) => entry.name === name) ?? { name });
   const results = allResults.filter((r) => !shipsWithBiorouter(r.name));
   const shippedFailures = allResults.filter((r) => shipsWithBiorouter(r.name) && !r.success);
 

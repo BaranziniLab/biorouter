@@ -4,7 +4,6 @@ use crate::agents::ExtensionConfig;
 use crate::decision::DecisionService;
 use crate::privacy::{CallCapability, SessionClassification};
 use crate::providers::base::Provider;
-use std::env;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -174,8 +173,8 @@ impl TaskConfig {
             parent_working_dir: parent_working_dir.to_owned(),
             extensions,
             max_turns: Some(
-                env::var(BIOROUTER_SUBAGENT_MAX_TURNS_ENV_VAR)
-                    .ok()
+                crate::config::Config::global()
+                    .get_param_text(BIOROUTER_SUBAGENT_MAX_TURNS_ENV_VAR)
                     .and_then(|val| val.parse::<usize>().ok())
                     .unwrap_or(DEFAULT_SUBAGENT_MAX_TURNS),
             ),

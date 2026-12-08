@@ -73,6 +73,18 @@ describe('CapabilitiesSection', () => {
     expect(screen.getByRole('switch', { name: labelOf('models') })).toBeEnabled();
   });
 
+  // Theirs may be stored under the key with a name of its own, which no name in the list shows.
+  // The daemon then leaves Model setup's own entry out, so its absence is what gives the row up.
+  it('has no Model setup switch while theirs holds the key under a name of its own', () => {
+    mocks.extensionsList = [
+      { type: 'platform', name: 'developer', description: '', bundled: true, enabled: true },
+      { type: 'stdio', name: 'My Models', description: 'Their own', cmd: 'node', enabled: true },
+    ];
+    render(<CapabilitiesSection />);
+    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: labelOf('developer') })).toBeEnabled();
+  });
+
   // Spec 2.6: a switch is named by its row's visible label, never by "Toggle …" and never by its
   // state. The explanation is not a line under the label: it is the row's InfoTip, which the
   // switch hears through aria-describedby.

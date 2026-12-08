@@ -66,6 +66,7 @@ import {
   parseModelCheckProgress,
   parseModelCheckResult,
   summarizeModelCheckCall,
+  useModelSetupIsTheirs,
 } from './models/ModelCheckToolSummary';
 import { InfoTip } from './ui/info-tip';
 import { acceptTerms, keepTerms, undoAgentAdd } from './dictionary/useDictionary';
@@ -1746,11 +1747,28 @@ const summarizeFigureCall = (toolName: string, args: Record<string, unknown>): s
  * with its own name keeps that name's spelling ("Listing MedCP clinical
  * tables", V2-R2-5).
  */
-export function summarizeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown): string {
-  return spellServerName(describeToolCall(toolCall, toolResult), toolServerName(toolCall.name));
+export function summarizeToolCall(
+  toolCall: ToolCallSummaryInput,
+  toolResult?: unknown,
+  { modelSetupIsTheirs = false }: SummaryContext = {}
+): string {
+  return spellServerName(
+    describeToolCall(toolCall, toolResult, modelSetupIsTheirs),
+    toolServerName(toolCall.name)
+  );
 }
 
-function describeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown): string {
+/** What a row's words depend on beyond the call itself. */
+interface SummaryContext {
+  /** A `models` extension of the person's own holds the key ({@link useModelSetupIsTheirs}). */
+  modelSetupIsTheirs?: boolean;
+}
+
+function describeToolCall(
+  toolCall: ToolCallSummaryInput,
+  toolResult: unknown,
+  modelSetupIsTheirs: boolean
+): string {
   const args = toolCall.arguments ?? {};
   const toolName = getToolName(toolCall.name);
   const toolWords = toolCallNameWords(toolCall.name);
@@ -1788,7 +1806,7 @@ function describeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown):
   if (toolName === 'workspace_orchestrate') return summarizeOrchestration(args);
   // One row per batch, counting what it asked of how many chunks (owner addendum A1).
   if (toolCall.name === DECIDE_TOOL_NAME) return summarizeDecideCall(args);
-  if (isModelCheckCall(toolCall.name, args)) {
+  if (isModelCheckCall(toolCall.name, args, modelSetupIsTheirs)) {
     return summarizeModelCheckCall(args, resultRecord(toolResult));
   }
 
@@ -2222,7 +2240,10 @@ function ToolCallView({
   };
 
   const toolCallStatus = getToolCallStatus(loadingStatus);
-  const toolSummary = summarizeToolCall(toolCall, toolResponse?.toolResult);
+  const modelSetupIsTheirs = useModelSetupIsTheirs();
+  const toolSummary = summarizeToolCall(toolCall, toolResponse?.toolResult, {
+    modelSetupIsTheirs,
+  });
   // Where a Crew change went, from the daemon's answer (WI-16): only in the person's own chat on
   // the desktop, where Crew is and the click is theirs. A saved or shared transcript has no chat.
   const crewLinks = (() => {
@@ -2251,7 +2272,7 @@ function ToolCallView({
   // A model check: one line per model in place of the progress bar and the result's
   // JSON. The person asked for it on a card, so what it found shows without a click;
   // a read of earlier checks stays closed.
-  const isModelCheck = isModelCheckCall(toolCall.name, toolCall.arguments);
+  const isModelCheck = isModelCheckCall(toolCall.name, toolCall.arguments, modelSetupIsTheirs);
   const modelCheck = !isModelCheck
     ? null
     : loadingStatus === 'loading'
@@ -2780,8 +2801,13 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
           lineValue(call.todoTask.title)
         )
       : null;
+  // A script never runs Model setup's tools: they run only from the agent loop. So a `models__`
+  // call here is an extension of the person's own, and its row is drawn as any tool's.
   const summary =
-    taskSummary ?? summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} });
+    taskSummary ??
+    summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} }, undefined, {
+      modelSetupIsTheirs: true,
+    });
   const glyph = toolGlyphFor(call.tool, parsedArgs);
   return (
     <div className="min-w-0">

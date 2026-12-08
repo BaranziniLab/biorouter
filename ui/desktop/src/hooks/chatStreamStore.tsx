@@ -61,7 +61,7 @@ import {
   UserAttachment,
 } from '../types/message';
 import { describeRequestFailure, errorMessage, isConnectionError } from '../utils/conversionUtils';
-import { showExtensionLoadResults } from '../utils/extensionErrorUtils';
+import { sessionRoster, showExtensionLoadResults } from '../utils/extensionErrorUtils';
 import {
   getReasoningEffort,
   reasoningEffortForRequest,
@@ -2070,7 +2070,11 @@ class ChatStreamController {
         // the only place the session's live turn is named.
         this.noteActiveTurn(resumeData?.active_turn);
 
-        showExtensionLoadResults(resumeData?.extension_results, this.sessionId);
+        showExtensionLoadResults(
+          resumeData?.extension_results,
+          this.sessionId,
+          sessionRoster(resumeData?.session)
+        );
 
         if (initializationError) {
           this.updateSnapshot((prev) => ({

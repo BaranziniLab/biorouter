@@ -1013,7 +1013,13 @@ mod tests {
             1,
             "SecretDestination::Provider is constructed outside park_provider_card: {sites:?}"
         );
-        assert!(sites[0].contains("model_setup/credentials.rs"), "{sites:?}");
+        // `display()` writes the platform's separator, so compare with forward slashes.
+        assert!(
+            sites[0]
+                .replace('\\', "/")
+                .contains("model_setup/credentials.rs"),
+            "{sites:?}"
+        );
     }
 
     #[test]

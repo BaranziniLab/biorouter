@@ -29,8 +29,8 @@ export function deltaHasSkillNotice(delta: CatalogDelta | undefined): boolean {
   );
 }
 
-/** Open Settings > Skills. The app uses a hash router, so this needs no router hook. */
-export function openSkillsSettings(): void {
+/** Open the Skills page. The app uses a hash router, so this needs no router hook. */
+export function openSkillsPage(): void {
   if (typeof window !== 'undefined') window.location.hash = '#/skills';
 }
 
@@ -46,7 +46,7 @@ export function showSkillNotices(notices: SkillNotice[]): void {
     toastWarning({
       title: SKILL_UPDATES_COPY.noticeChangedTitle(changed.length),
       msg: changed.map((notice) => notice.text).join(' '),
-      action: { label: SKILL_UPDATES_COPY.noticeReview, onClick: openSkillsSettings },
+      action: { label: SKILL_UPDATES_COPY.noticeReview, onClick: openSkillsPage },
     });
   }
   if (failed.length > 0) {

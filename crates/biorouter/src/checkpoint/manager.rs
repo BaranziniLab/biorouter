@@ -200,14 +200,17 @@ impl CheckpointManager {
 }
 
 /// Build the extra ignore matcher (`.biorouterignore` + `BIOROUTER_CHECKPOINT_IGNORE`
-/// globs). `.gitignore` is handled separately by the walk itself.
+/// globs, from the environment or `config.yaml`, where a list is joined with commas).
+/// `.gitignore` is handled separately by the walk itself.
 fn build_ignore(worktree: &Path) -> Gitignore {
     let mut builder = GitignoreBuilder::new(worktree);
     let local = worktree.join(".biorouterignore");
     if local.is_file() {
         let _ = builder.add(&local);
     }
-    if let Ok(extra) = std::env::var("BIOROUTER_CHECKPOINT_IGNORE") {
+    if let Some(extra) =
+        crate::config::Config::global().get_param_text("BIOROUTER_CHECKPOINT_IGNORE")
+    {
         for glob in extra
             .split([',', ':'])
             .map(str::trim)

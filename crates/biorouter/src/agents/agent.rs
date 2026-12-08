@@ -49,9 +49,7 @@ use crate::agents::retry::{RetryManager, RetryResult};
 use crate::agents::session_extensions::{tool_catalog_mutation, ToolCatalogMutation};
 use crate::agents::stall::{StallAction, StallCheckConfig, StallWatch};
 use crate::agents::subagent_task_config::TaskConfig;
-use crate::agents::subagent_tool::{
-    handle_bridged_subagent_tool, handle_subagent_tool, SUBAGENT_TOOL_NAME,
-};
+use crate::agents::subagent_tool::{handle_subagent_tool, SUBAGENT_TOOL_NAME};
 use crate::agents::types::SessionConfig;
 use crate::agents::types::{FrontendTool, SharedProvider, ToolResultReceiver};
 use crate::checkpoint::{CheckpointConfig, CheckpointKind, CheckpointManager};
@@ -1587,21 +1585,6 @@ pub(super) fn note_capabilities_withheld_from_the_bridge(
     }
 }
 
-pub(crate) fn coding_agent_bridge_allows_tool(
-    tool_name: &str,
-    trusted_workspace: bool,
-    trusted_knowledge: bool,
-    trusted_skills: bool,
-    trusted_extension_manager: bool,
-) -> bool {
-    (trusted_workspace && CODING_AGENT_BRIDGE_ALLOWED_WORKSPACE_TOOLS.contains(&tool_name))
-        || (trusted_knowledge && CODING_AGENT_BRIDGE_ALLOWED_KNOWLEDGE_TOOLS.contains(&tool_name))
-        || (trusted_knowledge && CODING_AGENT_BRIDGE_ALLOWED_PLATFORM_TOOLS.contains(&tool_name))
-        || (trusted_skills && CODING_AGENT_BRIDGE_ALLOWED_SKILLS_TOOLS.contains(&tool_name))
-        || (trusted_extension_manager
-            && CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS.contains(&tool_name))
-}
-
 fn coding_agent_bridge_policy_allows_tool(tool_name: &str) -> bool {
     CODING_AGENT_BRIDGE_POLICIES
         .iter()
@@ -1615,45 +1598,61 @@ fn coding_agent_bridge_policy_allows_tool(tool_name: &str) -> bool {
         || tool_name == PLATFORM_REPORT_BUG_TOOL_NAME
 }
 
-struct BridgedChildExtensionGrant<'a> {
-    trusted: bool,
-    target: Option<&'a crate::agents::extension_manager::BundledExtensionTarget>,
-    prefix: &'static str,
-    tools: Vec<String>,
+/// A capability or extension the bridged parent's plan holds, narrowed to the tools of it that
+/// plan lists, for the child that parent spawns. The prefix is the manager key the tools carry
+/// (`knowledge__`, `developer__`).
+///
+/// `None` when the plan lists none of its tools, or when the config cannot carry a tool clamp
+/// (a frontend or legacy SSE entry): in this config format an empty `available_tools` means
+/// "all", so writing one back would widen the grant rather than empty it.
+fn narrow_to_planned_tools(
+    mut extension: ExtensionConfig,
+    key: &str,
+    planned: &[Tool],
+) -> Option<ExtensionConfig> {
+    let prefix = format!("{key}__");
+    let mut allowed = Vec::new();
+    for tool in planned {
+        let Some(name) = tool.name.strip_prefix(&prefix) else {
+            continue;
+        };
+        if extension.is_tool_available(name) && !allowed.iter().any(|kept| kept == name) {
+            allowed.push(name.to_string());
+        }
+    }
+    if allowed.is_empty() {
+        return None;
+    }
+    match &mut extension {
+        ExtensionConfig::Builtin {
+            available_tools, ..
+        }
+        | ExtensionConfig::Platform {
+            available_tools, ..
+        }
+        | ExtensionConfig::Stdio {
+            available_tools, ..
+        }
+        | ExtensionConfig::StreamableHttp {
+            available_tools, ..
+        }
+        | ExtensionConfig::InlinePython {
+            available_tools, ..
+        } => *available_tools = allowed,
+        ExtensionConfig::Frontend { .. } | ExtensionConfig::Sse { .. } => return None,
+    }
+    Some(extension)
 }
 
-fn coding_agent_bridge_child_extensions(
-    extensions: Vec<ExtensionConfig>,
-    grants: &[BridgedChildExtensionGrant<'_>],
-) -> Vec<ExtensionConfig> {
-    extensions
-        .into_iter()
-        .filter_map(|mut extension| {
-            let grant = grants.iter().find(|grant| {
-                grant.trusted
-                    && grant
-                        .target
-                        .is_some_and(|target| target.matches_config(&extension))
-            })?;
-            let allowed_tools = grant
-                .tools
-                .iter()
-                .filter_map(|name| name.strip_prefix(grant.prefix))
-                .filter(|name| extension.is_tool_available(name))
-                .map(str::to_string)
-                .collect::<Vec<_>>();
-            match &mut extension {
-                ExtensionConfig::Builtin {
-                    available_tools, ..
-                }
-                | ExtensionConfig::Platform {
-                    available_tools, ..
-                } => *available_tools = allowed_tools,
-                _ => return None,
-            }
-            Some(extension)
-        })
-        .collect()
+/// Whether `target` is a capability the bridge withholds on purpose
+/// (`CODING_AGENT_BRIDGE_EXCLUSIONS`). A bridged parent's child takes such a capability as any
+/// child takes it, from the chat's roster, because the plan's view of it (Code Execution's job
+/// lookup alone) is not what the capability is.
+fn is_withheld_from_the_bridge(target: &BundledExtensionTarget) -> bool {
+    CODING_AGENT_BRIDGE_EXCLUSIONS.iter().any(|exclusion| {
+        resolve_bundled_extension(exclusion.target_name)
+            .is_some_and(|withheld| withheld.key() == target.key())
+    })
 }
 
 fn coding_agent_bridge_can_delegate(tools: &[Tool], trusted_workspace: bool) -> bool {
@@ -1670,62 +1669,23 @@ fn prepare_coding_agent_bridge_tool(tool: &Tool) -> Tool {
     let mut bridged = tool.clone();
     if is_spawn_tool_call(tool.name.as_ref()) {
         let description = bridged.description.as_deref().unwrap_or_default();
+        // What the child starts with is said by the spawn tool's own schema, word for word as
+        // on any other provider: the chat's capabilities and extensions, narrowed or added to
+        // per child, with a private one never given to a public child. Only the supervision
+        // contract below is the bridge's own.
         bridged.description = Some(
             format!(
                 "{description}\n\nCoding-agent bridge behavior: this starts a child in the \
                  background and returns its session id. You MUST supervise it with \
                  workspace_watch and workspace_read_conversation until it finishes; the parent \
                  turn is not allowed to finish while the child runs. The user can open the child \
-                 from the chat's side panel and steer or stop it at any time. The child can \
-                 inherit only the audited Knowledge, Skills, \
-                 and Extension Manager capabilities that this chat currently has. It cannot \
-                 inherit Developer, Code Execution, arbitrary installed extensions, or its \
-                 vendor-native shell/editor. Do not retry with one of those names. For a skill \
-                 repository URL, use skills__importSkillPackage in this chat or delegate with \
-                 extensions:[\"skills\"]; raw shell access is neither needed nor available.\n\n\
-                 Before spawning, match the requested outcome to the actual callable child tools: \
-                 configured/enabled is not callable, and the parent's broader tools are not inherited. \
-                 Do not delegate SQLite/database creation, file creation, shell commands, or \
-                 build/test execution without corresponding child tools. A child may instead review \
-                 a specification or calculate expected results; label that reasoning-only, not \
-                 executed or verified. For an application-building task, if Application Drafter is callable here, \
-                 build directly in this parent rather than delegating to a child without that grant. Otherwise \
-                 explain the limitation and ask for a supported alternative or provider before \
-                 starting a child. Do not silently substitute analysis for a requested executable result."
+                 from the chat's side panel and steer or stop it at any time. The child starts \
+                 with this chat's capabilities and extensions, as a subagent on any model does, \
+                 and calls them as tools whichever model it runs on; it never gets a \
+                 vendor-native shell, editor or sub-agent of its own."
             )
             .into(),
         );
-        let mut schema = bridged.input_schema.as_ref().clone();
-        if let Some(Value::Object(properties)) = schema.get_mut("properties") {
-            if let Some(Value::Object(extensions)) = properties.get_mut("extensions") {
-                extensions.insert(
-                    "description".to_string(),
-                    Value::String(
-                        "OMIT this to give the child the audited Knowledge, Skills, and Extension \
-                         Manager subset that is currently enabled. Naming a subset can only \
-                         restrict that set: configured/enabled is not callable, and listing a \
-                         capability here does not grant it. Check the requested work against the \
-                         child's callable subset before spawning. Developer, Code Execution, arbitrary installed \
-                         extensions, and vendor-native shell/editor tools cannot be added. For a \
-                         repository skill install, name only skills or use \
-                         skills__importSkillPackage directly in this chat."
-                            .to_string(),
-                    ),
-                );
-            }
-            if let Some(Value::Object(add_extensions)) = properties.get_mut("add_extensions") {
-                add_extensions.insert(
-                    "description".to_string(),
-                    Value::String(
-                        "Optional, and only for an audited capability this chat currently has \
-                         (Knowledge, Skills, Extension Manager), for instance to keep one \
-                         alongside an `extensions` list. Any other name refuses the spawn."
-                            .to_string(),
-                    ),
-                );
-            }
-        }
-        bridged.input_schema = Arc::new(schema);
     } else if tool.name.as_ref() == "workspace__workspace_send_prompt" {
         bridged.description = Some(
             "Steer one running direct child created by this chat. The bridge cannot start a new \
@@ -1993,6 +1953,39 @@ impl ChatBridgeDispatch {
         Ok(())
     }
 
+    /// The agent's own R6 refusal (`Agent::dispatch_tool_call`), word for word, when the
+    /// bridge's session is a subagent and `name` is a workspace or spawn tool. A session that
+    /// cannot be read is refused: the bridge cannot tell it is not a subagent.
+    async fn workspace_refusal_for_a_subagent(
+        &self,
+        session_id: &str,
+        name: &str,
+    ) -> Option<String> {
+        let is_workspace_tool = is_spawn_tool_call(name)
+            || is_workspace_tool_refused_for(
+                crate::session::session_manager::SessionType::SubAgent,
+                name,
+            );
+        if !is_workspace_tool {
+            return None;
+        }
+        let session_type = match self.session_manager.get_session(session_id, false).await {
+            Ok(session) => session.session_type,
+            Err(error) => {
+                return Some(format!(
+                    "`{name}` could not check which kind of chat this is: {error}"
+                ))
+            }
+        };
+        is_workspace_tool_refused_for(session_type, name).then(|| {
+            if is_spawn_tool_call(name) {
+                SUBAGENTS_CANNOT_SPAWN.to_string()
+            } else {
+                SUBAGENTS_CANNOT_USE_WORKSPACE_TOOLS.to_string()
+            }
+        })
+    }
+
     async fn enforce_tool_access(
         &self,
         session_id: &str,
@@ -2006,6 +1999,16 @@ impl ChatBridgeDispatch {
             );
         }
         let name = call.name.as_ref();
+        // BR-71 §5 (R6), on the bridge as on the agent's own path: no workspace tool and no
+        // nesting inside a delegation tree. A coding-agent subagent is bridged every tool its
+        // chat holds, and never holding Workspace Control is what keeps these off its plan; this
+        // keeps them off its dispatch too, whatever a plan or a later reload might say.
+        if let Some(refusal) = self
+            .workspace_refusal_for_a_subagent(session_id, name)
+            .await
+        {
+            return Err(refusal);
+        }
         if let Some(refusal) = self
             .tool_clamp
             .as_ref()
@@ -2112,7 +2115,10 @@ impl ChatBridgeDispatch {
             .arguments
             .map(Value::Object)
             .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-        handle_bridged_subagent_tool(
+        // The spawn every other provider's chat makes: the same refusals, the same tier and
+        // affiliation filter, the same per-child extension and skill changes. A coding-agent
+        // child used to be refused anything outside Knowledge, Skills and Extension Manager.
+        handle_subagent_tool(
             &context.agent_config,
             params,
             context.task_config.clone(),
@@ -2532,6 +2538,12 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
 /// source-shape test in that file pins against the `match` itself.
 use crate::agents::workspace_extension::DISPATCHED_TOOL_NAMES as WORKSPACE_TOOL_NAMES;
 use crate::agents::workspace_extension::ORCHESTRATE_TOOL_NAME;
+
+/// R6's refusals, for a subagent's spawn call and its other workspace calls. The agent's own
+/// dispatch and the coding-agent bridge's both give them.
+const SUBAGENTS_CANNOT_SPAWN: &str = "Subagents cannot create other subagents. Do the work \
+     yourself, or report back to your parent so it can delegate.";
+const SUBAGENTS_CANNOT_USE_WORKSPACE_TOOLS: &str = "Subagents cannot use workspace tools.";
 
 pub(crate) fn is_workspace_tool_refused_for(
     session_type: crate::session::session_manager::SessionType,
@@ -4640,9 +4652,10 @@ pub struct AgentConfig {
     /// Whether this agent honours a project's own `.biorouter/hooks.yaml`,
     /// decided by whoever built the config.
     ///
-    /// `None` — the production default — resolves it the way it has always been
-    /// resolved: the global config, or `BIOROUTER_ALLOW_PROJECT_HOOKS` in the
-    /// process environment. `Some(_)` states the answer instead.
+    /// `None`, the production default, resolves it from the settings:
+    /// `BIOROUTER_ALLOW_PROJECT_HOOKS` in the process environment, else that
+    /// setting in `config.yaml`, else the `hooks` section's switch
+    /// (`hooks::user_allows_project_hooks`). `Some(_)` states the answer instead.
     ///
     /// The field exists because that environment read is a bare
     /// `std::env::var` in `HooksManager::new_with_managed`, live and unlocked,
@@ -7004,8 +7017,9 @@ impl Agent {
             }
         });
         // BR-43: build the checkpoint manager only when enabled, so the disabled
-        // default path never touches disk. Reads `BIOROUTER_CHECKPOINTS` / caps.
-        let checkpoint_cfg = CheckpointConfig::from_env();
+        // default path never touches disk. Reads `BIOROUTER_CHECKPOINTS` / caps, from the
+        // environment or `config.yaml`.
+        let checkpoint_cfg = CheckpointConfig::from_settings();
         let checkpoints = checkpoint_cfg.enabled.then(|| {
             Arc::new(CheckpointManager::new(
                 crate::config::paths::Paths::data_dir(),
@@ -10976,69 +10990,65 @@ impl Agent {
         session: &Session,
         plan: &CodingAgentBridgePlan,
     ) -> BridgedSubagentContext {
-        let knowledge = plan
-            .targets
-            .iter()
-            .find(|target| target.target.key() == "knowledge");
-        let skills = plan
-            .targets
-            .iter()
-            .find(|target| target.target.key() == "skills");
-        let extension_manager = plan
-            .targets
-            .iter()
-            .find(|target| target.target.key() == "extensionmanager");
-        let mut live_configs = Vec::new();
-        for target in [knowledge, skills, extension_manager].into_iter().flatten() {
+        // The chat's live roster, as the agent's own spawn takes it, so a child of a Claude
+        // Code or Codex chat starts with what a child of any other chat starts with:
+        // `subagent_tool::judge_child` then drops what a public child may not hold (with the
+        // note to the parent), what only a person's chat holds, and Workspace Control.
+        //
+        // What this turn's plan covers is held to the plan as well: a capability or extension
+        // the plan bridged is given with the tools the plan listed and the live config still
+        // offers, and not at all once it was switched off, reconfigured or reloaded as
+        // something else after the plan was made. Everything else (an extension whose tools
+        // Gate E kept from this turn, a capability withheld from the bridge on purpose) goes to
+        // the spawn as the chat holds it, for the spawn's own rules to judge.
+        let mut covered = HashSet::new();
+        let mut planned = Vec::new();
+        for target in &plan.targets {
+            if is_withheld_from_the_bridge(&target.target) {
+                continue;
+            }
+            let key = target.target.key();
+            covered.insert(crate::agents::extension_manager::normalize(&key));
             if let Some(config) = self
                 .extension_manager
                 .trusted_bundled_target_config(&target.target)
                 .await
             {
-                live_configs.push(config);
+                planned.push((key, config));
             }
         }
-        let planned_tools = |prefix: &str| {
-            plan.tools
-                .iter()
-                .filter(|tool| tool.name.starts_with(prefix))
-                .map(|tool| tool.name.to_string())
-                .collect()
-        };
-        let extensions = coding_agent_bridge_child_extensions(
-            live_configs,
-            &[
-                BridgedChildExtensionGrant {
-                    trusted: knowledge.is_some(),
-                    target: knowledge.map(|target| &target.target),
-                    prefix: "knowledge__",
-                    tools: planned_tools("knowledge__"),
-                },
-                BridgedChildExtensionGrant {
-                    trusted: skills.is_some(),
-                    target: skills.map(|target| &target.target),
-                    prefix: "skills__",
-                    tools: planned_tools("skills__"),
-                },
-                BridgedChildExtensionGrant {
-                    trusted: extension_manager.is_some(),
-                    target: extension_manager.map(|target| &target.target),
-                    prefix: "extensionmanager__",
-                    tools: planned_tools("extensionmanager__"),
-                },
-            ],
-        );
+        let live = self.extension_manager.get_extension_configs().await;
+        for target in &plan.extension_targets {
+            covered.insert(crate::agents::extension_manager::normalize(&target.key));
+            if live.contains(&target.config) {
+                planned.push((target.key.clone(), target.config.clone()));
+            }
+        }
+        let mut extensions = Vec::new();
+        for config in live {
+            let key = crate::agents::extension_manager::normalize(&config.key());
+            if !covered.contains(&key) {
+                extensions.push(config);
+            } else if let Some(position) =
+                planned.iter().position(|(_, planned)| *planned == config)
+            {
+                let (key, config) = planned.swap_remove(position);
+                extensions.extend(narrow_to_planned_tools(config, &key, &plan.tools));
+            }
+        }
         BridgedSubagentContext {
             agent_config: self.config.clone(),
-            // The child asks the decision models this agent asks (its
-            // monitors, its `decide` calls).
+            // The child asks the decision models this agent asks (its monitors, its `decide`
+            // calls), and a spawn's `add_extensions` is judged on the capability every call on
+            // this bridge is admitted on, as the agent's own spawn judges it on its call's.
             task_config: TaskConfig::new(
                 Arc::clone(iteration_provider),
                 &session.id,
                 &session.working_dir,
                 extensions,
             )
-            .with_decision_service(self.decisions.service.custom()),
+            .with_decision_service(self.decisions.service.custom())
+            .with_spawn_capability(Some(plan.capability)),
             sub_workflows: self.sub_workflows.lock().await.clone(),
             working_dir: session.working_dir.clone(),
         }
@@ -11273,6 +11283,29 @@ impl Agent {
             delegation_available,
             bug_report: bug_report_available,
         })
+    }
+
+    /// The tools this agent's coding-agent bridge would list for `session_id` now, by name, for a
+    /// subagent's prompt to name what it holds. `None` when the bound provider needs no bridge.
+    ///
+    /// The plan is the one each of the child's turns builds (`prepare_model_tool_surface`), from
+    /// the same roster, so the prompt names the tools the child's MCP `tools/list` will serve and
+    /// none it never sees (the tools only the agent loop runs, such as `final_output`).
+    pub(super) async fn coding_agent_bridge_tool_names(
+        &self,
+        session_id: &str,
+        tools: &[Tool],
+    ) -> Option<Vec<String>> {
+        let provider = self.provider().await.ok()?;
+        let plan = self
+            .prepare_coding_agent_bridge_plan(session_id, &provider, tools)
+            .await?;
+        Some(
+            plan.tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .collect(),
+        )
     }
 
     /// CP-4 (coding-agent parity): a chat that holds a Crew grant is offered over the bridge
@@ -11690,10 +11723,9 @@ impl Agent {
         // BR-71 §5: no workspace control, and no nesting, inside a delegation tree.
         if is_workspace_tool_refused_for(session.session_type, tool_call.name.as_ref()) {
             let message = if is_spawn_tool_call(tool_call.name.as_ref()) {
-                "Subagents cannot create other subagents. Do the work yourself, or \
-                 report back to your parent so it can delegate."
+                SUBAGENTS_CANNOT_SPAWN
             } else {
-                "Subagents cannot use workspace tools."
+                SUBAGENTS_CANNOT_USE_WORKSPACE_TOOLS
             };
             return (
                 request_id,
@@ -25342,6 +25374,274 @@ mod tests {
         );
     }
 
+    /// F2 (the owner's report of 2026-12-07): a Claude Code or Codex chat's spawn starts its
+    /// child from the chat's whole roster, as the agent's own spawn does, not from Knowledge,
+    /// Skills and the Extension Manager alone. What this turn's plan bridged is held to the
+    /// tools the plan listed, and the spawn's `add_extensions` is judged on the capability the
+    /// bridge admits its calls on.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_bridged_spawn_inherits_the_chats_whole_roster() {
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let fixture = ExtensionConfig::stdio(
+            "bridgefixture",
+            "unused-fixture-command",
+            "ordinary public extension fixture",
+            30_u64,
+        );
+        agent
+            .extension_manager
+            .add_client(
+                fixture.key(),
+                fixture,
+                Arc::new(BridgeFixtureClient),
+                None,
+                None,
+            )
+            .await;
+        let session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .expect("read bridge parent");
+        for name in ["claude_code", "codex"] {
+            let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider { name });
+            let tools = agent.list_tools(&session_id, None).await;
+            let plan = agent
+                .prepare_coding_agent_bridge_plan(&session_id, &provider, &tools)
+                .await
+                .expect("a coding agent needs a bridge plan");
+            let child = agent
+                .coding_agent_bridge_subagent_context(&provider, &session, &plan)
+                .await;
+            let granted = |key: &str| -> Vec<String> {
+                let config = child
+                    .task_config
+                    .extensions
+                    .iter()
+                    .find(|config| config.key() == key)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{name}: the child inherits {key}: {:?}",
+                            child.task_config.extensions
+                        )
+                    });
+                match config {
+                    ExtensionConfig::Platform {
+                        available_tools, ..
+                    }
+                    | ExtensionConfig::Stdio {
+                        available_tools, ..
+                    } => {
+                        let mut tools = available_tools.clone();
+                        tools.sort();
+                        tools
+                    }
+                    other => panic!("{name}: {key} keeps its kind: {other:?}"),
+                }
+            };
+            let mut planned_todo: Vec<String> = plan
+                .tools
+                .iter()
+                .filter_map(|tool| tool.name.strip_prefix("todo__").map(str::to_string))
+                .collect();
+            planned_todo.sort();
+            assert!(
+                !planned_todo.is_empty(),
+                "precondition: {name}'s plan bridges To Do"
+            );
+            assert_eq!(granted("todo"), planned_todo, "{name}");
+            assert_eq!(granted("bridgefixture"), ["capability_status"], "{name}");
+            assert_eq!(
+                child.task_config.spawn_capability,
+                Some(plan.capability),
+                "{name}: an add is judged on the bridge's admitted capability"
+            );
+        }
+    }
+
+    /// F2 end to end: a Claude Code chat's spawn that names one of the chat's extensions starts
+    /// a child holding it, as a spawn on any other model does. The spawn used to be refused for
+    /// naming an extension the child did not inherit.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn a_bridged_spawn_may_name_any_held_extension() {
+        struct ClearWorkspaceServicesOverride;
+        impl Drop for ClearWorkspaceServicesOverride {
+            fn drop(&mut self) {
+                crate::workspace_services::clear_test_override();
+            }
+        }
+        crate::workspace_services::set_for_tests(None);
+        let _clear_workspace_services = ClearWorkspaceServicesOverride;
+        coding_agent_bridge::publish_base_url("http://127.0.0.1:1");
+
+        let (agent, session_id) = agent_with_one_extension_for_tests().await;
+        let iteration_provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider {
+            name: "claude_code",
+        });
+        agent
+            .update_provider(Arc::clone(&iteration_provider), &session_id)
+            .await
+            .expect("bind the coding-agent-shaped provider");
+        let tools = agent.list_tools(&session_id, None).await;
+        let session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, true)
+            .await
+            .expect("read the parent session");
+        let conversation = session
+            .conversation
+            .clone()
+            .unwrap_or_else(Conversation::empty);
+        let lease =
+            issue_test_tool_bridge(&agent, &iteration_provider, &session, &conversation, &tools)
+                .await
+                .expect("coding-agent providers need a live grant");
+        let nonce = lease.url().rsplit('/').next().expect("a bridge nonce");
+        let grant = coding_agent_bridge::lookup(nonce).expect("the grant is live");
+
+        let started = grant
+            .call(CallToolRequestParams {
+                name: "workspace__subagent".into(),
+                arguments: Some(object!({
+                    "instructions": "add a to-do item",
+                    "extensions": ["todo"]
+                })),
+                meta: None,
+                task: None,
+            })
+            .await
+            .expect("a spawn naming the chat's own extension starts");
+        assert_eq!(started.is_error, Some(false));
+
+        let children: Vec<_> = agent
+            .config
+            .session_manager
+            .list_sessions_by_types_including_empty(&[SessionType::SubAgent])
+            .await
+            .expect("list child sessions")
+            .into_iter()
+            .filter(|child| child.parent_session_id.as_deref() == Some(session_id.as_str()))
+            .collect();
+        assert_eq!(children.len(), 1, "one child, linked to its parent");
+        let child_session_id = children[0].id.clone();
+        crate::agents::subagent_handle::list_for_session(&session_id)
+            .into_iter()
+            .find(|handle| handle.child_session_id == child_session_id)
+            .expect("the background child has a supervision handle")
+            .wait(std::time::Duration::from_secs(30))
+            .await
+            .expect("the bridged child finishes within the test budget");
+
+        let child = agent
+            .config
+            .session_manager
+            .get_session(&child_session_id, false)
+            .await
+            .expect("read the child");
+        let projection =
+            crate::agents::subagent_runtime_profile::persisted_subagent_extension_projection(
+                &child.extension_data,
+            )
+            .expect("the child's runtime profile parses")
+            .expect("the run writes the child's runtime profile");
+        let todo = projection
+            .iter()
+            .find(|config| config.key() == "todo")
+            .unwrap_or_else(|| panic!("the child holds To Do: {projection:?}"));
+        let ExtensionConfig::Platform {
+            available_tools, ..
+        } = todo
+        else {
+            panic!("To Do keeps its kind: {todo:?}")
+        };
+        assert!(
+            available_tools.iter().any(|tool| tool == "todo_write"),
+            "the child is granted To Do's tools: {available_tools:?}"
+        );
+    }
+
+    /// F4: a Claude Code or Codex subagent's bridge refuses Workspace Control at dispatch with
+    /// the agent's own R6 sentences, even with Workspace Control loaded (a subagent is never
+    /// given it, so this is the second wall), and a subagent's plan holds no workspace or Crew
+    /// tool, as a subagent on any other model holds none. A person's chat is not refused.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_coding_agent_subagents_bridge_refuses_workspace_tools_at_dispatch() {
+        use crate::session::session_manager::SessionType;
+        for (session_type, refused) in [(SessionType::SubAgent, true), (SessionType::User, false)] {
+            let (agent, session_id) = crew_agent_for_tests(session_type, "bridge parent").await;
+            let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider {
+                name: "claude_code",
+            });
+            if refused {
+                // What a real child holds: no Workspace Control, and no Crew tool, whatever
+                // the roster carries.
+                let tools = agent.list_tools(&session_id, None).await;
+                let plan = agent
+                    .prepare_coding_agent_bridge_plan(&session_id, &provider, &tools)
+                    .await
+                    .expect("a coding agent needs a bridge plan");
+                let bridged: Vec<String> = plan
+                    .tools
+                    .iter()
+                    .map(|tool| tool.name.to_string())
+                    .collect();
+                assert!(
+                    bridged.iter().all(|name| !name.starts_with("workspace__")
+                        && !crate::agents::crew_extension::is_crew_tool(name)),
+                    "a subagent's plan: {bridged:?}"
+                );
+            }
+            agent
+                .add_extension(ExtensionConfig::Platform {
+                    name: "workspace".into(),
+                    description: "Workspace".into(),
+                    bundled: Some(true),
+                    available_tools: vec![],
+                })
+                .await
+                .expect("enable workspace");
+            let tools = agent.list_tools(&session_id, None).await;
+            let plan = agent
+                .prepare_coding_agent_bridge_plan(&session_id, &provider, &tools)
+                .await
+                .expect("a coding agent needs a bridge plan");
+            let dispatch = agent.chat_bridge_dispatch(&provider, None, plan);
+            let call = |name: &str| CallToolRequestParams {
+                name: name.to_string().into(),
+                arguments: Some(object!({})),
+                meta: None,
+                task: None,
+            };
+            for (name, sentence) in [
+                (
+                    "workspace__workspace_list",
+                    SUBAGENTS_CANNOT_USE_WORKSPACE_TOOLS,
+                ),
+                (
+                    "workspace__workspace_watch",
+                    SUBAGENTS_CANNOT_USE_WORKSPACE_TOOLS,
+                ),
+                ("workspace__subagent", SUBAGENTS_CANNOT_SPAWN),
+            ] {
+                let outcome = dispatch.enforce_tool_access(&session_id, &call(name)).await;
+                if refused {
+                    assert_eq!(outcome, Err(sentence.to_string()), "{name}");
+                } else {
+                    assert_ne!(
+                        outcome.as_ref().err().map(String::as_str),
+                        Some(sentence),
+                        "a person's chat: {name}"
+                    );
+                }
+            }
+        }
+    }
+
     #[tokio::test]
     #[serial_test::serial]
     async fn coding_agent_bridge_preflight_rejects_revoked_destructive_tools_before_approval() {
@@ -25416,23 +25716,12 @@ mod tests {
     }
 
     #[test]
-    fn coding_agent_children_persist_only_the_audited_manager_tools_the_bridge_serves() {
-        let knowledge_target =
-            resolve_bundled_extension("knowledge").expect("bundled Knowledge target");
-        let skills_target = resolve_bundled_extension("skills").expect("bundled Skills target");
-        let manager_target = resolve_bundled_extension("Extension Manager")
-            .expect("bundled Extension Manager target");
+    fn a_bridged_child_takes_a_planned_capability_with_the_tools_the_plan_listed() {
         let knowledge = ExtensionConfig::Builtin {
             name: "knowledge".into(),
             description: "Knowledge".into(),
             display_name: None,
             timeout: None,
-            bundled: Some(true),
-            available_tools: Vec::new(),
-        };
-        let skills = ExtensionConfig::Platform {
-            name: "skills".into(),
-            description: "Skills".into(),
             bundled: Some(true),
             available_tools: Vec::new(),
         };
@@ -25442,89 +25731,80 @@ mod tests {
             bundled: Some(true),
             available_tools: Vec::new(),
         };
-        let developer = ExtensionConfig::Builtin {
-            name: "developer".into(),
-            description: "Developer".into(),
-            display_name: None,
+        let lab_graph = ExtensionConfig::Stdio {
+            name: "labgraph".into(),
+            description: "A lab's graph".into(),
+            cmd: "lab-graph".into(),
+            args: Vec::new(),
+            envs: Default::default(),
+            env_keys: Vec::new(),
             timeout: None,
-            bundled: Some(true),
-            available_tools: Vec::new(),
+            bundled: None,
+            available_tools: vec!["query".into(), "schema".into()],
         };
+        let planned = [
+            bridge_test_tool("knowledge__kb_search"),
+            bridge_test_tool("knowledge__kb_read_page"),
+            bridge_test_tool("knowledge__kb_search"),
+            bridge_test_tool("extensionmanager__install_extension"),
+            bridge_test_tool("labgraph__query"),
+            bridge_test_tool("labgraph__drop_everything"),
+            bridge_test_tool("developer__shell"),
+        ];
 
-        let grants = coding_agent_bridge_child_extensions(
-            vec![knowledge, skills, manager, developer],
-            &[
-                BridgedChildExtensionGrant {
-                    trusted: true,
-                    target: Some(&knowledge_target),
-                    prefix: "knowledge__",
-                    tools: CODING_AGENT_BRIDGE_ALLOWED_KNOWLEDGE_TOOLS
-                        .iter()
-                        .map(|tool| (*tool).to_string())
-                        .collect(),
-                },
-                BridgedChildExtensionGrant {
-                    trusted: true,
-                    target: Some(&skills_target),
-                    prefix: "skills__",
-                    tools: CODING_AGENT_BRIDGE_ALLOWED_SKILLS_TOOLS
-                        .iter()
-                        .map(|tool| (*tool).to_string())
-                        .collect(),
-                },
-                BridgedChildExtensionGrant {
-                    trusted: true,
-                    target: Some(&manager_target),
-                    prefix: "extensionmanager__",
-                    tools: CODING_AGENT_BRIDGE_ALLOWED_EXTENSION_MANAGER_TOOLS
-                        .iter()
-                        .map(|tool| (*tool).to_string())
-                        .collect(),
-                },
-            ],
-        );
-        assert_eq!(grants.len(), 3);
+        // The plan's tools of THIS key, once each, in plan order.
         let ExtensionConfig::Builtin {
             name,
             available_tools,
             ..
-        } = &grants[0]
+        } = narrow_to_planned_tools(knowledge.clone(), "knowledge", &planned)
+            .expect("a capability the plan bridged")
         else {
             panic!("Knowledge must stay a bundled extension")
         };
         assert_eq!(name, "knowledge");
-        let expected: Vec<String> = CODING_AGENT_BRIDGE_ALLOWED_KNOWLEDGE_TOOLS
-            .iter()
-            .map(|name| name.trim_start_matches("knowledge__").to_string())
-            .collect();
-        assert_eq!(available_tools, &expected);
-        assert!(!available_tools.contains(&"kb_write_page".to_string()));
+        assert_eq!(available_tools, vec!["kb_search", "kb_read_page"]);
 
         let ExtensionConfig::Platform {
-            name,
-            available_tools,
-            ..
-        } = &grants[1]
-        else {
-            panic!("Skills must stay a platform capability")
-        };
-        assert_eq!(name, "skills");
-        assert!(available_tools.contains(&"importSkillPackage".to_string()));
-        assert!(!available_tools.iter().any(|name| name.contains("__")));
-
-        let ExtensionConfig::Platform {
-            name,
-            available_tools,
-            ..
-        } = &grants[2]
+            available_tools, ..
+        } = narrow_to_planned_tools(manager, "extensionmanager", &planned)
+            .expect("the manager the plan bridged")
         else {
             panic!("Extension Manager must stay a platform capability")
         };
-        assert_eq!(name, "Extension Manager");
-        assert!(available_tools.contains(&"install_extension".to_string()));
-        assert!(!available_tools.contains(&"read_resource".to_string()));
+        assert_eq!(available_tools, vec!["install_extension"]);
 
-        assert!(coding_agent_bridge_child_extensions(vec![], &[]).is_empty());
+        // An ordinary extension keeps its own clamp: a planned name it does not offer is not
+        // granted by being planned.
+        let ExtensionConfig::Stdio {
+            available_tools, ..
+        } = narrow_to_planned_tools(lab_graph, "labgraph", &planned)
+            .expect("an extension the plan bridged")
+        else {
+            panic!("an installed extension must stay what it is")
+        };
+        assert_eq!(available_tools, vec!["query"]);
+
+        // None of its tools planned: the child does not get it, rather than getting it whole
+        // (an empty `available_tools` reads as "every tool").
+        assert!(narrow_to_planned_tools(knowledge.clone(), "knowledge", &[]).is_none());
+        assert!(narrow_to_planned_tools(knowledge, "skills", &planned).is_none());
+
+        // A config that cannot carry a clamp is never written back unclamped.
+        let frontend = ExtensionConfig::Frontend {
+            name: "frontend".into(),
+            description: "Frontend".into(),
+            tools: Vec::new(),
+            instructions: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        assert!(narrow_to_planned_tools(
+            frontend,
+            "frontend",
+            &[bridge_test_tool("frontend__anything")]
+        )
+        .is_none());
     }
 
     #[tokio::test]
@@ -26131,8 +26411,19 @@ mod tests {
         assert!(description.contains("MUST supervise it"));
         assert!(description.contains("parent turn is not allowed to finish"));
         assert!(description.contains("steer or stop it"));
-        assert!(description.contains("cannot inherit Developer"));
-        assert!(description.contains("skills__importSkillPackage"));
+        // The child is told what it starts with, and nothing about a narrower bridged subset
+        // it no longer has (it used to be told it could not inherit Developer).
+        assert!(description.contains("starts with this chat's capabilities and extensions"));
+        for retired in [
+            "audited",
+            "cannot inherit",
+            "Do not retry with one of those names",
+        ] {
+            assert!(
+                !description.contains(retired),
+                "the bridged spawn still describes the retired subset ({retired}): {description}"
+            );
+        }
     }
 
     #[test]
@@ -26479,78 +26770,55 @@ mod tests {
     }
 
     #[test]
-    fn destiny_style_repository_install_is_routed_to_the_audited_skills_manager() {
+    fn a_bridged_spawn_takes_the_ordinary_spawn_schema() {
         let mut spawn = crate::agents::subagent_tool::create_subagent_tool(&[]);
         spawn.name = "workspace__subagent".into();
         let attached = prepare_coding_agent_bridge_tool(&spawn);
-        let extension_help = attached
-            .input_schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .and_then(|properties| properties.get("extensions"))
-            .and_then(Value::as_object)
-            .and_then(|extensions| extensions.get("description"))
-            .and_then(Value::as_str)
-            .expect("the bridged spawn schema explains its effective child roster");
 
-        assert!(extension_help.contains("Knowledge, Skills, and Extension Manager"));
-        assert!(extension_help.contains("cannot be added"));
-        assert!(extension_help.contains("skills__importSkillPackage"));
-        assert!(coding_agent_bridge_policy_allows_tool(
-            "skills__importSkillPackage"
-        ));
-        // ⚠ This used to assert `!allows("developer__shell")`, i.e. the install
-        // was routed to the audited manager because there was no shell to do it
-        // by hand. There is a shell now, so the routing is carried by the
-        // GUIDANCE asserted above rather than by the absence of a tool — which
-        // is exactly how it works for every other provider whose model has
-        // Developer enabled. What must stay true is that the audited path is
-        // advertised alongside the shell, not replaced by it.
-        for both in ["skills__importSkillPackage", "developer__shell"] {
-            assert!(
-                coding_agent_bridge_policy_allows_tool(both),
-                "{both} must be on the bridge for the guidance to be a real choice"
-            );
+        // Word for word the schema a spawn on any other provider carries: the child inherits
+        // this chat's roster, `add_extensions` can name any extension the chat could give it,
+        // and a private one is never given to a public child. The bridge's old per-field text
+        // told the model a Claude Code or Codex child could hold only Knowledge, Skills and the
+        // Extension Manager.
+        assert_eq!(attached.input_schema, spawn.input_schema);
+        let schema = attached.input_schema.as_ref();
+        for field in ["extensions", "add_extensions"] {
+            let help = schema["properties"][field]["description"]
+                .as_str()
+                .expect("the spawn schema describes its roster fields");
+            assert!(!help.contains("audited"), "{field}: {help}");
         }
-    }
+        assert!(schema["properties"]["add_extensions"]["description"]
+            .as_str()
+            .is_some_and(|help| help.contains("a private extension is never given")));
 
-    #[test]
-    fn coding_agent_parent_preflights_executable_work_against_child_grants() {
-        let mut spawn = crate::agents::subagent_tool::create_subagent_tool(&[]);
-        spawn.name = "workspace__subagent".into();
-        let attached = prepare_coding_agent_bridge_tool(&spawn);
-        let description = attached.description.as_deref().unwrap();
-        for required in [
+        // The description keeps the ordinary one in front of the bridge's supervision contract,
+        // with no preflight telling the model its child cannot run what the chat runs.
+        let description = attached.description.as_deref().unwrap_or_default();
+        assert!(description.starts_with(spawn.description.as_deref().unwrap_or_default()));
+        for retired in [
             "Before spawning",
-            "actual callable child tools",
-            "SQLite",
-            "file creation",
-            "build/test execution",
-            "Application Drafter",
             "reasoning-only",
+            "Do not delegate SQLite",
+            "parent's broader tools are not inherited",
         ] {
             assert!(
-                description.contains(required),
-                "missing delegation preflight guidance: {required}"
+                !description.contains(retired),
+                "the bridged spawn still warns about a child it no longer is: {retired}"
             );
         }
-        let extension_help = attached.input_schema["properties"]["extensions"]["description"]
-            .as_str()
-            .unwrap();
-        assert!(extension_help.contains("configured/enabled is not callable"));
-        assert!(extension_help.contains("does not grant"));
-        // Every BUILT-IN capability is bridged now, so the preflight's job is no
-        // longer to warn that Developer is missing. `code_execution` stays off
-        // the policy because the child is handed the tools it would have wrapped
-        // — see the comment where its policy entry would otherwise sit.
+
+        // What the child is bridged is the policy every bridged chat has: Skills' installer and
+        // Developer's shell are both on it, and Code Execution is withheld on purpose.
         for allowed in [
+            "skills__importSkillPackage",
             "developer__shell",
             "developer__text_editor",
             "computercontroller__click",
         ] {
             assert!(
                 coding_agent_bridge_policy_allows_tool(allowed),
-                "{allowed} is a built-in capability and must reach the child"
+                "{allowed} is a built-in capability and must reach a bridged chat or child"
             );
         }
         assert!(!coding_agent_bridge_policy_allows_tool(
@@ -27953,18 +28221,19 @@ mod tests {
             .call(CallToolRequestParams {
                 name: "workspace__subagent".into(),
                 arguments: Some(object!({
-                    "instructions": "inherit the shell",
-                    "extensions": ["developer"]
+                    "instructions": "watch the other chats",
+                    "add_extensions": ["workspace"]
                 })),
                 meta: None,
                 task: None,
             })
             .await
-            .expect_err("a bridged child cannot inherit Developer");
+            .expect_err("Workspace Control is never given to a subagent, on any provider");
         assert!(
-            refused.starts_with("Subscription-backed coding-agent subagents cannot inherit"),
+            refused.starts_with("add_extensions names 'workspace', which is not switched per"),
             "{refused}"
         );
+        assert!(refused.ends_with("Nothing was started."), "{refused}");
         assert!(!refused.contains("-32602"), "{refused}");
         assert!(!refused.contains("failed:"), "{refused}");
     }

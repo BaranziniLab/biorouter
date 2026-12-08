@@ -627,3 +627,14 @@ export function usePrivacyTiersRecord(): PrivacyTiersRecord | null {
   if (context === undefined) return null;
   return privacyTiersRecordFromConfig(context.config[PRIVACY_TIERS_RECORD_KEY]);
 }
+
+const NO_EXTENSIONS: readonly FixedExtensionEntry[] = [];
+
+/**
+ * The configured extensions, as `/config/extensions` lists them, for a reader that only shows
+ * something. Empty outside a `ConfigProvider` and before the first read, so a caller that tells
+ * an extension apart by it falls back to what it showed before it knew.
+ */
+export function useExtensionsListIfProvided(): readonly FixedExtensionEntry[] {
+  return useContext(ConfigContext)?.extensionsList ?? NO_EXTENSIONS;
+}

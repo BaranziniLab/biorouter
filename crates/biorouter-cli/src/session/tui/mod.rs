@@ -3352,21 +3352,20 @@ fn pluralize(count: usize, singular: &str) -> String {
 /// for a spaced name is the canonical `<biorouter-ref …>` tag rather than a
 /// compacted `/ext:` marker. Shares `completion::extension_marker` with the
 /// rustyline completer so the two front-ends cannot drift.
-fn extension_completion_item(name: &str, description: &str, builtin: bool) -> app::CompletionItem {
+fn extension_completion_item(
+    reference: impl Into<super::completion::ExtensionReference>,
+    description: &str,
+    builtin: bool,
+) -> app::CompletionItem {
+    let reference = reference.into();
     app::CompletionItem {
-        label: super::completion::extension_reference_label(name),
+        label: reference.label(),
         description: description.to_string(),
-        insert: format!("{} ", super::completion::extension_marker(name)),
+        insert: format!("{} ", super::completion::extension_marker(&reference.name)),
         filter: if builtin {
-            format!(
-                "extension builtin {}",
-                super::completion::extension_reference_search_terms(name)
-            )
+            format!("extension builtin {}", reference.search_terms())
         } else {
-            format!(
-                "extension {}",
-                super::completion::extension_reference_search_terms(name)
-            )
+            format!("extension {}", reference.search_terms())
         },
         kind: app::CompletionKind::Extension,
     }
@@ -3479,11 +3478,13 @@ async fn build_catalog(session: &CliSession) -> Vec<app::CompletionItem> {
         .extension_manager
         .get_extension_configs()
         .await;
-    for name in super::completion::extension_reference_names(
-        enabled.into_iter().map(|extension| extension.name()),
+    for reference in super::completion::extension_reference_names(
+        enabled
+            .iter()
+            .map(super::completion::ExtensionReference::of),
     ) {
         items.push(extension_completion_item(
-            &name,
+            reference,
             "Use this extension for the request",
             false,
         ));
