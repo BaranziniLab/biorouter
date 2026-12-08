@@ -442,6 +442,15 @@ fn the_person_tools_are_small_and_say_what_they_do() {
         .description
         .as_deref()
         .is_some_and(|text| text.contains("every call waits for the person's approval")));
+    // A provider account's name ("Rename Lab C to Lab C2") reached this tool, whose three renames
+    // are a workspace's, a team's and a channel's: it says the account is models__change's.
+    assert!(person_tool_definition(PersonTool::Change)
+        .description
+        .as_deref()
+        .is_some_and(|text| text.contains(
+            "never a model provider account such as Claude Code's Lab, which models__change \
+             rename_account renames"
+        )));
 }
 
 /// AO-12: "A test holds the two tools plus the unscoped instructions under 1,200 tokens",
