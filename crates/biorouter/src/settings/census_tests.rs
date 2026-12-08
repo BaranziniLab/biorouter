@@ -1315,10 +1315,25 @@ fn only_a_terminals_own_settings_are_environment_only() {
             .get(*key)
             .unwrap_or_else(|| panic!("{id}: nothing reads {key}"));
         assert!(
-            file.starts_with("biorouter-cli/"),
+            read_in_the_terminal(file),
             "{id}: {key} is read in {file}, outside the terminal"
         );
     }
+}
+
+/// Whether a scanned file belongs to the terminal's crate. A scanned path is written with the
+/// platform's separator, so it is compared with forward slashes.
+fn read_in_the_terminal(shown: &str) -> bool {
+    shown.replace('\\', "/").starts_with("biorouter-cli/")
+}
+
+/// The terminal check failed on Windows, where a scanned path reads `biorouter-cli\src\...`.
+#[test]
+fn a_terminal_file_is_recognised_with_either_separator() {
+    assert!(read_in_the_terminal("biorouter-cli/src/session/output.rs"));
+    assert!(read_in_the_terminal(r"biorouter-cli\src\session\output.rs"));
+    assert!(!read_in_the_terminal("biorouter/src/agents/reply_parts.rs"));
+    assert!(!read_in_the_terminal(r"biorouter\src\agents\reply_parts.rs"));
 }
 
 /// The keys the reviewer of S1 named as invisible to the first census: each is read only
