@@ -3219,11 +3219,11 @@ fn configured_default() -> Option<ConfiguredDefault> {
 mod tests {
     use super::*;
     use crate::decision::model::{DecisionModelEntry, LOCAL_CONCURRENCY};
-    use crate::decision::INSTALL_ADVICE;
     use crate::decision::types::{
         Answer, DecisionAdapter, DecisionKindTag, ModelVerdicts, ProbabilitySource,
         QuestionVerdict, Threshold, NO, YES,
     };
+    use crate::decision::INSTALL_ADVICE;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A model that answers P(yes) = `p` to every binary question and counts

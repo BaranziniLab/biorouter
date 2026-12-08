@@ -1749,7 +1749,10 @@ mod probe_bound_tests {
             "a probe cut off by its budget must say it could not tell, not that the tool is missing"
         );
         let long = check_spec_within(&SLOW, Duration::from_secs(20));
-        assert!(long.installed, "the longer budget must let the slow tool answer");
+        assert!(
+            long.installed,
+            "the longer budget must let the slow tool answer"
+        );
         assert!(!long.timed_out);
         assert_eq!(long.version.as_deref(), Some("slow-cli 9.9.9"));
     }

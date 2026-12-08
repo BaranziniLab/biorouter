@@ -1980,13 +1980,12 @@ mod tests {
         let at = base(&server);
         // A llama-server binary is part of this install, whatever this
         // computer's PATH holds, so the Clef entries are offered.
-        let installer = DecisionInstaller::new(move || Ok(at.clone())).with_llama_server(
-            FakeLlamaServer {
+        let installer =
+            DecisionInstaller::new(move || Ok(at.clone())).with_llama_server(FakeLlamaServer {
                 available: true,
                 fails: false,
                 installs: Arc::new(AtomicU64::new(0)),
-            },
-        );
+            });
         let snapshot = installer.snapshot().await;
         assert_eq!(
             snapshot.ollama.place,
@@ -2269,7 +2268,10 @@ mod tests {
             .iter()
             .map(|offer| offer.model.name)
             .collect();
-        assert_eq!(offered, [OLLAMA_DEFAULT_DECISION_MODEL, "clef-flash:latest"]);
+        assert_eq!(
+            offered,
+            [OLLAMA_DEFAULT_DECISION_MODEL, "clef-flash:latest"]
+        );
 
         // With the binary, both Clef entries are offered after the Ollama ones.
         let (available, _) = fake_llama_server(true, false);
