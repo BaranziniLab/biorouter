@@ -681,6 +681,59 @@ pub async fn dismiss_crew_step(
     }
 }
 
+/// Dismissing a model step card (`POST /action-required/model-step/dismiss`).
+#[derive(Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ModelStepDismissRequest {
+    /// The card's ID, as the `modelStep` message carries it.
+    id: String,
+    /// The chat the card is in.
+    session_id: String,
+}
+
+/// Dismiss a model step card: an install or a coding agent sign-in a chat asked for.
+///
+/// Held to [`dismiss_crew_step`]'s rule: the call that parked the card is released as
+/// cancelled and says nothing was installed or signed in; a dismissal grants nothing, because a
+/// model step accepts no outcome but cancelled (`UserActionRequest::ModelStep`). It names a
+/// chat, so it asks `session_reach` first, and it reaches only a model step card in that chat.
+#[utoipa::path(
+    post,
+    path = "/action-required/model-step/dismiss",
+    request_body = ModelStepDismissRequest,
+    responses(
+        (status = 200, description = "Dismissed: the call that parked the card was released", body = Value),
+        (status = 401, description = "Unauthorized - invalid secret key"),
+        (status = 403, description = "Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)"),
+        (status = 404, description = "No model step card with that ID is waiting in that chat", body = Value),
+    )
+)]
+pub async fn dismiss_model_step(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(request): Json<ModelStepDismissRequest>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    use biorouter::pending_user_action::{PendingUserActions, ResolveOutcome as Resolved};
+    if let Err(refusal) =
+        super::session_reach::session_reach(state.session_manager(), &request.session_id, &headers)
+            .await
+    {
+        return refusal.into_response();
+    }
+    match PendingUserActions::global().dismiss_model_step(&request.session_id, &request.id) {
+        Resolved::Delivered => Json(serde_json::json!({ "status": "dismissed" })).into_response(),
+        _ => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({
+                "status": "unknown",
+                "error": "No model step is waiting with that ID in this chat.",
+            })),
+        )
+            .into_response(),
+    }
+}
+
 pub fn routes(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
@@ -693,6 +746,10 @@ pub fn routes(state: Arc<AppState>) -> Router {
         )
         .route("/action-required/secrets", post(submit_secrets))
         .route("/action-required/crew-step", post(dismiss_crew_step))
+        .route(
+            "/action-required/model-step/dismiss",
+            post(dismiss_model_step),
+        )
         .with_state(state)
 }
 

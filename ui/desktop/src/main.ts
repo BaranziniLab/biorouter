@@ -404,7 +404,8 @@ import {
   type DiagnosticsArchivePayload,
 } from './utils/diagnosticsExport';
 import { Client, createClient, createConfig, formDataBodySerializer } from './api/client';
-import installExtension, { REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
+import * as devtoolsInstaller from 'electron-devtools-installer';
+import { installReactDevTools } from './utils/reactDevTools';
 import {
   adoptBiorouterVersion,
   biorouterVersion,
@@ -2232,12 +2233,9 @@ const createChat = async (
   }
 
   if (!app.isPackaged) {
-    installExtension(REACT_DEVELOPER_TOOLS, {
-      loadExtensionOptions: { allowFileAccess: true },
-      session: mainWindow.webContents.session,
-    })
-      .then(() => log.info('added react dev tools'))
-      .catch((err) => log.info('failed to install react dev tools:', err));
+    // Resolved from whatever shape the bundler gives the CommonJS module, and never able to
+    // throw: a failed dev tools install is one log line, not a window that never opens.
+    void installReactDevTools(devtoolsInstaller, mainWindow.webContents.session, log);
   }
 
   const biorouterdClient = createClient(

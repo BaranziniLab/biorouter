@@ -218,6 +218,7 @@ impl DecisionModel for ScriptedModel {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: Decisions::entry().kinds,
             max_questions: 64,
             context_tokens: 16_384,

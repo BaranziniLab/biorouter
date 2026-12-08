@@ -814,8 +814,13 @@ type ElectronAPI = {
   >;
   downloadRegistryAsset: (url: string) => Promise<{ path: string } | { error: string }>;
   // Dependency checker
+  /**
+   * The startup list, plus the on-request tools named in `names` (`claude`, `codex`, `ollama`),
+   * probed now: what a Models row or a chat's install card shows and runs.
+   */
   checkDependencies: (opts?: {
     force?: boolean;
+    names?: string[];
   }) => Promise<import('./utils/dependencyChecker').DependencyInfo[]>;
   installDependency: (dep: string) => Promise<{ started: boolean } | { error: string }>;
   /**
@@ -1422,7 +1427,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('brxt:uninstall', { extensionName }),
   fetchRegistry: () => ipcRenderer.invoke('registry:fetch'),
   downloadRegistryAsset: (url: string) => ipcRenderer.invoke('registry:download', { url }),
-  checkDependencies: (opts?: { force?: boolean }) => ipcRenderer.invoke('dep:check', opts),
+  checkDependencies: (opts?: { force?: boolean; names?: string[] }) =>
+    ipcRenderer.invoke('dep:check', opts),
   installDependency: (dep: string) => ipcRenderer.invoke('dep:install', dep),
   dependencyEnvironment: () => ipcRenderer.invoke('dep:environment'),
   cliStatus: () => ipcRenderer.invoke('cli:status'),

@@ -452,11 +452,39 @@ export default function LocalModelInventory() {
     [refresh]
   );
 
+  // A file that does not match the published one keeps working; Download again
+  // deletes the copy in Biorouter's cache and downloads the pinned file.
+  const runDownloadAgain = useCallback(
+    async (model: LlamaCppModel) => {
+      if (model.fallback_download_status === 'downloaded') {
+        try {
+          const res = await llamacppDelete({ body: { model: model.name }, throwOnError: true });
+          llamaServerStore.applyStatus(res.data.status);
+        } catch (err) {
+          toastService.error({
+            title: localModelsCopy.deleteResult.failed,
+            msg: errorMessage(err),
+          });
+          return;
+        }
+      }
+      await runInstall({ ...model, downloaded: false, fallback_download_status: 'not_downloaded' });
+    },
+    [runInstall]
+  );
+
   const rowItems = (model: LlamaCppModel, busyNow: boolean): RowActionItem[] => {
     const items: RowActionItem[] = [
       { label: localModelsCopy.viewInfo, onSelect: () => setSelectedModel(model) },
     ];
     if (isInstalled(model)) {
+      if (model.file_warning) {
+        items.push({
+          label: localModelsCopy.downloadAgain,
+          onSelect: () => void runDownloadAgain(model),
+          disabled: busyNow,
+        });
+      }
       items.push(
         { label: localModelsCopy.warmUp, onSelect: () => void runWarmup(model), disabled: busyNow },
         { kind: 'separator' },
@@ -540,7 +568,9 @@ export default function LocalModelInventory() {
               : null;
           const isInstalling = mine?.kind === 'install' || mine?.kind === 'start';
           const items = rowItems(model, busy);
-          const warning = fitWarning(model, snapshot?.system);
+          const warning = model.file_warning
+            ? localModelsCopy.fileMismatch
+            : fitWarning(model, snapshot?.system);
 
           return (
             <RowContextMenu key={model.name} items={items}>

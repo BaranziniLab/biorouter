@@ -424,14 +424,17 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/action_required.rs",
-                counts: c(3, 3, 0),
+                counts: c(4, 4, 0),
                 kind: SiteKind::Guard,
-                what: "three direct reach checks: the folder decision in \
+                what: "four direct reach checks: the folder decision in \
                        `POST /action-required/tool-confirmation` before resolving the pending \
                        request, the non-folder `allow_session` decision in the same route before \
-                       looking up the named chat's live agent, and `POST /action-required/crew-step` \
+                       looking up the named chat's live agent, `POST /action-required/crew-step` \
                        before reading the registry so an out-of-reach caller cannot learn whether \
-                       the chat exists from a missing card. Each call also names the module once",
+                       the chat exists from a missing card, and \
+                       `POST /action-required/model-step/dismiss` (models page design PR 5) on \
+                       the same rule before it looks for the install or sign-in card. Each call \
+                       also names the module once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/folder_access.rs",

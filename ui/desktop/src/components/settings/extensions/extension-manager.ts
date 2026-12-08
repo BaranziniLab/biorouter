@@ -1,5 +1,6 @@
 import type { ExtensionConfig } from '../../../api/types.gen';
 import { toastService } from '../../../toasts';
+import { ExtensionWriteRefused, extensionWriteRefusal } from './extensionWriteRefusal';
 
 interface DeleteExtensionProps {
   name: string;
@@ -64,6 +65,14 @@ interface ActivateExtensionDefaultProps {
   extensionConfig: ExtensionConfig;
 }
 
+/**
+ * Add an extension and turn it on for new chats.
+ *
+ * A write the daemon refused with a sentence (a name Biorouter keeps for its own capability)
+ * raises no toast: it rejects with {@link ExtensionWriteRefused}, and the dialog that asked shows
+ * the sentence and stays open. Any other failure raises the error toast and rethrows. The success
+ * toast is only ever for a write the daemon accepted.
+ */
 export async function activateExtensionDefault({
   addToConfig,
   extensionConfig,
@@ -75,6 +84,8 @@ export async function activateExtensionDefault({
       msg: 'Extension added and enabled',
     });
   } catch (error) {
+    const refusal = extensionWriteRefusal(error);
+    if (refusal) throw new ExtensionWriteRefused(refusal);
     console.error('Failed to add extension to config:', error);
     toastService.error({
       title: extensionConfig.name,

@@ -112,6 +112,7 @@ impl DecisionModel for Model {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: self.0.entry().kinds,
             max_questions: 64,
             context_tokens: 8_192,

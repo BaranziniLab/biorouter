@@ -34,6 +34,10 @@ pub struct DecisionCaps {
     /// Runs on this machine: ranked first, and given longer for the first call,
     /// which includes loading the model.
     pub local: bool,
+    /// Images one request may carry: 0 for every model without an image
+    /// projector. The service refuses a request with more, before sending.
+    #[serde(default)]
+    pub max_images: usize,
 }
 
 /// Remote models take this many requests at once by default.
@@ -71,6 +75,13 @@ pub trait DecisionModel: Send + Sync {
                 .map(|q| q.instructions.len() + 64)
                 .sum::<usize>()
     }
+    /// The shortest deadlines this model needs, once loaded and for its first
+    /// call (which includes loading it), when the service's defaults are too
+    /// short for it: a local model that prefills a long state slowly. `None`
+    /// keeps the defaults.
+    fn minimum_timeouts(&self) -> Option<(std::time::Duration, std::time::Duration)> {
+        None
+    }
     /// Answer every question over the request's one state. The service has
     /// already validated the request, checked privacy and checked its size.
     async fn decide(&self, request: &DecisionRequest) -> DecisionResult<ModelVerdicts>;
@@ -80,7 +91,7 @@ pub trait DecisionModel: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionModelEntry {
-    /// `baseten_decision` or `ollama_decision`.
+    /// `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
     pub provider: String,
     pub model: String,
     pub display_name: String,
@@ -149,13 +160,15 @@ fn words(model: &DecisionModelRef, local: Option<bool>) -> String {
 /// "the Ollama server at …", "Ollama's cloud". Text only: it decides nothing.
 fn place(model: &DecisionModelRef, local: Option<bool>) -> Option<String> {
     use crate::providers::decision::catalog::{
-        BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+        BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
     };
     if local == Some(true) {
         return Some("this computer".to_string());
     }
     match model.provider.as_str() {
         BASETEN_DECISION_PROVIDER => Some("Baseten".to_string()),
+        // Always the bundled Llama Server on loopback.
+        LLAMACPP_DECISION_PROVIDER => Some("this computer".to_string()),
         OLLAMA_DECISION_PROVIDER => {
             crate::privacy::decision_axes::declared_name(model).map(|named| named.host.place())
         }

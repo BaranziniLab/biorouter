@@ -1,7 +1,8 @@
 # Installing and signing in
 
 > **What this is.** How to get **Claude Code** or **Codex** working in BioRouter: install the
-> vendor CLI, sign in by running the vendor's own command yourself, and read the four states the
+> vendor CLI (yourself, or with the **Install** button after you see its command), sign in by
+> running the vendor's own command yourself, and read the four states the
 > settings card can report. Also covers the escape hatch for a binary BioRouter cannot find.
 > **Status:** Current.
 > **Audience:** end users setting up either provider, and maintainers diagnosing a card that will
@@ -26,9 +27,22 @@ curl -fsSL https://claude.ai/install.sh | bash
 npm install -g @openai/codex@latest
 ```
 
-BioRouter shows these commands rather than running them. Installing another vendor's toolchain is
-your decision, and the Claude installer in particular is a piped shell script — not something an
-application should execute on your behalf.
+Installing another vendor's toolchain is your decision, so BioRouter never runs an installer
+unasked. You can also install from BioRouter, in one of two places:
+
+- **The agent's row.** In **Models** > **Chat models**, an agent that is not installed shows its
+  install command with an **Install** button. The button runs that same command, on this
+  computer, and then checks again.
+- **A chat.** Ask a chat to install Claude Code or Codex. It opens a card that shows the command
+  and an **Install** button, and the chat carries on once the CLI is found. Choose **Not now** to
+  leave it. The chat cannot install anything until you press the button.
+
+The button is offered only where it would run on the computer BioRouter runs on. With an external
+backend, or in a browser connected to `biorouter serve`, the row and the card show the command to
+run in a terminal on that computer instead. The commands are the ones above on macOS and Linux;
+on Windows, Claude Code installs with `npm install -g @anthropic-ai/claude-code`.
+`biorouter doctor --fix claude` or `--fix codex` starts a terminal session briefed on the same
+command.
 
 ## Step 2 — sign in, yourself
 
@@ -38,7 +52,9 @@ codex login
 ```
 
 Sign in with the **subscription** you want to use — a Claude Pro/Max plan, or a ChatGPT plan. Both
-commands open the vendor's own browser flow. When it finishes, the credential is stored by the
+commands open the vendor's own browser flow. A chat can ask you to sign in too: its card shows the
+command and a terminal to run it in, and the chat carries on once the CLI reports you signed in.
+The card never runs the sign-in for you. When it finishes, the credential is stored by the
 vendor's CLI, where only that CLI reads it:
 
 | | Claude Code | Codex |
@@ -99,7 +115,7 @@ the exact command to run when you need to act.
 
 | State | What it means | What to do |
 | --- | --- | --- |
-| **Not installed** | The executable is not on any path BioRouter searches. | Run the install command in step 1 — or, if it is already installed somewhere unusual, [pin its path](#when-biorouter-cannot-find-the-binary). |
+| **Not installed** | The executable is not on any path BioRouter searches. | Press **Install**, or run the install command in step 1. If it is already installed somewhere unusual, [pin its path](#when-biorouter-cannot-find-the-binary). |
 | **Installed, not signed in** | The binary is there; no credential is stored. | Run `claude auth login` or `codex login` yourself, in a terminal. |
 | **Signed in with an API key** | The CLI works, but it is authenticated with a metered API key rather than a subscription, so every turn would be billed per token. **The provider refuses to run.** | Sign in with your subscription instead — or use the ordinary metered provider for that vendor (`anthropic`, `openai`), which is what an API key is for. |
 | **Ready** | Signed in on a subscription. | Nothing. |

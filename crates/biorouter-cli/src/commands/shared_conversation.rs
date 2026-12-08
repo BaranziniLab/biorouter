@@ -716,21 +716,29 @@ impl Conversation {
         turn_id: &str,
         sequence: Option<u64>,
     ) -> Result<Interaction> {
-        let ActionRequiredData::CrewStep { id, step } = &action else {
-            // Any other card is asked with the turn's stream lent to it, so an approval
-            // stops asking the moment its card expires (`ask_until_expired`).
-            let watch = TurnWatch {
-                stream,
-                deferred,
-                turn_id,
-                sequence,
-            };
-            return self.interact(action, Some(watch)).await;
+        // A step card (Crew's, or a model setup step) is observed from outside: the daemon
+        // takes it down when it sees the step done, so the turn's stream decides when it ends.
+        let id = match &action {
+            ActionRequiredData::CrewStep { step, .. }
+                if biorouter::pending_user_action::crew_step_is_a_notice(step) =>
+            {
+                return self.interact(action, None).await;
+            }
+            ActionRequiredData::CrewStep { id, .. } | ActionRequiredData::ModelStep { id, .. } => {
+                id.clone()
+            }
+            _ => {
+                // Any other card is asked with the turn's stream lent to it, so an approval
+                // stops asking the moment its card expires (`ask_until_expired`).
+                let watch = TurnWatch {
+                    stream,
+                    deferred,
+                    turn_id,
+                    sequence,
+                };
+                return self.interact(action, Some(watch)).await;
+            }
         };
-        if biorouter::pending_user_action::crew_step_is_a_notice(step) {
-            return self.interact(action, None).await;
-        }
-        let id = id.clone();
         validate_id(&id)?;
         if self.answered.contains(&id) {
             return Ok(Interaction::Continue);
@@ -784,7 +792,8 @@ impl Conversation {
             ActionRequiredData::ToolConfirmation { id, .. }
             | ActionRequiredData::Elicitation { id, .. }
             | ActionRequiredData::SecretRequest { id, .. }
-            | ActionRequiredData::CrewStep { id, .. } => id.clone(),
+            | ActionRequiredData::CrewStep { id, .. }
+            | ActionRequiredData::ModelStep { id, .. } => id.clone(),
             ActionRequiredData::ElicitationResponse { .. } => return Ok(Interaction::Continue),
         };
         validate_id(&id)?;
@@ -815,6 +824,12 @@ impl Conversation {
                 self.take_crew_step(&id, &step).await?;
                 Interaction::Continue
             }
+            // Models PR 5: an install runs this CLI's own spec command on y; a sign-in prints
+            // the vendor's command for another terminal.
+            ActionRequiredData::ModelStep { step, .. } => {
+                self.take_model_step(&id, &step).await?;
+                Interaction::Continue
+            }
             ActionRequiredData::ElicitationResponse { .. } => unreachable!(),
         };
         self.answered.insert(id);
@@ -836,6 +851,19 @@ impl Conversation {
             card_id: id,
         };
         crate::commands::crew_step::take(&surface, step).await
+    }
+
+    async fn take_model_step(
+        &mut self,
+        id: &str,
+        step: &biorouter::conversation::message::ModelStepRequest,
+    ) -> Result<()> {
+        let surface = crate::commands::model_step::StepSurface {
+            client: &self.client,
+            session_id: &self.session_id,
+            card_id: id,
+        };
+        crate::commands::model_step::take(&surface, step).await
     }
 
     async fn confirm_tool(

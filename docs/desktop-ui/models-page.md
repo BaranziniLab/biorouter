@@ -4,8 +4,7 @@
 > opens it, its four sections, the status chip and check every row shares, Check all, the provider
 > dialog's check before a save, what a chat's check shows, what stayed in Settings' Models tab, and
 > the guard that keeps every sentence pointing at the page.
-> **Status:** Current (models page design PRs 2 and 4). Install and sign-in rows (PR 5) and the local
-> Clef decision models (PR 6) are not built yet.
+> **Status:** Current (models page design PRs 2, 4, 5 and 6).
 > **Audience:** contributors working on the desktop renderer, the provider catalog or the model
 > check routes.
 
@@ -31,8 +30,8 @@ Each section is a `SettingSection` over rows that read apart by air and the hove
 | Section | What it holds | Component |
 |---|---|---|
 | **In use** | New chats (the default model), Default worker model and Crew task model, each with **Change…** | `InUseSection.tsx`, which mounts the rows moved from Settings unchanged |
-| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory` | `ChatModelsSection.tsx` |
-| **Decision models** | One row per installed decision model, **Install…** (which opens `DecisionModelInstall` in place) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
+| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory`, where a model file that does not match the published one says so and offers **Download again** | `ChatModelsSection.tsx` |
+| **Decision models** | One row per installed decision model, and a row for each Clef model on Llama Server whether or not it is downloaded (**Download** naming its size and its fit for this computer when it is not; "Reads images" and a `⋯` menu with **Delete**, plus **Download again** when its files do not match the published ones, when it is), **Install…** (which opens `DecisionModelInstall` in place, with the Clef downloads) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
 | **Speech models** | `SpeechModelSection` with its link to the Dictionary page; each installed model's row carries its chip and **Check** (the section's `rowSlot`), and a model that is not installed has **Install** in their place | `settings/models/SpeechModelSection.tsx` |
 
 Decision models are counted toward a chat's tier (DR-33), so which ones a chat uses stays in that
@@ -229,13 +228,27 @@ The Chat models section uses the provider routes as the Settings catalog does
 desktop. A private row on a page whose operator's model is Public comes back reduced (see "Where
 the rows come from") and Check all lists it under Left out.
 
+## Installing and signing in
+
+A coding agent that is not installed shows its install command with **Install** beside **Check
+again** (`InstallButton` in `onboarding/codingAgentControls.tsx`). The button runs main's own entry
+for the CLI (`dep:install`), and it is drawn only when that entry's command is the one the row
+shows and main started the daemon (`BIOROUTER_LOCAL_BACKEND`), so what the row shows is what runs,
+on the computer the daemon runs on. A `serve` page or an external backend shows the command alone.
+After the installer ends, the row checks again. An installed row keeps **Update**.
+
+A chat reaches the same installs through `models__change install` and `sign_in`, which open a
+step card (`components/models/ModelStepCard.tsx`): the same command from main, an **Install**
+button under the same rule, **Open in terminal** for a command that needs `sudo`, **Open the
+download page** for Ollama on macOS and Windows, and **Not now**. A sign-in card draws the coding
+agent's signed-out body. The card follows WI-17 as a Crew step card does: buttons only while the
+daemon waits on it, one fixed line once read back. Ollama models download through the daemon's
+`POST /ollama/pull` (`pullOllamaModel` in `utils/ollamaDetection.ts`), the one pull path.
+
 ## What is left for later
 
 - **Fix…, Details… and Sign in…** are reached through the chip's card (its fix and Check again),
   not as separate row buttons.
-- **Install and sign-in rows** for coding agents and runtimes, and the commands a `serve` page
-  shows for them, are PR 5.
-- **Clef 27B and Clef-Flash 9B** rows in Decision models are PR 6.
 
 ## Files
 

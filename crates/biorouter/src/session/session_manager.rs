@@ -6358,11 +6358,11 @@ impl SessionStorage {
     ///
     /// ⚠ Not every row is a turn. A decision model's call is a row too, written
     /// by `apply_side_usage_event` under its decision provider
-    /// (`baseten_decision`, `ollama_decision`). It records that the chat's
-    /// content was sent to that provider, not that a turn ran there. Neither
-    /// name is in [`Self::BACKFILL_PRIVATE_PROVIDERS`], so this backfill never
-    /// reads one; a future backfill that lists a decision provider must decide
-    /// what such a row proves first.
+    /// (`baseten_decision`, `ollama_decision`, `llamacpp_decision`). It records
+    /// that the chat's content was sent to that provider, not that a turn ran
+    /// there. None of those names is in [`Self::BACKFILL_PRIVATE_PROVIDERS`],
+    /// so this backfill never reads one; a future backfill that lists a
+    /// decision provider must decide what such a row proves first.
     ///
     /// **The reason is `turn:<provider>`, not `backfill:<provider>`, and that is
     /// a deliberate downgrade of the declassification control.** §12.4 grades on
@@ -21990,6 +21990,7 @@ mod deleted_chat_side_rows_tests {
             session_manager: Arc::clone(sm),
         }
         .record(DecisionLogEntry {
+            image_sizes: Vec::new(),
             session_id: Some(session_id.to_string()),
             origin: DecisionOrigin::Tool,
             origin_id: Some("call_1".to_string()),

@@ -410,6 +410,13 @@ pub fn message_to_markdown(message: &Message, export_all_content: bool) -> Strin
                         step.kind()
                     ));
                 }
+                ActionRequiredData::ModelStep { step, .. } => {
+                    md.push_str(&format!(
+                        "**Action Required** (model_step): {} {}\n\n",
+                        step.kind(),
+                        step.subject()
+                    ));
+                }
             },
             MessageContent::Text(text) => {
                 md.push_str(&text.text);

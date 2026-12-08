@@ -2900,6 +2900,7 @@ pub(crate) mod test_support {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: self.entry.kinds.clone(),
                 max_questions: 64,
                 context_tokens: self.entry.context_tokens,

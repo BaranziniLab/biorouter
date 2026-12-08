@@ -95,6 +95,95 @@ fn specs() -> &'static [Spec] {
     ]
 }
 
+/// Tools Biorouter installs only when a person asks for one: a model runtime or a
+/// coding agent, from the Models page, a chat's install card or
+/// `biorouter doctor --fix <name>`. [`status_of`] finds them and [`check_all`]
+/// leaves them out, so the startup check and a bare `biorouter doctor` never ask
+/// a person to install a coding agent they did not want.
+///
+/// Each one's install command is in [`on_request_install`], and the desktop's
+/// fallback copy in `ui/desktop/src/utils/dependencyChecker.ts`
+/// (`ON_REQUEST_INSTALLS`) is held equal to it by a test here.
+fn on_request_specs() -> &'static [Spec] {
+    &[
+        Spec {
+            name: "claude",
+            display_name: "Claude Code",
+            probes: &[("claude", &["--version"])],
+            required: false,
+            doc_url: "https://docs.claude.com/en/docs/claude-code/setup",
+            purpose: "Run Claude Code on your own subscription",
+        },
+        Spec {
+            name: "codex",
+            display_name: "Codex",
+            probes: &[("codex", &["--version"])],
+            required: false,
+            doc_url: "https://developers.openai.com/codex/cli",
+            purpose: "Run Codex on your own subscription",
+        },
+        Spec {
+            name: "ollama",
+            display_name: "Ollama",
+            probes: &[("ollama", &["--version"])],
+            required: false,
+            doc_url: OLLAMA_DOWNLOAD_PAGE,
+            purpose: "Run local models and decision models through Ollama",
+        },
+    ]
+}
+
+/// Ollama's download page: the install on macOS and Windows, where Ollama ships
+/// an application rather than a command.
+pub const OLLAMA_DOWNLOAD_PAGE: &str = "https://ollama.com/download";
+
+/// Claude Code's installer on macOS and Linux: the vendor's own script.
+const CLAUDE_INSTALL_UNIX: &str = "curl -fsSL https://claude.ai/install.sh | bash";
+/// Claude Code's installer on Windows, which has no `curl | bash`.
+const CLAUDE_INSTALL_WINDOWS: &str = "npm install -g @anthropic-ai/claude-code";
+/// Codex's installer on every system.
+const CODEX_INSTALL: &str = "npm install -g @openai/codex@latest";
+/// Ollama's installer on Linux. The script asks for `sudo` itself, so the app
+/// never runs it: a person runs it in a terminal.
+const OLLAMA_INSTALL_LINUX: &str = "curl -fsSL https://ollama.com/install.sh | sh";
+
+/// How an on-request tool installs on `os` (`"macos"`, `"windows"` or
+/// `"linux"`): the command, whether it needs `sudo`, and a download page.
+/// `None` for a name that is not one of [`on_request_specs`].
+///
+/// Every value is a `&'static str`, so `discovery::install_hint` reads it too
+/// and the hint a coding agent's error prints is the command the card runs.
+pub fn on_request_install(
+    name: &str,
+    os: &str,
+) -> Option<(Option<&'static str>, bool, Option<&'static str>)> {
+    Some(match (name, os) {
+        ("claude", "windows") => (Some(CLAUDE_INSTALL_WINDOWS), false, None),
+        ("claude", _) => (Some(CLAUDE_INSTALL_UNIX), false, None),
+        ("codex", _) => (Some(CODEX_INSTALL), false, None),
+        ("ollama", "linux") => (Some(OLLAMA_INSTALL_LINUX), true, Some(OLLAMA_DOWNLOAD_PAGE)),
+        ("ollama", _) => (None, false, Some(OLLAMA_DOWNLOAD_PAGE)),
+        _ => return None,
+    })
+}
+
+/// This system, in [`on_request_install`]'s words.
+fn this_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(target_os = "windows") {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+/// The command that installs `name` on this system, when it is an on-request
+/// tool with one.
+pub fn on_request_install_command(name: &str) -> Option<&'static str> {
+    on_request_install(name, this_os()).and_then(|(command, _, _)| command)
+}
+
 /// The detected state of a single prerequisite. This is the shape both
 /// `biorouter doctor --json` and the desktop dependency setup consume.
 #[derive(Clone, Debug, Serialize)]
@@ -166,6 +255,13 @@ fn install_info(name: &str) -> InstallInfo {
         requires_sudo: false,
         download_url: None,
     };
+    if let Some((command, requires_sudo, download_url)) = on_request_install(name, this_os()) {
+        return InstallInfo {
+            command: command.map(str::to_string),
+            requires_sudo,
+            download_url: download_url.map(str::to_string),
+        };
+    }
     if cfg!(target_os = "macos") {
         let (cmd, url) = match name {
             "git" => ("xcode-select --install", "https://git-scm.com/download/mac"),
@@ -501,6 +597,24 @@ fn check_spec(spec: &Spec) -> DependencyStatus {
             ProbeOutcome::Absent => {}
         }
     }
+    // A coding agent's installer puts it where the daemon's own PATH may not
+    // reach (`~/.local/bin`, an npm prefix), so look where a chat on it would.
+    if version.is_none() {
+        let kind = match spec.name {
+            "claude" => Some(crate::providers::coding_agent::CodingAgentKind::ClaudeCode),
+            "codex" => Some(crate::providers::coding_agent::CodingAgentKind::Codex),
+            _ => None,
+        };
+        if let Some(bin) =
+            kind.and_then(crate::providers::coding_agent::discovery::resolve_configured)
+        {
+            match probe_until(&bin.display().to_string(), &["--version"], deadline) {
+                ProbeOutcome::Version(found) => version = Some(found),
+                ProbeOutcome::TimedOut => timed_out = true,
+                ProbeOutcome::Absent => {}
+            }
+        }
+    }
     // llama-server usually isn't on PATH: the desktop app bundles it next to
     // the Biorouter binaries. Fall back to the sidecar's resolution logic.
     if version.is_none() && spec.name == "llama-server" {
@@ -595,8 +709,14 @@ pub fn check_all() -> Vec<DependencyStatus> {
 
 /// Check a single prerequisite by name (e.g. `"uv"`). Returns `None` if there is
 /// no such spec.
+///
+/// The on-request tools ([`on_request_specs`]) are found here and only here.
 pub fn status_of(name: &str) -> Option<DependencyStatus> {
-    specs().iter().find(|s| s.name == name).map(check_spec)
+    specs()
+        .iter()
+        .chain(on_request_specs())
+        .find(|s| s.name == name)
+        .map(check_spec)
 }
 
 // ── self-update check ────────────────────────────────────────────────────────
@@ -921,7 +1041,82 @@ pub fn install_cli(source: &Path) -> anyhow::Result<CliInstall> {
 
 #[cfg(test)]
 mod tests {
-    use super::{install_command, specs, status_of};
+    use super::{install_command, on_request_install, on_request_specs, specs, status_of};
+
+    #[test]
+    fn claude_codex_ollama_have_specs() {
+        for name in ["claude", "codex", "ollama"] {
+            let spec = on_request_specs()
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("{name} has an on-request spec"));
+            assert!(!spec.required, "{name} is never a blocking prerequisite");
+            assert!(
+                !specs().iter().any(|s| s.name == name),
+                "{name} stays out of the startup list, so nobody is asked to install it unasked"
+            );
+            assert!(status_of(name).is_some(), "status_of finds {name}");
+            for os in ["macos", "windows", "linux"] {
+                let (command, _, url) = on_request_install(name, os).expect("an install entry");
+                assert!(
+                    command.is_some() || url.is_some(),
+                    "{name} on {os} has a command or a download page"
+                );
+            }
+        }
+        // Ollama ships an application on macOS and Windows, and its Linux script
+        // asks for sudo itself, so the app never runs it.
+        assert_eq!(on_request_install("ollama", "macos").unwrap().0, None);
+        assert_eq!(on_request_install("ollama", "windows").unwrap().0, None);
+        assert!(on_request_install("ollama", "linux").unwrap().1);
+        // The coding agents' hints are the commands the cards run.
+        assert_eq!(
+            install_command("codex").as_deref(),
+            Some(crate::providers::coding_agent::CodingAgentKind::Codex.install_hint())
+        );
+        assert_eq!(
+            install_command("claude").as_deref(),
+            Some(crate::providers::coding_agent::CodingAgentKind::ClaudeCode.install_hint())
+        );
+        assert!(on_request_install("node", "linux").is_none());
+    }
+
+    /// The desktop's fallback list (`onRequestInstallInfo` in
+    /// `dependencyChecker.ts`) says the same commands, sudo flags and pages as
+    /// [`on_request_install`], for every system: the card shows what main runs,
+    /// and main runs what the daemon names.
+    #[test]
+    fn the_desktop_install_commands_match_these() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ui/desktop/src/utils/dependencyChecker.ts");
+        let source = std::fs::read_to_string(&path).expect("dependencyChecker.ts");
+        let (_, table) = source
+            .split_once("ON_REQUEST_INSTALLS")
+            .expect("the ON_REQUEST_INSTALLS table");
+        let (table, _) = table.split_once("\n};").expect("the table's end");
+        for name in ["claude", "codex", "ollama"] {
+            for (os, platform) in [
+                ("macos", "darwin"),
+                ("windows", "win32"),
+                ("linux", "linux"),
+            ] {
+                let (command, sudo, url) = on_request_install(name, os).unwrap();
+                let row = format!(
+                    "{platform}: {{ cmd: '{}', requiresSudo: {sudo}, downloadUrl: '{}' }}",
+                    command.unwrap_or(""),
+                    url.unwrap_or("")
+                );
+                let (_, entry) = table
+                    .split_once(&format!("  {name}: {{"))
+                    .unwrap_or_else(|| panic!("{name} in ON_REQUEST_INSTALLS"));
+                let entry = entry.split_once("\n  },").map_or(entry, |(entry, _)| entry);
+                assert!(
+                    entry.contains(&row),
+                    "dependencyChecker.ts's {name} on {platform} must read `{row}`"
+                );
+            }
+        }
+    }
 
     #[test]
     fn rust_spec_exists_and_is_optional() {

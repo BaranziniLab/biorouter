@@ -1,0 +1,476 @@
+//! `models__change download_local`, `install_decision_model`, `install_speech_model` and
+//! `select_speech_model` (Models design, "`models__change` actions", PR 5).
+//!
+//! Each takes a catalog name only, so a chat never starts a raw Hugging Face download or pulls
+//! a tag Biorouter does not list. Each asks the person on one proof-backed card written from
+//! the daemon's catalog (the model, its download size, where it runs), then runs the same
+//! service the Models page runs:
+//!
+//! - Ollama: the pull `POST /ollama/pull` runs (`decision::install::pull_chat_model`), into an
+//!   Ollama on this computer only, under the same one-at-a-time slot;
+//! - Llama Server: what `/llamacpp/ensure` runs (`routes::llamacpp::start_model`);
+//! - decision models: the `/decisions/models/install` installer;
+//! - speech models: the dictation install and select services, with the card's proof standing
+//!   where the routes read the header's ([`SpeechModelChanger::ApprovedCard`]).
+//!
+//! A download goes on in the background: the call follows it for a while, with progress in the
+//! tool row, and then answers where it stands.
+
+use std::time::Duration;
+
+use anyhow::{anyhow, bail, Result};
+use biorouter::model_setup::tool_host::{self, ModelsToolCall};
+use biorouter::providers::decision::install::{self, PullStage};
+use biorouter::providers::llamacpp_sidecar::{self, SidecarState};
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::ChatModelsHost;
+use crate::routes::crew_tools::within_call;
+use crate::routes::dictation::{
+    self, DictationInstallPhase, DictationSelectRequest, SpeechModelChanger,
+};
+use crate::routes::{llamacpp, ollama};
+
+/// How long a call follows a download before answering that it goes on.
+const DOWNLOAD_WAIT: Duration = Duration::from_secs(600);
+/// How often a call following a download reads its progress.
+const DOWNLOAD_POLL: Duration = Duration::from_millis(500);
+
+/// Said for a runtime outside the closed list.
+pub const NOT_A_RUNTIME: &str = "download_local takes runtime llama_server or ollama.";
+/// Said for a Llama Server model the catalog does not name.
+pub const NOT_A_LLAMA_SERVER_MODEL: &str =
+    "That is not a model in Biorouter's Llama Server catalog. models__read models with provider llamacpp lists them.";
+/// Said when the person's allow carried no proof, which a proof-backed card should never do.
+const NO_PROVEN_ALLOW: &str =
+    "The card was allowed without the person's proof, so nothing was changed.";
+
+/// `bytes` as a person reads a download's size.
+pub(crate) fn size_words(bytes: u64) -> String {
+    const GB: f64 = 1_000_000_000.0;
+    const MB: f64 = 1_000_000.0;
+    if bytes as f64 >= GB {
+        format!("about {:.1} GB", bytes as f64 / GB)
+    } else {
+        format!("about {} MB", (bytes as f64 / MB).ceil() as u64)
+    }
+}
+
+/// The share of a download done, as a progress line says it.
+fn share(done: u64, total: u64) -> String {
+    if total == 0 {
+        String::new()
+    } else {
+        format!(" ({}%)", done.saturating_mul(100) / total)
+    }
+}
+
+impl ChatModelsHost {
+    fn say(call: &ModelsToolCall, line: String) {
+        if let Some(progress) = &call.progress {
+            progress.say(line, &[]);
+        }
+    }
+
+    /// `download_local {runtime, model}`.
+    pub(super) async fn download_local(&self, call: &ModelsToolCall) -> Result<Value> {
+        let runtime = tool_host::param_str(&call.params, "runtime")?.trim();
+        let model = tool_host::model_param(&call.params, "model")?;
+        match runtime {
+            "ollama" => self.pull_ollama(call, &model).await,
+            "llama_server" | "llamacpp" => self.start_llama_server(call, &model).await,
+            _ => bail!(NOT_A_RUNTIME),
+        }
+    }
+
+    async fn pull_ollama(&self, call: &ModelsToolCall, name: &str) -> Result<Value> {
+        // The name first, then the place: an uncatalogued name or an Ollama that is not this
+        // computer's is refused before any card is drawn.
+        let (pull, base) = install::chat_preflight(install::configured_ollama_base(), name)
+            .await
+            .map_err(|refused| anyhow!(refused.message))?;
+        let summary = format!("Download {} ({}) into Ollama?", pull.display_name, pull.tag);
+        let lines = vec![
+            format!(
+                "About {} GB, downloaded by the Ollama on this computer from ollama.com.",
+                pull.approx_download_gb
+            ),
+            "Ollama keeps a partial download, so asking again resumes it.".to_string(),
+        ];
+        self.approve(call, summary, lines).await?;
+        let slot = ollama::PullSlot::take().ok_or_else(|| anyhow!(ollama::PULL_BUSY))?;
+
+        let (sender, mut progress) = tokio::sync::watch::channel(None);
+        let stop = CancellationToken::new();
+        let stopping = stop.clone();
+        let tag = pull.tag;
+        let mut task = tokio::spawn(async move {
+            let _slot = slot;
+            let pulling = install::pull_chat_model(&base, tag, move |report| {
+                let _ = sender.send(Some(report));
+            });
+            tokio::select! {
+                result = pulling => Some(result.map_err(|error| error.to_string())),
+                () = stopping.cancelled() => None,
+            }
+        });
+        let deadline = tokio::time::Instant::now() + within_call(DOWNLOAD_WAIT);
+        loop {
+            if let Some(report) = progress.borrow_and_update().clone() {
+                let doing = match report.stage {
+                    PullStage::Downloading => "Downloading",
+                    PullStage::Verifying => "Checking",
+                };
+                Self::say(
+                    call,
+                    format!(
+                        "{doing} {}{}",
+                        pull.tag,
+                        share(report.completed_bytes, report.total_bytes)
+                    ),
+                );
+            }
+            tokio::select! {
+                joined = &mut task => {
+                    return match joined {
+                        Ok(Some(Ok(()))) => Ok(json!({
+                            "runtime": "ollama",
+                            "model": pull.tag,
+                            "downloaded": true,
+                        })),
+                        Ok(Some(Err(error))) => bail!("The download did not finish: {error}"),
+                        Ok(None) | Err(_) => bail!(
+                            "The download stopped. Ollama keeps what it downloaded, so asking again resumes it."
+                        ),
+                    };
+                }
+                () = call.cancel.cancelled() => {
+                    stop.cancel();
+                    bail!(
+                        "The chat was stopped, so the download stopped. Ollama keeps what it downloaded, so asking again resumes it."
+                    );
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    // The download goes on in the background, holding the slot.
+                    return Ok(json!({
+                        "runtime": "ollama",
+                        "model": pull.tag,
+                        "downloading": true,
+                        "note": "It is still downloading. models__read status shows it once it is done.",
+                    }));
+                }
+                changed = progress.changed() => {
+                    if changed.is_err() {
+                        // The sender is gone: the task is ending, and the join arm answers.
+                        tokio::time::sleep(DOWNLOAD_POLL).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn start_llama_server(&self, call: &ModelsToolCall, name: &str) -> Result<Value> {
+        // Only a catalog name as the catalog lists it: no retired name and no raw Hugging Face
+        // spec, which `/llamacpp/ensure` still accepts.
+        let entry = llamacpp::catalog()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .ok_or_else(|| anyhow!(NOT_A_LLAMA_SERVER_MODEL))?;
+        let mut lines = vec![if entry.downloaded {
+            "Already downloaded. Llama Server starts it on this computer.".to_string()
+        } else {
+            format!(
+                "{} download from Hugging Face, then Llama Server starts it on this computer.",
+                entry.download_size
+            )
+        }];
+        lines.push(entry.suitability_message.clone());
+        let summary = if entry.downloaded {
+            format!("Start {} in Llama Server?", entry.display_name)
+        } else {
+            format!("Download and start {} in Llama Server?", entry.display_name)
+        };
+        self.approve(call, summary, lines).await?;
+        let model = llamacpp::start_model(&entry.name)
+            .await
+            .map_err(|(_, message)| anyhow!("Llama Server did not start: {message}"))?;
+        let deadline = tokio::time::Instant::now() + within_call(DOWNLOAD_WAIT);
+        let mut shown = None;
+        loop {
+            let status = llamacpp_sidecar::global().status().await;
+            match status.state {
+                SidecarState::Ready => {
+                    return Ok(json!({
+                        "runtime": "llama_server",
+                        "model": model,
+                        "ready": true,
+                    }))
+                }
+                SidecarState::Error | SidecarState::NoBinary => bail!(
+                    "Llama Server could not start {}. The Models page shows what happened.",
+                    entry.display_name
+                ),
+                SidecarState::Starting | SidecarState::Stopped => {}
+            }
+            let line = format!(
+                "Starting {}{}",
+                entry.display_name,
+                status
+                    .detail
+                    .as_deref()
+                    .map(|detail| format!(": {}", detail.chars().take(120).collect::<String>()))
+                    .unwrap_or_default()
+            );
+            if shown.as_ref() != Some(&line) {
+                Self::say(call, line.clone());
+                shown = Some(line);
+            }
+            tokio::select! {
+                () = call.cancel.cancelled() => bail!(
+                    "The chat was stopped. Llama Server goes on starting {}; the Models page shows it.",
+                    entry.display_name
+                ),
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(json!({
+                        "runtime": "llama_server",
+                        "model": model,
+                        "starting": true,
+                        "note": "It is still downloading or loading. models__read status shows it once it is ready.",
+                    }));
+                }
+                () = tokio::time::sleep(DOWNLOAD_POLL) => {}
+            }
+        }
+    }
+
+    /// `install_decision_model {name}`, from the one installable list.
+    pub(super) async fn install_decision_model(&self, call: &ModelsToolCall) -> Result<Value> {
+        let name = tool_host::model_param(&call.params, "name")?;
+        let (model, _) = install::preflight(install::configured_ollama_base(), &name)
+            .await
+            .map_err(|refused| anyhow!(refused.message))?;
+        let installer = install::installer();
+        let snapshot = installer.snapshot().await;
+        if snapshot
+            .offers
+            .iter()
+            .any(|offer| offer.model.name == model.name && offer.installed)
+        {
+            return Ok(json!({
+                "name": model.name,
+                "installed": true,
+                "already_installed": true,
+            }));
+        }
+        let summary = format!("Install the decision model {}?", model.display_name);
+        let lines = vec![
+            format!(
+                "{}, downloaded by the Ollama on this computer from ollama.com.",
+                capitalized(model.approx_size)
+            ),
+            format!("It runs in Ollama: {}.", model.note),
+        ];
+        self.approve(call, summary, lines).await?;
+        installer
+            .start(model.name)
+            .await
+            .map_err(|refused| anyhow!(refused.message))?;
+        let deadline = tokio::time::Instant::now() + within_call(DOWNLOAD_WAIT);
+        let mut shown = None;
+        loop {
+            let Some(job) = installer.job().filter(|job| job.model == model.name) else {
+                bail!("The install ended before it could be followed. models__read status shows where it stands.");
+            };
+            match job.state {
+                install::InstallState::Installed => {
+                    return Ok(json!({ "name": model.name, "installed": true }))
+                }
+                install::InstallState::Failed => bail!(
+                    "The install did not finish: {}",
+                    job.error.as_deref().unwrap_or("Ollama stopped")
+                ),
+                install::InstallState::Downloading | install::InstallState::Verifying => {}
+            }
+            let line = format!(
+                "{} {}{}",
+                if job.state == install::InstallState::Verifying {
+                    "Checking"
+                } else {
+                    "Downloading"
+                },
+                model.display_name,
+                share(job.completed_bytes, job.total_bytes)
+            );
+            if shown.as_ref() != Some(&line) {
+                Self::say(call, line.clone());
+                shown = Some(line);
+            }
+            tokio::select! {
+                () = call.cancel.cancelled() => bail!(
+                    "The chat was stopped. The install goes on; the Models page shows it."
+                ),
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(json!({
+                        "name": model.name,
+                        "installing": true,
+                        "note": "It is still installing. models__read status shows it once it is done.",
+                    }));
+                }
+                () = tokio::time::sleep(DOWNLOAD_POLL) => {}
+            }
+        }
+    }
+
+    /// `install_speech_model {id}`.
+    pub(super) async fn install_speech_model(&self, call: &ModelsToolCall) -> Result<Value> {
+        let id = tool_host::model_param(&call.params, "id")?;
+        let entry =
+            dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
+        let summary = format!("Install the speech model {}?", entry.display_name);
+        let lines = vec![
+            format!(
+                "{}, downloaded from Biorouter's model releases and checked before use.",
+                capitalized(&size_words(entry.size_bytes))
+            ),
+            "Dictation runs it on this computer.".to_string(),
+        ];
+        let proven = self
+            .approve(call, summary, lines)
+            .await?
+            .ok_or_else(|| anyhow!(NO_PROVEN_ALLOW))?;
+        let (_, started) = dictation::start_install_as(
+            &self.state,
+            SpeechModelChanger::ApprovedCard(&proven),
+            entry.id,
+        )
+        .await
+        .map_err(|refused| speech_refusal(&refused, entry.id))?;
+        if started.phase == DictationInstallPhase::Installed {
+            return Ok(json!({ "id": entry.id, "installed": true }));
+        }
+        let deadline = tokio::time::Instant::now() + within_call(DOWNLOAD_WAIT);
+        let mut shown = None;
+        loop {
+            let Some(job) = dictation::install_view(&self.state, entry.id) else {
+                bail!("The install ended before it could be followed. models__read status shows where it stands.");
+            };
+            match job.phase {
+                DictationInstallPhase::Installed => {
+                    return Ok(json!({ "id": entry.id, "installed": true }))
+                }
+                DictationInstallPhase::Failed => bail!(
+                    "The install did not finish: {}",
+                    job.error.as_deref().unwrap_or("the download failed")
+                ),
+                DictationInstallPhase::Downloading | DictationInstallPhase::Verifying => {}
+            }
+            let line = format!(
+                "{} {}{}",
+                if job.phase == DictationInstallPhase::Verifying {
+                    "Checking"
+                } else {
+                    "Downloading"
+                },
+                entry.display_name,
+                share(job.bytes_done, job.bytes_total)
+            );
+            if shown.as_ref() != Some(&line) {
+                Self::say(call, line.clone());
+                shown = Some(line);
+            }
+            tokio::select! {
+                () = call.cancel.cancelled() => bail!(
+                    "The chat was stopped. The install goes on; the Models page shows it."
+                ),
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(json!({
+                        "id": entry.id,
+                        "installing": true,
+                        "note": "It is still installing. models__read status shows it once it is done.",
+                    }));
+                }
+                () = tokio::time::sleep(DOWNLOAD_POLL) => {}
+            }
+        }
+    }
+
+    /// `select_speech_model {id}`.
+    pub(super) async fn select_speech_model(&self, call: &ModelsToolCall) -> Result<Value> {
+        let id = tool_host::model_param(&call.params, "id")?;
+        let entry =
+            dictation::speech_entry(&id).map_err(|refused| speech_refusal(&refused, &id))?;
+        let summary = format!("Use the speech model {} for dictation?", entry.display_name);
+        let lines = vec!["Dictation uses it from the next recording.".to_string()];
+        let proven = self
+            .approve(call, summary, lines)
+            .await?
+            .ok_or_else(|| anyhow!(NO_PROVEN_ALLOW))?;
+        let selection = dictation::select_as(
+            &self.state,
+            SpeechModelChanger::ApprovedCard(&proven),
+            DictationSelectRequest {
+                model: Some(entry.id.to_string()),
+                language: None,
+            },
+        )
+        .await
+        .map_err(|refused| speech_refusal(&refused, entry.id))?;
+        Ok(json!({
+            "id": selection.active_model,
+            "language": selection.language,
+        }))
+    }
+}
+
+/// A dictation refusal as a sentence: its own, or one for the codes that carry none.
+fn speech_refusal(refused: &dictation::Refusal, id: &str) -> anyhow::Error {
+    if !refused.body.message.is_empty() {
+        return anyhow!(refused.body.message.clone());
+    }
+    match refused.body.code.as_str() {
+        "badRequest" => anyhow!(
+            "Biorouter has no speech model {id}, or it cannot be used here. models__read status lists them."
+        ),
+        "installBusy" => anyhow!("Another speech model is installing. Wait for it to finish."),
+        code => anyhow!("Nothing was changed ({code})."),
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_download_size_reads_in_gb_or_mb() {
+        assert_eq!(size_words(1_500_000_000), "about 1.5 GB");
+        assert_eq!(size_words(148_000_000), "about 148 MB");
+        assert_eq!(share(25, 100), " (25%)");
+        assert_eq!(share(5, 0), "");
+        assert_eq!(capitalized("about 12 GB"), "About 12 GB");
+    }
+
+    #[test]
+    fn a_dictation_refusal_says_a_sentence() {
+        let refused = dictation::Refusal {
+            status: axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            body: dictation::DictationErrorBody {
+                code: "badRequest".into(),
+                message: String::new(),
+                expected_seq: None,
+            },
+            retry_after: None,
+        };
+        assert!(speech_refusal(&refused, "nope")
+            .to_string()
+            .contains("no speech model nope"));
+    }
+}

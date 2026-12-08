@@ -718,6 +718,8 @@ const AGENT_STEPS: &[&str] = &["Installed", "Signed in", "Reply", "Tool call"];
 const OLLAMA_STEPS: &[&str] = &["Ready", "Reply", "Tool call"];
 const LLAMA_STEPS: &[&str] = &["Downloaded", "Warm-up", "Reply", "Tool call"];
 const DECISION_STEPS: &[&str] = &["Decide"];
+/// A decision model that reads images is asked about a test image too.
+const DECISION_IMAGE_STEPS: &[&str] = &["Decide", "Image"];
 const SPEECH_STEPS: &[&str] = &["Installed", "Self-test"];
 
 /// The steps a check of `target` runs, in order.
@@ -727,6 +729,7 @@ pub fn step_names(target: &CheckTarget) -> &'static [&'static str] {
         (TargetKind::Chat, "llamacpp") => LLAMA_STEPS,
         (TargetKind::Chat, _) => API_STEPS,
         (TargetKind::CodingAgent, _) => AGENT_STEPS,
+        (TargetKind::Decision, _) if reads_images(target) => DECISION_IMAGE_STEPS,
         (TargetKind::Decision, _) => DECISION_STEPS,
         (TargetKind::Speech, _) => SPEECH_STEPS,
     }
@@ -1122,6 +1125,65 @@ async fn coding_agent(run: &mut Runner, target: &CheckTarget, model: Option<&str
     );
 }
 
+/// Whether a decision target reads images: a local Clef model with its
+/// projector.
+fn reads_images(target: &CheckTarget) -> bool {
+    target.provider == crate::providers::decision::LLAMACPP_DECISION_PROVIDER
+        && target
+            .model
+            .as_deref()
+            .and_then(crate::providers::llamacpp::decision_catalog_entry)
+            .is_some_and(|entry| entry.projector.is_some())
+}
+
+/// A local Clef model's step bounds (warm, first call), each its service
+/// deadline plus half a minute: a cold Clef 27B loads for minutes before it
+/// answers, which the 60 s request bound would call a failure.
+fn local_decision_timeouts(target: &CheckTarget) -> Option<(Duration, Duration)> {
+    if target.provider != crate::providers::decision::LLAMACPP_DECISION_PROVIDER {
+        return None;
+    }
+    let entry = crate::providers::llamacpp::decision_catalog_entry(target.model.as_deref()?)?;
+    let margin = Duration::from_secs(30);
+    Some((
+        Duration::from_secs(entry.call_timeout_secs) + margin,
+        Duration::from_secs(entry.first_call_timeout_secs) + margin,
+    ))
+}
+
+/// The Image step's test picture: a 32 by 32 square of solid red, compiled
+/// into the binary, so the check reads no file and fetches nothing.
+const CHECK_IMAGE_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0xfc, 0x18, 0xed,
+    0xa3, 0x00, 0x00, 0x00, 0x2a, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xb8, 0x23, 0x27, 0x47,
+    0x53, 0xc4, 0x30, 0x6a, 0xc1, 0xa8, 0x05, 0xa3, 0x16, 0x8c, 0x5a, 0x30, 0x6a, 0xc1, 0xa8, 0x05,
+    0xa3, 0x16, 0x8c, 0x5a, 0x30, 0x6a, 0xc1, 0xa8, 0x05, 0xa3, 0x16, 0x0c, 0x15, 0x0b, 0x00, 0x92,
+    0x36, 0x60, 0x3d, 0xf4, 0x3f, 0xfd, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
+fn check_image_request() -> crate::decision::types::DecisionRequest {
+    use base64::Engine as _;
+    let mut questions = indexmap::IndexMap::new();
+    questions.insert(
+        "red".to_string(),
+        crate::decision::types::Question {
+            instructions: "Is the attached image mostly red?".to_string(),
+            kind: crate::decision::types::DecisionKind::Binary {},
+            threshold: None,
+        },
+    );
+    crate::decision::types::DecisionRequest {
+        images: vec![format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(CHECK_IMAGE_PNG)
+        )],
+        questions,
+        context: crate::decision::types::DecisionContext::Text("A picture to look at.".to_string()),
+    }
+}
+
 fn check_decision_request() -> crate::decision::types::DecisionRequest {
     let mut questions = indexmap::IndexMap::new();
     questions.insert(
@@ -1133,6 +1195,7 @@ fn check_decision_request() -> crate::decision::types::DecisionRequest {
         },
     );
     crate::decision::types::DecisionRequest {
+        images: Vec::new(),
         questions,
         context: crate::decision::types::DecisionContext::Text(
             "Hello, how are you today?".to_string(),
@@ -1186,7 +1249,10 @@ async fn decision(run: &mut Runner, target: &CheckTarget) {
     let display = run.display.clone();
     let model = target.model.clone().unwrap_or_default();
     let reference = crate::decision::types::DecisionModelRef::new(&target.provider, &model);
-    run.step("Decide", REQUEST_TIMEOUT, async {
+    let local = local_decision_timeouts(target);
+    let decide_timeout = local.map_or(REQUEST_TIMEOUT, |(_, first)| first);
+    let image_timeout = local.map_or(REQUEST_TIMEOUT, |(warm, _)| warm);
+    run.step("Decide", decide_timeout, async {
         let request = check_decision_request();
         match crate::decision::service::global()
             .decide(None, Some(&reference), &request)
@@ -1200,6 +1266,39 @@ async fn decision(run: &mut Runner, target: &CheckTarget) {
                     "{display} returned no decision. Check it in Models > Decision models."
                 )),
             ),
+            Err(error) => decision_failure(&error, &display),
+        }
+    })
+    .await;
+    if !reads_images(target) {
+        return;
+    }
+    run.step("Image", image_timeout, async {
+        let request = check_image_request();
+        match crate::decision::service::global()
+            .decide(None, Some(&reference), &request)
+            .await
+        {
+            Ok(decisions) => match decisions.first().map(|decision| &decision.answer) {
+                Some(crate::decision::types::Answer::Binary { value: true }) => {
+                    pass("It answered a question about a test image.", ())
+                }
+                Some(_) => warn(
+                    "It reads text, but did not seem to see the image.",
+                    Some(format!(
+                        "{display} answered the image question wrongly. Use Download again in \
+                         Models > Decision models to replace its files."
+                    )),
+                    (),
+                ),
+                None => fail(
+                    "It returned no decision.",
+                    Some(ProviderErrorKind::Other),
+                    Some(format!(
+                        "{display} returned no decision. Check it in Models > Decision models."
+                    )),
+                ),
+            },
             Err(error) => decision_failure(&error, &display),
         }
     })
@@ -1846,6 +1945,21 @@ mod tests {
     use rmcp::model::{CallToolRequestParams, Tool};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+    /// A decision model that reads images is checked on a test image too; the
+    /// others answer the one text decision.
+    #[test]
+    fn a_decision_model_that_reads_images_adds_the_image_step() {
+        let clef = CheckTarget::decision("llamacpp_decision", "clef-27b");
+        assert_eq!(step_names(&clef), &["Decide", "Image"]);
+        let tev = CheckTarget::decision("ollama_decision", "tev1:0.8b");
+        assert_eq!(step_names(&tev), &["Decide"]);
+        let request = check_image_request();
+        assert_eq!(request.images.len(), 1);
+        assert!(request.validate().is_ok());
+        let (warm, first) = local_decision_timeouts(&clef).expect("a local Clef model");
+        assert!(first > warm && warm > REQUEST_TIMEOUT, "{warm:?} {first:?}");
+    }
+
     /// One request a fake provider received.
     #[derive(Debug, Clone)]
     struct Seen {
@@ -2140,7 +2254,13 @@ mod tests {
             (
                 "biorouter/src/providers/decision/install.rs",
                 "a decision model installed into the Ollama on this computer, from the route or \
-                 `biorouter models decision pull`",
+                 `biorouter models decision pull`, or a catalog chat model pulled through \
+                 `POST /ollama/pull` or a chat's `download_local`",
+            ),
+            (
+                "biorouter-server/src/routes/models_tools/steps.rs",
+                "a coding agent CLI or Ollama installed, or a coding agent signed in, after a \
+                 chat's step card",
             ),
             (
                 "biorouter-server/src/routes/dictation.rs",

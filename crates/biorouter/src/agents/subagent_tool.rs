@@ -9934,7 +9934,8 @@ mod tests {
              - versa_azure: gpt-5.5-2026-04-24 (default), gpt-5.4, gpt-5.4-mini, gpt-5.2, \
              gpt-5.1, gpt-5, +3 more\n\
              Not set up on this computer, so a subagent cannot use them yet: codex, openai.\n\
-             A decision model provider (baseten_decision, ollama_decision) is refused."
+             A decision model provider (baseten_decision, ollama_decision, llamacpp_decision) \
+             is refused."
         );
     }
 

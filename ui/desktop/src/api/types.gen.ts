@@ -124,6 +124,10 @@ export type ActionRequiredData = {
     actionType: 'crewStep';
     id: string;
     step: CrewStepRequest;
+} | {
+    actionType: 'modelStep';
+    id: string;
+    step: ModelStepRequest;
 };
 
 export type ActiveKbResponse = {
@@ -2168,6 +2172,13 @@ export type DecideRequest = {
      */
     chunks?: Array<DecisionChunk> | null;
     context?: DecisionContext | null;
+    /**
+     * Images the questions are about, with `context` only: `data:` URLs
+     * (PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon
+     * never fetches an image, so a web address or a file path is refused. A
+     * model without an image projector refuses them before anything is sent.
+     */
+    images?: Array<string>;
     model?: DecisionModelRef | null;
     /**
      * Question name -> question, in the order they are answered (1 to 64).
@@ -2339,6 +2350,11 @@ export type DecisionDetail = {
 };
 
 /**
+ * Whether an entry's files are on this computer.
+ */
+export type DecisionFilesState = 'not_downloaded' | 'partial' | 'downloaded';
+
+/**
  * The install that is running, or the last one, which is kept until the
  * next one starts.
  */
@@ -2370,11 +2386,16 @@ export type DecisionInstallJob = {
  */
 export type DecisionInstallRequest = {
     /**
-     * One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,
-     * `tev1:0.8b`.
+     * One of the offered models (`tev1:0.8b`, `clef-flash:latest`,
+     * `clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.
      */
     model?: string | null;
 };
+
+/**
+ * What an offered decision model runs on.
+ */
+export type DecisionInstallRuntime = 'ollama' | 'llama_server';
 
 /**
  * Where an install stands.
@@ -2392,6 +2413,18 @@ export type DecisionInstallStatus = {
      */
     offers: Array<InstallableDecisionModelInfo>;
     ollama: OllamaPlaceInfo;
+};
+
+/**
+ * How a Llama Server decision model fits this computer, beside the local
+ * chat model it runs with.
+ */
+export type DecisionInstallSuitability = {
+    /**
+     * One sentence to show on the row.
+     */
+    message: string;
+    status: DecisionSuitability;
 };
 
 /**
@@ -2447,7 +2480,7 @@ export type DecisionModelInfo = {
     local: boolean;
     model: string;
     /**
-     * `baseten_decision` or `ollama_decision`.
+     * `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
      */
     provider: string;
     tier: ProviderTier;
@@ -2466,7 +2499,7 @@ export type DecisionModelRef = {
     adapter?: DecisionAdapter | null;
     model: string;
     /**
-     * `baseten_decision` or `ollama_decision`.
+     * `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
      */
     provider: string;
 };
@@ -2617,6 +2650,33 @@ export type DecisionSettingsWrite = DecisionSettings & {
      */
     acceptPublicDecisionModels?: boolean;
 };
+
+/**
+ * What the decision instance is doing, for `/llamacpp/status` and the
+ * Models page.
+ */
+export type DecisionSidecarStatus = {
+    build: string;
+    /**
+     * The last log line, or why it stopped.
+     */
+    detail?: string | null;
+    /**
+     * True while it downloads the model's files.
+     */
+    downloading: boolean;
+    /**
+     * The decision model it serves or is starting.
+     */
+    model?: string | null;
+    port?: number | null;
+    state: SidecarState;
+};
+
+/**
+ * How well `entry` fits this computer, with the chat model it runs beside.
+ */
+export type DecisionSuitability = 'suitable' | 'above_recommendation' | 'below_minimum' | 'cpu_only' | 'unknown_resources';
 
 /**
  * What a per-turn transcript marker carries (in `MessageMetadata::decision_summary`):
@@ -4759,7 +4819,7 @@ export type InspectJobResponse = {
 };
 
 /**
- * One decision model Biorouter installs into the Ollama on this computer.
+ * One decision model Biorouter installs on this computer.
  */
 export type InstallableDecisionModelInfo = {
     /**
@@ -4769,7 +4829,8 @@ export type InstallableDecisionModelInfo = {
     displayName: string;
     /**
      * Listed already by the configured Ollama on this computer as a
-     * decision model it loads. Never asked of an Ollama elsewhere.
+     * decision model it loads, or for a Llama Server entry, every file on
+     * disk. Never asked of an Ollama elsewhere.
      */
     installed: boolean;
     /**
@@ -4784,6 +4845,12 @@ export type InstallableDecisionModelInfo = {
      * One phrase on what it is for.
      */
     note: string;
+    /**
+     * Whether it reads images (a Llama Server entry with its projector).
+     */
+    readsImages: boolean;
+    runtime: DecisionInstallRuntime;
+    suitability?: DecisionInstallSuitability | null;
 };
 
 /**
@@ -5251,10 +5318,49 @@ export type ListWorkflowResponse = {
     manifests: Array<WorkflowManifest>;
 };
 
+/**
+ * One local decision model (Clef) on the decision instance.
+ */
+export type LlamaCppDecisionModel = {
+    description: string;
+    displayName: string;
+    downloadSize: string;
+    /**
+     * Bytes on disk, partial downloads included.
+     */
+    downloadedBytes: number;
+    /**
+     * Set when a file was found not to match its published digest: the row
+     * offers Download again.
+     */
+    fileWarning?: string | null;
+    files: DecisionFilesState;
+    maxImages: number;
+    name: string;
+    readsImages: boolean;
+    suitabilityMessage: string;
+    suitabilityStatus: DecisionSuitability;
+    /**
+     * Model and projector, in bytes.
+     */
+    totalBytes: number;
+    window: number;
+};
+
+/**
+ * The decision instance of Llama Server and its catalog.
+ */
+export type LlamaCppDecisionStatus = {
+    catalog: Array<LlamaCppDecisionModel>;
+    sidecar: DecisionSidecarStatus;
+};
+
 export type LlamaCppDeleteRequest = {
     /**
      * Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose
-     * own cache is deleted), or raw Hugging Face spec.
+     * own cache is deleted), raw Hugging Face spec, or a local decision model
+     * (`clef-27b`, `clef-flash-9b`), whose model file and projector are
+     * deleted.
      */
     model: string;
 };
@@ -5303,6 +5409,11 @@ export type LlamaCppModel = {
      */
     fallback_downloaded: boolean;
     family: string;
+    /**
+     * Set when the file on disk does not match the published one: it still
+     * works, and Download again replaces it.
+     */
+    file_warning?: string | null;
     hf_spec: string;
     /**
      * True for the model Biorouter preselects.
@@ -5332,6 +5443,7 @@ export type LlamaCppModel = {
 
 export type LlamaCppStatusResponse = {
     catalog: Array<LlamaCppModel>;
+    decision: LlamaCppDecisionStatus;
     sidecar: SidecarStatus;
     system: LlamaCppSystemInfo;
 };
@@ -5948,6 +6060,11 @@ export type ModelInfo = {
     supports_vision?: boolean | null;
 };
 
+/**
+ * What an install step card installs: a closed list.
+ */
+export type ModelInstallTarget = 'claude_code' | 'codex' | 'ollama' | 'node';
+
 export type ModelRef = {
     model: string;
     provider: string;
@@ -5996,11 +6113,58 @@ export type ModelRow = {
 };
 
 /**
+ * Which coding agent a sign-in step card is for.
+ */
+export type ModelSignInAgent = 'claude_code' | 'codex';
+
+/**
  * Every row, in the page's section order: chat providers and coding agents,
  * then decision models, then speech models.
  */
 export type ModelStatus = {
     rows: Array<ModelRow>;
+};
+
+/**
+ * Dismissing a model step card (`POST /action-required/model-step/dismiss`).
+ */
+export type ModelStepDismissRequest = {
+    /**
+     * The card's ID, as the `modelStep` message carries it.
+     */
+    id: string;
+    /**
+     * The chat the card is in.
+     */
+    session_id: string;
+};
+
+/**
+ * The step an [`ActionRequiredData::ModelStep`] card opens.
+ */
+export type ModelStepRequest = {
+    /**
+     * The daemon's own install command for its computer, shown as text to run in a
+     * terminal where the app cannot run it (an external backend, an older app).
+     */
+    commandForServer?: string | null;
+    /**
+     * The tool's name as people know it, from the daemon's install spec.
+     */
+    displayName: string;
+    /**
+     * A download page, where there is no command (Ollama on macOS and Windows).
+     */
+    downloadUrl?: string | null;
+    kind: 'install';
+    /**
+     * The install command needs `sudo`, so the app never runs it.
+     */
+    requiresSudo: boolean;
+    target: ModelInstallTarget;
+} | {
+    agent: ModelSignInAgent;
+    kind: 'signIn';
 };
 
 /**
@@ -6359,6 +6523,17 @@ export type OllamaPlaceInfo = {
  * it goes.
  */
 export type OllamaPlaceState = 'running' | 'not_running' | 'not_this_computer' | 'invalid_host';
+
+/**
+ * A chat model to download into the Ollama on this computer.
+ */
+export type OllamaPullRequest = {
+    /**
+     * A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama
+     * Server catalog lists.
+     */
+    model: string;
+};
 
 export type OllamaReadiness = {
     base_url: string;
@@ -10847,6 +11022,35 @@ export type RevokeFolderAccessErrors = {
 };
 
 export type RevokeFolderAccessResponses = {
+    200: unknown;
+};
+
+export type DismissModelStepData = {
+    body: ModelStepDismissRequest;
+    path?: never;
+    query?: never;
+    url: '/action-required/model-step/dismiss';
+};
+
+export type DismissModelStepErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)
+     */
+    403: unknown;
+    /**
+     * No model step card with that ID is waiting in that chat
+     */
+    404: unknown;
+};
+
+export type DismissModelStepResponses = {
+    /**
+     * Dismissed: the call that parked the card was released
+     */
     200: unknown;
 };
 
@@ -17824,6 +18028,41 @@ export type OllamaContextWindowResponses = {
 };
 
 export type OllamaContextWindowResponse2 = OllamaContextWindowResponses[keyof OllamaContextWindowResponses];
+
+export type OllamaPullData = {
+    body: OllamaPullRequest;
+    path?: never;
+    query?: never;
+    url: '/ollama/pull';
+};
+
+export type OllamaPullErrors = {
+    /**
+     * Not a model Biorouter's catalog names
+     */
+    400: unknown;
+    /**
+     * The user-action proof is required
+     */
+    403: unknown;
+    /**
+     * Another download runs, or OLLAMA_HOST is not this computer or does not resolve
+     */
+    409: unknown;
+    /**
+     * Ollama is not running on this computer
+     */
+    503: unknown;
+};
+
+export type OllamaPullResponses = {
+    /**
+     * Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{"status":"success"}` or `{"error":"..."}`
+     */
+    200: string;
+};
+
+export type OllamaPullResponse = OllamaPullResponses[keyof OllamaPullResponses];
 
 export type OllamaRecommendedData = {
     body?: never;

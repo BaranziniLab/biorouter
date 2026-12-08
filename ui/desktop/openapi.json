@@ -187,6 +187,50 @@
         }
       }
     },
+    "/action-required/model-step/dismiss": {
+      "post": {
+        "tags": [
+          "super::routes::action_required"
+        ],
+        "summary": "Dismiss a model step card: an install or a coding agent sign-in a chat asked for.",
+        "description": "Held to [`dismiss_crew_step`]'s rule: the call that parked the card is released as\ncancelled and says nothing was installed or signed in; a dismissal grants nothing, because a\nmodel step accepts no outcome but cancelled (`UserActionRequest::ModelStep`). It names a\nchat, so it asks `session_reach` first, and it reaches only a model step card in that chat.",
+        "operationId": "dismiss_model_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelStepDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed: the call that parked the card was released",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "403": {
+            "description": "Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)"
+          },
+          "404": {
+            "description": "No model step card with that ID is waiting in that chat",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/action-required/secrets": {
       "post": {
         "tags": [
@@ -10908,6 +10952,48 @@
         }
       }
     },
+    "/ollama/pull": {
+      "post": {
+        "tags": [
+          "super::routes::ollama"
+        ],
+        "operationId": "ollama_pull",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OllamaPullRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{\"status\":\"success\"}` or `{\"error\":\"...\"}`",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a model Biorouter's catalog names"
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "409": {
+            "description": "Another download runs, or OLLAMA_HOST is not this computer or does not resolve"
+          },
+          "503": {
+            "description": "Ollama is not running on this computer"
+          }
+        }
+      }
+    },
     "/ollama/recommended": {
       "get": {
         "tags": [
@@ -15398,6 +15484,29 @@
                 "$ref": "#/components/schemas/CrewStepRequest"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A model setup step only the person can take, opened by `models__change`: installing a\nmodel runtime or a coding agent, or signing in to a coding agent.\n\nShaped like [`Self::CrewStep`], and held to the same rule: **the card is the ask, never\nthe answer.** The daemon names only a target from a closed list and the facts it reads\nfrom its own install spec; the model supplies none of it. On the desktop the card asks\nthe app for the command it will run and shows that, so what the card shows is what runs,\nafter the person's click. The parked call learns the result by probing for the tool, and\nthe card can only be dismissed: `UserActionRequest::ModelStep` accepts no outcome but\nCancelled, TimedOut or Failed.",
+            "required": [
+              "id",
+              "step",
+              "actionType"
+            ],
+            "properties": {
+              "actionType": {
+                "type": "string",
+                "enum": [
+                  "modelStep"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/components/schemas/ModelStepRequest"
+              }
+            }
           }
         ],
         "discriminator": {
@@ -19127,6 +19236,13 @@
             ],
             "nullable": true
           },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Images the questions are about, with `context` only: `data:` URLs\n(PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon\nnever fetches an image, so a web address or a file path is refused. A\nmodel without an image projector refuses them before anything is sent."
+          },
           "model": {
             "allOf": [
               {
@@ -19439,6 +19555,15 @@
           }
         }
       },
+      "DecisionFilesState": {
+        "type": "string",
+        "description": "Whether an entry's files are on this computer.",
+        "enum": [
+          "not_downloaded",
+          "partial",
+          "downloaded"
+        ]
+      },
       "DecisionInstallJob": {
         "type": "object",
         "description": "The install that is running, or the last one, which is kept until the\nnext one starts.",
@@ -19485,11 +19610,19 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,\n`tev1:0.8b`.",
+            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`,\n`clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.",
             "nullable": true
           }
         },
         "additionalProperties": false
+      },
+      "DecisionInstallRuntime": {
+        "type": "string",
+        "description": "What an offered decision model runs on.",
+        "enum": [
+          "ollama",
+          "llama_server"
+        ]
       },
       "DecisionInstallState": {
         "type": "string",
@@ -19526,6 +19659,23 @@
           },
           "ollama": {
             "$ref": "#/components/schemas/OllamaPlaceInfo"
+          }
+        }
+      },
+      "DecisionInstallSuitability": {
+        "type": "object",
+        "description": "How a Llama Server decision model fits this computer, beside the local\nchat model it runs with.",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "One sentence to show on the row."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DecisionSuitability"
           }
         }
       },
@@ -19649,7 +19799,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           },
           "tier": {
             "$ref": "#/components/schemas/ProviderTier"
@@ -19682,7 +19832,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           }
         },
         "additionalProperties": false
@@ -20013,6 +20163,54 @@
           }
         ],
         "description": "`PUT /sessions/{id}/decision-settings`'s body: the settings record, and the\nperson's confirmation of a lowering beside it."
+      },
+      "DecisionSidecarStatus": {
+        "type": "object",
+        "description": "What the decision instance is doing, for `/llamacpp/status` and the\nModels page.",
+        "required": [
+          "state",
+          "downloading",
+          "build"
+        ],
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "The last log line, or why it stopped.",
+            "nullable": true
+          },
+          "downloading": {
+            "type": "boolean",
+            "description": "True while it downloads the model's files."
+          },
+          "model": {
+            "type": "string",
+            "description": "The decision model it serves or is starting.",
+            "nullable": true
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/SidecarState"
+          }
+        }
+      },
+      "DecisionSuitability": {
+        "type": "string",
+        "description": "How well `entry` fits this computer, with the chat model it runs beside.",
+        "enum": [
+          "suitable",
+          "above_recommendation",
+          "below_minimum",
+          "cpu_only",
+          "unknown_resources"
+        ]
       },
       "DecisionTurnMarker": {
         "type": "object",
@@ -24467,14 +24665,16 @@
       },
       "InstallableDecisionModelInfo": {
         "type": "object",
-        "description": "One decision model Biorouter installs into the Ollama on this computer.",
+        "description": "One decision model Biorouter installs on this computer.",
         "required": [
           "model",
           "displayName",
           "approxSize",
           "note",
           "isDefault",
-          "installed"
+          "installed",
+          "runtime",
+          "readsImages"
         ],
         "properties": {
           "approxSize": {
@@ -24486,7 +24686,7 @@
           },
           "installed": {
             "type": "boolean",
-            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads. Never asked of an Ollama elsewhere."
+            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads, or for a Llama Server entry, every file on\ndisk. Never asked of an Ollama elsewhere."
           },
           "isDefault": {
             "type": "boolean",
@@ -24499,6 +24699,21 @@
           "note": {
             "type": "string",
             "description": "One phrase on what it is for."
+          },
+          "readsImages": {
+            "type": "boolean",
+            "description": "Whether it reads images (a Llama Server entry with its projector)."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/DecisionInstallRuntime"
+          },
+          "suitability": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DecisionInstallSuitability"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -25202,6 +25417,94 @@
           }
         }
       },
+      "LlamaCppDecisionModel": {
+        "type": "object",
+        "description": "One local decision model (Clef) on the decision instance.",
+        "required": [
+          "name",
+          "displayName",
+          "description",
+          "downloadSize",
+          "totalBytes",
+          "downloadedBytes",
+          "files",
+          "readsImages",
+          "maxImages",
+          "window",
+          "suitabilityStatus",
+          "suitabilityMessage"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "downloadSize": {
+            "type": "string"
+          },
+          "downloadedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk, partial downloads included.",
+            "minimum": 0
+          },
+          "fileWarning": {
+            "type": "string",
+            "description": "Set when a file was found not to match its published digest: the row\noffers Download again.",
+            "nullable": true
+          },
+          "files": {
+            "$ref": "#/components/schemas/DecisionFilesState"
+          },
+          "maxImages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "readsImages": {
+            "type": "boolean"
+          },
+          "suitabilityMessage": {
+            "type": "string"
+          },
+          "suitabilityStatus": {
+            "$ref": "#/components/schemas/DecisionSuitability"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Model and projector, in bytes.",
+            "minimum": 0
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LlamaCppDecisionStatus": {
+        "type": "object",
+        "description": "The decision instance of Llama Server and its catalog.",
+        "required": [
+          "sidecar",
+          "catalog"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LlamaCppDecisionModel"
+            }
+          },
+          "sidecar": {
+            "$ref": "#/components/schemas/DecisionSidecarStatus"
+          }
+        }
+      },
       "LlamaCppDeleteRequest": {
         "type": "object",
         "required": [
@@ -25210,7 +25513,7 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), or raw Hugging Face spec."
+            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), raw Hugging Face spec, or a local decision model\n(`clef-27b`, `clef-flash-9b`), whose model file and projector are\ndeleted."
           }
         }
       },
@@ -25309,6 +25612,11 @@
           "family": {
             "type": "string"
           },
+          "file_warning": {
+            "type": "string",
+            "description": "Set when the file on disk does not match the published one: it still\nworks, and Download again replaces it.",
+            "nullable": true
+          },
           "hf_spec": {
             "type": "string"
           },
@@ -25362,7 +25670,8 @@
         "required": [
           "sidecar",
           "catalog",
-          "system"
+          "system",
+          "decision"
         ],
         "properties": {
           "catalog": {
@@ -25370,6 +25679,9 @@
             "items": {
               "$ref": "#/components/schemas/LlamaCppModel"
             }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/LlamaCppDecisionStatus"
           },
           "sidecar": {
             "$ref": "#/components/schemas/SidecarStatus"
@@ -26801,6 +27113,16 @@
           }
         }
       },
+      "ModelInstallTarget": {
+        "type": "string",
+        "description": "What an install step card installs: a closed list.",
+        "enum": [
+          "claude_code",
+          "codex",
+          "ollama",
+          "node"
+        ]
+      },
       "ModelRef": {
         "type": "object",
         "required": [
@@ -26898,6 +27220,14 @@
           }
         }
       },
+      "ModelSignInAgent": {
+        "type": "string",
+        "description": "Which coding agent a sign-in step card is for.",
+        "enum": [
+          "claude_code",
+          "codex"
+        ]
+      },
       "ModelStatus": {
         "type": "object",
         "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
@@ -26911,6 +27241,91 @@
               "$ref": "#/components/schemas/ModelRow"
             }
           }
+        }
+      },
+      "ModelStepDismissRequest": {
+        "type": "object",
+        "description": "Dismissing a model step card (`POST /action-required/model-step/dismiss`).",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The card's ID, as the `modelStep` message carries it."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The chat the card is in."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelStepRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Install a tool on the daemon's computer.",
+            "required": [
+              "target",
+              "displayName",
+              "requiresSudo",
+              "kind"
+            ],
+            "properties": {
+              "commandForServer": {
+                "type": "string",
+                "description": "The daemon's own install command for its computer, shown as text to run in a\nterminal where the app cannot run it (an external backend, an older app).",
+                "nullable": true
+              },
+              "displayName": {
+                "type": "string",
+                "description": "The tool's name as people know it, from the daemon's install spec."
+              },
+              "downloadUrl": {
+                "type": "string",
+                "description": "A download page, where there is no command (Ollama on macOS and Windows).",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "install"
+                ]
+              },
+              "requiresSudo": {
+                "type": "boolean",
+                "description": "The install command needs `sudo`, so the app never runs it."
+              },
+              "target": {
+                "$ref": "#/components/schemas/ModelInstallTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sign in to a coding agent: the vendor's own command, in the person's own terminal.",
+            "required": [
+              "agent",
+              "kind"
+            ],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/ModelSignInAgent"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "signIn"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The step an [`ActionRequiredData::ModelStep`] card opens.",
+        "discriminator": {
+          "propertyName": "kind"
         }
       },
       "ModelUsageRow": {
@@ -27514,6 +27929,19 @@
           "not_this_computer",
           "invalid_host"
         ]
+      },
+      "OllamaPullRequest": {
+        "type": "object",
+        "description": "A chat model to download into the Ollama on this computer.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama\nServer catalog lists."
+          }
+        }
       },
       "OllamaReadiness": {
         "type": "object",

@@ -38,6 +38,13 @@ A chat on a public model reads private providers by name and state only: no addr
 | `set_worker` | The model subagents run on unless a spawn names another, or `clear: true` for the chat's own model. | Saved as the default worker model. |
 | `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Models > In use > Crew task model does. |
 | `remove_provider_key` | The provider and what stops working without its key. | The provider's saved keys are removed from the credential store. |
+| `install` | An install card for Claude Code, Codex, Ollama or Node.js: the install command and where it runs. | Nothing runs until you press **Install** on the card, which runs the command shown. The chat checks for the tool every few seconds and carries on once it is found. **Not now** leaves it. |
+| `sign_in` | A sign-in card for Claude Code or Codex: the vendor's own sign-in command and a terminal to run it in. | You sign in in the terminal; the card never signs in for you. The chat carries on once the agent reports you signed in. |
+| `download_local` | A model from Biorouter's catalog, its download size and the runtime, Ollama or Llama Server. | The model downloads on this computer, with progress in the tool's row. Stop ends an Ollama download, and Ollama keeps what it downloaded. |
+| `install_decision_model` | A decision model from the installable list, its size and its runtime. | It installs as **Models** > **Decision models** does. |
+| `install_speech_model`, `select_speech_model` | A speech model for dictation. | It installs, or becomes dictation's model from the next recording. |
+
+An install or sign-in card waits up to 15 minutes. It shows its buttons only while the chat's turn runs; read back later, it shows one line. The **Install** button is offered only where it would run on the computer Biorouter runs on: with an external backend, or for a command that needs `sudo` (Ollama on Linux), the card shows the command to run in a terminal instead, and for Ollama on macOS and Windows it opens the download page. In the terminal's shared chat, the card's command is printed and runs only after you answer yes. A download names only a model in Biorouter's catalog, only into an Ollama on this computer; any other model is refused with the `ollama pull` command to run yourself.
 
 A model name the agent passes must be one word of at most 200 characters, with no spaces, brackets, commas or quotes; anything else opens no card. One card is open at a time in a chat, and a second change asked for while it is open is refused. If an address changes while a card is open, nothing is changed and the agent says so. If you stop the chat while a card is open, the card closes and nothing is changed. Claude Code and Codex sign in with their own command-line tools, so Biorouter keeps no key for them and `set_up_provider` says where to sign in.
 
@@ -47,7 +54,7 @@ The change tool needs a card that only you can answer, so it is offered only in 
 
 - An app's chat, a subagent and a scheduled run get neither tool.
 - A chat in the terminal (`biorouter session`) reads only, and the agent names `biorouter models setup <provider>`, which asks for the key at a hidden prompt and then checks it ([command reference](../../cli/command-reference.md)).
-- A `biorouter serve` page reads only, and the agent names the Models page in that browser.
+- A `biorouter serve` page reads only, and the agent names the Models page in that browser. Downloads and installs are refused there too, with the command to run on the server.
 - A tool call over HTTP (`POST /agent/call_tool`) is refused, because a card needs a running turn.
 
 ## The composer warns about keys

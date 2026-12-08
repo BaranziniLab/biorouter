@@ -156,6 +156,10 @@ export const agentCopy = {
   checkingConfiguration: 'Checking configuration…',
   couldNotCheck: 'Could not check',
   tryAgain: 'Try again',
+  /** The CLI's installer, run by main only after this button, on this computer. */
+  install: 'Install',
+  installing: 'Installing…',
+  installFailed: 'The install did not finish.',
   /** The vendor's own updater, run only after this button (a person's proof). */
   update: 'Update',
   updating: 'Updating…',
