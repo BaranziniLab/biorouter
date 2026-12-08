@@ -54,8 +54,10 @@ codex login
 Sign in with the **subscription** you want to use — a Claude Pro/Max plan, or a ChatGPT plan. Both
 commands open the vendor's own browser flow. A chat can ask you to sign in too: its card shows the
 command and a terminal to run it in, and the chat carries on once the CLI reports you signed in.
-The card never runs the sign-in for you. When it finishes, the credential is stored by the
-vendor's CLI, where only that CLI reads it:
+The card never runs the sign-in for you. A CLI signed in with an API key closes the card too, but
+the chat is told it is not signed in for Biorouter, which runs these providers only on a
+subscription, and is given the command that signs in with yours. Once you sign in, the
+credential is stored by the vendor's CLI, where only that CLI reads it:
 
 | | Claude Code | Codex |
 | --- | --- | --- |

@@ -271,6 +271,11 @@ impl ChatModelsHost {
         call: &ModelsToolCall,
         name: &str,
     ) -> Result<Value> {
+        // The installer's own order (offered, busy, then Ollama): a person is never asked to
+        // allow an install that would be refused because another one is running.
+        if let Some(busy) = self.decisions.busy_refusal(name) {
+            bail!(busy.message);
+        }
         let (model, _) = install::preflight(install::configured_ollama_base(), name)
             .await
             .map_err(|refused| anyhow!(refused.message))?;
@@ -313,6 +318,11 @@ impl ChatModelsHost {
         }
         if !llama_server.available() {
             bail!(install::NO_LLAMA_SERVER);
+        }
+        // Before the card: a person is never asked to allow an install that would be refused
+        // because another one is running.
+        if let Some(busy) = self.decisions.busy_refusal(model.name) {
+            bail!(busy.message);
         }
         let (_, suitability) = install::llama_server_suitability(catalog);
         let summary = format!("Install the decision model {}?", model.display_name);

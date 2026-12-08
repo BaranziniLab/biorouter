@@ -193,11 +193,13 @@ impl<Out: Write, Err: Write> PullReport<Out, Err> {
 /// Install `name` into the Ollama at `base`: the install route's refusals
 /// first (nothing is sent to an Ollama that is not this computer's, and
 /// nothing is downloaded for a model not offered), then the pull, reported
-/// through `start`'s report. The entry the model lists under, or the sentence
+/// through `start`'s report. A Clef entry's download may go `idle` without
+/// progress before it fails. The entry the model lists under, or the sentence
 /// that says why it is not installed.
 async fn install_reporting<Out, Err>(
     base: Result<Url, String>,
     name: &str,
+    idle: std::time::Duration,
     start: impl FnOnce(&str) -> PullReport<Out, Err>,
 ) -> Result<DecisionModelEntry>
 where
@@ -218,12 +220,16 @@ where
             ));
         }
         let mut report = start(catalog.name);
-        let pulled = install::install_on_llama_server(
-            catalog,
-            install::LLAMA_SERVER_INSTALL_IDLE,
-            |progress| report.progress(&progress),
-        )
-        .await;
+        let pulled =
+            install::install_on_llama_server(catalog, idle, |progress| report.progress(&progress))
+                .await;
+        // This process exits once the command ends, and a decision server it leaves running
+        // serves nobody: no monitor of this process can use it, and its model stays loaded
+        // until another Biorouter process reaps it. Stopped here after either outcome; the
+        // desktop's installer keeps its own instance running for the check that follows.
+        biorouter::providers::llamacpp_decision_server::global()
+            .stop()
+            .await;
         (report, pulled)
     } else {
         let (model, base) = install::preflight(base, name)
@@ -249,7 +255,13 @@ where
 /// `biorouter models decision pull [MODEL]`.
 pub async fn handle_models_decision_pull(model: Option<String>) -> Result<()> {
     let name = requested_model(model.as_deref());
-    install_reporting(install::configured_ollama_base(), &name, PullReport::start).await?;
+    install_reporting(
+        install::configured_ollama_base(),
+        &name,
+        install::LLAMA_SERVER_INSTALL_IDLE,
+        PullReport::start,
+    )
+    .await?;
     Ok(())
 }
 
@@ -263,6 +275,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     const TEV1: &str = "tev1:0.8b";
+    const IDLE: std::time::Duration = install::LLAMA_SERVER_INSTALL_IDLE;
 
     /// A fake Ollama on this computer: `/api/version` answers, `/api/pull`
     /// streams `lines`, `/api/show` lists the `decision` capability and the
@@ -392,7 +405,7 @@ mod tests {
     async fn a_pull_off_a_terminal_reports_in_plain_lines() {
         let (base, seen) = ollama(two_layer_pull()).await;
         let ((out, err), start) = plain();
-        let entry = install_reporting(Ok(base), TEV1, start)
+        let entry = install_reporting(Ok(base), TEV1, IDLE, start)
             .await
             .expect("installed");
         assert_eq!(entry.model, TEV1);
@@ -429,7 +442,7 @@ mod tests {
         ])
         .await;
         let ((out, err), start) = plain();
-        let error = install_reporting(Ok(base), TEV1, start)
+        let error = install_reporting(Ok(base), TEV1, IDLE, start)
             .await
             .expect_err("Ollama refused the pull");
         assert_eq!(
@@ -449,7 +462,7 @@ mod tests {
         let (local, seen) = ollama(two_layer_pull()).await;
 
         let ((out, err), start) = plain();
-        let error = install_reporting(Ok(local.clone()), "llama3:8b", start)
+        let error = install_reporting(Ok(local.clone()), "llama3:8b", IDLE, start)
             .await
             .unwrap_err();
         assert!(
@@ -463,7 +476,7 @@ mod tests {
 
         let elsewhere = Url::parse("http://10.255.255.1:11434").unwrap();
         let ((out, err), start) = plain();
-        let error = install_reporting(Ok(elsewhere), TEV1, start)
+        let error = install_reporting(Ok(elsewhere), TEV1, IDLE, start)
             .await
             .unwrap_err();
         assert!(
@@ -475,7 +488,7 @@ mod tests {
         assert!(text(&out).is_empty() && text(&err).is_empty());
 
         let ((out, _), start) = plain();
-        let error = install_reporting(Err("not a URL".to_string()), TEV1, start)
+        let error = install_reporting(Err("not a URL".to_string()), TEV1, IDLE, start)
             .await
             .unwrap_err();
         assert!(
@@ -485,6 +498,55 @@ mod tests {
             "{error}"
         );
         assert!(text(&out).is_empty());
+    }
+
+    /// A Clef pull leaves no decision server running when the command ends: the process exits,
+    /// so nothing of its own could use it. Here the stand-in llama-server never answers, so the
+    /// pull fails for want of progress, and the server it started is stopped all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_clef_pull_stops_the_decision_server_before_the_command_ends() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let models = root.path().join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        // A stand-in that answers nothing and downloads nothing: never the real llama-server.
+        let binary = root.path().join("llama-server");
+        crate::test_sandbox::write_executable(&binary, b"#!/bin/sh\nexec /bin/sleep 60\n", 0o755);
+        let _env = crate::test_sandbox::relocate_path_root_and(
+            &root.path().join("biorouter"),
+            [
+                ("OLLAMA_MODELS", Some(models.display().to_string())),
+                ("LLAMA_CACHE", None),
+                ("BIOROUTER_LLAMACPP_BIN", Some(binary.display().to_string())),
+            ],
+        );
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let ((out, _), start) = plain();
+                let error = install_reporting(
+                    Err("no Ollama".to_string()),
+                    "clef-flash-9b",
+                    std::time::Duration::from_secs(2),
+                    start,
+                )
+                .await
+                .expect_err("a server that never answers is not installed");
+                assert!(error.to_string().contains("no progress"), "{error}");
+                assert!(text(&out).is_empty(), "nothing installed: {}", text(&out));
+                let server = biorouter::providers::llamacpp_decision_server::global();
+                assert_eq!(server.running_model().await.map(|entry| entry.name), None);
+                assert_eq!(
+                    server.status().await.port,
+                    None,
+                    "the server was left running"
+                );
+            });
     }
 
     /// The installed line names the tier only for the model this command
