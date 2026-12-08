@@ -1214,6 +1214,7 @@ async fn drive_response(
     // it ended.
     let _turn = crate::commands::skill::SessionTurn::start(&session.agent);
     session.last_abort = None;
+    session.follow_settings_mode();
     let config = SessionConfig {
         id: session.session_id.clone(),
         schedule_id: session.scheduled_job_id.clone(),
@@ -1336,6 +1337,7 @@ async fn drive_response(
             res = stream.next() => {
                 match res {
                     Some(Ok(AgentEvent::Message(message))) => {
+                        session.follow_settings_mode();
                         if let Some((id, prompt)) = super::find_tool_confirmation(&message) {
                             commit_stream_to_session(app, &mut session.messages);
                             app.push_message(&message, debug);
@@ -1344,7 +1346,9 @@ async fn drive_response(
                             // what approval files, read with PgUp/PgDn.
                             let prompt =
                                 with_artefact(prompt, super::confirmation_artefact(&message));
-                            let permission = run_permission_modal(app, tui, rx, prompt).await?;
+                            let settings_card = super::is_settings_card(&message);
+                            let permission =
+                                run_permission_modal(app, tui, rx, prompt, settings_card).await?;
                             if permission == Permission::Cancel {
                                 let mut resp = Message::user();
                                 resp.content.push(MessageContent::tool_response(
@@ -1613,34 +1617,9 @@ async fn run_permission_modal(
     tui: &mut Tui,
     rx: &mut Events,
     prompt: Option<String>,
+    settings_card: bool,
 ) -> Result<Permission> {
-    let options: Vec<(&'static str, &'static str)> = if prompt
-        .as_deref()
-        .is_some_and(|text| text.starts_with("External folder access\n"))
-    {
-        vec![
-            ("Deny", "keep this folder unavailable for this turn"),
-            ("Allow", "only the listed files for this operation"),
-            (
-                "Allow for this session",
-                "folder and descendants until revoked or app exit",
-            ),
-            ("Cancel", "cancel response"),
-        ]
-    } else if prompt.is_some() {
-        vec![
-            ("Allow", "allow once"),
-            ("Deny", "deny"),
-            ("Cancel", "cancel response"),
-        ]
-    } else {
-        vec![
-            ("Allow", "allow once"),
-            ("Always allow", "always allow"),
-            ("Deny", "deny"),
-            ("Cancel", "cancel response"),
-        ]
-    };
+    let options = permission_options(prompt.as_deref(), settings_card);
     let len = options.len();
     app.modal = Some(PermissionModal {
         title: TOOL_APPROVAL_TITLE,
@@ -1669,6 +1648,8 @@ async fn run_permission_modal(
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 break Permission::Cancel
             }
+            // A settings card offers no Cancel: leaving it changes nothing.
+            KeyCode::Esc if settings_card => break Permission::DenyOnce,
             KeyCode::Esc => break Permission::Cancel,
             KeyCode::Enter => break label_to_permission(&modal.options[modal.selected].0),
             _ => {}
@@ -1676,6 +1657,43 @@ async fn run_permission_modal(
     };
     app.modal = None;
     Ok(result)
+}
+
+/// The answers the permission modal offers. A settings card offers Allow and Deny only, the
+/// classic prompt's [`super::SETTINGS_CARD_CHOICES`].
+fn permission_options(
+    prompt: Option<&str>,
+    settings_card: bool,
+) -> Vec<(&'static str, &'static str)> {
+    if settings_card {
+        super::SETTINGS_CARD_CHOICES
+            .iter()
+            .map(|(_, label, hint)| (*label, *hint))
+            .collect()
+    } else if prompt.is_some_and(|text| text.starts_with("External folder access\n")) {
+        vec![
+            ("Deny", "keep this folder unavailable for this turn"),
+            ("Allow", "only the listed files for this operation"),
+            (
+                "Allow for this session",
+                "folder and descendants until revoked or app exit",
+            ),
+            ("Cancel", "cancel response"),
+        ]
+    } else if prompt.is_some() {
+        vec![
+            ("Allow", "allow once"),
+            ("Deny", "deny"),
+            ("Cancel", "cancel response"),
+        ]
+    } else {
+        vec![
+            ("Allow", "allow once"),
+            ("Always allow", "always allow"),
+            ("Deny", "deny"),
+            ("Cancel", "cancel response"),
+        ]
+    }
 }
 
 /// What the TUI says when an extension's request has a field it cannot show as a card.
@@ -2152,7 +2170,7 @@ async fn dictation_slash(
             } else {
                 format!("Install speech model {model}?")
             };
-            match run_permission_modal(app, tui, rx, Some(question)).await {
+            match run_permission_modal(app, tui, rx, Some(question), false).await {
                 Ok(Permission::AllowOnce) => {
                     let model = (!model.is_empty()).then(|| model.to_string());
                     let args = crate::commands::dictation::InstallArgs {
@@ -3836,6 +3854,29 @@ fn status_follow_binding(status: &mut StatusInfo, provider: Option<&str>, model:
 mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
+
+    /// The TUI's modal shows a settings card's whole text with every value below it, and
+    /// offers Allow and Deny only; Esc leaves it denied (agent-settings S5).
+    #[test]
+    fn the_tui_modal_shows_a_settings_card_whole_with_allow_and_deny() {
+        let (message, summary) = super::super::tests::settings_card_message();
+        let (_, prompt) = super::super::find_tool_confirmation(&message).unwrap();
+        let shown = with_artefact(prompt, super::super::confirmation_artefact(&message)).unwrap();
+        assert!(shown.starts_with(&summary), "{shown}");
+        assert!(shown.contains("cargo test --workspace"), "{shown}");
+        assert!(super::super::is_settings_card(&message));
+        let options = permission_options(Some(&shown), true);
+        let labels: Vec<&str> = options.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["Allow", "Deny"]);
+        assert_eq!(label_to_permission("Allow"), Permission::AllowOnce);
+        assert_eq!(label_to_permission("Deny"), Permission::DenyOnce);
+        // Any other card with a prompt keeps its three answers.
+        let labels: Vec<&str> = permission_options(Some("Allow?"), false)
+            .iter()
+            .map(|(label, _)| *label)
+            .collect();
+        assert_eq!(labels, ["Allow", "Deny", "Cancel"]);
+    }
 
     #[cfg(feature = "dictation")]
     #[test]

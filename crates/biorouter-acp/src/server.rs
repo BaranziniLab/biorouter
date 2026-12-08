@@ -1396,6 +1396,12 @@ pub async fn run(builtins: Vec<String>) -> Result<()> {
     // stdio transport: the peer is the local process that launched us (an
     // editor / Jupyter AI), running with the user's own privileges, so load the
     // user's enabled config extensions — matching the CLI and GUI.
+    //
+    // Settings over stdio (agent-settings S5, decision O-8): the core host, raising no card,
+    // because an ACP client cannot prove a person answered one. A cosmetic change and a
+    // tightening apply; every change that needs the person answers where to make it. The
+    // WebSocket transport serves no Settings at all (`run_ws`).
+    biorouter::settings::host::install(Arc::new(biorouter::settings::terminal::acp_host()));
     let mut agent = BioRouterAcpAgent::new(builtins, true).await?;
     if client_hides_dictate(std::env::var(ACP_CLIENT_ENV).ok().as_deref()) {
         agent = agent.without_dictate_command();

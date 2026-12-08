@@ -920,6 +920,8 @@ impl CliSession {
         #[cfg(feature = "dictation")]
         let mut pending_spans: Vec<crate::dictation::frontend::DictatedSpan> = Vec::new();
         loop {
+            self.follow_settings_mode();
+            output::reload_display_settings();
             self.display_context_usage().await?;
 
             self.update_completion_cache().await?;
@@ -1512,6 +1514,16 @@ impl CliSession {
                 )
                 .dim()
             );
+        }
+    }
+
+    /// Follow an approval mode this chat's own settings change set (agent-settings S5,
+    /// decision O-4). The terminal's settings host records it, and the session applies it at
+    /// the next event or prompt, through the agent's one door. The change's result is the next
+    /// event, so the turn's next tool call already runs under the new mode.
+    fn follow_settings_mode(&self) {
+        if let Some(mode) = biorouter::settings::terminal::take_chat_mode(&self.session_id) {
+            self.agent.set_mode(mode);
         }
     }
 
@@ -2119,6 +2131,7 @@ impl CliSession {
                 result = stream.next() => {
                     match result {
                         Some(Ok(AgentEvent::Message(message))) => {
+                            self.follow_settings_mode();
                             if let Some((id, security_prompt)) = find_tool_confirmation(&message) {
                                 // #40: a confirmation prompt cannot be answered in a
                                 // headless/structured/pipe run — cliclack would pollute
@@ -2175,6 +2188,7 @@ impl CliSession {
                                 let permission = prompt_tool_confirmation(
                                     &security_prompt,
                                     confirmation_artefact(&message).as_deref(),
+                                    is_settings_card(&message),
                                 )?;
 
                                 if permission == Permission::Cancel {
@@ -3185,6 +3199,7 @@ fn headless_auto_decision(
 fn prompt_tool_confirmation(
     security_prompt: &Option<String>,
     artefact: Option<&str>,
+    settings_card: bool,
 ) -> Result<Permission> {
     output::hide_thinking();
 
@@ -3213,7 +3228,13 @@ fn prompt_tool_confirmation(
         eprintln!("\n{artefact}\n");
     }
 
-    let permission_result = if security_prompt
+    let permission_result = if settings_card {
+        let mut select = cliclack::select("Make this change?");
+        for (value, label, hint) in SETTINGS_CARD_CHOICES {
+            select = select.item(value, label, hint);
+        }
+        select.initial_value(Permission::DenyOnce).interact()
+    } else if security_prompt
         .as_deref()
         .is_some_and(|prompt| prompt.starts_with("External folder access\n"))
     {
@@ -3276,6 +3297,38 @@ fn prompt_tool_confirmation(
             }
         }
     }
+}
+
+/// A settings card's answers in a terminal (agent-settings S5), in the order the line editor and
+/// the TUI both show them: the card's text says what changes, and the person allows it or
+/// denies it. Ctrl-C still stops the turn, as at every prompt.
+pub(crate) const SETTINGS_CARD_CHOICES: [(Permission, &str, &str); 2] = [
+    (Permission::AllowOnce, "Allow", "make this change"),
+    (Permission::DenyOnce, "Deny", "change nothing"),
+];
+
+/// Whether `message` asks the terminal to answer a settings card, rather than the agent's own
+/// permission prompt for a tool call.
+pub(crate) fn is_settings_card(message: &Message) -> bool {
+    message.content.iter().any(|content| {
+        let MessageContent::ActionRequired(action) = content else {
+            return false;
+        };
+        let ActionRequiredData::ToolConfirmation {
+            tool_name,
+            arguments,
+            prompt,
+            ..
+        } = &action.data
+        else {
+            return false;
+        };
+        biorouter::settings::approval::is_settings_card(
+            tool_name,
+            prompt.as_deref(),
+            &Value::Object(arguments.clone()),
+        )
+    })
 }
 
 /// Biorouter Copilot's answers in a terminal (AD-10), in the order the line editor and the TUI
@@ -3346,6 +3399,10 @@ fn confirmation_artefact(message: &Message) -> Option<String> {
         else {
             return None;
         };
+        if tool_name == biorouter::settings::approval::CARD_TOOL {
+            // A settings card's list or long value, which its text says is "below".
+            return biorouter::settings::approval::values_below(&Value::Object(arguments.clone()));
+        }
         if tool_name != biorouter::agents::bug_report::REPORT_BUG_TOOL_NAME {
             return None;
         }
@@ -3927,6 +3984,76 @@ mod tests {
         let (id, prompt) = super::find_tool_confirmation(&card).unwrap();
         assert_eq!(id, "req-1");
         assert!(prompt.is_some());
+    }
+
+    /// A real settings card, as the host parks it: the change of a list, whose value the
+    /// card's text says is "below".
+    pub(crate) fn settings_card_message() -> (super::Message, String) {
+        use biorouter::settings::approval::{card, CardChange, ReachCounts};
+        use biorouter::settings::registry::{registry, Tier};
+        let (from, to) = (
+            serde_json::json!([]),
+            serde_json::json!([{"type": "shell", "command": "cargo test --workspace"}]),
+        );
+        let card = card(
+            &[CardChange {
+                entry: registry().entry("safety.done_gate_checks").unwrap(),
+                key: None,
+                from: &from,
+                to: &to,
+                tier: Tier::Card,
+                open_chats_keep: true,
+            }],
+            ReachCounts::default(),
+        )
+        .unwrap();
+        let message = super::Message::assistant().with_content(
+            super::MessageContent::action_required_with_context(
+                "req-settings",
+                biorouter::settings::approval::CARD_TOOL.to_string(),
+                card.arguments.as_object().unwrap().clone(),
+                Some(card.summary.clone()),
+                None,
+                None,
+            ),
+        );
+        (message, card.summary)
+    }
+
+    /// The classic prompt shows a settings card's whole text and every value it says is below,
+    /// and offers Allow and Deny only (agent-settings S5).
+    #[test]
+    fn the_classic_prompt_shows_a_settings_card_whole_with_allow_and_deny() {
+        let (message, summary) = settings_card_message();
+        assert!(super::is_settings_card(&message));
+        let (id, prompt) = super::find_tool_confirmation(&message).unwrap();
+        assert_eq!(id, "req-settings");
+        assert_eq!(prompt.as_deref(), Some(summary.as_str()));
+        assert!(summary.contains("shown in full below"), "{summary}");
+        let below = super::confirmation_artefact(&message).expect("the value is shown");
+        assert!(below.contains("cargo test --workspace"), "{below}");
+        let labels: Vec<&str> = super::SETTINGS_CARD_CHOICES
+            .iter()
+            .map(|(_, label, _)| *label)
+            .collect();
+        assert_eq!(labels, ["Allow", "Deny"]);
+        assert_eq!(
+            super::SETTINGS_CARD_CHOICES
+                .iter()
+                .map(|(value, _, _)| value.clone())
+                .collect::<Vec<_>>(),
+            [
+                biorouter::permission::Permission::AllowOnce,
+                biorouter::permission::Permission::DenyOnce
+            ]
+        );
+        // The agent's own prompt for a `settings__change` call is not a card.
+        let own_prompt = confirmation_card(
+            biorouter::settings::approval::CARD_TOOL,
+            serde_json::json!({"changes": [{"id": "terminal.theme", "value": "dark"}]}),
+        );
+        assert!(!super::is_settings_card(&own_prompt));
+        assert_eq!(super::confirmation_artefact(&own_prompt), None);
     }
 
     #[test]

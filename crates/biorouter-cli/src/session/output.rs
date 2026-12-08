@@ -75,7 +75,7 @@ fn print_section_rule(name: &str, namespace: &str) {
 }
 
 // Re-export theme for use in main
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
     Light,
     Dark,
@@ -110,35 +110,54 @@ impl Theme {
     }
 }
 
+/// The theme the configuration names: the environment's `BIOROUTER_CLI_THEME` first, then
+/// `config.yaml`, then ANSI.
+fn configured_theme() -> Theme {
+    std::env::var("BIOROUTER_CLI_THEME")
+        .ok()
+        .map(|val| Theme::from_config_str(&val))
+        .or_else(|| {
+            Config::global()
+                .get_param::<String>("BIOROUTER_CLI_THEME")
+                .ok()
+                .map(|val| Theme::from_config_str(&val))
+        })
+        .unwrap_or(Theme::Ansi)
+}
+
 thread_local! {
-    static CURRENT_THEME: RefCell<Theme> = RefCell::new(
-        std::env::var("BIOROUTER_CLI_THEME").ok()
-            .map(|val| Theme::from_config_str(&val))
-            .unwrap_or_else(||
-                Config::global().get_param::<String>("BIOROUTER_CLI_THEME").ok()
-                    .map(|val| Theme::from_config_str(&val))
-                    .unwrap_or(Theme::Ansi)
-            )
-    );
+    static CURRENT_THEME: RefCell<Theme> = RefCell::new(configured_theme());
+    /// The configured theme as last read, so a re-read changes the theme only when the
+    /// configuration changed, and a theme `/t` could not save stays for this chat.
+    static CONFIGURED_THEME: RefCell<Option<Theme>> = const { RefCell::new(None) };
     static SHOW_FULL_TOOL_OUTPUT: RefCell<bool> = const { RefCell::new(false) };
 }
 
+/// Re-read the classic CLI's display settings at a prompt (agent-settings S5), so a change a
+/// settings tool or another window saved shows from the next reply. The tool-output floor and
+/// the cost line are read where they are used, so only the theme is held here.
+pub fn reload_display_settings() {
+    let configured = configured_theme();
+    let changed = CONFIGURED_THEME.with(|last| {
+        let mut last = last.borrow_mut();
+        let changed = last.is_some_and(|last| last != configured);
+        *last = Some(configured);
+        changed
+    });
+    if changed {
+        CURRENT_THEME.with(|t| *t.borrow_mut() = configured);
+    }
+}
+
+/// Set the theme for this chat and save it. A failed save is said, and the theme still
+/// applies to this chat.
 pub fn set_theme(theme: Theme) {
-    let config = Config::global();
-    config
-        .set_param("BIOROUTER_CLI_THEME", theme.as_config_string())
-        .expect("Failed to set theme");
     CURRENT_THEME.with(|t| *t.borrow_mut() = theme);
-
-    let config = Config::global();
-    let theme_str = match theme {
-        Theme::Light => "light",
-        Theme::Dark => "dark",
-        Theme::Ansi => "ansi",
-    };
-
-    if let Err(e) = config.set_param("BIOROUTER_CLI_THEME", theme_str) {
-        eprintln!("Failed to save theme setting to config: {}", e);
+    match Config::global().set_param("BIOROUTER_CLI_THEME", theme.as_config_string()) {
+        Ok(()) => CONFIGURED_THEME.with(|last| *last.borrow_mut() = Some(theme)),
+        Err(e) => eprintln!(
+            "The theme applies to this chat, but it could not be saved for the next one: {e}"
+        ),
     }
 }
 
@@ -2253,6 +2272,36 @@ pub fn preview() {
 
 #[cfg(test)]
 mod tests {
+
+    /// The classic CLI re-reads its theme at each prompt (agent-settings S5): a theme a settings
+    /// tool saved shows from the next reply, and a theme `/t` set stays until the configuration
+    /// changes again.
+    #[test]
+    #[serial_test::serial]
+    fn the_classic_cli_rereads_its_theme_at_the_prompt() {
+        if std::env::var("BIOROUTER_CLI_THEME").is_ok() {
+            // The environment pins the theme, which is what a re-read keeps.
+            return;
+        }
+        let config = Config::global();
+        let original = config.get_param::<String>("BIOROUTER_CLI_THEME").ok();
+        super::reload_display_settings();
+        config.set_param("BIOROUTER_CLI_THEME", "light").unwrap();
+        super::reload_display_settings();
+        assert_eq!(super::get_theme(), super::Theme::Light);
+        config.set_param("BIOROUTER_CLI_THEME", "dark").unwrap();
+        super::reload_display_settings();
+        assert_eq!(super::get_theme(), super::Theme::Dark);
+        super::set_theme(super::Theme::Ansi);
+        super::reload_display_settings();
+        assert_eq!(super::get_theme(), super::Theme::Ansi);
+        match original {
+            Some(value) => config.set_param("BIOROUTER_CLI_THEME", value).unwrap(),
+            None => {
+                let _ = config.delete("BIOROUTER_CLI_THEME");
+            }
+        }
+    }
 
     // must skip lane_b_renderer_capture_child; each child invokes that exact helper.
     fn lane_b_capture_renderer(case: &str) -> String {
