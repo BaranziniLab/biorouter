@@ -89,15 +89,20 @@ pub async fn catalog_changes(
     loop {
         let left = deadline.saturating_duration_since(tokio::time::Instant::now());
         let mut delta = events.wait_for_change(examined, left).await;
-        if delta.truncated {
-            return Json(delta);
-        }
         let moved = delta.revision > examined;
+        // Filtered before anything is answered, a truncated delta included: a truncated
+        // delta still carries every change the buffer holds, so returning it as it came
+        // would hand a caller that asks from an old revision every chat's deltas.
         delta.changes = visible_changes(&state, &caller, std::mem::take(&mut delta.changes)).await;
-        // ⚠ A delta withheld from this caller does NOT answer the poll: it parks on to
-        // the deadline as it would had nothing changed, so how soon a poll returns says
-        // nothing about a chat the caller could not open.
-        if !delta.changes.is_empty() || !moved || tokio::time::Instant::now() >= deadline {
+        // A truncated delta answers at once (the client refetches everything), as
+        // `GET /sessions/changes` does. ⚠ A delta withheld from this caller does NOT answer
+        // the poll: it parks on to the deadline as it would had nothing changed, so how
+        // soon a poll returns says nothing about a chat the caller could not open.
+        if delta.truncated
+            || !delta.changes.is_empty()
+            || !moved
+            || tokio::time::Instant::now() >= deadline
+        {
             return Json(delta);
         }
         examined = delta.revision;

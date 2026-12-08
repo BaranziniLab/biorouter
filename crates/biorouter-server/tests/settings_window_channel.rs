@@ -406,3 +406,56 @@ async fn a_private_chats_delta_reaches_only_a_caller_who_reaches_the_chat() {
         state.session_manager().delete_session(&chat).await.unwrap();
     }
 }
+
+/// A truncated answer (a caller asking from a revision the buffer has already dropped) is
+/// filtered as every other answer is: it still carries every change the buffer holds, so a
+/// caller holding only the secret that asks from revision 0 must not find a private chat's
+/// delta in it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_truncated_answer_withholds_a_private_chats_delta() {
+    let state = daemon().await;
+    let private = chat(&state, true).await;
+    let events = CatalogEvents::global();
+    // More than the buffer holds, so an answer from revision 0 is truncated.
+    for _ in 0..70 {
+        events.publish_settings(
+            CatalogChangeReason::Settings,
+            Vec::new(),
+            vec![SettingDelta::daemon("approvals.max_turns", None)],
+            None,
+        );
+    }
+    events.publish_settings(
+        CatalogChangeReason::Settings,
+        Vec::new(),
+        vec![SettingDelta {
+            session_id: Some(private.clone()),
+            ..SettingDelta::daemon("this_chat.auto_compaction", None)
+        }],
+        None,
+    );
+    let chats_of = |delta: &CatalogDelta| -> Vec<Option<String>> {
+        settings_of(delta)
+            .into_iter()
+            .filter_map(|delta| delta.session_id.is_some().then_some(delta.session_id))
+            .collect()
+    };
+
+    let delta = poll(&state, 0, 400, false).await;
+    assert!(delta.truncated, "the buffer did not roll past revision 0");
+    assert!(chats_of(&delta).is_empty(), "{:?}", chats_of(&delta));
+    assert!(
+        !delta.changes.is_empty(),
+        "the machine-wide deltas still go out"
+    );
+
+    let delta = poll(&state, 0, 400, true).await;
+    assert!(delta.truncated);
+    assert_eq!(chats_of(&delta), [Some(private.clone())]);
+    state
+        .session_manager()
+        .delete_session(&private)
+        .await
+        .unwrap();
+}
