@@ -1771,6 +1771,12 @@ async fn provider_details(
     }
 }
 
+/// Why a named coding-agent profile cannot be bound, or `None` when it can.
+///
+/// Asked for every named profile on every `GET /config/providers`, so its
+/// sign-in check answers from a probe of the last few seconds when there is one
+/// (`probe_native_profile_auth`); a fresh profile home costs one process per
+/// window, not one per call.
 async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
     let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
     let kind = CodingAgentKind::from_provider_id(provider)?;

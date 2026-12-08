@@ -1480,6 +1480,17 @@
           "super::routes::coding_agents"
         ],
         "operationId": "coding_agents_status",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask both CLIs now, and every named profile on its next read, rather than\nanswer from a probe of the last few seconds. For a person's explicit\ncheck, never for a read on mount.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Install and sign-in state for each coding-agent CLI",

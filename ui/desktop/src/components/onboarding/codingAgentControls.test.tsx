@@ -22,7 +22,7 @@ vi.mock('./codingAgentStatus', async () => {
   const actual = await vi.importActual<typeof import('./codingAgentStatus')>('./codingAgentStatus');
   return {
     ...actual,
-    fetchCodingAgentStatus: () => mockFetchStatus(),
+    fetchCodingAgentStatus: (...args: unknown[]) => mockFetchStatus(...args),
   };
 });
 
@@ -227,6 +227,10 @@ describe('the coding-agent controls', () => {
 
       expect(await screen.findByTestId('coding-agent-connect-claude_code')).toBeInTheDocument();
       expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+      // The mount read may take the daemon's recent answer; the person's
+      // re-check asks the CLIs now.
+      expect(mockFetchStatus).toHaveBeenNthCalledWith(1, { refresh: false });
+      expect(mockFetchStatus).toHaveBeenNthCalledWith(2, { refresh: true });
     });
   });
 
@@ -569,6 +573,8 @@ describe('the Update button', () => {
       })
     );
     await waitFor(() => expect(mockFetchStatus).toHaveBeenCalledTimes(2));
+    // The version moved, so the read after an update asks the CLI now.
+    expect(mockFetchStatus).toHaveBeenLastCalledWith({ refresh: true });
   });
 
   it('says what went wrong when the daemon refuses', async () => {

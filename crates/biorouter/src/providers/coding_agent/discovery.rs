@@ -14,10 +14,25 @@
 //! affiliation, so a `from_env` that spawned `claude auth status` would slow —
 //! or time out — the whole settings page. `from_env` therefore only resolves a
 //! path; nothing in this module's spawning half may be reached from it.
+//!
+//! **What a probe found is kept for a short while.** `GET /config/providers`
+//! asks every named profile's sign-in on every call, and the Models pages ask
+//! `GET /coding_agents/status` on every mount, so an uncached probe put one
+//! process per profile (and four per status read) on routes the interface
+//! reads in bursts: 90 ms a profile per call, and multi-second queues under a
+//! burst (measured 2026-12-07). A reader that may take a recent answer
+//! ([`Freshness::Recent`]) gets one no older than [`PROBE_SETTLED_FOR`] for a
+//! ready CLI and [`PROBE_UNSETTLED_FOR`] for anything else, and callers asking
+//! at the same time share one process. Every other probe asks the CLI now and
+//! leaves what it found for the next recent read. No privacy gate reads these
+//! answers: a provider's tier comes from `Provider::tier()`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
+use futures::future::{BoxFuture, FutureExt, Shared};
 use serde::{Deserialize, Serialize};
 
 use crate::config::search_path::SearchPaths;
@@ -418,23 +433,46 @@ pub fn resolve_configured(kind: CodingAgentKind) -> Option<PathBuf> {
 /// happen: `claude auth status` answers "claude.ai" even when a stray
 /// `ANTHROPIC_API_KEY` is exported, so probing with the ambient environment
 /// would describe a credential our own runs will never use.
+///
+/// Asks the CLI now ([`Freshness::Now`]): the provider's own credential check
+/// and the setup checks must answer from the CLI as it is. What it finds
+/// replaces the answer kept for recent readers.
 pub async fn probe(kind: CodingAgentKind) -> AgentAvailability {
-    probe_resolved(kind, resolve_configured(kind), None).await
+    probe_with(kind, Freshness::Now).await.availability
+}
+
+/// [`probe`], answering from a recent probe when `freshness` allows it.
+pub async fn probe_with(kind: CodingAgentKind, freshness: Freshness) -> Probed {
+    probe_resolved_with(kind, resolve_configured(kind), None, freshness).await
 }
 
 /// Check the saved account of a named CLI profile without spawning a version probe.
+///
+/// Answers from a recent probe ([`Freshness::Recent`]): `GET /config/providers`
+/// asks it for every named profile on every call.
 pub async fn probe_native_profile_auth(kind: CodingAgentKind, home: &Path) -> AuthState {
     match resolve_configured(kind) {
-        Some(exe) => probe_auth(kind, &exe, Some(home)).await,
+        Some(exe) => {
+            let key = ProbeKey::new(kind, Question::Auth, &exe, Some(home));
+            ask(key, Freshness::Recent).await.answer.into_auth()
+        }
         None => AuthState::NotInstalled,
     }
 }
 
+/// The CLI's sign-in, asked now. What it finds replaces the answer kept for
+/// recent readers of the same binary and profile.
 pub(crate) async fn probe_auth(
     kind: CodingAgentKind,
     exe: &Path,
     home: Option<&Path>,
 ) -> AuthState {
+    let key = ProbeKey::new(kind, Question::Auth, exe, home);
+    ask(key, Freshness::Now).await.answer.into_auth()
+}
+
+/// The sign-in check itself, with nothing kept. Only [`ask`] calls it.
+async fn check_auth(kind: CodingAgentKind, exe: &Path, home: Option<&Path>) -> AuthState {
     match kind {
         CodingAgentKind::ClaudeCode => probe_claude_auth(exe, home).await,
         CodingAgentKind::Codex => probe_codex_auth(exe, home).await,
@@ -446,15 +484,37 @@ pub(crate) async fn probe_resolved(
     path: Option<PathBuf>,
     home: Option<&Path>,
 ) -> AgentAvailability {
-    let (version, auth) = match &path {
-        None => (None, AuthState::NotInstalled),
-        Some(exe) => {
-            let version = probe_version(exe, home.map(|home| (kind, home))).await;
-            let auth = probe_auth(kind, exe, home).await;
-            (version, auth)
-        }
+    probe_resolved_with(kind, path, home, Freshness::Now)
+        .await
+        .availability
+}
+
+async fn probe_resolved_with(
+    kind: CodingAgentKind,
+    path: Option<PathBuf>,
+    home: Option<&Path>,
+    freshness: Freshness,
+) -> Probed {
+    let Some(exe) = &path else {
+        return Probed {
+            availability: availability(kind, None, None, AuthState::NotInstalled, home.is_some()),
+            auth_checked_at: Instant::now(),
+        };
     };
-    availability(kind, path.as_deref(), version, auth, home.is_some())
+    // One after the other, as before this kept anything.
+    let version = ask(ProbeKey::new(kind, Question::Version, exe, home), freshness).await;
+    let auth = ask(ProbeKey::new(kind, Question::Auth, exe, home), freshness).await;
+    let auth_checked_at = auth.started;
+    Probed {
+        availability: availability(
+            kind,
+            Some(exe),
+            version.answer.into_version(),
+            auth.answer.into_auth(),
+            home.is_some(),
+        ),
+        auth_checked_at,
+    }
 }
 
 /// The availability record for what a probe found, with the sign-in command a
@@ -485,10 +545,241 @@ pub(crate) fn availability(
     }
 }
 
-/// Probe every CLI at once. The two spawns are independent, so they overlap.
+/// Probe every CLI at once, now. The two spawns are independent, so they overlap.
 pub async fn probe_all() -> Vec<AgentAvailability> {
-    let futures = CodingAgentKind::all().map(probe);
+    probe_all_with(Freshness::Now)
+        .await
+        .into_iter()
+        .map(|probed| probed.availability)
+        .collect()
+}
+
+/// [`probe_all`], answering from recent probes when `freshness` allows it.
+pub async fn probe_all_with(freshness: Freshness) -> Vec<Probed> {
+    let futures = CodingAgentKind::all().map(|kind| probe_with(kind, freshness));
     futures::future::join_all(futures).await
+}
+
+// ---------------------------------------------------------------------------
+// What a probe found, kept for recent readers.
+// ---------------------------------------------------------------------------
+
+/// How long a ready answer (a version line, a subscription sign-in) stands for
+/// a reader that may take a recent one.
+pub const PROBE_SETTLED_FOR: Duration = Duration::from_secs(30);
+
+/// How long every other answer stands: signed out, signed in with an API key,
+/// not answered. Shorter, because a person is probably fixing it right now and
+/// the next read should see the sign-in they just made.
+pub const PROBE_UNSETTLED_FOR: Duration = Duration::from_secs(5);
+
+/// Whether a probe may answer from what an earlier one found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Freshness {
+    /// An answer no older than [`PROBE_SETTLED_FOR`] (or [`PROBE_UNSETTLED_FOR`]
+    /// for one that is not ready), else one probe shared by every caller asking
+    /// at the same time.
+    Recent,
+    /// Ask the CLI now. What it says replaces what was kept.
+    Now,
+}
+
+/// One CLI's status, with when its sign-in check started.
+#[derive(Clone, Debug)]
+pub struct Probed {
+    pub availability: AgentAvailability,
+    /// When the sign-in check this answer reports started. A recent answer
+    /// carries the time it was really asked, not the time it was read, so a
+    /// caller comparing it with a later event (the catalog's signed-out memory)
+    /// does not take an old answer for a new one.
+    pub auth_checked_at: Instant,
+}
+
+/// Forget every answer kept for `kind`, named profiles included, so the next
+/// read asks the CLI. A probe already running keeps its answer to its own
+/// callers.
+///
+/// For a change Biorouter makes or a person reports: an update of the CLI, and
+/// a person's "Check again" (`GET /coding_agents/status?refresh=true`).
+pub fn forget_probes(kind: CodingAgentKind) {
+    let mut cache = lock(probe_cache());
+    cache.found.retain(|key, _| key.kind != kind);
+    cache.flying.retain(|key, _| key.kind != kind);
+    *cache.generation.entry(kind).or_default() += 1;
+}
+
+/// The two questions a probe asks a CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Question {
+    Version,
+    Auth,
+}
+
+/// One question to one binary under one account home.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ProbeKey {
+    kind: CodingAgentKind,
+    question: Question,
+    exe: PathBuf,
+    home: Option<PathBuf>,
+}
+
+impl ProbeKey {
+    fn new(kind: CodingAgentKind, question: Question, exe: &Path, home: Option<&Path>) -> Self {
+        Self {
+            kind,
+            question,
+            exe: exe.to_path_buf(),
+            home: home.map(Path::to_path_buf),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Answer {
+    Version(Option<String>),
+    Auth(AuthState),
+}
+
+impl Answer {
+    fn stands_for(&self) -> Duration {
+        let ready = match self {
+            Self::Version(line) => line.is_some(),
+            Self::Auth(auth) => auth.is_subscription(),
+        };
+        if ready {
+            PROBE_SETTLED_FOR
+        } else {
+            PROBE_UNSETTLED_FOR
+        }
+    }
+
+    // A key's question decides its answer's variant (`start_probe`), so the
+    // other arm of each of these cannot be reached.
+    fn into_version(self) -> Option<String> {
+        match self {
+            Self::Version(line) => line,
+            Self::Auth(_) => unreachable!("a version key holds a version answer"),
+        }
+    }
+
+    fn into_auth(self) -> AuthState {
+        match self {
+            Self::Auth(auth) => auth,
+            Self::Version(_) => unreachable!("a sign-in key holds a sign-in answer"),
+        }
+    }
+}
+
+/// What one probe found, and when.
+#[derive(Clone, Debug)]
+struct Found {
+    answer: Answer,
+    started: Instant,
+    finished: Instant,
+}
+
+impl Found {
+    fn is_recent(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.finished) < self.answer.stands_for()
+    }
+}
+
+type ProbeFlight = Shared<BoxFuture<'static, Found>>;
+
+#[derive(Default)]
+struct ProbeCache {
+    found: HashMap<ProbeKey, Found>,
+    /// The probe running for a key, if any, under the id it was started with.
+    flying: HashMap<ProbeKey, (u64, ProbeFlight)>,
+    next_flight: u64,
+    /// Moved by [`forget_probes`]. A probe started under an older value keeps
+    /// its answer to its own callers.
+    generation: HashMap<CodingAgentKind, u64>,
+}
+
+fn probe_cache() -> &'static Mutex<ProbeCache> {
+    static CACHE: OnceLock<Mutex<ProbeCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Ask `key`'s question, from a recent answer when `freshness` allows it, else
+/// through one probe shared by every caller asking for the same key.
+async fn ask(key: ProbeKey, freshness: Freshness) -> Found {
+    let flight = {
+        let mut cache = lock(probe_cache());
+        if freshness == Freshness::Recent {
+            if let Some(found) = cache.found.get(&key) {
+                if found.is_recent(Instant::now()) {
+                    return found.clone();
+                }
+            }
+        }
+        match cache.flying.get(&key) {
+            Some((_, flight)) if freshness == Freshness::Recent => flight.clone(),
+            _ => start_probe(&mut cache, key),
+        }
+    };
+    flight.await
+}
+
+/// Start the probe for `key` in its own task, so a caller that stops waiting
+/// cannot stall it, and record it as the one running for `key`. Its answer
+/// replaces the kept one unless a later probe already answered, or the kind was
+/// forgotten after it started.
+fn start_probe(cache: &mut ProbeCache, key: ProbeKey) -> ProbeFlight {
+    let id = cache.next_flight;
+    cache.next_flight += 1;
+    let generation = cache.generation.get(&key.kind).copied().unwrap_or_default();
+    let owned = key.clone();
+    let flight = async move {
+        let started = Instant::now();
+        let home = owned.home.as_deref();
+        let answer = match owned.question {
+            Question::Version => Answer::Version(
+                probe_version(&owned.exe, home.map(|home| (owned.kind, home))).await,
+            ),
+            Question::Auth => Answer::Auth(check_auth(owned.kind, &owned.exe, home).await),
+        };
+        let found = Found {
+            answer,
+            started,
+            finished: Instant::now(),
+        };
+        let mut cache = lock(probe_cache());
+        if cache
+            .flying
+            .get(&owned)
+            .is_some_and(|(flying, _)| *flying == id)
+        {
+            cache.flying.remove(&owned);
+        }
+        let current = cache
+            .generation
+            .get(&owned.kind)
+            .copied()
+            .unwrap_or_default()
+            == generation;
+        let latest = cache
+            .found
+            .get(&owned)
+            .is_none_or(|kept| kept.started <= found.started);
+        if current && latest {
+            cache.found.insert(owned, found.clone());
+        }
+        found
+    }
+    .boxed()
+    .shared();
+    cache.flying.insert(key, (id, flight.clone()));
+    tokio::spawn(flight.clone());
+    flight
 }
 
 /// Run `<exe> <args...>` with the subscription-safe environment and a timeout.
@@ -884,6 +1175,197 @@ fi
         let auth = probe_auth(CodingAgentKind::Codex, &exe, Some(home.path())).await;
         assert_eq!(auth, AuthState::SignedOut);
         assert!(!version_marker.exists());
+    }
+
+    /// A fake `claude` that counts its runs in `<exe>.count`, answers `--version`
+    /// and reports a subscription sign-in, after `delay` seconds.
+    #[cfg(unix)]
+    fn counting_claude(dir: &Path, delay: &str) -> (PathBuf, PathBuf) {
+        let exe = dir.join("claude");
+        crate::test_sandbox::write_executable(
+            &exe,
+            format!(
+                "#!/bin/sh\necho run >> \"$0.count\"\n/bin/sleep {delay}\n\
+                 test \"$1\" = auth || {{ echo 'claude test'; exit 0; }}\n\
+                 echo '{{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}}'\n"
+            ),
+            0o700,
+        );
+        (exe.clone(), exe.with_extension("count"))
+    }
+
+    #[cfg(unix)]
+    fn runs(count: &Path) -> usize {
+        std::fs::read_to_string(count)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    }
+
+    /// Recent readers asking at once share one process, a recent answer is
+    /// served without one, an answer asked now replaces it, and forgetting the
+    /// kind makes the next recent read ask again, even while a probe started
+    /// before the forget is still running (its answer goes to its own caller
+    /// only). One test, because `forget_probes` is per kind and a second
+    /// `ClaudeCode` test running beside it would move these counts. The update
+    /// tests forget too, so it takes their lock.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn recent_probes_share_one_process_and_forgetting_asks_again() {
+        let _serial = crate::providers::coding_agent::update::UPDATE_TEST_LOCK
+            .lock()
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("profile");
+        std::fs::create_dir(&home).unwrap();
+        let (exe, count) = counting_claude(dir.path(), "0.2");
+        let kind = CodingAgentKind::ClaudeCode;
+        let key = || ProbeKey::new(kind, Question::Auth, &exe, Some(home.as_path()));
+
+        let answers =
+            futures::future::join_all((0..8).map(|_| ask(key(), Freshness::Recent))).await;
+        assert!(answers
+            .iter()
+            .all(|found| matches!(&found.answer, Answer::Auth(auth) if auth.is_subscription())));
+        assert_eq!(runs(&count), 1, "eight readers at once share one process");
+        assert!(answers
+            .iter()
+            .all(|found| found.started == answers[0].started));
+
+        let again = ask(key(), Freshness::Recent).await;
+        assert_eq!(runs(&count), 1, "a recent answer needs no process");
+        assert_eq!(again.started, answers[0].started);
+
+        assert!(probe_auth(kind, &exe, Some(home.as_path()))
+            .await
+            .is_subscription());
+        assert_eq!(runs(&count), 2, "an answer asked now runs the CLI");
+        let refilled = ask(key(), Freshness::Recent).await;
+        assert_eq!(runs(&count), 2, "and is kept for the next recent read");
+        assert!(refilled.started > answers[0].started);
+
+        let full = probe_resolved_with(
+            kind,
+            Some(exe.clone()),
+            Some(home.as_path()),
+            Freshness::Recent,
+        )
+        .await;
+        assert_eq!(runs(&count), 3, "only the version was not kept yet");
+        assert_eq!(full.availability.version.as_deref(), Some("claude test"));
+        assert_eq!(full.auth_checked_at, refilled.started);
+
+        // A probe still running when the kind is forgotten answers its caller
+        // and keeps nothing.
+        let running = tokio::spawn(ask(
+            ProbeKey::new(kind, Question::Auth, &exe, None),
+            Freshness::Recent,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        forget_probes(kind);
+        assert!(
+            matches!(running.await.unwrap().answer, Answer::Auth(auth) if auth.is_subscription())
+        );
+        assert_eq!(runs(&count), 4);
+        ask(key(), Freshness::Recent).await;
+        assert_eq!(runs(&count), 5, "the profile's answer was forgotten");
+        ask(
+            ProbeKey::new(kind, Question::Auth, &exe, None),
+            Freshness::Recent,
+        )
+        .await;
+        assert_eq!(runs(&count), 6, "the forgotten probe's answer was not kept");
+        ask(
+            ProbeKey::new(kind, Question::Auth, &exe, None),
+            Freshness::Recent,
+        )
+        .await;
+        assert_eq!(runs(&count), 6);
+    }
+
+    /// A ready answer stands for [`PROBE_SETTLED_FOR`], anything else for the
+    /// shorter [`PROBE_UNSETTLED_FOR`], counted from when the probe finished.
+    #[test]
+    fn a_ready_answer_stands_longer_than_one_a_person_may_be_fixing() {
+        let at = Instant::now();
+        let found = |answer| Found {
+            answer,
+            started: at,
+            finished: at,
+        };
+        let subscription = AuthState::SignedInSubscription {
+            plan: None,
+            account: None,
+        };
+        let not_ready = [
+            Answer::Auth(AuthState::SignedOut),
+            Answer::Auth(AuthState::SignedInWithApiKey),
+            Answer::Auth(AuthState::NotInstalled),
+            Answer::Auth(AuthState::Indeterminate { detail: "x".into() }),
+            Answer::Version(None),
+        ];
+        for ready in [
+            Answer::Auth(subscription),
+            Answer::Version(Some("1".into())),
+        ] {
+            let ready = found(ready);
+            assert!(ready.is_recent(at + PROBE_SETTLED_FOR - Duration::from_millis(1)));
+            assert!(!ready.is_recent(at + PROBE_SETTLED_FOR));
+        }
+        for answer in not_ready {
+            let answer = found(answer);
+            assert!(answer.is_recent(at + PROBE_UNSETTLED_FOR - Duration::from_millis(1)));
+            assert!(!answer.is_recent(at + PROBE_UNSETTLED_FOR), "{answer:?}");
+        }
+        assert!(PROBE_UNSETTLED_FOR < PROBE_SETTLED_FOR);
+    }
+
+    /// The pages a person reads to debug a stale sign-in state the windows kept
+    /// here and the parameter that skips them. When the answers started being
+    /// kept, two of them still said the status route spawned both CLIs on every
+    /// read, and none named `?refresh=true`.
+    #[test]
+    fn the_docs_state_how_long_a_probe_answer_is_kept() {
+        let pages = [
+            (
+                "installing-and-signing-in.md",
+                include_str!(
+                    "../../../../../docs/providers/coding-agents/installing-and-signing-in.md"
+                ),
+            ),
+            (
+                "how-it-works.md",
+                include_str!("../../../../../docs/providers/coding-agents/how-it-works.md"),
+            ),
+            (
+                "provider-catalog.md",
+                include_str!("../../../../../docs/desktop-ui/provider-catalog.md"),
+            ),
+        ];
+        // "5 seconds", but not the "3.5 seconds" or "15 seconds" of another figure.
+        let states = |text: &str, window: Duration| {
+            let phrase = format!("{} seconds", window.as_secs());
+            // The byte before a match: a digit or a dot is ASCII, so one byte says it.
+            text.match_indices(&phrase).any(|(at, _)| {
+                !at.checked_sub(1)
+                    .and_then(|before| text.as_bytes().get(before))
+                    .is_some_and(|before| before.is_ascii_digit() || *before == b'.')
+            })
+        };
+        for (page, text) in pages {
+            // Markdown wraps its lines, so a phrase may span two of them.
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            for window in [PROBE_SETTLED_FOR, PROBE_UNSETTLED_FOR] {
+                assert!(states(&text, window), "{page} states the {window:?} window");
+            }
+            assert!(
+                text.contains("?refresh=true"),
+                "{page} names the status route's ?refresh=true"
+            );
+            assert!(
+                !text.contains("spawns both"),
+                "{page} says the status route spawns both CLIs on every read"
+            );
+        }
     }
 
     /// The ids are the pricing keys. Spelled out as a literal assertion because

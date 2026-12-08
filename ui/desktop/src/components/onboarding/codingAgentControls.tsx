@@ -29,7 +29,8 @@ import { useViewPrimaryVariant } from './viewPrimary';
 /**
  * The last coding-agent status this renderer probed, shared by every surface.
  *
- * ⚠ Each probe spawns both vendor CLIs, so nothing may poll it. The catalog and
+ * ⚠ A probe can spawn both vendor CLIs (the daemon keeps their answers only a few
+ * seconds), so nothing may poll it. The catalog and
  * onboarding probe on mount and on an explicit re-check (`useCodingAgents`), and
  * record what they learned here; the model picker reads it through
  * {@link codingAgentStatusOnce}, which probes only if nothing has yet, so opening
@@ -257,7 +258,9 @@ export function useCodingAgents(
       setIsRechecking(true);
     }
     try {
-      const status = await fetchCodingAgentStatus();
+      // A person's re-check asks the CLIs now; the mount read may take the
+      // daemon's answer of the last few seconds.
+      const status = await fetchCodingAgentStatus({ refresh: !initial });
       lastCodingAgentStatus = Promise.resolve(status);
       if (!mountedRef.current) return;
       setAgents(status.agents);
