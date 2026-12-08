@@ -1292,12 +1292,14 @@ pub fn edited_copies(id: &str, root: &Path) -> usize {
 }
 
 /// The one line every surface says about copies a removal keeps, or `None`
-/// when it keeps none. The desktop's dialog builds the same words
+/// when it keeps none. "Earlier": each copy was taken when an update replaced
+/// the person's edits, so edits made since then are not in it, and the removal
+/// takes no new copy. The desktop's dialog builds the same words
 /// (`SKILLS_COPY.confirmDeleteKeepsEditedCopies`).
 pub fn kept_copies_notice(kept: usize) -> Option<String> {
     (kept > 0).then(|| {
         format!(
-            "{kept} saved {} of your edits {} kept; delete {} in Settings > Skills.",
+            "{kept} earlier {} of your edits {} kept; delete {} on the Skills page.",
             if kept == 1 { "copy" } else { "copies" },
             if kept == 1 { "is" } else { "are" },
             if kept == 1 { "it" } else { "them" },

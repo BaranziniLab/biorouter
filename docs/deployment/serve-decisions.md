@@ -1872,7 +1872,7 @@ makes (`brxt_uninstall`), rather than a new rule: the user action proof on a dae
 key, the served person on a keyless `serve` daemon, and a same-origin page script on a tokenless
 loopback `serve` daemon. A request stating `X-Caller-Provider` is a model, and is refused on every
 daemon. Anyone else holding the secret, which is what a chat's model that recovered it from the
-environment has, is refused with one sentence that names Settings > Skills and `biorouter skill
+environment has, is refused with one sentence that names the Skills page and `biorouter skill
 update`. It may still read every state, the history and the notices (`GET /skills/updates`,
 `GET /skills/updates/history`, `GET /skills/updates/notices`), and ask for a check, which does only
 what the schedule would do on its own.

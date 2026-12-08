@@ -1480,6 +1480,17 @@
           "super::routes::coding_agents"
         ],
         "operationId": "coding_agents_status",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask both CLIs now, and every named profile on its next read, rather than\nanswer from a probe of the last few seconds. For a person's explicit\ncheck, never for a read on mount.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Install and sign-in state for each coding-agent CLI",
@@ -2443,7 +2454,7 @@
             }
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
           },
           "404": {
             "description": "Configuration key not found"
@@ -2537,7 +2548,7 @@
             "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited)"
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): the key decides what privacy capability new chats start at, so writing it requires proof the request came from the user. Also (DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY`, which is user-only in every mode. Also a key that decides where a provider sends its requests and credentials (a host, an endpoint), when the write would change what it resolves to"
@@ -29408,7 +29419,7 @@
             "properties": {
               "keptSavedCopies": {
                 "type": "integer",
-                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nThe Skills page restores or deletes them.",
                 "minimum": 0
               },
               "notice": {

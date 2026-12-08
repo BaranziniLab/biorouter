@@ -101,8 +101,8 @@ enum StreamPumpEvent {
 /// anywhere on the host. Leaving either shell implementation enabled lets a
 /// prompt-injected child read `$CODEX_HOME/auth.json` (or the original file it
 /// links to) and place subscription credentials in model-visible tool output.
-/// Biorouter supplies the audited workspace/knowledge surface through its MCP
-/// bridge instead.
+/// Biorouter supplies its own tools through its MCP bridge instead, behind its
+/// inspectors, permission mode and privacy gates.
 const DISABLED_CHILD_FEATURES: &[&str] = &[
     "apps",
     "auth_elicitation",

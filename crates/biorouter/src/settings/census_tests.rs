@@ -1285,6 +1285,42 @@ fn every_config_key_the_code_reads_is_registered() {
     );
 }
 
+/// S6 (DESIGN, "Environment-only tunables"): after it, the only registered settings read from
+/// the environment alone are a terminal's own, which the terminal reads from the shell it was
+/// started in. Every other tunable the code read with a bare environment read is a
+/// `config.yaml` setting now, read from its variable first and then from the file. A new
+/// environment-only tunable fails here until it moves too or is a terminal's own.
+#[test]
+fn only_a_terminals_own_settings_are_environment_only() {
+    let environment_only: Vec<(&str, &str)> = registry()
+        .settings
+        .iter()
+        .filter_map(|entry| match &entry.store {
+            Store::Env { key } => Some((entry.id.as_str(), key.as_str())),
+            _ => None,
+        })
+        .collect();
+    let elsewhere: Vec<&str> = environment_only
+        .iter()
+        .filter(|(id, _)| registry().entry(id).map(|entry| entry.area) != Some(Area::Terminal))
+        .map(|(id, _)| *id)
+        .collect();
+    assert!(
+        elsewhere.is_empty(),
+        "settings read only from the environment outside the terminal: {elsewhere:?}"
+    );
+    let read = keys_the_code_reads().keys;
+    for (id, key) in &environment_only {
+        let file = read
+            .get(*key)
+            .unwrap_or_else(|| panic!("{id}: nothing reads {key}"));
+        assert!(
+            file.starts_with("biorouter-cli/"),
+            "{id}: {key} is read in {file}, outside the terminal"
+        );
+    }
+}
+
 /// The keys the reviewer of S1 named as invisible to the first census: each is read only
 /// through a constant whose value has none of the namespace prefixes.
 #[test]
@@ -1615,12 +1651,16 @@ fn every_lock_kind_sits_where_its_policy_narrows_a_door() {
                 "elsewhere.decision_model",
                 "elsewhere.reset_provider",
             ]),
+            // The managed policy's `allow_project_hooks` wins over the person's switch
+            // (`HooksManager::with_config_and_managed`), whichever way it points.
+            Lock::ManagedHooks => BTreeSet::from(["safety.project_hooks"]),
         }
     };
     for lock in [
         Lock::ManagedPermissions,
         Lock::ManagedDictation,
         Lock::HostManaged,
+        Lock::ManagedHooks,
     ] {
         let attached: BTreeSet<&str> = registry()
             .settings
@@ -1709,6 +1749,43 @@ fn every_pointer_to_model_setup_names_an_action_it_takes() {
         pointed.push(entry.id.as_str());
     }
     assert!(pointed.len() >= 4, "{pointed:?}");
+}
+
+/// Every pointer at a Skills tool names a tool the Skills capability lists, so a renamed tool
+/// cannot leave the registry pointing at nothing. And an entry says it exists on the served page
+/// only where its tool is offered there: `biorouter serve` can never obtain the person's proof,
+/// so the tools whose approval needs it are withheld (SD-8), and the person uses the Skills page.
+#[test]
+fn every_pointer_to_a_skills_tool_names_a_tool_it_offers() {
+    use crate::agents::skills_extension::SkillsClient;
+    let offered = SkillsClient::offered_tool_names(true);
+    let served = SkillsClient::offered_tool_names(false);
+    let prefix = format!("{}__", crate::agents::skills_extension::EXTENSION_NAME);
+    let mut pointed = Vec::new();
+    for entry in &registry().settings {
+        let Store::Pointer {
+            tool: Some(tool), ..
+        } = &entry.store
+        else {
+            continue;
+        };
+        if !tool.starts_with(&prefix) {
+            continue;
+        }
+        assert!(
+            offered.contains(tool),
+            "{} points at {tool}, which Skills does not list ({offered:?})",
+            entry.id
+        );
+        assert_eq!(
+            entry.surfaces.contains(&Surface::Served),
+            served.contains(tool),
+            "{}: the served page lists {tool} only where a person can be asked",
+            entry.id
+        );
+        pointed.push(entry.id.as_str());
+    }
+    assert!(pointed.len() >= 2, "{pointed:?}");
 }
 
 // ---------------------------------------------------------------------------- census 6

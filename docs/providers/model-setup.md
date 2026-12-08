@@ -252,9 +252,10 @@ areas; every line number was read with `git grep` at d178166e0.
   (`commands/agent.rs:636`). It is false on `serve` and on ACP
   (`crates/biorouter-acp/src/server.rs:398`).
 - `crates/biorouter-server/src/routes/config_management.rs`:
-  - `upsert_config` (341) checks, in order: the master switch, usage limits, the capability key
-    under `is_provider_choice_proven`, then `destination_change_refusal` (583). After writing it
-    calls `adopt_person_provider_choice` (3010).
+  - `upsert_config` asks `config_write_refusal` (`crates/biorouter/src/settings/write_gate.rs`,
+    moved there from this file by agent settings S2), which checks, in order: the master switch,
+    usage limits, the capability key under the request's provider-choice proof, then
+    `destination_change_refusal`. After writing it calls `adopt_person_provider_choice`.
   - `set_config_provider` (2957) does one write of provider and model, then adoption.
   - `check_provider` (2570) refuses an unproven live or candidate check with 403 (line 2607). It
     builds the provider under overrides and reports an authentication failure as 422 through
@@ -296,11 +297,11 @@ areas; every line number was read with `git grep` at d178166e0.
   `is_destination_key` (310). The list also holds program and certificate paths that are not
   addresses: `CLAUDE_CODE_COMMAND`, `CODEX_COMMAND`, `BIOROUTER_CA_CERT_PATH`,
   `BIOROUTER_CLIENT_CERT_PATH`, `BIOROUTER_CLIENT_KEY_PATH` and `LLAMACPP_EXTRA_ARGS`.
-- `destination_change_refusal` (`config_management.rs:583`) asks the proof before
-  `/config/upsert` or `/config/remove` moves one, unless `leaves_destination_unchanged` says the
-  write moves nothing; `declared_defaults` (667) reads every default a provider declares for a
-  key. Both guard HTTP only: `config.yaml` is still writable by the agent's shell (DR-14
-  deferred), and every sender follows the file.
+- `destination_change_refusal` (`settings/write_gate.rs`, in `config_management.rs` until agent
+  settings S2) asks the proof before `/config/upsert` or `/config/remove` moves one, unless
+  `leaves_destination_unchanged` says the write moves nothing; `declared_defaults` (667) reads
+  every default a provider declares for a key. Both guard HTTP only: `config.yaml` is still
+  writable by the agent's shell (DR-14 deferred), and every sender follows the file.
 - Every write of a setting goes through `Config::save_values` (`config/base.rs:1772`) and every
   write of a secret through `write_secret_values` (2648).
 - Every provider's `tier()` and `affiliation()` come from pure host predicates over its resolved
@@ -1180,6 +1181,9 @@ Results never hold a configuration value:
 
 - A step's sentence is Biorouter's own, plus the provider's error class.
 - A provider's response body is never copied.
+- When a coding agent reports its plan's usage limit ("You've hit your weekly limit, resets Dec 10
+  at 8am"), the step says which limit, with the class `rate_limit`, and the fix says when it
+  resets. The time is the only thing kept from the vendor's text, and only when it reads as a time.
 - A test seeds a secret and searches every serialized result for it, against a mock that echoes
   the key in its 401 body.
 

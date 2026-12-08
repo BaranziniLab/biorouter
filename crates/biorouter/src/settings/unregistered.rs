@@ -188,10 +188,6 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_PHASE_TIMING", DIAGNOSTIC),
     ("BIOROUTER_DEBUG_ALLOC", DIAGNOSTIC),
     ("BIOROUTER_AUTOVIS_DEBUG", DIAGNOSTIC),
-    (
-        "BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS",
-        "an operations cap on prompts injected into one conversation at once",
-    ),
     ("BIOROUTER_SHARED_MCP_POOL", "an experiment, off by default"),
     (
         "BIOROUTER_APPS_CATALOG_STRICT",

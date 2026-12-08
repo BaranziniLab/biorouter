@@ -10,9 +10,11 @@
 //!
 //! [`search`], [`render`] and [`effective`] answer what the model asks. The write path builds
 //! on them: [`policy`] decides how a change may happen (`tier_for`), [`standing`] says who is
-//! behind it, [`approval`] builds and parks the card, [`appliers`] write through each owner's
-//! own function, [`journal`] records what a chat changed for Undo, and [`host`] runs one call
-//! end to end. [`watch`] tells an open window when `config.yaml` moved under it.
+//! behind it, [`approval`] builds and parks the card, [`write_gate`] holds the gates a
+//! configuration write passes (which `/config/upsert`, `/config/remove` and a chat's write all
+//! ask), [`appliers`] write through each owner's own function, [`journal`] records what a chat
+//! changed for Undo, and [`host`] runs one call end to end. [`watch`] tells an open window when
+//! `config.yaml` moved under it.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
@@ -20,6 +22,7 @@
 pub mod appliers;
 pub mod approval;
 pub mod effective;
+pub mod from_environment;
 pub mod host;
 pub mod journal;
 pub mod policy;
@@ -29,6 +32,7 @@ pub mod search;
 pub mod standing;
 pub mod unregistered;
 pub mod watch;
+pub mod write_gate;
 
 #[cfg(test)]
 mod census_tests;
@@ -39,6 +43,7 @@ mod golden_tiers_tests;
 #[cfg(test)]
 mod tests;
 
-pub use effective::{effective, Effective, Source};
+pub use effective::{effective, unset_value, Effective, Source};
+pub use from_environment::loosening_needs_person;
 pub use registry::{registry, Area, Class, Entry, Registry, Rule, Store, Tier};
 pub use unregistered::{unregistered_reason, UNREGISTERED_CONFIG_KEYS};

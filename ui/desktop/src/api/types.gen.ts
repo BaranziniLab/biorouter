@@ -7434,7 +7434,7 @@ export type RemovePackageRequest = {
 export type RemovedPackage = PackageSummary & {
     /**
      * The saved copies of the person's own edits, which outlive the skill.
-     * Settings > Skills restores or deletes them.
+     * The Skills page restores or deletes them.
      */
     keptSavedCopies: number;
     /**
@@ -11798,7 +11798,14 @@ export type CatalogRevisionResponse = CatalogRevisionResponses[keyof CatalogRevi
 export type CodingAgentsStatusData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Ask both CLIs now, and every named profile on its next read, rather than
+         * answer from a probe of the last few seconds. For a person's explicit
+         * check, never for a read on mount.
+         */
+        refresh?: boolean;
+    };
     url: '/coding_agents/status';
 };
 
@@ -12515,7 +12522,7 @@ export type RemoveConfigData = {
 
 export type RemoveConfigErrors = {
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
      */
     403: unknown;
     /**
@@ -12595,7 +12602,7 @@ export type UpsertConfigErrors = {
      */
     400: unknown;
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
      */
     403: unknown;
     /**

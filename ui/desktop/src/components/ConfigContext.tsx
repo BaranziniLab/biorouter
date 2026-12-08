@@ -35,7 +35,11 @@ import {
   privacyTiersRecordFromConfig,
   type PrivacyTiersRecord,
 } from './settings/privacy/privacyTiers';
-import { announceAppModelSelection } from '../utils/sessionBindingSync';
+import {
+  announceAppModelSelection,
+  subscribeAppModelSelectionInvalidation,
+} from '../utils/sessionBindingSync';
+import type { ProviderCatalogRead } from '../utils/providerCatalogRead';
 import type {
   ConfigResponse,
   UpsertConfigQuery,
@@ -81,7 +85,7 @@ interface ConfigContextType {
   addExtension: (name: string, config: ExtensionConfig, enabled: boolean) => Promise<void>;
   toggleExtension: (name: string) => Promise<void>;
   removeExtension: (name: string) => Promise<void>;
-  getProviders: (b: boolean) => Promise<ProviderDetails[]>;
+  getProviders: (refresh?: ProviderCatalogRead) => Promise<ProviderDetails[]>;
   getExtensions: (b: boolean) => Promise<FixedExtensionEntry[]>;
   getProviderModels: (providerName: string) => Promise<string[]>;
   disableAllExtensions: () => Promise<void>;
@@ -98,6 +102,22 @@ export class MalformedConfigError extends Error {
     this.name = 'MalformedConfigError';
     Object.setPrototypeOf(this, MalformedConfigError.prototype);
   }
+}
+
+/**
+ * How long an answered `POST /config/read` of a non-secret key is reused.
+ *
+ * A page mounts many components that each ask the same few keys, `BIOROUTER_PROVIDER`
+ * and `BIOROUTER_MODEL` above all. Every write this context makes, every config re-read
+ * (which callers that write around this context must make, #52), every forced provider
+ * catalog read and every catalog change forgets these answers at once, so the window
+ * only covers a change made somewhere this renderer cannot see.
+ */
+export const CONFIG_READ_REUSE_MS = 2_000;
+
+/** A config value as the daemon sent it. Each caller gets its own copy of an object. */
+function ownCopy(value: unknown): unknown {
+  return value !== null && typeof value === 'object' ? JSON.parse(JSON.stringify(value)) : value;
 }
 
 const ConfigContext = createContext<ConfigContextType | undefined>(undefined);
@@ -208,16 +228,55 @@ function onSettingChanges(
 export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
   const [config, setConfig] = useState<ConfigResponse['config']>({});
   const [providersList, setProvidersList] = useState<ProviderDetails[]>([]);
+  /**
+   * The provider catalog: the rows last applied, the newest request still out, and when
+   * each was asked. `started`/`applied` are request tickets: an older request that lands
+   * after a newer one has been applied is never applied over it. `rowsAskedAt` and
+   * `pendingAskedAt` say when the request behind the rows (or still out) left, and
+   * `rowsEpoch`/`pendingEpoch` which write epoch it left in (see `writeEpoch`).
+   */
   const providerCatalog = useRef<{
     rows: ProviderDetails[] | null;
     pending: Promise<ProviderDetails[]> | null;
     started: number;
     applied: number;
-  }>({ rows: null, pending: null, started: 0, applied: 0 });
+    rowsAskedAt: number;
+    rowsEpoch: number;
+    pendingAskedAt: number;
+    pendingEpoch: number;
+  }>({
+    rows: null,
+    pending: null,
+    started: 0,
+    applied: 0,
+    rowsAskedAt: 0,
+    rowsEpoch: -1,
+    pendingAskedAt: 0,
+    pendingEpoch: -1,
+  });
+  /**
+   * Moves on every write this context makes or learns of: its own `upsert`, `remove`
+   * and extension writes, every config re-read (made after a write around this context,
+   * #52, and on every catalog change), every forced provider catalog read, and another
+   * window's model selection. A recent
+   * catalog read (`{ maxAgeMs }`) and a reused config read only ever come from a request
+   * that left in the current epoch, so neither can answer with what was true before.
+   */
+  const writeEpoch = useRef(0);
+  /** Answers to `read` of non-secret keys: one request per key while out, then reused briefly. */
+  const configReads = useRef(
+    new Map<string, { promise: Promise<unknown>; answeredAt: number | null }>()
+  );
   const [extensionsList, setExtensionsList] = useState<FixedExtensionEntry[]>([]);
   const [extensionWarnings, setExtensionWarnings] = useState<string[]>([]);
   const configReadTicket = useRef(0);
   const appliedConfigRead = useRef(0);
+
+  /** Something may have written config: forget every reused answer. Synchronous, by design. */
+  const forgetConfigReads = useCallback(() => {
+    writeEpoch.current += 1;
+    configReads.current.clear();
+  }, []);
 
   /**
    * Re-read the whole config into the cache. The only place that writes it.
@@ -248,6 +307,9 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
    * that means to them (see `reloadConfigAfterWrite`).
    */
   const reloadConfig = useCallback(async () => {
+    // Before the first await: a re-read is how a write made around this context is
+    // announced (#52), so no read issued after this call may be answered from before it.
+    forgetConfigReads();
     const ticket = ++configReadTicket.current;
 
     const response = await readAllConfig({ throwOnError: true });
@@ -264,7 +326,7 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
     appliedConfigRead.current = ticket;
     setConfig(nextConfig);
-  }, []);
+  }, [forgetConfigReads]);
 
   /**
    * Refresh the cache after a write that already succeeded.
@@ -315,21 +377,64 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
         // it could not tell the two apart.
         headers: await userActionHeaders(),
       });
+      forgetConfigReads();
       // SD-18: a browser's `X-Caller-Provider` names the host default, which just moved.
       if (key === 'BIOROUTER_PROVIDER' && isBrowserSurface()) forgetHostConfiguredProvider();
       await reloadConfigAfterWrite();
       // After the write resolved — a refused one threw above and moved nothing.
       if (APP_MODEL_SELECTION_KEYS.has(key)) announceAppModelSelection();
     },
-    [reloadConfigAfterWrite]
+    [forgetConfigReads, reloadConfigAfterWrite]
   );
 
+  /**
+   * One key's value from the daemon.
+   *
+   * A secret is always asked for. A plain key is asked once for every reader that asks
+   * while the request is out, and its answer is reused for `CONFIG_READ_REUSE_MS`; a
+   * failed read is never reused. `forgetConfigReads` drops every answer and request
+   * out, so a read issued after a write, a config re-read or a catalog change always
+   * asks again, and a request that left before it can no longer be joined.
+   */
   const read = useCallback(async (key: string, is_secret: boolean = false) => {
     const query: ConfigKeyQuery = { key: key, is_secret: is_secret };
-    const response = await readConfig({
-      body: query,
-    });
-    return response.data;
+    if (is_secret) {
+      const response = await readConfig({ body: query });
+      return response.data;
+    }
+
+    const reads = configReads.current;
+    const known = reads.get(key);
+    if (
+      known &&
+      (known.answeredAt === null || Date.now() - known.answeredAt < CONFIG_READ_REUSE_MS)
+    ) {
+      return ownCopy(await known.promise);
+    }
+
+    const entry: { promise: Promise<unknown>; answeredAt: number | null } = {
+      promise: Promise.resolve(undefined),
+      answeredAt: null,
+    };
+    entry.promise = readConfig({ body: query }).then(
+      (response) => {
+        // Kept only while no write has dropped it, and only an answer that arrived.
+        if (reads.get(key) === entry) {
+          if (response.error === undefined && response.data !== undefined) {
+            entry.answeredAt = Date.now();
+          } else {
+            reads.delete(key);
+          }
+        }
+        return response.data;
+      },
+      (error: unknown) => {
+        if (reads.get(key) === entry) reads.delete(key);
+        throw error;
+      }
+    );
+    reads.set(key, entry);
+    return ownCopy(await entry.promise);
   }, []);
 
   const remove = useCallback(
@@ -344,11 +449,12 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
         // form comes through here.
         headers: await userActionHeaders(),
       });
+      forgetConfigReads();
       if (key === 'BIOROUTER_PROVIDER' && isBrowserSurface()) forgetHostConfiguredProvider();
       await reloadConfigAfterWrite();
       if (APP_MODEL_SELECTION_KEYS.has(key)) announceAppModelSelection();
     },
-    [reloadConfigAfterWrite]
+    [forgetConfigReads, reloadConfigAfterWrite]
   );
 
   /**
@@ -459,41 +565,72 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
     [addExtension, getExtensions]
   );
 
-  const readProviderCatalog = useCallback((forceRefresh = false) => {
-    const catalog = providerCatalog.current;
-    if (!forceRefresh) {
-      if (catalog.rows) return Promise.resolve(catalog.rows);
-      if (catalog.pending) return catalog.pending;
-    }
-
-    const ticket = ++catalog.started;
-    const pending = (async () => {
-      try {
-        const { data } = await providers({ throwOnError: true });
-        // A request made before a setup write can finish after its forced refresh.
-        if (ticket < catalog.applied) return catalog.rows ?? [];
-        if (data) {
-          catalog.applied = ticket;
-          catalog.rows = data;
-          setProvidersList(data);
+  const readProviderCatalog = useCallback(
+    (refresh: ProviderCatalogRead = false) => {
+      const catalog = providerCatalog.current;
+      if (refresh === true) {
+        // A forced read follows a write this context did not make (a custom provider, a
+        // profile, a sign-in), so the config answers it reuses may be what that write replaced.
+        forgetConfigReads();
+      } else if (refresh === false) {
+        if (catalog.rows) return Promise.resolve(catalog.rows);
+        if (catalog.pending) return catalog.pending;
+      } else {
+        // A recent list will do: one asked in this write epoch, no longer ago than allowed.
+        const now = Date.now();
+        const epoch = writeEpoch.current;
+        if (
+          catalog.rows &&
+          catalog.rowsEpoch === epoch &&
+          now - catalog.rowsAskedAt <= refresh.maxAgeMs
+        ) {
+          return Promise.resolve(catalog.rows);
         }
-        return data ?? [];
-      } catch (error) {
-        console.error('Failed to fetch providers:', error);
-        return ticket < catalog.applied ? (catalog.rows ?? []) : [];
+        if (
+          catalog.pending &&
+          catalog.pendingEpoch === epoch &&
+          now - catalog.pendingAskedAt <= refresh.maxAgeMs
+        ) {
+          return catalog.pending;
+        }
       }
-    })().finally(() => {
-      if (ticket === catalog.started) catalog.pending = null;
-    });
-    catalog.pending = pending;
-    return pending;
-  }, []);
+
+      const ticket = ++catalog.started;
+      const askedAt = Date.now();
+      const epoch = writeEpoch.current;
+      const pending = (async () => {
+        try {
+          const { data } = await providers({ throwOnError: true });
+          // A request made before a setup write can finish after its forced refresh.
+          if (ticket < catalog.applied) return catalog.rows ?? [];
+          if (data) {
+            catalog.applied = ticket;
+            catalog.rows = data;
+            catalog.rowsAskedAt = askedAt;
+            catalog.rowsEpoch = epoch;
+            setProvidersList(data);
+          }
+          return data ?? [];
+        } catch (error) {
+          console.error('Failed to fetch providers:', error);
+          return ticket < catalog.applied ? (catalog.rows ?? []) : [];
+        }
+      })().finally(() => {
+        if (ticket === catalog.started) catalog.pending = null;
+      });
+      catalog.pending = pending;
+      catalog.pendingAskedAt = askedAt;
+      catalog.pendingEpoch = epoch;
+      return pending;
+    },
+    [forgetConfigReads]
+  );
 
   const getProviders = useCallback(
-    (forceRefresh = false) =>
-      !forceRefresh && providersList === providerCatalog.current.rows
+    (refresh: ProviderCatalogRead = false) =>
+      refresh === false && providersList === providerCatalog.current.rows
         ? Promise.resolve(providersList)
-        : readProviderCatalog(forceRefresh),
+        : readProviderCatalog(refresh),
     [providersList, readProviderCatalog]
   );
 
@@ -541,6 +678,10 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
 
   useEffect(() => {
     onCatalogChangeRef.current = (delta: CatalogDelta) => {
+      // Any change may have written config (an install, an enable, an import, a setting), so
+      // no read issued after it may be answered from before it. `reloadConfigAfterWrite`
+      // forgets as well; this says so where the change arrives.
+      forgetConfigReads();
       const parts = catalogDeltaParts(delta);
       // One config read per poll, shared by every handler that needs it.
       let configRead: Promise<void> | null = null;
@@ -550,13 +691,17 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
       if (parts.models) onModelChanges(rereadConfig);
       if (parts.settings.length > 0) onSettingChanges(parts.settings, rereadConfig);
     };
-  }, [refreshExtensions, reloadConfigAfterWrite]);
+  }, [forgetConfigReads, refreshExtensions, reloadConfigAfterWrite]);
 
   useEffect(() => {
     return subscribeToCatalog({ onChange: (delta) => onCatalogChangeRef.current(delta) });
     // Mount-once, deliberately. See `onCatalogChangeRef` above: a re-subscribe
     // resets the cursor to zero, and a zero cursor is answered without parking.
   }, []);
+
+  // Another window wrote the app's model selection. Its listeners here re-read the pair at
+  // once, so the answers this window reuses are dropped before any of them runs.
+  useEffect(() => subscribeAppModelSelectionInvalidation(forgetConfigReads), [forgetConfigReads]);
 
   useEffect(() => {
     // Load all configuration data and providers on mount
@@ -689,4 +834,15 @@ export function usePrivacyTiersRecord(): PrivacyTiersRecord | null {
   const context = useContext(ConfigContext);
   if (context === undefined) return null;
   return privacyTiersRecordFromConfig(context.config[PRIVACY_TIERS_RECORD_KEY]);
+}
+
+const NO_EXTENSIONS: readonly FixedExtensionEntry[] = [];
+
+/**
+ * The configured extensions, as `/config/extensions` lists them, for a reader that only shows
+ * something. Empty outside a `ConfigProvider` and before the first read, so a caller that tells
+ * an extension apart by it falls back to what it showed before it knew.
+ */
+export function useExtensionsListIfProvided(): readonly FixedExtensionEntry[] {
+  return useContext(ConfigContext)?.extensionsList ?? NO_EXTENSIONS;
 }

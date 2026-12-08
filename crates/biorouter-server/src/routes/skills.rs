@@ -536,7 +536,7 @@ mod tests {
         assert_eq!(reply["id"], "edited", "{reply}");
         assert_eq!(reply["keptSavedCopies"], 1, "{reply}");
         assert_eq!(
-            reply["notice"], "1 saved copy of your edits is kept; delete it in Settings > Skills.",
+            reply["notice"], "1 earlier copy of your edits is kept; delete it on the Skills page.",
             "{reply}"
         );
         assert_eq!(
@@ -754,18 +754,32 @@ mod tests {
     #[test]
     fn a_check_without_a_person_waits_for_running_turns_and_a_persons_does_not() {
         let src = include_str!("skills.rs");
-        let body = crate::routes::body_of(
+        let handler = crate::routes::body_of(
             src,
             "pub async fn check_skill_updates(\n    State(state): State<Arc<AppState>>,",
         );
         assert!(
-            body.contains("let deferred = !person\n")
-                && body.contains("&& state.has_active_turns();"),
-            "only a check without a person is deferred, and only while a turn runs"
+            handler.contains("run_check(state.clone(), person, skill_update::fresh_load())"),
+            "the handler runs its check through `run_check`: {handler}"
+        );
+        // Negative control: the extractor stopped inside the handler.
+        assert!(!handler.contains("fn run_check"));
+        let body = crate::routes::body_of(src, "async fn run_check(\n    state: Arc<AppState>,");
+        let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            flat.contains(
+                "let deferred = !person && load.is_live_within(skill_update::LIVE_WITHIN) \
+                 && state.has_active_turns();"
+            ),
+            "only a check without a person is deferred, and only while a turn runs: {flat}"
         );
         let arm = |from: &str, to: &str| {
-            let after = body.split_once(from).unwrap_or_else(|| panic!("{from}")).1;
-            after.split_once(to).unwrap_or_else(|| panic!("{to}")).0
+            let after = flat.split_once(from).unwrap_or_else(|| panic!("{from}")).1;
+            after
+                .split_once(to)
+                .unwrap_or_else(|| panic!("{to}"))
+                .0
+                .to_owned()
         };
         assert!(arm("(true, _) =>", "(false, true) =>").contains("RunMode::DISPLAY"));
         assert!(arm("(false, true) =>", "(false, false) =>").contains("RunMode::PERSON"));
@@ -775,8 +789,83 @@ mod tests {
                 && scheduled.contains("crate::skill_updates::turns(&state)"),
             "a check without a person looks at the turns before each folder too: {scheduled}"
         );
-        assert!(body.contains("let deferred = deferred || report.deferred;"));
-        assert!(body.contains("crate::skill_updates::defer_apply(state.clone(), load);"));
+        assert!(flat.contains("let deferred = deferred || report.deferred;"));
+        assert!(flat.contains("crate::skill_updates::defer_apply(state.clone(), load);"));
+        assert!(flat.contains("to_the_end(async move {"));
+        assert!(!body.contains("fn run_apply"));
+    }
+
+    /// A check or an approval is a task of its own that the request waits for,
+    /// so a window that closes while a run waits for the run lock leaves the
+    /// run to finish: its rows are written. Before, the run was the request's
+    /// own future and was dropped with it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_run_finishes_after_the_request_that_asked_for_it_is_gone() {
+        use super::{skill_update, UpdateEnv};
+        use biorouter::marketplace::MarketplaceCatalogSource;
+        use biorouter::marketplace_declarations::{Declarations, DeclarationsLoad};
+        use std::sync::Arc;
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let state = crate::state::AppState::new().await.unwrap();
+        let env = UpdateEnv::biorouter();
+        let state_file = env.state_dir.join("state.json");
+        let live = || async {
+            DeclarationsLoad {
+                declarations: Arc::new(Declarations::default()),
+                source: MarketplaceCatalogSource::Live,
+                fetched_at: Some(std::time::SystemTime::now()),
+            }
+        };
+        async fn until(done: impl Fn() -> bool) -> bool {
+            for _ in 0..400 {
+                if done() {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+            done()
+        }
+        let gone = |request: tokio::task::JoinHandle<()>| async move {
+            // The run waits for the lock; then the window closes.
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            request.abort();
+            let _ = request.await;
+        };
+
+        // An approval.
+        let held = skill_update::acquire_run_lock(&env, None).unwrap();
+        let request = tokio::spawn({
+            let state = state.clone();
+            async move {
+                let _ = super::run_apply(state, Vec::new(), live()).await;
+            }
+        });
+        gone(request).await;
+        assert!(!state_file.exists(), "nothing ran while the lock was held");
+        drop(held);
+        assert!(
+            until(|| state_file.exists()).await,
+            "the approval finished after its request was gone"
+        );
+
+        // A check.
+        let held = skill_update::acquire_run_lock(&env, None).unwrap();
+        let request = tokio::spawn({
+            let state = state.clone();
+            async move {
+                let _ = super::run_check(state, true, live()).await;
+            }
+        });
+        gone(request).await;
+        assert!(skill_update::overview(&env).last_run.is_none());
+        drop(held);
+        assert!(
+            until(|| skill_update::overview(&env).last_run.is_some()).await,
+            "the check finished after its request was gone"
+        );
     }
 
     /// SD-21's tokenless arm: on `biorouter serve --no-token` (the daemon
@@ -1109,7 +1198,7 @@ pub struct RemovedPackage {
     #[serde(flatten)]
     pub package: PackageSummary,
     /// The saved copies of the person's own edits, which outlive the skill.
-    /// Settings > Skills restores or deletes them.
+    /// The Skills page restores or deletes them.
     pub kept_saved_copies: usize,
     /// The same in one line for a person, when there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1171,7 +1260,7 @@ pub async fn remove_skill_package(
 
 /// What a person-only route answers to a caller who is not one.
 pub const SKILL_UPDATE_PERSON_REFUSAL: &str =
-    "This changes a person's skills, so it needs the person at Biorouter: use Settings > Skills, \
+    "This changes a person's skills, so it needs the person at Biorouter: use the Skills page, \
      or run `biorouter skill update` in a terminal.";
 
 /// The same admission package removal makes: the user-action proof on a daemon
@@ -1336,32 +1425,8 @@ pub async fn check_skill_updates(
     let (report, deferred, reused) = match crate::skill_updates::recent_report(person) {
         Some(report) => (report, false, true),
         None => {
-            let load = skill_update::fresh_load().await;
-            let deferred = !person
-                && load.is_live_within(skill_update::LIVE_WITHIN)
-                && state.has_active_turns();
-            let env = UpdateEnv::biorouter();
-            let wait = Some(std::time::Duration::from_secs(30));
-            let sessions = Some(state.session_manager());
-            let report = match (deferred, person) {
-                (true, _) => {
-                    skill_update::check_now(&env, &load, RunMode::DISPLAY, wait, sessions).await
-                }
-                (false, true) => {
-                    skill_update::check_now(&env, &load, RunMode::PERSON, wait, sessions).await
-                }
-                (false, false) => {
-                    let turns = crate::skill_updates::turns(&state);
-                    skill_update::check_between_turns(&env, &load, wait, sessions, &turns).await
-                }
-            }
-            .map_err(update_error)?;
-            // A turn that started during the run leaves the rest for later.
-            let deferred = deferred || report.deferred;
-            crate::skill_updates::remember(&report);
-            if deferred {
-                crate::skill_updates::defer_apply(state.clone(), load);
-            }
+            let (report, deferred) =
+                run_check(state.clone(), person, skill_update::fresh_load()).await?;
             (report, deferred, false)
         }
     };
@@ -1371,6 +1436,84 @@ pub async fn check_skill_updates(
         deferred,
         reused,
     }))
+}
+
+/// Run `work` as a task of its own and wait for it. A request is dropped where
+/// it waits when its window closes, and a run inside it would stop there with
+/// the rest of its folders, its history and its rows unwritten; the task
+/// finishes either way.
+async fn to_the_end<T: Send + 'static>(
+    work: impl std::future::Future<Output = Result<T, (StatusCode, String)>> + Send + 'static,
+) -> Result<T, (StatusCode, String)> {
+    tokio::spawn(work).await.map_err(|error| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("The skill update stopped: {error}"),
+        )
+    })?
+}
+
+/// A check, from reading BAAM's listing to remembering the result, to the end
+/// ([`to_the_end`]). Without a person, applying waits for the turns running in
+/// this daemon. Answers the report and whether applying was left for later.
+async fn run_check(
+    state: Arc<AppState>,
+    person: bool,
+    load: impl std::future::Future<Output = biorouter::marketplace_declarations::DeclarationsLoad>
+        + Send
+        + 'static,
+) -> Result<(RunReport, bool), (StatusCode, String)> {
+    to_the_end(async move {
+        let load = load.await;
+        let deferred =
+            !person && load.is_live_within(skill_update::LIVE_WITHIN) && state.has_active_turns();
+        let env = UpdateEnv::biorouter();
+        let wait = Some(std::time::Duration::from_secs(30));
+        let sessions = Some(state.session_manager());
+        let report = match (deferred, person) {
+            (true, _) => {
+                skill_update::check_now(&env, &load, RunMode::DISPLAY, wait, sessions).await
+            }
+            (false, true) => {
+                skill_update::check_now(&env, &load, RunMode::PERSON, wait, sessions).await
+            }
+            (false, false) => {
+                let turns = crate::skill_updates::turns(&state);
+                skill_update::check_between_turns(&env, &load, wait, sessions, &turns).await
+            }
+        }
+        .map_err(update_error)?;
+        // A turn that started during the run leaves the rest for later.
+        let deferred = deferred || report.deferred;
+        crate::skill_updates::remember(&report);
+        if deferred {
+            crate::skill_updates::defer_apply(state.clone(), load);
+        }
+        Ok((report, deferred))
+    })
+    .await
+}
+
+/// A person's approval of waiting items, to the end ([`to_the_end`]).
+async fn run_apply(
+    state: Arc<AppState>,
+    ids: Vec<String>,
+    load: impl std::future::Future<Output = biorouter::marketplace_declarations::DeclarationsLoad>
+        + Send
+        + 'static,
+) -> Result<RunReport, (StatusCode, String)> {
+    to_the_end(async move {
+        let load = load.await;
+        skill_update::apply_now(
+            &UpdateEnv::biorouter(),
+            &load,
+            &ids,
+            Some(state.session_manager()),
+        )
+        .await
+        .map_err(update_error)
+    })
+    .await
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -1491,15 +1634,7 @@ pub async fn apply_skill_updates(
 ) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
     refuse_without_a_person(&headers, tokenless_serve.is_some())?;
     refuse_unknown(&overview_now().await?, &request.ids)?;
-    let load = skill_update::fresh_load().await;
-    let report = skill_update::apply_now(
-        &UpdateEnv::biorouter(),
-        &load,
-        &request.ids,
-        Some(state.session_manager()),
-    )
-    .await
-    .map_err(update_error)?;
+    let report = run_apply(state, request.ids, skill_update::fresh_load()).await?;
     Ok(Json(SkillUpdateChangeResponse {
         overview: overview_now().await?,
         report: Some(report),
@@ -1546,21 +1681,23 @@ pub async fn set_skill_update_settings(
 ) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
     refuse_without_a_person(&headers, tokenless_serve.is_some())?;
     refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
-    let fetcher = skill_package::baam::HttpAssetFetcher;
-    let engine = skill_update::Engine {
-        env: UpdateEnv::biorouter(),
-        fetcher: &fetcher,
-        sessions: Some(state.session_manager()),
-        turns: None,
-    };
-    engine
-        .set_updates(
-            &request.id,
-            request.updates,
-            request.keep && request.updates == UpdatesMode::Off,
-        )
-        .await
-        .map_err(update_error)?;
+    let (id, updates) = (request.id.clone(), request.updates);
+    let kept = request.keep && request.updates == UpdatesMode::Off;
+    let session_state = state.clone();
+    to_the_end(async move {
+        let fetcher = skill_package::baam::HttpAssetFetcher;
+        let engine = skill_update::Engine {
+            env: UpdateEnv::biorouter(),
+            fetcher: &fetcher,
+            sessions: Some(session_state.session_manager()),
+            turns: None,
+        };
+        engine
+            .set_updates(&id, updates, kept)
+            .await
+            .map_err(update_error)
+    })
+    .await?;
     if request.updates == UpdatesMode::Auto {
         // A person resumed: bring the skill current now rather than at the
         // next scheduled run, in the background so the answer is immediate.
@@ -1623,17 +1760,21 @@ pub async fn restore_skill_backup(
 ) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
     refuse_without_a_person(&headers, tokenless_serve.is_some())?;
     refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
-    let fetcher = skill_package::baam::HttpAssetFetcher;
-    let engine = skill_update::Engine {
-        env: UpdateEnv::biorouter(),
-        fetcher: &fetcher,
-        sessions: Some(state.session_manager()),
-        turns: None,
-    };
-    let restored = engine
-        .restore(&request.id, request.backup.as_deref())
-        .await
-        .map_err(update_error)?;
+    let (id, backup) = (request.id, request.backup);
+    let restored = to_the_end(async move {
+        let fetcher = skill_package::baam::HttpAssetFetcher;
+        let engine = skill_update::Engine {
+            env: UpdateEnv::biorouter(),
+            fetcher: &fetcher,
+            sessions: Some(state.session_manager()),
+            turns: None,
+        };
+        engine
+            .restore(&id, backup.as_deref())
+            .await
+            .map_err(update_error)
+    })
+    .await?;
     Ok(Json(SkillUpdateChangeResponse {
         overview: overview_now().await?,
         report: None,
@@ -1679,17 +1820,21 @@ pub async fn delete_skill_backups(
 ) -> Result<Json<SkillUpdateChangeResponse>, (StatusCode, String)> {
     refuse_without_a_person(&headers, tokenless_serve.is_some())?;
     refuse_unknown(&overview_now().await?, std::slice::from_ref(&request.id))?;
-    let fetcher = skill_package::baam::HttpAssetFetcher;
-    let engine = skill_update::Engine {
-        env: UpdateEnv::biorouter(),
-        fetcher: &fetcher,
-        sessions: Some(state.session_manager()),
-        turns: None,
-    };
-    let deleted = engine
-        .delete_backups(&request.id, request.backup.as_deref())
-        .await
-        .map_err(update_error)?;
+    let (id, backup) = (request.id, request.backup);
+    let deleted = to_the_end(async move {
+        let fetcher = skill_package::baam::HttpAssetFetcher;
+        let engine = skill_update::Engine {
+            env: UpdateEnv::biorouter(),
+            fetcher: &fetcher,
+            sessions: Some(state.session_manager()),
+            turns: None,
+        };
+        engine
+            .delete_backups(&id, backup.as_deref())
+            .await
+            .map_err(update_error)
+    })
+    .await?;
     Ok(Json(SkillUpdateChangeResponse {
         overview: overview_now().await?,
         report: None,

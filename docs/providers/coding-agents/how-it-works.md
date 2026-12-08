@@ -385,8 +385,8 @@ Three questions are deliberately kept apart, because they cost very different am
 | Question | Cost | Where it is asked |
 | --- | --- | --- |
 | Where is the binary? | A few `stat` calls | `resolve_binary`, called from each provider's `from_env` |
-| Which version is it? | One process spawn | `probe`, called from the HTTP route and the CLI |
-| Is the user signed in, and to what? | One process spawn or one file read | `probe` |
+| Which version is it? | One process spawn, or none while a recent answer is kept | `probe`, called from the HTTP route and the CLI |
+| Is the user signed in, and to what? | One process spawn or one file read, or none while a recent answer is kept | `probe`, and `probe_native_profile_auth` for a named profile |
 
 ⚠ **The split is load-bearing.** `GET /config/providers` constructs **every** configured
 provider under a three-second timeout in order to sample its tier and affiliation. A `from_env`
@@ -394,6 +394,33 @@ that spawned `claude auth status` would slow — or time out — the whole setti
 in the spawning half may be reached from it. The probe's own ceiling is 20 seconds, which is
 generous on purpose: a cold `claude` start measured about 3.5 seconds on a warm dev machine, and
 the first run after an update can be slower.
+
+One sign-in check does reach `GET /config/providers`: a named profile's (such as
+`claude_code@work`). Its row is configured only while its own account home is signed in, so the
+route asks `probe_native_profile_auth` for each named profile on every call. The default Claude
+Code and Codex rows still spawn nothing there.
+
+**What a probe found is kept for a short while** (`discovery.rs`), because the interface reads
+these routes in bursts: `GET /config/providers` asks every named profile's sign-in on every call,
+and the Models pages read `GET /coding_agents/status` on every mount. An answer is kept per CLI,
+question (version or sign-in), binary and account home. A ready answer (a version line, a
+subscription sign-in) stands for 30 seconds (`PROBE_SETTLED_FOR`) and anything else for 5 seconds
+(`PROBE_UNSETTLED_FOR`), counted from when the CLI answered, and callers asking the same question
+at the same time share one process.
+
+- Only two readers may take a kept answer (`Freshness::Recent`): `GET /coding_agents/status`
+  without `refresh`, and `probe_native_profile_auth`.
+- Every other caller asks the CLI now (`Freshness::Now`): `probe`, `probe_all`, `probe_auth`, the
+  provider's own credential check, the Models page's checks and the model list. What it finds
+  replaces the kept answer.
+- `GET /coding_agents/status?refresh=true` (a person's **Check again**) drops every kept answer
+  for both CLIs, named profiles included, and asks now. An update from Biorouter (`update.rs`)
+  drops what was kept for that CLI.
+- No privacy gate reads these answers: a provider's tier comes from `Provider::tier()`.
+
+The cost is a short delay for a change made outside Biorouter: a sign-in shows up to 5 seconds
+late on a page that opens, a sign-out after a ready answer up to 30 seconds late, and either at
+once on **Check again**.
 
 Resolution uses BioRouter's augmented search path (`SearchPaths`, with the npm prefixes added)
 rather than a bare `Command::new("claude")`. The reason is a real failure mode: `biorouterd` is
@@ -707,6 +734,15 @@ This works through machinery that already existed rather than through anything a
 providers. `TaskConfig` carries an `Arc<dyn Provider>`, and `subagent_tool::apply_settings_overrides`
 resolves the named provider and applies the privacy rules to the pair before the child's session row
 is written.
+
+The child gets what a child on any other model gets: its chat's capabilities and extensions,
+narrowed or added to by the spawn, with a private extension left out of a public child (the parent
+is told which ones) and Workspace Control, Crew, Models and Settings never given to a subagent. It
+calls them over its own bridge, its runtime profile keeps every tool of what it loaded so a steer
+or a follow-up in its tab finds them again, and its prompt lists the tools its bridge serves. A
+Claude Code or Codex chat's own spawn starts its child the same way, from the chat's roster. See
+[the tool bridge](tool-bridge.md#a-subagent-holds-what-a-subagent-on-any-other-model-holds) for the
+details and the two differences that remain.
 
 There is deliberately **no** separate `delegate_to_claude_agent` tool, and the reason is recorded in
 the agent's own code: `Agent::subagent_tool_enabled` exists because when two delegation mechanisms

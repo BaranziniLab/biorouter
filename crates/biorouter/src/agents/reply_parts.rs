@@ -614,8 +614,11 @@ pub(crate) fn survives_code_execution_filter(
         // roster" — the state that reaches nowhere, and the state
         // `kb_delete_base` shipped in for exactly one live run. What holds in
         // every chat: the caller, which knows which capabilities' own clients
-        // this one holds, adds theirs by the same predicate.
-        || runs_only_from_the_agent_loop(tool_name, &[])
+        // this one holds, adds theirs by the same predicate. Crew's two are
+        // taken to be Crew's here, as before: that only keeps a tool of the
+        // same name on the roster, where the permission inspector still asks
+        // about an extension of the person's own by identity.
+        || runs_only_from_the_agent_loop(tool_name, &[PersonCapability::Crew])
         // The checklist: exact names, never a `todo__` prefix — see
         // `TODO_TOOL_NAMES` for why the prefix is not the builtin's to claim.
         || crate::agents::todo_extension::is_todo_tool_name(tool_name)
@@ -766,12 +769,13 @@ pub(crate) async fn background_control_available(
 }
 
 /// Whether a call of `tool_name` may be started in the background, as far as its name says in
-/// every chat. Model setup's and Settings' own tools may not either, which depends on the chat
+/// every chat. Crew's two person tools are taken to be Crew's here, which only refuses. Model
+/// setup's and Settings' own tools may not either, which depends on the chat
 /// (`ExtensionManager::person_tool`): every caller asks that as well.
 pub(crate) fn can_request_background(tool_name: &str) -> bool {
     if super::session_extensions::tool_catalog_mutation(tool_name).is_some()
         || super::subagent_presets::is_agent_owned_tool(tool_name)
-        || runs_only_from_the_agent_loop(tool_name, &[])
+        || runs_only_from_the_agent_loop(tool_name, &[PersonCapability::Crew])
     {
         return false;
     }
@@ -2803,7 +2807,14 @@ mod tests {
         let no_frontend = HashSet::new();
         for tool in crate::crew::tool_host::PersonTool::ALL {
             assert!(
-                runs_only_from_the_agent_loop(tool.name(), &[]),
+                runs_only_from_the_agent_loop(tool.name(), &[PersonCapability::Crew]),
+                "{}",
+                tool.name()
+            );
+            // By identity: a chat whose `crew` key is an extension of the person's own may run
+            // its tool of the same name from a script.
+            assert!(
+                !runs_only_from_the_agent_loop(tool.name(), &[]),
                 "{}",
                 tool.name()
             );
