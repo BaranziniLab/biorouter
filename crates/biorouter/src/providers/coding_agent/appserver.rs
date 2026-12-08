@@ -77,7 +77,7 @@ pub struct AppServer {
     child: tokio::process::Child,
     /// Process-scoped files that must outlive the child. Codex uses this to
     /// retain its isolated config home until the app server has stopped.
-    _home_guard: Option<tempfile::TempDir>,
+    _home_guard: Option<crate::providers::codex::IsolatedCodexHome>,
     stdin: Arc<Mutex<ChildStdin>>,
     next_id: AtomicI64,
     pending: Pending,
@@ -107,7 +107,7 @@ impl AppServer {
     /// entire lifetime.
     pub async fn spawn_with_home(
         mut cmd: Command,
-        home_guard: Option<tempfile::TempDir>,
+        home_guard: Option<crate::providers::codex::IsolatedCodexHome>,
     ) -> Result<Self, ProviderError> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -218,6 +218,16 @@ impl AppServer {
                 self.stderr_suffix().await
             ))),
         }
+    }
+
+    /// Codex's `account/read`, without refreshing a token: which sign-in this
+    /// server's `CODEX_HOME` holds. The answer is `{"account": null}`, a ChatGPT
+    /// sign-in (`{type: "chatgpt", email, planType, workspaceName}`) or a key.
+    /// It names the person, so a caller parses it in memory and never logs it
+    /// ([`super::discovery::parse_account_read`]). Send `initialize` first.
+    pub async fn read_account(&self) -> Result<Value, ProviderError> {
+        self.request("account/read", json!({ "refreshToken": false }))
+            .await
     }
 
     /// Send a notification, which has no reply.

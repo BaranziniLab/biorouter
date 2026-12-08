@@ -4,6 +4,8 @@ import DefaultCardButtons from './buttons/DefaultCardButtons';
 import { ProviderDetails, ProviderMetadata } from '../../../../api';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/Tooltip';
 import { StatusDot } from '../../../ui/status-dot';
+import { ProviderRowMenu } from './ProviderRowMenu';
+import type { RowActionItem } from '../../../ui/row-actions';
 import { catalogCopy, providerRowLine } from '../copy';
 import '../providers.css';
 
@@ -61,6 +63,16 @@ type ProviderCardProps = {
   pageSlot?: React.ReactNode;
   /** Drop the resting "Configured" word: the page slot's status chip says more than it. */
   hideConfigured?: boolean;
+  /**
+   * The row's `⋯` menu (Add another account, Rename, Remove), on the Models page and in Settings
+   * only. Onboarding passes none and its rows render exactly as before.
+   */
+  menu?: ReadonlyArray<RowActionItem>;
+  /**
+   * The in-place editor for the row's name while it is being renamed. It takes the name's place,
+   * and an expandable row draws no toggle meanwhile (an input inside a button is invalid markup).
+   */
+  nameEditor?: React.ReactNode;
   children?: React.ReactNode;
 };
 
@@ -106,6 +118,8 @@ export const ProviderCard = function ProviderCard({
   line,
   pageSlot,
   hideConfigured = false,
+  menu,
+  nameEditor,
   children,
 }: ProviderCardProps) {
   const providerMetadata: ProviderMetadata | null = provider?.metadata || null;
@@ -132,7 +146,7 @@ export const ProviderCard = function ProviderCard({
   const identity = (
     <div className="min-w-0 flex-1 text-left">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-        <p className="truncate text-label text-text-default">{displayName}</p>
+        {nameEditor ?? <p className="truncate text-label text-text-default">{displayName}</p>}
         {expandable ? (
           <ChevronDown
             className="br-provider-chevron size-3.5"
@@ -261,6 +275,9 @@ export const ProviderCard = function ProviderCard({
         isOnboardingPage={isOnboarding}
         describedBy={fullDescriptionRef}
       />
+      {menu && menu.length > 0 ? (
+        <ProviderRowMenu items={menu} label={catalogCopy.rowMenu(displayName)} slug={slug} />
+      ) : null}
     </div>
   );
   const actions = panelHoldsTheAction ? (
@@ -289,18 +306,22 @@ export const ProviderCard = function ProviderCard({
             in a <button> is invalid markup that browsers silently reparent,
             which detaches the inner handler.
           */}
-          <button
-            type="button"
-            aria-expanded={expanded}
-            // The visible line is already part of the button's name; a short summary's full
-            // sentence is not, so it is the button's description.
-            aria-describedby={summary && metadata.description ? fullDescriptionId : undefined}
-            onClick={onToggle}
-            data-testid={`provider-row-toggle-${slug}`}
-            className="br-provider-row-toggle cursor-pointer"
-          >
-            {identity}
-          </button>
+          {nameEditor ? (
+            <div className="br-provider-row-toggle">{identity}</div>
+          ) : (
+            <button
+              type="button"
+              aria-expanded={expanded}
+              // The visible line is already part of the button's name; a short summary's full
+              // sentence is not, so it is the button's description.
+              aria-describedby={summary && metadata.description ? fullDescriptionId : undefined}
+              onClick={onToggle}
+              data-testid={`provider-row-toggle-${slug}`}
+              className="br-provider-row-toggle cursor-pointer"
+            >
+              {identity}
+            </button>
+          )}
           {fullDescription}
           {slot}
           {actions}
@@ -321,7 +342,9 @@ export const ProviderCard = function ProviderCard({
   return (
     <div
       data-testid={`provider-card-${slug}`}
-      onClick={isOnboarding && provider.is_configured ? onLaunch : onConfigure}
+      onClick={
+        nameEditor ? undefined : isOnboarding && provider.is_configured ? onLaunch : onConfigure
+      }
       className="biorouter-settings-row br-setting-row cursor-pointer"
     >
       {identity}

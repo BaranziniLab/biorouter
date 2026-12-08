@@ -1038,6 +1038,7 @@ pub mod session_subagents;
 pub mod settings;
 pub mod settings_tools;
 pub mod setup;
+pub mod setup_fields;
 pub mod shell;
 pub mod skills;
 pub mod status;
@@ -1073,6 +1074,7 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(apps::routes(state.clone()))
         .merge(config_management::routes(state.clone()))
         .merge(provider_profiles::routes())
+        .merge(setup_fields::routes())
         .merge(workflow::routes(state.clone()))
         .merge(session::routes(state.clone()))
         .merge(session_subagents::routes(state.clone()))

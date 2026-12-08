@@ -18222,6 +18222,13 @@ impl Agent {
                                         None,
                                         None,
                                     );
+                                    // A named main account's limit or refused sign-in
+                                    // names it, as an account's does (`ProfiledProvider`).
+                                    let notice = crate::providers::name_main_account_notice(
+                                        reply_provider.get_name(),
+                                        provider_err,
+                                        notice,
+                                    );
                                     // #59: named before the yield, persisted under
                                     // the same id below.
                                     let message = named(assistant_text(notice));

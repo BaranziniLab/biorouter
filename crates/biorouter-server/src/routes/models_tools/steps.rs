@@ -22,6 +22,7 @@ use biorouter::conversation::message::{ModelInstallTarget, ModelSignInAgent, Mod
 use biorouter::model_setup::tool_host::{self, ModelsToolCall};
 use biorouter::model_setup::CheckTarget;
 use biorouter::pending_user_action::{user_proof_available, UserActionOutcome, UserActionRequest};
+use biorouter::providers::coding_agent::accounts::{self, CodingAgentAccountState};
 use biorouter::providers::coding_agent::catalog as coding_agent_catalog;
 use biorouter::providers::coding_agent::discovery::{self, AuthState, CodingAgentKind};
 use biorouter::system::DependencyStatus;
@@ -47,6 +48,9 @@ pub const NOT_A_TARGET: &str =
     "install takes one of these targets: claude_code, codex, ollama or node.";
 /// Said for an agent outside the closed list.
 pub const NOT_AN_AGENT: &str = "sign_in takes one of these agents: claude_code or codex.";
+/// Said for an `account` that is not a stored Claude Code or Codex account.
+pub const NOT_AN_ACCOUNT: &str =
+    "sign_in takes a Claude Code or Codex account id (claude_code@lab); use agent for the main account.";
 
 /// How a step card ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +272,9 @@ impl ChatModelsHost {
     /// `sign_in {agent}`: the sign-in step card, then a probe until the CLI says it is signed
     /// in. The person signs in with the vendor's own command in their own terminal.
     pub(super) async fn sign_in(&self, call: &ModelsToolCall) -> Result<Value> {
+        if let Some(account) = call.params.get("account").and_then(Value::as_str) {
+            return self.sign_in_account(call, account.trim()).await;
+        }
         let raw = tool_host::param_str(&call.params, "agent")?;
         let agent: ModelSignInAgent =
             serde_json::from_value(json!(raw.trim())).map_err(|_| anyhow!(NOT_AN_AGENT))?;
@@ -297,7 +304,10 @@ impl ChatModelsHost {
         let since = std::time::Instant::now();
         let end = wait_for_step(
             call,
-            ModelStepRequest::SignIn { agent },
+            ModelStepRequest::SignIn {
+                agent,
+                account: None,
+            },
             PROBE_EVERY,
             || async move { signed_in(&discovery::probe(kind).await.auth) },
         )
@@ -326,6 +336,110 @@ impl ChatModelsHost {
             StepEnd::NotShown => bail!(
                 "No card could be shown here. To sign in to {}, run `{}` in a terminal on this computer.",
                 kind.display_name(),
+                now.login_command
+            ),
+        }
+    }
+
+    /// `sign_in {account}`: the same step card for one stored Claude Code or Codex account,
+    /// waiting on a probe of that account's folder only. Returns the state, plan and hint,
+    /// never the address or the folder.
+    pub(super) async fn sign_in_account(
+        &self,
+        call: &ModelsToolCall,
+        account: &str,
+    ) -> Result<Value> {
+        let (provider, _) =
+            biorouter::providers::provider_profiles::parse_profile_selector(account)
+                .ok()
+                .flatten()
+                .ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
+        let kind =
+            CodingAgentKind::from_provider_id(provider).ok_or_else(|| anyhow!(NOT_AN_ACCOUNT))?;
+        let agent = match kind {
+            CodingAgentKind::ClaudeCode => ModelSignInAgent::ClaudeCode,
+            CodingAgentKind::Codex => ModelSignInAgent::Codex,
+        };
+        let read = |row: accounts::CodingAgentAccount| {
+            json!({
+                "account": row.account,
+                "state": row.state,
+                "plan": row.plan,
+                "account_hint": row.hint,
+                "same_account_as": row.same_account_as,
+            })
+        };
+        let now = accounts::probe_status(account)
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        match now.state {
+            CodingAgentAccountState::NotInstalled => bail!(
+                "{} is not installed. Use models__change install with target {} first.",
+                kind.display_name(),
+                kind.provider_id()
+            ),
+            CodingAgentAccountState::SignedIn | CodingAgentAccountState::SignedInApiKey => {
+                let mut answer = read(now);
+                answer["already_signed_in"] = json!(true);
+                return Ok(answer);
+            }
+            _ => {}
+        }
+        if let Some(progress) = &call.progress {
+            progress.say(
+                format!("Waiting for you to sign in to {}", now.display_name),
+                &[],
+            );
+        }
+        let since = std::time::Instant::now();
+        let id = account.to_string();
+        let end = wait_for_step(
+            call,
+            ModelStepRequest::SignIn {
+                agent,
+                account: Some(account.to_string()),
+            },
+            PROBE_EVERY,
+            move || {
+                let id = id.clone();
+                async move {
+                    accounts::probe_status(&id).await.is_ok_and(|row| {
+                        matches!(
+                            row.state,
+                            CodingAgentAccountState::SignedIn
+                                | CodingAgentAccountState::SignedInApiKey
+                        )
+                    })
+                }
+            },
+        )
+        .await;
+        match end {
+            StepEnd::Done => {
+                let home = biorouter::providers::provider_profiles::get_profile(account)
+                    .ok()
+                    .and_then(|profile| profile.native_home());
+                coding_agent_catalog::observed_signed_in(kind, home.as_deref(), since);
+                coding_agent_catalog::invalidate_for(kind, home.as_deref());
+                biorouter::model_setup::changed(
+                    &CheckTarget::chat(account, None),
+                    "a coding agent account signed in",
+                );
+                accounts::invalidate(account);
+                let row = accounts::probe_status(account)
+                    .await
+                    .map_err(|error| anyhow!(error.to_string()))?;
+                Ok(read(row))
+            }
+            StepEnd::Dismissed => bail!(SIGN_IN_DISMISSED),
+            StepEnd::Stopped => bail!("{STEP_STOPPED} Nothing was signed in."),
+            StepEnd::TimedOut => bail!(
+                "{} did not report a sign-in before the card's time ran out, so it closed.",
+                now.display_name
+            ),
+            StepEnd::NotShown => bail!(
+                "No card could be shown here. To sign in to {}, run `{}` in a terminal on this computer.",
+                now.display_name,
                 now.login_command
             ),
         }

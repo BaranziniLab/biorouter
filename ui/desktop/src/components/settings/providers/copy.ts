@@ -54,6 +54,30 @@ export const catalogCopy = {
   /** Two sentences, the InfoTip's limit: what a decision model is, who uses it, where it runs. */
   decisionModelsHelp:
     'A decision model answers yes or no, choice or score questions with probabilities, not replies. Monitors and the decide tool use them too, on their provider’s setup here.',
+  /** A provider row's `⋯` menu (the Models page and Settings), named by its row. */
+  rowMenu: (name: string) => `More actions for ${name}`,
+  addAccount: 'Add another account',
+  rename: 'Rename',
+  removeAccount: 'Remove account…',
+  /** The rename field's accessible name. */
+  renameLabel: (name: string) => `Name for ${name}`,
+  removeTitle: (name: string) => `Remove ${name}?`,
+  /**
+   * One sentence: what stops working. The default, worker and Crew task model refuse it. `chats`
+   * is how many saved chats are on the account, when the daemon says ("Chats on it (2) …").
+   */
+  removeMessage: (native: boolean, chats?: number) => {
+    const onIt = typeof chats === 'number' ? `Chats on it (${chats})` : 'Chats on it';
+    return native
+      ? `${onIt} will ask you to choose another model. It is signed out on this computer first.`
+      : `${onIt} will ask you to choose another model, and its saved key is deleted.`;
+  },
+  removeConfirm: 'Remove account',
+  removeFailed: 'Could not remove the account.',
+  /** A Claude Code or Codex account row's sign-in and sign-out (Change 4). */
+  signIn: 'Sign in',
+  signOut: 'Sign out…',
+  renameFailed: 'Could not rename the account.',
 } as const;
 
 /**

@@ -45,9 +45,9 @@ on behalf of its users**. The permitted conduct is ordinary individual use of on
 
 | The prohibition | What BioRouter does |
 | --- | --- |
-| Offering Claude.ai login | BioRouter never implements a vendor login flow. It shows the vendor's own command — `claude auth login`, `codex login` — for the **user** to run in their own terminal. |
+| Offering Claude.ai login | BioRouter never implements a vendor login flow. It shows the vendor's own command (`claude auth login`, `codex login`) for the **user** to run in their own terminal. For an account added in BioRouter, BioRouter starts that command in its own terminal when the user clicks **Sign in**, and the user signs in on the vendor's own page. |
 | Routing requests through plan credentials on behalf of users | There is no routing. Nothing passes through BioRouter's servers, because BioRouter has no servers in this path: the user's own CLI, on the user's own machine, talks to the vendor directly. |
-| Handling the credential | BioRouter never sees, stores, brokers, proxies or transmits it. The CLI resolves its own credential from the OS keychain or the vendor's own file; BioRouter reads at most one non-secret field (`auth_mode`) to report whether the user is signed in. |
+| Handling the credential | BioRouter never sees, stores, brokers, proxies or transmits it. The CLI resolves its own credential from the OS keychain or the vendor's own file; BioRouter reads at most one non-secret field (`auth_mode`) to report whether the user is signed in. To tell accounts apart, it also reads the address and plan that the vendor's own status command reports, never the token. |
 | Impersonating the vendor's first-party client | BioRouter identifies itself honestly — `clientInfo.name = "biorouter"`. No entrypoint spoofing, no header rewriting, no proxy. Some harnesses do exactly this, and it is what the terms target. |
 | Diverting the run somewhere else | The environment the child is started in is scrubbed of every base-URL override and alternate-backend switch, so a run cannot be silently redirected through a rewriting proxy. |
 

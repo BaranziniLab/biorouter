@@ -917,7 +917,7 @@ card is already open in this chat."
 | `install` (PR 5) | `{ target: claude_code \| codex \| ollama \| node }` | Install step card (below) | The person's click runs the installer; the call waits and re-checks |
 | `sign_in` (PR 5) | `{ agent: claude_code \| codex }` | Sign-in step card (below) | The person signs in in a terminal; the call waits and re-checks |
 | `download_local` (PR 5) | `{ runtime: llama_server \| ollama, model }`, a catalog name only | Approval card naming the download size | Llama Server ensure, or the Ollama pull service, with progress |
-| `install_decision_model` (PR 5) | `{ name }`, from the one installable list | Approval card naming the size, the runtime and, for Llama Server entries, the memory suitability | The `/decisions/models/install` service function. It reads the one installable list, so it covers PR 6's Clef entries whichever of PR 5 and PR 6 lands first |
+| `install_decision_model` (PR 5) | `{ name }`, from the one installable list | Approval card naming the size, the runtime and, for Llama Server entries, the image projector and the memory suitability | The `/decisions/models/install` installer. An Ollama entry passes the Ollama checks before its card; a Clef entry asks no Ollama, and a computer without a llama-server binary is told so before any card. It reads the one installable list, so it covers PR 6's Clef entries |
 | `install_speech_model`, `select_speech_model` (PR 5) | `{ id }` | Approval card | The dictation service functions, with `model_change_refusal` and `browser_install_locked` unchanged |
 
 There is no action that sets a chat's decision models, phase gates, classification or
@@ -1370,7 +1370,8 @@ OpenAI, Anthropic, Google, OpenRouter, Baseten:
 
 - **Person:** approves the download from the page's Decision models row or a card. The card names
   the size (Clef 27B: 19.5 GB plus a 0.63 GB projector; Clef-Flash 9B: 6.7 GB plus a 0.62 GB
-  projector) and the memory suitability, counting the chat model that is loaded or configured.
+  projector) and the memory suitability, counting the Llama Server chat model when one is
+  configured.
 - **Agent:** `install_decision_model { name: "clef-27b" }` (or `"clef-flash-9b"`), which reads the
   same installable list the page does.
 - **Checked:** Decide, then Image.
@@ -1769,8 +1770,8 @@ on 2026-12-05:
   same daemon secret as today, and takes catalog names only. `GET /decisions/models/install`
   reports each entry's runtime, size and, for Llama Server entries, suitability.
 - Suitability uses the chat catalog's states (`suitable`, `above_recommendation`,
-  `below_minimum`, `cpu_only`, `unknown_resources`), counting the chat model that is loaded or
-  configured, because the two run together:
+  `below_minimum`, `cpu_only`, `unknown_resources`), counting the Llama Server chat model when
+  one is configured, because the two run together:
 
   | Model | Minimum | Recommended | CPU-only machines |
   |---|---|---|---|

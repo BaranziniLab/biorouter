@@ -15,7 +15,7 @@ use biorouter::model::ModelConfig;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::auto_detect::{detect_provider_from_api_key, detectable_providers};
 use biorouter::providers::base::{ConfigKey, ProviderAffiliation, ProviderMetadata, ProviderType};
-use biorouter::providers::coding_agent::discovery::CodingAgentKind;
+use biorouter::providers::coding_agent::discovery::{AuthState, CodingAgentKind};
 use biorouter::providers::create_with_default_model;
 use biorouter::providers::errors::ProviderError;
 use biorouter::providers::pricing::{resolved_provider_model_pricing, ProviderModelPricing};
@@ -152,6 +152,11 @@ pub struct ProviderDetails {
     /// for every provider on every settings open.
     #[serde(default)]
     pub unavailable_reason: Option<String>,
+    /// The name the person gave this account ("Lab"), or its main account (decision P-10).
+    /// `None` for an unnamed main account. An unnamed stored account reads its alias. The chip
+    /// and the chat header append it (" · Lab"), so two accounts on one model read apart.
+    #[serde(default)]
+    pub account_name: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -197,6 +202,13 @@ pub struct CheckProviderRequest {
     /// Nothing is written, so a rejected key never replaces a working one.
     #[serde(default)]
     pub candidate: Option<HashMap<String, String>>,
+    /// `"new"` checks `candidate` as a new account of `provider`, which is not saved
+    /// yet. A candidate for an existing account names it as `provider` instead
+    /// (`openai@work`). Either way the check runs in the account's sealed candidate
+    /// scope, so a field left empty reads the account's own default and the key goes
+    /// only to the address the form shows, never the first account's.
+    #[serde(default)]
+    pub account: Option<String>,
 }
 
 /// How long [`check_provider`]'s live call may take. A check that cannot finish
@@ -1192,6 +1204,7 @@ async fn provider_details(
     };
 
     ProviderDetails {
+        account_name: biorouter::providers::provider_profiles::account_label_for(&metadata.name),
         name: metadata.name.clone(),
         metadata,
         is_configured,
@@ -1212,12 +1225,29 @@ async fn named_coding_agent_unavailable(selector: &str) -> Option<String> {
     let (provider, _) = parse_profile_selector(selector).ok().flatten()?;
     let kind = CodingAgentKind::from_provider_id(provider)?;
     let home = get_profile(selector).ok()?.native_home()?;
-    let login = || format!("Sign in with biorouter models profile login {selector}.");
-    if !home.is_dir() {
+    let login =
+        || format!("Not signed in. Sign in with biorouter models profile login {selector}.");
+    if biorouter::providers::coding_agent::discovery::folder_never_signed_in(&home) {
         return Some(login());
     }
     let auth = biorouter::providers::coding_agent::probe_native_profile_auth(kind, &home).await;
-    (!auth.is_subscription()).then(login)
+    match auth {
+        AuthState::SignedInSubscription { .. } => None,
+        AuthState::SignedInWithApiKey => Some(format!(
+            "Signed in with an API key. {} accounts in Biorouter use your {} plan; sign out and sign in with your plan.",
+            kind.display_name(),
+            match kind {
+                CodingAgentKind::ClaudeCode => "Claude",
+                CodingAgentKind::Codex => "ChatGPT",
+            }
+        )),
+        AuthState::NotInstalled => Some(format!(
+            "{} is not installed on this computer.",
+            kind.display_name()
+        )),
+        AuthState::Indeterminate { detail } => Some(detail),
+        AuthState::SignedOut => Some(login()),
+    }
 }
 
 #[utoipa::path(
@@ -2010,6 +2040,7 @@ pub async fn check_provider(
         provider,
         live,
         candidate,
+        account,
     }): Json<CheckProviderRequest>,
 ) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
     // A live check sends a credential to the provider's host, and a candidate
@@ -2033,19 +2064,79 @@ pub async fn check_provider(
     // SD-18: the person in a `biorouter serve` page proves themselves here as the
     // desktop's person does, so a check of the key they just saved runs with it.
     let proof = biorouter_server::auth::provider_choice_proof(&headers);
-    if parse_profile_selector(&provider).ok().flatten().is_some() {
-        if candidate.is_some() {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "Save the provider profile before checking its credentials.".into(),
-            ));
+    let selector = parse_profile_selector(&provider).ok().flatten();
+    match (selector, account.as_deref(), candidate) {
+        (_, Some(other), _) if other != "new" => Err((
+            StatusCode::BAD_REQUEST,
+            "An account check names \"new\", or the account itself as the provider.".into(),
+        )),
+        (Some(_), Some(_), _) => Err((
+            StatusCode::BAD_REQUEST,
+            "A new account is checked under its provider, not under another account.".into(),
+        )),
+        (Some((kind, _)), None, Some(values)) => {
+            let kind = kind.to_string();
+            check_account_candidate(&kind, Some(&provider), values, live, &proof).await
         }
-        if live && !is_provider_choice_proven(&headers) {
-            return Err((
-                StatusCode::FORBIDDEN,
-                "Checking saved profile credentials requires a person.".into(),
-            ));
+        (None, Some(_), values) => {
+            check_account_candidate(&provider, None, values.unwrap_or_default(), live, &proof).await
         }
+        (_, None, values) => check_saved_or_main(headers, provider, live, values, proof).await,
+    }
+}
+
+/// [`check_provider`] for a candidate account, new or existing: built inside the sealed
+/// candidate scope (`create_account_candidate`), so nothing is read from the global
+/// configuration or the first account. A caller that cannot prove a person is refused
+/// as any candidate is, and checks no saved secret of the account.
+async fn check_account_candidate(
+    kind: &str,
+    saved: Option<&str>,
+    values: HashMap<String, String>,
+    live: bool,
+    proof: &biorouter_server::auth::UserActionProof,
+) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
+    if let Some(refusal) = credential_check_refusal(live, true, proof) {
+        return Err(refusal);
+    }
+    let metadata = biorouter::providers::provider_profile_metadata(kind)
+        .await
+        .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    let has_secret = metadata.config_keys.iter().any(|key| key.secret);
+    let read_saved = matches!(proof, biorouter_server::auth::UserActionProof::Proven);
+    let built = biorouter::providers::create_account_candidate(
+        kind,
+        saved,
+        values.into_iter().collect(),
+        read_saved,
+    )
+    .await
+    .map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
+    if live && has_secret {
+        return live_credential_answer(&metadata.display_name, built.as_ref(), LIVE_CHECK_TIMEOUT)
+            .await
+            .map(Json)
+            .map_err(|refusal| (StatusCode::UNPROCESSABLE_ENTITY, refusal));
+    }
+    Ok(Json(CheckProviderResponse::default()))
+}
+
+/// [`check_provider`] for a main provider, or for a saved account with no candidate.
+async fn check_saved_or_main(
+    headers: http::HeaderMap,
+    provider: String,
+    live: bool,
+    candidate: Option<HashMap<String, String>>,
+    proof: biorouter_server::auth::UserActionProof,
+) -> Result<Json<CheckProviderResponse>, (StatusCode, String)> {
+    if parse_profile_selector(&provider).ok().flatten().is_some()
+        && live
+        && !is_provider_choice_proven(&headers)
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Checking saved profile credentials requires a person.".into(),
+        ));
     }
     if let Some(refusal) = credential_check_refusal(live, candidate.is_some(), &proof) {
         return Err(refusal);
@@ -4425,6 +4516,7 @@ mod affiliation_wire_tests {
             affiliation,
             resolved_tier,
             unavailable_reason: None,
+            account_name: None,
         }
     }
 
@@ -4686,6 +4778,7 @@ mod readiness_wire_tests {
             affiliation: None,
             resolved_tier: None,
             unavailable_reason: None,
+            account_name: None,
         };
         let json = serde_json::to_value(row).unwrap();
         assert!(json.as_object().unwrap().contains_key("unavailable_reason"));

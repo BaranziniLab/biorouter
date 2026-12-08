@@ -144,7 +144,7 @@ pub enum ConfigError {
     /// update and its commit, so the update was not written.
     #[error("The saved provider changed while its credentials were being checked")]
     StaleProviderState,
-    #[error("Change the default or worker provider before deleting this profile")]
+    #[error("Change the default, worker or Crew task model before deleting this profile")]
     ProviderProfileInUse,
     /// A save failed and what was saved before it could not be put back and
     /// confirmed. Says nothing about the values involved.
@@ -2607,14 +2607,14 @@ impl Config {
             .map_err(Into::into)
     }
 
-    fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
+    pub(crate) fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
         let saved_file = SavedFile::read(&self.config_path)?;
         let saved: Option<Mapping> = saved_file
             .bytes()
             .map(serde_yaml::from_slice)
             .transpose()?
             .flatten();
-        Ok([
+        let named = [
             "BIOROUTER_PROVIDER",
             crate::agents::default_worker::WORKER_PROVIDER_KEY,
         ]
@@ -2629,7 +2629,22 @@ impl Config {
                     .ok()
                     .and_then(|value| Self::parse_env_value(&value).ok())
                     .is_some_and(|value| value.as_str() == Some(selector))
-        }))
+        });
+        // The Crew task model is an object, `{provider, model}`, so it has its own read: the
+        // saved file's, and the environment's, which `get_param` reads before the file.
+        let crew_task = saved
+            .as_ref()
+            .and_then(|saved| saved.get("CREW_TASK_MODEL"))
+            .and_then(|model| model.get("provider"))
+            .and_then(serde_yaml::Value::as_str)
+            == Some(selector)
+            || env::var("CREW_TASK_MODEL")
+                .ok()
+                .and_then(|value| Self::parse_env_value(&value).ok())
+                .is_some_and(|value| {
+                    value.get("provider").and_then(Value::as_str) == Some(selector)
+                });
+        Ok(named || crew_task)
     }
 
     pub(crate) fn commit_profile(

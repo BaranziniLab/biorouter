@@ -6,14 +6,21 @@ import { ProviderProfileDialog } from './modal/ProviderProfileDialog';
 import { useProvidersAreHostManaged } from '../../../utils/providerSetupAccess';
 import {
   DeclarativeProviderConfig,
+  deleteProviderProfile,
   getCustomProvider,
   listProviderProfiles,
   type ProviderProfiles,
   ProviderDetails,
   removeCustomProvider,
+  renameProviderAccount,
   updateCustomProvider,
   UpdateCustomProviderRequest,
 } from '../../../api';
+import { AccountRenameInput } from './subcomponents/AccountRenameInput';
+import { accountNameProblem, cleanAccountName } from './accountName';
+import { ConfirmationModal } from '../../ui/ConfirmationModal';
+import type { RowActionItem } from '../../ui/row-actions';
+import { errorMessage } from '../../../utils/conversionUtils';
 import { Plus } from '../../icons/app-icons';
 import { InfoTip } from '../../ui/info-tip';
 import { SettingSection } from '../../ui/setting-row';
@@ -69,7 +76,14 @@ import {
   AGENT_SUBSCRIPTION,
   type CodingAgentAvailability,
 } from '../../onboarding/codingAgentStatus';
-import { agentCopy } from '../../onboarding/copy';
+import { accountSignInCopy, agentCopy } from '../../onboarding/copy';
+import { accountStateLine } from '../../onboarding/AccountSignIn';
+import {
+  fetchCodingAgentAccounts,
+  removeAccount as removeCodingAgentAccount,
+  signOutAccount,
+  type CodingAgentAccount,
+} from '../../onboarding/codingAgentStatus';
 import {
   ViewPrimaryParticipant,
   engageViewPrimary,
@@ -218,6 +232,12 @@ interface ProviderCatalogProps {
    * `⋯` menu. `0` and an unchanged value open nothing.
    */
   addCustomProviderRequest?: number;
+  /**
+   * Each row of a provider that holds accounts gets a `⋯` menu: Add another account, Rename (in
+   * place) and, on an account's row, Remove account. The Models page and Settings pass it; first
+   * run does not, and its rows render exactly as before.
+   */
+  accountMenu?: boolean;
 }
 
 /**
@@ -337,6 +357,17 @@ const AddCustomProviderRow = React.memo(function AddCustomProviderRow({
   );
 });
 
+/**
+ * A Claude Code or Codex account row's line: its state, and the same-account warning when another
+ * folder holds the same vendor account.
+ */
+function accountRowLine(status: CodingAgentAccount): string {
+  const line = accountStateLine(status);
+  return status.sameAccountAs
+    ? `${line} · ${accountSignInCopy.sameAccount(status.sameAccountAs)}`
+    : line;
+}
+
 export default function ProviderCatalog({
   providers,
   mode,
@@ -358,6 +389,7 @@ export default function ProviderCatalog({
   onProviderSaved,
   localFooter,
   addCustomProviderRequest = 0,
+  accountMenu = false,
 }: ProviderCatalogProps) {
   const isOnboarding = mode === 'onboarding';
   const isPage = mode === 'page';
@@ -384,6 +416,53 @@ export default function ProviderCatalog({
     !hostManaged && profiles?.providers.some((entry) => entry.provider === provider);
   const profileProviderName = providers.find((entry) => entry.name === profileProvider?.provider)
     ?.metadata.display_name;
+  /** A provider's catalog name ("Claude Code"), or its key while the list does not name it. */
+  const baseDisplayName = (provider: string) =>
+    providers.find((entry) => entry.name === provider)?.metadata.display_name ?? provider;
+  /**
+   * The names a provider's accounts read by (an unnamed account by its alias) and its main
+   * account's name, except the one being renamed: a name is unique per provider.
+   */
+  const takenAccountNames = (provider: string, except?: string): string[] => {
+    const accounts = (profiles?.profiles ?? [])
+      .filter((profile) => profile.provider === provider && profile.selector !== except)
+      .map((profile) => profile.name ?? profile.alias);
+    const main = except === provider ? undefined : profiles?.main_names?.[provider];
+    return main ? [...accounts, main] : accounts;
+  };
+  /** The row whose name is being edited in place, by its provider key. */
+  const [renamingRow, setRenamingRow] = useState<string | null>(null);
+  /** The account whose removal is being confirmed, and what the daemon answered. */
+  const [removingAccount, setRemovingAccount] = useState<ProviderDetails | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  // A Claude Code or Codex removal whose sign-out could not finish: the next confirm removes it
+  // without the sign-out.
+  const [removeAnyway, setRemoveAnyway] = useState(false);
+  /** The Claude Code or Codex account whose sign-out is being confirmed. */
+  const [signingOut, setSigningOut] = useState<ProviderDetails | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [signOutBusy, setSignOutBusy] = useState(false);
+  /**
+   * Each stored Claude Code and Codex account's last known state, for its row's line. Read on the
+   * Models page and in Settings only, from the daemon's cache (an account never read is read at
+   * most once every 30 seconds), never on a timer.
+   */
+  const [accountStates, setAccountStates] = useState<Record<string, CodingAgentAccount>>({});
+  const hasAgentAccounts = (profiles?.profiles ?? []).some(
+    (profile) => profile.provider === 'claude_code' || profile.provider === 'codex'
+  );
+  const refreshAccountStates = useCallback(async () => {
+    try {
+      const accounts = await fetchCodingAgentAccounts();
+      setAccountStates(Object.fromEntries(accounts.map((row) => [row.account, row])));
+    } catch {
+      // The row keeps its plain line: the state is a convenience, not the account.
+    }
+  }, []);
+  useEffect(() => {
+    if (accountMenu && !isOnboarding && hasAgentAccounts) void refreshAccountStates();
+  }, [accountMenu, isOnboarding, hasAgentAccounts, refreshAccountStates]);
 
   // T3-SH-2: a chat not sent yet, named by its tab, gets the model step's pick.
   const unsentChatTabId = !chatSessionId && heldChatTabId ? heldChatTabId : undefined;
@@ -809,6 +888,7 @@ export default function ProviderCatalog({
       return (
         <InstitutionalSetupCard
           flavor={gateway}
+          provider={provider}
           onSuccess={handleProviderReady}
           onStartTesting={onStartTesting}
         />
@@ -845,6 +925,168 @@ export default function ProviderCatalog({
         .filter((provider) => openRows.has(provider.name) && opensInPlace(provider))
         .map((provider) => provider.name),
     ]);
+
+  /** The name a row's account has now ("Lab"), or empty for an unnamed one. */
+  const currentAccountName = (provider: ProviderDetails): string =>
+    provider.name.includes('@')
+      ? (profiles?.profiles.find((profile) => profile.selector === provider.name)?.name ?? '')
+      : (profiles?.main_names?.[provider.name] ?? '');
+
+  /**
+   * Save a row's new name: an account's, or the provider's main account's (decision P-10). A
+   * name that breaks the rule or that the provider already has is answered before the request,
+   * in the daemon's own words; any refusal the daemon gives is shown as it gave it.
+   */
+  const renameRow = async (provider: ProviderDetails, name: string): Promise<string | null> => {
+    const base = provider.name.split('@')[0];
+    const problem = accountNameProblem(
+      name,
+      baseDisplayName(base),
+      takenAccountNames(base, provider.name)
+    );
+    if (problem) return problem;
+    try {
+      await renameProviderAccount({
+        body: { target: provider.name, name: cleanAccountName(name) },
+        headers: await userActionHeaders(),
+        throwOnError: true,
+      });
+    } catch (error) {
+      return typeof error === 'string' ? error : errorMessage(error, catalogCopy.renameFailed);
+    }
+    await refreshProfiles();
+    await refreshProviders?.();
+    return null;
+  };
+
+  /**
+   * The row's `⋯` menu, for a provider that holds accounts, where the catalog was asked for it
+   * and the person may set up providers here. Rename shows on an account's row, and on a main
+   * account's row once it is set up.
+   */
+  const rowMenu = (provider: ProviderDetails): RowActionItem[] | undefined => {
+    if (!accountMenu || isOnboarding || hostManaged) return undefined;
+    const base = provider.name.split('@')[0];
+    if (!canAddProfile(base)) return undefined;
+    const account = provider.name.includes('@');
+    const items: RowActionItem[] = [
+      {
+        label: catalogCopy.addAccount,
+        onSelect: () => setProfileEditor(base),
+        testId: `provider-row-add-account-${provider.name}`,
+      },
+    ];
+    if (account || provider.is_configured) {
+      items.push({
+        label: catalogCopy.rename,
+        // After the menu has handed focus back to its button, so the field keeps it.
+        onSelect: () => window.setTimeout(() => setRenamingRow(provider.name), 0),
+        testId: `provider-row-rename-${provider.name}`,
+      });
+    }
+    // A stored Claude Code or Codex account signs in and out here. A main account never does:
+    // its folder is the person's own, signed in and out in their own terminal.
+    if (account && isCodingAgentProviderId(base)) {
+      items.push({
+        label: catalogCopy.signIn,
+        onSelect: () => setProfileEditor(provider.name),
+        testId: `provider-row-sign-in-${provider.name}`,
+      });
+      items.push({
+        label: catalogCopy.signOut,
+        onSelect: () => {
+          setSignOutError(null);
+          setSigningOut(provider);
+        },
+        testId: `provider-row-sign-out-${provider.name}`,
+      });
+    }
+    if (account) {
+      items.push(
+        { kind: 'separator' },
+        {
+          label: catalogCopy.removeAccount,
+          destructive: true,
+          onSelect: () => {
+            setRemoveError(null);
+            setRemoveAnyway(false);
+            setRemovingAccount(provider);
+            // The confirmation names how many chats are on the account: read it fresh.
+            void refreshProfiles();
+          },
+          testId: `provider-row-remove-${provider.name}`,
+        }
+      );
+    }
+    return items;
+  };
+
+  const signOut = async () => {
+    if (!signingOut || signOutBusy) return;
+    setSignOutBusy(true);
+    setSignOutError(null);
+    try {
+      const status = await signOutAccount(signingOut.name);
+      setAccountStates((current) => ({ ...current, [status.account]: status }));
+      setSigningOut(null);
+      void refreshProviders?.();
+    } catch (error) {
+      setSignOutError(
+        typeof error === 'string' ? error : errorMessage(error, accountSignInCopy.signOutFailed)
+      );
+    } finally {
+      setSignOutBusy(false);
+    }
+  };
+
+  const removeAccount = async () => {
+    if (!removingAccount || removeBusy) return;
+    const [provider, alias] = removingAccount.name.split('@');
+    setRemoveBusy(true);
+    setRemoveError(null);
+    if (isCodingAgentProviderId(provider)) {
+      // Signed out first, under the account's folder, then removed with its folder and name. A
+      // sign-out that could not finish offers "Remove anyway".
+      try {
+        const result = await removeCodingAgentAccount(removingAccount.name, removeAnyway);
+        if (result.removed) {
+          setRemovingAccount(null);
+          setRemoveAnyway(false);
+          void refreshProfiles();
+          void refreshProviders?.();
+          void refreshAccountStates();
+        } else {
+          setRemoveAnyway(result.mayRemoveAnyway);
+          setRemoveError(result.message || catalogCopy.removeFailed);
+        }
+      } catch (error) {
+        setRemoveError(
+          typeof error === 'string' ? error : errorMessage(error, catalogCopy.removeFailed)
+        );
+      } finally {
+        setRemoveBusy(false);
+      }
+      return;
+    }
+    try {
+      await deleteProviderProfile({
+        path: { provider, alias },
+        headers: await userActionHeaders(),
+        throwOnError: true,
+      });
+      setRemovingAccount(null);
+      void refreshProfiles();
+      void refreshProviders?.();
+    } catch (error) {
+      // The default, worker or Crew task model refuses removal until it is changed; the daemon
+      // says which, and the confirmation shows it in place.
+      setRemoveError(
+        typeof error === 'string' ? error : errorMessage(error, catalogCopy.removeFailed)
+      );
+    } finally {
+      setRemoveBusy(false);
+    }
+  };
 
   const renderRow = (provider: ProviderDetails, primaryPanel: string | null) => {
     const agent = agentsByProviderId.get(provider.name);
@@ -905,13 +1147,31 @@ export default function ProviderCatalog({
           line={decoration?.line}
           pageSlot={decoration?.slot}
           hideConfigured={Boolean(decoration?.slot)}
+          menu={rowMenu(provider)}
+          nameEditor={
+            renamingRow === provider.name ? (
+              <AccountRenameInput
+                initial={currentAccountName(provider)}
+                placeholder={
+                  provider.name.includes('@')
+                    ? provider.name.slice(provider.name.indexOf('@') + 1)
+                    : baseDisplayName(provider.name)
+                }
+                label={catalogCopy.renameLabel(provider.metadata.display_name)}
+                onSave={(name) => renameRow(provider, name)}
+                onDone={() => setRenamingRow(null)}
+              />
+            ) : undefined
+          }
           summary={
-            isCodingAgentProviderId(provider.name)
-              ? agentCopy.rowSummary(AGENT_SUBSCRIPTION[provider.name])
-              : (providerRowSummary[provider.name] ??
-                (provider.name.includes('@')
-                  ? (provider.unavailable_reason ?? undefined)
-                  : undefined))
+            accountStates[provider.name]
+              ? accountRowLine(accountStates[provider.name])
+              : isCodingAgentProviderId(provider.name)
+                ? agentCopy.rowSummary(AGENT_SUBSCRIPTION[provider.name])
+                : (providerRowSummary[provider.name] ??
+                  (provider.name.includes('@')
+                    ? (provider.unavailable_reason ?? undefined)
+                    : undefined))
           }
         >
           {expandable ? (
@@ -1212,15 +1472,17 @@ export default function ProviderCatalog({
           provider={profileProvider}
           providerName={profileProviderName ?? profileProvider.provider}
           initialProfile={editedProfile}
-          existingAliases={
-            profiles?.profiles
-              .filter(({ provider }) => provider === profileProvider.provider)
-              .map(({ alias }) => alias) ?? []
-          }
+          takenNames={takenAccountNames(profileProvider.provider, editedProfile?.selector)}
           available={providers.some((entry) => entry.name === profileEditor && entry.is_configured)}
           hostManaged={hostManaged}
-          onClose={() => setProfileEditor(null)}
-          onChange={refreshProfiles}
+          onClose={() => {
+            setProfileEditor(null);
+            if (hasAgentAccounts) void refreshAccountStates();
+          }}
+          onChange={() => {
+            void refreshProfiles();
+            void refreshProviders?.();
+          }}
           onRemoved={() => {
             void refreshProfiles();
             void refreshProviders?.();
@@ -1234,6 +1496,61 @@ export default function ProviderCatalog({
             handleProviderReady(selector);
           }}
         />
+      )}
+      {removingAccount && (
+        <ConfirmationModal
+          isOpen
+          title={catalogCopy.removeTitle(removingAccount.metadata.display_name)}
+          message={catalogCopy.removeMessage(
+            Boolean(
+              profiles?.providers.find(
+                (entry) => entry.provider === removingAccount.name.split('@')[0]
+              )?.native
+            ),
+            profiles?.profiles.find((profile) => profile.selector === removingAccount.name)?.chats
+          )}
+          confirmLabel={removeAnyway ? accountSignInCopy.removeAnyway : catalogCopy.removeConfirm}
+          cancelLabel="Cancel"
+          confirmVariant="destructive"
+          isSubmitting={removeBusy}
+          onConfirm={() => void removeAccount()}
+          onCancel={() => {
+            setRemovingAccount(null);
+            setRemoveAnyway(false);
+          }}
+        >
+          {removeError ? (
+            <p role="alert" className="text-supporting text-text-danger">
+              {removeError}
+            </p>
+          ) : null}
+          {removeAnyway ? (
+            <p className="text-supporting text-text-muted">
+              {removingAccount.name.startsWith('codex@')
+                ? accountSignInCopy.removeAnywayLineCodex
+                : accountSignInCopy.removeAnywayLine}
+            </p>
+          ) : null}
+        </ConfirmationModal>
+      )}
+      {signingOut && (
+        <ConfirmationModal
+          isOpen
+          title={accountSignInCopy.signOutTitle(signingOut.metadata.display_name)}
+          message={accountSignInCopy.signOutMessage(signingOut.metadata.display_name)}
+          confirmLabel={accountSignInCopy.signOutConfirm}
+          cancelLabel={accountSignInCopy.cancel}
+          confirmVariant="destructive"
+          isSubmitting={signOutBusy}
+          onConfirm={() => void signOut()}
+          onCancel={() => setSigningOut(null)}
+        >
+          {signOutError ? (
+            <p role="alert" className="text-supporting text-text-danger">
+              {signOutError}
+            </p>
+          ) : null}
+        </ConfirmationModal>
       )}
       {showSwitchModelModal && (
         <SwitchModelModal

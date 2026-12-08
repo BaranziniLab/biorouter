@@ -314,3 +314,65 @@ export const ollamaCopy = {
   connectFailed: 'Connection failed',
   connectFailedDetail: (reason: string) => `Could not connect to Ollama: ${reason}`,
 } as const;
+
+/**
+ * A stored Claude Code or Codex account's sign-in (provider accounts, Change 4): the body shared
+ * by the account dialog, the account row and a chat's sign-in card. One needed line each; the
+ * reasons sit behind an InfoTip.
+ */
+export const accountSignInCopy = {
+  /** The vendor whose page the sign-in opens, by provider. */
+  vendor: (provider: string) => (provider === 'codex' ? "OpenAI's" : "Claude's"),
+  /** The plan a Claude Code or Codex account in Biorouter runs on. */
+  planOf: (provider: string) => (provider === 'codex' ? 'ChatGPT' : 'Claude'),
+  notChecked: 'Not checked yet',
+  notInstalled: (cli: string) => `${cli} is not installed on this computer.`,
+  notSignedIn: 'Not signed in',
+  signedInAs: (who: string, plan: string | null) =>
+    plan ? `Signed in as ${who} · ${plan}` : `Signed in as ${who}`,
+  /** A signed-in account whose address the daemon did not report. */
+  someone: 'your account',
+  apiKey: (cli: string, plan: string) =>
+    `Signed in with an API key. ${cli} accounts in Biorouter use your ${plan} plan; sign out and sign in with your plan.`,
+  unknown: 'Biorouter could not tell whether this account is signed in.',
+  sameAccount: (other: string) => `Same account as ${other}.`,
+  signIn: 'Sign in',
+  /** The copy button's name: "Copy sign-in command". */
+  commandLabel: 'sign-in command',
+  recheck: 'Check again',
+  checking: 'Checking…',
+  /** Where the button cannot work: no in-app terminal, a browser, no bundled CLI. */
+  runItYourself: 'Run this in a terminal on the computer running Biorouter.',
+  helpLabel: 'signing in',
+  help: (vendor: string) =>
+    `The sign-in opens ${vendor} own page in your browser. Biorouter never sees your password or the token.`,
+  /** macOS keys a Claude Code sign-in to the folder's path (the Keychain item's name). */
+  helpMovingSignsOut: "On macOS, moving Biorouter's data folder signs this account out.",
+  /** The sign-in pane's dialog. */
+  dialogTitle: (name: string) => `Sign in to ${name}`,
+  waiting: (vendor: string) =>
+    `Finish signing in on ${vendor} page. This checks every few seconds.`,
+  ended: 'The sign-in program ended.',
+  stoppedWaiting: 'Stopped checking. Choose Check again once you have signed in.',
+  close: 'Close',
+  done: 'Done',
+  signOut: 'Sign out',
+  signOutTitle: (name: string) => `Sign ${name} out?`,
+  signOutMessage: (name: string) =>
+    `Signs ${name} out on this computer. Chats on it stop until you sign in again.`,
+  signOutConfirm: 'Sign out',
+  signOutFailed: 'Could not sign the account out.',
+  cancel: 'Cancel',
+  /** The account dialog for a new Claude Code or Codex account. */
+  addTitle: (cli: string) => `Add another ${cli} account`,
+  addLine: (vendor: string) =>
+    `Biorouter keeps this account in its own folder. You sign in on ${vendor} own page.`,
+  addAndSignIn: 'Add and sign in',
+  namePlaceholder: 'For example, Lab',
+  /** A removal whose sign-out did not finish (the daemon's 424). */
+  removeAnyway: 'Remove anyway',
+  removeAnywayLine:
+    'The sign-in may keep working until it ends; you can end it from your Claude account settings.',
+  removeAnywayLineCodex:
+    'The sign-in may keep working until it ends; you can end it from your ChatGPT account settings.',
+} as const;

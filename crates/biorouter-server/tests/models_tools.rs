@@ -35,9 +35,23 @@
 //! - a bridged call with no time left to show a card opens none and changes nothing;
 //! - a model name that is not one word (a second line, a bracketed phrase, over 200
 //!   characters) is refused before any card is drawn;
-//! - a public chat reads a private provider's model list by name only.
+//! - a public chat reads a private provider's model list by name only;
+//! - `install_decision_model` for a Clef entry parks a card naming its download, its image
+//!   projector, its fit for this computer and the bundled Llama Server, and starts the download
+//!   only once the person allows the card: a denied or stopped card starts nothing;
+//! - each account action (`add_account`, `rename_account`, `sign_out`, `remove_account`) parks
+//!   one card that asks for the person's own proof before anything changes, and a denied card
+//!   changes nothing: an account added for a key provider writes only that account, a name the
+//!   provider already has is refused before the card and on it, a Claude Code account's sign-in
+//!   step probes its own folder, the sign-out and removal cards name the Crew task model (a
+//!   removal of an account in use is refused before any card), a removal signs the account out
+//!   before its folder goes, and a main account is never signed out or removed;
+//! - Gate A refuses a private chat's switch to a Claude Code account;
+//! - `models__read accounts` reduces a private account for a public chat to its id, provider and
+//!   tier.
 //!
-//! **Offline**: every provider it talks to is a loopback server.
+//! **Offline**: every provider it talks to is a loopback server, and the decision installer's
+//! Llama Server is a fake that downloads nothing.
 //! **One runtime** and **its own binary**: the user-action digest, the host and the pending
 //! actions are process-global.
 
@@ -52,6 +66,8 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use biorouter::agents::default_worker::{WORKER_MODEL_KEY, WORKER_PROVIDER_KEY};
 use biorouter::config::Config;
+use biorouter::decision::error::DecisionResult;
+use biorouter::decision::model::DecisionModelEntry;
 use biorouter::model_setup::credentials;
 use biorouter::model_setup::tool_host::{
     self, ModelsTool, ModelsToolCall, ToolProgress, NOT_A_MODEL_NAME,
@@ -61,6 +77,11 @@ use biorouter::pending_user_action::PendingUserActions;
 use biorouter::privacy::affiliation::ModelAffiliation;
 use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
+use biorouter::providers::decision::install::{
+    DecisionInstaller, InstallState, LlamaServerInstalls, PullProgress, PullStage,
+};
+use biorouter::providers::llamacpp::{decision_catalog_entry, DecisionCatalogEntry};
+use biorouter::providers::provider_profiles;
 use biorouter::session::session_manager::{SessionManager, SessionType};
 use biorouter_server::routes::models_tools::{
     ADDRESS_CHANGED_WHILE_OPEN, CARD_OPEN, NO_TIME_LEFT, STOPPED_WHILE_OPEN,
@@ -92,8 +113,62 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 
 static STATE: tokio::sync::OnceCell<Arc<AppState>> = tokio::sync::OnceCell::const_new();
 
+/// How many installs the fake Llama Server was asked for.
+static CLEF_INSTALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// A Llama Server that downloads nothing: it is part of this install, holds no Clef file, and
+/// an install reports half the entry and then all of it.
+struct FakeLlamaServer;
+
+impl LlamaServerInstalls for FakeLlamaServer {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn downloaded(&self, _: &DecisionCatalogEntry) -> bool {
+        false
+    }
+
+    fn downloaded_bytes(&self, _: &DecisionCatalogEntry) -> u64 {
+        0
+    }
+
+    fn install(
+        &self,
+        catalog: &'static DecisionCatalogEntry,
+        _: Duration,
+        mut on_progress: Box<dyn FnMut(PullProgress) + Send>,
+    ) -> futures::future::BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+        CLEF_INSTALLS.fetch_add(1, SeqCst);
+        Box::pin(async move {
+            let total = catalog.total_bytes();
+            on_progress(PullProgress {
+                stage: PullStage::Downloading,
+                status: "downloading".to_string(),
+                completed_bytes: total / 2,
+                total_bytes: total,
+            });
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            on_progress(PullProgress {
+                stage: PullStage::Verifying,
+                status: "success".to_string(),
+                completed_bytes: total,
+                total_bytes: total,
+            });
+            Ok(biorouter::providers::decision::llama_server::llama_server_entry(catalog))
+        })
+    }
+}
+
+/// The host's decision installer: no Ollama (its host does not resolve, so nothing is sent),
+/// and the fake Llama Server.
+static DECISIONS: LazyLock<DecisionInstaller> = LazyLock::new(|| {
+    DecisionInstaller::new(|| Err("no Ollama in this test".to_string()))
+        .with_llama_server(FakeLlamaServer)
+});
+
 /// The daemon's state, made once, with the desktop's user-action digest and the Model setup
-/// host installed, as `biorouterd agent` installs them.
+/// host installed, as `biorouterd agent` installs them, over [`DECISIONS`].
 async fn state() -> Arc<AppState> {
     STATE
         .get_or_init(|| async {
@@ -101,7 +176,10 @@ async fn state() -> Arc<AppState> {
                 <sha2::Sha256 as sha2::Digest>::digest(USER_KEY.as_bytes()).into();
             biorouter_server::auth::install_user_action_digest(Some(digest));
             let state = AppState::new().await.expect("app state");
-            biorouter_server::routes::models_tools::install(state.clone());
+            biorouter_server::routes::models_tools::install_with_decision_installer(
+                state.clone(),
+                &DECISIONS,
+            );
             assert!(tool_host::get().is_some(), "the host did not install");
             state
         })
@@ -2042,5 +2120,712 @@ fn a_public_chat_reads_a_private_providers_models_by_name_only() {
             public["models"].is_array(),
             "a public provider was reduced: {public}"
         );
+    });
+}
+
+/// A chat can install a Clef decision model: the call parks a card (not the Ollama route's
+/// refusal) naming the download, the model and its projector, the fit for this computer and
+/// the bundled Llama Server, and the download starts only once the person allows it.
+#[test]
+#[serial]
+fn a_clef_install_parks_a_card_and_downloads_only_once_allowed() {
+    run(async {
+        let session = chat("clef-install").await;
+        let params = json!({"name": "clef-27b"});
+        let started = || CLEF_INSTALLS.load(SeqCst);
+        let before = started();
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params.clone(),
+            vec![deny()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a denied card"),
+            "The person declined. Nothing was changed."
+        );
+        let prompt = prompt_of(&cards[0]);
+        let catalog = decision_catalog_entry("clef-27b").unwrap();
+        let (_, fit) = biorouter::providers::decision::install::llama_server_suitability(catalog);
+        for words in [
+            "Install the decision model Clef 27B?",
+            "About 20.2 GB from Hugging Face: 19.5 GB for the model plus a 0.63 GB image projector",
+            fit.as_str(),
+            "It runs on this computer, on the Llama Server bundled with Biorouter.",
+        ] {
+            assert!(
+                prompt.contains(words),
+                "{words:?} is not on the card: {prompt}"
+            );
+        }
+        assert!(!prompt.contains("Ollama"), "{prompt}");
+        assert_eq!(cards[0].data["toolName"], "models__change");
+        assert_eq!(started(), before, "a denied card started a download");
+        assert_eq!(DECISIONS.job(), None);
+
+        // Stopped while the card is open: nothing starts either.
+        let caller = Caller::public();
+        let cancel = caller.cancel.clone();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params.clone(),
+            vec![stop(&cancel)],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(answer.expect_err("a stopped card"), STOPPED_WHILE_OPEN);
+        assert_eq!(started(), before, "a stopped card started a download");
+        assert_eq!(DECISIONS.job(), None);
+
+        // Allowed: the download starts after the answer, never while the card is open, and is
+        // followed to installed with progress in the tool row.
+        let allow_while_nothing_started: Answer = Box::new(move |_| {
+            assert_eq!(
+                CLEF_INSTALLS.load(SeqCst),
+                before,
+                "the download started before the person answered"
+            );
+            json!({"action": "allow_once"})
+        });
+        let (caller, mut progress) = Caller::public().with_progress();
+        let (answer, cards, _) = call_as(
+            caller,
+            &session,
+            ModelsTool::Change,
+            "install_decision_model",
+            params,
+            vec![allow_while_nothing_started],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        let answer = answer.expect("an allowed install runs");
+        assert_eq!(answer["name"], "clef-27b", "{answer}");
+        assert_eq!(answer["runtime"], "llama_server", "{answer}");
+        assert_eq!(answer["installed"], true, "{answer}");
+        assert_eq!(started(), before + 1);
+        let job = DECISIONS.job().expect("the install's job");
+        assert_eq!(
+            (job.model.as_str(), job.state),
+            ("clef-27b", InstallState::Installed)
+        );
+        let lines = live_lines(&mut progress);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("Downloading Clef 27B")),
+            "{lines:?}"
+        );
+    });
+}
+
+/// The answer `then`, given once the card is seen to ask for the person's own proof (a
+/// `requires_user_proof` approval, which no model and no "Always allow" can grant) and
+/// `unchanged` still holds while it is open: nothing happened before the person answered.
+fn proven_then(
+    session: &str,
+    unchanged: impl Fn() -> bool + Send + Sync + 'static,
+    then: Answer,
+) -> Answer {
+    let session = session.to_owned();
+    Box::new(move |card: &Card| {
+        assert!(
+            PendingUserActions::global().requires_user_proof_in_session(&session, &card.id),
+            "the card does not ask for the person's proof: {}",
+            card.data
+        );
+        assert!(
+            unchanged(),
+            "something changed before the person answered: {}",
+            card.data
+        );
+        then(card)
+    })
+}
+
+fn has_account(selector: &str) -> bool {
+    provider_profiles::get_profile(selector).is_ok()
+}
+
+/// A key provider's accounts from a chat: `add_account` writes only the new account through the
+/// provider card, a taken name is refused before the card and on it, and `rename_account` and
+/// `remove_account` each wait for a proof-backed card, a denied one changing nothing.
+#[test]
+#[serial]
+fn key_account_changes_wait_for_a_proof_backed_card() {
+    run(async {
+        let first = openai_at_a_refusing_server().await;
+        let server = openai_that_accepts(TYPED_KEY, 200).await;
+        let config = Config::global();
+        let session = chat("key-accounts").await;
+        let account = "openai@tools-work";
+
+        let (answer, cards, replies) = call(
+            &session,
+            ModelsTool::Change,
+            "add_account",
+            json!({"provider": "openai", "name": "Tools Work"}),
+            vec![typed(TYPED_KEY, server.uri(), false)],
+        )
+        .await;
+        let answer = answer.expect("an added account is saved");
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            cards[0].data["actionType"], "secretRequest",
+            "{:?}",
+            cards[0]
+        );
+        assert_eq!(
+            cards[0].data["keys"][0]["key"],
+            credentials::ACCOUNT_NAME_FIELD,
+            "the card asks for the name first: {:?}",
+            cards[0]
+        );
+        assert_eq!(replies[0]["status"], "configured", "{replies:?}");
+        assert_eq!(answer["account"], account, "{answer}");
+        assert_eq!(answer["name"], "Tools Work", "{answer}");
+        assert!(!answer.to_string().contains(TYPED_KEY), "{answer}");
+        let saved = provider_profiles::get_profile(account).expect("the account is saved");
+        assert_eq!(saved.settings.get("OPENAI_HOST"), Some(&server.uri()));
+        assert!(
+            saved.configured_secrets.contains("OPENAI_API_KEY"),
+            "{saved:?}"
+        );
+        assert!(
+            !saved.settings.contains_key(credentials::ACCOUNT_NAME_FIELD),
+            "the name is not a setting: {saved:?}"
+        );
+        // H1: the main setup keeps its own address and key.
+        assert_eq!(
+            config.get_param::<String>("OPENAI_HOST").unwrap(),
+            first.uri()
+        );
+        assert_eq!(
+            config.get_secret::<String>("OPENAI_API_KEY").unwrap(),
+            "sk-models-tools-seeded"
+        );
+
+        // A name the provider already has, in another case, is refused before any card.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "add_account",
+            json!({"provider": "openai", "name": "tools WORK"}),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        let error = answer.expect_err("a taken name is refused");
+        assert!(
+            error.contains("already have") && error.contains("tools WORK"),
+            "{error}"
+        );
+
+        // ... and on the card, when the person types it there: nothing is saved.
+        let retyped = typed(TYPED_KEY, server.uri(), false);
+        let taken_on_the_card: Answer = Box::new(move |card: &Card| {
+            let mut body = retyped(card);
+            body["values"][credentials::ACCOUNT_NAME_FIELD] = json!("Tools Work");
+            body
+        });
+        let (answer, cards, replies) = call(
+            &session,
+            ModelsTool::Change,
+            "add_account",
+            json!({"provider": "openai", "name": "Tools Other"}),
+            vec![taken_on_the_card],
+        )
+        .await;
+        // The refusal keeps the card open for another name, and the helper then cancels it.
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert_eq!(cards[0].id, cards[1].id, "{cards:?}");
+        assert_eq!(replies[0]["status"], "rejected", "{replies:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(!has_account("openai@tools-other"));
+
+        // rename_account: a denied card keeps the name, an allowed one changes it.
+        let still_named = || {
+            provider_profiles::account_label_for("openai@tools-work").as_deref()
+                == Some("Tools Work")
+        };
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "rename_account",
+            json!({"account": account, "name": "Tools Office"}),
+            vec![proven_then(&session, still_named, deny())],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(still_named());
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "rename_account",
+            json!({"account": account, "name": "Tools Office"}),
+            vec![proven_then(&session, still_named, allow())],
+        )
+        .await;
+        assert_eq!(
+            answer.expect("an allowed rename runs")["name"],
+            "Tools Office"
+        );
+        assert!(
+            prompt_of(&cards[0]).contains("New name: Tools Office"),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert_eq!(
+            provider_profiles::account_label_for(account).as_deref(),
+            Some("Tools Office")
+        );
+
+        // remove_account: refused before any card while it is the worker model.
+        config.set_param(WORKER_PROVIDER_KEY, account).unwrap();
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            Vec::new(),
+        )
+        .await;
+        let _ = config.delete(WORKER_PROVIDER_KEY);
+        assert!(cards.is_empty(), "{cards:?}");
+        let error = answer.expect_err("an account in use is not removed");
+        assert!(error.contains("the worker model"), "{error}");
+        assert!(has_account(account));
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            vec![proven_then(
+                &session,
+                || has_account("openai@tools-work"),
+                deny(),
+            )],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(has_account(account), "a denied removal removed the account");
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            vec![proven_then(
+                &session,
+                || has_account("openai@tools-work"),
+                allow(),
+            )],
+        )
+        .await;
+        assert_eq!(answer.expect("an allowed removal runs")["removed"], account);
+        assert!(
+            prompt_of(&cards[0]).contains("Removes its saved key and settings."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert!(!has_account(account));
+    });
+}
+
+/// `models__read accounts` from a public chat reduces a private account to its id, provider and
+/// tier; a private chat reads its name and uses.
+#[test]
+#[serial]
+fn a_public_chat_reads_a_private_account_reduced() {
+    run(async {
+        let metadata = biorouter::providers::provider_profile_metadata("versa_azure")
+            .await
+            .expect("Versa API Azure holds accounts");
+        let profile = provider_profiles::create_account(
+            "versa_azure",
+            &metadata.display_name,
+            "Tools Private",
+            &metadata.config_keys,
+            [(
+                "VERSA_AZURE_ENDPOINT".to_string(),
+                "https://tools-private.example.test/general".to_string(),
+            )]
+            .into(),
+        )
+        .expect("an account");
+        let account = profile.selector();
+        let session = chat("accounts-read").await;
+        let row_of = |answer: &Value| {
+            answer["accounts"]
+                .as_array()
+                .expect("accounts")
+                .iter()
+                .find(|row| row["account"] == account.as_str())
+                .cloned()
+                .unwrap_or_else(|| panic!("no row for {account}: {answer}"))
+        };
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Read,
+            "accounts",
+            json!({"provider": "versa_azure"}),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "a read parked {cards:?}");
+        let answer = answer.expect("the read answers");
+        let row = row_of(&answer);
+        assert_eq!(row["reduced"], true, "{row}");
+        assert_eq!(row["provider"], "versa_azure", "{row}");
+        assert_eq!(row["tier"], json!(ProviderTier::Private), "{row}");
+        for withheld in ["name", "display_name", "used_by", "institutions", "state"] {
+            assert!(row.get(withheld).is_none(), "{withheld} was read: {row}");
+        }
+        let text = answer.to_string();
+        assert!(!text.contains("Tools Private"), "{text}");
+        assert!(!text.contains("tools-private.example.test"), "{text}");
+
+        let (answer, _, _) = call_as(
+            Caller::private().await,
+            &session,
+            ModelsTool::Read,
+            "accounts",
+            json!({"provider": "versa_azure"}),
+            Vec::new(),
+        )
+        .await;
+        let row = row_of(&answer.expect("the read answers"));
+        assert!(row.get("reduced").is_none(), "{row}");
+        assert_eq!(row["name"], "Tools Private", "{row}");
+        assert_eq!(row["used_by"]["chats"], 0, "{row}");
+
+        provider_profiles::delete_profile(&account).unwrap();
+    });
+}
+
+/// A fake `claude`, named by `CLAUDE_CODE_COMMAND` while it lives. It answers `auth status`
+/// from a `signed-in` file in the folder it is given (`CLAUDE_CONFIG_DIR`), naming that folder,
+/// and its `auth logout` removes the file. Each call is recorded as `<argv> | <folder> |
+/// <present or absent>`.
+#[cfg(unix)]
+struct FakeClaude {
+    dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl FakeClaude {
+    fn install() -> Self {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let script = format!(
+            r#"#!/bin/sh
+folder="$CLAUDE_CONFIG_DIR"
+if [ -d "$folder" ]; then present=present; else present=absent; fi
+echo "$* | $folder | $present" >> "{calls}"
+if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
+if [ "$1 $2" = "auth status" ]; then
+  if [ -n "$folder" ] && [ -f "$folder/signed-in" ]; then
+    printf '{{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"%s"}}\n' "$folder"
+    exit 0
+  fi
+  printf '{{"loggedIn":false,"configDirectory":"%s"}}\n' "$folder"
+  exit 1
+fi
+if [ "$1 $2" = "auth logout" ]; then rm -f "$folder/signed-in"; exit 0; fi
+exit 2
+"#,
+            calls = dir.path().join("calls").display()
+        );
+        // Written by a child `sh`, so no fork on another thread holds it open for writing
+        // when it runs (`ETXTBSY`).
+        let mut writer = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn sh");
+        writer
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(script.as_bytes())
+            .unwrap();
+        assert!(writer.wait().unwrap().success());
+        Config::global()
+            .set_param("CLAUDE_CODE_COMMAND", path.display().to_string())
+            .unwrap();
+        Self { dir }
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.path().join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn logouts(&self) -> Vec<String> {
+        self.calls()
+            .into_iter()
+            .filter(|line| line.starts_with("auth logout |"))
+            .collect()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for FakeClaude {
+    fn drop(&mut self) {
+        let _ = Config::global().delete("CLAUDE_CODE_COMMAND");
+    }
+}
+
+#[cfg(unix)]
+fn folder_of(selector: &str) -> std::path::PathBuf {
+    provider_profiles::get_profile(selector)
+        .expect("the account")
+        .native_home()
+        .expect("a Claude Code account has a folder")
+}
+
+/// A Claude Code account from a chat, against a fake `claude`: each change waits for a
+/// proof-backed card and a denied one changes nothing; `add_account` makes the account and its
+/// folder and then opens the sign-in step, which probes that folder; `sign_in` returns at once
+/// for an account already signed in; the sign-out card names the Crew task model, and a removal
+/// of the Crew task model is refused before any card; a removal signs the account out while its
+/// folder is still there, then removes it; Gate A keeps a private chat off the account; and the
+/// main account is never signed out or removed.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn claude_code_account_changes_wait_for_a_proof_backed_card() {
+    run(async {
+        let fake = FakeClaude::install();
+        let config = Config::global();
+        let session = chat("claude-accounts").await;
+        let account = "claude_code@tools-lab";
+        let no_account = || !has_account("claude_code@tools-lab");
+
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "add_account",
+            json!({"provider": "claude_code", "name": "Tools Lab"}),
+            vec![proven_then(&session, no_account, deny())],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(no_account(), "a denied card added the account");
+        assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+
+        // Allowed: the account and its folder, then the sign-in step for that folder, which the
+        // person finishes by signing in there.
+        let signs_in: Answer = Box::new(|card: &Card| {
+            assert_eq!(card.data["actionType"], "modelStep", "{}", card.data);
+            assert_eq!(
+                card.data["step"]["account"], "claude_code@tools-lab",
+                "{}",
+                card.data
+            );
+            std::fs::write(folder_of("claude_code@tools-lab").join("signed-in"), "").unwrap();
+            Value::Null
+        });
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "add_account",
+            json!({"provider": "claude_code", "name": "Tools Lab"}),
+            vec![proven_then(&session, no_account, allow()), signs_in],
+        )
+        .await;
+        let answer = answer.expect("an allowed account is added");
+        assert_eq!(cards.len(), 2, "{cards:?}");
+        assert!(
+            prompt_of(&cards[0]).starts_with("Add a Claude Code account named Tools Lab."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert_eq!(answer["account"], account, "{answer}");
+        assert_eq!(answer["sign_in"]["state"], "signed_in", "{answer}");
+        assert!(!answer.to_string().contains("ada@example.com"), "{answer}");
+        let home = folder_of(account);
+        let folder = home.display().to_string();
+        assert!(home.is_dir());
+        let calls = fake.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|line| line == &format!("auth status | {folder} | present")),
+            "the sign-in step probed the account's folder: {calls:?}"
+        );
+
+        // Already signed in: no card, an answer at once.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_in",
+            json!({"account": account}),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        assert_eq!(answer.expect("a read")["already_signed_in"], true);
+
+        // Gate A: a private chat cannot move to the account, which is public.
+        let private = chat("claude-accounts-private").await;
+        make_private(&private).await;
+        let agent = state()
+            .await
+            .get_agent(private.clone())
+            .await
+            .expect("the private chat's agent");
+        let (answer, cards, _) = call(
+            &private,
+            ModelsTool::Change,
+            "switch_chat",
+            json!({"provider": account, "model": "claude-opus-5-5"}),
+            vec![allow()],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert_eq!(
+            answer.expect_err("a private chat cannot move to a public account"),
+            "This chat holds private content, so it can't move to a public model. Nothing was changed."
+        );
+        assert!(
+            agent.provider().await.is_err(),
+            "the private chat was bound"
+        );
+
+        // sign_out: the card names the Crew task model, and a denied card runs nothing.
+        config
+            .set_param(
+                "CREW_TASK_MODEL",
+                json!({"provider": account, "model": "claude-opus-5-5"}),
+            )
+            .unwrap();
+        let still_signed_in = {
+            let home = home.clone();
+            move || home.join("signed-in").exists()
+        };
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_out",
+            json!({"account": account}),
+            vec![proven_then(&session, still_signed_in.clone(), deny())],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(
+            prompt_of(&cards[0]).contains("Crew tasks start on it."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert!(fake.logouts().is_empty(), "{:?}", fake.calls());
+        assert!(still_signed_in());
+        let (answer, _, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_out",
+            json!({"account": account}),
+            vec![proven_then(&session, still_signed_in.clone(), allow())],
+        )
+        .await;
+        assert_eq!(
+            answer.expect("an allowed sign-out runs")["state"],
+            "not_signed_in"
+        );
+        assert_eq!(
+            fake.logouts(),
+            vec![format!("auth logout | {folder} | present")]
+        );
+
+        // remove_account while it is the Crew task model: refused before any card.
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            Vec::new(),
+        )
+        .await;
+        let _ = config.delete("CREW_TASK_MODEL");
+        assert!(cards.is_empty(), "{cards:?}");
+        let error = answer.expect_err("the Crew task model is not removed");
+        assert!(error.contains("the Crew task model"), "{error}");
+        assert!(home.is_dir());
+
+        // The main account: refused before any card, by both actions.
+        for action in ["sign_out", "remove_account"] {
+            let (answer, cards, _) = call(
+                &session,
+                ModelsTool::Change,
+                action,
+                json!({"account": "claude_code"}),
+                Vec::new(),
+            )
+            .await;
+            assert!(cards.is_empty(), "{action}: {cards:?}");
+            assert_eq!(
+                answer.expect_err("a main account is never signed out or removed"),
+                "Biorouter does not sign out your main Claude Code account. It is yours to sign out, in your own terminal.",
+                "{action}"
+            );
+        }
+
+        // remove_account: denied changes nothing; allowed signs out first, then removes.
+        std::fs::write(home.join("signed-in"), "").unwrap();
+        let kept = {
+            let home = home.clone();
+            move || home.is_dir() && has_account("claude_code@tools-lab")
+        };
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            vec![proven_then(&session, kept.clone(), deny())],
+        )
+        .await;
+        assert_eq!(cards.len(), 1, "{cards:?}");
+        assert!(answer.is_err(), "{answer:?}");
+        assert!(kept(), "a denied removal removed the account");
+        assert_eq!(fake.logouts().len(), 1, "{:?}", fake.calls());
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "remove_account",
+            json!({"account": account}),
+            vec![proven_then(&session, kept.clone(), allow())],
+        )
+        .await;
+        assert_eq!(answer.expect("an allowed removal runs")["removed"], account);
+        assert!(
+            prompt_of(&cards[0])
+                .contains("Signs it out on this computer first, then removes its folder."),
+            "{}",
+            prompt_of(&cards[0])
+        );
+        assert_eq!(
+            fake.logouts().last().map(String::as_str),
+            Some(format!("auth logout | {folder} | present").as_str()),
+            "the account was signed out before its folder went: {:?}",
+            fake.calls()
+        );
+        assert!(!home.exists(), "the folder is removed");
+        assert!(!has_account(account));
     });
 }

@@ -1494,19 +1494,46 @@ impl<'a> Resolver<'a> {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         };
+        // The folder that holds every Claude Code and Codex account Biorouter keeps, a store
+        // folder as a whole: nothing in an account folder is for a model.
+        const NATIVE_ACCOUNTS: &str = "provider_profiles/native";
+        if let Some(home) = self.env.home() {
+            files.push(home.join(".config/biorouter").join(NATIVE_ACCOUNTS));
+        }
         if let Some(state_home) = var("XDG_STATE_HOME") {
             files.push(state_home.join("biorouter/daemon/user-action-key.json"));
         }
         if let Some(config_home) = var("XDG_CONFIG_HOME") {
             files.push(config_home.join("biorouter/secrets.yaml"));
+            files.push(config_home.join("biorouter").join(NATIVE_ACCOUNTS));
         }
         if let Some(root) = var("BIOROUTER_PATH_ROOT") {
             files.push(root.join("state/daemon/user-action-key.json"));
             files.push(root.join("config/secrets.yaml"));
+            files.push(root.join("config").join(NATIVE_ACCOUNTS));
         }
         if let Some(app_data) = var("APPDATA") {
             files.push(app_data.join("UCSF/biorouter/config/secrets.yaml"));
             files.push(app_data.join("UCSF/biorouter/data/daemon/user-action-key.json"));
+            files.push(app_data.join("UCSF/biorouter/config").join(NATIVE_ACCOUNTS));
+        }
+        if let Some(local_app_data) = var("LOCALAPPDATA") {
+            files.push(
+                local_app_data
+                    .join("UCSF/biorouter/data")
+                    .join(NATIVE_ACCOUNTS),
+            );
+        }
+        // A Codex turn's throwaway home under the temporary folder: its `auth.json` may be a
+        // copy, so it is a store of its own.
+        for name in ["TMPDIR", "TEMP", "TMP"] {
+            if let Some(temp) = var(name) {
+                files.extend(
+                    listed(&temp, |entry| entry.starts_with("biorouter-codex-home-"))
+                        .into_iter()
+                        .map(|home| home.join("auth.json")),
+                );
+            }
         }
         files.extend(self.declared_store_files());
         let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();

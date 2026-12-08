@@ -889,6 +889,20 @@ type ElectronAPI = {
     | { success: false; canceled: true }
     | { success: false; error: string }
   >;
+  /**
+   * Sign a Claude Code or Codex account in (provider accounts). Only the account id crosses: main
+   * checks it, builds the argv from its own bundled CLI and starts a pane whose program is that
+   * argv, with no shell. `line` is the same argv as one line, for display only.
+   */
+  startAccountSignIn?: (
+    account: string,
+    options?: { cols?: number; rows?: number }
+  ) => Promise<
+    | (TerminalCreateResult & { success: false })
+    | (TerminalCreateResult & { success: true; line: string })
+  >;
+  /** The line the sign-in would run, and whether this copy can run it. */
+  accountSignInLine?: (account: string) => Promise<{ available: boolean; line?: string }>;
   createTerminalSession: (options?: {
     workingDir?: string;
     cols?: number;
@@ -1443,6 +1457,9 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('crew:authenticate-setup', jobId),
   crewSaveBroker: (expected: { version: string; sha256: string }) =>
     ipcRenderer.invoke('crew:save-broker', expected),
+  startAccountSignIn: (account: string, options?: { cols?: number; rows?: number }) =>
+    ipcRenderer.invoke('terminal:sign-in', account, options),
+  accountSignInLine: (account: string) => ipcRenderer.invoke('terminal:sign-in-line', account),
   createTerminalSession: (options?: { workingDir?: string; cols?: number; rows?: number }) =>
     ipcRenderer.invoke('terminal:create', options),
   writeTerminalSession: (sessionId: string, data: string) =>

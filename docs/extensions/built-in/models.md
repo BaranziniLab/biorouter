@@ -22,6 +22,7 @@ The model never sees a key. When a provider needs one, the card it opens has a p
 | `models` | A provider's models, from its own catalog and Biorouter's shipped list, without asking the provider. |
 | `chat` | This chat's model, whether the chat is private, and the set-up models it may switch to. |
 | `checks` | The progress of one running check, by its `job_id`. |
+| `accounts` | Every account of every provider, and each main account that is set up: its id, name, state, plan and a short hint of its address, from the last check only. Reading it never starts a Claude Code or Codex check, so an account nobody checked reads `not_checked`. No folder and no full address, ever. |
 
 A chat on a public model reads private providers by name and state only: no address, no account detail and no check steps. Its `models` read of a private provider gives the provider's name only, not its default model or its model list. The same rule applies to a chat through a coding agent, whose model sits outside Biorouter.
 
@@ -39,10 +40,16 @@ A chat on a public model reads private providers by name and state only: no addr
 | `set_crew_task_model` | The model Crew tasks start on, or `same_as_new_chats: true`. | Saved as Models > In use > Crew task model does. |
 | `remove_provider_key` | The provider and what stops working without its key. | The provider's saved keys are removed from the credential store. |
 | `install` | An install card for Claude Code, Codex, Ollama or Node.js: the install command and where it runs. | Nothing runs until you press **Install** on the card, which runs the command shown. The chat checks for the tool every few seconds and carries on once it is found. **Not now** leaves it. |
-| `sign_in` | A sign-in card for Claude Code or Codex: the vendor's own sign-in command and a terminal to run it in. | You sign in in the terminal; the card never signs in for you. The chat carries on once the agent reports you signed in. |
+| `sign_in` | A sign-in card for Claude Code or Codex: the vendor's own sign-in command and a terminal to run it in. With `account`, the card names that account and its **Sign in** opens Biorouter's terminal on its command; no card when it is already signed in. | You sign in in the terminal; the card never signs in for you. The chat carries on once the agent reports you signed in. |
+| `add_account` | A provider and a name. For a provider with a key, its credential card with **Name** first; for Claude Code or Codex, a card saying Biorouter keeps the account in its own folder and you sign in next. | The account is saved under its name, never over the main account. A Claude Code or Codex account then opens its sign-in card. |
+| `rename_account` | The account and the new name, in full. | Only the name changes; chats and settings that use the account stay as they are. |
+| `sign_out` | A stored Claude Code or Codex account. | The vendor's own sign-out runs for that account's folder. A main account is refused before any card. |
+| `remove_account` | A stored account and what stops working. | A Claude Code or Codex account is signed out first, then removed. Refused while it is the default, worker or Crew task model, and for a main account. |
 | `download_local` | A model from Biorouter's catalog, its download size and the runtime, Ollama or Llama Server. | The model downloads on this computer, with progress in the tool's row. Stop ends an Ollama download, and Ollama keeps what it downloaded. |
 | `install_decision_model` | A decision model from the installable list, its size and its runtime. | It installs as **Models** > **Decision models** does. |
 | `install_speech_model`, `select_speech_model` | A speech model for dictation. | It installs, or becomes dictation's model from the next recording. |
+
+`set_up_provider` also takes an account id (`openai@work`, from the `accounts` read) and edits that account only; `remove_provider_key` refuses an account id and names `remove_account`. Accounts are explained in [Several accounts](../../providers/several-accounts.md).
 
 An install or sign-in card waits up to 15 minutes. It shows its buttons only while the chat's turn runs; read back later, it shows one line. The **Install** button is offered only where it would run on the computer Biorouter runs on: with an external backend, or for a command that needs `sudo` (Ollama on Linux), the card shows the command to run in a terminal instead, and for Ollama on macOS and Windows it opens the download page. In the terminal's shared chat, the card's command is printed and runs only after you answer yes. A download names only a model in Biorouter's catalog, only into an Ollama on this computer; any other model is refused with the `ollama pull` command to run yourself.
 
@@ -73,5 +80,6 @@ Then you can say, "Switch this chat to OpenAI." The agent calls `switch_chat` wi
 - [The Models page](../../desktop-ui/models-page.md)
 - [Model setup design](../../providers/model-setup.md)
 - [Command reference](../../cli/command-reference.md)
+- [Several accounts](../../providers/several-accounts.md)
 - [Secret storage](../../security/secret-storage.md)
 - [Privacy tiers](../../security/privacy-tiers.md)
