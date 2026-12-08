@@ -29,7 +29,8 @@ import { useViewPrimaryVariant } from './viewPrimary';
 /**
  * The last coding-agent status this renderer probed, shared by every surface.
  *
- * ⚠ Each probe spawns both vendor CLIs, so nothing may poll it. The catalog and
+ * ⚠ A probe can spawn both vendor CLIs (the daemon keeps their answers only a few
+ * seconds), so nothing may poll it. The catalog and
  * onboarding probe on mount and on an explicit re-check (`useCodingAgents`), and
  * record what they learned here; the model picker reads it through
  * {@link codingAgentStatusOnce}, which probes only if nothing has yet, so opening

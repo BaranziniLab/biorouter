@@ -1319,6 +1319,55 @@ fi
         assert!(PROBE_UNSETTLED_FOR < PROBE_SETTLED_FOR);
     }
 
+    /// The pages a person reads to debug a stale sign-in state the windows kept
+    /// here and the parameter that skips them. When the answers started being
+    /// kept, two of them still said the status route spawned both CLIs on every
+    /// read, and none named `?refresh=true`.
+    #[test]
+    fn the_docs_state_how_long_a_probe_answer_is_kept() {
+        let pages = [
+            (
+                "installing-and-signing-in.md",
+                include_str!(
+                    "../../../../../docs/providers/coding-agents/installing-and-signing-in.md"
+                ),
+            ),
+            (
+                "how-it-works.md",
+                include_str!("../../../../../docs/providers/coding-agents/how-it-works.md"),
+            ),
+            (
+                "provider-catalog.md",
+                include_str!("../../../../../docs/desktop-ui/provider-catalog.md"),
+            ),
+        ];
+        // "5 seconds", but not the "3.5 seconds" or "15 seconds" of another figure.
+        let states = |text: &str, window: Duration| {
+            let phrase = format!("{} seconds", window.as_secs());
+            // The byte before a match: a digit or a dot is ASCII, so one byte says it.
+            text.match_indices(&phrase).any(|(at, _)| {
+                !at.checked_sub(1)
+                    .and_then(|before| text.as_bytes().get(before))
+                    .is_some_and(|before| before.is_ascii_digit() || *before == b'.')
+            })
+        };
+        for (page, text) in pages {
+            // Markdown wraps its lines, so a phrase may span two of them.
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            for window in [PROBE_SETTLED_FOR, PROBE_UNSETTLED_FOR] {
+                assert!(states(&text, window), "{page} states the {window:?} window");
+            }
+            assert!(
+                text.contains("?refresh=true"),
+                "{page} names the status route's ?refresh=true"
+            );
+            assert!(
+                !text.contains("spawns both"),
+                "{page} says the status route spawns both CLIs on every read"
+            );
+        }
+    }
+
     /// The ids are the pricing keys. Spelled out as a literal assertion because
     /// a rename here re-opens the fabricated-pricing bug that
     /// `blocks_fallback_pricing` exists to prevent, and nothing else would catch
