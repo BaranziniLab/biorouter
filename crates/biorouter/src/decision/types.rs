@@ -35,6 +35,19 @@ pub const MAX_QUESTION_NAME_CHARS: usize = 64;
 pub const MAX_OPTION_NAME_CHARS: usize = 200;
 pub const MAX_DESCRIPTION_CHARS: usize = 2_000;
 pub const MAX_LEVEL_CHARS: usize = 400;
+/// Images one decision request may carry. A model admits fewer when its
+/// [`crate::decision::DecisionCaps::max_images`] says so (0 without a projector).
+pub const MAX_DECISION_IMAGES: usize = 4;
+/// The largest image, decoded, one request may carry.
+pub const MAX_DECISION_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+/// What one image is taken to cost in a decision model's window, in tokens.
+/// An estimate until the live image runs (L17) measure Clef's projector; it
+/// errs high, so an image request is refused rather than cut.
+pub const DECISION_IMAGE_TOKENS: usize = 1024;
+/// The media types a decision image may have. Only data URLs are taken: the
+/// daemon never fetches an image, so an image adds no reader of a file, a chat
+/// or the network.
+pub const DECISION_IMAGE_TYPES: [&str; 3] = ["image/png", "image/jpeg", "image/webp"];
 /// How far a reported distribution may stray from summing to 1 before it is
 /// refused rather than renormalised.
 const SUM_TOLERANCE: f64 = 0.02;
@@ -297,11 +310,19 @@ pub struct DecisionRequest {
     #[schema(value_type = HashMap<String, Question>)]
     pub questions: IndexMap<String, Question>,
     pub context: DecisionContext,
+    /// Images the questions are about, as `data:` URLs (PNG, JPEG or WebP), at
+    /// most [`MAX_DECISION_IMAGES`], each at most [`MAX_DECISION_IMAGE_BYTES`]
+    /// decoded. Only a model with an image projector reads them; the service
+    /// refuses images to any other model before sending. The field is new, so
+    /// an older daemon refuses a request that carries it (`deny_unknown_fields`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<String>,
 }
 
 impl DecisionRequest {
     pub fn validate(&self) -> Result<(), String> {
         validate_questions(&self.questions)?;
+        validate_images(&self.images)?;
         if let DecisionContext::Messages(messages) = &self.context {
             if messages.is_empty() {
                 return Err("A messages state needs at least one message".to_string());
@@ -317,6 +338,85 @@ impl DecisionRequest {
         }
         Ok(())
     }
+}
+
+impl DecisionRequest {
+    /// The decoded size of each image, in order, for the decision log, which
+    /// records counts and sizes and never the bytes. An image that does not
+    /// decode counts as 0; `validate` refuses it before anything is sent.
+    pub fn image_sizes(&self) -> Vec<usize> {
+        self.images
+            .iter()
+            .map(|image| {
+                decode_image(image)
+                    .map(|(_, bytes)| bytes.len())
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+}
+
+/// Splits a decision image into its media type and decoded bytes, or says why
+/// it cannot be one. Anything but a base64 `data:` URL of an allowed type is
+/// refused, so a URL or a file path never reaches a model.
+pub fn decode_image(image: &str) -> Result<(&'static str, Vec<u8>), String> {
+    use base64::Engine as _;
+    let Some(rest) = image.strip_prefix("data:") else {
+        return Err(
+            "An image must be a data URL (data:image/png;base64,...), not a web address or a file path"
+                .to_string(),
+        );
+    };
+    let Some((header, payload)) = rest.split_once(',') else {
+        return Err("An image data URL has no comma before its data".to_string());
+    };
+    let Some(media_type) = header.strip_suffix(";base64") else {
+        return Err("An image data URL must be base64 encoded".to_string());
+    };
+    let Some(&media_type) = DECISION_IMAGE_TYPES
+        .iter()
+        .find(|allowed| allowed.eq_ignore_ascii_case(media_type))
+    else {
+        return Err(format!(
+            "An image must be PNG, JPEG or WebP, not `{}`",
+            media_type.chars().take(40).collect::<String>()
+        ));
+    };
+    // A payload over the decoded cap is refused before decoding it.
+    if payload.len() / 4 * 3 > MAX_DECISION_IMAGE_BYTES + 3 {
+        return Err(image_too_large());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|_| "An image's data is not valid base64".to_string())?;
+    if bytes.is_empty() {
+        return Err("An image is empty".to_string());
+    }
+    if bytes.len() > MAX_DECISION_IMAGE_BYTES {
+        return Err(image_too_large());
+    }
+    Ok((media_type, bytes))
+}
+
+fn image_too_large() -> String {
+    format!(
+        "An image is larger than {} MiB",
+        MAX_DECISION_IMAGE_BYTES / (1024 * 1024)
+    )
+}
+
+/// The image half of [`DecisionRequest::validate`].
+pub fn validate_images(images: &[String]) -> Result<(), String> {
+    if images.len() > MAX_DECISION_IMAGES {
+        return Err(format!(
+            "Send at most {MAX_DECISION_IMAGES} images per request, not {}",
+            images.len()
+        ));
+    }
+    for (index, image) in images.iter().enumerate() {
+        decode_image(image).map_err(|reason| format!("Image {}: {reason}", index + 1))?;
+    }
+    Ok(())
 }
 
 /// Validation shared by [`DecisionRequest::validate`] and batch calls, which
@@ -469,7 +569,7 @@ pub enum DecisionAdapter {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionModelRef {
-    /// `baseten_decision` or `ollama_decision`.
+    /// `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
     pub provider: String,
     pub model: String,
     /// The adapter to use, when the caller wants one other than the model's
@@ -852,6 +952,7 @@ mod tests {
 
     fn request(questions: Vec<(&str, Question)>) -> DecisionRequest {
         DecisionRequest {
+            images: Vec::new(),
             questions: questions
                 .into_iter()
                 .map(|(n, q)| (n.to_string(), q))
@@ -931,6 +1032,7 @@ mod tests {
             questions.insert(format!("q{i}"), q);
         }
         assert!(DecisionRequest {
+            images: Vec::new(),
             questions,
             context: DecisionContext::Text("s".into())
         }

@@ -558,7 +558,7 @@ impl StoredRow {
                 .unwrap_or_else(|_| "[]".to_string()),
             answer: entry.decisions.first().map(readable_answer),
             pass_probability: lowest_pass_probability(&entry.decisions),
-            context_preview: context_preview(&stored_context),
+            context_preview: with_image_note(&entry.image_sizes, context_preview(&stored_context)),
             context_json,
             context_truncated,
         }
@@ -732,6 +732,25 @@ fn tail_within(text: &str, bytes: usize) -> &str {
         start += 1;
     }
     text.get(start..).unwrap_or_default()
+}
+
+/// The preview with the request's images named first, by count and decoded
+/// size ("[2 images: 120 KiB, 4 KiB]"). The images themselves are never
+/// stored: the log keeps what was asked about them, not their bytes.
+fn with_image_note(sizes: &[usize], preview: String) -> String {
+    if sizes.is_empty() {
+        return preview;
+    }
+    let size = |bytes: usize| {
+        if bytes >= 1024 {
+            format!("{} KiB", bytes.div_ceil(1024))
+        } else {
+            format!("{bytes} B")
+        }
+    };
+    let noun = if sizes.len() == 1 { "image" } else { "images" };
+    let sizes = sizes.iter().map(|bytes| size(*bytes)).collect::<Vec<_>>();
+    format!("[{} {noun}: {}] {preview}", sizes.len(), sizes.join(", "))
 }
 
 /// At most [`CONTEXT_PREVIEW_CHARS`] characters of the stored context: the
@@ -1380,6 +1399,7 @@ mod tests {
             .unwrap_or_default();
         let context_bytes = e.context.byte_len();
         DecisionLogEntry {
+            image_sizes: Vec::new(),
             session_id: session_id.map(str::to_string),
             origin: e.origin,
             origin_id: e.origin_id.map(str::to_string),
@@ -1471,6 +1491,46 @@ mod tests {
         );
         assert_eq!(get(&sm, "someone-else", &record.id).await.unwrap(), None);
         assert_eq!(get(&sm, &id, "no-such-row").await.unwrap(), None);
+    }
+
+    /// An image request's row names how many images it carried and their
+    /// sizes, and stores none of their bytes: the preview, the stored context
+    /// and every column are free of the data URL.
+    #[tokio::test]
+    async fn the_decision_log_records_image_counts_not_bytes() {
+        let (_dir, sm, id) = store().await;
+        let mut entry = log_entry(Some(&id), Entry::default());
+        entry.image_sizes = vec![120 * 1024, 900];
+        write(&sm, entry).await;
+        let page = list(&sm, &id, &DecisionQuery::default()).await.unwrap();
+        let record = &page.records[0];
+        assert_eq!(
+            record.context_preview,
+            "[2 images: 120 KiB, 900 B] the agent is on the login page"
+        );
+        let detail = get(&sm, &id, &record.id).await.unwrap().unwrap();
+        assert_eq!(
+            detail.context,
+            DecisionContext::Text("the agent is on the login page".to_string())
+        );
+        let pool = sm.storage().pool().await.unwrap();
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT COALESCE(context_json, ''), COALESCE(context_preview, '') FROM decisions",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        for (context, preview) in rows {
+            assert!(!context.contains("base64"), "{context}");
+            assert!(!preview.contains("base64"), "{preview}");
+        }
+        // The request's own image sizes are the decoded bytes.
+        let request = crate::decision::types::DecisionRequest {
+            questions: IndexMap::new(),
+            context: DecisionContext::Text(String::new()),
+            images: vec!["data:image/png;base64,AAAA".to_string()],
+        };
+        assert_eq!(request.image_sizes(), vec![3]);
     }
 
     #[tokio::test]

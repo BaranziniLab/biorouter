@@ -236,6 +236,45 @@ describe('LocalModelInventory', () => {
     );
   });
 
+  it('says a file that does not match the published one, keeps it working, and offers Download again', async () => {
+    mockLlamacppStatus.mockResolvedValue(
+      statusResponse(
+        {},
+        {
+          downloaded: true,
+          download_status: 'downloaded',
+          fallback_downloaded: true,
+          fallback_download_status: 'downloaded',
+          download_source: 'huggingface_cache',
+          file_warning:
+            'Qwen3.8-27B-Q4_K_M.gguf does not match the published one. It still works; Download again replaces it.',
+        }
+      )
+    );
+    render(<LocalModelInventory />);
+    const row = await screen.findByTestId('local-model-qwen3.8-27b');
+    await waitFor(() => expect(row).toHaveTextContent(localModelsCopy.fileMismatch));
+    // Still installed: the row keeps its state word and offers no Install.
+    expect(screen.queryByRole('button', { name: /^Install Qwen3.8 27B/ })).toBeNull();
+    await openRowMenu();
+    expect(
+      await screen.findByRole('menuitem', { name: localModelsCopy.downloadAgain })
+    ).toBeVisible();
+  });
+
+  it('offers no Download again for a file that matches', async () => {
+    mockLlamacppStatus.mockResolvedValue(
+      statusResponse({}, { downloaded: true, download_status: 'downloaded' })
+    );
+    render(<LocalModelInventory />);
+    await openRowMenu();
+    expect(await screen.findByRole('menuitem', { name: localModelsCopy.warmUp })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: localModelsCopy.downloadAgain })).toBeNull();
+    expect(screen.getByTestId('local-model-qwen3.8-27b')).not.toHaveTextContent(
+      localModelsCopy.fileMismatch
+    );
+  });
+
   it('shows the expected-speed detail row in the model info dialog (#35)', async () => {
     render(<LocalModelInventory />);
     const user = await openRowMenu();

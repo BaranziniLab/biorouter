@@ -1365,6 +1365,7 @@ pub(crate) mod tests {
             // A row is stored under its request's id, one per request.
             decision.request_id = format!("{origin_id}-{p}");
             DecisionLogEntry {
+                image_sizes: Vec::new(),
                 session_id: Some(chat.id.clone()),
                 origin,
                 origin_id: Some(origin_id.to_string()),

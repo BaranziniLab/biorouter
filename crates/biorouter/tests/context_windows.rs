@@ -328,6 +328,16 @@ async fn decision_model_windows_are_the_ones_their_servers_enforce() {
     }
     assert_eq!(ModelConfig::context_window_for("tev1:0.8b"), 2_048);
     assert_eq!(ModelConfig::context_window_for("clef-flash:latest"), 16_384);
+    // The Llama Server decision instance starts each Clef model at its
+    // catalog window, which is the registry's row for it.
+    for entry in biorouter::providers::llamacpp::DECISION_MODEL_CATALOG {
+        assert_eq!(
+            ModelConfig::registry_context_window(entry.name),
+            Some(entry.window),
+            "{}",
+            entry.name
+        );
+    }
     let (ollama_decision, _) = providers()
         .await
         .into_iter()

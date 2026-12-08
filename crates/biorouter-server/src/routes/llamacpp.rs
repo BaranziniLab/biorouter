@@ -13,9 +13,13 @@ use axum::{
 use biorouter::conversation::message::Message;
 use biorouter::model::ModelConfig;
 use biorouter::providers::base::Provider;
+use biorouter::providers::llamacpp::{decision_catalog_entry, DECISION_MODEL_CATALOG};
 use biorouter::providers::llamacpp::{
     default_model_name, resolve_chat_model_source, resolve_model_source, LlamaCppProvider,
     MODEL_CATALOG,
+};
+use biorouter::providers::llamacpp_decision_server::{
+    self as decision_server, DecisionFilesState, DecisionSidecarStatus, DecisionSuitability,
 };
 use biorouter::providers::llamacpp_sidecar::{self, ModelCacheStatus, SidecarStatus};
 use serde::{Deserialize, Serialize};
@@ -65,6 +69,9 @@ pub struct LlamaCppModel {
     /// `unknown_resources`.
     pub suitability_status: LlamaCppSuitability,
     pub suitability_message: String,
+    /// Set when the file on disk does not match the published one: it still
+    /// works, and Download again replaces it.
+    pub file_warning: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -92,6 +99,40 @@ pub struct LlamaCppStatusResponse {
     pub sidecar: SidecarStatus,
     pub catalog: Vec<LlamaCppModel>,
     pub system: LlamaCppSystemInfo,
+    /// The decision instance, which runs beside the chat one on its own port,
+    /// and the local decision models it serves.
+    pub decision: LlamaCppDecisionStatus,
+}
+
+/// The decision instance of Llama Server and its catalog.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LlamaCppDecisionStatus {
+    pub sidecar: DecisionSidecarStatus,
+    pub catalog: Vec<LlamaCppDecisionModel>,
+}
+
+/// One local decision model (Clef) on the decision instance.
+#[derive(Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LlamaCppDecisionModel {
+    pub name: String,
+    pub display_name: String,
+    pub description: String,
+    pub download_size: String,
+    /// Model and projector, in bytes.
+    pub total_bytes: u64,
+    /// Bytes on disk, partial downloads included.
+    pub downloaded_bytes: u64,
+    pub files: DecisionFilesState,
+    pub reads_images: bool,
+    pub max_images: usize,
+    pub window: usize,
+    pub suitability_status: DecisionSuitability,
+    pub suitability_message: String,
+    /// Set when a file was found not to match its published digest: the row
+    /// offers Download again.
+    pub file_warning: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, ToSchema)]
@@ -126,7 +167,9 @@ pub struct LlamaCppWarmupRequest {
 #[derive(Deserialize, ToSchema)]
 pub struct LlamaCppDeleteRequest {
     /// Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose
-    /// own cache is deleted), or raw Hugging Face spec.
+    /// own cache is deleted), raw Hugging Face spec, or a local decision model
+    /// (`clef-27b`, `clef-flash-9b`), whose model file and projector are
+    /// deleted.
     pub model: String,
 }
 
@@ -196,6 +239,7 @@ pub(crate) fn catalog() -> Vec<LlamaCppModel> {
                 suitable,
                 suitability_status,
                 suitability_message,
+                file_warning: llamacpp_sidecar::chat_model_file_warning(&source),
             }
         })
         .collect()
@@ -287,6 +331,40 @@ async fn status_response() -> LlamaCppStatusResponse {
         sidecar: llamacpp_sidecar::global().status().await,
         catalog: catalog(),
         system: system_info(),
+        decision: decision_status().await,
+    }
+}
+
+async fn decision_status() -> LlamaCppDecisionStatus {
+    let catalog = DECISION_MODEL_CATALOG
+        .iter()
+        .map(|entry| {
+            let (suitability_status, suitability_message) =
+                biorouter::providers::decision::install::llama_server_suitability(entry);
+            LlamaCppDecisionModel {
+                name: entry.name.to_string(),
+                display_name: entry.display_name.to_string(),
+                description: entry.description.to_string(),
+                download_size: entry.download_size.to_string(),
+                total_bytes: entry.total_bytes(),
+                downloaded_bytes: decision_server::downloaded_bytes(entry),
+                files: decision_server::files_state(entry),
+                reads_images: entry.projector.is_some(),
+                max_images: if entry.projector.is_some() {
+                    entry.max_images
+                } else {
+                    0
+                },
+                window: entry.window,
+                suitability_status,
+                suitability_message,
+                file_warning: decision_server::file_warning(entry),
+            }
+        })
+        .collect();
+    LlamaCppDecisionStatus {
+        sidecar: decision_server::global().status().await,
+        catalog,
     }
 }
 
@@ -419,6 +497,27 @@ async fn llamacpp_warmup(
 async fn llamacpp_delete(
     Json(req): Json<LlamaCppDeleteRequest>,
 ) -> Result<Json<LlamaCppDeleteResponse>, (StatusCode, String)> {
+    // A local decision model: its model file, its projector and their records.
+    // The decision instance is stopped first when it serves this model.
+    if let Some(entry) = decision_catalog_entry(&req.model) {
+        let server = decision_server::global();
+        if server.running_model().await.map(|running| running.name) == Some(entry.name) {
+            server.stop().await;
+        }
+        let deleted = decision_server::delete_files(entry)
+            .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+        biorouter::model_setup::changed(
+            &biorouter::model_setup::CheckTarget::decision(
+                biorouter::providers::decision::LLAMACPP_DECISION_PROVIDER,
+                entry.name,
+            ),
+            "a local decision model was deleted",
+        );
+        return Ok(Json(LlamaCppDeleteResponse {
+            deleted_fallback_cache: deleted,
+            status: status_response().await,
+        }));
+    }
     // EXACT resolution, never the chat alias: a retired name deletes its own
     // orphaned cache (3-24 GB), not the default model's that a chat on it runs.
     let source =

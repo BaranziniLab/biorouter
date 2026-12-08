@@ -73,7 +73,9 @@ use crate::privacy::decision_axes::{
     TierEffect,
 };
 use crate::privacy::ProviderTier;
-use crate::providers::decision::catalog::{BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER};
+use crate::providers::decision::catalog::{
+    BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+};
 use crate::session::extension_data::ExtensionData;
 use crate::session::session_manager::{
     public_basis_not_eligible_sentence, BasisWrite, BasisWriteOutcome,
@@ -710,8 +712,9 @@ pub async fn row_bound_tier(session: &Session, enforced: bool) -> Option<Provide
 /// - `ollama` on a cloud tag (`gpt-oss:120b-cloud`) is Public, since Ollama
 ///   forwards it to ollama.com; on any other tag it is the tier of the
 ///   resolved `OLLAMA_HOST` (loopback is Private, any other host Public).
-/// - a decision chat's provider (`ollama_decision`, `baseten_decision`) is the
-///   tier its adapter declares (`providers::decision::chat::declared_axes`).
+/// - a decision chat's provider (`ollama_decision`, `baseten_decision`,
+///   `llamacpp_decision`) is the tier its adapter declares
+///   (`providers::decision::chat::declared_axes`).
 ///
 /// An `OLLAMA_HOST` that does not resolve, and a provider the registry does
 /// not list, fall back to the registry's answer (Public for an unlisted one).
@@ -749,6 +752,13 @@ pub async fn row_bound_model_tier(session: &Session, enforced: bool) -> Option<P
         OLLAMA_DECISION_PROVIDER => {
             crate::providers::decision::chat::declared_axes(
                 crate::providers::decision::chat::DecisionChatKind::Ollama,
+                model,
+            )
+            .0
+        }
+        LLAMACPP_DECISION_PROVIDER => {
+            crate::providers::decision::chat::declared_axes(
+                crate::providers::decision::chat::DecisionChatKind::LlamaServer,
                 model,
             )
             .0
@@ -804,6 +814,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: vec![DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 4_096,
@@ -1130,6 +1141,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: vec![DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 4_096,

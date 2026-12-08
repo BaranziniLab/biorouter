@@ -302,6 +302,7 @@ impl DecisionModel for VerbalizedAdapter {
     fn caps(&self) -> DecisionCaps {
         let local = crate::providers::utils::runs_on_this_machine(self.provider.as_ref());
         DecisionCaps {
+            max_images: 0,
             kinds: vec![
                 DecisionKindTag::Binary,
                 DecisionKindTag::Choice,
@@ -529,6 +530,7 @@ mod tests {
             ]),
         }));
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([
                 ("first".to_string(), binary()),
                 ("second".to_string(), binary()),

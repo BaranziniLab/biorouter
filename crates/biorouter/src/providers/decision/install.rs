@@ -24,6 +24,13 @@
 //!
 //! `OLLAMA_HOST` is read through [`super::catalog::ollama_base_url`], under
 //! `providers/`, where the destination-key scan looks.
+//!
+//! Each offer has a runtime ([`InstallRuntime`]). The two Clef entries run on
+//! the bundled Llama Server's decision instance instead of Ollama: their
+//! install starts that instance with download allowed, reports the bytes on
+//! disk as progress, and counts the model installed once its files match
+//! their pinned SHA-256 and the server answers as a decision model
+//! ([`crate::providers::llamacpp_decision_server`]). No Ollama is asked.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,6 +53,29 @@ use super::catalog::{
     ollama_load_refusal,
 };
 use super::chat::OLLAMA_DEFAULT_DECISION_MODEL;
+use crate::providers::llamacpp::{decision_catalog_entry, DecisionCatalogEntry};
+use crate::providers::llamacpp_decision_server::{
+    self as decision_server, DecisionFilesState, DecisionSuitability,
+};
+
+/// What a decision model Biorouter installs runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallRuntime {
+    /// The Ollama `OLLAMA_HOST` names, on this computer.
+    Ollama,
+    /// The decision instance of the bundled Llama Server.
+    LlamaServer,
+}
+
+impl InstallRuntime {
+    /// The wire name: `ollama` or `llama_server`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::LlamaServer => "llama_server",
+        }
+    }
+}
 
 /// A decision model Biorouter offers to install.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +89,8 @@ pub struct InstallableDecisionModel {
     pub approx_size: &'static str,
     /// One phrase on what it is for.
     pub note: &'static str,
+    /// What it runs on.
+    pub runtime: InstallRuntime,
 }
 
 impl InstallableDecisionModel {
@@ -69,20 +101,37 @@ impl InstallableDecisionModel {
     }
 }
 
-/// The models Biorouter installs, the default first. Both answer System One
-/// decisions in Ollama (`/api/show` capabilities include `decision`).
+/// The models Biorouter installs, the default first. The Ollama ones answer
+/// System One decisions in Ollama (`/api/show` capabilities include
+/// `decision`); the two Clef entries run on Llama Server's decision instance.
 pub const INSTALLABLE_DECISION_MODELS: &[InstallableDecisionModel] = &[
     InstallableDecisionModel {
         name: OLLAMA_DEFAULT_DECISION_MODEL,
         display_name: OLLAMA_DEFAULT_DECISION_MODEL,
         approx_size: "about 1.5 GB",
         note: "small and fast",
+        runtime: InstallRuntime::Ollama,
     },
     InstallableDecisionModel {
         name: "clef-flash:latest",
         display_name: "clef-flash:latest",
         approx_size: "about 12 GB",
         note: "larger, also reads images",
+        runtime: InstallRuntime::Ollama,
+    },
+    InstallableDecisionModel {
+        name: "clef-flash-9b",
+        display_name: "Clef-Flash 9B",
+        approx_size: "about 7.4 GB",
+        note: "on Llama Server, reads images",
+        runtime: InstallRuntime::LlamaServer,
+    },
+    InstallableDecisionModel {
+        name: "clef-27b",
+        display_name: "Clef 27B",
+        approx_size: "about 20.2 GB",
+        note: "on Llama Server, most accurate, reads images",
+        runtime: InstallRuntime::LlamaServer,
     },
 ];
 
@@ -201,6 +250,8 @@ pub enum InstallRefusalKind {
     NotRunning,
     /// `OLLAMA_HOST` does not resolve.
     InvalidHost,
+    /// No llama-server binary is part of this install.
+    NoLlamaServer,
 }
 
 impl InstallRefusalKind {
@@ -211,7 +262,7 @@ impl InstallRefusalKind {
         match self {
             Self::Unlisted => 400,
             Self::Busy | Self::NotThisComputer | Self::InvalidHost => 409,
-            Self::NotRunning => 503,
+            Self::NotRunning | Self::NoLlamaServer => 503,
         }
     }
 }
@@ -233,14 +284,27 @@ impl InstallRefusal {
         let names = INSTALLABLE_DECISION_MODELS
             .iter()
             .map(|model| model.name)
-            .collect::<Vec<_>>()
-            .join(" and ");
+            .collect::<Vec<_>>();
+        // "a, b, c and d": the last two joined by "and".
+        let names = match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => names.join(""),
+        };
         Self::new(
             InstallRefusalKind::Unlisted,
             format!(
                 "`{name}` is not a decision model Biorouter installs. It installs {names}; pull \
                  any other with `ollama pull {name}`."
             ),
+        )
+    }
+
+    fn no_llama_server() -> Self {
+        Self::new(
+            InstallRefusalKind::NoLlamaServer,
+            "Llama Server is not part of this install. It ships with the Biorouter desktop app; \
+             on a command-line install, set BIOROUTER_LLAMACPP_BIN to a llama-server binary."
+                .to_string(),
         )
     }
 
@@ -307,6 +371,16 @@ pub async fn preflight(
     name: &str,
 ) -> Result<(&'static InstallableDecisionModel, Url), InstallRefusal> {
     let model = installable(name).ok_or_else(|| InstallRefusal::unlisted(name))?;
+    if model.runtime == InstallRuntime::LlamaServer {
+        return Err(InstallRefusal::new(
+            InstallRefusalKind::Unlisted,
+            format!(
+                "{} runs on Llama Server, not Ollama; install it with `biorouter models decision \
+                 pull {}`.",
+                model.display_name, model.name
+            ),
+        ));
+    }
     let base = place_preflight(base, model.name, PullCheck::Decision).await?;
     Ok((model, base))
 }
@@ -839,8 +913,12 @@ pub struct InstallJob {
 pub struct InstallOffer {
     pub model: &'static InstallableDecisionModel,
     /// Listed by the configured Ollama on this computer as a decision model
-    /// it loads. Never asked of an Ollama elsewhere.
+    /// it loads, or for a Llama Server entry, every file downloaded. Never
+    /// asked of an Ollama elsewhere.
     pub installed: bool,
+    /// For a Llama Server entry, how it fits this computer beside the local
+    /// chat model, and the sentence that says so.
+    pub suitability: Option<(DecisionSuitability, String)>,
 }
 
 /// The configured Ollama, as the install status reports it.
@@ -915,6 +993,9 @@ impl DecisionInstaller {
         if self.join_or_busy(wanted)? {
             return Ok(());
         }
+        if wanted.runtime == InstallRuntime::LlamaServer {
+            return self.start_llama_server(wanted);
+        }
         let (model, base) = preflight((self.base)(), name).await?;
         let id = {
             let mut slot = lock(&self.job);
@@ -976,6 +1057,79 @@ impl DecisionInstaller {
         Ok(())
     }
 
+    /// Start a Llama Server install of `model` in the background: the decision
+    /// instance downloads it, and the bytes on disk are its progress.
+    fn start_llama_server(
+        &self,
+        model: &'static InstallableDecisionModel,
+    ) -> Result<(), InstallRefusal> {
+        let catalog = decision_catalog_entry(model.name)
+            .ok_or_else(|| InstallRefusal::unlisted(model.name))?;
+        if crate::providers::llamacpp_sidecar::find_binary().is_none() {
+            return Err(InstallRefusal::no_llama_server());
+        }
+        let id = {
+            let mut slot = lock(&self.job);
+            if let Some((_, job)) = slot.as_ref().filter(|(_, job)| job.state.is_running()) {
+                return if job.model == model.name {
+                    Ok(())
+                } else {
+                    Err(InstallRefusal::busy(&job.model))
+                };
+            }
+            let id = self.starts.fetch_add(1, Ordering::Relaxed) + 1;
+            *slot = Some((
+                id,
+                InstallJob {
+                    model: model.name.to_string(),
+                    state: InstallState::Downloading,
+                    completed_bytes: decision_server::downloaded_bytes(catalog),
+                    total_bytes: catalog.total_bytes(),
+                    status: None,
+                    error: None,
+                },
+            ));
+            id
+        };
+        tracing::info!(
+            model = model.name,
+            "installing a local decision model on Llama Server"
+        );
+        let slot = Arc::clone(&self.job);
+        let idle = self.idle.max(LLAMA_SERVER_INSTALL_IDLE);
+        tokio::spawn(async move {
+            let progress_slot = Arc::clone(&slot);
+            let outcome = install_on_llama_server(catalog, idle, move |progress| {
+                update(&progress_slot, id, |job| {
+                    job.state = match progress.stage {
+                        PullStage::Downloading => InstallState::Downloading,
+                        PullStage::Verifying => InstallState::Verifying,
+                    };
+                    job.completed_bytes = progress.completed_bytes;
+                    job.total_bytes = progress.total_bytes;
+                    if !progress.status.is_empty() {
+                        job.status = Some(progress.status);
+                    }
+                });
+            })
+            .await;
+            match &outcome {
+                Ok(_) => tracing::info!(model = catalog.name, "local decision model installed"),
+                Err(error) => {
+                    tracing::warn!(model = catalog.name, %error, "local decision model install failed")
+                }
+            }
+            update(&slot, id, |job| match outcome {
+                Ok(_) => job.state = InstallState::Installed,
+                Err(error) => {
+                    job.state = InstallState::Failed;
+                    job.error = Some(error.to_string());
+                }
+            });
+        });
+        Ok(())
+    }
+
     /// `Ok(true)` when `wanted` is the model already installing, a refusal
     /// when another one is, `Ok(false)` when none is.
     fn join_or_busy(&self, wanted: &InstallableDecisionModel) -> Result<bool, InstallRefusal> {
@@ -1014,9 +1168,22 @@ impl DecisionInstaller {
         };
         let offers = INSTALLABLE_DECISION_MODELS
             .iter()
-            .map(|model| InstallOffer {
-                model,
-                installed: installed.iter().any(|name| same_model(name, model.name)),
+            .map(|model| match model.runtime {
+                InstallRuntime::Ollama => InstallOffer {
+                    model,
+                    installed: installed.iter().any(|name| same_model(name, model.name)),
+                    suitability: None,
+                },
+                InstallRuntime::LlamaServer => {
+                    let catalog = decision_catalog_entry(model.name);
+                    InstallOffer {
+                        model,
+                        installed: catalog.is_some_and(|catalog| {
+                            decision_server::files_state(catalog) == DecisionFilesState::Downloaded
+                        }),
+                        suitability: catalog.map(llama_server_suitability),
+                    }
+                }
             })
             .collect();
         let message = place_sentence(&place, base_url.as_ref(), DEFAULT_INSTALL_MODEL);
@@ -1030,6 +1197,71 @@ impl DecisionInstaller {
             job,
         }
     }
+}
+
+/// How long a Llama Server install may go without a new byte on disk or a new
+/// line from the server. Loading 20 GB after the download takes a while too.
+pub const LLAMA_SERVER_INSTALL_IDLE: Duration = Duration::from_secs(600);
+
+/// How often a Llama Server install reports the bytes on disk.
+const LLAMA_SERVER_PROGRESS_EVERY: Duration = Duration::from_secs(1);
+
+/// How `catalog` fits this computer, beside the configured local chat model.
+pub fn llama_server_suitability(catalog: &DecisionCatalogEntry) -> (DecisionSuitability, String) {
+    decision_server::decision_suitability(
+        catalog,
+        crate::providers::llamacpp_sidecar::accelerator_memory_gib(),
+        crate::providers::llamacpp_sidecar::accelerator_memory_kind(),
+        decision_server::local_chat_model_min_gib(),
+    )
+}
+
+/// Download `catalog` through the decision instance of the bundled Llama
+/// Server and check it: the instance starts with download allowed, the bytes on
+/// disk are reported until it answers, and it answers only once every file
+/// matches its pinned SHA-256 and the server says it is a decision model. A
+/// partial download is kept, so installing again resumes it. On success the
+/// Models page's change mark is set, as for an Ollama install.
+pub async fn install_on_llama_server(
+    catalog: &'static DecisionCatalogEntry,
+    idle: Duration,
+    mut on_progress: impl FnMut(PullProgress),
+) -> DecisionResult<DecisionModelEntry> {
+    let failed = |error: anyhow::Error| pull_failed(catalog.name, error.to_string());
+    let total = catalog.total_bytes();
+    let report = move |stage: PullStage, status: &str| PullProgress {
+        stage,
+        status: status.to_string(),
+        completed_bytes: decision_server::downloaded_bytes(catalog).min(total),
+        total_bytes: total,
+    };
+    on_progress(report(PullStage::Downloading, "starting"));
+    let server = decision_server::global();
+    server.ensure(catalog, true).await.map_err(failed)?;
+    let ready = server.wait_ready(idle);
+    tokio::pin!(ready);
+    let mut tick = tokio::time::interval(LLAMA_SERVER_PROGRESS_EVERY);
+    let outcome = loop {
+        tokio::select! {
+            outcome = &mut ready => break outcome,
+            _ = tick.tick() => {
+                let stage = if decision_server::files_state(catalog) == DecisionFilesState::Downloaded {
+                    PullStage::Verifying
+                } else {
+                    PullStage::Downloading
+                };
+                on_progress(report(stage, "downloading"));
+            }
+        }
+    };
+    outcome.map_err(failed)?;
+    on_progress(report(PullStage::Verifying, "success"));
+    let entry = super::llama_server::llama_server_entry(catalog);
+    crate::model_setup::changed(
+        &crate::model_setup::CheckTarget::decision(&entry.provider, &entry.model),
+        "a decision model was installed",
+    );
+    Ok(entry)
 }
 
 fn lock(slot: &JobSlot) -> std::sync::MutexGuard<'_, Option<(u64, InstallJob)>> {
@@ -1475,8 +1707,9 @@ mod tests {
         assert_eq!(refusal.kind.http_status(), 400);
         assert_eq!(
             refusal.message,
-            "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b and \
-             clef-flash:latest; pull any other with `ollama pull llama3.1:8b`."
+            "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b, \
+             clef-flash:latest, clef-flash-9b and clef-27b; pull any other with `ollama pull \
+             llama3.1:8b`."
         );
         assert_eq!(installer.job(), None);
         assert!(server
@@ -1653,12 +1886,28 @@ mod tests {
         let offers: Vec<(&str, bool, bool)> = snapshot
             .offers
             .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::Ollama)
             .map(|offer| (offer.model.name, offer.model.is_default(), offer.installed))
             .collect();
         assert_eq!(
             offers,
             [(TEV1, true, true), ("clef-flash:latest", false, false)]
         );
+        // The Clef entries follow, each with its fit for this computer. Whether
+        // their files are on disk is this computer's own state, so it is not
+        // asserted here.
+        let llama_server: Vec<(&str, bool)> = snapshot
+            .offers
+            .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::LlamaServer)
+            .map(|offer| (offer.model.name, offer.suitability.is_some()))
+            .collect();
+        assert_eq!(llama_server, [("clef-flash-9b", true), ("clef-27b", true)]);
+        assert!(snapshot
+            .offers
+            .iter()
+            .filter(|offer| offer.model.runtime == InstallRuntime::Ollama)
+            .all(|offer| offer.suitability.is_none()));
         assert_eq!(snapshot.job, None);
     }
 

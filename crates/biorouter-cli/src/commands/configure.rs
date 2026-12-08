@@ -3377,13 +3377,13 @@ mod decision_provider_tests {
     use super::{chat_providers, default_worker_status};
     use biorouter::providers::providers;
 
-    /// The two decision providers are registered, and neither is offered as a
+    /// The three decision providers are registered, and none is offered as a
     /// chat's provider or as a default worker model: a decision model cannot
     /// pass the chat check, and it cannot carry out a subagent's task.
     #[tokio::test]
     async fn configure_offers_no_decision_provider() {
         let registered: Vec<String> = providers().await.into_iter().map(|(m, _)| m.name).collect();
-        for name in ["ollama_decision", "baseten_decision"] {
+        for name in ["ollama_decision", "baseten_decision", "llamacpp_decision"] {
             assert!(registered.iter().any(|n| n == name), "{name} is registered");
         }
         let offered: Vec<String> = chat_providers()
@@ -3396,7 +3396,7 @@ mod decision_provider_tests {
             "{offered:?}"
         );
         assert!(offered.iter().any(|n| n == "ollama"), "{offered:?}");
-        assert_eq!(offered.len(), registered.len() - 2);
+        assert_eq!(offered.len(), registered.len() - 3);
     }
 
     #[test]

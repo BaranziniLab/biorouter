@@ -39,6 +39,8 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use utoipa::ToSchema;
 
+use super::llamacpp_verify;
+
 fn system_command(program: &str) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     biorouter_mcp::developer::shell::strip_daemon_private_env_std(&mut command);
@@ -62,6 +64,50 @@ fn system_command(program: &str) -> std::process::Command {
 pub const LLAMA_SERVER_BUILD: &str = "b12977";
 /// Default port the managed sidecar listens on (loopback only).
 pub const LLAMACPP_DEFAULT_PORT: u16 = 11543;
+/// The decision instance's port (`SidecarKind::Decision`), with the same
+/// ephemeral fallback as the chat one when it is taken.
+pub const LLAMACPP_DECISION_PORT: u16 = 11544;
+
+/// Which of the two Llama Server instances a pidfile, a key file or a port
+/// belongs to. The chat instance serves the chat model; the decision instance
+/// serves a local decision model, so a decision request never waits on a chat
+/// generation and a chat model switch never stops the decision server. Each has
+/// its own port, per-launch key file, pidfile, switch lock and lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SidecarKind {
+    Chat,
+    Decision,
+}
+
+impl SidecarKind {
+    /// The port the instance asks for first.
+    pub fn default_port(self) -> u16 {
+        match self {
+            Self::Chat => LLAMACPP_DEFAULT_PORT,
+            Self::Decision => LLAMACPP_DECISION_PORT,
+        }
+    }
+
+    /// What goes between the parent pid and the extension of its files:
+    /// nothing for chat (`<pid>.pid`, kept from before the decision instance),
+    /// `.decision` for decisions (`<pid>.decision.pid`).
+    fn infix(self) -> &'static str {
+        match self {
+            Self::Chat => "",
+            Self::Decision => ".decision",
+        }
+    }
+
+    /// The pidfile name for a parent process.
+    pub fn pidfile_name(self, parent: u32) -> String {
+        format!("{parent}{}.pid", self.infix())
+    }
+
+    /// The key file name for a parent process.
+    pub fn key_file_name(self, parent: u32) -> String {
+        format!("{parent}{}.key", self.infix())
+    }
+}
 /// The smallest context window the sidecar starts on its own, and the floor the
 /// out-of-memory step-down stops at. Biorouter's instructions plus its tool
 /// schemas alone measure ~31k tokens with the built-in extensions (Qwen3.8
@@ -86,8 +132,8 @@ static OPTIONAL_FLAGS_DISABLED: AtomicBool = AtomicBool::new(false);
 /// Default `--spec-type`. See the rationale and the benchmark table in `build_args`.
 pub const DEFAULT_SPEC_TYPE: &str = "ngram-simple";
 const LOG_TAIL_LINES: usize = 60;
-const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(500);
-const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
+pub(crate) const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(500);
+pub(crate) const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// Lifecycle state of the managed llama-server process.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -294,6 +340,9 @@ struct Inner {
     automatic_context_size: bool,
     partial_download_restart_attempted: bool,
     warmed_model: Option<String>,
+    /// The file this launch downloaded with `-hf` was hashed against its pin
+    /// ([`LlamaSidecar::check_downloaded_file`]). Cleared on every spawn.
+    download_checked: bool,
     /// True only while `wait_ready` has seen the child die and has not yet
     /// finished deciding whether one of its three self-heal paths applies.
     ///
@@ -308,6 +357,19 @@ struct Inner {
     /// Replaced on every spawn, which only happens under the switch lock, so
     /// no lease of the previous server can still be holding one of these.
     request_slots: Arc<tokio::sync::Semaphore>,
+}
+
+impl Inner {
+    /// True while this launch downloaded a pinned model with `-hf` and the
+    /// file has not been checked against its pin yet.
+    fn download_unchecked(&self) -> bool {
+        !self.download_checked
+            && matches!(self.launch_source, Some(LaunchSource::HuggingFace { .. }))
+            && self
+                .model_source
+                .as_ref()
+                .is_some_and(|source| source.expected_file.is_some())
+    }
 }
 
 /// Singleton manager for the llama-server sidecar.
@@ -413,6 +475,7 @@ pub fn global() -> &'static LlamaSidecar {
             automatic_context_size: false,
             partial_download_restart_attempted: false,
             warmed_model: None,
+            download_checked: false,
             restarting: false,
             request_slots: Arc::new(tokio::sync::Semaphore::new(LLAMACPP_DEFAULT_PARALLEL)),
         }),
@@ -1237,7 +1300,7 @@ fn startup_failure_message(model: &str, ctx_size: Option<usize>, tail: &str) -> 
 /// a rewritten progress line (llama.cpp's download percentage overwrites one
 /// line) register as progress, while a genuinely stalled server produces the
 /// same marker on every poll.
-fn progress_marker(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
+pub(crate) fn progress_marker(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
     let guard = tail.lock().unwrap_or_else(|e| e.into_inner());
     format!(
         "{}:{}",
@@ -1462,7 +1525,6 @@ fn launch_source_for(source: &ModelSource) -> LaunchSource {
 
 fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource {
     if let Some(path) = hf_cached_model_file_in_dir(cache_dir, &source.hf_spec) {
-        warn_if_unexpected_file(&path, source.expected_file.as_ref());
         return LaunchSource::CachedFile(path);
     }
     source
@@ -1472,27 +1534,158 @@ fn launch_source_in_dir(cache_dir: &Path, source: &ModelSource) -> LaunchSource 
         .unwrap_or_else(|| LaunchSource::hugging_face(source))
 }
 
-/// The size check that is cheap enough to run on every launch. A different
-/// size means the copy on disk is another upload of that file name, older or
-/// newer than the one the catalog pins (ggml-org's Qwen3.8 file has had four);
-/// it is still a valid GGUF, so it is used, but the log says so.
-fn cached_file_matches(path: &Path, expected: &ExpectedGguf) -> bool {
-    std::fs::metadata(path).is_ok_and(|m| m.len() == expected.size_bytes)
+/// Where a person goes to replace a chat model file that does not match.
+const CHAT_DOWNLOAD_AGAIN: &str = "the Models page";
+
+/// The status detail while a just-downloaded chat model file is checked.
+const CHECKING_DOWNLOAD: &str = "Checking the downloaded model file against its published digest";
+
+/// The warning on a chat model's row when the file a launch would use was
+/// found to differ from its pin (a file from before the verified record, which
+/// keeps working). `None` while it matches or has not been hashed yet.
+pub fn chat_model_file_warning(source: &ModelSource) -> Option<String> {
+    match launch_source_for(source) {
+        LaunchSource::CachedFile(path) | LaunchSource::OllamaBlob(path) => {
+            llamacpp_verify::warning_for(&path)
+        }
+        _ => None,
+    }
 }
 
-fn warn_if_unexpected_file(path: &Path, expected: Option<&ExpectedGguf>) {
-    if let Some(expected) = expected {
-        if !cached_file_matches(path, expected) {
-            tracing::warn!(
-                "{} is not the {} the catalog pins ({} bytes, sha256 {}); the repository has \
-                 replaced that file under the same name. Using it anyway.",
-                path.display(),
-                expected.file_name,
-                expected.size_bytes,
-                expected.sha256
-            );
-        }
+/// The verified-file check a chat launch makes before it starts the server
+/// (`llamacpp_verify`). A file Biorouter downloaded that does not match its pin
+/// is refused; one that predates the record is used while it is hashed once in
+/// the background, and a mismatch there is a warning on its row.
+fn check_chat_launch_file(launch: &LaunchSource, source: &ModelSource) -> Result<()> {
+    let dir = llamacpp_verify::verified_dir();
+    let check = || check_chat_launch_file_in(&dir, launch, source);
+    // A downloaded file that changed since its record is hashed here before
+    // it is used, which takes a while for a large model: let the runtime move
+    // its other work off this thread while it runs.
+    match tokio::runtime::Handle::try_current().map(|handle| handle.runtime_flavor()) {
+        Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(check),
+        _ => check(),
     }
+}
+
+fn check_chat_launch_file_in(
+    dir: &Path,
+    launch: &LaunchSource,
+    source: &ModelSource,
+) -> Result<()> {
+    use llamacpp_verify::{FileOrigin, FileVerdict};
+    let settle = |path: &Path, verdict: FileVerdict| -> Result<()> {
+        llamacpp_verify::note_verdict(path, &verdict);
+        match verdict {
+            FileVerdict::Matches => Ok(()),
+            FileVerdict::Warned(sentence) => {
+                tracing::warn!("{sentence}");
+                Ok(())
+            }
+            FileVerdict::Refused(sentence) => Err(anyhow!(sentence)),
+        }
+    };
+    match launch {
+        LaunchSource::CachedFile(path) => {
+            let Some(expected) = source.expected_file.as_ref() else {
+                return Ok(());
+            };
+            if let Some(file) = llamacpp_verify::recorded(dir, path) {
+                let verdict =
+                    llamacpp_verify::judge(path, &file, &expected.sha256, CHAT_DOWNLOAD_AGAIN);
+                return settle(path, verdict);
+            }
+            if llamacpp_verify::recorded_origin(dir, path) == Some(FileOrigin::Downloaded) {
+                // A file Biorouter downloaded that changed since: hashed before it
+                // is used, so a changed copy is refused rather than run.
+                let verdict = llamacpp_verify::check(
+                    dir,
+                    path,
+                    &expected.sha256,
+                    FileOrigin::Downloaded,
+                    CHAT_DOWNLOAD_AGAIN,
+                )?;
+                return settle(path, verdict);
+            }
+            // On the computer before the record: used as before while it is
+            // hashed once in the background, and recorded as found.
+            let dir = dir.to_path_buf();
+            let sha256 = expected.sha256.clone();
+            llamacpp_verify::check_in_background(path.clone(), move |path| {
+                llamacpp_verify::check(&dir, path, &sha256, FileOrigin::Found, CHAT_DOWNLOAD_AGAIN)
+            });
+            Ok(())
+        }
+        LaunchSource::OllamaBlob(path) => {
+            if llamacpp_verify::recorded(dir, path).is_some() {
+                return settle(path, llamacpp_verify::check_ollama_blob(dir, path)?);
+            }
+            let dir = dir.to_path_buf();
+            llamacpp_verify::check_in_background(path.clone(), move |path| {
+                llamacpp_verify::check_ollama_blob(&dir, path)
+            });
+            Ok(())
+        }
+        LaunchSource::HuggingFace { .. } => Ok(()),
+    }
+}
+
+/// The check of the chat model file a `-hf` launch has just downloaded:
+/// recorded as downloaded, hashed, and judged against its pin. `Err` with the
+/// refusal sentence when it does not match, so the server that fetched it is
+/// stopped before anything is sent to it. A source with no pin (a raw spec)
+/// has nothing to check, and neither does one whose file is not in the cache
+/// under its quant (logged, since the next launch downloads it again).
+fn check_chat_download_in(
+    cache_dir: &Path,
+    verified_dir: &Path,
+    source: &ModelSource,
+) -> Result<()> {
+    use llamacpp_verify::FileVerdict;
+    let Some(expected) = source.expected_file.as_ref() else {
+        return Ok(());
+    };
+    let Some(path) = hf_cached_model_file_in_dir(cache_dir, &source.hf_spec) else {
+        tracing::warn!(
+            "Could not find the file {} downloaded for {}, so it was not checked against its \
+             published digest",
+            expected.file_name,
+            source.hf_spec
+        );
+        return Ok(());
+    };
+    let file = llamacpp_verify::record_download(verified_dir, &path)?;
+    let verdict = llamacpp_verify::judge(&path, &file, &expected.sha256, CHAT_DOWNLOAD_AGAIN);
+    llamacpp_verify::note_verdict(&path, &verdict);
+    match verdict {
+        FileVerdict::Matches => Ok(()),
+        FileVerdict::Refused(sentence) | FileVerdict::Warned(sentence) => Err(anyhow!(sentence)),
+    }
+}
+
+/// True when the server on `port` reports a decision-only model
+/// (`llamacpp::decision_only_model`). Asked of the chat instance once it is
+/// ready, so a raw spec that turns out to be a decision model is stopped
+/// before a chat sends it a turn it can only refuse with a 501.
+async fn serves_a_decision_model(port: u16, key: Option<String>) -> bool {
+    let url = format!("http://127.0.0.1:{port}/v1/models");
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(STATUS_PROBE_TIMEOUT)
+        .build()
+    else {
+        return false;
+    };
+    let mut request = client.get(&url);
+    if let Some(key) = key {
+        request = request.bearer_auth(key);
+    }
+    let Ok(response) = request.send().await else {
+        return false;
+    };
+    let Ok(body) = response.json::<serde_json::Value>().await else {
+        return false;
+    };
+    super::llamacpp::decision_only_model(&body)
 }
 
 /// Per-launch options that are not part of the model's identity.
@@ -1830,7 +2023,7 @@ fn health_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-async fn health_ok(port: u16, timeout: Duration) -> bool {
+pub(crate) async fn health_ok(port: u16, timeout: Duration) -> bool {
     let url = format!("http://127.0.0.1:{port}/health");
     let Some(client) = health_client() else {
         return false;
@@ -1838,7 +2031,7 @@ async fn health_ok(port: u16, timeout: Duration) -> bool {
     matches!(client.get(&url).timeout(timeout).send().await, Ok(r) if r.status().is_success())
 }
 
-fn port_in_use(port: u16) -> bool {
+pub(crate) fn port_in_use(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
 }
 
@@ -1851,7 +2044,7 @@ fn port_in_use(port: u16) -> bool {
 // parent is gone. Pidfiles of still-living parents (e.g. the CLI and the
 // desktop running side by side) are left alone.
 
-fn run_dir() -> PathBuf {
+pub(crate) fn run_dir() -> PathBuf {
     crate::config::paths::Paths::in_data_dir("llamacpp/run")
 }
 
@@ -1902,27 +2095,39 @@ fn kill_pid(pid: u32) {
     }
 }
 
-fn pidfile_path() -> PathBuf {
-    run_dir().join(format!("{}.pid", std::process::id()))
+fn pidfile_path_for(kind: SidecarKind) -> PathBuf {
+    run_dir().join(kind.pidfile_name(std::process::id()))
 }
 
 fn write_pidfile(child_pid: u32) {
+    write_pidfile_for(SidecarKind::Chat, child_pid);
+}
+
+pub(crate) fn write_pidfile_for(kind: SidecarKind, child_pid: u32) {
     let dir = run_dir();
     if std::fs::create_dir_all(&dir).is_ok() {
-        let _ = std::fs::write(pidfile_path(), child_pid.to_string());
+        let _ = std::fs::write(pidfile_path_for(kind), child_pid.to_string());
     }
 }
 
 fn clear_pidfile() {
-    let _ = std::fs::remove_file(pidfile_path());
+    clear_pidfile_for(SidecarKind::Chat);
+}
+
+pub(crate) fn clear_pidfile_for(kind: SidecarKind) {
+    let _ = std::fs::remove_file(pidfile_path_for(kind));
 }
 
 fn key_file_path_in(dir: &Path) -> PathBuf {
-    dir.join(format!("{}.key", std::process::id()))
+    key_file_path_for_in(dir, SidecarKind::Chat)
+}
+
+pub(crate) fn key_file_path_for_in(dir: &Path, kind: SidecarKind) -> PathBuf {
+    dir.join(kind.key_file_name(std::process::id()))
 }
 
 /// 32 random bytes from the OS, hex-encoded.
-fn generate_api_key() -> String {
+pub(crate) fn generate_api_key() -> String {
     use rand::RngCore;
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
@@ -1934,8 +2139,16 @@ fn generate_api_key() -> String {
 /// created: rewriting one a looser umask left behind would keep its looser
 /// permissions.
 fn write_api_key_file_in(dir: &Path, key: &str) -> Result<PathBuf> {
+    write_api_key_file_for_in(dir, SidecarKind::Chat, key)
+}
+
+pub(crate) fn write_api_key_file_for_in(
+    dir: &Path,
+    kind: SidecarKind,
+    key: &str,
+) -> Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
-    let path = key_file_path_in(dir);
+    let path = key_file_path_for_in(dir, kind);
     let _ = std::fs::remove_file(&path);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
@@ -1957,8 +2170,16 @@ fn clear_api_key() {
 /// Kill llama-server children recorded by Biorouter processes that no longer
 /// exist. Returns true when anything was killed (callers may want to give
 /// the OS a moment to release the port).
-fn reap_orphans() -> bool {
+pub(crate) fn reap_orphans() -> bool {
     reap_orphans_in(&run_dir())
+}
+
+/// The parent pid a run-dir file is named for: the digits before the first
+/// `.`, so `<pid>.pid`, `<pid>.key`, `<pid>.decision.pid` and
+/// `<pid>.decision.key` all read as `<pid>`.
+fn run_file_parent(path: &Path) -> Option<u32> {
+    let name = path.file_name()?.to_str()?;
+    name.split('.').next()?.parse().ok()
 }
 
 fn reap_orphans_in(dir: &Path) -> bool {
@@ -1968,10 +2189,7 @@ fn reap_orphans_in(dir: &Path) -> bool {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let parent: Option<u32> = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.parse().ok());
+        let parent = run_file_parent(&path);
         // `<pid>.key` files share the directory. A dead parent's key goes with
         // it; a live one's is never touched (it is not a pidfile, and reading
         // it as one used to mean deleting it as unparseable).
@@ -2003,12 +2221,12 @@ fn reap_orphans_in(dir: &Path) -> bool {
     killed
 }
 
-fn free_port() -> Result<u16> {
+pub(crate) fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     Ok(listener.local_addr()?.port())
 }
 
-fn push_log(tail: &StdMutex<VecDeque<String>>, line: String) {
+pub(crate) fn push_log(tail: &StdMutex<VecDeque<String>>, line: String) {
     if let Ok(mut t) = tail.lock() {
         if t.len() >= LOG_TAIL_LINES {
             t.pop_front();
@@ -2017,11 +2235,11 @@ fn push_log(tail: &StdMutex<VecDeque<String>>, line: String) {
     }
 }
 
-fn last_log(tail: &StdMutex<VecDeque<String>>) -> Option<String> {
+pub(crate) fn last_log(tail: &StdMutex<VecDeque<String>>) -> Option<String> {
     tail.lock().ok().and_then(|t| t.back().cloned())
 }
 
-fn log_tail_joined(tail: &StdMutex<VecDeque<String>>, n: usize) -> String {
+pub(crate) fn log_tail_joined(tail: &StdMutex<VecDeque<String>>, n: usize) -> String {
     tail.lock()
         .map(|t| {
             t.iter()
@@ -2037,7 +2255,7 @@ fn log_tail_joined(tail: &StdMutex<VecDeque<String>>, n: usize) -> String {
         .unwrap_or_default()
 }
 
-async fn finish_log_tasks(tasks: &mut Vec<tokio::task::JoinHandle<()>>) {
+pub(crate) async fn finish_log_tasks(tasks: &mut Vec<tokio::task::JoinHandle<()>>) {
     for task in std::mem::take(tasks) {
         let _ = task.await;
     }
@@ -2065,7 +2283,7 @@ fn should_strip_child_env(key: &OsStr) -> bool {
         )
 }
 
-fn scrub_child_env(command: &mut Command, hf_token: Option<&str>) {
+pub(crate) fn scrub_child_env(command: &mut Command, hf_token: Option<&str>) {
     for (key, _) in std::env::vars_os() {
         if should_strip_child_env(&key) {
             command.env_remove(&key);
@@ -2081,7 +2299,7 @@ fn scrub_child_env(command: &mut Command, hf_token: Option<&str>) {
 /// store, where the settings form saves a secret. A value an older build left
 /// in config.yaml as a plain setting is still honoured. The secret store is
 /// read once per process and cached, so a spawn does not prompt again.
-fn configured_hf_token() -> Option<String> {
+pub(crate) fn configured_hf_token() -> Option<String> {
     let config = crate::config::Config::global();
     config
         .get_secret::<String>("LLAMACPP_HF_TOKEN")
@@ -2100,6 +2318,7 @@ fn spawn_child(
     ctx_size: usize,
 ) -> Result<Child> {
     let launch_source = launch_source_for(source);
+    check_chat_launch_file(&launch_source, source)?;
     spawn_child_with_launch_source(
         inner,
         binary,
@@ -2158,6 +2377,7 @@ fn spawn_child_with_launch_source(
     }
     inner.last_error = None;
     inner.launch_source = Some(launch_source);
+    inner.download_checked = false;
     inner.request_slots = Arc::new(tokio::sync::Semaphore::new(parallel_slots_in(&args)));
     set_current_api_key(Some(api_key));
 
@@ -2205,6 +2425,13 @@ fn spawn_child_with_launch_source(
 }
 
 impl LlamaSidecar {
+    /// The switch lock, for the test that shows the decision instance never
+    /// shares it.
+    #[cfg(test)]
+    pub(crate) fn switch_lock_for_tests(&self) -> &Arc<tokio::sync::RwLock<()>> {
+        &self.switch
+    }
+
     /// True when the running child serves `model` at the window this call
     /// would ask for, so `ensure` has nothing to do.
     fn serving_requested(
@@ -2462,10 +2689,31 @@ impl LlamaSidecar {
                 }
             }
             if health_ok(port, STATUS_PROBE_TIMEOUT).await {
+                // A file this launch downloaded is checked before anything is
+                // sent to the server, so one that does not match its pin is
+                // never used, its first session included.
+                if !self.check_downloaded_file().await? {
+                    // Another launch replaced this one while it was hashed.
+                    continue;
+                }
                 // Record the live context window now that the model is loaded,
                 // so callers report the model's real window, not a preset.
                 if let Some(ctx) = live_context_size(port).await {
                     self.inner.lock().await.context_size = Some(ctx);
+                }
+                if serves_a_decision_model(port, current_api_key()).await {
+                    let mut inner = self.inner.lock().await;
+                    let model = inner.model.clone().unwrap_or_default();
+                    let message = super::llamacpp::decision_model_on_chat_path(&model);
+                    if let Some(mut child) = inner.child.take() {
+                        let _ = child.start_kill();
+                        let _ = child.wait().await;
+                    }
+                    finish_log_tasks(&mut inner.log_tasks).await;
+                    clear_pidfile();
+                    clear_api_key();
+                    inner.last_error = Some(message.clone());
+                    return Err(anyhow!(message));
                 }
                 return Ok(port);
             }
@@ -2485,6 +2733,58 @@ impl LlamaSidecar {
                 ));
             }
             tokio::time::sleep(HEALTH_POLL_INTERVAL).await;
+        }
+    }
+
+    /// Hashes the pinned file a `-hf` launch downloaded, once per launch, and
+    /// stops the server when the file does not match its pin
+    /// ([`check_chat_download_in`]), so `wait_ready` never hands such a server
+    /// to anyone. `Ok(false)` when another launch replaced this one while the
+    /// file was hashed: the caller looks again.
+    async fn check_downloaded_file(&self) -> Result<bool> {
+        let (source, slots) = {
+            let inner = self.inner.lock().await;
+            match inner
+                .model_source
+                .clone()
+                .filter(|_| inner.download_unchecked())
+            {
+                Some(source) => (source, inner.request_slots.clone()),
+                None => return Ok(true),
+            }
+        };
+        let cache_dir = model_cache_dir();
+        let verified_dir = llamacpp_verify::verified_dir();
+        let checked = tokio::task::spawn_blocking(move || {
+            check_chat_download_in(&cache_dir, &verified_dir, &source)
+        })
+        .await
+        .unwrap_or_else(|error| {
+            Err(anyhow!(
+                "The check of the downloaded model file stopped: {error}"
+            ))
+        });
+        let mut inner = self.inner.lock().await;
+        if !Arc::ptr_eq(&inner.request_slots, &slots) {
+            return Ok(false);
+        }
+        match checked {
+            Ok(()) => {
+                inner.download_checked = true;
+                Ok(true)
+            }
+            Err(refusal) => {
+                if let Some(mut child) = inner.child.take() {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                }
+                finish_log_tasks(&mut inner.log_tasks).await;
+                clear_pidfile();
+                clear_api_key();
+                inner.warmed_model = None;
+                inner.last_error = Some(refusal.to_string());
+                Err(refusal)
+            }
         }
     }
 
@@ -2880,7 +3180,17 @@ impl LlamaSidecar {
         }
 
         let port = inner.port.expect("running sidecar always has a port");
-        if health_ok(port, STATUS_PROBE_TIMEOUT).await {
+        if !health_ok(port, STATUS_PROBE_TIMEOUT).await {
+            status.state = SidecarState::Starting;
+            status.warmed = false;
+            status.detail = last_log(&inner.log_tail);
+        } else if inner.download_unchecked() {
+            // Answering, but `wait_ready` is still checking the file it
+            // downloaded, and hands the server to no one until that is done.
+            status.state = SidecarState::Starting;
+            status.warmed = false;
+            status.detail = Some(CHECKING_DOWNLOAD.to_string());
+        } else {
             status.state = SidecarState::Ready;
             // Fill the live window if we haven't yet (e.g. an adopted server).
             if status.context_size.is_none() {
@@ -2889,10 +3199,6 @@ impl LlamaSidecar {
                     status.context_size = Some(ctx);
                 }
             }
-        } else {
-            status.state = SidecarState::Starting;
-            status.warmed = false;
-            status.detail = last_log(&inner.log_tail);
         }
         status
     }
@@ -3202,18 +3508,187 @@ mod tests {
         assert!(!is_model_gguf_name("README.md"));
     }
 
+    fn pinned_source(path: &Path, sha256: &str) -> ModelSource {
+        ModelSource::huggingface("ggml-org/Qwen3.8-27B-GGUF:Q4_K_M").with_expected_file(
+            ExpectedGguf {
+                file_name: path.file_name().unwrap().to_string_lossy().into_owned(),
+                size_bytes: std::fs::metadata(path).unwrap().len(),
+                sha256: sha256.to_string(),
+            },
+        )
+    }
+
+    fn sha256_of(bytes: &[u8]) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha256::digest(bytes))
+    }
+
     #[test]
-    fn cached_file_size_is_checked_against_the_pin() {
+    fn a_downloaded_chat_file_that_changed_is_refused_at_launch() {
         let tmp = tempfile::tempdir().unwrap();
-        let path = tmp.path().join("model.gguf");
-        std::fs::write(&path, b"GGUF1234").unwrap();
-        let expected = |size_bytes| ExpectedGguf {
-            file_name: "model.gguf".to_string(),
-            size_bytes,
-            sha256: "00".to_string(),
+        let path = tmp.path().join("Qwen3.8-27B-Q4_K_M.gguf");
+        std::fs::write(&path, b"GGUF the published file").unwrap();
+        let source = pinned_source(&path, &sha256_of(b"GGUF the published file"));
+        llamacpp_verify::record_download(tmp.path(), &path).unwrap();
+        let launch = LaunchSource::CachedFile(path.clone());
+        check_chat_launch_file_in(tmp.path(), &launch, &source).unwrap();
+
+        // Same size, one byte changed, a later modification time (L20).
+        std::fs::write(&path, b"GGUF the publishee file").unwrap();
+        let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        file.set_modified(std::time::SystemTime::now() + Duration::from_secs(60))
+            .unwrap();
+        let error = check_chat_launch_file_in(tmp.path(), &launch, &source)
+            .expect_err("a downloaded chat file that changed is refused");
+        assert!(
+            error.to_string().contains("Qwen3.8-27B-Q4_K_M.gguf"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("Download again"), "{error}");
+    }
+
+    #[test]
+    fn an_unrecorded_chat_file_is_used_while_it_is_hashed_in_the_background() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("gemma-4-31B-it-qat-Q4_0.gguf");
+        std::fs::write(&path, b"GGUF an older upload").unwrap();
+        let source = pinned_source(&path, &sha256_of(b"GGUF the pinned upload"));
+        let launch = LaunchSource::CachedFile(path.clone());
+        // Used at once: nothing is refused for a file that predates the record.
+        check_chat_launch_file_in(tmp.path(), &launch, &source).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while llamacpp_verify::recorded(tmp.path(), &path).is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the background hash never landed"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            llamacpp_verify::recorded_origin(tmp.path(), &path),
+            Some(llamacpp_verify::FileOrigin::Found)
+        );
+        // Found and mismatched: still used, with a warning on its row.
+        check_chat_launch_file_in(tmp.path(), &launch, &source).unwrap();
+        assert!(llamacpp_verify::warning_for(&path)
+            .is_some_and(|warning| warning.contains("does not match the published one")));
+    }
+
+    /// The file a `-hf` launch fetched, where llama.cpp puts it in `cache_dir`.
+    fn downloaded_qwen(cache_dir: &Path, bytes: &[u8]) -> PathBuf {
+        let snapshot = cache_dir.join("models--ggml-org--Qwen3.8-27B-GGUF/snapshots/rev");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        let path = snapshot.join("Qwen3.8-27B-Q4_K_M.gguf");
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    /// A chat model file Biorouter has just downloaded is recorded as
+    /// downloaded and judged at once: a mismatch is refused, whatever the
+    /// record said before.
+    #[test]
+    fn a_chat_download_is_recorded_and_judged_before_it_is_used() {
+        let cache = tempfile::tempdir().unwrap();
+        let verified = tempfile::tempdir().unwrap();
+        let path = downloaded_qwen(cache.path(), b"GGUF a tampered upload");
+        let source = pinned_source(&path, &sha256_of(b"GGUF the published file"));
+
+        let error = check_chat_download_in(cache.path(), verified.path(), &source)
+            .expect_err("a download that does not match its pin is refused");
+        assert!(
+            error.to_string().contains("Qwen3.8-27B-Q4_K_M.gguf"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("Download again"), "{error}");
+        assert_eq!(
+            llamacpp_verify::recorded_origin(verified.path(), &path),
+            Some(llamacpp_verify::FileOrigin::Downloaded)
+        );
+        assert!(llamacpp_verify::warning_for(&path).is_some());
+
+        std::fs::write(&path, b"GGUF the published file").unwrap();
+        check_chat_download_in(cache.path(), verified.path(), &source).unwrap();
+        assert!(llamacpp_verify::warning_for(&path).is_none());
+
+        // A raw spec pins nothing, so there is nothing to judge.
+        let raw = ModelSource::huggingface("ggml-org/Qwen3.8-27B-GGUF:Q4_K_M");
+        check_chat_download_in(cache.path(), verified.path(), &raw).unwrap();
+    }
+
+    /// `wait_ready` hands no one a server whose download does not match its
+    /// pin: it hashes the file once the server answers, and stops the server
+    /// on a mismatch, so the first session never runs on it. Until the check
+    /// is done the status says Starting, not Ready.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wait_ready_stops_a_server_whose_download_does_not_match_its_pin() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("models");
+        let binary = tmp.path().join("llama-server");
+        std::fs::write(&binary, b"").unwrap();
+        let _env = crate::test_sandbox::relocate_path_root_and(
+            tmp.path().to_str().unwrap(),
+            [
+                ("OLLAMA_MODELS", cache.to_str()),
+                ("BIOROUTER_LLAMACPP_BIN", binary.to_str()),
+            ],
+        );
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/health"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        let port = server.address().port();
+        let spec = "ggml-org/Qwen3.8-27B-GGUF:Q4_K_M";
+        let file = downloaded_qwen(&cache, b"GGUF a tampered upload");
+        let source = pinned_source(&file, &sha256_of(b"GGUF the published file"));
+        let downloading = |sidecar: LlamaSidecar| {
+            let source = source.clone();
+            async move {
+                {
+                    let mut inner = sidecar.inner.lock().await;
+                    inner.model_source = Some(source);
+                    inner.launch_source = Some(hf(spec));
+                }
+                sidecar
+            }
         };
-        assert!(cached_file_matches(&path, &expected(8)));
-        assert!(!cached_file_matches(&path, &expected(9)));
+
+        let sidecar = downloading(serving_sidecar("qwen3.8-27b", port, 1).await).await;
+        let status = sidecar.status().await;
+        assert_eq!(status.state, SidecarState::Starting);
+        assert_eq!(status.detail.as_deref(), Some(CHECKING_DOWNLOAD));
+        set_current_api_key(Some("this launch's key".to_string()));
+        let error = sidecar
+            .wait_ready(Duration::from_secs(30))
+            .await
+            .expect_err("a download that does not match its pin is never served");
+        assert!(error.to_string().contains("Download again"), "{error}");
+        {
+            let inner = sidecar.inner.lock().await;
+            assert!(inner.child.is_none(), "the server was stopped");
+            assert_eq!(
+                inner.last_error.as_deref(),
+                Some(error.to_string().as_str())
+            );
+        }
+        assert!(current_api_key().is_none());
+
+        // The published file: served, and Ready from then on.
+        std::fs::write(&file, b"GGUF the published file").unwrap();
+        let sidecar = downloading(serving_sidecar("qwen3.8-27b", port, 1).await).await;
+        assert_eq!(
+            sidecar.wait_ready(Duration::from_secs(30)).await.unwrap(),
+            port
+        );
+        assert!(sidecar.inner.lock().await.download_checked);
+        assert_eq!(sidecar.status().await.state, SidecarState::Ready);
     }
 
     #[test]
@@ -4249,6 +4724,73 @@ mod tests {
         assert!(live_pid.exists());
     }
 
+    #[test]
+    fn orphan_reaping_finds_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut exited = std::process::Command::new(if cfg!(windows) { "cmd" } else { "true" });
+        if cfg!(windows) {
+            exited.args(["/C", "exit"]);
+        }
+        let mut exited = exited.spawn().unwrap();
+        let dead = exited.id();
+        exited.wait().unwrap();
+        let live = std::process::id();
+
+        let mut dead_files = Vec::new();
+        let mut live_files = Vec::new();
+        for kind in [SidecarKind::Chat, SidecarKind::Decision] {
+            for (parent, files) in [(dead, &mut dead_files), (live, &mut live_files)] {
+                let pidfile = tmp.path().join(kind.pidfile_name(parent));
+                let key = tmp.path().join(kind.key_file_name(parent));
+                // The recorded children are long gone, so nothing is killed.
+                std::fs::write(&pidfile, dead.to_string()).unwrap();
+                std::fs::write(&key, "k").unwrap();
+                files.push(pidfile);
+                files.push(key);
+            }
+        }
+        assert!(!reap_orphans_in(tmp.path()));
+        for file in &dead_files {
+            assert!(!file.exists(), "{} was left behind", file.display());
+        }
+        for file in &live_files {
+            assert!(
+                file.exists(),
+                "{} of a live parent was removed",
+                file.display()
+            );
+        }
+    }
+
+    #[test]
+    fn the_two_instances_have_separate_ports_keys_and_pidfiles() {
+        let chat = SidecarKind::Chat;
+        let decision = SidecarKind::Decision;
+        assert_eq!(chat.default_port(), LLAMACPP_DEFAULT_PORT);
+        assert_eq!(decision.default_port(), LLAMACPP_DECISION_PORT);
+        assert_ne!(chat.default_port(), decision.default_port());
+        assert_eq!(chat.pidfile_name(42), "42.pid");
+        assert_eq!(decision.pidfile_name(42), "42.decision.pid");
+        assert_eq!(chat.key_file_name(42), "42.key");
+        assert_eq!(decision.key_file_name(42), "42.decision.key");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let chat_key = write_api_key_file_for_in(tmp.path(), chat, "chat-key").unwrap();
+        let decision_key = write_api_key_file_for_in(tmp.path(), decision, "decision-key").unwrap();
+        assert_ne!(chat_key, decision_key);
+        assert_eq!(
+            std::fs::read_to_string(&chat_key).unwrap().trim(),
+            "chat-key"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&decision_key).unwrap().trim(),
+            "decision-key"
+        );
+        for name in [chat.pidfile_name(7), decision.key_file_name(7)] {
+            assert_eq!(run_file_parent(&tmp.path().join(name)), Some(7));
+        }
+    }
+
     #[tokio::test]
     async fn finish_log_tasks_waits_for_pending_output() {
         let tail = Arc::new(StdMutex::new(VecDeque::new()));
@@ -4297,6 +4839,7 @@ mod tests {
                 automatic_context_size: false,
                 partial_download_restart_attempted: false,
                 warmed_model: None,
+                download_checked: false,
                 restarting: false,
                 request_slots: Arc::new(tokio::sync::Semaphore::new(LLAMACPP_DEFAULT_PARALLEL)),
             }),

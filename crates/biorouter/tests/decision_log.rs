@@ -74,6 +74,7 @@ impl DecisionModel for FakeChecker {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: vec![DecisionKindTag::Binary],
             max_questions: 64,
             context_tokens: 8_192,
@@ -225,6 +226,7 @@ async fn a_batch_is_one_row_per_chunk_and_every_reader_aggregates_it() {
             Some(&monitor),
             None,
             &DecisionRequest {
+                images: Vec::new(),
                 questions: has_ms(),
                 context: DecisionContext::Text("the agent is on the login page".into()),
             },
@@ -407,6 +409,7 @@ async fn a_schema_20_store_upgrades_and_keeps_its_chats() {
             )),
             None,
             &DecisionRequest {
+                images: Vec::new(),
                 questions: has_ms(),
                 context: DecisionContext::Text("MS".into()),
             },
@@ -536,6 +539,7 @@ async fn a_malformed_system_one_answer_is_counted_in_usage() {
             )),
             Some(&DecisionModelRef::new("baseten_decision", JOEY)),
             &DecisionRequest {
+                images: Vec::new(),
                 questions: has_ms(),
                 context: DecisionContext::Text("SYNTHETIC NOTE: RRMS since 2019.".into()),
             },
@@ -644,6 +648,7 @@ impl DecisionModel for Billed {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: vec![DecisionKindTag::Binary],
             max_questions: 64,
             context_tokens: 16_384,
@@ -740,6 +745,7 @@ async fn a_caller_stopped_while_its_answer_is_stored_still_logs_and_bills_it_onc
         let session = DecisionSession::new(&id, SessionClassification::Public, true);
         let joey = DecisionModelRef::new("baseten_decision", JOEY);
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: has_ms(),
             context: DecisionContext::Text("SYNTHETIC NOTE: RRMS since 2019.".into()),
         };

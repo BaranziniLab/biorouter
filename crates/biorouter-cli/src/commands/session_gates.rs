@@ -1611,6 +1611,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: vec![DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 8_192,
@@ -1889,6 +1890,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: vec![DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 4_096,

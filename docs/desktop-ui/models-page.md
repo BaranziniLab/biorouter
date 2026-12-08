@@ -4,8 +4,7 @@
 > opens it, its four sections, the status chip and check every row shares, Check all, the provider
 > dialog's check before a save, what a chat's check shows, what stayed in Settings' Models tab, and
 > the guard that keeps every sentence pointing at the page.
-> **Status:** Current (models page design PRs 2, 4 and 5). The local Clef decision models (PR 6)
-> are not built yet.
+> **Status:** Current (models page design PRs 2, 4, 5 and 6).
 > **Audience:** contributors working on the desktop renderer, the provider catalog or the model
 > check routes.
 
@@ -31,8 +30,8 @@ Each section is a `SettingSection` over rows that read apart by air and the hove
 | Section | What it holds | Component |
 |---|---|---|
 | **In use** | New chats (the default model), Default worker model and Crew task model, each with **Change…** | `InUseSection.tsx`, which mounts the rows moved from Settings unchanged |
-| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory` | `ChatModelsSection.tsx` |
-| **Decision models** | One row per installed decision model, **Install…** (which opens `DecisionModelInstall` in place) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
+| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory`, where a model file that does not match the published one says so and offers **Download again** | `ChatModelsSection.tsx` |
+| **Decision models** | One row per installed decision model, and a row for each Clef model on Llama Server whether or not it is downloaded (**Download** naming its size and its fit for this computer when it is not; "Reads images" and a `⋯` menu with **Delete**, plus **Download again** when its files do not match the published ones, when it is), **Install…** (which opens `DecisionModelInstall` in place, with the Clef downloads) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
 | **Speech models** | `SpeechModelSection` with its link to the Dictionary page; each installed model's row carries its chip and **Check** (the section's `rowSlot`), and a model that is not installed has **Install** in their place | `settings/models/SpeechModelSection.tsx` |
 
 Decision models are counted toward a chat's tier (DR-33), so which ones a chat uses stays in that
@@ -250,7 +249,6 @@ daemon waits on it, one fixed line once read back. Ollama models download throug
 
 - **Fix…, Details… and Sign in…** are reached through the chip's card (its fix and Check again),
   not as separate row buttons.
-- **Clef 27B and Clef-Flash 9B** rows in Decision models are PR 6.
 
 ## Files
 
