@@ -8,8 +8,9 @@
 > `biorouter web` may still open, when a decision model may make a chat public there, what app
 > pages on the served origin may do with a microphone grant, how the person on the page
 > updates it, who in the page reads the dictation history, who may act on skill updates (SD-21),
-> and who may check the host's models (SD-22). Each record states the ruling, the alternatives it
-> displaced, and the consequence a future change would have to accept.
+> who may check the host's models (SD-22), and who may report a window's settings (SD-23). Each
+> record states the ruling, the alternatives it displaced, and the consequence a future change
+> would have to accept.
 > **Status:** Current.
 > **Audience:** developers working on the daemon, the CLI, or release packaging; agents making
 > changes anywhere near the serving path.
@@ -1571,8 +1572,9 @@ custom-provider routes, and `POST /privacy/disclosure/ack`. The page asks
 when the answer is no, gives one sentence saying why. Every other control that needs a person
 (approvals, declassify, reset, the privacy master switch, usage limits, steering) still asks the
 desktop's proof, so SD-8 and SD-11 stand as they were. SD-19 (updating `serve`), SD-20 (the
-dictation history), SD-21 (skill updates) and SD-22 (model checks) are the later records that admit
-the same person somewhere else; each names exactly what it admits.
+dictation history), SD-21 (skill updates), SD-22 (model checks) and SD-23 (a window's settings
+report) are the later records that admit the same person somewhere else; each names exactly what it
+admits.
 
 **What follows the person's choice.**
 
@@ -1972,6 +1974,80 @@ action digest and the served operator are process-global `OnceLock`s.
 
 ---
 
+## SD-23: The person in the served page reports its window's settings, and an agent still cannot
+
+**Proposed (2026-12-08), awaiting the owner's ratification**, with the window channel of the
+settings a chat can change ([settings reference](../configuration/settings-reference.md)). Some
+of those settings live in a window (appearance, text size, the sidebar, the chat list's view) or
+in the desktop app's main process (the menu bar and dock icons, keeping the computer awake, spell
+check, dictation into other apps), where the daemon cannot write them. The daemon publishes such a
+change on the catalog feed with its value and waits; every open window applies it through the
+owner's own function and answers on `PUT /settings/client-state` with what it applied (and the
+value before), what it skipped and why, and a snapshot of the values it may report, which is what a
+chat's read of those settings answers from. SD-18 says the served person is admitted on no other
+route without a new record, so this is that record for the report.
+
+**What it admits, and nothing more.**
+
+- *The report.* On a daemon that holds no user action key and whose launcher never meant to hand it
+  one, the person in the served page (`auth::served_person_present`: the served document's
+  `HttpOnly` cookie and Fetch Metadata saying that page's own script sent the request, the signals
+  SD-18 to SD-22 read) may send its window's report, as a request with the user action proof does on
+  the desktop's daemon. The route then files the report as a browser page's whatever surface it
+  names, so it never speaks for the desktop's main process: a served page's snapshot of a main-owned
+  value is dropped, and its answer to a main-owned change counts for nothing.
+- *A chat's change, only within the chat's reach.* An answer to a change issued for one chat (the
+  chat's reasoning effort) counts only when the caller reaches that chat (`usage_limit::reach_chat`,
+  the `session_reach` decision every chat-naming route asks). A page stating a public model cannot
+  answer a private chat's change; its answer is dropped, the change ends "No Biorouter window
+  answered", nothing is journaled, and the rest of the report still lands.
+- *What a report may carry.* A snapshot never names a sensitive value, a setting only the person
+  changes, a held setting or one chat's setting; the route refuses such a report (400) before it
+  reads a chat. An answer counts only for a change this daemon issued and still waits on, and every
+  value is checked against the registry.
+
+A caller holding only the daemon secret, which is what a chat's model that recovered it from the
+environment has, is refused (403) and changes nothing: it can neither answer a waiting change, which
+would journal a change no window made, nor alter what a read of a window's setting reports. The
+change feed holds the other half: a chat-scoped settings change is shown on `GET /catalog/changes`
+only to a caller that may list that chat (`HttpCaller::lists_session`), and a withheld change never
+answers a poll early.
+
+**Why.** Without this record a `serve` host's page would apply a chat's change to its appearance or
+text size and could never say so, so every such change would end "No Biorouter window answered",
+and a chat's read of those settings would find no window open.
+
+**Displaced alternatives.**
+
+- *Admit every holder of the secret on a keyless daemon.* Rejected: a chat's model holds
+  `developer__shell` and recovers the secret with `ps eww`; it could then answer the chat's own
+  change as applied, or report a value the person never chose.
+- *Treat a served page as a desktop window.* Rejected: a browser has no main process, so a served
+  page that answered a main-owned change would say the desktop's menu bar moved when nothing did.
+- *Leave window settings off on `serve`.* Rejected: appearance, text size and the sidebar are the
+  same controls in the served page, and a chat there should change them as it does on the desktop.
+
+**Consequences to accept.**
+
+- As for SD-18 to SD-22, the cookie and the Fetch Metadata are not a proof of a person against
+  something that reads the daemon's environment; the owner's ruling of 2026-09-29 applies. Such a
+  forger could answer a waiting change as applied, so the journal would record a change no window
+  made; it still changes no setting.
+- A `--no-token` daemon cannot tell its page from any other local caller, so no page there reports:
+  a chat's change to a window setting ends "No Biorouter window answered".
+- Every browser that opens the printed address is the person (SD-9 and SD-10): each open page
+  answers, and the first that applied a change answers it.
+
+Implemented in `crates/biorouter-server/src/routes/settings.rs` (`put_client_state`,
+`report_surface`, `within_reach`), `crates/biorouter/src/settings/window.rs` (`WindowChannel`,
+`check_report`) and `routes/catalog.rs` (the change feed's filter). Pinned by
+`crates/biorouter-server/tests/settings_client_state_no_user_key.rs`, its own binary because the
+user action digest and the served operator are process-global `OnceLock`s, and by
+`the_served_person_is_admitted_only_where_a_record_says` in
+`crates/biorouter/tests/privacy_guard_wiring.rs`.
+
+---
+
 ## Related documentation
 
 - [Model setup](../providers/model-setup.md): the Models page and the checks SD-22 serves.
@@ -1980,5 +2056,7 @@ action digest and the served operator are process-global `OnceLock`s.
 - [Privacy tiers](../security/privacy-tiers.md) — the classification system SD-1 protects.
 - [Dictation history](../dictation/history.md): the store and the rules SD-20 serves.
 - [Automatic updates for BAAM skills](../extensions/skill-updates.md): the routes SD-21 gates.
+- [Settings reference](../configuration/settings-reference.md): every setting a chat can read,
+  including the window and main settings whose report SD-23 admits.
 - [Environment variables](../configuration/environment-variables.md) — the settings the daemon
   and the command read.

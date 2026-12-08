@@ -665,8 +665,9 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // this the `models` extension offers neither.
     crate::routes::models_tools::install(app_state.clone());
     // Agent settings S3: the settings host chats and the tool row's Undo share. It offers no
-    // tool by itself; the settings capability calls it.
-    crate::routes::settings_tools::install(app_state.clone());
+    // tool by itself; the settings capability calls it. S4: its windows are the desktop app's
+    // (with main) unless this daemon serves the browser interface.
+    crate::routes::settings_tools::install(app_state.clone(), settings.serve_ui.is_none());
     crate::workspace::services::restore_job_watches(app_state.clone()).await;
 
     let cors = CorsLayer::new()

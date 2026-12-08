@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useOpenChatForSettings } from '../settings/windowOwners';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { SearchView } from './conversation/SearchView';
 import ProgressiveMessageList from './ProgressiveMessageList';
@@ -3726,6 +3727,9 @@ export default function BaseChat(props: BaseChatProps) {
   // same remount a tab switch makes: the stream's `loadSession` runs on mount,
   // clears the error and fetches the session afresh.
   const [loadAttempt, setLoadAttempt] = useState(0);
+  // A chat's change to its own effort is applied only by a window where the chat is open
+  // (agent-settings S4, `settings/appliers.ts`).
+  useOpenChatForSettings(props.sessionId);
   return (
     <BaseChatContent
       key={loadAttempt}

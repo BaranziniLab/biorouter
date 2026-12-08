@@ -63,7 +63,7 @@ fn install_the_desktop_key() {
 async fn daemon() -> Arc<AppState> {
     install_the_desktop_key();
     let state = AppState::new().await.unwrap();
-    biorouter_server::routes::settings_tools::install(state.clone());
+    biorouter_server::routes::settings_tools::install(state.clone(), true);
     state
 }
 

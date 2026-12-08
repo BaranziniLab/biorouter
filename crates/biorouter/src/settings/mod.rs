@@ -14,7 +14,8 @@
 //! configuration write passes (which the configuration routes and a chat's write all ask),
 //! [`appliers`] write through each owner's own function, [`records`] reaches the two privacy
 //! records through theirs, [`journal`] records what a chat changed for Undo, and [`host`] runs
-//! one call end to end. [`watch`] tells an open window when `config.yaml` moved under it.
+//! one call end to end. [`watch`] tells an open window when `config.yaml` moved under it, and
+//! [`window`] delivers the settings the app's windows and the desktop's main process own.
 //!
 //! Reference: `docs/configuration/settings-reference.md` (generated). The classification table
 //! that does not read the JSON is `golden_tiers_tests`, a test module.
@@ -33,6 +34,7 @@ pub mod search;
 pub mod standing;
 pub mod unregistered;
 pub mod watch;
+pub mod window;
 pub mod write_gate;
 
 #[cfg(test)]

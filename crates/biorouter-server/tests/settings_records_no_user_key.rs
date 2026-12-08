@@ -41,7 +41,7 @@ const NO_CARD_HERE: &str = "can't be shown here";
 async fn daemon() -> Arc<AppState> {
     biorouter::pending_user_action::set_user_proof_available(false);
     let state = AppState::new().await.unwrap();
-    biorouter_server::routes::settings_tools::install(state.clone());
+    biorouter_server::routes::settings_tools::install(state.clone(), true);
     state
 }
 

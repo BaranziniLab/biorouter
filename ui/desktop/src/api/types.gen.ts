@@ -358,6 +358,21 @@ export type Answer = {
     type: 'score';
 };
 
+/**
+ * A change a window applied.
+ */
+export type AppliedChange = {
+    /**
+     * What it holds now, read back after the owner's function ran.
+     */
+    after: unknown;
+    /**
+     * What the window held before it applied the change.
+     */
+    before: unknown;
+    changeId: string;
+};
+
 export type ApplySkillUpdatesRequest = {
     /**
      * Install folder names; empty applies every waiting item.
@@ -1165,6 +1180,32 @@ export type ChunkOutcome = {
 export type ClaimSkillNoticesRequest = {
     surface: NoticeSurface;
 };
+
+/**
+ * One window's report (`PUT /settings/client-state`). It names no chat: a chat-scoped change's
+ * chat is the one the daemon recorded when it issued the change id.
+ */
+export type ClientState = {
+    applied?: Array<AppliedChange>;
+    /**
+     * The window's own id for this run, kept in memory only.
+     */
+    clientId: string;
+    skipped?: Array<SkippedChange>;
+    /**
+     * The window's window-owned and main-owned values by registry id. Never a sensitive,
+     * person-only, held or chat-scoped entry.
+     */
+    snapshot?: {
+        [key: string]: unknown;
+    };
+    surface: ClientSurface;
+};
+
+/**
+ * Which surface a window runs in.
+ */
+export type ClientSurface = 'desktop' | 'served';
 
 export type ClusterMode = 'public' | 'private';
 
@@ -9752,6 +9793,23 @@ export type SkillUpdatesOverview = {
      * `embedded`.
      */
     source?: string | null;
+};
+
+/**
+ * Why a window did not apply a change.
+ */
+export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused' | 'already';
+
+/**
+ * A change a window did not apply.
+ */
+export type SkippedChange = {
+    changeId: string;
+    /**
+     * For [`SkipReason::Moved`], the value the window holds.
+     */
+    now?: unknown;
+    reason: SkipReason;
 };
 
 export type SlashCommand = {
@@ -20440,6 +20498,41 @@ export type UpdateSessionUserWorkflowValuesResponses = {
 };
 
 export type UpdateSessionUserWorkflowValuesResponse2 = UpdateSessionUserWorkflowValuesResponses[keyof UpdateSessionUserWorkflowValuesResponses];
+
+export type PutClientStateData = {
+    body: ClientState;
+    path?: never;
+    query?: never;
+    url: '/settings/client-state';
+};
+
+export type PutClientStateErrors = {
+    /**
+     * Not a window report, or a snapshot naming a setting a window may not report (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * This daemon has no window channel (plain text)
+     */
+    503: unknown;
+};
+
+export type PutClientStateResponses = {
+    /**
+     * The report was taken (an answer refused by a chat's reach, or for a change no longer waiting, counts for nothing)
+     */
+    204: void;
+};
+
+export type PutClientStateResponse = PutClientStateResponses[keyof PutClientStateResponses];
 
 export type SkillCatalogHandlerData = {
     body?: never;

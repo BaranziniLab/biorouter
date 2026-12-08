@@ -96,7 +96,7 @@ async fn a_keyless_page_makes_only_the_reverses_the_chat_could_make_itself() {
     // As `biorouterd agent` publishes it at startup when it was handed no key.
     biorouter::pending_user_action::set_user_proof_available(false);
     let state = AppState::new().await.unwrap();
-    biorouter_server::routes::settings_tools::install(state.clone());
+    biorouter_server::routes::settings_tools::install(state.clone(), true);
     let mine = chat(&state).await;
     let tabs_before = shown("general.never_open_tabs");
 

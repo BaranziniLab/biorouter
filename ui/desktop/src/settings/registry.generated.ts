@@ -3344,6 +3344,259 @@ export type MainSettingId =
   | 'dictation.fn_other_apps'
   | 'dictation.type_into_front_app';
 
+/** A window-owned or main-owned value's type, as a window checks it before applying a delta. */
+export type WindowValueType =
+  | { kind: 'enum'; values: readonly string[] }
+  | { kind: 'bool' }
+  | { kind: 'int'; min: number; max: number }
+  | { kind: 'text'; pattern: string }
+  | { kind: 'shortcut' };
+
+/** What a window checks before it applies a delta, and whether it reports the value. */
+export interface WindowSettingSpec {
+  type: WindowValueType | null;
+  scope: 'machine' | 'app_window' | 'chat';
+  /** Never applied from a delta: not settable yet (`held`), or only the person sets it. */
+  refuse?: 'held' | 'person';
+  /** A window reports it in its snapshot (the daemon refuses a snapshot naming anything else). */
+  reportable: boolean;
+}
+
+export const WINDOW_SETTINGS: Readonly<
+  Record<AppWindowSettingId | MainSettingId, WindowSettingSpec>
+> = {
+  'appearance.theme': {
+    type: {
+      kind: 'enum',
+      values: ['light', 'dark', 'system'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'appearance.palette': {
+    type: {
+      kind: 'enum',
+      values: ['parchment', 'alma-mater', 'roche-limit'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'appearance.text_size': {
+    type: {
+      kind: 'enum',
+      values: ['small', 'standard', 'large'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.sidebar_width': {
+    type: {
+      kind: 'int',
+      min: 216,
+      max: 360,
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.sidebar_open': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.chat_list_group': {
+    type: {
+      kind: 'enum',
+      values: ['date', 'folder', 'none'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.chat_list_sort': {
+    type: {
+      kind: 'enum',
+      values: ['activity', 'created', 'name'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.summary_panel': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.home_usage_range': {
+    type: {
+      kind: 'enum',
+      values: ['1y', '30d', '7d'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'display.tool_call_details': {
+    type: {
+      kind: 'enum',
+      values: ['detailed', 'concise'],
+    },
+    scope: 'app_window',
+    refuse: 'held',
+    reportable: false,
+  },
+  'display.open_links_in': {
+    type: {
+      kind: 'enum',
+      values: ['biorouter', 'default'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'display.show_costs': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.microphone': {
+    type: {
+      kind: 'text',
+      pattern: '^(default|[A-Za-z0-9+/=_-]{8,128})$',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.noise_reduction': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.floating_button': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'this_chat.effort': {
+    type: {
+      kind: 'enum',
+      values: ['quick', 'normal', 'deep'],
+    },
+    scope: 'chat',
+    reportable: false,
+  },
+  'display.spellcheck': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.menu_bar_icon': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.dock_icon': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.prevent_sleep': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.external_server': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_url': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_secret': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_user_action': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'dictation.anywhere': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.shortcut': {
+    type: {
+      kind: 'shortcut',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_key': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.key': {
+    type: {
+      kind: 'enum',
+      values: ['automatic', 'fn', 'modifier'],
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_modifier': {
+    type: {
+      kind: 'enum',
+      values: ['option', 'control', 'shift'],
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_other_apps': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.type_into_front_app': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+};
+
 export function isSettingId(value: string): value is SettingId {
   return Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, value);
 }

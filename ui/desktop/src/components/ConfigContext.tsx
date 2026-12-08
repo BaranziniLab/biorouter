@@ -27,6 +27,12 @@ import {
 } from '../utils/catalogSubscription';
 import type { CatalogDelta, SettingDelta } from '../api';
 import { handleSettingDeltas } from '../settings/useSettingValue';
+import { applyWindowDeltas } from '../settings/appliers';
+import {
+  noteWindowSnapshotDue,
+  reportWindowAnswers,
+  startWindowSnapshots,
+} from '../settings/clientState';
 import { toastService } from '../toasts';
 import {
   PRIVACY_TIERS_KEY,
@@ -213,15 +219,20 @@ function onModelChanges(rereadConfig: () => Promise<void>): void {
 
 /**
  * Settings moved. A daemon-owned delta re-reads the config, forgets what this window last heard
- * and tells the open rows (`useSettingValue`). Window-owned and main-owned deltas are applied by
- * the window applier, not here.
+ * and tells the open rows (`useSettingValue`). A window-owned or main-owned delta carries its
+ * value, and this window applies it through the owner's function and answers the daemon
+ * (`settings/appliers.ts`, agent-settings S4).
  */
 function onSettingChanges(
   settings: readonly SettingDelta[],
-  rereadConfig: () => Promise<void>
+  rereadConfig: () => Promise<void>,
+  clock: { serverNowMs?: number; receivedAt: number }
 ): void {
   handleSettingDeltas(settings, { rereadConfig }).catch((error: unknown) =>
     console.warn('A setting changed, but this window could not catch up:', error)
+  );
+  applyWindowDeltas(settings, { ...clock, report: reportWindowAnswers }).catch((error: unknown) =>
+    console.warn('A setting changed, but this window could not apply it:', error)
   );
 }
 
@@ -689,15 +700,27 @@ export const ConfigProvider: React.FC<ConfigProviderProps> = ({ children }) => {
       if (parts.extensions) onExtensionChanges(delta, refreshExtensions, rereadConfig);
       if (parts.skills) onSkillChanges(rereadConfig);
       if (parts.models) onModelChanges(rereadConfig);
-      if (parts.settings.length > 0) onSettingChanges(parts.settings, rereadConfig);
+      if (parts.settings.length > 0) {
+        onSettingChanges(parts.settings, rereadConfig, {
+          serverNowMs: delta.serverNowMs,
+          receivedAt: performance.now(),
+        });
+      }
     };
   }, [forgetConfigReads, refreshExtensions, reloadConfigAfterWrite]);
 
   useEffect(() => {
-    return subscribeToCatalog({ onChange: (delta) => onCatalogChangeRef.current(delta) });
+    return subscribeToCatalog({
+      onChange: (delta) => onCatalogChangeRef.current(delta),
+      onPoll: noteWindowSnapshotDue,
+    });
     // Mount-once, deliberately. See `onCatalogChangeRef` above: a re-subscribe
     // resets the cursor to zero, and a zero cursor is answered without parking.
   }, []);
+
+  // This window's settings snapshot (agent-settings S4): at start, on a storage change, on focus,
+  // and on each poll above once the last report is twenty seconds old.
+  useEffect(() => startWindowSnapshots(), []);
 
   // Another window wrote the app's model selection. Its listeners here re-read the pair at
   // once, so the answers this window reuses are dropped before any of them runs.

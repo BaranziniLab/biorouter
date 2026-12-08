@@ -143,7 +143,7 @@ async fn change(chat: &str, id: &str, value: Value) -> String {
 async fn only_the_persons_click_undoes_and_only_in_its_own_chat() {
     install_the_desktop_key();
     let state = AppState::new().await.unwrap();
-    biorouter_server::routes::settings_tools::install(state.clone());
+    biorouter_server::routes::settings_tools::install(state.clone(), true);
     let mine = chat(&state).await;
     let theirs = chat(&state).await;
     let before = shown("approvals.max_turns");
@@ -197,7 +197,7 @@ async fn only_the_persons_click_undoes_and_only_in_its_own_chat() {
 async fn the_click_is_the_approval_for_a_loosening_reverse() {
     install_the_desktop_key();
     let state = AppState::new().await.unwrap();
-    biorouter_server::routes::settings_tools::install(state.clone());
+    biorouter_server::routes::settings_tools::install(state.clone(), true);
     let mine = chat(&state).await;
     let before = shown("approvals.mode");
 

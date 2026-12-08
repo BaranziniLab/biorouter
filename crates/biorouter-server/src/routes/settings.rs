@@ -11,20 +11,32 @@
 //!
 //! After an Undo the route appends a note to the chat ("Undone: Approval mode is back to
 //! Manual"), when no turn is running, so the model does not set it again.
+//!
+//! `PUT /settings/client-state` is how a window answers the settings the daemon delivered to
+//! it (S4, [`WindowChannel`]): what it applied, what it skipped and why, and a snapshot of its
+//! window-owned and main-owned values. It asks the person's proof (on a keyless `biorouter
+//! serve`, the person in the served page: SD-23), so a caller holding only the secret, such as
+//! a public chat's shell, can neither answer a change nor change what a chat reads back. An
+//! answer to a chat-scoped change also asks that chat's reach, the gate every chat-naming route
+//! asks; an answer refused there is dropped and the rest of the report lands.
 
 use std::sync::Arc;
 
+use std::collections::HashMap;
+
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{post, put};
 use axum::{Json, Router};
 use biorouter::catalog::CatalogEvents;
 use biorouter::conversation::message::Message;
 use biorouter::settings::host::{self, UndoBy};
 use biorouter::settings::journal::is_change_id;
 use biorouter::settings::standing::PersonApproved;
-use biorouter_server::auth::{user_action_proof, UserActionProof};
+use biorouter::settings::window::{self, ClientState, ClientSurface, WindowChannel};
+use biorouter_server::auth::{served_person_present, user_action_proof, UserActionProof};
 use serde::Serialize;
 use utoipa::ToSchema;
 
@@ -38,6 +50,11 @@ pub const UNDO_NEEDS_USER: &str =
     "Undo is the person's own click in the Biorouter app; nothing changed.";
 /// Said when this daemon has no settings host.
 pub const NO_HOST: &str = "Settings changes are not available here.";
+/// Said to a window report without the person's proof.
+pub const REPORT_NEEDS_USER: &str =
+    "Only a Biorouter window, with the person's proof, reports its settings; nothing changed.";
+/// Said to a body that is not a window report (an unknown field, a chat id, a wrong shape).
+pub const NOT_A_REPORT: &str = "That is not a window's settings report.";
 
 /// What an Undo did.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -134,12 +151,124 @@ pub async fn undo_setting_change(
     .into_response()
 }
 
+/// How a window report is admitted: the person's proof, or on a keyless `biorouter serve`
+/// whose launcher promised no key, the person in the served page (SD-23), whose report then
+/// speaks for a browser page whatever surface it names. `None` refuses it. A desktop daemon
+/// whose key did not arrive gains nothing.
+fn report_surface(headers: &HeaderMap, expected_key: bool) -> Option<Option<ClientSurface>> {
+    match user_action_proof(headers) {
+        UserActionProof::Proven => Some(None),
+        UserActionProof::NoKeyInstalled if !expected_key && served_person_present(headers) => {
+            Some(Some(ClientSurface::Served))
+        }
+        UserActionProof::NoKeyInstalled | UserActionProof::Unproven => None,
+    }
+}
+
+/// Keep the answers of `report` whose chat-scoped change this caller reaches; an answer to a
+/// change that is not chat-scoped, or no longer waits, passes untouched (the channel ignores
+/// one it does not wait on).
+async fn within_reach(
+    state: &AppState,
+    windows: &WindowChannel,
+    headers: &HeaderMap,
+    report: &mut ClientState,
+) {
+    let mut reached: HashMap<String, bool> = HashMap::new();
+    let mut applied = Vec::with_capacity(report.applied.len());
+    for answer in std::mem::take(&mut report.applied) {
+        if reaches(state, windows, headers, &mut reached, &answer.change_id).await {
+            applied.push(answer);
+        }
+    }
+    let mut skipped = Vec::with_capacity(report.skipped.len());
+    for answer in std::mem::take(&mut report.skipped) {
+        if reaches(state, windows, headers, &mut reached, &answer.change_id).await {
+            skipped.push(answer);
+        }
+    }
+    report.applied = applied;
+    report.skipped = skipped;
+}
+
+/// Whether the caller reaches the chat `change_id` was issued for (asked once per chat), or
+/// the change is not chat-scoped.
+async fn reaches(
+    state: &AppState,
+    windows: &WindowChannel,
+    headers: &HeaderMap,
+    reached: &mut HashMap<String, bool>,
+    change_id: &str,
+) -> bool {
+    let Some(chat) = windows.chat_of(change_id) else {
+        return true;
+    };
+    if let Some(known) = reached.get(&chat) {
+        return *known;
+    }
+    let ok = reach_chat(state, &chat, headers).await.is_ok();
+    reached.insert(chat, ok);
+    ok
+}
+
+#[utoipa::path(
+    put,
+    path = "/settings/client-state",
+    tag = "Settings",
+    request_body = ClientState,
+    responses(
+        (status = 204, description = "The report was taken (an answer refused by a chat's \
+                                      reach, or for a change no longer waiting, counts for \
+                                      nothing)"),
+        (status = 400, description = "Not a window report, or a snapshot naming a setting a \
+                                      window may not report (plain text)"),
+        (status = 401, description = "Unauthorized - Invalid or missing API key"),
+        (status = 403, description = "Refused: the request does not carry the person's proof \
+                                      (plain text)"),
+        (status = 503, description = "This daemon has no window channel (plain text)")
+    ),
+    security(("api_key" = []))
+)]
+pub async fn put_client_state(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some(surface) = report_surface(
+        &headers,
+        biorouter_server::launch::expected_a_user_action_key(),
+    ) else {
+        return plain(StatusCode::FORBIDDEN, REPORT_NEEDS_USER);
+    };
+    let Ok(mut report) = serde_json::from_slice::<ClientState>(&body) else {
+        return plain(StatusCode::BAD_REQUEST, NOT_A_REPORT);
+    };
+    if let Some(surface) = surface {
+        report.surface = surface;
+    }
+    if let Err(sentence) = window::check_report(&report) {
+        return plain(StatusCode::BAD_REQUEST, sentence);
+    }
+    let Some(settings) = host::get() else {
+        return plain(StatusCode::SERVICE_UNAVAILABLE, NO_HOST);
+    };
+    let Some(windows) = settings.windows() else {
+        return plain(StatusCode::SERVICE_UNAVAILABLE, NO_HOST);
+    };
+    within_reach(&state, windows, &headers, &mut report).await;
+    match windows.accept(report) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(sentence) => plain(StatusCode::BAD_REQUEST, sentence),
+    }
+}
+
 pub fn routes(state: Arc<AppState>) -> Router {
     Router::new()
         .route(
             "/sessions/{session_id}/settings/changes/{change_id}/undo",
             post(undo_setting_change),
         )
+        .route("/settings/client-state", put(put_client_state))
         .with_state(state)
 }
 

@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 import type { SummaryRailPreference } from './yieldLadder';
 
 /**
@@ -102,6 +103,7 @@ export function setSummaryRailPreference(value: SummaryRailPreference): void {
   current = value;
   writeSummaryRailPreference(value);
   emit();
+  noteWindowSettingChanged();
 }
 
 /** The viewer's preference and its setter, shared by every mounted chat. */
