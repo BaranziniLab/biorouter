@@ -193,6 +193,14 @@ pub trait DecisionModelSource: Send + Sync {
     async fn unavailable_hint(&self) -> Option<String> {
         None
     }
+
+    /// How a person gets a decision model on this computer, as the no-model
+    /// refusals say it. It starts with [`super::INSTALL_ADVICE`]; the
+    /// production source adds the Clef models where a llama-server binary is
+    /// part of this install, as the Models page offers them.
+    async fn install_advice(&self) -> String {
+        super::INSTALL_ADVICE.to_string()
+    }
 }
 
 #[cfg(test)]

@@ -792,6 +792,12 @@ impl DecisionModelSource for ConfiguredDecisionModels {
         let base = ollama_base_url().ok()?;
         ollama_unavailable_hint(&base).await
     }
+
+    /// Names the Clef models too where the bundled Llama Server can run them.
+    async fn install_advice(&self) -> String {
+        use super::install::LlamaServerInstalls;
+        super::install::install_advice_for(super::install::BundledLlamaServer.available())
+    }
 }
 
 /// The Baseten entry `wanted` names, by alias or slug. A `decision-models/`

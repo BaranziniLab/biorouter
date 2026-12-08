@@ -607,7 +607,10 @@ which decision models a chat uses, because they count toward the chat's tier (DR
   Clef-Flash 9B" button, whatever Ollama's state, followed by an InfoTip: "About 7.4 GB, runs in
   Llama Server on this computer. Reads images." and the fit for this computer. When the model
   is below its memory minimum or the computer has no GPU, that fit is a visible line under the
-  button instead. While one downloads, the progress line names it, and "Checking Clef-Flash 9B
+  button instead. They are offered only where a llama-server binary is part of this install,
+  as on the Models page. The Install button and the Download buttons share one row that wraps,
+  and the panel's note is never folded behind "Show more", so no offer is hidden (the notice
+  ceiling hid both Clef downloads in the Monitors dialog until December 2026). While one downloads, the progress line names it, and "Checking Clef-Flash 9B
   and starting it…" covers the hash check and the first start. Retry asks for the model the
   person pressed.
 - **An old failure is not shown over an installed model.** A failure is shown only when this panel

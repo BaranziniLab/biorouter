@@ -429,6 +429,45 @@ describe('DecisionModelInstall: the Clef models on Llama Server', () => {
     expect(screen.queryByTestId('decision-install-local')).toBeNull();
   });
 
+  /**
+   * M6-8b: in the Monitors dialog the notice ceiling folded the Clef downloads behind "Show
+   * more", so the panel read as offering tev1:0.8b alone. jsdom lays nothing out, so the
+   * ceiling and the content's height are stated here as the dialog measured them: 68px of
+   * ceiling under a taller panel.
+   */
+  it('keeps every offer in view, in one row, never folded behind Show more', async () => {
+    const computed = window.getComputedStyle;
+    const style = vi.spyOn(window, 'getComputedStyle').mockImplementation((element, pseudo) => {
+      const real = computed(element, pseudo);
+      return new Proxy(real, {
+        get(target, property) {
+          if (property === 'getPropertyValue') {
+            return (name: string) =>
+              name === '--note-max-height' ? '68px' : target.getPropertyValue(name);
+          }
+          const value = Reflect.get(target, property);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+    });
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(180);
+    try {
+      mocks.fetch.mockResolvedValue(read(withClef()));
+      render(<DecisionModelInstall reason="private" pollIntervalMs={5} />);
+      await screen.findByRole('button', { name: 'Download Clef 27B' });
+      expect(screen.queryByRole('button', { name: /Show more/ })).toBeNull();
+      const row = screen.getByTestId('decision-install-offers');
+      expect(within(row).getByRole('button', { name: 'Install tev1:0.8b' })).toBeInTheDocument();
+      expect(
+        within(row).getByRole('button', { name: 'Download Clef-Flash 9B' })
+      ).toBeInTheDocument();
+      expect(within(row).getByRole('button', { name: 'Download Clef 27B' })).toBeInTheDocument();
+    } finally {
+      style.mockRestore();
+      height.mockRestore();
+    }
+  });
+
   it('says it is checking and starting the model while the files are hashed', async () => {
     mocks.fetch.mockResolvedValue(
       read(withClef({ job: job('verifying', { model: 'clef-27b', totalBytes: 1 }) }))

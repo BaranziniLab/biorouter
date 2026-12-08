@@ -2370,7 +2370,13 @@ impl DecisionsClient {
             })
             .collect();
         let private_chat = enforced && session.classification.is_private();
-        let text = render_models(&rows, private_chat);
+        // Read only when there is nothing to list: it is what the text then says.
+        let advice = if rows.is_empty() {
+            self.service.install_advice().await
+        } else {
+            String::new()
+        };
+        let text = render_models(&rows, private_chat, &advice);
         let structured = serde_json::json!({
             "kind": "decision_models",
             "chatPrivate": private_chat,
@@ -2720,14 +2726,13 @@ fn listed_name(row: &ModelRow, rows: &[ModelRow]) -> String {
     }
 }
 
-/// The models as the model reads them: those this chat may use first.
-pub fn render_models(rows: &[ModelRow], private_chat: bool) -> String {
+/// The models as the model reads them: those this chat may use first. With
+/// none, the text is `advice` ([`crate::decision::DecisionService::install_advice`])
+/// as something to ask the user.
+pub fn render_models(rows: &[ModelRow], private_chat: bool, advice: &str) -> String {
     if rows.is_empty() {
         // A download is the person's choice, and no tool installs one.
-        return format!(
-            "No decision model is available. Ask the user to install one: {}",
-            crate::decision::INSTALL_ADVICE
-        );
+        return format!("No decision model is available. Ask the user to install one: {advice}");
     }
     let mut text = if private_chat {
         "This chat is private: only private decision models (ones that run on this computer \
@@ -4108,12 +4113,20 @@ mod tests {
                 .map(|entry| ModelRow::from_entry(entry, None))
                 .collect()
         };
-        let text = render_models(&rows(vec![joey.clone(), local.clone()]), false);
+        let text = render_models(
+            &rows(vec![joey.clone(), local.clone()]),
+            false,
+            crate::decision::INSTALL_ADVICE,
+        );
         assert!(text.contains("\n- joey-1: public"), "{text}");
         assert!(text.contains("\n- tev1:0.8b: private"), "{text}");
         assert!(!text.contains("decision-models/"), "{text}");
         assert!(!text.contains("baseten_decision"), "{text}");
-        let text = render_models(&rows(vec![joey, local, twin]), false);
+        let text = render_models(
+            &rows(vec![joey, local, twin]),
+            false,
+            crate::decision::INSTALL_ADVICE,
+        );
         assert!(text.contains("\n- test_decision/tev1:0.8b: "), "{text}");
         assert!(text.contains("\n- other_decision/tev1:0.8b: "), "{text}");
         assert!(text.contains("\n- joey-1: "), "{text}");
@@ -4226,13 +4239,20 @@ mod tests {
 
     #[test]
     fn an_empty_catalog_says_how_to_get_a_decision_model() {
-        let text = render_models(&[], false);
+        let text = render_models(&[], false, crate::decision::INSTALL_ADVICE);
         assert!(
             text.starts_with("No decision model is available. Ask the user to install one: "),
             "{text}"
         );
         assert!(text.ends_with(crate::decision::INSTALL_ADVICE), "{text}");
         assert!(text.contains("biorouter models decision pull"), "{text}");
+        // The advice is the source's own (which names the Clef models where Llama Server runs),
+        // quoted whole. This file never names the installer itself
+        // (`no_agent_tool_reaches_the_installer`).
+        let advice = "Install tev1. Or run one on Llama Server with \
+                      `biorouter models decision pull clef-27b`.";
+        let text = render_models(&[], false, advice);
+        assert!(text.ends_with(advice), "{text}");
     }
 
     /// G-3: the four groups do not overlap and add up to the chunks answered,
