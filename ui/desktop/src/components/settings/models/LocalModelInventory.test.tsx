@@ -893,11 +893,7 @@ describe('LocalModelInventory', () => {
 
       await waitFor(() => expect(mockToastSuccess).toHaveBeenCalledTimes(1));
       expect(mockCheckOllamaStatus).toHaveBeenCalledWith(OTHER_PORT);
-      expect(mockOllamaTagsForModelFile).toHaveBeenCalledWith(
-        GGUF_BLOB,
-        'qwen3.8:27b',
-        OTHER_PORT
-      );
+      expect(mockOllamaTagsForModelFile).toHaveBeenCalledWith(GGUF_BLOB, 'qwen3.8:27b', OTHER_PORT);
       expect(mockDeleteOllamaModel.mock.calls).toEqual([['qwen3.8:27b-q4_K_M', OTHER_PORT]]);
     });
 

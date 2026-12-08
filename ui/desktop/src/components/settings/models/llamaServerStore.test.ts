@@ -362,7 +362,11 @@ describe('llamaServerStore', () => {
           answer = resolve;
         })
     );
-    const asks = [llamaServerStore.refresh(), llamaServerStore.refresh(), llamaServerStore.refresh()];
+    const asks = [
+      llamaServerStore.refresh(),
+      llamaServerStore.refresh(),
+      llamaServerStore.refresh(),
+    ];
     expect(mockLlamacppStatus).toHaveBeenCalledTimes(1);
 
     answer(statusResponse({ state: 'ready' }));
