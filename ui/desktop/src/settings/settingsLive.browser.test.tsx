@@ -58,7 +58,9 @@ function almaMaterDarkAccent(): string {
 /**
  * The main process, as far as these settings reach it: its files, the bridge each frame gets,
  * `broadcast-theme-change` relayed to every OTHER frame, and main's one-write-per-change rule
- * (`isRepeatedSettingChange` in `main.ts`: the same channel, change id and value again is a no-op).
+ * (`SettingChangeLedger` in `settings/mainSettingChanges.ts`, which `main.ts` routes every one of
+ * these channels through and `mainSettingChanges.test.ts` tests: the same channel, change id and
+ * value again is a no-op once the first write succeeded).
  */
 const MAIN_STUB = `
 window.__main = {
@@ -75,9 +77,9 @@ window.__main = {
   write(channel, value, changeId, apply) {
     const key = channel + '\\u0000' + (changeId || '') + '\\u0000' + JSON.stringify(value);
     if (changeId && this.applied.includes(key)) return;
-    if (changeId) this.applied.push(key);
     this.writes.push({ channel, value, changeId: changeId || null });
     apply();
+    if (changeId) this.applied.push(key);
   },
   bridge(win) {
     const main = this;

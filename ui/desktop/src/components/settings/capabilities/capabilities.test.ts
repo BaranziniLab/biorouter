@@ -28,6 +28,7 @@ const expectedDefaults = {
   crew: true,
   decisions: true,
   models: true,
+  settings: true,
 };
 
 describe('capabilities', () => {
@@ -91,6 +92,17 @@ describe('capabilities', () => {
     }
   });
 
+  // `settings` is the same: an extension of the person's own under that name keeps it.
+  it('tells Settings from an extension of the person’s own named settings', () => {
+    const settings = CAPABILITIES.find((capability) => capability.key === 'settings')!;
+    expect(settings.defaultEnabled).toBe(true);
+    expect(isCapabilityExtension({ name: 'settings' })).toBe(true);
+    expect(isCapabilityExtension({ type: 'platform', name: 'settings' })).toBe(true);
+    expect(isCapabilityExtension({ type: 'stdio', name: 'settings' })).toBe(false);
+    expect(yieldsToPersonsOwn(settings, [{ type: 'stdio', name: 'settings' }])).toBe(true);
+    expect(yieldsToPersonsOwn(settings, [{ type: 'platform', name: 'settings' }])).toBe(false);
+  });
+
   // `models` is a word an extension may already be named. The daemon keeps such an entry as it is
   // and does not offer Model setup beside it (`inject_platform_extensions` in
   // config/extensions.rs), so the desktop tells the two apart by what the entry is.
@@ -121,8 +133,11 @@ describe('capabilities', () => {
     expect(yieldsToPersonsOwn(models, offered, offered)).toBe(false);
     // Nothing loaded yet is not a configuration without the capability.
     expect(yieldsToPersonsOwn(models, [], [])).toBe(false);
-    // The rest keep the rule they had: their key is theirs whatever the entry is.
-    for (const capability of CAPABILITIES.filter(({ key }) => key !== 'models')) {
+    // The rest keep the rule they had: their key is theirs whatever the entry is. Settings
+    // tells the two apart the way Model setup does (its own test above).
+    for (const capability of CAPABILITIES.filter(
+      ({ key }) => key !== 'models' && key !== 'settings'
+    )) {
       const entry = { type: 'stdio', name: capability.key };
       expect(isCapabilityExtension(entry), capability.key).toBe(true);
       expect(yieldsToPersonsOwn(capability, [entry]), capability.key).toBe(false);

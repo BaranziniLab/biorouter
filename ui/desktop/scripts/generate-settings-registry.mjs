@@ -362,7 +362,7 @@ lines.push(
 );
 lines.push('');
 lines.push(
-  'Nothing in a chat writes a setting yet; the registry is read only. The **Approval** column says what a change made from a chat will need once it can: `direct` applies at once, `needs approval` shows a card the person accepts, and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.'
+  "A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md). The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive."
 );
 lines.push('');
 lines.push('## Contents');

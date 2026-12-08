@@ -6,7 +6,7 @@
 
 This page is written by `ui/desktop/scripts/generate-settings-registry.mjs` from `crates/biorouter/src/settings/registry.json`, and `npm run check:settings-registry` fails when it is stale. To add or change a setting, edit the registry and run `npm run settings-registry` in `ui/desktop`. The daemon's census tests require every configuration key the code reads to be listed in the registry or left out on purpose with a reason.
 
-Nothing in a chat writes a setting yet; the registry is read only. The **Approval** column says what a change made from a chat will need once it can: `direct` applies at once, `needs approval` shows a card the person accepts, and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
+A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md). The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
 
 ## Contents
 
@@ -16,7 +16,7 @@ Nothing in a chat writes a setting yet; the registry is read only. The **Approva
 - [General](#general) (9): menu bar, Dock, sleep, tabs
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
-- [Capabilities](#capabilities) (18): what new chats start with
+- [Capabilities](#capabilities) (19): what new chats start with
 - [Contexts](#contexts) (10): contexts, auto-compaction
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
@@ -167,6 +167,7 @@ Area `capabilities`: what new chats start with.
 | `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
 | `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
 | `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
+| `capabilities.settings` | **Settings**. Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.settings.enabled` in `config.yaml` | V | direct |
 | `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
 
 ## Contexts

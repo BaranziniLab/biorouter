@@ -34268,7 +34268,7 @@
             "type": "string"
           },
           "now": {
-            "description": "For [`SkipReason::Moved`], the value the window holds.",
+            "description": "For [`SkipReason::Moved`], the value the window holds. A `null` here is a value (the\nsetting is unset), kept apart from a field that is absent.",
             "nullable": true
           },
           "reason": {

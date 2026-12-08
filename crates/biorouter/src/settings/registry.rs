@@ -563,7 +563,11 @@ impl Effect {
 pub enum Reach {
     Schedules,
     Background,
+    /// Ollama and Llama Server read the value at each request.
     LocalProviderRequests,
+    /// The desktop reads the value to decide which files a preview may open (`main.ts`,
+    /// `readBiorouterMode`).
+    DesktopFilePreviews,
     AllChatsNow,
 }
 
@@ -573,6 +577,7 @@ impl Reach {
             Reach::Schedules => "scheduled runs",
             Reach::Background => "background work",
             Reach::LocalProviderRequests => "local model requests",
+            Reach::DesktopFilePreviews => "the desktop's file previews",
             Reach::AllChatsNow => "every chat at once",
         }
     }

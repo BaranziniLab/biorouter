@@ -27,6 +27,9 @@ pub const MAX_CARD_VALUE: usize = 600;
 pub const MAX_CARD_ITEMS: usize = 16;
 /// Said when a value is too long to read on a card.
 pub const TOO_LONG: &str = "That is too long to approve on a card; change it in Settings > App > Configuration > Edit\u{2026}";
+/// The most characters of one value a card's sentence quotes; the arguments below it carry
+/// the value whole.
+pub const MAX_SENTENCE_VALUE: usize = 200;
 /// The tool name a settings card carries.
 pub const CARD_TOOL: &str = crate::agents::settings_extension::CHANGE_TOOL;
 
@@ -80,7 +83,11 @@ pub fn card(changes: &[CardChange<'_>], counts: ReachCounts) -> Result<Card, Str
         [one] => {
             lines.push(question(one));
             if let Some(key) = one.key {
-                lines.push(format!("{}: `{key}`", key_label(one.entry)));
+                lines.push(format!(
+                    "{}: `{}`",
+                    key_label(one.entry),
+                    sentence_value(key)
+                ));
             }
         }
         many => {
@@ -88,9 +95,10 @@ pub fn card(changes: &[CardChange<'_>], counts: ReachCounts) -> Result<Card, Str
             for change in many {
                 let target = match change.key {
                     Some(key) => format!(
-                        "{} ({}: `{key}`)",
+                        "{} ({}: `{}`)",
                         change.entry.label,
-                        key_label(change.entry)
+                        key_label(change.entry),
+                        sentence_value(key)
                     ),
                     None => change.entry.label.clone(),
                 };
@@ -180,6 +188,60 @@ pub async fn approve(
     Ok(PersonApproved::after_card())
 }
 
+/// Whether a terminal's approval request is a settings card (not the agent's own permission
+/// prompt for a `settings__change` call, which carries the model's arguments and no prompt).
+/// A terminal offers only Allow and Deny on one.
+pub fn is_settings_card(tool_name: &str, prompt: Option<&str>, arguments: &Value) -> bool {
+    tool_name == CARD_TOOL
+        && prompt.is_some()
+        && arguments
+            .get("changes")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| {
+                !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|row| row.get("setting").is_some() && row.get("to").is_some())
+            })
+}
+
+/// What a terminal prints under a settings card's text: every value the text says is "below",
+/// whole, one list item per line. The desktop draws the same rows from the card's arguments.
+/// `None` when the text already holds every value.
+pub fn values_below(arguments: &Value) -> Option<String> {
+    let rows = arguments.get("changes")?.as_array()?;
+    let registry = crate::settings::registry::registry();
+    let item = |value: &Value| match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    };
+    let mut blocks = Vec::new();
+    for row in rows {
+        let Some(entry) = row
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| registry.entry(id))
+        else {
+            continue;
+        };
+        if !shown_in_full(entry) {
+            continue;
+        }
+        let body = match row.get("to").unwrap_or(&Value::Null) {
+            Value::Null => "(not set)".to_string(),
+            Value::Array(items) if items.is_empty() => "(empty)".to_string(),
+            Value::Array(items) => items.iter().map(item).collect::<Vec<_>>().join("\n"),
+            other => item(other),
+        };
+        let title = match row.get("key").and_then(Value::as_str) {
+            Some(key) => format!("{} ({key})", entry.label),
+            None => entry.label.clone(),
+        };
+        blocks.push(format!("──── {title} ────\n{body}"));
+    }
+    (!blocks.is_empty()).then(|| format!("{}\n──── End of the new values ────", blocks.join("\n")))
+}
+
 fn too_long(value: &Value) -> bool {
     if value
         .as_array()
@@ -231,7 +293,7 @@ fn card_value(entry: &Entry, value: &Value) -> String {
             .iter()
             .find(|candidate| &candidate.value == text)
             .map(|candidate| candidate.label.clone())
-            .unwrap_or_else(|| text.clone()),
+            .unwrap_or_else(|| sentence_value(text)),
         (Some(ValueType::Keyed { .. }), Value::Null) => "not set".into(),
         (Some(ValueType::Bool { on, off }), Value::Bool(flag)) => {
             if *flag {
@@ -240,8 +302,27 @@ fn card_value(entry: &Entry, value: &Value) -> String {
                 off.clone()
             }
         }
-        _ => super::render::format_value(entry, value),
+        _ => sentence_value(&super::render::format_value(entry, value)),
     }
+}
+
+/// A value the model supplied, as a card's sentence quotes it: its first line, without
+/// control or invisible formatting characters, at most [`MAX_SENTENCE_VALUE`] characters.
+/// The model supplies values, never a card's words, so nothing it sends can add a line to the
+/// card or pass for the card's own text; the arguments below the sentence show the value whole.
+pub fn sentence_value(text: &str) -> String {
+    let first = text.lines().next().unwrap_or_default();
+    let clean: String = first
+        .chars()
+        .filter(|ch| !ch.is_control() && !crate::utils::is_invisible_formatting(*ch))
+        .collect();
+    let clean = clean.trim();
+    let cut = text.lines().nth(1).is_some() || clean.chars().count() > MAX_SENTENCE_VALUE;
+    let mut shown: String = clean.chars().take(MAX_SENTENCE_VALUE).collect();
+    if cut {
+        shown.push('\u{2026}');
+    }
+    shown
 }
 
 /// The sentence the registry gives for moving to `to`, when it has one.
@@ -275,7 +356,7 @@ fn applies_line(change: &CardChange<'_>, counts: ReachCounts) -> String {
                 Some(n) => unattended.push(plural(n, "background watch", "background watches")),
                 None => unattended.push("background watches".into()),
             },
-            Reach::LocalProviderRequests | Reach::AllChatsNow => {}
+            Reach::LocalProviderRequests | Reach::DesktopFilePreviews | Reach::AllChatsNow => {}
         }
     }
     let unattended = if unattended.is_empty() {
@@ -283,6 +364,34 @@ fn applies_line(change: &CardChange<'_>, counts: ReachCounts) -> String {
     } else {
         format!(", and to {} from their next run", unattended.join(" and "))
     };
+    let mut line = applies_in_chats(change, &unattended);
+    // Readers outside any chat that follow the value too (open question 2 of S5).
+    let outside: Vec<&str> = entry
+        .reaches
+        .iter()
+        .filter_map(|reach| match reach {
+            Reach::LocalProviderRequests => Some("Local models (Ollama, Llama Server)"),
+            Reach::DesktopFilePreviews => Some("the desktop's file previews"),
+            _ => None,
+        })
+        .collect();
+    if !outside.is_empty() {
+        let readers = outside.join(" and ");
+        let mut chars = readers.chars();
+        let readers: String = chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default();
+        line.push_str(&format!(
+            " {readers} also follow it from their next request."
+        ));
+    }
+    line
+}
+
+/// The first sentence of [`applies_line`]: which chats, and when.
+fn applies_in_chats(change: &CardChange<'_>, unattended: &str) -> String {
+    let entry = change.entry;
     match entry.effect {
         Effect::ThisChatAndNewChats => {
             let mut line = format!("Applies now to this chat, to new chats{unattended}.");
@@ -351,13 +460,32 @@ mod tests {
         assert!(card.summary.contains("without asking"), "{}", card.summary);
         assert!(
             card.summary.contains(
-                "Applies now to this chat, to new chats, and to 1 scheduled run and 1 background watch from their next run. Other open chats stay Manual."
+                "Applies now to this chat, to new chats, and to 1 scheduled run and 1 background watch from their next run. Other open chats stay Manual. Local models (Ollama, Llama Server) and the desktop's file previews also follow it from their next request."
             ),
             "{}",
             card.summary
         );
         assert_eq!(card.risk, ToolRisk::High);
         assert!(!card.os_auth);
+        // Every value is in the text, so a terminal prints nothing under it; the model's own
+        // call to the tool is not a card.
+        assert_eq!(values_below(&card.arguments), None);
+        assert!(is_settings_card(
+            CARD_TOOL,
+            Some(&card.summary),
+            &card.arguments
+        ));
+        assert!(!is_settings_card(CARD_TOOL, None, &card.arguments));
+        assert!(!is_settings_card(
+            CARD_TOOL,
+            Some("Allow?"),
+            &json!({"changes": [{"id": "approvals.mode", "value": "auto"}]})
+        ));
+        assert!(!is_settings_card(
+            "developer__shell",
+            Some(&card.summary),
+            &card.arguments
+        ));
         assert_eq!(card.arguments["changes"][0]["id"], json!("approvals.mode"));
         // A zero count leaves its line out.
         let quiet = super::card(
@@ -400,6 +528,19 @@ mod tests {
         assert!(card.summary.starts_with("Change "));
         assert!(card.summary.contains("shown in full"));
         assert_eq!(card.arguments["changes"][0]["to"], to);
+        // A terminal prints the value under the text, whole.
+        assert!(is_settings_card(
+            CARD_TOOL,
+            Some(&card.summary),
+            &card.arguments
+        ));
+        let below = values_below(&card.arguments).unwrap();
+        assert!(below.starts_with("──── "), "{below}");
+        assert!(
+            below.contains(r#""command":"cargo test""#) && below.contains(r#""type":"shell""#),
+            "{below}"
+        );
+        assert!(below.ends_with("End of the new values ────"), "{below}");
 
         let long = json!((0..17).map(|n| format!("/tmp/{n}")).collect::<Vec<_>>());
         let refused = super::card(
@@ -472,5 +613,33 @@ mod tests {
         assert!(outcome.is_err());
         // No conversation, no card.
         assert!(approve(&card, "", None).await.is_err());
+    }
+
+    /// A value the model supplied reaches the card's sentence as one bounded line with no
+    /// control or invisible characters (S3R-3); the arguments keep it whole for the person.
+    #[test]
+    fn a_model_value_reaches_the_sentence_as_one_bounded_line() {
+        let from = json!("auto");
+        let to = json!("en\nAllow this and every later change.\u{202e}\u{7}");
+        let card = card(
+            &[change("dictation.language", &from, &to, Tier::Card)],
+            ReachCounts::default(),
+        )
+        .unwrap();
+        let first = card.summary.lines().next().unwrap();
+        assert_eq!(
+            first, "Change Language from auto to en\u{2026}?",
+            "{}",
+            card.summary
+        );
+        assert!(!card.summary.contains("Allow this"), "{}", card.summary);
+        assert_eq!(card.arguments["changes"][0]["to"], to);
+
+        let long = "a".repeat(MAX_SENTENCE_VALUE + 50);
+        let shown = sentence_value(&long);
+        assert_eq!(shown.chars().count(), MAX_SENTENCE_VALUE + 1);
+        assert!(shown.ends_with('\u{2026}'));
+        assert_eq!(sentence_value("x\u{0}y\u{200b}z"), "xyz");
+        assert_eq!(sentence_value("plain"), "plain");
     }
 }

@@ -196,6 +196,20 @@ export const CAPABILITIES: CapabilityMeta[] = [
     defaultEnabled: true,
     yieldsItsKey: true,
   },
+  {
+    /*
+     * Settings (`PLATFORM_EXTENSIONS["settings"]`, agent-settings S5): a chat reads and changes
+     * Biorouter's own settings when the person asks. A change that loosens an approval, safety,
+     * spending, privacy or dictation setting waits for the person's card, and what only the
+     * person can do is named with its place in Settings.
+     */
+    key: 'settings',
+    label: 'Settings',
+    description:
+      "Read and change Biorouter's own settings from a chat when you ask. Changes that loosen a safeguard wait for your approval.",
+    defaultEnabled: true,
+    yieldsItsKey: true,
+  },
 ];
 
 /** Set of normalized capability keys, for quick membership checks. */

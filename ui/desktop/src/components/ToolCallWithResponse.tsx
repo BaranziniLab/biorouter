@@ -26,6 +26,8 @@ import {
   NotificationEvent,
 } from '../types/message';
 import { toolIdentifierToTitleCase } from '../utils';
+import { SettingsToolRowActions } from './settings/toolRow/SettingsToolRowActions';
+import { isSettingsRowItem, settingsToolRowFrom } from './settings/toolRow/settingsToolRow';
 import { isBrowserSurface } from '../utils/surface';
 import { useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
@@ -153,6 +155,13 @@ interface ToolCallWithResponseProps {
    * false so a read-only replay never spins.
    */
   turnActive?: boolean;
+  /**
+   * Whether the row is in the person's live chat. Only a live chat draws a control that acts now
+   * on what the row reports (a settings change's Undo and Open in Settings). History and a
+   * schedule's run detail pass the chat's real session id (for scrolling and Branch), so a session
+   * id alone cannot tell a record from a live chat. Defaults to false: a record never acts.
+   */
+  liveChat?: boolean;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
 }
@@ -589,6 +598,7 @@ function ToolCallWithResponseContent({
   notifications,
   isStreamingMessage,
   turnActive = false,
+  liveChat = false,
   onOpenArtifact,
   workingDir,
 }: ToolCallWithResponseProps) {
@@ -622,6 +632,7 @@ function ToolCallWithResponseContent({
             notifications,
             isStreamingMessage,
             turnActive,
+            liveChat,
             onOpenArtifact,
             workingDir,
           }}
@@ -700,6 +711,8 @@ interface ToolCallViewProps {
    * {@link ProviderExecution}).
    */
   providerExecution?: ProviderExecution | null;
+  /** See {@link ToolCallWithResponseProps.liveChat}. */
+  liveChat?: boolean;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
 }
@@ -2055,6 +2068,7 @@ function ToolCallView({
   notifications,
   turnActive = false,
   providerExecution = null,
+  liveChat = false,
   onOpenArtifact,
   workingDir,
 }: ToolCallViewProps) {
@@ -2255,6 +2269,14 @@ function ToolCallView({
     const taskChat = crewTaskChat(action, answer);
     return target || taskChat ? <CrewChangeLinks target={target} taskChat={taskChat} /> : null;
   })();
+  // A settings change's Undo and Open in Settings, from the person-only item the daemon adds to
+  // the result. Only in a live chat: History, a run's detail and a shared transcript are records,
+  // and History carries the chat's real session id, so `sessionId` alone would draw them there.
+  const settingsRow = settingsToolRowFrom(toolCall.name, toolResults);
+  const settingsActions =
+    settingsRow && liveChat && sessionId && loadingStatus === 'success' ? (
+      <SettingsToolRowActions row={settingsRow} sessionId={sessionId} />
+    ) : null;
   // The verb carries the state ("Running ls", "Ran ls", "Failed to run ls",
   // "Stopped running ls"), so the row needs no suffix. The one exception is a
   // real progress message from a tool that is still working: issue #72's shell
@@ -2312,6 +2334,7 @@ function ToolCallView({
   // was an "Output" label over nothing (V2-19); it says "No output" instead.
   const visibleResults = listedResults.filter((result) => {
     if (isBlankTextResult(result)) return false;
+    if (isSettingsRowItem(toolCall.name, result)) return false;
     if (
       toolCall.name !== 'dictionary__add_terms' ||
       !('text' in result) ||
@@ -2595,12 +2618,13 @@ function ToolCallView({
               {TOOL_ROW_COPY.dictionaryReview}
             </Button>
           </span>
-        ) : providerExecution === 'child' || crewLinks ? (
+        ) : providerExecution === 'child' || crewLinks || settingsActions ? (
           <>
             {providerExecution === 'child' && (
               <InfoTip label={TOOL_ROW_COPY.notGatedName} help={TOOL_ROW_COPY.notGatedHelp} />
             )}
             {crewLinks}
+            {settingsActions}
           </>
         ) : undefined
       }

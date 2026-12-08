@@ -1388,8 +1388,7 @@ const CODING_AGENT_BRIDGE_ALLOWED_CREW_TOOLS: &[&str] = &[
 // Model setup and Settings, as Crew's person tools: the list says only what may cross; the
 // chat's own roster decides what does (`person_tools::offer`), and both tools come only from
 // that roster, never from the registry (`person_tools::comes_only_from_the_chats_roster`).
-// Every change runs on Biorouter's side behind its own card. Settings lists no tool until its
-// host lands (agent-settings S5).
+// Every change runs on Biorouter's side behind its own card.
 //
 // By identity, like every policy here: a row takes effect only while the chat holds the trusted
 // built-in client itself (`ExtensionManager::is_bundled_target_enabled`). A person's own
@@ -12904,6 +12903,20 @@ impl Agent {
         .await
     }
 
+    /// Model setup's tools ([`Self::offered_models_tools`]), then Settings' two: offered only in
+    /// a person's own chat with a host; where no card can be approved `settings__change` is
+    /// still offered for the changes that need none. Dispatch, the tool and `GET /agent/tools`
+    /// ask the same rule (`SettingsToolStanding::offers`).
+    async fn offered_person_tools(&self, session_id: &str, tools: Vec<Tool>) -> Vec<Tool> {
+        let tools = self.offered_models_tools(session_id, tools).await;
+        crate::agents::settings_extension::offered_settings_tools(
+            &self.extension_manager,
+            session_id,
+            tools,
+        )
+        .await
+    }
+
     async fn list_tools_for(
         &self,
         session_id: &str,
@@ -13049,7 +13062,7 @@ impl Agent {
         }
 
         if matches!(audience, ToolAudience::Model) {
-            prefixed_tools = self.offered_models_tools(session_id, prefixed_tools).await;
+            prefixed_tools = self.offered_person_tools(session_id, prefixed_tools).await;
             match crate::crew::manager() {
                 Ok(crew) => {
                     // AO-12: which Crew tools this chat is offered (a granted chat its two

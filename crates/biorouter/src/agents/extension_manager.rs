@@ -5095,6 +5095,14 @@ impl ExtensionManager {
         {
             anyhow::bail!(refusal);
         }
+        // Settings: a `settings__` tool this chat is not offered is refused here as well as
+        // left off its tool list, by the same rule (agent-settings S5).
+        if let Some(refusal) =
+            crate::agents::settings_extension::dispatch_refusal(self, session_id, &prefixed_name)
+                .await
+        {
+            anyhow::bail!(refusal);
+        }
         Ok((prefixed_name, crew))
     }
 

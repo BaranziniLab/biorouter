@@ -167,28 +167,35 @@ fn report_surface(headers: &HeaderMap, expected_key: bool) -> Option<Option<Clie
 
 /// Keep the answers of `report` whose chat-scoped change this caller reaches; an answer to a
 /// change that is not chat-scoped, or no longer waits, passes untouched (the channel ignores
-/// one it does not wait on).
+/// one it does not wait on). Returns the change ids whose answers were dropped, so the channel
+/// stops waiting on this window for them.
 async fn within_reach(
     state: &AppState,
     windows: &WindowChannel,
     headers: &HeaderMap,
     report: &mut ClientState,
-) {
+) -> Vec<String> {
     let mut reached: HashMap<String, bool> = HashMap::new();
+    let mut dropped = Vec::new();
     let mut applied = Vec::with_capacity(report.applied.len());
     for answer in std::mem::take(&mut report.applied) {
         if reaches(state, windows, headers, &mut reached, &answer.change_id).await {
             applied.push(answer);
+        } else {
+            dropped.push(answer.change_id);
         }
     }
     let mut skipped = Vec::with_capacity(report.skipped.len());
     for answer in std::mem::take(&mut report.skipped) {
         if reaches(state, windows, headers, &mut reached, &answer.change_id).await {
             skipped.push(answer);
+        } else {
+            dropped.push(answer.change_id);
         }
     }
     report.applied = applied;
     report.skipped = skipped;
+    dropped
 }
 
 /// Whether the caller reaches the chat `change_id` was issued for (asked once per chat), or
@@ -255,8 +262,8 @@ pub async fn put_client_state(
     let Some(windows) = settings.windows() else {
         return plain(StatusCode::SERVICE_UNAVAILABLE, NO_HOST);
     };
-    within_reach(&state, windows, &headers, &mut report).await;
-    match windows.accept(report) {
+    let dropped = within_reach(&state, windows, &headers, &mut report).await;
+    match windows.accept_excusing(report, &dropped) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(sentence) => plain(StatusCode::BAD_REQUEST, sentence),
     }

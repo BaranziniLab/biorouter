@@ -13,7 +13,10 @@
 //! usage limit) names its chat and, for a window-owned one, carries the value.
 //! It is shown only to a caller `GET /sessions` would show that chat to
 //! (`HttpCaller::lists_session`, on the chat's row as it is now), and a delta
-//! withheld from the caller never answers the poll early (agent-settings S4).
+//! withheld from the caller never answers the poll early (agent-settings S4). A machine-wide
+//! window delta whose value is a secret or a free-form identifier (the microphone's device id)
+//! is withheld the same way from a caller without private standing
+//! (`settings::window::withheld_from_public`).
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -112,12 +115,21 @@ pub async fn catalog_changes(
 /// `changes` without the chat-scoped settings deltas of chats `caller` could not open AS
 /// THEY ARE NOW, read back through the narrow row read `GET /sessions/changes` uses. A chat
 /// that is gone, or a store that cannot be read, withholds its deltas (the fail-closed
-/// side). An event left with nothing to say is dropped; every other event is untouched.
+/// side). A caller without private standing is also not sent a window delta whose value is a
+/// secret or an identifier. An event left with nothing to say is dropped; every other event is
+/// untouched.
 async fn visible_changes(
     state: &AppState,
     caller: &HttpCaller,
     changes: Vec<CatalogChanged>,
 ) -> Vec<CatalogChanged> {
+    let changes = if caller.lists_session(SessionClassification::Private) {
+        changes
+    } else {
+        drop_emptied(changes, |delta| {
+            delta.value.is_none() || !biorouter::settings::window::withheld_from_public(&delta.id)
+        })
+    };
     let mut named: Vec<String> = changes
         .iter()
         .flat_map(|change| change.settings.iter())
@@ -148,16 +160,25 @@ async fn visible_changes(
             .collect(),
         Err(_) => HashSet::new(),
     };
+    drop_emptied(changes, |delta| {
+        delta
+            .session_id
+            .as_ref()
+            .is_none_or(|chat| shown.contains(chat))
+    })
+}
+
+/// `changes` keeping the settings deltas `keep` admits; an event left with nothing to say is
+/// dropped, every other event is untouched.
+fn drop_emptied(
+    changes: Vec<CatalogChanged>,
+    keep: impl Fn(&biorouter::catalog::SettingDelta) -> bool,
+) -> Vec<CatalogChanged> {
     changes
         .into_iter()
         .filter_map(|mut change| {
             let had = change.settings.len();
-            change.settings.retain(|delta| {
-                delta
-                    .session_id
-                    .as_ref()
-                    .is_none_or(|chat| shown.contains(chat))
-            });
+            change.settings.retain(|delta| keep(delta));
             let emptied = had > 0
                 && change.settings.is_empty()
                 && change.extensions.is_empty()

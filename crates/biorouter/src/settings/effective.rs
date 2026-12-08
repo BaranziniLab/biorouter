@@ -30,6 +30,15 @@ pub enum Source {
     NotReadHere,
     /// A pointer or a person act: there is no value.
     NoValue,
+    /// Read through the settings host from the store that owns it: a record another service
+    /// owns, the calling chat's own state, or `permission.yaml`.
+    Stored,
+    /// The freshest report of an open Biorouter window.
+    Window,
+    /// No Biorouter window reported within a minute, so the value is not known here.
+    NoWindow,
+    /// Asked of a `biorouter serve` daemon for a setting only the desktop app holds.
+    DesktopApp,
 }
 
 impl Source {
@@ -42,6 +51,10 @@ impl Source {
             Source::Default => "default",
             Source::NotReadHere => "not read here",
             Source::NoValue => "no value",
+            Source::Stored => "stored",
+            Source::Window => "window",
+            Source::NoWindow => "no_window",
+            Source::DesktopApp => "desktop app",
         }
     }
 
@@ -73,7 +86,7 @@ pub struct Effective {
 }
 
 impl Effective {
-    fn of(value: Option<Value>, source: Source) -> Self {
+    pub fn of(value: Option<Value>, source: Source) -> Self {
         Self { value, source }
     }
 }
@@ -188,8 +201,9 @@ mod tests {
     use super::*;
     use crate::settings::registry::registry;
 
-    /// A capability default is read from its own entry. Under Model setup's key, an extension of
-    /// the person's own is not its switch: the capability is off there, whatever theirs says.
+    /// A capability default is read from its own entry. Under Model setup's or Settings' key, an
+    /// extension of the person's own is not its switch: the capability is off there, whatever
+    /// theirs says.
     #[test]
     fn a_capability_default_is_never_read_from_a_persons_own_extension() {
         let read = |id: &str, yaml: &str| {
@@ -202,17 +216,21 @@ mod tests {
         };
         let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
 
-        let id = "capabilities.models";
-        assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
-        for enabled in [true, false] {
-            let row = |kind: &str| {
-                format!(
-                    "extensions:\n  models:\n    enabled: {enabled}\n    type: {kind}\n    \
-                     name: models\n"
-                )
-            };
-            assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
-            assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+        for (id, key) in [
+            ("capabilities.models", "models"),
+            ("capabilities.settings", "settings"),
+        ] {
+            assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
+            for enabled in [true, false] {
+                let row = |kind: &str| {
+                    format!(
+                        "extensions:\n  {key}:\n    enabled: {enabled}\n    type: {kind}\n    \
+                         name: {key}\n"
+                    )
+                };
+                assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
+                assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+            }
         }
         // Every other capability's key is reserved, so its row is its switch whatever it is.
         assert_eq!(

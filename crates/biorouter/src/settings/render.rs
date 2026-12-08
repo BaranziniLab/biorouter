@@ -24,10 +24,19 @@ use super::search::{nearest_ids, SearchResult};
 /// fixed table.
 pub type Reader<'r> = dyn Fn(&Entry) -> Effective + 'r;
 
+/// Why a value is not shown: the sentence for a source that carries none.
+pub fn unread_text(source: Source) -> &'static str {
+    match source {
+        Source::NoWindow => "no Biorouter window reported it in the last minute",
+        Source::DesktopApp => super::policy::DESKTOP_APP_SETTING,
+        _ => "not read in this process",
+    }
+}
+
 /// A value as the model reads it, or `None` when this process cannot read it.
 pub fn value_text(entry: &Entry, effective: &Effective) -> Option<String> {
     let value = match (&effective.value, effective.source) {
-        (_, Source::NoValue) => return None,
+        (_, Source::NoValue | Source::NoWindow | Source::DesktopApp) => return None,
         (None, Source::NotReadHere) => return None,
         (None, _) => Value::Null,
         (Some(value), _) => value.clone(),
@@ -474,8 +483,13 @@ pub fn describe_entry(
 
     if entry.is_settable() || entry.held.is_some() {
         let now = match value_text(entry, effective) {
+            // A keyed family holds a level per tool, listed under Keys.
+            _ if entry.is_keyed() => "Now: one level per tool, under Keys.".to_string(),
             Some(value) => format!("Now: {value} ({}).", effective.source.as_str()),
-            None => "Now: not read in this process.".to_string(),
+            None => format!(
+                "Now: {}.",
+                unread_text(effective.source).trim_end_matches('.')
+            ),
         };
         let default = entry
             .default
@@ -559,7 +573,7 @@ pub fn get(registry: &Registry, ids: &[&str], read: &Reader<'_>) -> String {
                     Store::Pointer { .. } | Store::Action => {
                         format!("{id}: {}", approval_text(registry, entry))
                     }
-                    _ => format!("{id}: not read in this process"),
+                    _ => format!("{id}: {}", unread_text(read(entry).source)),
                 },
             },
             None => unknown_id(registry, id),

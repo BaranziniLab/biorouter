@@ -1186,14 +1186,18 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/catalog.rs",
-                counts: c(2, 0, 0),
+                counts: c(3, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`GET /catalog/changes` (agent-settings S4): asked once at `Private`, so a \
                        caller that could open every chat is answered without reading a row, \
                        and, through `visible_changes`, of the chat each chat-scoped settings \
                        delta names, AS IT IS NOW. A withheld delta is dropped from the answer \
                        and the poll parks on to its deadline, so how soon it returns says \
-                       nothing about a chat the caller could not open",
+                       nothing about a chat the caller could not open. The third call (S5) asks \
+                       once at `Private` before a machine-wide window delta carrying a value \
+                       that is a secret or an identifier \
+                       (`settings::window::withheld_from_public`) goes out: a caller without \
+                       private standing is not sent that delta",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/session.rs",

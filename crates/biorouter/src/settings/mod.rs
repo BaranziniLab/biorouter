@@ -32,6 +32,7 @@ pub mod registry;
 pub mod render;
 pub mod search;
 pub mod standing;
+pub mod terminal;
 pub mod unregistered;
 pub mod watch;
 pub mod window;
@@ -43,6 +44,8 @@ mod census_tests;
 mod floor_tests;
 #[cfg(test)]
 mod golden_tiers_tests;
+#[cfg(test)]
+mod roster_tests;
 #[cfg(test)]
 mod tests;
 
