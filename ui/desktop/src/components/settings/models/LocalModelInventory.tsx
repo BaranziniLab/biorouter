@@ -52,7 +52,6 @@ const progressLabel = (progress: PullProgress) => {
   return progress.status;
 };
 
-// Named by the catalog's display name, as the row above it is (T1 F2).
 /**
  * The daemon's own Ollama server, in the form the renderer fetches, or null
  * when this window cannot manage it (a daemon on another computer, or an
@@ -70,6 +69,7 @@ async function reachableOllamaHost(): Promise<string | null> {
   }
 }
 
+// Named by the catalog's display name, as the row above it is (T1 F2).
 const operationFallbackLabel = (operation: LlamaServerOperation, name: string) =>
   operation.kind === 'warmup' ? `Warming up ${name}…` : `Preparing ${name}…`;
 
