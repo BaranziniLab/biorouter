@@ -2569,7 +2569,7 @@
       "label": "This chat's usage limit",
       "help": "Stop this chat once it has spent this much.",
       "words": ["chat limit", "limit this chat", "budget for this chat"],
-      "type": {"kind": "limit", "units": ["dollars", "tokens"]},
+      "type": {"kind": "limit", "units": ["dollars", "tokens"], "unlimited": true},
       "default": null,
       "store": {"kind": "chat", "field": "usage_limit"},
       "scope": "chat",

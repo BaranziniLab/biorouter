@@ -15,7 +15,9 @@
 use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
-use super::registry::{Area, Direction, Entry, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE};
+use super::registry::{
+    Area, Direction, Entry, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE, UNLIMITED,
+};
 use super::search::{nearest_ids, SearchResult};
 
 /// How a value is read for rendering: the daemon passes its effective reader, tests pass a
@@ -46,6 +48,13 @@ pub(crate) fn format_value(entry: &Entry, value: &Value) -> String {
     match (&entry.value_type, value) {
         (Some(ValueType::Bool { .. }), Value::Bool(on)) => if *on { "on" } else { "off" }.into(),
         (Some(ValueType::Percent { .. }), Value::Number(number)) => format!("{number}%"),
+        // Where `unlimited` is its own value, `null` follows the default rather than lifting it.
+        (
+            Some(ValueType::Limit {
+                unlimited: true, ..
+            }),
+            Value::Null,
+        ) => "the default".into(),
         (Some(ValueType::Limit { .. }), Value::Null) => "none".into(),
         (Some(ValueType::Limit { .. }), Value::Object(object)) => object
             .iter()
@@ -148,14 +157,18 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             )
             .into(),
         },
-        ValueType::Limit { units } => format!(
-            "{} or none",
-            units
+        ValueType::Limit { units, unlimited } => {
+            let units = units
                 .iter()
                 .map(|unit| unit.as_str())
                 .collect::<Vec<_>>()
-                .join(" or ")
-        ),
+                .join(" or ");
+            if *unlimited {
+                format!("{units}, {UNLIMITED}, or none to follow the default")
+            } else {
+                format!("{units} or none")
+            }
+        }
     };
     Some(text)
 }

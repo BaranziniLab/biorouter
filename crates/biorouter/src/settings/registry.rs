@@ -219,9 +219,14 @@ pub enum ValueType {
         item: ListItem,
         max_items: usize,
     },
-    /// A spending limit in dollars or tokens, or none (`null`).
+    /// A spending limit in dollars, tokens or both (`{"dollars": 5, "tokens": 1000}`), or none
+    /// (`null`).
     Limit {
         units: Vec<LimitUnit>,
+        /// Also takes [`UNLIMITED`]: no limit here even where a default sets one, so `null`
+        /// then means "follow the default" (a chat's own usage limit).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        unlimited: bool,
     },
     /// A family addressed as `id[key]`, each key holding one of `values`.
     Keyed {
@@ -272,13 +277,17 @@ impl ValueType {
             ValueType::List { max_items, item } => value.as_array().is_some_and(|items| {
                 items.len() <= *max_items && items.iter().all(|entry| item.accepts_value(entry))
             }),
-            ValueType::Limit { units } => {
+            ValueType::Limit { units, unlimited } => {
                 value.is_null()
+                    || (*unlimited && value.as_str() == Some(UNLIMITED))
                     || value.as_object().is_some_and(|object| {
-                        object.len() == 1
+                        // Keys are unique, so every key known means each unit at most once.
+                        !object.is_empty()
                             && object.iter().all(|(unit, amount)| {
                                 units.iter().any(|known| known.as_str() == unit)
-                                    && amount.as_f64().is_some_and(|number| number > 0.0)
+                                    && amount
+                                        .as_f64()
+                                        .is_some_and(|number| number.is_finite() && number > 0.0)
                             })
                     })
             }
@@ -410,6 +419,9 @@ pub enum LimitUnit {
     Dollars,
     Tokens,
 }
+
+/// A `limit` that opts in with `unlimited` also takes this: no limit, whatever a default says.
+pub const UNLIMITED: &str = "unlimited";
 
 impl LimitUnit {
     pub fn as_str(self) -> &'static str {
@@ -1106,7 +1118,7 @@ fn problems_of_type(entry: &Entry, say: &mut impl FnMut(String)) {
                 say("a list needs max_items".into());
             }
         }
-        ValueType::Limit { units } => {
+        ValueType::Limit { units, .. } => {
             if units.is_empty() {
                 say("a limit needs units".into());
             }

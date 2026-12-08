@@ -256,7 +256,7 @@ Area `this_chat`: effort, compaction, limit.
 |----|---------|--------|---------|-----------|-------|----------|
 | `this_chat.effort` | **Effort**. How hard this chat's model thinks. Deep raises the output budget and the cost. | `quick`, `normal`, `deep` | `normal` | the app's `biorouter.reasoningEffort.v2:session:{session}` | V | direct |
 | `this_chat.auto_compaction` | **This chat's auto-compaction**. Summarise this chat when its context is this full. 0 turns it off. | 0 to 99, 0 means off | `80` | the chat | V | direct |
-| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | a limit in dollars or tokens | none | the chat | $ | needs approval |
+| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | a limit in dollars or tokens, or unlimited | none | the chat | $ | needs approval |
 
 ## Terminal
 

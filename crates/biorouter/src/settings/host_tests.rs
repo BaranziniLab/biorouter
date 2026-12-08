@@ -694,3 +694,153 @@ async fn a_record_door_that_refuses_the_chat_turns_a_direct_change_into_a_card()
     assert_eq!(store.value("agent_writes"), json!("add"));
     assert_eq!(store.writes().len(), 1);
 }
+
+/// A chat's own usage limit as its row stores it.
+async fn stored_limit(sessions: &SessionManager, chat: &str) -> Option<ChatLimitOverride> {
+    usage_limit::for_session(sessions, chat).await.unwrap()
+}
+
+/// A chat's usage limit is read whole. Both units show, so a change to one of them says on its
+/// card that the other goes; the chat's explicit "unlimited" shows as itself, not as unset; and
+/// Undo, from the tool row or from the chat through a card, puts back exactly what was there.
+#[tokio::test]
+async fn a_chats_usage_limit_is_read_whole_and_undone_exactly() {
+    let fx = fixture();
+    let temp = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(SessionManager::new(temp.path().to_path_buf()));
+    let chat = sessions
+        .create_session(
+            temp.path().to_path_buf(),
+            "limits".to_string(),
+            SessionType::User,
+        )
+        .await
+        .unwrap()
+        .id;
+    let host = fx
+        .host
+        .with_chats(Arc::new(SessionChatStore::new(sessions.clone())));
+    let entry = registry().entry("this_chat.usage_limit").unwrap();
+
+    // Both units: shown both, and a change to dollars alone says the tokens go.
+    let both = ChatLimitOverride::Limit {
+        max_tokens: Some(1000),
+        max_usd: Some(5.0),
+    };
+    usage_limit::set_for_session(&sessions, &chat, Some(both))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.read(&chat, entry, None).await.unwrap(),
+        json!({ "dollars": 5.0, "tokens": 1000 })
+    );
+    let changes = [ask("this_chat.usage_limit", json!({ "dollars": 10 }))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome.text.contains("1000 tokens to $10"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Limit {
+            max_tokens: None,
+            max_usd: Some(10.0),
+        })
+    );
+    host.undo(
+        &chat,
+        &outcome.applied[0].change_id,
+        UndoBy::ToolRow(PersonApproved::for_test()),
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored_limit(&sessions, &chat).await, Some(both));
+
+    // The chat's explicit no limit: read as itself, and put back by the chat's own Undo once
+    // the person allows it on the card.
+    usage_limit::set_for_session(&sessions, &chat, Some(ChatLimitOverride::Unlimited))
+        .await
+        .unwrap();
+    assert_eq!(
+        host.read(&chat, entry, None).await.unwrap(),
+        json!("unlimited")
+    );
+    let changes = [ask("this_chat.usage_limit", json!({ "dollars": 5 }))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(outcome.text.contains("unlimited to $5"), "{}", outcome.text);
+    let change = outcome.applied[0].change_id.clone();
+    let (undone, ()) = tokio::join!(
+        host.undo(&chat, &change, UndoBy::Chat, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(
+        undone.unwrap().note,
+        "Undone: This chat's usage limit is back to unlimited"
+    );
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+
+    // Clearing it follows the default, and says so; "unlimited" is asked for like any value.
+    let changes = [ask("this_chat.usage_limit", Value::Null)];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert!(
+        outcome.text.contains("unlimited to the default"),
+        "{}",
+        outcome.text
+    );
+    assert_eq!(stored_limit(&sessions, &chat).await, None);
+    let changes = [ask("this_chat.usage_limit", json!("unlimited"))];
+    let (outcome, ()) = tokio::join!(
+        host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+
+    // A fraction of a token would be read back as no limit: refused before any card.
+    let outcome = host
+        .set(
+            &chat,
+            &[ask("this_chat.usage_limit", json!({ "tokens": 0.4 }))],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(
+        outcome.applied.is_empty() && outcome.text.ends_with("Nothing changed."),
+        "{}",
+        outcome.text
+    );
+    assert!(PendingUserActions::global()
+        .pending_cards_for_session(&chat)
+        .is_empty());
+    assert_eq!(
+        stored_limit(&sessions, &chat).await,
+        Some(ChatLimitOverride::Unlimited)
+    );
+    // A limit with no "unlimited" of its own does not take it.
+    let monthly = registry().entry("usage.monthly_limit").unwrap();
+    assert!(!monthly
+        .value_type
+        .as_ref()
+        .unwrap()
+        .accepts(&json!("unlimited")));
+}

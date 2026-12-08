@@ -17,10 +17,11 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use super::effective::{effective, stored};
-use super::registry::{Entry, PermissionFamily, Store, ValueType};
+use super::registry::{Entry, PermissionFamily, Store, ValueType, UNLIMITED};
 use super::render::format_value;
 use super::standing::Standing;
 use super::write_gate::{config_write_refusal, ConfigChange, WriteStanding};
+use crate::agents::usage_limit::ChatLimitOverride;
 use crate::catalog::{CatalogEvents, CatalogExtensionChange};
 use crate::config::permission::{PermissionLevel, PermissionManager};
 use crate::config::{Config, EnvShadow};
@@ -42,7 +43,7 @@ pub trait ConfigGate: Send + Sync {
 /// What [`CoreConfigGate`] says: a capability or destination key is the person's, on the
 /// Models page.
 pub const MODELS_KEY_REFUSAL: &str =
-    "Only you can change this, in Settings > Models; nothing changed.";
+    "Only you can change this, on the Models page; nothing changed.";
 
 /// The gate a host with no daemon around it uses: the keys no settings write may touch. The
 /// tier rule already sends them to the person; this refuses them again at the write.
@@ -348,8 +349,55 @@ pub fn store_refusal(entry: &Entry, to: &Value) -> Option<String> {
              Never allow or Ask before.",
             entry.label
         )),
+        Store::Chat { field } if field == "usage_limit" => chat_usage_limit(entry, to).err(),
         _ => None,
     }
+}
+
+/// The override a chat's usage limit value asks for: [`UNLIMITED`] (no limit for this chat,
+/// whatever the default says), the units it names with every other unit lifted, or `None` to
+/// follow the default. Tokens are whole and at least one, so nothing is written that the chat
+/// would read back as another value (a fraction of a token rounding to none is unlimited).
+pub fn chat_usage_limit(entry: &Entry, value: &Value) -> Result<Option<ChatLimitOverride>, String> {
+    let wrong = || {
+        format!(
+            "{} takes dollars, whole tokens, {UNLIMITED} or none.",
+            entry.label
+        )
+    };
+    let Value::Object(units) = value else {
+        return match value {
+            Value::Null => Ok(None),
+            Value::String(text) if text == UNLIMITED => Ok(Some(ChatLimitOverride::Unlimited)),
+            _ => Err(wrong()),
+        };
+    };
+    if units.is_empty()
+        || units
+            .keys()
+            .any(|unit| unit != "dollars" && unit != "tokens")
+    {
+        return Err(wrong());
+    }
+    let max_usd = match units.get("dollars").map(Value::as_f64) {
+        None => None,
+        Some(Some(usd)) if usd.is_finite() && usd > 0.0 => Some(usd),
+        Some(_) => return Err(wrong()),
+    };
+    let max_tokens = match units.get("tokens").map(Value::as_f64) {
+        None => None,
+        // Below 2^53, so the count is read back exactly as it was asked for.
+        Some(Some(tokens))
+            if tokens.fract() == 0.0 && (1.0..=9_007_199_254_740_992.0).contains(&tokens) =>
+        {
+            Some(tokens as u64)
+        }
+        Some(_) => return Err(wrong()),
+    };
+    Ok(Some(ChatLimitOverride::Limit {
+        max_tokens,
+        max_usd,
+    }))
 }
 
 /// Set (or, with `Null`, forget) one tool's level. The administrator's lock was asked by the

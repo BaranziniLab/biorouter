@@ -61,12 +61,22 @@ fn candidates(entry: &Entry) -> Vec<Value> {
             min, max, example, ..
         }) => vec![json!(min), json!(max), json!(example)],
         Some(ValueType::Text { example, .. }) => vec![json!(example)],
-        Some(ValueType::Limit { units }) => {
+        Some(ValueType::Limit { units, unlimited }) => {
             let mut values = vec![Value::Null];
             if let Some(unit) = units.first() {
                 let mut limit = serde_json::Map::new();
                 limit.insert(unit.as_str().to_string(), json!(5));
                 values.push(Value::Object(limit));
+            }
+            if units.len() > 1 {
+                let every: serde_json::Map<String, Value> = units
+                    .iter()
+                    .map(|unit| (unit.as_str().to_string(), json!(1000)))
+                    .collect();
+                values.push(Value::Object(every));
+            }
+            if *unlimited {
+                values.push(json!(crate::settings::registry::UNLIMITED));
             }
             values
         }

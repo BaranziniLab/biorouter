@@ -28,7 +28,7 @@ use super::approval::{self, CardChange, ReachCounts};
 use super::effective::{effective, shown, stored};
 use super::journal::{new_change_id, Journal, JournalEntry};
 use super::policy::{tier_for, Decision, Process, StoreSet};
-use super::registry::{registry, Entry, Lock, Registry, Store, Tier, ValueType};
+use super::registry::{registry, Entry, Lock, Registry, Store, Tier, ValueType, UNLIMITED};
 use super::render::{unknown_id, values_text};
 use super::standing::{Approved, PersonApproved, Standing};
 use crate::agents::usage_limit::{self, ChatLimitOverride};
@@ -205,18 +205,7 @@ impl ChatStore for SessionChatStore {
                         entry.label
                     ));
                 }
-                let limit = match value {
-                    Value::Null => None,
-                    Value::Object(object) => {
-                        let usd = object.get("dollars").and_then(Value::as_f64);
-                        let tokens = object.get("tokens").and_then(Value::as_f64);
-                        Some(ChatLimitOverride::Limit {
-                            max_tokens: tokens.map(|n| n.round() as u64),
-                            max_usd: usd,
-                        })
-                    }
-                    _ => return Err(format!("{} takes a limit or none.", entry.label)),
-                };
+                let limit = appliers::chat_usage_limit(entry, value)?;
                 match usage_limit::set_for_session(&self.sessions, session_id, limit).await {
                     Ok(true) => Ok(()),
                     Ok(false) => Err("There is no such chat.".into()),
@@ -228,19 +217,28 @@ impl ChatStore for SessionChatStore {
     }
 }
 
-/// A chat's stored limit as the `limit` type shows it.
+/// A chat's stored limit as the `limit` type shows it, whole: every unit that is set, and
+/// [`UNLIMITED`] for the chat's explicit no limit, each a value [`appliers::chat_usage_limit`]
+/// writes back as it was. So a card names everything a change removes, and Undo puts back
+/// exactly what was there.
 fn limit_value(stored: Option<ChatLimitOverride>) -> Value {
     match stored.map(ChatLimitOverride::normalized) {
         None => Value::Null,
-        Some(ChatLimitOverride::Unlimited) => Value::from("unlimited"),
+        Some(ChatLimitOverride::Unlimited) => Value::from(UNLIMITED),
         Some(ChatLimitOverride::Limit {
-            max_usd: Some(usd), ..
-        }) => serde_json::json!({ "dollars": usd }),
-        Some(ChatLimitOverride::Limit {
-            max_tokens: Some(tokens),
-            ..
-        }) => serde_json::json!({ "tokens": tokens }),
-        Some(ChatLimitOverride::Limit { .. }) => Value::Null,
+            max_tokens,
+            max_usd,
+        }) => {
+            // `normalized` keeps a `Limit` only with at least one unit set.
+            let mut shown = serde_json::Map::new();
+            if let Some(usd) = max_usd {
+                shown.insert("dollars".into(), Value::from(usd));
+            }
+            if let Some(tokens) = max_tokens {
+                shown.insert("tokens".into(), Value::from(tokens));
+            }
+            Value::Object(shown)
+        }
     }
 }
 

@@ -200,7 +200,7 @@ function valuesText(entry) {
       }
       return `a list of ${type.item.replace('_', ' ')}s`;
     case 'limit':
-      return `a limit in ${type.units.join(' or ')}`;
+      return `a limit in ${type.units.join(' or ')}${type.unlimited ? ', or unlimited' : ''}`;
     default:
       return '';
   }
