@@ -2583,8 +2583,9 @@ fn a_public_chat_reads_a_private_account_reduced() {
 
 /// A fake `claude`, named by `CLAUDE_CODE_COMMAND` while it lives. It answers `auth status`
 /// from a `signed-in` file in the folder it is given (`CLAUDE_CONFIG_DIR`), naming that folder,
-/// and its `auth logout` removes the file. Each call is recorded as `<argv> | <folder> |
-/// <present or absent>`.
+/// and its `auth logout` removes the file. Once [`FakeClaude::sign_in_with_api_key`] has run,
+/// every `auth status` reports an API-key sign-in. Each call is recorded as `<argv> | <folder>
+/// | <present or absent>`.
 #[cfg(unix)]
 struct FakeClaude {
     dir: tempfile::TempDir,
@@ -2603,6 +2604,10 @@ if [ -d "$folder" ]; then present=present; else present=absent; fi
 echo "$* | $folder | $present" >> "{calls}"
 if [ "$1" = "--version" ]; then echo "2.1.400 (Claude Code)"; exit 0; fi
 if [ "$1 $2" = "auth status" ]; then
+  if [ -f "{api_key}" ]; then
+    printf '{{"loggedIn":true,"authMethod":"api_key"}}\n'
+    exit 0
+  fi
   if [ -n "$folder" ] && [ -f "$folder/signed-in" ]; then
     printf '{{"loggedIn":true,"authMethod":"claude.ai","email":"ada@example.com","subscriptionType":"max","configDirectory":"%s"}}\n' "$folder"
     exit 0
@@ -2613,7 +2618,8 @@ fi
 if [ "$1 $2" = "auth logout" ]; then rm -f "$folder/signed-in"; exit 0; fi
 exit 2
 "#,
-            calls = dir.path().join("calls").display()
+            calls = dir.path().join("calls").display(),
+            api_key = dir.path().join("api-key").display()
         );
         // Written by a child `sh`, so no fork on another thread holds it open for writing
         // when it runs (`ETXTBSY`).
@@ -2644,6 +2650,11 @@ exit 2
             .collect()
     }
 
+    /// From now on, `auth status` reports an API-key sign-in.
+    fn sign_in_with_api_key(&self) {
+        std::fs::write(self.dir.path().join("api-key"), "").unwrap();
+    }
+
     fn logouts(&self) -> Vec<String> {
         self.calls()
             .into_iter()
@@ -2657,6 +2668,42 @@ impl Drop for FakeClaude {
     fn drop(&mut self) {
         let _ = Config::global().delete("CLAUDE_CODE_COMMAND");
     }
+}
+
+/// A Claude Code signed in with an API key is not a signed-in coding agent for Biorouter, whose
+/// Claude Code provider runs only on a subscription and refuses an API-key sign-in: `sign_in`
+/// answers at once, without a card, that it is not signed in and why, naming the command that
+/// signs in with the subscription.
+#[cfg(unix)]
+#[test]
+#[serial]
+fn an_api_key_sign_in_is_not_a_signed_in_coding_agent() {
+    run(async {
+        let fake = FakeClaude::install();
+        fake.sign_in_with_api_key();
+        let session = chat("claude-api-key").await;
+        let (answer, cards, _) = call(
+            &session,
+            ModelsTool::Change,
+            "sign_in",
+            json!({"agent": "claude_code"}),
+            Vec::new(),
+        )
+        .await;
+        assert!(cards.is_empty(), "{cards:?}");
+        let answer = answer.expect("an answer");
+        assert_eq!(answer["signed_in"], false, "{answer}");
+        assert_eq!(answer["already_signed_in"], false, "{answer}");
+        assert_eq!(answer["subscription"], false, "{answer}");
+        assert_eq!(answer["signed_in_with_api_key"], true, "{answer}");
+        let note = answer["note"].as_str().expect("a note says why");
+        assert!(
+            note.starts_with("Claude Code is signed in with an API key"),
+            "{note}"
+        );
+        assert!(note.contains("only on your subscription"), "{note}");
+        assert!(!note.contains('\u{2014}'), "{note}");
+    });
 }
 
 #[cfg(unix)]
