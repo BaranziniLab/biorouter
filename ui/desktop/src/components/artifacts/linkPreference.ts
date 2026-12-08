@@ -1,3 +1,5 @@
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
+
 /**
  * Where a link clicked in a message opens (BB-02, Settings > Chat > Display > Open links in).
  *
@@ -24,4 +26,5 @@ export function writeLinkTarget(target: LinkTarget): void {
   } catch {
     // Storage closed: the default still applies.
   }
+  noteWindowSettingChanged();
 }

@@ -9798,7 +9798,7 @@ export type SkillUpdatesOverview = {
 /**
  * Why a window did not apply a change.
  */
-export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused';
+export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused' | 'already';
 
 /**
  * A change a window did not apply.

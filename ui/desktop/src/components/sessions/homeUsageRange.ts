@@ -1,3 +1,4 @@
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 import { DEFAULT_USAGE_RANGE, isUsageRange, type UsageRange } from '../../utils/usageStats';
 
 /**
@@ -34,6 +35,7 @@ export const homeUsageRangeStore = {
       unsaved = range;
     }
     for (const listener of listeners) listener();
+    noteWindowSettingChanged();
   },
   subscribe(listener: () => void): () => void {
     const onStorage = (event: StorageEvent) => {

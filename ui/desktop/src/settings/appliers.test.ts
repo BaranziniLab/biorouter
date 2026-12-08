@@ -179,12 +179,32 @@ describe('applyWindowDeltas', () => {
     ]);
   });
 
-  it('says nothing when the value already holds: another window applied it', async () => {
+  it('answers already when this window alone holds the value, so the daemon does not wait', async () => {
     const owner = appearanceOwner();
     owner.state['appearance.theme'] = 'dark';
-    const { answers, report } = await apply([delta('appearance.theme', 'dark')]);
-    expect(answers).toEqual({ applied: [], skipped: [] });
-    expect(report).not.toHaveBeenCalled();
+    const theme = delta('appearance.theme', 'dark');
+    const { answers, report } = await apply([theme]);
+    expect(answers).toEqual({
+      applied: [],
+      skipped: [{ changeId: theme.changeId, reason: 'already' }],
+    });
+    expect(report).toHaveBeenCalledWith(answers);
+    expect(owner.writes).toEqual([]);
+  });
+
+  it("answers already for a chat's effort the chat already has, where the chat is open", async () => {
+    // Its own chat: the effort store is memory shared by every test in this file.
+    const close = noteOpenChat('chat-already');
+    const first = delta('this_chat.effort', 'deep', { sessionId: 'chat-already' });
+    await apply([first]);
+    const again = delta('this_chat.effort', 'deep', { sessionId: 'chat-already' });
+    const { answers, report } = await apply([again]);
+    close();
+    expect(answers).toEqual({
+      applied: [],
+      skipped: [{ changeId: again.changeId, reason: 'already' }],
+    });
+    expect(report).toHaveBeenCalledTimes(1);
   });
 
   it('answers refused when the owner is not in this window, and for a held entry', async () => {

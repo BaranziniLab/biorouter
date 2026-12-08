@@ -922,6 +922,13 @@ impl SettingsHost {
                     done.lines.push(applied_line(plan, &journal));
                     done.applied.push(journal);
                 }
+                // The window already shows it: the line a daemon store's "already so" reads,
+                // and nothing journaled.
+                WindowAnswer::Already { value } => done.lines.push(format!(
+                    "{} is already {}.",
+                    label_of(plan),
+                    shown_text(plan.entry, &value)
+                )),
                 other => done.lines.push(format!(
                     "{}: {}",
                     label_of(plan),
@@ -1151,9 +1158,10 @@ impl SettingsHost {
             .unwrap_or(WindowAnswer::NoWindow);
         match answer {
             WindowAnswer::Applied { before, after } => Ok((before, after, change_id)),
-            WindowAnswer::Moved { now } => Err(format!(
+            // Already back where the Undo would put it: a daemon store's Undo says the same.
+            WindowAnswer::Moved { now: value } | WindowAnswer::Already { value } => Err(format!(
                 "It was changed again since (now {}); nothing changed.",
-                shown_text(plan.entry, &now)
+                shown_text(plan.entry, &value)
             )),
             other => Err(answer_text(plan.entry, &other).unwrap_or_default()),
         }

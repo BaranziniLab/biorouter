@@ -4,6 +4,7 @@ import { THEME_FAMILY_IDS } from '../styles/themes.generated';
 import { parseThemeAppearanceView } from '../utils/themeAppearance';
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { registerGroupApplier } from '../settings/windowOwners';
+import { noteWindowSettingChanged } from '../settings/windowSettingChanged';
 
 type ThemePreference = 'light' | 'dark' | 'system';
 type ResolvedTheme = 'light' | 'dark';
@@ -213,6 +214,18 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
       }),
     [commitAppearance]
   );
+
+  // This window's mode or palette moved (a click here, another window's broadcast, the app
+  // menu, a chat's change): its settings report goes to the daemon now, not at the next heartbeat
+  // (agent-settings S4). Not on the first render: the report at start covers it.
+  const appearanceShown = useRef(false);
+  useEffect(() => {
+    if (!appearanceShown.current) {
+      appearanceShown.current = true;
+      return;
+    }
+    noteWindowSettingChanged();
+  }, [userThemePreference, themeFamily]);
 
   // Listen for system theme changes when preference is 'system'
   useEffect(() => {

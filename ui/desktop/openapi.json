@@ -34249,7 +34249,8 @@
           "chat_not_open",
           "moved",
           "unmoved",
-          "refused"
+          "refused",
+          "already"
         ]
       },
       "SkippedChange": {

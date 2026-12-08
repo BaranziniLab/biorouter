@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
+
 import {
   parseCollapsedFolders,
   parseSidebarChatView,
@@ -23,6 +25,7 @@ const viewListeners = new Set<(view: SidebarChatView) => void>();
 export function setSidebarChatView(next: SidebarChatView): void {
   writeSidebarChatView(next);
   for (const listener of viewListeners) listener(next);
+  noteWindowSettingChanged();
 }
 
 /**

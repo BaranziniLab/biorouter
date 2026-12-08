@@ -1175,6 +1175,46 @@ async fn a_window_that_did_not_apply_reads_like_a_daemon_store() {
     );
 }
 
+/// A value the window already holds is answered at once, in a daemon store's words, with
+/// nothing journaled: a snapshot older than the person's own click does not make the call wait
+/// for a window that has nothing to apply, and a chat's effort is checked where the chat is open.
+#[tokio::test]
+async fn a_value_the_window_already_holds_is_answered_at_once() {
+    let (fx, windows) = window_fixture(true);
+    // The snapshot is from before the person switched the window to dark.
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[("appearance.theme", json!("light"))],
+        ))
+        .unwrap();
+    let chat = session();
+    for (id, value, line) in [
+        ("appearance.theme", json!("dark"), "Theme is already Dark."),
+        ("this_chat.effort", json!("deep"), "Effort is already Deep."),
+    ] {
+        let since = fx.catalog.revision();
+        let asks = [ask(id, value)];
+        let started = std::time::Instant::now();
+        let (outcome, seen) = tokio::join!(
+            fx.host.set(&chat, &asks, NONE, None),
+            a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Skip(
+                SkipReason::Already,
+                None
+            )),
+        );
+        assert_eq!(seen[0].0.id, id);
+        assert_eq!(outcome.text, line);
+        assert!(outcome.applied.is_empty(), "{}", outcome.text);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "{id} waited for a window"
+        );
+    }
+    assert!(fx.journal.made_by(&chat).is_empty());
+}
+
 /// On a served daemon a setting the served page does not show is a desktop app setting; on a
 /// host with no windows (the terminal) a window setting keeps S3's sentence.
 #[tokio::test]

@@ -1,3 +1,5 @@
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
+
 /**
  * The microphone's per viewer settings, kept in this window's `localStorage`. They live apart from
  * the status store (`dictationStore.ts`, which re-exports them) so that a module that only reads or
@@ -59,6 +61,7 @@ export function writeDictationViewer(patch: Partial<DictationViewerSettings>): v
     // A private window or blocked storage: the setting lasts for this page only.
   }
   for (const listener of viewerListeners) listener();
+  noteWindowSettingChanged();
 }
 
 const viewerListeners = new Set<() => void>();

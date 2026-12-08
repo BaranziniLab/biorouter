@@ -25,6 +25,7 @@ import {
   writeStoredSidebarWidth,
 } from './sidebarWidth';
 import { registerGroupApplier } from '../../settings/windowOwners';
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
@@ -312,6 +313,17 @@ function SidebarProvider({
       }),
     []
   );
+  // This window's sidebar opened, closed or changed width (a click, a drag, a chat's change): its
+  // settings report goes to the daemon now, not at the next heartbeat (agent-settings S4). A drag
+  // reports once it settles. Not on the first render: the report at start covers it.
+  const sidebarShown = React.useRef(false);
+  React.useEffect(() => {
+    if (!sidebarShown.current) {
+      sidebarShown.current = true;
+      return;
+    }
+    noteWindowSettingChanged();
+  }, [open, width]);
   const [isResizing, setIsResizing] = React.useState(false);
   const resizeFrameRef = React.useRef<number | null>(null);
   const pendingWidthRef = React.useRef<number | null>(null);

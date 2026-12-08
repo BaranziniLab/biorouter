@@ -10,7 +10,10 @@
 //!
 //! The first window that applied a change answers it, and its `before` is what the journal
 //! records. A skip answers a change only once every window heard from in the last minute has
-//! answered it, so a window without the chat open never speaks for one that has it. With no
+//! answered it, so a window without the chat open never speaks for one that has it. A window
+//! that already holds the value answers too ([`SkipReason::Already`]), so a change the windows
+//! already show is answered at once rather than after [`WAIT`], and the window that applied it,
+//! when one did, still wins. With no
 //! answer in [`WAIT`] the change answers "No Biorouter window answered", and the [`EXPIRY`] the
 //! delta carries keeps a slow window from applying it afterwards. The snapshots are what a read
 //! of a window-owned value answers from, with their age.
@@ -71,6 +74,8 @@ pub enum WindowAnswer {
     NoWindow,
     /// A chat-scoped change, and no open window has that chat open.
     ChatNotOpen,
+    /// No window applied it because a window already holds the value: nothing to change.
+    Already { value: Value },
     /// The value moved away from `expected_before` while the card waited.
     Moved { now: Value },
     /// The owner's function ran and the value did not move.
@@ -112,6 +117,8 @@ pub enum SkipReason {
     Unmoved,
     /// The window cannot apply it.
     Refused,
+    /// The window already holds the change's value, so there was nothing to apply.
+    Already,
 }
 
 /// A change a window did not apply.
@@ -401,6 +408,9 @@ impl WindowChannel {
                     WindowAnswer::Moved { now }
                 }
                 (SkipReason::Unmoved, _) => WindowAnswer::Unmoved,
+                (SkipReason::Already, _) => WindowAnswer::Already {
+                    value: wait.value.clone(),
+                },
                 _ => WindowAnswer::Refused(WINDOW_REFUSED.into()),
             };
             wait.skips.insert(state.client_id.clone(), answer);
@@ -506,6 +516,10 @@ pub fn answer_text(entry: &Entry, answer: &WindowAnswer) -> Option<String> {
         )),
         WindowAnswer::Moved { now } => Some(super::appliers::moved(entry, now)),
         WindowAnswer::Unmoved => Some(super::appliers::unmoved(entry)),
+        WindowAnswer::Already { value } => Some(format!(
+            "It is already {}; nothing changed.",
+            super::appliers::shown_text(entry, value)
+        )),
         WindowAnswer::Refused(text) => Some(text.clone()),
     }
 }
@@ -570,13 +584,16 @@ pub fn check_report(state: &ClientState) -> Result<(), &'static str> {
 }
 
 /// The skip that answers a change no window applied: a moved value first, then an unmoved
-/// one, a refusal, and last a chat no window has open.
+/// one, a window that already holds the value, a refusal, and last a chat no window has open.
+/// A window that holds the value outranks one without the chat open, so the window that has the
+/// chat open answers for it.
 fn best_skip(skips: &HashMap<String, WindowAnswer>) -> Option<WindowAnswer> {
     let rank = |answer: &WindowAnswer| match answer {
         WindowAnswer::Moved { .. } => 0,
         WindowAnswer::Unmoved => 1,
-        WindowAnswer::Refused(_) => 2,
-        _ => 3,
+        WindowAnswer::Already { .. } => 2,
+        WindowAnswer::Refused(_) => 3,
+        _ => 4,
     };
     skips.values().min_by_key(|answer| rank(answer)).cloned()
 }

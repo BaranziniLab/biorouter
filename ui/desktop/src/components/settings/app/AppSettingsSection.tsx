@@ -21,6 +21,7 @@ import ExternalBackendSection from './ExternalBackendSection';
 import BrowserSettingsSection from './BrowserSettingsSection';
 import { setDockIcon, setMenuBarIcon, type MenuBarDockState } from '../../../settings/menuBarDock';
 import { useSettingRevision } from '../../../settings/useSettingValue';
+import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
 
 const MAIN_ROWS = ['general.menu_bar_icon', 'general.dock_icon', 'general.prevent_sleep'] as const;
 
@@ -122,6 +123,7 @@ export default function AppSettingsSection() {
     if (success) {
       setWakelockEnabled(newState);
     }
+    noteWindowSettingChanged();
   };
 
   const handleShowPricingToggle = (checked: boolean) => {

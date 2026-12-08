@@ -1,3 +1,5 @@
+import { noteWindowSettingChanged } from './windowSettingChanged';
+
 /**
  * Settings > App > General: Show in menu bar and Show in Dock (macOS). At least one of the two
  * stays on, or the app has no visible handle, so hiding one while the other is hidden turns the
@@ -49,6 +51,7 @@ export async function setMenuBarIcon(
     if (await bridge.setDockIcon(true)) next = { ...next, dock: true };
   }
   if (await bridge.setMenuBarIcon(show)) next = { ...next, menuBar: show };
+  noteWindowSettingChanged();
   return next;
 }
 
@@ -64,6 +67,7 @@ export async function setDockIcon(
     if (await bridge.setMenuBarIcon(true)) next = { ...next, menuBar: true };
   }
   if (await bridge.setDockIcon(show)) next = { ...next, dock: show };
+  noteWindowSettingChanged();
   return next;
 }
 

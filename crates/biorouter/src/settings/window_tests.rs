@@ -247,6 +247,109 @@ async fn a_skip_answers_once_every_open_window_answered() {
     );
 }
 
+/// A window that already holds the value answers it: alone, at once rather than after the
+/// five-second wait; beside a window without the chat open, for the chat; and never ahead of a
+/// window that applied it.
+#[tokio::test]
+async fn a_window_that_already_holds_the_value_answers_it() {
+    let (catalog, channel) = channel();
+    channel
+        .accept(with_snapshot(
+            "window-one",
+            &[("appearance.theme", json!("light"))],
+        ))
+        .unwrap();
+
+    // The only window already shows dark (its snapshot was older than the person's click).
+    let since = catalog.revision();
+    let delta = window_delta(entry("appearance.theme"), json!("dark"), None, None).unwrap();
+    let change_id = delta.change_id.clone().unwrap();
+    let windows = async {
+        published(&catalog, since).await;
+        channel
+            .accept(skipped("window-one", &change_id, SkipReason::Already, None))
+            .unwrap();
+    };
+    let started = std::time::Instant::now();
+    let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
+    assert_eq!(
+        answers,
+        vec![(
+            change_id,
+            WindowAnswer::Already {
+                value: json!("dark")
+            }
+        )]
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(
+        answer_text(entry("appearance.theme"), &answers[0].1).unwrap(),
+        "It is already Dark; nothing changed."
+    );
+
+    // A chat's effort: the window with the chat open holds it, the other lacks the chat.
+    channel
+        .accept(with_snapshot(
+            "window-two",
+            &[("appearance.theme", json!("dark"))],
+        ))
+        .unwrap();
+    let since = catalog.revision();
+    let delta = window_delta(
+        entry("this_chat.effort"),
+        json!("deep"),
+        None,
+        Some("chat-a"),
+    )
+    .unwrap();
+    let change_id = delta.change_id.clone().unwrap();
+    let windows = async {
+        published(&catalog, since).await;
+        channel
+            .accept(skipped(
+                "window-one",
+                &change_id,
+                SkipReason::ChatNotOpen,
+                None,
+            ))
+            .unwrap();
+        channel
+            .accept(skipped("window-two", &change_id, SkipReason::Already, None))
+            .unwrap();
+    };
+    let started = std::time::Instant::now();
+    let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
+    assert_eq!(
+        answers[0].1,
+        WindowAnswer::Already {
+            value: json!("deep")
+        }
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // One window already shows it because another just wrote it: the writer still answers.
+    let since = catalog.revision();
+    let delta = window_delta(entry("display.show_costs"), json!(false), None, None).unwrap();
+    let change_id = delta.change_id.clone().unwrap();
+    let windows = async {
+        published(&catalog, since).await;
+        channel
+            .accept(skipped("window-one", &change_id, SkipReason::Already, None))
+            .unwrap();
+        channel
+            .accept(applied("window-two", &change_id, json!(true), json!(false)))
+            .unwrap();
+    };
+    let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
+    assert_eq!(
+        answers[0].1,
+        WindowAnswer::Applied {
+            before: json!(true),
+            after: json!(false)
+        }
+    );
+}
+
 /// A window's skip reads like a daemon store's refusal: a moved value and an unmoved one use
 /// `appliers::moved` and `appliers::unmoved`.
 #[tokio::test]

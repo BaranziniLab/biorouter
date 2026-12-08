@@ -320,7 +320,7 @@ export interface AppliedChange {
   after: unknown;
 }
 
-export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused';
+export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused' | 'already';
 
 export interface SkippedChange {
   changeId: string;
@@ -388,9 +388,10 @@ function groupOf(id: WindowSettingId): string {
  * Each delta is checked against the generated registry (id, owner, group, value), dropped past
  * its expiry by the daemon's clock, and ignored when its change id was answered before. A
  * chat-scoped one is applied only where its chat is open, and answered `chat_not_open`
- * elsewhere. When the value already holds, this window says nothing (another window applied
- * it). When `expectedBefore` is set and the value is neither it nor the target, the answer is
- * `moved`. The rest is written group by group through the owner and read back: `applied` with the
+ * elsewhere. When the value already holds, the answer is `already`: the daemon reads it as "is
+ * already" once every open window has answered, and a window that did apply it still wins, so a
+ * value this window alone holds is answered at once rather than after the daemon's wait. When
+ * `expectedBefore` is set and the value is neither it nor the target, the answer is `moved`. The rest is written group by group through the owner and read back: `applied` with the
  * value it replaced, or `unmoved`.
  */
 export async function applyWindowDeltas(
@@ -452,7 +453,9 @@ export async function applyWindowDeltas(
       if (before === undefined) {
         answers.skipped.push({ changeId, reason: 'refused' });
       } else if (sameValue(before, delta.value)) {
-        // Already so: another window applied it, and that window answers.
+        // Already so: say it, so the daemon is not left waiting. A window that applied it (when
+        // another window's write is why this one already holds it) still answers for it.
+        answers.skipped.push({ changeId, reason: 'already' });
       } else if ('expectedBefore' in delta && !sameValue(before, delta.expectedBefore)) {
         answers.skipped.push({ changeId, reason: 'moved', now: before });
       } else {

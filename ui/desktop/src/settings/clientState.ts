@@ -2,6 +2,7 @@ import { putClientState, type ClientState } from '../api';
 import { isBrowserSurface } from '../utils/surface';
 import { userActionHeaders } from '../utils/userAction';
 import { readWindowSnapshot, type WindowAnswers } from './appliers';
+import { WINDOW_SETTING_CHANGED_EVENT } from './windowSettingChanged';
 
 /**
  * This window's report to the daemon (agent-settings S4, `PUT /settings/client-state`): what it
@@ -87,10 +88,13 @@ export function noteWindowSnapshotDue(): void {
 const STORAGE_SETTLE_MS = 250;
 
 /**
- * Report at start, after each `storage` event (another window changed a value), when the window
- * gains focus or is shown again, and through {@link noteWindowSnapshotDue}, which the catalog
- * subscription calls on every poll it gets back. Riding the poll keeps a hidden window's snapshot
- * fresh: its timers are throttled, its long poll is not. Returns the stop.
+ * Report at start, after each `storage` event (another window changed a value), after this
+ * window's own change to one of its values (`windowSettingChanged.ts`: the theme, the sidebar, a
+ * Settings switch), when the window gains focus or is shown again, and through
+ * {@link noteWindowSnapshotDue}, which the catalog subscription calls on every poll it gets back.
+ * The daemon decides "already so" and the value a card shows from the snapshot, so a change made
+ * here must not wait for the heartbeat. Riding the poll keeps a hidden window's snapshot fresh:
+ * its timers are throttled, its long poll is not. Returns the stop.
  */
 export function startWindowSnapshots(): () => void {
   let settle: ReturnType<typeof setTimeout> | undefined;
@@ -106,11 +110,13 @@ export function startWindowSnapshots(): () => void {
   };
   void reportWindowSnapshot();
   window.addEventListener('storage', soon);
+  window.addEventListener(WINDOW_SETTING_CHANGED_EVENT, soon);
   window.addEventListener('focus', noteWindowSnapshotDue);
   document.addEventListener('visibilitychange', onVisible);
   return () => {
     if (settle !== undefined) clearTimeout(settle);
     window.removeEventListener('storage', soon);
+    window.removeEventListener(WINDOW_SETTING_CHANGED_EVENT, soon);
     window.removeEventListener('focus', noteWindowSnapshotDue);
     document.removeEventListener('visibilitychange', onVisible);
   };

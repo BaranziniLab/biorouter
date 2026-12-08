@@ -10,6 +10,7 @@ vi.mock('../api', async (importOriginal) => ({
   putClientState: (...args: unknown[]) => putClientState(...args),
 }));
 
+import { setFontSize } from '../hooks/useFontSize';
 import { SETTINGS_REGISTRY, WINDOW_SETTINGS, type SettingId } from './registry.generated';
 import {
   buildClientState,
@@ -17,6 +18,7 @@ import {
   noteWindowSnapshotDue,
   reportWindowAnswers,
   resetClientStateForTests,
+  startWindowSnapshots,
 } from './clientState';
 
 const main = {
@@ -107,6 +109,22 @@ describe('the report', () => {
     noteWindowSnapshotDue();
     noteWindowSnapshotDue();
     await vi.waitFor(() => expect(putClientState).toHaveBeenCalledTimes(1));
+  });
+
+  it("reports the snapshot right after this window's own change, not at the next heartbeat", async () => {
+    const stop = startWindowSnapshots();
+    try {
+      await vi.waitFor(() => expect(putClientState).toHaveBeenCalledTimes(1));
+      // The person picks large text here: no storage event fires in the window that wrote.
+      setFontSize('large');
+      await vi.waitFor(() => expect(putClientState).toHaveBeenCalledTimes(2));
+      const [options] = putClientState.mock.calls[1] as [
+        { body: { snapshot: Record<string, unknown> } },
+      ];
+      expect(options.body.snapshot['appearance.text_size']).toBe('large');
+    } finally {
+      stop();
+    }
   });
 
   it('never writes the client id to storage or a cookie', async () => {
