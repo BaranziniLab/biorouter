@@ -3345,6 +3345,9 @@ async fn what_a_person_does_while_a_run_is_going_stands_after_it() {
         item(&report, "b-resume").clone(),
     ] {
         assert_eq!(row.updates, Some(UpdatesMode::Auto), "{row:?}");
+        // Not Stopped beside automatic updates: the run decided it Stopped before the
+        // person resumed, and 1.1.0 is listed, so the row says a release is waiting.
+        assert_eq!(row.state, UpdateState::UpdateListed, "{row:?}");
     }
     for row in [
         row_in_state(&world, "c-restore"),
@@ -3362,6 +3365,56 @@ async fn what_a_person_does_while_a_run_is_going_stands_after_it() {
     let report = world.run(RunMode::SCHEDULED).await;
     assert_eq!(item(&report, "a-stop").state, UpdateState::Stopped);
     assert_eq!(item(&report, "b-resume").state, UpdateState::Updated);
+}
+
+/// A resumed skill's row no longer says Stopped, with no run after the resume (the agent
+/// tool's resume runs none, and the route's check can fail offline). Until the next run it
+/// says what the row's last run saw: the installed copy is the published one, or another
+/// release is listed.
+#[tokio::test]
+async fn a_resumed_skill_does_not_read_stopped_before_the_next_run() {
+    let world = World::new();
+    let old = single("demo", "1.0.0", "old");
+    let release = row("demo", "1.0.0", &old, SkillReleaseKind::Skill);
+    world.install("demo", &old, &release);
+    world.publish(release, &old);
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::UpToDate);
+
+    let engine = world.engine();
+    engine
+        .set_updates("demo", UpdatesMode::Off, false)
+        .await
+        .unwrap();
+    world.run(RunMode::SCHEDULED).await;
+    assert_eq!(row_in_state(&world, "demo").state, UpdateState::Stopped);
+    engine
+        .set_updates("demo", UpdatesMode::Auto, false)
+        .await
+        .unwrap();
+    let resumed = row_in_state(&world, "demo");
+    assert_eq!(resumed.updates, Some(UpdatesMode::Auto), "{resumed:?}");
+    assert_eq!(resumed.state, UpdateState::UpToDate, "{resumed:?}");
+
+    // Stopped while a newer release was listed: resumed, it says that release waits.
+    let new = single("demo", "1.1.0", "new");
+    world.publish(row("demo", "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    engine
+        .set_updates("demo", UpdatesMode::Off, false)
+        .await
+        .unwrap();
+    world.run(RunMode::SCHEDULED).await;
+    assert_eq!(row_in_state(&world, "demo").state, UpdateState::Stopped);
+    engine
+        .set_updates("demo", UpdatesMode::Auto, false)
+        .await
+        .unwrap();
+    let resumed = row_in_state(&world, "demo");
+    assert_eq!(resumed.state, UpdateState::UpdateListed, "{resumed:?}");
+    assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
+    // The next run brings it current.
+    let report = world.run(RunMode::SCHEDULED).await;
+    assert_eq!(item(&report, "demo").state, UpdateState::Updated);
 }
 
 /// A person who stops a skill while its update downloads stopped it: the run
