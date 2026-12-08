@@ -9806,7 +9806,8 @@ export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused' | 'al
 export type SkippedChange = {
     changeId: string;
     /**
-     * For [`SkipReason::Moved`], the value the window holds.
+     * For [`SkipReason::Moved`], the value the window holds. A `null` here is a value (the
+     * setting is unset), kept apart from a field that is absent.
      */
     now?: unknown;
     reason: SkipReason;

@@ -234,6 +234,7 @@ import { readLaptopDictationPolicy } from './utils/managedDictationPolicy';
 import { effectiveBackendUrl, remoteHttpBackendUrl } from './utils/remoteDictationHttp';
 import { dictationMessage } from './components/dictation/copy';
 import { parseThemeAppearance, resolveAppearance } from './utils/themeAppearance';
+import { SettingChangeLedger } from './settings/mainSettingChanges';
 import type { ThemeAppearance, ThemeAppearanceView } from './utils/themeAppearance';
 import {
   ARTIFACT_WRAPPER_CSP,
@@ -3715,26 +3716,25 @@ ipcMain.handle('get-biorouterd-host-port', async (event) => {
 });
 
 /**
- * The window-applied setting changes main has carried out, newest last (agent-settings S4). A
- * chat's change to a main-owned setting reaches every window, and each applies it through the
- * same IPC with the change id; main carries it out once. Keyed on the channel and the value too,
- * so one change that writes a channel twice (hiding the Dock turns the menu bar icon back on)
- * keeps both writes. Last 64 only: a change id is good for the four seconds its delta lives.
+ * Main's one-write-per-change rule for a chat's change to a main-owned setting
+ * (`settings/mainSettingChanges.ts`): every window applies it with the change id and main carries
+ * it out once, recording it only after the write succeeded.
  */
-const appliedSettingChanges: string[] = [];
-
-function isRepeatedSettingChange(channel: string, changeId: unknown, value: unknown): boolean {
-  if (typeof changeId !== 'string' || changeId.length === 0 || changeId.length > 1024) return false;
-  const key = `${channel}\u0000${changeId}\u0000${JSON.stringify(value) ?? ''}`;
-  if (appliedSettingChanges.includes(key)) return true;
-  appliedSettingChanges.push(key);
-  if (appliedSettingChanges.length > 64) appliedSettingChanges.shift();
-  return false;
-}
+const settingChanges = new SettingChangeLedger();
 
 // Handle menu bar icon visibility
-ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean, changeId?: unknown) => {
-  if (isRepeatedSettingChange('set-menu-bar-icon', changeId, show)) return true;
+ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-menu-bar-icon',
+    changeId,
+    show,
+    () => setMenuBarIconNow(show),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setMenuBarIconNow(show: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.showMenuBarIcon = show;
@@ -3750,7 +3750,7 @@ ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean, changeId?: unk
     console.error('Error setting menu bar icon:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-menu-bar-icon-state', () => {
   try {
@@ -3763,8 +3763,18 @@ ipcMain.handle('get-menu-bar-icon-state', () => {
 });
 
 // Handle dock icon visibility (macOS only)
-ipcMain.handle('set-dock-icon', async (_event, show: boolean, changeId?: unknown) => {
-  if (isRepeatedSettingChange('set-dock-icon', changeId, show)) return true;
+ipcMain.handle('set-dock-icon', async (_event, show: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-dock-icon',
+    changeId,
+    show,
+    () => setDockIconNow(show),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setDockIconNow(show: boolean): boolean {
   try {
     if (process.platform !== 'darwin') return false;
 
@@ -3788,7 +3798,7 @@ ipcMain.handle('set-dock-icon', async (_event, show: boolean, changeId?: unknown
     console.error('Error setting dock icon:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-dock-icon-state', () => {
   try {
@@ -5088,7 +5098,17 @@ ipcMain.handle('dictation:anywhere:get', async (event) => {
 
 ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
-  if (isRepeatedSettingChange('dictation:anywhere:set', changeId, raw)) return anywhereSnapshot();
+  return await settingChanges.once(
+    'dictation:anywhere:set',
+    changeId,
+    raw,
+    () => setAnywhereSettingsNow(raw),
+    (view) => view.enabled === parseAnywhereSettings(raw).enabled,
+    () => anywhereSnapshot()
+  );
+});
+
+async function setAnywhereSettingsNow(raw: unknown) {
   const requestRevision = ++anywhereSettingsRevision;
   const next = parseAnywhereSettings(raw);
   if (!next.enabled) {
@@ -5178,7 +5198,7 @@ ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown, changeId?: 
   const answer = await pending;
   syncDictationHelpers();
   return answer;
-});
+}
 
 // ── The fn key shortcut and the dictation indicator (macOS) ───────────────────
 // Hold fn to talk, double-tap fn for hands-free (`utils/fnGesture.ts`), read by the
@@ -5656,7 +5676,18 @@ ipcMain.handle('dictation:fn:get', (event) => {
 
 ipcMain.handle('dictation:fn:set', async (event, raw: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
-  if (isRepeatedSettingChange('dictation:fn:set', changeId, raw)) return fnKeyView();
+  const wanted = JSON.stringify(parseFnKeySettings(raw, process.platform));
+  return await settingChanges.once(
+    'dictation:fn:set',
+    changeId,
+    raw,
+    () => setFnKeySettingsNow(raw),
+    (view) => JSON.stringify(view.settings) === wanted,
+    () => fnKeyView()
+  );
+});
+
+async function setFnKeySettingsNow(raw: unknown): Promise<FnKeyView> {
   const next = parseFnKeySettings(raw, process.platform);
   const apply = async () => {
     const previous = fnKeySettings;
@@ -5679,7 +5710,7 @@ ipcMain.handle('dictation:fn:set', async (event, raw: unknown, changeId?: unknow
   const pending = fnSettingsQueue.then(apply);
   fnSettingsQueue = pending.catch(() => undefined);
   return await pending;
-});
+}
 
 ipcMain.handle('dictation:fn:open-settings', async (event, pane: unknown) => {
   if (!isDictationSender(event)) return false;
@@ -5807,8 +5838,21 @@ ipcMain.handle('dictation:insert:get', async (event) => {
 
 ipcMain.handle('dictation:insert:set', async (event, enabled: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
-  if (isRepeatedSettingChange('dictation:insert:set', changeId, enabled)) return await insertView();
   if (typeof enabled !== 'boolean') return await insertView();
+  const wanted = parseInsertSettings({ enabled }, process.platform).enabled;
+  return await settingChanges.once(
+    'dictation:insert:set',
+    changeId,
+    enabled,
+    () => setInsertSettingsNow(enabled),
+    (view) => view.enabled === wanted,
+    () => insertView()
+  );
+});
+
+async function setInsertSettingsNow(
+  enabled: boolean
+): Promise<{ supported: boolean; enabled: boolean; allowed: boolean }> {
   const next = parseInsertSettings({ enabled }, process.platform);
   const apply = async () => {
     const previous = insertSettings;
@@ -5826,7 +5870,7 @@ ipcMain.handle('dictation:insert:set', async (event, enabled: unknown, changeId?
   const pending = insertSettingsQueue.then(apply);
   insertSettingsQueue = pending.catch(() => undefined);
   return await pending;
-});
+}
 
 ipcMain.handle('dictation:insert:open-settings', async (event) => {
   if (!isDictationSender(event)) return;
@@ -6136,8 +6180,18 @@ ipcMain.handle('open-notifications-settings', async () => {
 });
 
 // Handle wakelock setting
-ipcMain.handle('set-wakelock', async (_event, enable: boolean, changeId?: unknown) => {
-  if (isRepeatedSettingChange('set-wakelock', changeId, enable)) return true;
+ipcMain.handle('set-wakelock', async (_event, enable: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-wakelock',
+    changeId,
+    enable,
+    () => setWakelockNow(enable),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setWakelockNow(enable: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.enableWakelock = enable;
@@ -6166,7 +6220,7 @@ ipcMain.handle('set-wakelock', async (_event, enable: boolean, changeId?: unknow
     console.error('Error setting wakelock:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-wakelock-state', () => {
   try {
@@ -6178,8 +6232,18 @@ ipcMain.handle('get-wakelock-state', () => {
   }
 });
 
-ipcMain.handle('set-spellcheck', async (_event, enable: boolean, changeId?: unknown) => {
-  if (isRepeatedSettingChange('set-spellcheck', changeId, enable)) return true;
+ipcMain.handle('set-spellcheck', async (_event, enable: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-spellcheck',
+    changeId,
+    enable,
+    () => setSpellcheckNow(enable),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setSpellcheckNow(enable: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.spellcheckEnabled = enable;
@@ -6189,7 +6253,7 @@ ipcMain.handle('set-spellcheck', async (_event, enable: boolean, changeId?: unkn
     console.error('Error setting spellcheck:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-spellcheck-state', () => {
   try {
