@@ -865,7 +865,19 @@ export function registerDependencyIpcHandlers(): void {
     }
   });
 
-  ipcMain.handle('dep:install', async (_event, dep: string) => {
+  ipcMain.handle('dep:install', async (event, dep: string) => {
+    // Only a Biorouter window's own page may start an installer: never an artifact, preview or
+    // other frame inside it, nor a view attached to the window, as with the other main-process
+    // handlers that act on this computer.
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (
+      !win ||
+      win.isDestroyed() ||
+      win.webContents !== event.sender ||
+      event.senderFrame !== event.sender.mainFrame
+    ) {
+      return { error: 'Install it from the Biorouter window.' };
+    }
     const info = typeof dep === 'string' ? await findDependency(dep) : undefined;
     if (!info) return { error: `Unknown dependency: ${dep}` };
     // An on-request tool whose installer needs sudo (Ollama on Linux) is never run from the
@@ -877,9 +889,6 @@ export function registerDependencyIpcHandlers(): void {
     if (!info.installCmd) {
       return { error: `${info.displayName} installs from its download page.` };
     }
-
-    const win = BrowserWindow.fromWebContents(_event.sender);
-    if (!win) return { error: 'No window found' };
 
     const send: SendFn = (payload) => {
       if (!win.isDestroyed()) win.webContents.send('dependency-event', payload);
