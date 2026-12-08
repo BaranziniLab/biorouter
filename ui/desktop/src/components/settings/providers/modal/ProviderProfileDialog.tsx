@@ -3,6 +3,7 @@ import {
   checkProvider,
   deleteProviderProfile,
   getSetupFields,
+  listProviderProfiles,
   renameProviderAccount,
   upsertProviderProfile,
   type ConfigKey,
@@ -10,11 +11,14 @@ import {
   type ProviderProfileProvider,
 } from '../../../../api';
 import { errorMessage } from '../../../../utils/conversionUtils';
+import { isBrowserSurface } from '../../../../utils/surface';
+import { typedAddAccountCommand } from '../../../../utils/accountSignIn';
 import { userActionHeaders } from '../../../../utils/userAction';
 import { ModalShell } from '../../../ModalShell';
 import { Button } from '../../../ui/button';
 import { Field } from '../../../ui/field';
 import { Input } from '../../../ui/input';
+import { CopyField } from '../../../ui/copy-field';
 import { SecretInput } from '../../../ui/secret-input';
 import { HostManagedModelNote } from '../../../privacy/HostManagedModelNote';
 import { SecureStorageNotice } from './subcomponents/SecureStorageNotice';
@@ -26,6 +30,7 @@ import {
   accountDisplayName,
   accountNameProblem,
   cleanAccountName,
+  sameAccountName,
 } from '../accountName';
 import { providerFieldName } from './subcomponents/forms/DefaultProviderSetupForm';
 import {
@@ -107,6 +112,10 @@ export function ProviderProfileDialog({
 
   // A Claude Code or Codex account signs in through its own terminal sign-in, not a key.
   const native = Boolean(provider.native);
+  // A browser connected to `biorouter serve` cannot run the sign-in, so a new Claude Code or
+  // Codex account is added in a terminal on the computer running Biorouter: the dialog shows the
+  // command and Check again, never "Add and sign in" (several-accounts.md, "Signing in").
+  const addsInTerminal = native && !profile && isBrowserSurface();
   const keys = provider.config_keys;
   // A field the account has no value for shows the default the first setup shows. The default is
   // not saved (decision P-3): the account then follows the provider's own default.
@@ -164,7 +173,7 @@ export function ProviderProfileDialog({
 
   const save = (event: FormEvent) => {
     event.preventDefault();
-    if (hostManaged || (profile && !settingsChanged && !nameChanged)) return;
+    if (addsInTerminal || hostManaged || (profile && !settingsChanged && !nameChanged)) return;
     if (nameChanged) {
       const problem = accountNameProblem(name, providerName, takenNames);
       if (problem) {
@@ -251,6 +260,31 @@ export function ProviderProfileDialog({
     }, 'Could not remove the account.');
   };
 
+  // After the person ran the add command on the host: find the account by its name and show it,
+  // with its own sign-in command and state.
+  const findAdded = () => {
+    const typed = cleanAccountName(name);
+    if (!typed) {
+      setNameError(ACCOUNT_NAME_RULE);
+      return;
+    }
+    void run(async () => {
+      const { data } = await listProviderProfiles({
+        headers: await userActionHeaders(),
+        throwOnError: true,
+      });
+      const added = data.profiles.find(
+        (stored) =>
+          stored.provider === provider.provider &&
+          sameAccountName(stored.name ?? stored.alias, typed)
+      );
+      if (!added) throw accountSignInCopy.addNotFoundYet(typed);
+      setProfile(added);
+      setName(added.name ?? '');
+      onChange();
+    }, 'Could not check for the account.');
+  };
+
   const check = () => {
     if (!profile) return;
     void run(async () => {
@@ -335,7 +369,12 @@ export function ProviderProfileDialog({
                   Choose model
                 </Button>
               )}
-              {!hostManaged && (!profile || settingsChanged || nameChanged) && (
+              {addsInTerminal && (
+                <Button variant="secondary" disabled={busy} onClick={findAdded}>
+                  {accountSignInCopy.recheck}
+                </Button>
+              )}
+              {!hostManaged && !addsInTerminal && (!profile || settingsChanged || nameChanged) && (
                 <Button type="submit" form={formId} disabled={!editable}>
                   {unreachable
                     ? 'Save anyway'
@@ -412,6 +451,15 @@ export function ProviderProfileDialog({
           {keys.some((key) => key.secret) && <SecureStorageNotice />}
           {native && !profile && (
             <p className="text-supporting text-text-muted">{accountSignInCopy.addLine(vendor)}</p>
+          )}
+          {addsInTerminal && (
+            <div className="space-y-2" data-testid="account-add-command">
+              <p className="text-supporting text-text-muted">{accountSignInCopy.addInTerminal}</p>
+              <CopyField
+                value={typedAddAccountCommand(provider.provider, typedName)}
+                label={accountSignInCopy.addCommandLabel}
+              />
+            </div>
           )}
           {native && profile && (
             <AccountSignIn

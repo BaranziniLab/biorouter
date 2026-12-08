@@ -112,3 +112,14 @@ export function signInLaunch(
 export function typedSignInCommand(account: string): string {
   return `biorouter models profile login ${account}`;
 }
+
+/**
+ * The command that adds a named Claude Code or Codex account, for a page that cannot add and sign
+ * in itself (a browser connected to `biorouter serve`): the person runs it in a terminal on the
+ * computer running Biorouter, and it prints the account's own sign-in command. The name is quoted
+ * for a POSIX shell; an empty name reads `<name>`.
+ */
+export function typedAddAccountCommand(provider: string, name: string): string {
+  const word = name.trim() ? posixWord(name.trim()) : '<name>';
+  return `biorouter models profile set ${provider} --name ${word}`;
+}

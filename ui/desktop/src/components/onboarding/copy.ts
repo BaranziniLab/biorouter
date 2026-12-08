@@ -368,6 +368,13 @@ export const accountSignInCopy = {
   addLine: (vendor: string) =>
     `Biorouter keeps this account in its own folder. You sign in on ${vendor} own page.`,
   addAndSignIn: 'Add and sign in',
+  /** The same dialog in a browser connected to `biorouter serve`, which cannot run a sign-in. */
+  addInTerminal:
+    'Run this in a terminal on the computer running Biorouter. It adds the account and prints its sign-in command; run that too, then choose Check again.',
+  /** The copy button's name: "Copy add command". */
+  addCommandLabel: 'add command',
+  addNotFoundYet: (name: string) =>
+    `No account named ${name} yet. Run the command above, then choose Check again.`,
   namePlaceholder: 'For example, Lab',
   /** A removal whose sign-out did not finish (the daemon's 424). */
   removeAnyway: 'Remove anyway',
