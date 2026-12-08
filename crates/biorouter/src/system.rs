@@ -394,6 +394,17 @@ fn install_info(name: &str) -> InstallInfo {
 /// `check_all`'s whole worst case, not a per-spec cost that sums.
 const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 
+/// The longer budget a caller may give ONE second look after [`PROBE_TIMEOUT`]
+/// ran out ([`status_of_within`]).
+///
+/// The 12 s above is sized for a quiet machine. Under load (other builds on the
+/// same Mac) a cold npm shim such as `codex`, which starts `node` before it can
+/// print its version, was measured past it twice in a row while the same probe
+/// answered in 0.04 s once the machine was quiet. 30 s matches the longest bound
+/// the coding-agent discovery paths already give the same CLIs.
+pub const SLOW_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const _: () = assert!(SLOW_PROBE_TIMEOUT.as_secs() > PROBE_TIMEOUT.as_secs());
+
 /// What one probe established about a command.
 enum ProbeOutcome {
     /// The command ran and reported this version line (possibly empty).
@@ -575,6 +586,11 @@ pub fn install_command(name: &str) -> Option<String> {
 
 /// Check a prerequisite by trying each probe in turn.
 fn check_spec(spec: &Spec) -> DependencyStatus {
+    check_spec_within(spec, PROBE_TIMEOUT)
+}
+
+/// [`check_spec`] with every probe of the prerequisite sharing `budget`.
+fn check_spec_within(spec: &Spec, budget: std::time::Duration) -> DependencyStatus {
     #[cfg(test)]
     enter_probe();
     #[cfg(test)]
@@ -582,7 +598,7 @@ fn check_spec(spec: &Spec) -> DependencyStatus {
     // ONE deadline for the whole prerequisite. `python` tries python3 then
     // python, and llama-server tries PATH then the bundled sidecar; a budget
     // per probe would silently double the worst case for exactly those two.
-    let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
+    let deadline = std::time::Instant::now() + budget;
     let mut version = None;
     let mut timed_out = false;
     // Each probe in turn; a timeout is remembered but does not stop the next
@@ -712,11 +728,19 @@ pub fn check_all() -> Vec<DependencyStatus> {
 ///
 /// The on-request tools ([`on_request_specs`]) are found here and only here.
 pub fn status_of(name: &str) -> Option<DependencyStatus> {
+    status_of_within(name, PROBE_TIMEOUT)
+}
+
+/// [`status_of`] with `budget` for the prerequisite's probes in place of the
+/// usual [`PROBE_TIMEOUT`]: for the one second look a caller gives a version
+/// check that did not answer in time ([`SLOW_PROBE_TIMEOUT`]), before it says
+/// it could not tell.
+pub fn status_of_within(name: &str, budget: std::time::Duration) -> Option<DependencyStatus> {
     specs()
         .iter()
         .chain(on_request_specs())
         .find(|s| s.name == name)
-        .map(check_spec)
+        .map(|spec| check_spec_within(spec, budget))
 }
 
 // ── self-update check ────────────────────────────────────────────────────────
@@ -1702,6 +1726,32 @@ mod probe_bound_tests {
             ProbeOutcome::Version(version) => assert_eq!(version, "1.2.3"),
             _ => panic!("a command that answers must report its version line"),
         }
+    }
+
+    /// A tool that answers only after the usual budget (a cold npm shim on a busy
+    /// machine, M5-3 of checkpoint 2's preview 2) reads "could not tell" under the
+    /// short budget and installed under the longer second look. Scaled down: the
+    /// shim answers after 1.5 s, the short budget is 300 ms.
+    #[test]
+    fn a_slow_tool_times_out_under_the_short_budget_and_answers_under_the_long_one() {
+        static SLOW: Spec = Spec {
+            name: "slow-fixture",
+            display_name: "Slow fixture",
+            probes: &[("/bin/sh", &["-c", "sleep 1.5; echo slow-cli 9.9.9"])],
+            required: false,
+            doc_url: "",
+            purpose: "",
+        };
+        let short = check_spec_within(&SLOW, Duration::from_millis(300));
+        assert!(!short.installed);
+        assert!(
+            short.timed_out,
+            "a probe cut off by its budget must say it could not tell, not that the tool is missing"
+        );
+        let long = check_spec_within(&SLOW, Duration::from_secs(20));
+        assert!(long.installed, "the longer budget must let the slow tool answer");
+        assert!(!long.timed_out);
+        assert_eq!(long.version.as_deref(), Some("slow-cli 9.9.9"));
     }
 
     #[test]

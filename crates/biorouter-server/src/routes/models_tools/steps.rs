@@ -139,6 +139,67 @@ pub(crate) async fn tool_status(name: &'static str) -> Option<DependencyStatus> 
         .flatten()
 }
 
+/// [`tool_status`] with the longer budget of a second look
+/// ([`biorouter::system::SLOW_PROBE_TIMEOUT`]).
+async fn tool_status_slowly(name: &'static str) -> Option<DependencyStatus> {
+    tokio::task::spawn_blocking(move || {
+        biorouter::system::status_of_within(name, biorouter::system::SLOW_PROBE_TIMEOUT)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Whether an install target is on this computer, once a version check that did not answer
+/// has had its second chance.
+#[derive(Debug)]
+enum Presence {
+    /// Installed. `version` is `None` when only the file was found.
+    Installed { version: Option<String> },
+    /// The version check answered, and the tool is not here: the install card may be raised.
+    Missing(DependencyStatus),
+    /// Still no answer: say so, and raise no card.
+    Unknown(DependencyStatus),
+}
+
+/// Settle `first`, the usual version check. When it did not answer in time (a cold npm shim
+/// on a busy machine, M5-3 of checkpoint 2's preview 2), look again with `retry`'s longer
+/// budget, and then count a coding agent's resolved binary (`resolved`, the same
+/// `discovery::resolve_configured` the provider rows read as installed) as installed. Only
+/// when neither answers is it unknown. A timeout never becomes `Missing`, so it never raises
+/// an install card.
+async fn settle_presence<R, Fut>(
+    first: DependencyStatus,
+    retry: R,
+    resolved: impl FnOnce() -> Option<std::path::PathBuf>,
+) -> Presence
+where
+    R: FnOnce() -> Fut,
+    Fut: Future<Output = Option<DependencyStatus>>,
+{
+    if first.installed {
+        return Presence::Installed {
+            version: first.version,
+        };
+    }
+    if !first.timed_out {
+        return Presence::Missing(first);
+    }
+    let again = retry().await.unwrap_or(first);
+    if again.installed {
+        return Presence::Installed {
+            version: again.version,
+        };
+    }
+    if !again.timed_out {
+        return Presence::Missing(again);
+    }
+    if resolved().is_some_and(|path| path.is_file()) {
+        return Presence::Installed { version: None };
+    }
+    Presence::Unknown(again)
+}
+
 /// The coding agent an install target or sign-in agent names.
 fn coding_agent(target: ModelInstallTarget) -> Option<CodingAgentKind> {
     match target {
@@ -217,25 +278,33 @@ impl ChatModelsHost {
         let target =
             ModelInstallTarget::from_id(raw.trim()).ok_or_else(|| anyhow!(NOT_A_TARGET))?;
         let name = target.spec_name();
-        let status = tool_status(name)
+        let first = tool_status(name)
             .await
             .ok_or_else(|| anyhow!("Biorouter has no install entry for {}.", target.id()))?;
-        if status.installed {
-            return Ok(json!({
-                "target": target.id(),
-                "installed": true,
-                "already_installed": true,
-                "version": status.version,
-            }));
-        }
-        // A version check that did not answer did not show the tool is missing, and a card
-        // offering to install what may already be here would be the wrong ask.
-        if status.timed_out {
-            bail!(
+        let kind = coding_agent(target);
+        let status = match settle_presence(
+            first,
+            || tool_status_slowly(name),
+            || kind.and_then(discovery::resolve_configured),
+        )
+        .await
+        {
+            Presence::Installed { version } => {
+                return Ok(json!({
+                    "target": target.id(),
+                    "installed": true,
+                    "already_installed": true,
+                    "version": version,
+                }));
+            }
+            Presence::Missing(status) => status,
+            // A version check that did not answer did not show the tool is missing, and a
+            // card offering to install what may already be here would be the wrong ask.
+            Presence::Unknown(status) => bail!(
                 "Biorouter could not tell whether {} is installed: its version check did not answer in time. Nothing was installed. Ask again in a moment.",
                 status.display_name
-            );
-        }
+            ),
+        };
         if let Some(progress) = &call.progress {
             progress.say(
                 format!("Waiting for {} to be installed", status.display_name),
@@ -586,6 +655,110 @@ mod tests {
         .await;
         assert_eq!(end, StepEnd::NotShown);
         assert!(approvals.pending_cards_for_session("a-chat").is_empty());
+    }
+
+    fn codex_status(installed: bool, timed_out: bool, version: Option<&str>) -> DependencyStatus {
+        DependencyStatus {
+            name: "codex".into(),
+            display_name: "Codex".into(),
+            installed,
+            timed_out,
+            version: version.map(str::to_string),
+            required: false,
+            purpose: String::new(),
+            doc_url: String::new(),
+            install_command: Some("npm install -g @openai/codex@latest".into()),
+            requires_sudo: false,
+            download_url: None,
+        }
+    }
+
+    /// M5-3 of checkpoint 2's preview 2: on a busy machine the first version check of an
+    /// installed CLI did not answer in time, and the chat said it could not tell. The second,
+    /// longer look answers installed, with no card.
+    #[tokio::test]
+    async fn a_timed_out_check_is_retried_with_a_longer_budget() {
+        let retries = AtomicUsize::new(0);
+        let counted = &retries;
+        let presence = settle_presence(
+            codex_status(false, true, None),
+            move || async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Some(codex_status(true, false, Some("codex-cli 0.174.0")))
+            },
+            || panic!("a second look that answered needs no file lookup"),
+        )
+        .await;
+        assert!(
+            matches!(&presence, Presence::Installed { version: Some(v) } if v == "codex-cli 0.174.0"),
+            "{presence:?}"
+        );
+        assert_eq!(retries.load(Ordering::SeqCst), 1);
+    }
+
+    /// When even the longer look does not answer, a resolved binary on disk is installed: the
+    /// same file the provider rows read as installed.
+    #[tokio::test]
+    async fn a_resolved_binary_counts_as_installed_when_no_check_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let shim = dir.path().join("codex");
+        std::fs::write(&shim, "#!/bin/sh\nsleep 60\n").unwrap();
+        let presence = settle_presence(
+            codex_status(false, true, None),
+            || async { Some(codex_status(false, true, None)) },
+            || Some(shim.clone()),
+        )
+        .await;
+        assert!(
+            matches!(presence, Presence::Installed { version: None }),
+            "{presence:?}"
+        );
+    }
+
+    /// No answer and no file: unknown, never missing, so no install card is raised.
+    #[tokio::test]
+    async fn no_answer_and_no_file_is_unknown_and_never_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("codex");
+        for resolved in [None, Some(gone)] {
+            let presence = settle_presence(
+                codex_status(false, true, None),
+                || async { Some(codex_status(false, true, None)) },
+                move || resolved,
+            )
+            .await;
+            assert!(
+                matches!(presence, Presence::Unknown(_)),
+                "a timeout must not raise an install card: {presence:?}"
+            );
+        }
+    }
+
+    /// An answer is taken as it is: installed needs no second look, and a check that answered
+    /// "not here" (first or second time) may raise the card.
+    #[tokio::test]
+    async fn an_answered_check_is_taken_as_it_is() {
+        let presence = settle_presence(
+            codex_status(true, false, Some("codex-cli 0.174.0")),
+            || async { panic!("an answered check needs no second look") },
+            || panic!("an answered check needs no file lookup"),
+        )
+        .await;
+        assert!(matches!(presence, Presence::Installed { .. }));
+        let presence = settle_presence(
+            codex_status(false, false, None),
+            || async { panic!("an answered check needs no second look") },
+            || panic!("an answered check needs no file lookup"),
+        )
+        .await;
+        assert!(matches!(presence, Presence::Missing(_)));
+        let presence = settle_presence(
+            codex_status(false, true, None),
+            || async { Some(codex_status(false, false, None)) },
+            || panic!("a second look that answered needs no file lookup"),
+        )
+        .await;
+        assert!(matches!(presence, Presence::Missing(_)));
     }
 
     #[test]
