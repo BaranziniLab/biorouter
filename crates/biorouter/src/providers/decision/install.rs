@@ -2266,8 +2266,9 @@ mod tests {
         let recommended = crate::providers::ollama::OLLAMA_RECOMMENDED_MODELS;
         let mut at = 0;
         for model in recommended {
-            let found = refusal[at..]
-                .find(model.tag)
+            let found = refusal
+                .get(at..)
+                .and_then(|rest| rest.find(model.tag))
                 .unwrap_or_else(|| panic!("{} missing or out of order: {refusal}", model.tag));
             at += found + model.tag.len();
         }

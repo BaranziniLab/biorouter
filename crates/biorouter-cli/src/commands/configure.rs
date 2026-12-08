@@ -4636,7 +4636,7 @@ mod extension_name_tests {
             enabled: true,
             config: ExtensionConfig::stdio(name, "", "", 300u64),
         };
-        let mut read = vec![
+        let mut read = [
             ("models", platform("models")),
             ("settings", platform("settings")),
             ("lab-tools", own("lab-tools")),
