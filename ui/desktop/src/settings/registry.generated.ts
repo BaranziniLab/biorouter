@@ -1878,7 +1878,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       key: 'BIOROUTER_PRIVACY_MIXING_POLICY',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    section: 'privacy',
+    section: 'configuration',
   },
   'privacy.disclosure_acknowledgement': {
     area: 'privacy',

@@ -2454,7 +2454,7 @@
       "id": "privacy.mixing",
       "area": "privacy",
       "label": "Cross-institution mixing",
-      "help": "What happens before data crosses between institutions.",
+      "help": "What happens before data crosses between institutions. It has no control yet.",
       "words": ["cross institution", "mixing policy", "other institution", "hipaa between sites"],
       "type": {
         "kind": "enum",
@@ -2487,7 +2487,7 @@
         "tighten": "card"
       },
       "surfaces": ["desktop", "served", "terminal"],
-      "ui": {"section": "privacy"}
+      "ui": {"section": "configuration"}
     },
     {
       "id": "privacy.disclosure_acknowledgement",
