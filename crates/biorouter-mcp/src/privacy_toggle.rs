@@ -57,9 +57,10 @@ pub fn privacy_tiers_enabled() -> bool {
 
 /// The **one** writer.
 ///
-/// Called from `biorouter::privacy::load_privacy_tiers_from_config` — which both
-/// hosts run at startup, after the config is available — and from
-/// `POST /config/upsert`'s gated arm. Nothing else may call it: that is what
+/// Called from `biorouter::privacy::load_privacy_tiers_from_config`, which both
+/// hosts run at startup after the config is available, and from
+/// `biorouter::privacy::master_switch::apply`, the body of `POST /config/upsert`'s
+/// gated arm since agent settings S2. Nothing else may call it: that is what
 /// makes "one switch, one name" true across the crate boundary, and Task 30's
 /// Step 5 (2) is the check that says so. A second host calling the LOADER is not
 /// a third writer, which is why the count stays at two.

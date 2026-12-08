@@ -96,7 +96,8 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
     filter: /\/ConfigContext$/,
     contents: `
       const names = ['developer','computercontroller','webdocuments','autovisualiser','code_execution',
-        'extensionmanager','skills','todo','memory','knowledge','agent_drafter','chatrecall','workspace'];
+        'extensionmanager','skills','todo','memory','knowledge','agent_drafter','chatrecall','workspace',
+        'models'];
       const extensionsList = names.map((name) => ({ type: 'platform', name, description: name, enabled: true }));
       export const useConfig = () => ({ extensionsList, addExtension: async () => {}, getExtensions: async () => [], config: {}, upsert: async () => {} });
     `,

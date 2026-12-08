@@ -3,6 +3,7 @@ import {
   announceAppModelSelection,
   announceSessionBinding,
   subscribeAppModelSelectionChanges,
+  subscribeAppModelSelectionInvalidation,
   subscribeSessionBindingChanges,
   type SessionBindingChange,
 } from './sessionBindingSync';
@@ -280,6 +281,32 @@ describe('sessionBindingSync — the app-wide selection', () => {
     unsubscribe();
 
     expect(nudges).toBe(0);
+  });
+
+  /**
+   * A window's config context drops the answers it reuses here, and its listeners re-read
+   * the pair at once. A listener that subscribed first must still read after the drop.
+   */
+  it('runs every invalidation before any listener, in this window and on a nudge from another', async () => {
+    const order: string[] = [];
+    const offListener = subscribeAppModelSelectionChanges(() => order.push('listener'));
+    const offInvalidation = subscribeAppModelSelectionInvalidation(() => order.push('forget'));
+
+    announceAppModelSelection();
+    expect(order).toEqual(['forget', 'listener']);
+
+    order.length = 0;
+    const other = new BroadcastChannel('biorouter:session-binding');
+    other.postMessage({ kind: 'app-model-selection' });
+    await drain(other);
+    other.close();
+    expect(order).toEqual(['forget', 'listener']);
+
+    offInvalidation();
+    order.length = 0;
+    announceAppModelSelection();
+    expect(order).toEqual(['listener']);
+    offListener();
   });
 
   it('stops waking a listener once it unsubscribes', () => {

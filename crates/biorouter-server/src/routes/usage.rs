@@ -344,10 +344,28 @@ pub async fn put_usage_limits(headers: HeaderMap, body: Bytes) -> Response {
         Ok(update) => update,
         Err(sentence) => return (StatusCode::BAD_REQUEST, sentence).into_response(),
     };
-    match UsageLimits::apply_update(Config::global(), &update) {
+    match write_usage_limits(&biorouter_server::auth::write_standing(&headers), &update) {
         Ok(stored) => Json(UsageLimitsResponse::from(&stored)).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(status) => status.into_response(),
     }
+}
+
+/// Store `update` in the usage limits, for a caller whose `standing` is the request's own:
+/// the write `PUT /usage/limits` makes once it has read a valid body, lifted out of the route
+/// (agent settings S2) so the settings capability can call the same owner. The limits are
+/// enforced in the reply loop, so they are a spending control and only the person may move
+/// them: without the person's proof nothing is written and the answer is 403, the status
+/// [`require_billing_user`] gives at the route's door. 500 when the store could not be
+/// written.
+pub fn write_usage_limits(
+    standing: &biorouter::settings::write_gate::WriteStanding,
+    update: &UsageLimitsUpdate,
+) -> Result<UsageLimits, StatusCode> {
+    if !standing.is_user_action() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    UsageLimits::apply_update(Config::global(), update)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
 pub fn routes(state: Arc<AppState>) -> Router {
@@ -653,6 +671,71 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    /// Agent settings S2, written before the write was lifted out of the route: the proof is
+    /// asked before the body is read, so a caller without it learns nothing about its body,
+    /// and each refusal keeps its status and words.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial_test::serial]
+    async fn s2_a_limits_write_asks_for_the_person_before_it_reads_the_body() {
+        use crate::routes::session::diverge_tests::{
+            install_test_user_action_key, TEST_USER_ACTION_KEY,
+        };
+        use axum::body::{to_bytes, Body};
+        use axum::http::Request;
+        use tower::ServiceExt;
+
+        install_test_user_action_key();
+        let put = |body: &'static str, proven: bool| async move {
+            let mut builder = Request::builder()
+                .method("PUT")
+                .uri("/usage/limits")
+                .header("content-type", "application/json");
+            if proven {
+                builder = builder.header("X-User-Action", TEST_USER_ACTION_KEY);
+            }
+            let state = AppState::new().await.unwrap();
+            let res = routes(state)
+                .oneshot(builder.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            let status = res.status();
+            let bytes = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (status, String::from_utf8_lossy(&bytes).into_owned())
+        };
+
+        assert_eq!(
+            put("not json", false).await,
+            (StatusCode::FORBIDDEN, String::new()),
+            "a caller without the proof is refused before its body is read"
+        );
+        assert_eq!(
+            put(r#"{"monthlyTokenLimit": -1}"#, false).await,
+            (StatusCode::FORBIDDEN, String::new())
+        );
+        let (status, said) = put("not json", true).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(
+            said.starts_with("The usage limits could not be read: "),
+            "{said}"
+        );
+        assert_eq!(
+            put(r#"{"monthlyTokenLimit": -1}"#, true).await,
+            (
+                StatusCode::BAD_REQUEST,
+                "`monthlyTokenLimit` must be a whole number above 0, or null for unlimited."
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            put(r#"{"defaultSessionDollarLimit": 0}"#, true).await,
+            (
+                StatusCode::BAD_REQUEST,
+                "`defaultSessionDollarLimit` must be a number above 0, or null for unlimited."
+                    .to_string()
+            )
+        );
     }
 
     #[test]
