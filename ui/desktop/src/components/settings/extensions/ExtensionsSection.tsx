@@ -7,7 +7,7 @@ import ExtensionModal from './modal/ExtensionModal';
 import { createExtensionConfig, ExtensionFormData, extensionToFormData, nameToKey } from './utils';
 
 import { activateExtensionDefault, deleteExtension, toggleExtensionDefault } from './index';
-import { ExtensionWriteRefused } from './extensionWriteRefusal';
+import { ExtensionWriteRefused, extensionWriteRefusal } from './extensionWriteRefusal';
 import { isCapabilityExtension } from '../capabilities/capabilities';
 import {
   CHATRECALL_KEY,
@@ -276,14 +276,18 @@ export default function ExtensionsSection({
     }
   };
 
+  /**
+   * Save an edit. The dialog stays open while the daemon is asked, and closes itself when this
+   * resolves. A rename writes the new name first and removes the old one only once that write was
+   * accepted: removing first meant a refused name (one Biorouter keeps for its own capability,
+   * such as `crew`) cost the person their extension, with nothing shown. The refusal is rethrown,
+   * so the dialog shows the sentence and keeps what was typed.
+   */
   const handleUpdateExtension = async (formData: ExtensionFormData) => {
     if (!selectedExtension) {
       console.error('No selected extension for update');
       return;
     }
-
-    // Close the modal immediately
-    handleModalClose();
 
     let extensionConfig: ExtensionConfig;
     if (selectedExtension.type === 'builtin') {
@@ -302,13 +306,23 @@ export default function ExtensionsSection({
     }
 
     const originalName = selectedExtension.name;
+    // Names that reduce to one stored id (case and spaces, or an id before and after a rename)
+    // are the same entry: the write replaces it in place, and removing the old name afterwards
+    // would remove what was just written.
+    const renamed = !sameExtension(originalName, extensionConfig.name);
 
     try {
-      if (originalName !== extensionConfig.name) {
-        await removeExtension(originalName);
+      try {
+        await addExtension(extensionConfig.name, extensionConfig, formData.enabled);
+      } catch (error) {
+        const refusal = extensionWriteRefusal(error);
+        throw refusal ? new ExtensionWriteRefused(refusal) : error;
       }
-      await addExtension(extensionConfig.name, extensionConfig, formData.enabled);
+      if (renamed) {
+        await removeExtension(selectedExtension.removalId ?? originalName);
+      }
     } catch (error) {
+      if (error instanceof ExtensionWriteRefused) throw error;
       console.error('Failed to update extension:', error);
     } finally {
       await fetchExtensions();

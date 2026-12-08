@@ -119,9 +119,8 @@ export default function ExtensionModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const formRef = useRef<HTMLDivElement>(null);
   const submitErrorRef = useRef<HTMLParagraphElement>(null);
-  // A caller that closes the dialog itself before its save settles (the edit and deep link
-  // paths) unmounts it, and closing it a second time when the save ends would close whatever
-  // dialog the person opened meanwhile.
+  // A caller that closes the dialog itself before its save settles unmounts it, and closing it a
+  // second time when the save ends would close whatever dialog the person opened meanwhile.
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;

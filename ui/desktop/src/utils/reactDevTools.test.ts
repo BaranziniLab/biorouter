@@ -1,3 +1,5 @@
+import Module, { createRequire } from 'node:module';
+import { dirname, sep } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Session } from 'electron';
 import {
@@ -98,11 +100,41 @@ describe('installReactDevTools', () => {
     expect(log.info).toHaveBeenCalledTimes(1);
   });
 
-  /** What `main.ts` passes: the real module, as this test runner loads it. */
-  it('resolves the installed package itself', async () => {
-    const real = await import('electron-devtools-installer');
-    expect(resolveDevtoolsInstaller(real)).toBeTypeOf('function');
-    expect(reactDevToolsReference(real)?.id).toBeTypeOf('string');
+  /**
+   * What `main.ts` passes: the real module, loaded the way the main build loads it (`require`).
+   *
+   * The package requires `electron` as it loads, and `electron`'s own entry throws when its
+   * binary was never downloaded, which is how CI installs it (`ELECTRON_SKIP_BINARY_DOWNLOAD` in
+   * `frontend.yml`: no vitest test may need the Electron runtime). The installer only touches
+   * `electron` when it is called, inside the app, so an empty module stands in for it while the
+   * package loads, and the cache is put back as it was afterwards.
+   */
+  it('resolves the installed package itself', () => {
+    const nodeRequire = createRequire(import.meta.url);
+    const installerPath = nodeRequire.resolve('electron-devtools-installer');
+    const installerDir = dirname(installerPath) + sep;
+    const electronPath = createRequire(installerPath).resolve('electron');
+    const electronBefore = nodeRequire.cache[electronPath];
+    const stub = new Module(electronPath);
+    stub.filename = electronPath;
+    stub.loaded = true;
+    stub.exports = {};
+    nodeRequire.cache[electronPath] = stub;
+    try {
+      const real: unknown = nodeRequire(installerPath);
+      expect(resolveDevtoolsInstaller(real)).toBeTypeOf('function');
+      expect(reactDevToolsReference(real)?.id).toBeTypeOf('string');
+      // The same module as an ES namespace, the other shape `import * as` can hand over.
+      const namespace = { ...(real as object), default: real };
+      expect(resolveDevtoolsInstaller(namespace)).toBeTypeOf('function');
+      expect(reactDevToolsReference(namespace)?.id).toBeTypeOf('string');
+    } finally {
+      for (const path of Object.keys(nodeRequire.cache)) {
+        if (path.startsWith(installerDir)) delete nodeRequire.cache[path];
+      }
+      if (electronBefore) nodeRequire.cache[electronPath] = electronBefore;
+      else delete nodeRequire.cache[electronPath];
+    }
   });
 });
 
