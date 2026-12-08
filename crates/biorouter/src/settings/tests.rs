@@ -480,3 +480,138 @@ async fn a_get_of_sixteen_fits_in_600_tokens() {
     eprintln!("get of 16: {tokens} tokens");
     assert!(tokens < 600, "{tokens} tokens");
 }
+
+/// `settings_search_gold`, generated from the registry (DESIGN "Search and error tests"):
+/// every entry is in the top 3 for its label, for each of its `words` and for each of its
+/// value labels. A word or value label several entries share cannot put each of them in the
+/// top 3; such a query is held only while at most three entries share it, and the shared ones
+/// are listed so a new one is a decision rather than a silent exemption. A bare value label
+/// that other settings carry in their own names ("Large", "Open") is held with its setting's
+/// label beside it ("Text size Large"), and those are listed too.
+#[test]
+fn settings_search_gold() {
+    use std::collections::BTreeMap;
+    let registry = registry();
+    let mut sharing: BTreeMap<String, usize> = BTreeMap::new();
+    let queries = |entry: &Entry| -> Vec<String> {
+        let mut queries = vec![entry.label.clone()];
+        queries.extend(entry.words.iter().cloned());
+        for (_, label) in entry.value_labels() {
+            queries.push(label.to_string());
+        }
+        queries.sort();
+        queries.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        queries
+    };
+    for entry in &registry.settings {
+        for query in queries(entry) {
+            *sharing.entry(query.to_lowercase()).or_default() += 1;
+        }
+    }
+    let top_3 = |query: &str| -> Vec<String> {
+        search(registry, query, &[])
+            .hits
+            .iter()
+            .take(3)
+            .map(|hit| hit.address())
+            .collect()
+    };
+    let mut misses = Vec::new();
+    for entry in &registry.settings {
+        for query in queries(entry) {
+            if sharing[&query.to_lowercase()] > 3 {
+                continue;
+            }
+            let in_context = VALUE_LABELS_WITH_THEIR_SETTING
+                .iter()
+                .any(|(id, label)| *id == entry.id && *label == query);
+            let query = if in_context {
+                format!("{} {query}", entry.label)
+            } else {
+                query
+            };
+            let hits = top_3(&query);
+            if !hits.contains(&entry.id) {
+                misses.push(format!("`{query}` misses {}: {hits:?}", entry.id));
+            }
+        }
+    }
+    // Each row is still needed: its bare label misses, and the setting really has that label.
+    for &(id, label) in VALUE_LABELS_WITH_THEIR_SETTING {
+        let entry = registry.entry(id).expect("a listed setting");
+        assert!(
+            entry
+                .value_labels()
+                .iter()
+                .any(|&(_, known)| known == label),
+            "{id} has no value labelled {label}"
+        );
+        assert!(
+            !top_3(label).contains(&entry.id),
+            "`{label}` finds {id} on its own now; drop its row"
+        );
+    }
+    assert!(
+        misses.is_empty(),
+        "{} queries miss their entry:\n{}",
+        misses.len(),
+        misses.join("\n")
+    );
+    let shared: Vec<&String> = sharing
+        .iter()
+        .filter(|(_, count)| **count > 3)
+        .map(|(query, _)| query)
+        .collect();
+    assert_eq!(
+        shared,
+        SHARED_SEARCH_QUERIES.iter().collect::<Vec<_>>(),
+        "the queries more than three entries share"
+    );
+}
+
+/// The labels, words and value labels more than three entries share; see
+/// [`settings_search_gold`]. Generated, then read.
+const SHARED_SEARCH_QUERIES: &[&str] = &["automatic", "context", "contexts"];
+
+/// Value labels other settings carry in their own names, so the bare label ranks those first:
+/// "Large" is `advanced.large_response_tokens` before it is a text size. Each is held with its
+/// setting's label beside it, the way a person names a value ("text size large"); see
+/// [`settings_search_gold`].
+const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
+    ("appearance.text_size", "Large"),
+    ("approvals.mode", "Smart"),
+    ("privacy.mixing", "Open"),
+    ("advanced.prompt_variant", "Default"),
+    ("layout.chat_list_group", "Folder"),
+    ("dictation.key", "fn"),
+];
+
+/// `settings_search_paraphrases`: fifty phrases a person might use, written by hand, each with
+/// the setting it should find in its top 3 (`settings_search_paraphrases.json`). Search is
+/// lexical, so a miss is fixed by a `words` entry or by the phrase, never by the ranker.
+#[test]
+fn settings_search_paraphrases() {
+    #[derive(serde::Deserialize)]
+    struct Phrase {
+        phrase: String,
+        in_top_3: String,
+    }
+    let phrases: Vec<Phrase> =
+        serde_json::from_str(include_str!("settings_search_paraphrases.json")).unwrap();
+    assert_eq!(phrases.len(), 50);
+    let registry = registry();
+    let mut misses = Vec::new();
+    for Phrase { phrase, in_top_3 } in &phrases {
+        assert!(registry.entry(in_top_3).is_some(), "{in_top_3}");
+        let hits: Vec<String> = search(registry, phrase, &[])
+            .hits
+            .iter()
+            .take(3)
+            .map(|hit| hit.address())
+            .collect();
+        if !hits.contains(in_top_3) {
+            misses.push(format!("`{phrase}` misses {in_top_3}: {hits:?}"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}

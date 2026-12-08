@@ -1,0 +1,202 @@
+[
+  {
+    "phrase": "easier on my eyes",
+    "in_top_3": "appearance.theme"
+  },
+  {
+    "phrase": "night mode please",
+    "in_top_3": "appearance.theme"
+  },
+  {
+    "phrase": "dark mode",
+    "in_top_3": "appearance.theme"
+  },
+  {
+    "phrase": "bigger font",
+    "in_top_3": "appearance.text_size"
+  },
+  {
+    "phrase": "the text is hard to read",
+    "in_top_3": "appearance.text_size"
+  },
+  {
+    "phrase": "make the sidebar wider",
+    "in_top_3": "layout.sidebar_width"
+  },
+  {
+    "phrase": "hide the sidebar",
+    "in_top_3": "layout.sidebar_open"
+  },
+  {
+    "phrase": "sort chats by name",
+    "in_top_3": "layout.chat_list_sort"
+  },
+  {
+    "phrase": "group my chats by folder",
+    "in_top_3": "layout.chat_list_group"
+  },
+  {
+    "phrase": "show the cost of each reply",
+    "in_top_3": "display.show_costs"
+  },
+  {
+    "phrase": "turn off spell check",
+    "in_top_3": "display.spellcheck"
+  },
+  {
+    "phrase": "hide the tray icon",
+    "in_top_3": "general.menu_bar_icon"
+  },
+  {
+    "phrase": "stay awake while running",
+    "in_top_3": "general.prevent_sleep"
+  },
+  {
+    "phrase": "stop opening new tabs",
+    "in_top_3": "general.never_open_tabs"
+  },
+  {
+    "phrase": "stop the popups",
+    "in_top_3": "approvals.mode"
+  },
+  {
+    "phrase": "don't ask me anymore",
+    "in_top_3": "approvals.mode"
+  },
+  {
+    "phrase": "always allow the shell",
+    "in_top_3": "approvals.tool_permission"
+  },
+  {
+    "phrase": "limit turns",
+    "in_top_3": "approvals.max_turns"
+  },
+  {
+    "phrase": "too many tool calls",
+    "in_top_3": "approvals.max_tool_calls"
+  },
+  {
+    "phrase": "use less money",
+    "in_top_3": "approvals.reply_budget_usd"
+  },
+  {
+    "phrase": "cap tokens per reply",
+    "in_top_3": "approvals.reply_budget_tokens"
+  },
+  {
+    "phrase": "mask secrets in the output",
+    "in_top_3": "safety.tool_output_guardrail"
+  },
+  {
+    "phrase": "block rm -rf",
+    "in_top_3": "safety.command_policy"
+  },
+  {
+    "phrase": "it keeps repeating itself",
+    "in_top_3": "safety.loop_detection"
+  },
+  {
+    "phrase": "stuck in a loop",
+    "in_top_3": "safety.loop_detection"
+  },
+  {
+    "phrase": "keeps failing with the same error",
+    "in_top_3": "safety.failure_loop"
+  },
+  {
+    "phrase": "isolate the shell",
+    "in_top_3": "safety.shell_sandbox"
+  },
+  {
+    "phrase": "undo files with snapshots",
+    "in_top_3": "safety.checkpoints"
+  },
+  {
+    "phrase": "turn off developer",
+    "in_top_3": "capabilities.developer"
+  },
+  {
+    "phrase": "desktop control",
+    "in_top_3": "capabilities.computercontroller"
+  },
+  {
+    "phrase": "no more charts",
+    "in_top_3": "capabilities.autovisualiser"
+  },
+  {
+    "phrase": "search my past chats",
+    "in_top_3": "capabilities.chatrecall"
+  },
+  {
+    "phrase": "delegate to subagents",
+    "in_top_3": "capabilities.workspace"
+  },
+  {
+    "phrase": "forget what you remember",
+    "in_top_3": "elsewhere.memory"
+  },
+  {
+    "phrase": "turn off the privacy stuff",
+    "in_top_3": "privacy.tiers"
+  },
+  {
+    "phrase": "make this chat public",
+    "in_top_3": "privacy.declassify_chat"
+  },
+  {
+    "phrase": "think harder",
+    "in_top_3": "this_chat.effort"
+  },
+  {
+    "phrase": "faster",
+    "in_top_3": "this_chat.effort"
+  },
+  {
+    "phrase": "compact this chat",
+    "in_top_3": "this_chat.auto_compaction"
+  },
+  {
+    "phrase": "budget for this chat",
+    "in_top_3": "this_chat.usage_limit"
+  },
+  {
+    "phrase": "monthly spending cap",
+    "in_top_3": "usage.monthly_limit"
+  },
+  {
+    "phrase": "quiet",
+    "in_top_3": "terminal.tool_output"
+  },
+  {
+    "phrase": "vim keys in the terminal",
+    "in_top_3": "terminal.edit_mode"
+  },
+  {
+    "phrase": "terminal colors",
+    "in_top_3": "terminal.theme"
+  },
+  {
+    "phrase": "use claude for new chats",
+    "in_top_3": "elsewhere.default_model"
+  },
+  {
+    "phrase": "temperature",
+    "in_top_3": "elsewhere.model_options"
+  },
+  {
+    "phrase": "stop updating this skill",
+    "in_top_3": "elsewhere.skill_updates"
+  },
+  {
+    "phrase": "wipe everything",
+    "in_top_3": "elsewhere.reset_data"
+  },
+  {
+    "phrase": "zoom in",
+    "in_top_3": "elsewhere.window_zoom"
+  },
+  {
+    "phrase": "noise suppression",
+    "in_top_3": "dictation.noise_reduction"
+  }
+]

@@ -2889,8 +2889,9 @@ mod tests {
     /// records nothing for the person's own extension, which the inspector asks about. The
     /// record follows the chat: a turn after the client is gone clears it.
     ///
-    /// Model setup's host stands in here, one that makes changes: without it a chat is not offered
-    /// its tools at all (`models_extension::offered_models_tools`).
+    /// Model setup's host stands in here, one that makes changes, and a settings host beside it:
+    /// without them a chat is not offered their tools at all
+    /// (`models_extension::offered_models_tools`, `Agent::offered_settings_tools`).
     #[tokio::test]
     async fn turn_preparation_tells_a_capability_from_a_persons_own_extension() {
         use crate::model_setup::tool_host::{with_host_for_tests, ModelSetupHost, ModelsToolCall};
@@ -2908,9 +2909,14 @@ mod tests {
             }
         }
 
+        // Settings likewise needs its host, one that can show a card.
+        let settings = crate::agents::settings_extension::tests::host_fixture(true);
         with_host_for_tests(
             Some(Arc::new(ChangesHost)),
-            Box::pin(tells_a_capability_from_a_persons_own_extension()),
+            crate::settings::host::with_host_for_tests(
+                Some(settings.host.clone()),
+                Box::pin(tells_a_capability_from_a_persons_own_extension()),
+            ),
         )
         .await;
     }

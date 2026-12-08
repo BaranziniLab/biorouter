@@ -2293,6 +2293,10 @@ fn reach_it_has(entry: &Entry) -> Vec<(Reach, &'static str)> {
             Reach::LocalProviderRequests,
             "Ollama and Llama Server read the mode at each request",
         ));
+        reach.push((
+            Reach::DesktopFilePreviews,
+            "the desktop reads the mode to decide which files a preview may open",
+        ));
     }
     reach
 }
@@ -2414,7 +2418,9 @@ fn the_reach_census_refuses_a_wrong_reach() {
         &[Reach::AllChatsNow],
         REACHES_NO_UNATTENDED_WORK,
     );
-    assert_eq!(named.len(), 4, "{named:#?}");
+    // Every chat at once is wrong for a setting that takes effect in this chat and new chats,
+    // and the four places it does reach are each missing.
+    assert_eq!(named.len(), 5, "{named:#?}");
 
     let exempt_ids: BTreeSet<&str> = REACHES_NO_UNATTENDED_WORK
         .iter()

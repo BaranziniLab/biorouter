@@ -1260,3 +1260,86 @@ async fn a_served_host_names_desktop_app_settings() {
         outcome.text
     );
 }
+
+/// Two Undos of one change racing (two windows' clicks, or a click and the chat's own undo)
+/// revert it once: the second answers that it was already undone, or that it is being undone,
+/// and the journal holds one reverse (S3R-2).
+#[tokio::test]
+async fn two_racing_undos_apply_once() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("approvals.max_turns", json!(40))], NONE, None)
+        .await;
+    let change = outcome.applied[0].change_id.clone();
+
+    let (first, second) = tokio::join!(
+        fx.host.undo(
+            &chat,
+            &change,
+            UndoBy::ToolRow(PersonApproved::for_test()),
+            None
+        ),
+        fx.host.undo(
+            &chat,
+            &change,
+            UndoBy::ToolRow(PersonApproved::for_test()),
+            None
+        ),
+    );
+    let (done, refused) = match (first, second) {
+        (Ok(done), Err(refused)) | (Err(refused), Ok(done)) => (done, refused),
+        other => panic!("one Undo applies and one is refused: {other:?}"),
+    };
+    assert_eq!(done.entry.undoes.as_deref(), Some(change.as_str()));
+    assert!(
+        [
+            crate::settings::journal::ALREADY_UNDONE,
+            crate::settings::journal::BEING_UNDONE
+        ]
+        .contains(&refused.as_str()),
+        "{refused}"
+    );
+    let reverses = fx
+        .journal
+        .made_by(&chat)
+        .into_iter()
+        .filter(|entry| entry.undoes.as_deref() == Some(change.as_str()))
+        .count();
+    assert_eq!(reverses, 1);
+    assert_eq!(
+        fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(),
+        0
+    );
+}
+
+/// A read of a setting only the desktop app holds, from a served chat, says it is a desktop app
+/// setting, as the change does (SV2): `describe` and `get` both read it through
+/// `effective_of`. A window setting no window reported reads `no_window`.
+#[tokio::test]
+async fn a_served_read_names_desktop_app_settings() {
+    let (fx, _windows) = window_fixture(false);
+    let chat = session();
+    let registry = registry();
+    let menu_bar = registry.entry("general.menu_bar_icon").unwrap();
+    let read = fx.host.effective_of(&chat, menu_bar).await;
+    assert_eq!(read.source, Source::DesktopApp);
+    assert!(
+        crate::settings::render::describe_entry(registry, menu_bar, &read, &[])
+            .contains("Now: This is a desktop app setting."),
+        "{}",
+        crate::settings::render::describe_entry(registry, menu_bar, &read, &[])
+    );
+    assert_eq!(
+        crate::settings::render::get(registry, &["general.menu_bar_icon"], &|_| read.clone()),
+        "general.menu_bar_icon: This is a desktop app setting."
+    );
+
+    let (desktop, _windows) = window_fixture(true);
+    let theme = registry.entry("appearance.theme").unwrap();
+    assert_eq!(
+        desktop.host.effective_of(&chat, theme).await.source,
+        Source::NoWindow
+    );
+}

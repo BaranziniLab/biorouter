@@ -304,6 +304,8 @@ automatically: you submit the issue on GitHub yourself.
 
 ## Configuration file map
 
+To read or change a Biorouter setting, use `settings__read search`.
+
 Two roots, and the split matters: **config** is `~/.config/biorouter/`, **data**
 is `~/.local/share/biorouter/`.
 

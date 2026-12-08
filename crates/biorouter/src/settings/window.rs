@@ -37,7 +37,7 @@ use utoipa::ToSchema;
 
 use super::appliers::same;
 use super::journal::new_change_id;
-use super::registry::{registry, Entry, Rule, Scope, Store};
+use super::registry::{registry, Entry, Rule, Scope, Store, ValueType};
 use crate::catalog::{
     server_now_ms, CatalogChangeReason, CatalogEvents, SettingDelta, SettingOwner,
 };
@@ -127,9 +127,22 @@ pub enum SkipReason {
 pub struct SkippedChange {
     pub change_id: String,
     pub reason: SkipReason,
-    /// For [`SkipReason::Moved`], the value the window holds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// For [`SkipReason::Moved`], the value the window holds. A `null` here is a value (the
+    /// setting is unset), kept apart from a field that is absent.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub now: Option<Value>,
+}
+
+/// A field that is present, `null` included, as `Some`.
+fn present<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 /// One window's report (`PUT /settings/client-state`). It names no chat: a chat-scoped change's
@@ -176,6 +189,9 @@ struct Wait {
     answer: Option<WindowAnswer>,
     /// The skips heard so far, by window: they answer the change once every open window has answered.
     skips: HashMap<String, WindowAnswer>,
+    /// The windows whose answer was dropped because they do not reach the change's chat: they
+    /// will never answer it, so they are not waited on.
+    excused: HashSet<String>,
 }
 
 /// The newest values one window reported.
@@ -256,6 +272,7 @@ impl WindowChannel {
                         session_id: delta.session_id.clone(),
                         answer: None,
                         skips: HashMap::new(),
+                        excused: HashSet::new(),
                     },
                 );
                 order.push((change_id, None));
@@ -341,6 +358,17 @@ impl WindowChannel {
     /// Take one window's report. `Err` is the sentence a malformed report is refused with; the
     /// route answers it as a 400 and nothing of the report counts.
     pub fn accept(&self, state: ClientState) -> Result<(), &'static str> {
+        self.accept_excusing(state, &[])
+    }
+
+    /// [`Self::accept`], where the route dropped this window's answers to `excused` changes
+    /// because the window does not reach their chat. The window is not waited on for them, so
+    /// the windows that can answer decide the change without waiting out the deadline.
+    pub fn accept_excusing(
+        &self,
+        state: ClientState,
+        excused: &[String],
+    ) -> Result<(), &'static str> {
         check_report(&state)?;
         let desktop = state.surface == ClientSurface::Desktop;
         let values: BTreeMap<String, Value> = state
@@ -415,6 +443,11 @@ impl WindowChannel {
             };
             wait.skips.insert(state.client_id.clone(), answer);
         }
+        for change_id in excused {
+            if let Some(wait) = inner.waits.get_mut(change_id) {
+                wait.excused.insert(state.client_id.clone());
+            }
+        }
 
         // A skip answers once every open window has spoken.
         let open: HashSet<String> = inner
@@ -426,7 +459,9 @@ impl WindowChannel {
         for wait in inner.waits.values_mut() {
             if wait.answer.is_none()
                 && !wait.skips.is_empty()
-                && open.iter().all(|client| wait.skips.contains_key(client))
+                && open
+                    .iter()
+                    .all(|client| wait.skips.contains_key(client) || wait.excused.contains(client))
             {
                 wait.answer = best_skip(&wait.skips);
             }
@@ -475,6 +510,17 @@ impl Drop for Issued<'_> {
             inner.waits.remove(id);
         }
     }
+}
+
+/// Whether a window-owned or main-owned delta for `id` (`id[key]` too) is withheld from a
+/// catalog caller without private standing: its value is a secret (`sensitive_value`) or a
+/// free-form identifier (a text value, such as the microphone's device id), so it reaches only
+/// a caller that is the person's own window, as a private chat's delta does.
+pub fn withheld_from_public(id: &str) -> bool {
+    let id = id.split('[').next().unwrap_or(id);
+    window_entry(id).is_some_and(|entry| {
+        entry.sensitive_value || matches!(entry.value_type, Some(ValueType::Text { .. }))
+    })
 }
 
 /// A delta for one window-owned or main-owned change, with a new change id. `None` for a

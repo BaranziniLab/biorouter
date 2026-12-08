@@ -552,3 +552,89 @@ async fn a_served_page_cannot_speak_for_main() {
     let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
     assert_eq!(answers[0].1, WindowAnswer::NoWindow);
 }
+
+/// A moved value of `null` (the window holds the setting unset) is a value, kept apart from an
+/// absent `now`: it parses as `Some(null)` and answers as moved, not as a refusal (S4 review).
+#[tokio::test]
+async fn a_moved_value_of_null_reads_as_moved() {
+    let parsed: SkippedChange = serde_json::from_value(json!({
+        "changeId": "c0", "reason": "moved", "now": null
+    }))
+    .unwrap();
+    assert_eq!(parsed.now, Some(Value::Null));
+    let absent: SkippedChange =
+        serde_json::from_value(json!({"changeId": "c0", "reason": "moved"})).unwrap();
+    assert_eq!(absent.now, None);
+
+    let (catalog, channel) = channel();
+    let palette = entry("appearance.palette");
+    let since = catalog.revision();
+    let delta = window_delta(palette, json!("alma-mater"), Some(json!("parchment")), None).unwrap();
+    let change_id = delta.change_id.clone().unwrap();
+    let windows = async {
+        published(&catalog, since).await;
+        let report: ClientState = serde_json::from_value(json!({
+            "clientId": "window-one",
+            "surface": "desktop",
+            "skipped": [{"changeId": change_id, "reason": "moved", "now": null}],
+        }))
+        .unwrap();
+        channel.accept(report).unwrap();
+    };
+    let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
+    assert_eq!(answers[0].1, WindowAnswer::Moved { now: Value::Null });
+    assert_eq!(
+        answer_text(palette, &answers[0].1).unwrap(),
+        appliers::moved(palette, &Value::Null)
+    );
+}
+
+/// A window whose answer the route dropped (it does not reach the change's chat) is not waited
+/// on: the window that does reach the chat decides the change at once, well before the
+/// deadline (S4 review).
+#[tokio::test]
+async fn a_window_excused_from_a_chat_is_not_waited_on() {
+    let catalog = Arc::new(CatalogEvents::default());
+    let channel = WindowChannel::with_timing(
+        catalog.clone(),
+        Timing {
+            wait: Duration::from_secs(30),
+            ..Timing::default()
+        },
+    );
+    // Two windows are open.
+    channel.accept(with_snapshot("window-one", &[])).unwrap();
+    channel.accept(with_snapshot("window-two", &[])).unwrap();
+    let since = catalog.revision();
+    let delta = window_delta(
+        entry("this_chat.effort"),
+        json!("deep"),
+        None,
+        Some("chat-a"),
+    )
+    .unwrap();
+    let change_id = delta.change_id.clone().unwrap();
+    let windows = async {
+        published(&catalog, since).await;
+        // Window one cannot reach chat-a: the route dropped its answer and excuses it.
+        channel
+            .accept_excusing(report("window-one"), std::slice::from_ref(&change_id))
+            .unwrap();
+        channel
+            .accept(skipped(
+                "window-two",
+                &change_id,
+                SkipReason::ChatNotOpen,
+                None,
+            ))
+            .unwrap();
+    };
+    let started = std::time::Instant::now();
+    let (answers, ()) = tokio::join!(channel.deliver(vec![delta], None), windows);
+    assert_eq!(answers[0].1, WindowAnswer::ChatNotOpen);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}

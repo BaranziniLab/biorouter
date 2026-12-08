@@ -203,10 +203,10 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
         // Model setup and Settings: the person's own capabilities. Neither is counted by the
         // delegation gate, and every agent door refuses both, by identity: only their own
         // platform clients are the capabilities, and a person's own extension keyed `models`
-        // or `settings` is not (`person_tools::capability_of_client`). Model setup is on by
-        // default (Models design, decision 7) now that its host is installed (Models pull
-        // request 4); Settings stays off, and kept out of the configuration
-        // (`NOT_YET_OFFERED`), until agent-settings S5 installs its host.
+        // or `settings` is not (`person_tools::capability_of_client`). Both are on by default
+        // now that their hosts are installed: Model setup since Models pull request 4 (Models
+        // design, decision 7), Settings since agent-settings S5 (decision O-3). A configuration
+        // that saved either off keeps it off, because the default fills only an absent entry.
         map.insert(
             models_extension::EXTENSION_NAME,
             PlatformExtensionDef {
@@ -222,7 +222,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             PlatformExtensionDef {
                 name: settings_extension::EXTENSION_NAME,
                 description: "Change Biorouter's own settings from a chat when you ask",
-                default_enabled: false,
+                default_enabled: true,
                 client_factory: |ctx| Box::new(settings_extension::SettingsClient::new(ctx)),
             },
         );
@@ -230,16 +230,17 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
     },
 );
 
-/// Capabilities registered in [`PLATFORM_EXTENSIONS`] whose hosts have not landed yet: Settings
-/// (agent-settings S5). Model setup left this list with Models pull request 4. The configuration
-/// never gains an entry for them (`config::extensions::inject_platform_extensions`), so no
-/// extension write saves them as `enabled: false`, which would outlive the day each turns on by
+/// Capabilities registered in [`PLATFORM_EXTENSIONS`] whose hosts have not landed yet: none now.
+/// Model setup left this list with Models pull request 4 and Settings with agent-settings S5.
+/// The configuration never gains an entry for one listed here
+/// (`config::extensions::inject_platform_extensions`), so no extension write saves it as
+/// `enabled: false`, which would outlive the day it turns on by
 /// default, and neither the desktop's Extensions page nor a composer lists a row that does
 /// nothing. Each pull request that installs a host and turns its capability on deletes its line
 /// here and adds the capability's row to the desktop's `capabilities.ts` in the same change:
 /// `capabilities.test.ts` reads this list, and requires a row for every registered capability not
 /// on it and none for one that is.
-pub const NOT_YET_OFFERED: &[&str] = &[settings_extension::EXTENSION_NAME];
+pub const NOT_YET_OFFERED: &[&str] = &[];
 
 /// Whether the [`PLATFORM_EXTENSIONS`] entry `key` is [`NOT_YET_OFFERED`].
 pub fn is_not_yet_offered(key: &str) -> bool {
@@ -1069,11 +1070,13 @@ mod tests {
         // absent entry (`config::extensions::inject_platform_extensions`).
         assert!(PLATFORM_EXTENSIONS["dictionary"].default_enabled);
         assert!(!PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
-        // Model setup is on by default (Models design, decision 7). A capability whose host has
-        // not landed (Settings, agent-settings S5) is off: read from `NOT_YET_OFFERED`, so the
-        // pull request that offers one deletes only its line there and states its own default
-        // here.
+        // Model setup is on by default (Models design, decision 7), and so is Settings
+        // (agent-settings decision O-3). A capability whose host has not landed is off: read
+        // from `NOT_YET_OFFERED`, so the pull request that offers one deletes only its line there
+        // and states its own default here.
         assert!(PLATFORM_EXTENSIONS["models"].default_enabled);
+        assert!(PLATFORM_EXTENSIONS["settings"].default_enabled);
+        assert!(super::NOT_YET_OFFERED.is_empty());
         for key in super::NOT_YET_OFFERED {
             assert!(!PLATFORM_EXTENSIONS[key].default_enabled, "{key}");
         }

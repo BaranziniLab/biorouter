@@ -8,8 +8,8 @@
 //! `direct_only_ok: false`, and Settings with `true`, so a chat where no card can be approved
 //! keeps the changes that need none.
 //!
-//! Settings is registered before its host exists: in this build its client lists no tools.
-//! What is here already holds for it, as for Model setup, is everything that keeps them out of
+//! Settings offers its tools since agent-settings S5. What is here holds for it as for Model
+//! setup: everything that keeps them out of
 //! a chat that is not the person's: the refusal at every door that attaches extensions
 //! ([`attach_refusal`], and the proof `/agent/add_extension` and `/agent/start` ask), ACP's
 //! WebSocket server, the drop from a subagent's inherited roster, the bridge registry

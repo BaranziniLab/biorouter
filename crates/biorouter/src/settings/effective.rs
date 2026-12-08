@@ -30,6 +30,15 @@ pub enum Source {
     NotReadHere,
     /// A pointer or a person act: there is no value.
     NoValue,
+    /// Read through the settings host from the store that owns it: a record another service
+    /// owns, the calling chat's own state, or `permission.yaml`.
+    Stored,
+    /// The freshest report of an open Biorouter window.
+    Window,
+    /// No Biorouter window reported within a minute, so the value is not known here.
+    NoWindow,
+    /// Asked of a `biorouter serve` daemon for a setting only the desktop app holds.
+    DesktopApp,
 }
 
 impl Source {
@@ -42,6 +51,10 @@ impl Source {
             Source::Default => "default",
             Source::NotReadHere => "not read here",
             Source::NoValue => "no value",
+            Source::Stored => "stored",
+            Source::Window => "window",
+            Source::NoWindow => "no_window",
+            Source::DesktopApp => "desktop app",
         }
     }
 
@@ -73,7 +86,7 @@ pub struct Effective {
 }
 
 impl Effective {
-    fn of(value: Option<Value>, source: Source) -> Self {
+    pub fn of(value: Option<Value>, source: Source) -> Self {
         Self { value, source }
     }
 }

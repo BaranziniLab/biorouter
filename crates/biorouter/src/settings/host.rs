@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::appliers::{self, same, shown_text, ConfigGate, CoreConfigGate};
 use super::approval::{self, CardChange, ReachCounts};
-use super::effective::{effective, shown, stored};
+use super::effective::{effective, shown, stored, Effective, Source};
 use super::journal::{new_change_id, Journal, JournalEntry};
 use super::policy::{tier_for, Decision, Process, StoreSet, DESKTOP_APP_SETTING};
 use super::registry::{
@@ -465,6 +465,63 @@ impl SettingsHost {
 
     fn cards_now(&self) -> bool {
         self.cards && crate::pending_user_action::user_proof_available()
+    }
+
+    /// Whether a change that needs the person's card can be approved here: this host raises
+    /// cards and a person's proof can be obtained. The settings capability offers its change
+    /// tool's no-proof description where it cannot.
+    pub fn cards_available(&self) -> bool {
+        self.cards_now()
+    }
+
+    /// `entry`'s value for a chat's read, and where it came from: `config.yaml`, a capability
+    /// default and the environment as [`effective`] reads them, and every other store through
+    /// its owner ([`Self::read`]). A store this host cannot read says so, a window-owned value
+    /// no window reported in the last minute says `no_window`, and a `biorouter serve` daemon
+    /// says a setting only the desktop app holds is the desktop app's.
+    pub async fn effective_of(&self, session_id: &str, entry: &Entry) -> Effective {
+        match &entry.store {
+            Store::Config { .. }
+            | Store::ExtensionDefault { .. }
+            | Store::Env { .. }
+            | Store::Pointer { .. }
+            | Store::Action => effective(entry, self.config),
+            // A keyed family is read one key at a time ([`Self::key_levels`]).
+            Store::Permission { .. } => Effective::of(None, Source::NotReadHere),
+            Store::AppWindow { .. } | Store::Main { .. } => match self.window_read(entry) {
+                // A chat's own window value is held by the window that has the chat open.
+                Ok(_) if entry.scope == Scope::Chat => Effective::of(None, Source::NotReadHere),
+                Ok(value) => Effective::of(Some(value), Source::Window),
+                Err(text) if text == DESKTOP_APP_SETTING => Effective::of(None, Source::DesktopApp),
+                Err(text) if text == NO_WINDOW => Effective::of(None, Source::NoWindow),
+                Err(_) => Effective::of(None, Source::NotReadHere),
+            },
+            Store::Record { .. } | Store::Chat { .. } => {
+                match self.read(session_id, entry, None).await {
+                    Ok(value) => Effective::of(Some(value), Source::Stored),
+                    Err(_) => Effective::of(None, Source::NotReadHere),
+                }
+            }
+        }
+    }
+
+    /// The level each of `keys` holds in a keyed family, `None` where it is unset or not read
+    /// here.
+    pub async fn key_levels(
+        &self,
+        session_id: &str,
+        entry: &Entry,
+        keys: &[String],
+    ) -> Vec<(String, Option<String>)> {
+        let mut levels = Vec::with_capacity(keys.len());
+        for key in keys {
+            let level = match self.read(session_id, entry, Some(key)).await {
+                Ok(Value::String(level)) => Some(level),
+                _ => None,
+            };
+            levels.push((key.clone(), level));
+        }
+        levels
     }
 
     /// The approval mode new chats start in, for a tool permission that is unset.
@@ -1045,12 +1102,10 @@ impl SettingsHost {
         if original.session_id != session_id {
             return Err("That change was made in another chat.".into());
         }
-        if entries
-            .iter()
-            .any(|entry| entry.undoes.as_deref() == Some(change_id))
-        {
-            return Err("That change was already undone.".into());
-        }
+        // One Undo per change, across every process that writes the journal: the claim is
+        // taken under the journal's file lock against the journal as it is now, and held until
+        // the reverse is journaled (or nothing changed), so two racing clicks apply once.
+        let _claim = self.journal.claim_undo(change_id)?;
         let entry = self
             .registry
             .entry(&original.setting)

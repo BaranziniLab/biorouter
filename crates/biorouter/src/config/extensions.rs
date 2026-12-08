@@ -2312,6 +2312,31 @@ mod platform_extension_tests {
         assert_eq!(saved.len(), fresh.len());
     }
 
+    /// Settings is on in a configuration that never saved it (agent-settings decision O-3), and
+    /// a configuration that saved it off keeps it off.
+    #[test]
+    fn the_settings_capability_is_on_unless_a_saved_choice_turned_it_off() {
+        let key = crate::agents::settings_extension::EXTENSION_NAME;
+        let mut fresh = IndexMap::new();
+        inject_platform_extensions(&mut fresh);
+        assert!(fresh[key].enabled, "a fresh configuration has it on");
+
+        let mut saved = IndexMap::from([(
+            key.to_string(),
+            ExtensionEntry {
+                enabled: false,
+                config: ExtensionConfig::Platform {
+                    name: key.to_string(),
+                    description: "saved".to_string(),
+                    bundled: Some(true),
+                    available_tools: Vec::new(),
+                },
+            },
+        )]);
+        inject_platform_extensions(&mut saved);
+        assert!(!saved[key].enabled, "a saved off was turned on");
+    }
+
     /// A capability registered but not yet offered: a fresh configuration gains no entry for
     /// it, so an extension write never saves one as off, and an extension of the person's that
     /// already holds the key is kept as it is.
@@ -2351,7 +2376,8 @@ mod platform_extension_tests {
         }
     }
 
-    /// The person capabilities this build offers: Model setup since Models pull request 4.
+    /// The person capabilities this build offers: Model setup since Models pull request 4, and
+    /// Settings since agent-settings S5.
     fn offered_person_keys() -> Vec<&'static str> {
         let offered: Vec<_> = PERSON_ONLY
             .iter()
@@ -2359,6 +2385,7 @@ mod platform_extension_tests {
             .filter(|key| !crate::agents::extension::is_not_yet_offered(key))
             .collect();
         assert!(offered.contains(&"models"), "Model setup is offered");
+        assert!(offered.contains(&"settings"), "Settings is offered");
         offered
     }
 
