@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {
   CODING_AGENT_CHECK_FAILED,
+  CODING_AGENT_STATUS_REUSE_MS,
   CODING_AGENT_TERMINAL_HEIGHT_PX,
   CODING_AGENT_TERMINAL_RESERVE_PX,
   CodingAgentBody,
@@ -604,5 +605,163 @@ describe('the Update button', () => {
     expect(
       (await screen.findAllByText(agentCopy.updateUnavailableInBrowser)).length
     ).toBeGreaterThan(0);
+  });
+});
+
+describe('a catalog mount reads a recent status; a re-check probes', () => {
+  /** The catalog's way of hosting the controls (`mountProbe`), with its Recheck control. */
+  function ProbeHost({ mountProbe }: { mountProbe?: 'fresh' | 'recent' }) {
+    const controls = useCodingAgents(vi.fn(), undefined, undefined, mountProbe);
+    if (controls.isChecking) return <p>Checking</p>;
+    return (
+      <div>
+        <p data-testid="agents">
+          {controls.loadError ?? (controls.agents ?? []).map((agent) => agent.auth.state).join(',')}
+        </p>
+        <button type="button" onClick={() => void controls.refresh(false)}>
+          Recheck
+        </button>
+      </div>
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('reuses a status probed moments ago when the catalog mounts again', async () => {
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    const first = render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    first.unmount();
+
+    // A second Models visit inside the window: no second spawn of the CLIs.
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('joins a probe already out rather than starting a second one', async () => {
+    let answer: (value: { agents: CodingAgentAvailability[] }) => void = () => {};
+    mockFetchStatus.mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+    );
+    render(
+      <>
+        <ProbeHost mountProbe="recent" />
+        <ProbeHost mountProbe="recent" />
+      </>
+    );
+    answer({ agents: [claude({ state: 'signed_out' })] });
+    await waitFor(() => expect(screen.getAllByTestId('agents')).toHaveLength(2));
+    expect(mockFetchStatus).toHaveBeenCalledTimes(1);
+  });
+
+  it('probes again once the shared status is older than the window', async () => {
+    const now = vi.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000);
+    respondWith(claude({ state: 'signed_out' }));
+    const first = render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() => expect(screen.getByTestId('agents')).toHaveTextContent('signed_out'));
+    first.unmount();
+
+    now.mockReturnValue(1_000_000 + CODING_AGENT_STATUS_REUSE_MS);
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
+  it('always probes on Recheck, even inside the window', async () => {
+    respondWith(claude({ state: 'signed_out' }));
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() => expect(screen.getByTestId('agents')).toHaveTextContent('signed_out'));
+
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('probes on every mount of any other surface', async () => {
+    respondWith(claude({ state: 'signed_out' }));
+    const first = render(<ProbeHost />);
+    await waitFor(() => expect(screen.getByTestId('agents')).toHaveTextContent('signed_out'));
+    first.unmount();
+
+    render(<ProbeHost />);
+    await waitFor(() => expect(screen.getByTestId('agents')).toHaveTextContent('signed_out'));
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps no failed probe, even one that failed while a later probe was out', async () => {
+    const first = (() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, fail) => {
+        reject = fail;
+      });
+      return { promise, reject };
+    })();
+    const second = (() => {
+      let reject: (error: Error) => void = () => {};
+      const promise = new Promise<never>((_resolve, fail) => {
+        reject = fail;
+      });
+      return { promise, reject };
+    })();
+    mockFetchStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const early = render(<ProbeHost mountProbe="recent" />);
+    const late = render(<ProbeHost />);
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
+
+    first.reject(new Error('the CLI hung'));
+    second.reject(new Error('the CLI hung again'));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('agents').map((line) => line.textContent)).toEqual([
+        'the CLI hung',
+        'the CLI hung again',
+      ])
+    );
+    early.unmount();
+    late.unmount();
+
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the earlier status when a later probe fails', async () => {
+    respondWith(claude({ state: 'signed_in_subscription' }));
+    const first = render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+
+    mockFetchStatus.mockRejectedValueOnce(new Error('the CLI hung'));
+    fireEvent.click(screen.getByRole('button', { name: 'Recheck' }));
+    await waitFor(() => expect(mockFetchStatus).toHaveBeenCalledTimes(2));
+    first.unmount();
+
+    // The failed probe is not what the next mount reads: the status before it is.
+    render(<ProbeHost mountProbe="recent" />);
+    await waitFor(() =>
+      expect(screen.getByTestId('agents')).toHaveTextContent('signed_in_subscription')
+    );
+    expect(mockFetchStatus).toHaveBeenCalledTimes(2);
   });
 });
