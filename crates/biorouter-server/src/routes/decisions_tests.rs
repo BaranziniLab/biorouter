@@ -3251,10 +3251,44 @@ async fn mock_ollama(pull: wiremock::ResponseTemplate) -> wiremock::MockServer {
 }
 
 /// This module's routes with an installer for the Ollama at `base`.
+/// A llama-server binary that is part of this install and holds no Clef
+/// files, so the Clef offers do not depend on this computer's PATH. These
+/// tests install through Ollama only, so its install is never asked.
+struct LlamaServerHere;
+
+impl biorouter::providers::decision::install::LlamaServerInstalls for LlamaServerHere {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn downloaded(&self, _: &biorouter::providers::llamacpp::DecisionCatalogEntry) -> bool {
+        false
+    }
+
+    fn downloaded_bytes(&self, _: &biorouter::providers::llamacpp::DecisionCatalogEntry) -> u64 {
+        0
+    }
+
+    fn install(
+        &self,
+        catalog: &'static biorouter::providers::llamacpp::DecisionCatalogEntry,
+        _: std::time::Duration,
+        _: Box<dyn FnMut(biorouter::providers::decision::PullProgress) + Send>,
+    ) -> futures::future::BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+        Box::pin(async move {
+            Err(biorouter::decision::DecisionError::NoModel(format!(
+                "{} is not installed in this test.",
+                catalog.name
+            )))
+        })
+    }
+}
+
 fn install_app(state: &Arc<AppState>, fake: &Fake, base: &str) -> Router {
     let base = url::Url::parse(base).unwrap();
     let installer: &'static DecisionInstaller = Box::leak(Box::new(
         DecisionInstaller::new(move || Ok(base.clone()))
+            .with_llama_server(LlamaServerHere)
             .with_idle_timeout(std::time::Duration::from_secs(5)),
     ));
     routes_with_service(state.clone(), fake.service, installer)

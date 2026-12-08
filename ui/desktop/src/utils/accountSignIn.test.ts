@@ -5,6 +5,7 @@ import {
   signInArgv,
   signInEnvironment,
   signInLaunch,
+  typedAddAccountCommand,
   typedSignInCommand,
 } from './accountSignIn';
 
@@ -109,6 +110,18 @@ describe('the display line', () => {
   it('is what a person types where main cannot run it', () => {
     expect(typedSignInCommand('claude_code@lab')).toBe(
       'biorouter models profile login claude_code@lab'
+    );
+  });
+
+  it('adds a named account the way the terminal does, with the name quoted for a shell', () => {
+    expect(typedAddAccountCommand('claude_code', 'Lab')).toBe(
+      'biorouter models profile set claude_code --name Lab'
+    );
+    expect(typedAddAccountCommand('codex', " Wet lab's ")).toBe(
+      "biorouter models profile set codex --name 'Wet lab'\\''s'"
+    );
+    expect(typedAddAccountCommand('codex', '')).toBe(
+      'biorouter models profile set codex --name <name>'
     );
   });
 });

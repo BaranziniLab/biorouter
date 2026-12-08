@@ -277,6 +277,9 @@ export function DecisionModelInstall({
   const failed = job?.state === 'failed' && (watched || offer?.installed !== true);
 
   let body: ReactNode = null;
+  // The Ollama default's Install, when that is what the panel offers: it sits in one row
+  // with the Clef downloads below.
+  let install: ReactNode = null;
   let actionable = true;
   if (phase === 'loading' || phase === 'missing') {
     actionable = false;
@@ -390,7 +393,7 @@ export function DecisionModelInstall({
   } else {
     // One primary action and one quiet glyph beside it: what the model is moves into
     // the InfoTip, after the button (never inside it).
-    body = (
+    install = (
       <div className="flex items-center">
         <Button
           type="button"
@@ -416,7 +419,7 @@ export function DecisionModelInstall({
   // with what it is in the InfoTip and a visible line only when it hardly fits this computer.
   const showLocal = phase === 'ready' && !installRunning(job) && localOffers.length > 0;
   const local = showLocal ? (
-    <ul className="flex flex-col gap-2" data-testid="decision-install-local">
+    <ul className="flex flex-wrap items-start gap-x-3 gap-y-2" data-testid="decision-install-local">
       {localOffers.map((entry) => {
         const fit = fitWarning(entry);
         return (
@@ -457,6 +460,19 @@ export function DecisionModelInstall({
     </ul>
   ) : null;
 
+  // Every install the panel offers, in one row that wraps: the Ollama default first, then
+  // each Clef download, so no offer sits below the others (M6-8b).
+  const offers =
+    install || local ? (
+      <div
+        className="flex flex-wrap items-start gap-x-3 gap-y-2"
+        data-testid="decision-install-offers"
+      >
+        {install}
+        {local}
+      </div>
+    ) : null;
+
   if (quiet && !actionable && !local) return null;
   const why =
     reason === 'private'
@@ -466,14 +482,17 @@ export function DecisionModelInstall({
         : reason === 'none'
           ? copy.why.none
           : null;
-  if (!why && !body && !local) return null;
+  if (!why && !body && !offers) return null;
 
+  // `unclamped`: the panel is one sentence and its install buttons, never prose, and the
+  // notice ceiling folded the Clef downloads behind "Show more" in the Monitors dialog, so
+  // only the Ollama default could be seen (M6-8b). A fold may hide words, never the offers.
   return (
-    <Note tone="neutral" role="status" testId="decision-model-install">
+    <Note tone="neutral" role="status" testId="decision-model-install" unclamped>
       <div className="flex flex-col gap-2">
         {why ? <p data-testid="decision-install-why">{why}</p> : null}
         {body}
-        {local}
+        {offers}
       </div>
     </Note>
   );

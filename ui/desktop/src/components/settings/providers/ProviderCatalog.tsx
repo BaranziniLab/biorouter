@@ -1190,7 +1190,7 @@ export default function ProviderCatalog({
               {isOnboarding && canAddProfile(provider.name) && (
                 <div className="mt-3">
                   <Button variant="secondary" onClick={() => setProfileEditor(provider.name)}>
-                    Add profile
+                    {catalogCopy.addAnotherAccount(provider.metadata.display_name)}
                   </Button>
                 </div>
               )}

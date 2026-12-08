@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderProfile, ProviderProfileProvider } from '../../../../api';
 import { ProviderProfileDialog } from './ProviderProfileDialog';
 import { ACCOUNT_NAME_RULE } from '../accountName';
+import { BROWSER_SURFACE_MARKER } from '../../../../utils/surface';
 
 const mocks = vi.hoisted(() => ({
   deleteProviderProfile: vi.fn(),
@@ -16,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   userActionHeaders: vi.fn(),
   checkProvider: vi.fn(),
   getSetupFields: vi.fn(),
+  listProviderProfiles: vi.fn(),
   fetchAccountStatus: vi.fn(),
   removeAccount: vi.fn(),
 }));
@@ -27,6 +29,7 @@ vi.mock('../../../../api', async (importOriginal) => ({
   renameProviderAccount: mocks.renameProviderAccount,
   checkProvider: mocks.checkProvider,
   getSetupFields: mocks.getSetupFields,
+  listProviderProfiles: mocks.listProviderProfiles,
 }));
 
 vi.mock('../../../../utils/userAction', () => ({
@@ -166,7 +169,7 @@ describe('provider profile configuration', () => {
 
   it('sends a new account by its name, and lets the daemon derive its id', async () => {
     showDialog();
-    expect(screen.getByRole('dialog', { name: 'Add OpenAI account' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Add another OpenAI account' })).toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
       target: { value: '  Wet   Lab ' },
     });
@@ -287,6 +290,83 @@ describe('provider profile configuration', () => {
       expect.objectContaining({ body: { provider: 'claude_code', name: 'Lab', values: {} } })
     );
     expect(mocks.onCheck).not.toHaveBeenCalled();
+  });
+
+  /**
+   * SV-6 of checkpoint 2's preview 2: a browser connected to `biorouter serve` cannot run the
+   * sign-in, so a new Claude Code account is added in a terminal on the computer running Biorouter.
+   * The dialog shows that command, echoing the typed name, and Check again; never "Add and sign
+   * in" (several-accounts.md, "Signing in").
+   */
+  it('on a served page, shows the add command and Check again instead of Add and sign in', async () => {
+    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    try {
+      mocks.listProviderProfiles.mockResolvedValueOnce({ data: { profiles: [], providers: [] } });
+      mocks.listProviderProfiles.mockResolvedValueOnce({
+        data: {
+          profiles: [
+            {
+              provider: 'claude_code',
+              alias: 'wet-lab',
+              name: 'Wet lab',
+              selector: 'claude_code@wet-lab',
+              configured_secrets: [],
+              settings: {},
+              reduced: false,
+              chats: 0,
+            },
+          ],
+          providers: [],
+        },
+      });
+      mocks.fetchAccountStatus.mockResolvedValue({
+        ...codexAccount('not_signed_in'),
+        account: 'claude_code@wet-lab',
+        provider: 'claude_code',
+        displayName: 'Claude Code (Wet lab)',
+      });
+      showDialog({
+        provider: { provider: 'claude_code', native: true, config_keys: [] },
+        providerName: 'Claude Code',
+        takenNames: [],
+      });
+
+      expect(screen.queryByRole('button', { name: 'Add and sign in' })).toBeNull();
+      expect(screen.getByTestId('account-add-command')).toHaveTextContent(
+        'Run this in a terminal on the computer running Biorouter.'
+      );
+      fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), {
+        target: { value: 'Wet lab' },
+      });
+      expect(
+        screen.getByText("biorouter models profile set claude_code --name 'Wet lab'")
+      ).toBeInTheDocument();
+
+      // Enter in the name field adds nothing from the page.
+      fireEvent.submit(screen.getByRole('textbox', { name: 'Name' }).closest('form')!);
+      expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+
+      // Not added yet: said, and the command stays.
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'No account named Wet lab yet. Run the command above, then choose Check again.'
+      );
+
+      // Added on the host: the dialog shows the account and its own sign-in command.
+      fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+      expect(
+        await screen.findByText('biorouter models profile login claude_code@wet-lab')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('dialog', { name: 'Configure Claude Code (Wet lab)' })
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('account-add-command')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+      expect(mocks.upsertProviderProfile).not.toHaveBeenCalled();
+      expect(mocks.onChange).toHaveBeenCalled();
+    } finally {
+      delete document.documentElement.dataset.biorouterSurface;
+    }
   });
 
   it('offers Remove anyway when a native account could not be signed out', async () => {

@@ -397,6 +397,8 @@ Biorouter Copilot approval field when a task requests desktop access. Review the
 data destination, and backend host before allowing the task. Public-model acknowledgement
 also covers visible sensitive information leaving the computer. Each new user request
 requires approval; internal tool calls continue under that request's grant. Stop revokes it.
+Without the flag nobody can approve Copilot in a browser, so the daemon withholds its tools from
+the model and refuses a direct call before any card is raised (SD-8).
 
 The launcher reads the passphrase without echoing it, sends only its SHA-256 digest on
 stdin with a `computer-use:` scope, and clears the raw passphrase from its own buffer.

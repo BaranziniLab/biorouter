@@ -270,6 +270,19 @@ Allow/Deny buttons; and the agent is not offered tools whose only path runs thro
 approval — the three skill mutations and the extension manager's install and delete are withheld
 from the advertised roster when no person is reachable.
 
+**Biorouter Copilot is the same case unless the operator set an approval key** (2026-12-08,
+preview 2's SV-2). Its card is answered with the person's own key on the desktop, or in a browser
+with the passphrase `serve --computer-use-approval` set at the terminal. A `serve` started without
+that flag holds neither, so every Allow answered `NoKeyInstalled`, yet the model was still offered
+Copilot and a served chat that asked for a setting raised a card whose Allow could never work. The
+daemon now publishes, once at start, whether an answer can land
+(`auth::computer_use_approval_possible`, the two answers `computer_use_action_proof` admits). Where
+none can, Copilot's tools are withheld from the model's roster
+(`computer_use::withhold_where_nobody_can_approve`) and a direct call is refused before a card is
+raised, with a sentence that names the flag (`computer_use::NO_APPROVER`). With the flag, the card
+keeps its key field: the operator chose the passphrase at the terminal and hands it only to the
+person allowed to approve, which is why a browser may answer there.
+
 **A delegated subagent's tab is the same case** (2026-09-11; SD-11 recorded it as open). A
 subagent's chat is where the proof decides everything — a message there is recorded as a person
 intervening, and the parent is told so — and the daemon refuses these writes to it from a caller

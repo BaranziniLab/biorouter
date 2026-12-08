@@ -68,6 +68,7 @@ Model setup lets you see and set up the person's models from this chat.
 - Where models__change is offered, install and sign_in open a step card: the person runs the install with a click, or signs in in their own terminal. Never run an installer or a sign-in command yourself.
 - To update an installed Claude Code or Codex CLI, use extensionmanager__update_coding_agent_cli.
 - To add a second account, call add_account.
+- To rename a provider account (a name such as Lab, or an id such as claude_code@lab), call rename_account. Crew's tools rename only Crew workspaces, teams and channels.
 - Sign-in happens on the vendor's page, in the person's browser.
 - Never ask for a key in chat.
 - If models__change is not offered, say where setup works: the Models page in the Biorouter app (or in this browser when Biorouter runs in one), or biorouter models setup <provider> in a terminal.";
@@ -232,7 +233,7 @@ fn tool_definition(tool: ModelsTool) -> Tool {
             true,
         ),
         ModelsTool::Change => (
-            "Set up and choose models as the person; every action but describe waits for the person's card.",
+            "Set up and choose models as the person, and add, rename, sign out or remove their provider accounts (a name such as Lab, or an id such as claude_code@lab); every action but describe waits for the person's card.",
             "Change model setup",
             false,
         ),
@@ -583,6 +584,7 @@ mod tests {
         assert!(instructions.contains("Never ask the person to paste a key"));
         assert!(instructions.contains("One card at a time"));
         assert!(instructions.contains("To add a second account, call add_account."));
+        assert!(instructions.contains("To rename a provider account"));
         assert!(instructions.contains("Never ask for a key in chat."));
         // Where models__change is withheld (a served browser, a terminal chat) there is no
         // Install button, so the chat hands over the command for the server's terminal, and
@@ -602,6 +604,22 @@ mod tests {
             .map(|tool| tool.name.to_string())
             .collect();
         assert_eq!(names, ["read", "change"]);
+    }
+
+    /// "Rename Lab C to Lab C2" reached Crew's change tool, whose description named only Crew
+    /// and whose actions include three renames, while this one named no account at all. The
+    /// change tool now says it renames the person's provider accounts, and Crew's says it never
+    /// does (`crew_extension_tests.rs`).
+    #[test]
+    fn the_change_tool_says_it_renames_provider_accounts() {
+        let change = tool_definition(ModelsTool::Change);
+        let description = change.description.as_deref().expect("described");
+        assert!(
+            description.contains("rename, sign out or remove their provider accounts"),
+            "{description}"
+        );
+        assert!(description.contains("claude_code@lab"), "{description}");
+        assert!(description.contains("rename_account"), "{description}");
     }
 
     #[test]

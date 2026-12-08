@@ -99,7 +99,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, Semaphore};
 use utoipa::ToSchema;
 
-use super::error::{DecisionError, DecisionResult, INSTALL_ADVICE};
+use super::error::{DecisionError, DecisionResult};
 use super::model::{DecisionCaps, DecisionModel, DecisionModelEntry, DecisionModelSource};
 use super::settings::{DecisionSettings, MonitorCriterion};
 use super::types::{
@@ -778,6 +778,12 @@ impl DecisionService {
         rank_local_first(self.source.list().await)
     }
 
+    /// How a person gets a decision model on this computer, in the source's
+    /// words ([`DecisionModelSource::install_advice`]), as the refusals say it.
+    pub async fn install_advice(&self) -> String {
+        self.source.install_advice().await
+    }
+
     /// [`Self::models`], each with the reason `session` may not use it, or
     /// `None` when it may: the workspace's own rule for the chat (a Crew grant
     /// that no longer stands, [`DecisionUseGate::session_refusal`]), then its
@@ -1245,8 +1251,8 @@ impl DecisionService {
                 None => match self.source.unavailable_hint().await {
                     Some(hint) => format!("{reason} {hint}"),
                     None => format!(
-                        "{reason} No decision model on this computer is installed. \
-                         {INSTALL_ADVICE}"
+                        "{reason} No decision model on this computer is installed. {}",
+                        self.source.install_advice().await
                     ),
                 },
             };
@@ -1256,7 +1262,14 @@ impl DecisionService {
             return Err(DecisionError::Refused(text));
         }
         let hint = self.source.unavailable_hint().await;
-        Err(no_model_error(session, listed, unloadable, hint.as_deref()))
+        let advice = self.source.install_advice().await;
+        Err(no_model_error(
+            session,
+            listed,
+            unloadable,
+            hint.as_deref(),
+            &advice,
+        ))
     }
 
     /// [`automatic_choice`] among the `entries` the workspace's gate admits
@@ -2661,9 +2674,10 @@ fn no_model_error(
     listed: bool,
     unloadable: Option<&str>,
     hint: Option<&str>,
+    advice: &str,
 ) -> DecisionError {
     let private = session.is_some_and(|s| s.enforced && s.classification.is_private());
-    let fix = hint.unwrap_or(INSTALL_ADVICE);
+    let fix = hint.unwrap_or(advice);
     let text = if private {
         format!(
             "No decision model this private chat may use is available: only a decision model on \
@@ -3209,6 +3223,7 @@ mod tests {
         Answer, DecisionAdapter, DecisionKindTag, ModelVerdicts, ProbabilitySource,
         QuestionVerdict, Threshold, NO, YES,
     };
+    use crate::decision::INSTALL_ADVICE;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A model that answers P(yes) = `p` to every binary question and counts
@@ -6627,5 +6642,47 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(INSTALL_ADVICE), "{text}");
+    }
+
+    /// The refusals quote the source's own install advice, so where a
+    /// llama-server binary is part of this install they name the Clef models
+    /// the Models page offers, not only the Ollama default (M6-8b).
+    #[tokio::test]
+    async fn the_no_model_refusals_quote_the_sources_install_advice() {
+        struct WithLlamaServer;
+        #[async_trait]
+        impl DecisionModelSource for WithLlamaServer {
+            async fn list(&self) -> Vec<DecisionModelEntry> {
+                Vec::new()
+            }
+            async fn open(&self, _: &DecisionModelRef) -> DecisionResult<Arc<dyn DecisionModel>> {
+                Err(DecisionError::NoModel("unknown".into()))
+            }
+            async fn install_advice(&self) -> String {
+                crate::providers::decision::install::install_advice_for(true)
+            }
+        }
+        let advice = crate::providers::decision::install::install_advice_for(true);
+        assert!(advice.contains("clef-27b"), "{advice}");
+        let svc = DecisionService::new(Arc::new(WithLlamaServer))
+            .with_use_gate(Arc::new(Allow))
+            .with_default_model(None);
+        let err = svc
+            .decide(Some(&private_chat()), None, &request("x", None))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            DecisionError::NoModel(format!(
+                "No decision model this private chat may use is available: only a decision \
+                 model on this computer may read a private chat. {advice} Or set \
+                 BIOROUTER_DECISION_MODEL to a private one."
+            ))
+        );
+        let err = svc
+            .decide(None, None, &request("x", None))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().ends_with(&advice), "{err}");
     }
 }

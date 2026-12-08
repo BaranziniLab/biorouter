@@ -162,6 +162,33 @@ pub const NO_LLAMA_SERVER: &str =
     "Llama Server is not part of this install. It ships with the Biorouter desktop app; on a \
      command-line install, set BIOROUTER_LLAMACPP_BIN to a llama-server binary.";
 
+/// The install advice every no-model refusal quotes
+/// ([`crate::decision::INSTALL_ADVICE`]), naming the Clef models on Llama
+/// Server as well when `llama_server` (a llama-server binary is part of this
+/// install), which is when the Models page and `install_decision_model` offer
+/// them. It always starts with that sentence, so a surface that quotes it as
+/// something to ask the user still finds it.
+pub fn install_advice_for(llama_server: bool) -> String {
+    let advice = crate::decision::INSTALL_ADVICE;
+    if !llama_server {
+        return advice.to_string();
+    }
+    let clef: Vec<String> = INSTALLABLE_DECISION_MODELS
+        .iter()
+        .filter(|model| model.runtime == InstallRuntime::LlamaServer)
+        .map(|model| {
+            format!(
+                "`biorouter models decision pull {}` ({}, {})",
+                model.name, model.display_name, model.approx_size
+            )
+        })
+        .collect();
+    format!(
+        "{advice} Or run one on Llama Server with {}.",
+        clef.join(" or ")
+    )
+}
+
 /// The listed model `name` names: its exact name, or the name without the
 /// `:latest` tag Ollama adds to an untagged one (`clef-flash`).
 pub fn installable(name: &str) -> Option<&'static InstallableDecisionModel> {
@@ -1220,22 +1247,27 @@ impl DecisionInstaller {
                 .collect(),
             _ => Vec::new(),
         };
+        // A Clef entry is offered where it can run, as the Models page and
+        // `install_decision_model` decide: a llama-server binary is part of
+        // this install. One already on disk stays listed, as installed.
+        let llama_server_here = self.llama_server.available();
         let offers = INSTALLABLE_DECISION_MODELS
             .iter()
-            .map(|model| match model.runtime {
-                InstallRuntime::Ollama => InstallOffer {
+            .filter_map(|model| match model.runtime {
+                InstallRuntime::Ollama => Some(InstallOffer {
                     model,
                     installed: installed.iter().any(|name| same_model(name, model.name)),
                     suitability: None,
-                },
+                }),
                 InstallRuntime::LlamaServer => {
                     let catalog = decision_catalog_entry(model.name);
-                    InstallOffer {
+                    let installed =
+                        catalog.is_some_and(|catalog| self.llama_server.downloaded(catalog));
+                    (llama_server_here || installed).then(|| InstallOffer {
                         model,
-                        installed: catalog
-                            .is_some_and(|catalog| self.llama_server.downloaded(catalog)),
+                        installed,
                         suitability: catalog.map(llama_server_suitability),
-                    }
+                    })
                 }
             })
             .collect();
@@ -1972,7 +2004,14 @@ mod tests {
             .mount(&server)
             .await;
         let at = base(&server);
-        let installer = DecisionInstaller::new(move || Ok(at.clone()));
+        // A llama-server binary is part of this install, whatever this
+        // computer's PATH holds, so the Clef entries are offered.
+        let installer =
+            DecisionInstaller::new(move || Ok(at.clone())).with_llama_server(FakeLlamaServer {
+                available: true,
+                fails: false,
+                installs: Arc::new(AtomicU64::new(0)),
+            });
         let snapshot = installer.snapshot().await;
         assert_eq!(
             snapshot.ollama.place,
@@ -2235,8 +2274,9 @@ mod tests {
     }
 
     /// With no llama-server binary a Clef install is refused before any job
-    /// starts, and the snapshot asks the installer's Llama Server which Clef
-    /// entries are on this computer.
+    /// starts, and the snapshot offers no Clef entry, as the Models page and
+    /// `install_decision_model` offer none there: a Download press could only
+    /// be refused.
     #[tokio::test]
     async fn a_clef_entry_without_llama_server_is_refused_and_starts_nothing() {
         let (installer, installs) = fake_llama_server(false, false);
@@ -2249,11 +2289,60 @@ mod tests {
             .llama_server()
             .downloaded(decision_catalog_entry("clef-27b").unwrap()));
         let snapshot = installer.snapshot().await;
-        assert!(snapshot
+        let offered: Vec<&str> = snapshot
             .offers
             .iter()
-            .filter(|offer| offer.model.runtime == InstallRuntime::LlamaServer)
-            .all(|offer| !offer.installed));
+            .map(|offer| offer.model.name)
+            .collect();
+        assert_eq!(
+            offered,
+            [OLLAMA_DEFAULT_DECISION_MODEL, "clef-flash:latest"]
+        );
+
+        // With the binary, both Clef entries are offered after the Ollama ones.
+        let (available, _) = fake_llama_server(true, false);
+        let offered: Vec<&str> = available
+            .snapshot()
+            .await
+            .offers
+            .iter()
+            .map(|offer| offer.model.name)
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                OLLAMA_DEFAULT_DECISION_MODEL,
+                "clef-flash:latest",
+                "clef-flash-9b",
+                "clef-27b"
+            ]
+        );
+    }
+
+    /// The advice names the Clef models, each with the command that installs
+    /// it, only where a llama-server binary is part of this install, and it
+    /// always starts with [`crate::decision::INSTALL_ADVICE`].
+    #[test]
+    fn the_install_advice_names_clef_only_where_llama_server_runs() {
+        assert_eq!(install_advice_for(false), crate::decision::INSTALL_ADVICE);
+        let with_clef = install_advice_for(true);
+        assert_eq!(
+            with_clef,
+            format!(
+                "{} Or run one on Llama Server with `biorouter models decision pull \
+                 clef-flash-9b` (Clef-Flash 9B, about 7.4 GB) or `biorouter models decision \
+                 pull clef-27b` (Clef 27B, about 20.2 GB).",
+                crate::decision::INSTALL_ADVICE
+            )
+        );
+        // Every name it gives is one the installer takes.
+        for model in INSTALLABLE_DECISION_MODELS
+            .iter()
+            .filter(|model| model.runtime == InstallRuntime::LlamaServer)
+        {
+            assert!(installable(model.name).is_some(), "{}", model.name);
+            assert!(with_clef.contains(&format!("pull {}`", model.name)));
+        }
     }
 
     /// A chat model the catalog does not list is refused with what the catalog downloads, one
