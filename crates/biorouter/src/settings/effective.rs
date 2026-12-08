@@ -201,8 +201,9 @@ mod tests {
     use super::*;
     use crate::settings::registry::registry;
 
-    /// A capability default is read from its own entry. Under Model setup's key, an extension of
-    /// the person's own is not its switch: the capability is off there, whatever theirs says.
+    /// A capability default is read from its own entry. Under Model setup's or Settings' key, an
+    /// extension of the person's own is not its switch: the capability is off there, whatever
+    /// theirs says.
     #[test]
     fn a_capability_default_is_never_read_from_a_persons_own_extension() {
         let read = |id: &str, yaml: &str| {
@@ -215,17 +216,21 @@ mod tests {
         };
         let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
 
-        let id = "capabilities.models";
-        assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
-        for enabled in [true, false] {
-            let row = |kind: &str| {
-                format!(
-                    "extensions:\n  models:\n    enabled: {enabled}\n    type: {kind}\n    \
-                     name: models\n"
-                )
-            };
-            assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
-            assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+        for (id, key) in [
+            ("capabilities.models", "models"),
+            ("capabilities.settings", "settings"),
+        ] {
+            assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
+            for enabled in [true, false] {
+                let row = |kind: &str| {
+                    format!(
+                        "extensions:\n  {key}:\n    enabled: {enabled}\n    type: {kind}\n    \
+                         name: {key}\n"
+                    )
+                };
+                assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
+                assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+            }
         }
         // Every other capability's key is reserved, so its row is its switch whatever it is.
         assert_eq!(

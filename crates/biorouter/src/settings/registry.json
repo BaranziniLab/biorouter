@@ -1815,6 +1815,22 @@
       "ui": {"section": "capabilities"}
     },
     {
+      "id": "capabilities.settings",
+      "area": "capabilities",
+      "label": "Settings",
+      "help": "Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools.",
+      "words": ["settings capability", "change settings from chat", "turn off settings capability", "turn on settings capability"],
+      "type": {"kind": "bool", "on": "On", "off": "Off"},
+      "default": true,
+      "store": {"kind": "extension_default", "key": "settings"},
+      "scope": "machine",
+      "effect": "new_chats",
+      "class": "V",
+      "rule": {"kind": "direct"},
+      "surfaces": ["desktop", "served", "terminal"],
+      "ui": {"section": "capabilities"}
+    },
+    {
       "id": "capabilities.dictionary",
       "area": "capabilities",
       "label": "Dictionary",

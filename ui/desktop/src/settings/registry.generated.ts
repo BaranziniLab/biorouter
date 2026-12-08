@@ -250,6 +250,7 @@ export const SETTING_IDS = [
   'capabilities.crew',
   'capabilities.decisions',
   'capabilities.models',
+  'capabilities.settings',
   'capabilities.dictionary',
   'contexts.office_word',
   'contexts.office_powerpoint',
@@ -1450,6 +1451,17 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     store: {
       kind: 'extension_default',
       key: 'models',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    section: 'capabilities',
+  },
+  'capabilities.settings': {
+    area: 'capabilities',
+    label: 'Settings',
+    class: 'V',
+    store: {
+      kind: 'extension_default',
+      key: 'settings',
     },
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'capabilities',
@@ -3782,6 +3794,7 @@ const CAPABILITY_SETTINGS: Readonly<Record<string, SettingId>> = {
   crew: 'capabilities.crew',
   decisions: 'capabilities.decisions',
   models: 'capabilities.models',
+  settings: 'capabilities.settings',
   dictionary: 'capabilities.dictionary',
 };
 

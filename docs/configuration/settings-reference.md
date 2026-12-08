@@ -16,7 +16,7 @@ Nothing in a chat writes a setting yet; the registry is read only. The **Approva
 - [General](#general) (9): menu bar, Dock, sleep, tabs
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
-- [Capabilities](#capabilities) (18): what new chats start with
+- [Capabilities](#capabilities) (19): what new chats start with
 - [Contexts](#contexts) (10): contexts, auto-compaction
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
@@ -167,6 +167,7 @@ Area `capabilities`: what new chats start with.
 | `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
 | `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
 | `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
+| `capabilities.settings` | **Settings**. Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.settings.enabled` in `config.yaml` | V | direct |
 | `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
 
 ## Contexts

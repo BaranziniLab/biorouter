@@ -327,11 +327,13 @@ fn golden_rows() -> Vec<Row> {
         Exact(Direct),
     ));
 
-    // Every other built-in capability is direct both ways (O-3), Model setup included: an
-    // agent's door may not attach it to a chat (`person_tools::MODELS_ATTACH_REFUSAL`), but
-    // whether new chats start with it is the person's to ask for.
+    // Every other built-in capability is direct both ways (O-3), Model setup and Settings
+    // included: an agent's door may not attach either to a chat
+    // (`person_tools::MODELS_ATTACH_REFUSAL`, `SETTINGS_ATTACH_REFUSAL`), but whether new chats
+    // start with it is the person's to ask for.
     for id in [
         "capabilities.models",
+        "capabilities.settings",
         "capabilities.developer",
         "capabilities.computercontroller",
         "capabilities.browser",

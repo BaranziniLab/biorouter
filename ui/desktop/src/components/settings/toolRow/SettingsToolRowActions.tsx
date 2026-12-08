@@ -73,7 +73,7 @@ export function SettingsToolRowActions({
           <Button
             key={change.changeId}
             type="button"
-            size="xs"
+            size="sm"
             variant="link"
             aria-label={SETTINGS_ROW_COPY.undoName(change.label)}
             disabled={busy === change.changeId}
@@ -87,7 +87,7 @@ export function SettingsToolRowActions({
       {section ? (
         <Button
           type="button"
-          size="xs"
+          size="sm"
           variant="link"
           data-settings-section={section}
           onClick={() => {
