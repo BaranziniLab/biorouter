@@ -166,7 +166,7 @@ async fn an_unknown_or_wrong_ack_resolves_nothing_and_the_wait_ends_no_window() 
 /// A skip answers a change only once every open window has spoken: a window without the chat
 /// open does not speak for one that has it.
 #[tokio::test]
-async fn a_skip_answers_once_every_open_window_spoke() {
+async fn a_skip_answers_once_every_open_window_answered() {
     let (catalog, channel) = channel();
     channel
         .accept(with_snapshot(

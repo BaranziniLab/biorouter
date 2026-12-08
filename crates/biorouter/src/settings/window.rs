@@ -167,7 +167,7 @@ struct Wait {
     value: Value,
     session_id: Option<String>,
     answer: Option<WindowAnswer>,
-    /// The skips heard so far, by window: they answer the change once every open window spoke.
+    /// The skips heard so far, by window: they answer the change once every open window has answered.
     skips: HashMap<String, WindowAnswer>,
 }
 
