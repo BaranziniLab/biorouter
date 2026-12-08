@@ -9,7 +9,10 @@
 //! - Ollama: the pull `POST /ollama/pull` runs (`decision::install::pull_chat_model`), into an
 //!   Ollama on this computer only, under the same one-at-a-time slot;
 //! - Llama Server: what `/llamacpp/ensure` runs (`routes::llamacpp::start_model`);
-//! - decision models: the `/decisions/models/install` installer;
+//! - decision models: the `/decisions/models/install` installer, which pulls an Ollama entry
+//!   into the Ollama on this computer and has the bundled Llama Server's decision instance
+//!   download a Clef entry (`decision::install::install_on_llama_server`, as `biorouter models
+//!   decision pull` does);
 //! - speech models: the dictation install and select services, with the card's proof standing
 //!   where the routes read the header's ([`SpeechModelChanger::ApprovedCard`]).
 //!
@@ -20,7 +23,10 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
 use biorouter::model_setup::tool_host::{self, ModelsToolCall};
-use biorouter::providers::decision::install::{self, PullStage};
+use biorouter::providers::decision::install::{
+    self, InstallRuntime, InstallableDecisionModel, PullStage,
+};
+use biorouter::providers::llamacpp::{decision_catalog_entry, DecisionCatalogEntry};
 use biorouter::providers::llamacpp_sidecar::{self, SidecarState};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -244,24 +250,37 @@ impl ChatModelsHost {
         }
     }
 
-    /// `install_decision_model {name}`, from the one installable list.
+    /// `install_decision_model {name}`, from the one installable list. An Ollama entry goes
+    /// through the Ollama checks first; a Clef entry runs on the bundled Llama Server and asks
+    /// no Ollama anything. Either way the card comes first, and the installer starts only once
+    /// the person allows it.
     pub(super) async fn install_decision_model(&self, call: &ModelsToolCall) -> Result<Value> {
         let name = tool_host::model_param(&call.params, "name")?;
-        let (model, _) = install::preflight(install::configured_ollama_base(), &name)
+        match install::installable(&name) {
+            Some(model) if model.runtime == InstallRuntime::LlamaServer => {
+                self.install_decision_model_on_llama_server(call, model)
+                    .await
+            }
+            // An unlisted name is refused by the preflight, in the install route's words.
+            _ => self.install_decision_model_in_ollama(call, &name).await,
+        }
+    }
+
+    async fn install_decision_model_in_ollama(
+        &self,
+        call: &ModelsToolCall,
+        name: &str,
+    ) -> Result<Value> {
+        let (model, _) = install::preflight(install::configured_ollama_base(), name)
             .await
             .map_err(|refused| anyhow!(refused.message))?;
-        let installer = install::installer();
-        let snapshot = installer.snapshot().await;
+        let snapshot = self.decisions.snapshot().await;
         if snapshot
             .offers
             .iter()
             .any(|offer| offer.model.name == model.name && offer.installed)
         {
-            return Ok(json!({
-                "name": model.name,
-                "installed": true,
-                "already_installed": true,
-            }));
+            return Ok(already_installed(model));
         }
         let summary = format!("Install the decision model {}?", model.display_name);
         let lines = vec![
@@ -272,6 +291,48 @@ impl ChatModelsHost {
             format!("It runs in Ollama: {}.", model.note),
         ];
         self.approve(call, summary, lines).await?;
+        self.follow_decision_install(call, model).await
+    }
+
+    /// A Clef entry: no Ollama is asked, and a computer with no llama-server binary is told so
+    /// before any card is drawn.
+    async fn install_decision_model_on_llama_server(
+        &self,
+        call: &ModelsToolCall,
+        model: &'static InstallableDecisionModel,
+    ) -> Result<Value> {
+        let catalog = decision_catalog_entry(model.name).ok_or_else(|| {
+            anyhow!(
+                "{} is not in Biorouter's decision catalog.",
+                model.display_name
+            )
+        })?;
+        let llama_server = self.decisions.llama_server();
+        if llama_server.downloaded(catalog) {
+            return Ok(already_installed(model));
+        }
+        if !llama_server.available() {
+            bail!(install::NO_LLAMA_SERVER);
+        }
+        let (_, suitability) = install::llama_server_suitability(catalog);
+        let summary = format!("Install the decision model {}?", model.display_name);
+        self.approve(
+            call,
+            summary,
+            llama_server_card_lines(model, catalog, suitability),
+        )
+        .await?;
+        self.follow_decision_install(call, model).await
+    }
+
+    /// Start `model`'s install (the person allowed its card) and follow it for a while, with
+    /// progress in the tool row.
+    async fn follow_decision_install(
+        &self,
+        call: &ModelsToolCall,
+        model: &'static InstallableDecisionModel,
+    ) -> Result<Value> {
+        let installer = self.decisions;
         installer
             .start(model.name)
             .await
@@ -283,12 +344,13 @@ impl ChatModelsHost {
                 bail!("The install ended before it could be followed. models__read status shows where it stands.");
             };
             match job.state {
-                install::InstallState::Installed => {
-                    return Ok(json!({ "name": model.name, "installed": true }))
-                }
+                install::InstallState::Installed => return Ok(installed(model)),
                 install::InstallState::Failed => bail!(
                     "The install did not finish: {}",
-                    job.error.as_deref().unwrap_or("Ollama stopped")
+                    job.error.as_deref().unwrap_or(match model.runtime {
+                        InstallRuntime::Ollama => "Ollama stopped",
+                        InstallRuntime::LlamaServer => "Llama Server stopped",
+                    })
                 ),
                 install::InstallState::Downloading | install::InstallState::Verifying => {}
             }
@@ -313,6 +375,7 @@ impl ChatModelsHost {
                 () = tokio::time::sleep_until(deadline) => {
                     return Ok(json!({
                         "name": model.name,
+                        "runtime": model.runtime.as_str(),
                         "installing": true,
                         "note": "It is still installing. models__read status shows it once it is done.",
                     }));
@@ -423,6 +486,68 @@ impl ChatModelsHost {
     }
 }
 
+/// Where an installed decision model is used: a chat's monitors are chosen in that chat
+/// (DR-33), never by this tool.
+const CHOSEN_PER_CHAT: &str = "A chat uses it once it is chosen in that chat's Monitors dialog.";
+
+/// The answer for a decision model whose install finished.
+fn installed(model: &InstallableDecisionModel) -> Value {
+    json!({
+        "name": model.name,
+        "runtime": model.runtime.as_str(),
+        "installed": true,
+        "note": CHOSEN_PER_CHAT,
+    })
+}
+
+/// The answer for a decision model that was installed before the call.
+fn already_installed(model: &InstallableDecisionModel) -> Value {
+    json!({
+        "name": model.name,
+        "runtime": model.runtime.as_str(),
+        "installed": true,
+        "already_installed": true,
+        "note": CHOSEN_PER_CHAT,
+    })
+}
+
+/// The lines of a Clef install card: the download with its image projector, how it fits this
+/// computer, and that it runs on the bundled Llama Server.
+fn llama_server_card_lines(
+    model: &InstallableDecisionModel,
+    catalog: &DecisionCatalogEntry,
+    suitability: String,
+) -> Vec<String> {
+    let download = match &catalog.projector {
+        Some(projector) => format!(
+            "{} from Hugging Face: {} for the model plus a {} image projector, each file checked \
+             before use.",
+            capitalized(model.approx_size),
+            gigabytes(catalog.model_file.size_bytes),
+            gigabytes(projector.size_bytes)
+        ),
+        None => format!(
+            "{} from Hugging Face, checked before use.",
+            capitalized(model.approx_size)
+        ),
+    };
+    vec![
+        download,
+        suitability,
+        "It runs on this computer, on the Llama Server bundled with Biorouter.".to_string(),
+    ]
+}
+
+/// `bytes` in GB, as the Models design writes a Clef file's size: 19.5 GB, 0.63 GB.
+fn gigabytes(bytes: u64) -> String {
+    let gb = bytes as f64 / 1_000_000_000.0;
+    if gb < 1.0 {
+        format!("{gb:.2} GB")
+    } else {
+        format!("{gb:.1} GB")
+    }
+}
+
 /// A dictation refusal as a sentence: its own, or one for the codes that carry none.
 fn speech_refusal(refused: &dictation::Refusal, id: &str) -> anyhow::Error {
     if !refused.body.message.is_empty() {
@@ -456,6 +581,35 @@ mod tests {
         assert_eq!(share(25, 100), " (25%)");
         assert_eq!(share(5, 0), "");
         assert_eq!(capitalized("about 12 GB"), "About 12 GB");
+    }
+
+    /// A Clef card names the download, the model and its projector, the fit for this computer
+    /// and the bundled Llama Server, with the sizes the Models design gives.
+    #[test]
+    fn a_clef_card_names_the_size_the_projector_the_fit_and_llama_server() {
+        let model = install::installable("clef-27b").unwrap();
+        let catalog = decision_catalog_entry("clef-27b").unwrap();
+        let lines = llama_server_card_lines(model, catalog, "Fits this computer.".to_string());
+        assert_eq!(
+            lines,
+            [
+                "About 20.2 GB from Hugging Face: 19.5 GB for the model plus a 0.63 GB image \
+                 projector, each file checked before use.",
+                "Fits this computer.",
+                "It runs on this computer, on the Llama Server bundled with Biorouter.",
+            ]
+        );
+        let flash = llama_server_card_lines(
+            install::installable("clef-flash-9b").unwrap(),
+            decision_catalog_entry("clef-flash-9b").unwrap(),
+            String::new(),
+        );
+        assert!(
+            flash[0].starts_with(
+                "About 7.4 GB from Hugging Face: 6.7 GB for the model plus a 0.62 GB image"
+            ),
+            "{flash:?}"
+        );
     }
 
     #[test]

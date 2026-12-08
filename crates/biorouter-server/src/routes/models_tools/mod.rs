@@ -43,6 +43,7 @@ use biorouter::pending_user_action::{
 use biorouter::permission::tool_risk::ToolRisk;
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::base::{ProviderMetadata, ProviderType};
+use biorouter::providers::decision::install::{self as decision_install, DecisionInstaller};
 use serde_json::{json, Map, Value};
 
 use crate::routes::crew_tools::{within_call, within_the_bridge};
@@ -88,11 +89,23 @@ pub(crate) const MOVED_ADDRESS_LINE: &str =
 /// The daemon's [`ModelSetupHost`].
 pub struct ChatModelsHost {
     state: Arc<AppState>,
+    /// What `install_decision_model` installs through: the installer the
+    /// `/decisions/models/install` route uses.
+    decisions: &'static DecisionInstaller,
 }
 
 /// Install the daemon's host, so the `models` capability offers its tools. First install wins.
 pub fn install(state: Arc<AppState>) {
-    tool_host::install(Arc::new(ChatModelsHost { state }));
+    install_with_decision_installer(state, decision_install::installer());
+}
+
+/// [`install`], over a given decision-model installer: a test hands in one whose Llama Server
+/// downloads nothing, as the decision routes' tests do (`decisions::routes_with_service`).
+pub fn install_with_decision_installer(
+    state: Arc<AppState>,
+    decisions: &'static DecisionInstaller,
+) {
+    tool_host::install(Arc::new(ChatModelsHost { state, decisions }));
 }
 
 /// The chats with a Model setup card open, so a second call waits for none.

@@ -893,10 +893,13 @@ fn group_thousands(n: usize) -> String {
     out
 }
 
-/// `biorouter models decision list` as text.
+/// `biorouter models decision list` as text. With nothing installed it says so, and still
+/// names the local Clef models with the command that installs each.
 pub fn render_model_list(entries: &[DecisionModelEntry]) -> Vec<String> {
     if entries.is_empty() {
-        return vec![NO_MODEL_HELP.to_string()];
+        let mut out = vec![NO_MODEL_HELP.to_string()];
+        out.extend(not_installed_lines(entries));
+        return out;
     }
     // A Baseten model by its alias, as `--model` takes it; `--format json`
     // keeps the slug.
@@ -2138,7 +2141,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_model_list_names_tier_context_kinds_and_adapter() {
-        assert_eq!(render_model_list(&[]), vec![NO_MODEL_HELP.to_string()]);
+        assert_eq!(render_model_list(&[])[0], NO_MODEL_HELP);
         let entries = vec![
             DecisionModelEntry {
                 provider: "ollama_decision".into(),
@@ -2416,6 +2419,25 @@ pub(crate) mod tests {
         assert_eq!(
             model_place("llamacpp_decision", "clef-27b"),
             Some("this computer")
+        );
+    }
+
+    /// With nothing installed, `list` says no model is available and still
+    /// names both local Clef models with the command that installs each.
+    #[test]
+    fn an_empty_list_still_names_the_clef_models_to_install() {
+        let lines = render_model_list(&[]);
+        assert_eq!(
+            lines,
+            [
+                NO_MODEL_HELP.to_string(),
+                "Not installed (Llama Server, reads images):".to_string(),
+                "  clef-27b  Clef 27B, 20.2 GB · biorouter models decision pull clef-27b"
+                    .to_string(),
+                "  clef-flash-9b  Clef-Flash 9B, 7.4 GB · biorouter models decision pull \
+                 clef-flash-9b"
+                    .to_string(),
+            ]
         );
     }
 
