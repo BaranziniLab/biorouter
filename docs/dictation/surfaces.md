@@ -122,6 +122,7 @@ ui/desktop/src/components/dictation/
   dictationApi.ts         the one module that spells the /dictation/* routes
   transport.ts            the chunked stream client
   dictationStore.ts       status store over GET /dictation/status
+  dictationViewer.ts      the per viewer settings in localStorage (re-exported by the store)
   dictationSession.ts     which composer owns the microphone
   fnGestureClient.ts      which field an fn gesture goes to
   fieldTarget.ts          a transient target for a focused field that is not a composer
@@ -336,7 +337,7 @@ Until it has loaded, the button shows the `idle` look. A click or chord then run
 
 Where the daemon is decides what the card says about it (DD-92). `dictationDaemonPlace()` in the store answers `this-computer` only when `main.ts` told the window it started the daemon itself (`BIOROUTER_LOCAL_BACKEND`), `external-backend` on S17 and `serve` in a browser, each with the host the daemon reports for itself (`status.host`), or the address the API calls go to. MSG-ENGINE-FAILED fills `<where>` from it, MSG-SETUP fills its own `<where>` (the forms with "on", `setupWhereOnServer` in `copy.ts`), and the setup popover picks its privacy line by its `kind`. A phase decision fills MSG-INSECURE with the page's own address and MSG-REMOTE-OLD with the daemon's and this app's version even when its caller passes nothing, so no sentence reaches a person with a placeholder in it.
 
-Per viewer conveniences live in `localStorage` key `biorouter:dictation-viewer`, every read and write wrapped in try and catch: `{deviceId, noiseReduction, showButton, ackHosts[], policyOffHint}`. `ackHosts[]` remembers each host whose MSG-DISCLOSE-HOST was shown and a SHA-256 identity of each confirmed backend URL (including its query); no URL credentials or query values are stored there; `policyOffHint` records whether the last status said policy forbids dictation; nothing hides the microphone on it, because under policy the microphone stays in place, disabled (see [before a model is installed](#before-a-model-is-installed)). The daemon checks policy on every request regardless.
+Per viewer conveniences live in `localStorage` key `biorouter:dictation-viewer` (`dictationViewer.ts`, which loads no daemon client, so the settings appliers can read and write them), every read and write wrapped in try and catch: `{deviceId, noiseReduction, showButton, ackHosts[], policyOffHint}`. `ackHosts[]` remembers each host whose MSG-DISCLOSE-HOST was shown and a SHA-256 identity of each confirmed backend URL (including its query); no URL credentials or query values are stored there; `policyOffHint` records whether the last status said policy forbids dictation; nothing hides the microphone on it, because under policy the microphone stays in place, disabled (see [before a model is installed](#before-a-model-is-installed)). The daemon checks policy on every request regardless.
 
 ## The desktop composer button in every composer
 
