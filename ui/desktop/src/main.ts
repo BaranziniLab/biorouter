@@ -8180,6 +8180,136 @@ function disposeTerminalSession(sessionId: string) {
   return terminalSessions.release(sessionId);
 }
 
+/** What a terminal pane runs: the program, its argv under node-pty and piped, where, how big. */
+type TerminalPaneProgram = {
+  file: string;
+  ptyArgs: string[];
+  processArgs: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  cols: number;
+  rows: number;
+};
+
+/**
+ * Start a terminal pane's program and register it as `sessionId` for `owner`. This is the one
+ * place a pane's process starts: `terminal:create` runs the person's shell through it, and
+ * `terminal:sign-in` a Claude Code or Codex account's sign-in argv. node-pty when it loaded, else
+ * a piped child. `scripts/console-window-census.test.mjs` pins node-pty to this one call. Throws
+ * what the spawn throws, for the caller to answer.
+ */
+function startTerminalPane(
+  owner: Electron.WebContents,
+  sessionId: string,
+  pty: NodePtyModule | null,
+  program: TerminalPaneProgram
+): TerminalBackend {
+  const { cols, rows, cwd } = program;
+  let didExit = false;
+
+  const registerSession = (session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>) => {
+    const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
+    owner.once('destroyed', handleOwnerDestroyed);
+    terminalSessions.add(sessionId, {
+      ...session,
+      removeOwnerDestroyedListener: () => {
+        owner.removeListener('destroyed', handleOwnerDestroyed);
+      },
+    });
+  };
+  const sendData = (data: string) => {
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:data', { sessionId, data });
+    }
+  };
+  const sendExit = (exitCode: number | null, signal?: string | number | null) => {
+    if (didExit) return;
+    didExit = true;
+    const session = terminalSessions.forget(sessionId);
+    session?.removeOwnerDestroyedListener();
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:exit', {
+        sessionId,
+        exitCode,
+        signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
+      });
+    }
+  };
+
+  if (pty) {
+    const ptyProcess = pty.spawn(program.file, program.ptyArgs, {
+      cols,
+      cwd,
+      env: program.env,
+      name: 'xterm-256color',
+      rows,
+    });
+    const dataDisposer = ptyProcess.onData(sendData);
+    const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
+      dataDisposer.dispose();
+      exitDisposer.dispose();
+      sendExit(exitCode, signal);
+    });
+    registerSession({
+      backend: 'pty',
+      cwd,
+      ownerId: owner.id,
+      write: (data) => ptyProcess.write(data),
+      resize: (nextCols, nextRows) => {
+        ptyProcess.resize(
+          terminalSize(nextCols, cols, 24, 500),
+          terminalSize(nextRows, rows, 8, 200)
+        );
+      },
+      dispose: () => {
+        didExit = true;
+        dataDisposer.dispose();
+        exitDisposer.dispose();
+        ptyProcess.kill();
+      },
+    });
+    return 'pty';
+  }
+
+  const child = spawn(program.file, program.processArgs, {
+    cwd,
+    env: program.env,
+    stdio: 'pipe',
+    windowsHide: true,
+  });
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  const handleStdout = (data: string) => sendData(data);
+  const handleStderr = (data: string) => sendData(data);
+  const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
+  const handleError = (error: Error) => {
+    sendData(`\r\n${error.message}\r\n`);
+    sendExit(1, null);
+  };
+  child.stdout.on('data', handleStdout);
+  child.stderr.on('data', handleStderr);
+  child.on('close', handleClose);
+  child.on('error', handleError);
+  registerSession({
+    backend: 'process',
+    cwd,
+    ownerId: owner.id,
+    write: (data) => {
+      child.stdin.write(data);
+    },
+    resize: () => {},
+    dispose: () => {
+      didExit = true;
+      child.stdout.removeListener('data', handleStdout);
+      child.stderr.removeListener('data', handleStderr);
+      child.removeListener('close', handleClose);
+      child.removeListener('error', handleError);
+      child.kill();
+    },
+  });
+  return 'process';
+}
+
 // D-DROP: a file dropped or pasted into Crew is shared after ONE confirmation in a
 // native dialog. The rules (what is refused, what the dialog says, the re-checks)
 // live in `utils/crewSharePath.ts`; this is only the Electron and daemon wiring.
@@ -8515,7 +8645,6 @@ function registerCliInstallHandlers() {
     const { shellPath, ptyArgs, processArgs } = terminalShell();
     const sessionId = crypto.randomUUID();
     const owner = event.sender;
-    let didExit = false;
 
     // Loaded BEFORE the teardown registration, not inside the try below, so the
     // span from "this window's shells can be released" to "this session is in
@@ -8530,115 +8659,21 @@ function registerCliInstallHandlers() {
     // webContents, idempotently, so it survives the renderer being replaced.
     registerTerminalOwnerTeardown(owner);
 
-    const registerSession = (
-      session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>
-    ): void => {
-      const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
-      owner.once('destroyed', handleOwnerDestroyed);
-      terminalSessions.add(sessionId, {
-        ...session,
-        removeOwnerDestroyedListener: () => {
-          owner.removeListener('destroyed', handleOwnerDestroyed);
-        },
-      });
-    };
-
-    const sendData = (data: string) => {
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:data', { sessionId, data });
-      }
-    };
-    const sendExit = (exitCode: number | null, signal?: string | number | null) => {
-      if (didExit) return;
-      didExit = true;
-      const session = terminalSessions.forget(sessionId);
-      session?.removeOwnerDestroyedListener();
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:exit', {
-          sessionId,
-          exitCode,
-          signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
-        });
-      }
-    };
-
     try {
       const sessionLimit = maxTerminalSessionsPerOwner();
       if (terminalSessions.countForOwner(owner.id) >= sessionLimit) {
         return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
       }
-      if (pty) {
-        const ptyProcess = pty.spawn(shellPath, ptyArgs, {
-          cols,
-          cwd,
-          env: terminalEnv(),
-          name: 'xterm-256color',
-          rows,
-        });
-        const dataDisposer = ptyProcess.onData(sendData);
-        const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
-          dataDisposer.dispose();
-          exitDisposer.dispose();
-          sendExit(exitCode, signal);
-        });
-        registerSession({
-          backend: 'pty',
-          cwd,
-          ownerId: owner.id,
-          write: (data) => ptyProcess.write(data),
-          resize: (nextCols, nextRows) => {
-            ptyProcess.resize(
-              terminalSize(nextCols, cols, 24, 500),
-              terminalSize(nextRows, rows, 8, 200)
-            );
-          },
-          dispose: () => {
-            didExit = true;
-            dataDisposer.dispose();
-            exitDisposer.dispose();
-            ptyProcess.kill();
-          },
-        });
-        return { success: true, sessionId, cwd, backend: 'pty' as const };
-      }
-
-      const child = spawn(shellPath, processArgs, {
+      const backend = startTerminalPane(owner, sessionId, pty, {
+        file: shellPath,
+        ptyArgs,
+        processArgs,
         cwd,
         env: terminalEnv(),
-        stdio: 'pipe',
-        windowsHide: true,
+        cols,
+        rows,
       });
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      const handleStdout = (data: string) => sendData(data);
-      const handleStderr = (data: string) => sendData(data);
-      const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
-      const handleError = (error: Error) => {
-        sendData(`\r\n${error.message}\r\n`);
-        sendExit(1, null);
-      };
-      child.stdout.on('data', handleStdout);
-      child.stderr.on('data', handleStderr);
-      child.on('close', handleClose);
-      child.on('error', handleError);
-      registerSession({
-        backend: 'process',
-        cwd,
-        ownerId: owner.id,
-        write: (data) => {
-          child.stdin.write(data);
-        },
-        resize: () => {},
-        dispose: () => {
-          didExit = true;
-          child.stdout.removeListener('data', handleStdout);
-          child.stderr.removeListener('data', handleStderr);
-          child.removeListener('close', handleClose);
-          child.removeListener('error', handleError);
-          child.kill();
-        },
-      });
-      return { success: true, sessionId, cwd, backend: 'process' as const };
+      return { success: true, sessionId, cwd, backend };
     } catch (error) {
       return { success: false, error: (error as Error).message };
     }
@@ -8716,7 +8751,6 @@ function registerCliInstallHandlers() {
       const cols = terminalSize(options?.cols, 80, 24, 500);
       const rows = terminalSize(options?.rows, 18, 8, 200);
       const sessionId = crypto.randomUUID();
-      let didExit = false;
       // Loaded before the teardown registration, as `terminal:create` does, so nothing awaits
       // between "this window's panes can be released" and "this pane is registered".
       const pty = await loadNodePty();
@@ -8724,98 +8758,17 @@ function registerCliInstallHandlers() {
       const sessionLimit = maxTerminalSessionsPerOwner();
       if (terminalSessions.countForOwner(owner.id) >= sessionLimit)
         return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
-      const sendData = (data: string) => {
-        if (!owner.isDestroyed()) owner.send('terminal:data', { sessionId, data });
-      };
-      const sendExit = (exitCode: number | null, signal?: string | number | null) => {
-        if (didExit) return;
-        didExit = true;
-        terminalSessions.forget(sessionId)?.removeOwnerDestroyedListener();
-        if (!owner.isDestroyed())
-          owner.send('terminal:exit', {
-            sessionId,
-            exitCode,
-            signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
-          });
-      };
-      const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
       try {
-        let write: (data: string) => void;
-        let resize: (nextCols: number, nextRows: number) => void;
-        let stop: () => void;
-        if (pty) {
-          const ptyProcess = pty.spawn(launch.file, launch.args, {
-            cols,
-            rows,
-            cwd: launch.cwd,
-            env: launch.env,
-            name: 'xterm-256color',
-          });
-          const dataDisposer = ptyProcess.onData(sendData);
-          const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
-            dataDisposer.dispose();
-            exitDisposer.dispose();
-            sendExit(exitCode, signal);
-          });
-          write = (data) => ptyProcess.write(data);
-          resize = (nextCols, nextRows) =>
-            ptyProcess.resize(
-              terminalSize(nextCols, cols, 24, 500),
-              terminalSize(nextRows, rows, 8, 200)
-            );
-          stop = () => {
-            dataDisposer.dispose();
-            exitDisposer.dispose();
-            ptyProcess.kill();
-          };
-        } else {
-          const child = spawn(launch.file, launch.args, {
-            cwd: launch.cwd,
-            env: launch.env,
-            stdio: 'pipe',
-            windowsHide: true,
-          });
-          child.stdout.setEncoding('utf8');
-          child.stderr.setEncoding('utf8');
-          child.stdout.on('data', sendData);
-          child.stderr.on('data', sendData);
-          child.on('close', (code, signal) => sendExit(code, signal));
-          child.on('error', (error) => {
-            sendData(`\r\n${error.message}\r\n`);
-            sendExit(1, null);
-          });
-          write = (data) => {
-            child.stdin.write(data);
-          };
-          resize = () => {};
-          stop = () => {
-            child.stdout.removeAllListeners('data');
-            child.stderr.removeAllListeners('data');
-            child.removeAllListeners('close');
-            child.kill();
-          };
-        }
-        owner.once('destroyed', handleOwnerDestroyed);
-        terminalSessions.add(sessionId, {
-          ownerId: owner.id,
-          backend: pty ? 'pty' : 'process',
+        const backend = startTerminalPane(owner, sessionId, pty, {
+          file: launch.file,
+          ptyArgs: launch.args,
+          processArgs: launch.args,
           cwd: launch.cwd,
-          write,
-          resize,
-          dispose: () => {
-            didExit = true;
-            stop();
-          },
-          removeOwnerDestroyedListener: () =>
-            owner.removeListener('destroyed', handleOwnerDestroyed),
+          env: launch.env,
+          cols,
+          rows,
         });
-        return {
-          success: true,
-          sessionId,
-          cwd: launch.cwd,
-          backend: pty ? ('pty' as const) : ('process' as const),
-          line: launch.line,
-        };
+        return { success: true, sessionId, cwd: launch.cwd, backend, line: launch.line };
       } catch (error) {
         return { success: false, error: (error as Error).message };
       }

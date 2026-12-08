@@ -1314,8 +1314,9 @@ fn only_a_terminals_own_settings_are_environment_only() {
         let file = read
             .get(*key)
             .unwrap_or_else(|| panic!("{id}: nothing reads {key}"));
+        // A scanned path has the platform's separator, so compare with forward slashes.
         assert!(
-            file.starts_with("biorouter-cli/"),
+            file.replace('\\', "/").starts_with("biorouter-cli/"),
             "{id}: {key} is read in {file}, outside the terminal"
         );
     }
