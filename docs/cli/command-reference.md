@@ -230,8 +230,9 @@ before Baseten's, marked `cannot be loaded`, with a line under it naming the fix
 (`ollama pull <model>` or `ollama rm <model>`); the automatic choice skips it. With
 `--format json` that sentence is the entry's `loadRefusal`, present only when it is set, and a
 Baseten entry keeps Baseten's slug in `model` (`decision-models/baseten-joey-2b-latest`) with
-the alias in `displayName`. See [`decide`](#decide-options) and
-[Decision models](../agent-loop/decision-models.md).
+the alias in `displayName`. Last, and also when no model is available, it names each local Clef
+model that is not installed with the `biorouter models decision pull` command that installs it.
+See [`decide`](#decide-options) and [Decision models](../agent-loop/decision-models.md).
 
 `models status` lists every chat provider, coding agent, decision model and speech model with
 its id, whether it is set up (and which keys it still needs), the address its key goes to, and
