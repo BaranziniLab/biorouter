@@ -351,7 +351,16 @@ fn term_strength(term: &str, word: &str) -> u32 {
 /// word's start, inside a long enough word, or by its singular. For a caller that
 /// asks which of an entry's fields a matched term came from.
 pub(crate) fn term_matches(term: &str, text: &str) -> bool {
-    words(text).any(|word| term_strength(term, &word) > 0)
+    term_strength_in(term, text) > 0
+}
+
+/// How well `term` matches its best word of `text`, as [`rank`] scores a match before a
+/// field's weight: 3 for a whole word, 2 for a word's start, 1 inside a word, 0 for none.
+pub(crate) fn term_strength_in(term: &str, text: &str) -> u32 {
+    words(text)
+        .map(|word| term_strength(term, &word))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Does `text` hold `phrase` as written — starting and ending at a word

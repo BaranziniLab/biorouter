@@ -2532,16 +2532,23 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
 - **Search ranks the default for every chat above this chat's own value** unless the query
   names the chat ("this chat", "this conversation", "current chat"; `settings/search.rs`
   `lift`, over the pairs in `CHAT_DEFAULTS`). With the chat named, this chat's value ranks
-  first. Nothing is removed. A new `this_chat` entry goes in `CHAT_DEFAULTS` or the test's
-  `CHAT_ONLY`, or `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat`
-  fails. Effort is thinking depth and speed only; quiet and less output are
-  `terminal.tool_output`, and a query asking for less never lists a `HIDES_NOTHING` entry
-  (tool streaming) unless it says that entry's own words. Ties in `rank` (shared with the
-  marketplace, so never re-weighted for settings) break toward an entry whose label, words or
-  help matched over one matched only by its id, then toward one outside Advanced. A keyed family is one hit
-  with its matched keys (`Hit::keys`); `EVERY_TOOL` phrases put `approvals.mode` first, and the
-  keyed refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming
-  the areas holding them (`total`, `more_in`), and a query that is only an area's name is that
+  first. Nothing is removed, and this chat's line names its default (`scope: only this chat; for
+  every chat use ...`, `render::scope_text`). A new `this_chat` entry goes in `CHAT_DEFAULTS` or
+  the test's `CHAT_ONLY`, or `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat`
+  fails. Effort is thinking depth and reply speed only ("faster replies"); quiet, less output and
+  shorter replies are `terminal.tool_output`, and a query asking for less (`ASKS_FOR_LESS`) never
+  lists a `HIDES_NOTHING` entry (tool streaming, effort) unless it says that entry's own words.
+  An Advanced entry matched only by its id ranks below every other hit (preview 7, E27). Ties in
+  `rank` (shared with the marketplace, so never re-weighted for settings) break toward an entry
+  whose label, words or help matched over one matched only by its id, then toward one outside
+  Advanced. A keyed family is one hit with its matched keys best first (`Hit::keys`,
+  `key_score`; a key matched only by `GENERIC_KEY_WORDS` is dropped), and its line leads with
+  the best key's address and level, `id[key] | Label = level | also matches: ...`, or
+  `id[<tool>]` with no key: a bare family id read as one setting for every tool (preview 7,
+  E04). `MODE_ONLY` families (Smart approval tool permission) say their mode and rank below the
+  tool permission outside it. `EVERY_TOOL` phrases put `approvals.mode` first, and the keyed
+  refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming the
+  areas holding them (`total`, `more_in`), and a query that is only an area's name is that
   area's listing (`area_named`), preview 6.
 - ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
   person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
@@ -2569,10 +2576,10 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
 - **Tests:** `cargo test -p biorouter --lib -- settings:: config::biorouter_mode
   agents::settings_extension` (registry, policy, golden, census, window, journal, host, floor and
   the approval-mode censuses; census 9 pins the two tool descriptions byte stable, and
-  `the_settings_tools_fit_in_572_tokens` holds the instructions plus both tools under 572
-  tokens, their measured size (571 without cards) since preview 6: DESIGN's 480 plus the 101
+  `the_settings_tools_fit_in_613_tokens` holds the instructions plus both tools under 613
+  tokens, their measured size (612 without cards) since preview 7: DESIGN's 480 plus the 101
   the instructions grew when they began to reach how the assistant works and resetting data,
-  and 5 more for the vague-request sentence), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
+  5 more for the vague-request sentence and 41 for the quiet question and the advanced rule), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
   --test settings_undo_route --test settings_privacy_card` and the keyless binaries
   `settings_no_user_key`, `settings_undo_no_user_key`, `settings_client_state_no_user_key`,
   `settings_records_no_user_key` (each its own binary: the user-action digest is a process-global

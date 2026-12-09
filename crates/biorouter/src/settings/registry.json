@@ -2542,7 +2542,13 @@
         "faster",
         "quick",
         "deep thinking",
-        "deeper"
+        "deeper",
+        "faster replies",
+        "reply speed",
+        "response time",
+        "speed up",
+        "make it faster",
+        "replies in this chat"
       ],
       "type": {
         "kind": "enum",

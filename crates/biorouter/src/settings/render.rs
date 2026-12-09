@@ -20,11 +20,24 @@ use super::registry::{
     Area, Class, Direction, Entry, LimitUnit, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE,
     UNLIMITED,
 };
-use super::search::{nearest_ids, SearchResult};
+use super::search::{nearest_ids, SearchResult, CHAT_DEFAULTS, MODE_ONLY};
 
 /// How a value is read for rendering: the daemon passes its effective reader, tests pass a
 /// fixed table.
 pub type Reader<'r> = dyn Fn(&Entry) -> Effective + 'r;
+
+/// How one key of a keyed family is read for a line: its level, or `None` where it is unset or
+/// not read here.
+pub type KeyReader<'r> = dyn Fn(&Entry, &str) -> Option<String> + 'r;
+
+/// No key read: every key's line says `not set`.
+pub fn no_key_levels(_entry: &Entry, _key: &str) -> Option<String> {
+    None
+}
+
+/// The key a keyed family's line puts in its address when no key matched: the family is set
+/// one tool at a time, never as a whole (preview 7, strong E04).
+pub const ANY_TOOL: &str = "<tool>";
 
 /// Whether a tool (prefixed, `models__change`) is offered in the calling chat: a setting owned
 /// by another capability names its tool only where the chat has it, and the person's place
@@ -413,11 +426,32 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, reach: Reach<'_>) ->
 
 /// One line for one setting.
 pub fn line(registry: &Registry, entry: &Entry, effective: &Effective) -> String {
-    line_for(registry, entry, &[], effective, everywhere())
+    line_for(
+        registry,
+        entry,
+        &[],
+        effective,
+        &no_key_levels,
+        everywhere(),
+    )
 }
 
-/// The most keys a keyed family's search line names; the rest are counted.
+/// The most keys a keyed family's search line names, its best key included; the rest are
+/// counted.
 const KEYS_NAMED: usize = 4;
+
+/// Where a setting applies, when its id alone does not say: a [`MODE_ONLY`] family's mode, and
+/// this chat's own value with the default every chat starts from ([`CHAT_DEFAULTS`]), which a
+/// model set for "compact chats" with the default listed first (preview 7, weak E06).
+pub fn scope_text(entry: &Entry) -> Option<String> {
+    if let Some(family) = MODE_ONLY.iter().find(|family| family.id == entry.id) {
+        return Some(family.scope.to_string());
+    }
+    CHAT_DEFAULTS
+        .iter()
+        .find(|(chat, _)| *chat == entry.id)
+        .map(|(_, default)| format!("only this chat; for every chat use {default}"))
+}
 
 /// The values field of a line: `values: a, b`, or `values per key: a, b` for a keyed family.
 fn values_field(values: &str) -> String {
@@ -427,32 +461,45 @@ fn values_field(values: &str) -> String {
     }
 }
 
-/// One line for `entry`: `id[key]` for one key of a keyed family, and `id` naming its keys
-/// for several (one line however many of the chat's tools a search matched; preview 6, E11).
+/// One line for `entry`. A keyed family is one line however many of the chat's tools a search
+/// matched (preview 6, E11), led by its best key's address and level, `id[key] | Label = level`,
+/// with the other keys after it; with no key matched its address is `id[<tool>]`. A family line
+/// that showed only its id read as one setting for every tool, and a retry wrote both families
+/// (preview 7, strong E04).
 fn line_for(
     registry: &Registry,
     entry: &Entry,
     keys: &[String],
     effective: &Effective,
+    key_level: &KeyReader<'_>,
     reach: Reach<'_>,
 ) -> String {
-    let address = match keys {
-        [key] => format!("{}[{key}]", entry.id),
-        _ => entry.id.clone(),
+    let keyed = entry.is_keyed();
+    let (address, value) = match (keyed, keys.first()) {
+        (true, Some(key)) => (
+            format!("{}[{key}]", entry.id),
+            Some(key_level(entry, key).unwrap_or_else(|| "not set".into())),
+        ),
+        (true, None) => (format!("{}[{ANY_TOOL}]", entry.id), None),
+        (false, _) => (entry.id.clone(), value_text(entry, effective)),
     };
-    let mut parts = Vec::with_capacity(5);
-    match value_text(entry, effective) {
-        Some(value) if keys.is_empty() => {
-            parts.push(format!("{address} | {} = {value}", entry.label))
-        }
-        _ => parts.push(format!("{address} | {}", entry.label)),
+    let mut parts = Vec::with_capacity(6);
+    match value {
+        Some(value) => parts.push(format!("{address} | {} = {value}", entry.label)),
+        None => parts.push(format!("{address} | {}", entry.label)),
     }
-    if keys.len() > 1 {
-        let named = keys[..keys.len().min(KEYS_NAMED)].join(", ");
-        parts.push(match keys.len() - keys.len().min(KEYS_NAMED) {
-            0 => format!("keys: {named}"),
-            more => format!("keys: {named} and {more} more"),
-        });
+    if let Some(scope) = scope_text(entry) {
+        parts.push(format!("scope: {scope}"));
+    }
+    if let [_, others @ ..] = keys {
+        if !others.is_empty() {
+            let shown = others.len().min(KEYS_NAMED - 1);
+            let named = others[..shown].join(", ");
+            parts.push(match others.len() - shown {
+                0 => format!("also matches: {named}"),
+                more => format!("also matches: {named} and {more} more"),
+            });
+        }
     }
     if entry.is_settable() || entry.held.is_some() {
         if let Some(values) = values_text(entry) {
@@ -587,7 +634,14 @@ pub fn describe_area_in(
         format!("{title}:")
     }];
     for entry in selected.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
-        out.push(line_for(registry, entry, &[], &read(entry), reach));
+        out.push(line_for(
+            registry,
+            entry,
+            &[],
+            &read(entry),
+            &no_key_levels,
+            reach,
+        ));
     }
     Ok(out.join("\n"))
 }
@@ -755,7 +809,7 @@ pub fn get_in(registry: &Registry, ids: &[&str], read: &Reader<'_>, reach: Reach
                 Some(value) => format!("{id} = {value} ({})", read(entry).source.as_str()),
                 None => match &entry.store {
                     Store::Pointer { .. } | Store::Action => {
-                        line_for(registry, entry, &[], &read(entry), reach)
+                        line_for(registry, entry, &[], &read(entry), &no_key_levels, reach)
                     }
                     _ => format!("{id}: {}", unread_text(entry, read(entry).source)),
                 },
@@ -777,22 +831,24 @@ pub fn unknown_id(registry: &Registry, id: &str) -> String {
     }
 }
 
-/// The answer to a search, where every tool is offered.
+/// The answer to a search, where every tool is offered and no key is read.
 pub fn search_answer(
     registry: &Registry,
     query: &str,
     result: &SearchResult<'_>,
     read: &Reader<'_>,
 ) -> String {
-    search_answer_in(registry, query, result, read, everywhere())
+    search_answer_in(registry, query, result, read, &no_key_levels, everywhere())
 }
 
-/// [`search_answer`] in the chat `reach` describes.
+/// [`search_answer`] in the chat `reach` describes, each keyed family's best key read through
+/// `key_level`.
 pub fn search_answer_in(
     registry: &Registry,
     query: &str,
     result: &SearchResult<'_>,
     read: &Reader<'_>,
+    key_level: &KeyReader<'_>,
     reach: Reach<'_>,
 ) -> String {
     if result.hits.is_empty() {
@@ -811,7 +867,14 @@ pub fn search_answer_in(
         .hits
         .iter()
         .map(|hit| {
-            let mut text = line_for(registry, hit.entry, &hit.keys, &read(hit.entry), reach);
+            let mut text = line_for(
+                registry,
+                hit.entry,
+                &hit.keys,
+                &read(hit.entry),
+                key_level,
+                reach,
+            );
             if let Some(value) = hit.value {
                 text.push_str(&format!(" | matches {value}"));
             }
