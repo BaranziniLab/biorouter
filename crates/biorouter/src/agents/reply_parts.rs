@@ -1770,30 +1770,15 @@ impl Agent {
         ))
     }
 
-    /// Categorize tool requests from the response into different types
-    /// Returns:
-    /// - frontend_requests: Tool requests that should be handled by the frontend
-    /// - other_requests: All other tool requests (including requests to enable extensions)
-    /// - filtered_message: The original message with frontend tool requests removed
-    /// - admission_denials: refusals for bare names that match no offered tool or
-    ///   several (#545), for the inspection results; their requests stay in
-    ///   `other_requests` so the denial path answers them
-    ///
-    /// `tools` is the roster this turn offered (see [`offered_tool_for_name`]).
-    pub(crate) async fn categorize_tool_requests(
+    /// The tool names in `response` that no extension lists, under the prefix of an extension
+    /// this turn offered, each with its refusal (preview 6, L2). A name the agent loop routes
+    /// itself (the spawn tool, a platform or frontend tool, the final output) is never one:
+    /// dispatch decides those, as it always has.
+    async fn unknown_names_of_offered_extensions(
         &self,
         response: &Message,
         tools: &[Tool],
-    ) -> (
-        Vec<ToolRequest>,
-        Vec<ToolRequest>,
-        Message,
-        Vec<crate::tool_inspection::InspectionResult>,
-        HashMap<String, String>,
-    ) {
-        // Names no extension lists, of an extension this turn offered (preview 6, L2). A name
-        // the agent loop routes itself (the spawn tool, a platform or frontend tool, the final
-        // output) is never one: dispatch decides those, as it always has.
+    ) -> HashMap<String, String> {
         let mut unknown_names: HashMap<String, String> = HashMap::new();
         for content in &response.content {
             let MessageContent::ToolRequest(req) = content else {
@@ -1818,6 +1803,34 @@ impl Agent {
             }
             unknown_names.insert(name.to_string(), refusal);
         }
+        unknown_names
+    }
+
+    /// Categorize tool requests from the response into different types
+    /// Returns:
+    /// - frontend_requests: Tool requests that should be handled by the frontend
+    /// - other_requests: All other tool requests (including requests to enable extensions)
+    /// - filtered_message: The original message with frontend tool requests removed
+    /// - admission_denials: refusals for bare names that match no offered tool or
+    ///   several (#545), and for a name no extension lists under an offered
+    ///   extension's prefix (preview 6, L2), for the inspection results; their
+    ///   requests stay in `other_requests` so the denial path answers them
+    ///
+    /// `tools` is the roster this turn offered (see [`offered_tool_for_name`]).
+    pub(crate) async fn categorize_tool_requests(
+        &self,
+        response: &Message,
+        tools: &[Tool],
+    ) -> (
+        Vec<ToolRequest>,
+        Vec<ToolRequest>,
+        Message,
+        Vec<crate::tool_inspection::InspectionResult>,
+        HashMap<String, String>,
+    ) {
+        let unknown_names = self
+            .unknown_names_of_offered_extensions(response, tools)
+            .await;
 
         // First collect all tool requests with the offered name and coercion applied
         let mut admission_denials = Vec::new();
