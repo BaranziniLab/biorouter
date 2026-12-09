@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 use super::effective::{Effective, Source};
 use super::registry::{registry, Area, Entry, Movement, Scope, Tier, PAGE_SIZE};
 use super::render::{
-    approval_text, describe_area, describe_entry, describe_root, get, line, search_answer,
-    unknown_id,
+    approval_text, describe_area, describe_entry, describe_root, everywhere, get, line,
+    search_answer, search_answer_in, unknown_id,
 };
-use super::search::{search, EVERY_TOOL, EVERY_TOOL_SETTING, MAX_HITS};
+use super::search::{search, search_in, CHAT_DEFAULTS, EVERY_TOOL, EVERY_TOOL_SETTING, MAX_HITS};
 
 /// Every value at its default, from `config.yaml`; no store outside the process is read.
 fn defaults(entry: &Entry) -> Effective {
@@ -60,7 +60,8 @@ fn the_design_lines_render_as_written() {
         "elsewhere.default_model | Default model | change: use models__change set_default"
     );
     // L1: every line shape names its fields, so "default" in a value list is never read as a
-    // tier word and "direct" never as a value.
+    // tier word and "direct" never as a value. A keyed family with no key named is addressed
+    // `id[<tool>]`, never as a whole (preview 7, strong E04).
     let permission = registry.entry("approvals.tool_permission").unwrap();
     let unset = Effective {
         value: None,
@@ -69,7 +70,7 @@ fn the_design_lines_render_as_written() {
     assert_eq!(
         line(registry, permission, &unset),
         format!(
-            "approvals.tool_permission | Tool permission | values per key: never_allow, \
+            "approvals.tool_permission[<tool>] | Tool permission | values per key: never_allow, \
              ask_before, always_allow | change: {}",
             approval_text(registry, permission)
         )
@@ -85,7 +86,9 @@ fn the_design_lines_render_as_written() {
         );
         for field in &fields[2..fields.len() - 1] {
             assert!(
-                field.starts_with("values: ") || field.starts_with("values per key: "),
+                field.starts_with("values: ")
+                    || field.starts_with("values per key: ")
+                    || field.starts_with("scope: "),
                 "{shown}"
             );
         }
@@ -470,12 +473,14 @@ fn a_keyed_family_is_listed_once_with_its_keys() {
                 "developer__text_editor"
             ]
         );
-        assert_eq!(family[0].address(), id);
+        // The line leads with its best key's address (preview 7, strong E04).
+        let best = &family[0].keys[0];
+        assert_eq!(family[0].address(), format!("{id}[{best}]"));
         let line = text
             .lines()
-            .find(|line| line.starts_with(&format!("{id} |")))
+            .find(|line| line.starts_with(&format!("{id}[{best}] |")))
             .unwrap_or_else(|| panic!("{id} has no line: {text}"));
-        assert!(line.contains("keys: developer__"), "{line}");
+        assert!(line.contains("also matches: developer__"), "{line}");
         for key in &keys {
             assert!(line.contains(key.as_str()), "{line}");
         }
@@ -514,6 +519,336 @@ fn a_request_about_every_tool_leads_with_the_approval_mode() {
             );
         }
     }
+}
+
+/// The 113 tools a chat offered in preview 7's triage, settings included: a keyed family's keys
+/// come from them.
+const PREVIEW_7_TOOLS: &str = "\
+agent_drafter__build_app agent_drafter__configure_app agent_drafter__create_app \
+agent_drafter__declare_app agent_drafter__delete_app agent_drafter__export_app \
+agent_drafter__launch_app agent_drafter__list_apps agent_drafter__list_platform_catalog \
+agent_drafter__read_app agent_drafter__smoke_app agent_drafter__update_app \
+autovisualiser__describe_figure autovisualiser__render_dashboard \
+autovisualiser__render_figure computercontroller__click computercontroller__drag \
+computercontroller__find_elements computercontroller__get_app_state \
+computercontroller__list_apps computercontroller__open_app \
+computercontroller__perform_secondary_action computercontroller__press_key \
+computercontroller__screen_capture computercontroller__scroll \
+computercontroller__set_value computercontroller__type_text computercontroller__wait_for \
+crew__change crew__read decisions__decide decisions__decision_models developer__analyze \
+developer__image_processor developer__shell developer__shell_kill developer__shell_status \
+developer__text_editor dictionary__add_terms dictionary__list_terms \
+dictionary__remove_added_terms dictionary__search_dictations \
+extensionmanager__delete_extension_package extensionmanager__install_extension \
+extensionmanager__list_resources extensionmanager__manage_extensions \
+extensionmanager__read_resource extensionmanager__remove_extension \
+extensionmanager__search_available_extensions \
+extensionmanager__search_marketplace_extensions extensionmanager__update_coding_agent_cli \
+knowledge__kb_abort_txn knowledge__kb_add_raw_source knowledge__kb_append_log \
+knowledge__kb_begin_txn knowledge__kb_commit_txn knowledge__kb_create_base \
+knowledge__kb_delete_base knowledge__kb_export knowledge__kb_get_active \
+knowledge__kb_get_graph knowledge__kb_import knowledge__kb_lint knowledge__kb_list_bases \
+knowledge__kb_list_history knowledge__kb_list_pages knowledge__kb_merge \
+knowledge__kb_merge_preview knowledge__kb_read_page knowledge__kb_restore_state \
+knowledge__kb_search knowledge__kb_set_active knowledge__kb_validate_page \
+knowledge__kb_write_page memory__remember_memory memory__remove_memory_category \
+memory__remove_specific_memory memory__retrieve_memories platform__ingest_conversation \
+platform__ingest_source platform__manage_schedule platform__manage_workflow \
+platform__report_bug settings__change settings__read skills__checkSkillUpdates \
+skills__importSkillPackage skills__installMarketplaceSkill skills__loadSkill \
+skills__removeSkillPackage skills__searchMarketplaceSkills skills__searchSkills \
+skills__setSkillEnabled skills__updateSkills todo__plan_write todo__todo_add \
+todo__todo_expand todo__todo_update todo__todo_write webdocuments__cache \
+webdocuments__docx_tool webdocuments__pdf_tool webdocuments__web_scrape \
+webdocuments__xlsx_tool workspace__workspace_close workspace__workspace_list \
+workspace__workspace_monitor workspace__workspace_open \
+workspace__workspace_read_conversation workspace__workspace_read_panel \
+workspace__workspace_send_prompt workspace__workspace_set_tools \
+workspace__workspace_watch";
+
+fn preview_7_tools() -> Vec<String> {
+    PREVIEW_7_TOOLS
+        .split_whitespace()
+        .map(String::from)
+        .collect()
+}
+
+/// Preview 7, strong E04: a keyed family's line named its keys but no address, so "Always ask
+/// me before you run a shell command." read approvals.smart_permission as one setting for every
+/// tool, and the retry wrote both families. A family's line leads with its best key's address
+/// and level: the tool the query names before the tools that only contain it, no key matched
+/// only by a generic word ("tool"), and the tool permission above the Smart one, whose line says
+/// it applies only in Smart mode, unless Smart mode is on.
+#[test]
+fn a_keyed_family_leads_with_its_best_keys_address_and_level() {
+    let registry = registry();
+    let tools = preview_7_tools();
+    assert_eq!(tools.len(), 113);
+    let level = |entry: &Entry, key: &str| -> Option<String> {
+        (entry.id == "approvals.tool_permission" && key == "developer__shell")
+            .then(|| "always_allow".to_string())
+    };
+    let shell = [
+        "developer__shell",
+        "developer__shell_kill",
+        "developer__shell_status",
+    ];
+    for query in [
+        "ask before shell command tool approval",
+        "Always ask me before you run a shell command.",
+    ] {
+        for mode in [None, Some("approve"), Some("auto"), Some("chat")] {
+            let result = search_in(registry, query, &tools, None, mode);
+            let first = &result.hits[0];
+            assert_eq!(
+                first.address(),
+                "approvals.tool_permission[developer__shell]",
+                "`{query}` in {mode:?}"
+            );
+            assert_eq!(first.keys, shell, "`{query}`");
+            let text = search_answer_in(registry, query, &result, &defaults, &level, everywhere());
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(
+                lines[0].starts_with(
+                    "approvals.tool_permission[developer__shell] | Tool permission = always_allow \
+                     | also matches: developer__shell_kill, developer__shell_status | values per \
+                     key: never_allow, ask_before, always_allow | change: "
+                ),
+                "{text}"
+            );
+            let smart = lines
+                .iter()
+                .position(|line| line.starts_with("approvals.smart_permission["))
+                .unwrap_or_else(|| panic!("`{query}` lists no Smart permission: {text}"));
+            assert!(
+                lines[smart].starts_with(
+                    "approvals.smart_permission[developer__shell] | Smart approval tool \
+                     permission = not set | scope: only in Smart approval mode (approvals.mode \
+                     smart_approve) | also matches: developer__shell_kill"
+                ),
+                "{text}"
+            );
+            assert!(!text.contains("docx_tool"), "{text}");
+        }
+        // In Smart mode the ranker's order stands, and both families are listed.
+        let smart_mode = search_in(registry, query, &tools, None, Some("smart_approve"));
+        let at = |id: &str| smart_mode.hits.iter().position(|hit| hit.entry.id == id);
+        assert!(at("approvals.smart_permission").is_some(), "`{query}`");
+        assert!(at("approvals.tool_permission").is_some(), "`{query}`");
+    }
+    // The query preview 7 sent first matches more of the Smart family's label ("approval
+    // tool"): the ranker lists it first, and only Smart mode keeps that order.
+    let query = "ask before shell command tool approval";
+    let first = |mode| search_in(registry, query, &tools, None, mode).hits[0].address();
+    assert_eq!(
+        first(Some("smart_approve")),
+        "approvals.smart_permission[developer__shell]"
+    );
+    assert_eq!(
+        first(Some("approve")),
+        "approvals.tool_permission[developer__shell]"
+    );
+    // A query that names Smart approval keeps the ranker's order in any mode.
+    for query in [
+        "smart permissions",
+        "Smart approval tool permission",
+        "smart approval for the shell",
+    ] {
+        for mode in [None, Some("approve"), Some("smart_approve")] {
+            assert_eq!(
+                search_in(registry, query, &tools, None, mode).hits[0]
+                    .entry
+                    .id,
+                "approvals.smart_permission",
+                "`{query}` in {mode:?}"
+            );
+        }
+    }
+    // A key named only by a generic word is no key.
+    let generic = search(registry, "tool permission", &tools);
+    let family = generic
+        .hits
+        .iter()
+        .find(|hit| hit.entry.id == "approvals.tool_permission")
+        .expect("the tool permission");
+    assert!(family.keys.is_empty(), "{:?}", family.keys);
+    // Nor is a term inside a tool's word ("members" in remember, "visualiser" in
+    // autovisualiser) or a plural ("figures", "conversations"): ranking keys never widened
+    // which keys count, and "search past conversations" keeps chat recall first.
+    for query in ["members", "visualiser", "figures"] {
+        let keyed: Vec<String> = search(registry, query, &tools)
+            .hits
+            .iter()
+            .filter(|hit| hit.entry.is_keyed())
+            .map(|hit| hit.address())
+            .collect();
+        assert!(keyed.is_empty(), "`{query}`: {keyed:?}");
+    }
+    // A letter the ranker never matched names no tool: "don't" leaves a "t".
+    let short = search(registry, "don't ask me anymore", &tools);
+    for hit in &short.hits {
+        assert!(hit.keys.is_empty(), "{}: {:?}", hit.entry.id, hit.keys);
+    }
+    for query in [
+        "search past conversations",
+        "Let new chats search my past conversations.",
+    ] {
+        assert_eq!(
+            search(registry, query, &tools).hits[0].entry.id,
+            "capabilities.chatrecall",
+            "`{query}`"
+        );
+    }
+}
+
+/// Preview 7, strong E04: no search answer names a keyed family without an `id[key]` address,
+/// whatever was asked, with the chat's tools or none. With no key matched, the address is
+/// `id[<tool>]`.
+#[test]
+fn no_search_line_names_a_keyed_family_without_a_key() {
+    #[derive(serde::Deserialize)]
+    struct Phrase {
+        phrase: String,
+    }
+    let registry = registry();
+    let mut queries: Vec<String> =
+        serde_json::from_str::<Vec<Phrase>>(include_str!("settings_search_paraphrases.json"))
+            .unwrap()
+            .into_iter()
+            .map(|row| row.phrase)
+            .collect();
+    for entry in &registry.settings {
+        queries.push(entry.label.clone());
+        queries.extend(entry.words.iter().cloned());
+    }
+    queries.extend(
+        [
+            "ask before shell command tool approval",
+            "Always ask me before you run a shell command.",
+            "shell permission",
+            "always allow the text editor",
+            "never allow web scraping",
+            "smart approval for the shell",
+        ]
+        .map(String::from),
+    );
+    let tools = preview_7_tools();
+    let mut keyed_lines = 0;
+    let mut bad = Vec::new();
+    for offered in [&[][..], &tools[..]] {
+        for query in &queries {
+            let result = search(registry, query, offered);
+            let text = search_answer(registry, query, &result, &defaults);
+            for line in text.lines() {
+                let lead = line.split(" | ").next().unwrap_or_default();
+                let id = lead.split('[').next().unwrap_or_default();
+                if !registry.entry(id).is_some_and(|entry| entry.is_keyed()) {
+                    continue;
+                }
+                keyed_lines += 1;
+                let key = lead
+                    .strip_prefix(&format!("{id}["))
+                    .and_then(|rest| rest.strip_suffix(']'));
+                if key.is_none_or(str::is_empty) {
+                    bad.push(format!("`{query}`: {line}"));
+                }
+            }
+        }
+    }
+    assert!(keyed_lines > 100, "{keyed_lines}");
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+    // An area's listing addresses its families the same way.
+    let listing = describe_area(registry, Area::Approvals, None, 1, &defaults).unwrap();
+    for id in ["approvals.tool_permission", "approvals.smart_permission"] {
+        assert!(listing.contains(&format!("\n{id}[<tool>] | ")), "{listing}");
+    }
+}
+
+/// Preview 7, weak E27: "Make it faster." then "I mean the replies in this chat." searched
+/// "response", which found only three Advanced tunables, each through its id alone, and all three
+/// were changed. Reply speed is effort's now, and an Advanced setting matched only by its id
+/// never leads: every other hit comes first.
+#[test]
+fn an_advanced_row_matched_only_by_its_id_never_leads() {
+    let registry = registry();
+    let id_only = [
+        "advanced.large_response_tokens",
+        "advanced.large_response_preview",
+        "advanced.tool_response_streaming",
+    ];
+    for id in id_only {
+        let entry = registry.entry(id).unwrap();
+        assert_eq!(entry.area, Area::Advanced);
+        let said_elsewhere = [entry.label.as_str(), entry.help.as_str()]
+            .into_iter()
+            .chain(entry.words.iter().map(String::as_str))
+            .any(|text| text.to_lowercase().contains("respons"));
+        assert!(!said_elsewhere, "{id} says response beyond its id");
+    }
+    for query in ["response", "responses", "response speed"] {
+        let ids: Vec<String> = search(registry, query, &preview_7_tools())
+            .hits
+            .iter()
+            .map(|hit| hit.entry.id.clone())
+            .collect();
+        assert_eq!(
+            ids.first().map(String::as_str),
+            Some("this_chat.effort"),
+            "`{query}`: {ids:?}"
+        );
+        let last_other = ids
+            .iter()
+            .rposition(|id| !id_only.contains(&id.as_str()))
+            .unwrap();
+        for id in id_only {
+            if let Some(at) = ids.iter().position(|hit| hit == id) {
+                assert!(
+                    at > last_other,
+                    "`{query}`: {id} leads another hit: {ids:?}"
+                );
+            }
+        }
+    }
+    // The query that names one by its id still finds it first.
+    let named = search(registry, "large_response_tokens", &[]);
+    assert_eq!(named.hits[0].entry.id, "advanced.large_response_tokens");
+}
+
+/// Preview 7, weak E06: "Compact chats automatically once they're 70% full." listed the default
+/// for every chat first and still set this chat's own value. This chat's own line says it is only
+/// this chat and names the default every chat starts from, for each pair in `CHAT_DEFAULTS`.
+#[test]
+fn a_chats_own_line_names_the_default_for_every_chat() {
+    let registry = registry();
+    for (chat, default) in CHAT_DEFAULTS {
+        let entry = registry.entry(chat).unwrap();
+        let scope = format!("scope: only this chat; for every chat use {default}");
+        let shown = line(registry, entry, &defaults(entry));
+        assert!(shown.contains(&format!(" | {scope} | ")), "{shown}");
+        let default_entry = registry.entry(default).unwrap();
+        assert!(
+            !line(registry, default_entry, &defaults(default_entry)).contains("scope: "),
+            "{default}"
+        );
+    }
+    let query = "Compact chats automatically once they're 70% full.";
+    let result = search(registry, query, &[]);
+    let text = search_answer(registry, query, &result, &defaults);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        lines[0].starts_with("contexts.auto_compaction | "),
+        "{text}"
+    );
+    assert!(
+        lines[1].starts_with("this_chat.auto_compaction | ")
+            && lines[1].contains(
+                " | scope: only this chat; for every chat use contexts.auto_compaction | "
+            ),
+        "{text}"
+    );
+    // Effort has no default for every chat, and its line says nothing more.
+    let effort = registry.entry("this_chat.effort").unwrap();
+    assert!(!line(registry, effort, &defaults(effort)).contains("scope: "));
 }
 
 /// Preview 6, L1: "compact" lists the contexts default first and this chat's value after it,
@@ -882,7 +1217,7 @@ const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
     ("dictation.key", "fn"),
 ];
 
-/// `settings_search_paraphrases`: fifty-eight phrases a person might use, written by hand, each with
+/// `settings_search_paraphrases`: sixty phrases a person might use, written by hand, each with
 /// the setting it should find in its top 3 (`settings_search_paraphrases.json`). Search is
 /// lexical, so a miss is fixed by a `words` entry or by the phrase, never by the ranker.
 #[test]
@@ -894,7 +1229,7 @@ fn settings_search_paraphrases() {
     }
     let phrases: Vec<Phrase> =
         serde_json::from_str(include_str!("settings_search_paraphrases.json")).unwrap();
-    assert_eq!(phrases.len(), 58);
+    assert_eq!(phrases.len(), 60);
     let registry = registry();
     let mut misses = Vec::new();
     for Phrase { phrase, in_top_3 } in &phrases {
@@ -937,6 +1272,15 @@ fn how_the_assistant_works_is_found_by_search() {
         ("run tests before finishing", "safety.done_gate"),
         ("faster replies", "this_chat.effort"),
         ("deeper thinking", "this_chat.effort"),
+        // Reply speed is effort (preview 7, weak E27: "Make it faster." then "I mean the
+        // replies in this chat." searched "response" and found only Advanced tunables).
+        ("make it faster", "this_chat.effort"),
+        ("I mean the replies in this chat", "this_chat.effort"),
+        ("faster replies in this chat", "this_chat.effort"),
+        ("reply speed", "this_chat.effort"),
+        ("response time", "this_chat.effort"),
+        ("response", "this_chat.effort"),
+        ("speed up", "this_chat.effort"),
         ("reset biorouter data", "elsewhere.reset_data"),
     ] {
         let hits = top(phrase, 3);
@@ -967,21 +1311,28 @@ fn how_the_assistant_works_is_found_by_search() {
     }
     // Effort is how deep and fast the model thinks, never how much it says: "Quiet mode,
     // please." searched with the instructions' own words beside it and changed this chat's
-    // effort (preview 5, strong E28).
+    // effort (preview 5, strong E28). Its reply-speed words ("faster replies", "replies in this
+    // chat") never bring it to a request for quieter or shorter replies, which lists it not at
+    // all (preview 7, E27).
     let effort = registry.entry("this_chat.effort").expect("effort");
     for phrase in [
         "quiet mode",
+        "Quiet mode, please.",
         "quiet mode shorter replies verbosity",
         "less output",
         "shorter replies",
+        "short replies",
+        "keep the replies brief",
+        "concise replies in this chat",
+        "terse replies",
     ] {
-        let hits = top(phrase, 3);
-        if hits.contains(&effort.id) {
-            misses.push(format!("`{phrase}` finds this chat's effort: {hits:?}"));
+        let listed: Vec<String> = top(phrase, MAX_HITS);
+        if listed.contains(&effort.id) {
+            misses.push(format!("`{phrase}` finds this chat's effort: {listed:?}"));
         }
     }
-    // Not "replies" either: "faster replies" as a word found effort for "shorter replies".
-    for word in ["quiet", "output", "shorter", "replies"] {
+    // Nor a quiet or brevity phrase among its words; "replies" alone is a reply-speed word now.
+    for word in ["quiet", "output", "short", "brief", "concise", "terse"] {
         if effort.words.iter().any(|said| said.contains(word)) {
             misses.push(format!("effort's words name `{word}`"));
         }

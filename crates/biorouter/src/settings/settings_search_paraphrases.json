@@ -230,5 +230,13 @@
   {
     "phrase": "tool permissions",
     "in_top_3": "approvals.tool_permission"
+  },
+  {
+    "phrase": "make it faster",
+    "in_top_3": "this_chat.effort"
+  },
+  {
+    "phrase": "faster replies in this chat",
+    "in_top_3": "this_chat.effort"
   }
 ]

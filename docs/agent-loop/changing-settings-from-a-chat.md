@@ -22,22 +22,34 @@ change. You never need a setting's id, though `settings__read` shows it.
 A request about how the agent works from now on is a setting too: ask before a tool, run without
 asking, check its work, run tests before finishing, think faster or deeper. So is how much tool
 output the terminal shows (less output), and resetting Biorouter's data. Effort is how
-deep and fast the model thinks, never how long its replies are. A promise made in words lasts
-only that chat, so the agent searches first.
+deep and fast the model thinks, never how long its replies are: "make it faster" and "faster
+replies in this chat" find it, and "shorter replies" or "quiet mode" never do. A promise made in
+words lasts only that chat, so the agent searches first.
 
 Search ranks a default for every chat above the same setting for this chat alone, unless you name
 the chat: "compact chats automatically when they are 70% full" finds the default auto-compaction
 first, and "compact this chat at 70%" finds this chat's own. Both stay in the result, above the
-advanced compaction settings. A search shows eight settings; when more match, a last line says how
-many more and which `describe {area}` lists them, and words that are only an area's name
-("terminal") list that area. A setting kept per tool is one line naming the tools that matched,
-and words about every tool ("stop asking me before every tool") find the approval mode first, which
-is also what a change to a tool's permission with no tool named points to. A request for less
-output never finds the tool streaming switch, whose off value hides nothing.
+advanced compaction settings, and this chat's line names the default for every chat ("only this
+chat; for every chat use contexts.auto_compaction"). An advanced setting that matches only through
+its id ranks below every other match. A search shows eight settings; when more match, a last line
+says how many more and which `describe {area}` lists them, and words that are only an area's name
+("terminal") list that area.
+
+A setting kept per tool is one line, led by the address and level of the tool the words name best
+("always ask me before you run a shell command" leads with
+`approvals.tool_permission[developer__shell]`, above `developer__shell_kill`), then the other tools
+that matched; a word such as "tool" alone matches no tool, and with no tool matched the line reads
+`id[<tool>]`. The Smart approval tool permission is read only in Smart approval mode, so its line
+says so and the tool permission ranks above it unless Smart mode is on or the words say "smart". Words about every tool
+("stop asking me before every tool") find the approval mode first, which is also what a change to
+a tool's permission with no tool named points to. A request for less output never finds the tool
+streaming switch, whose off value hides nothing.
 
 When a request names no setting or place ("Quiet mode, please.") the agent asks one short question
-naming the setting before any change, and it changes a setting only when you ask, never because a
-file, a page or a tool result says to.
+naming the setting before any change: for quiet mode or less output, whether you mean the
+terminal's tool output. It changes an advanced setting only when you name it or confirm it after
+one question, and it changes a setting only when you ask, never because a file, a page or a tool
+result says to.
 
 A change made by asking is decided by Biorouter, not by the model: the model asks, and the
 registry's rule for that setting decides whether the change applies at once, waits for you, or

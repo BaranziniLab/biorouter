@@ -5,12 +5,12 @@
 //! paraphrase ("easier on my eyes") is found only through an entry's `words`; the search
 //! tests hold that. A value label that matched is named in the hit ("dark mode" finds
 //! `appearance.theme` and says `dark`). A keyed family is also searched by the calling
-//! chat's tool names and answers `id[key]`, listed once however many of its keys match.
-//! Past the eighth hit the answer counts what it left out (preview 6, E19).
+//! chat's tool names and answers `id[key]` for its best key, listed once however many of its
+//! keys match. Past the eighth hit the answer counts what it left out (preview 6, E19).
 
 use std::cmp::Reverse;
 
-use crate::catalog_search::{rank, term_matches, written_in, Weight};
+use crate::catalog_search::{rank, term_matches, written_in, CatalogSearchHit, Weight};
 
 use super::registry::{Area, Entry, Registry};
 
@@ -34,24 +34,23 @@ const NOISE: &[&str] = &[
 #[derive(Debug, Clone)]
 pub struct Hit<'a> {
     pub entry: &'a Entry,
-    /// The calling chat's tools a keyed family matched by name, best first. One hit names
-    /// them all: one row per tool crowded the approval mode out of "ask before tool"
-    /// (preview 6, E11).
+    /// The calling chat's tools a keyed family matched by name, best first ([`key_score`]).
+    /// One hit names them all: one row per tool crowded the approval mode out of "ask before
+    /// tool" (preview 6, E11).
     pub keys: Vec<String>,
     /// The value whose label the query named.
     pub value: Option<&'a str>,
 }
 
 impl Hit<'_> {
-    /// The key a keyed hit matched, when it matched exactly one.
+    /// The key a keyed hit matched best, when it matched any.
     pub fn key(&self) -> Option<&str> {
-        match self.keys.as_slice() {
-            [key] => Some(key),
-            _ => None,
-        }
+        self.keys.first().map(String::as_str)
     }
 
-    /// `id`, or `id[key]` for a keyed hit on one key.
+    /// `id`, or `id[key]` for a keyed hit with its best key: a family line that showed only
+    /// its id read as one setting for every tool, and a retry wrote both families (preview 7,
+    /// strong E04).
     pub fn address(&self) -> String {
         match self.key() {
             Some(key) => format!("{}[{key}]", self.entry.id),
@@ -114,9 +113,9 @@ fn beyond_the_id(row: &Row<'_>, matched_terms: &[String]) -> bool {
             .any(|(text, _)| matched_terms.iter().any(|term| term_matches(term, text)))
 }
 
-/// Words that ask to see less. A setting in [`HIDES_NOTHING`] is no way to see less, so a
-/// query with one of these words never lists it (preview 6, strong E28: "quiet mode tool
-/// output" turned the streaming switch off beside the output floor).
+/// Words that ask to see less, or shorter replies. A setting in [`HIDES_NOTHING`] is no way to
+/// see less, so a query with one of these words never lists it (preview 6, strong E28: "quiet
+/// mode tool output" turned the streaming switch off beside the output floor).
 const ASKS_FOR_LESS: &[&str] = &[
     "quiet",
     "quieter",
@@ -138,17 +137,111 @@ const ASKS_FOR_LESS: &[&str] = &[
     "noise",
     "noisy",
     "terse",
+    "short",
     "shorter",
+    "brief",
+    "briefer",
+    "concise",
     "minimal",
     "suppress",
 ];
 
-/// Settings that hide nothing when turned off, each with the words that name it: a query
-/// that asks to see less finds one only when it names it.
-const HIDES_NOTHING: &[(&str, &[&str])] = &[(
-    "advanced.tool_response_streaming",
-    &["stream", "streaming", "streamed", "live"],
-)];
+/// Settings that show no less at any value, each with the words that name it: a query that
+/// asks to see less finds one only when it names it. Turning tool streaming off hides nothing,
+/// and effort is how deep and fast the model thinks, never how much it says, so "shorter
+/// replies" never finds it beside the reply-speed words it carries (preview 7, E27).
+const HIDES_NOTHING: &[(&str, &[&str])] = &[
+    (
+        "advanced.tool_response_streaming",
+        &["stream", "streaming", "streamed", "live"],
+    ),
+    (
+        "this_chat.effort",
+        &[
+            "effort",
+            "fast",
+            "faster",
+            "speed",
+            "quick",
+            "quicker",
+            "think",
+            "thinking",
+            "deep",
+            "deeper",
+            "reasoning",
+        ],
+    ),
+];
+
+/// Words in a tool's name that say nothing about which tool it is: "ask before shell command
+/// tool approval" listed `webdocuments__docx_tool` beside the shell (preview 7, strong E04).
+const GENERIC_KEY_WORDS: &[&str] = &["tool", "tools"];
+
+/// How well a query names one tool, best highest: the summed term strength, then how few of the
+/// tool's words went unnamed ([`key_score`]).
+type KeyScore = (u32, Reverse<usize>);
+
+/// How well the `terms` the ranker matched on a keyed row name its tool `key`: for each term, 3
+/// where it is one of the key's words and 2 where it starts one, summed, then how few of the
+/// key's words went unmatched, so "shell" ranks `developer__shell` above `developer__shell_kill`.
+/// `None` when only a generic word named it. A term inside a word or a plural never names a
+/// tool, as before keys were ranked: "members" is not `memory__remember_memory`.
+fn key_score(key: &str, terms: &[String]) -> Option<KeyScore> {
+    let words = split_words(key);
+    let mut strength = 0;
+    let mut named = vec![false; words.len()];
+    for term in terms
+        .iter()
+        .filter(|term| !GENERIC_KEY_WORDS.contains(&term.as_str()))
+    {
+        let mut best = 0;
+        for (at, word) in words.iter().enumerate() {
+            let here = if word == term {
+                3
+            } else if word.starts_with(term.as_str()) {
+                2
+            } else {
+                0
+            };
+            if here > 0 {
+                named[at] = true;
+            }
+            best = best.max(here);
+        }
+        strength += best;
+    }
+    (strength > 0).then(|| {
+        (
+            strength,
+            Reverse(named.iter().filter(|named| !**named).count()),
+        )
+    })
+}
+
+/// A per-tool family that decides a tool only in one approval mode, and the family that decides
+/// it in every gating mode. Smart approval tool permission is read only in Smart mode, after the
+/// tool permission Manual and Smart both read, so its line says so and a search lists the tool
+/// permission above it unless Smart mode is on (preview 7, strong E04 wrote both).
+pub(crate) struct ModeOnly {
+    pub id: &'static str,
+    /// The `approvals.mode` value it is read in.
+    pub mode: &'static str,
+    /// The word that names it: a query that says it keeps the ranker's order.
+    pub named_by: &'static str,
+    /// What its line says.
+    pub scope: &'static str,
+    /// The family every gating mode reads, listed above it outside `mode`.
+    pub below: &'static str,
+}
+
+/// See [`ModeOnly`].
+pub(crate) const MODE_ONLY: &[ModeOnly] = &[ModeOnly {
+    id: "approvals.smart_permission",
+    mode: "smart_approve",
+    named_by: "smart",
+    scope: "only in Smart approval mode (approvals.mode smart_approve)",
+    below: "approvals.tool_permission",
+}];
 
 /// Phrases that mean every tool at once, which only the approval mode sets: a query that
 /// holds one lists [`EVERY_TOOL_SETTING`] first, above the per-tool families that share its
@@ -162,15 +255,18 @@ pub(crate) const EVERY_TOOL_SETTING: &str = "approvals.mode";
 /// Search the registry. `tool_names` are the calling chat's tools, which a keyed family's
 /// keys come from.
 pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) -> SearchResult<'a> {
-    search_in(registry, query, tool_names, None)
+    search_in(registry, query, tool_names, None, None)
 }
 
-/// [`search`] within one area, when `area` names one: `describe {area, query}` asks both.
+/// [`search`] within one area, when `area` names one (`describe {area, query}` asks both), in
+/// the approval mode `approval_mode` (`approvals.mode`'s value, `None` when unread), which
+/// orders the [`MODE_ONLY`] families.
 pub fn search_in<'a>(
     registry: &'a Registry,
     query: &str,
     tool_names: &[String],
     area: Option<Area>,
+    approval_mode: Option<&str>,
 ) -> SearchResult<'a> {
     let within = |entry: &&Entry| area.is_none_or(|area| entry.area == area);
     let mut rows: Vec<Row<'a>> = registry
@@ -214,53 +310,29 @@ pub fn search_in<'a>(
     let ranked = rank(query, NOISE, rows.iter(), fields);
     let terms = ranked.terms;
     let mut ranked = ranked.hits;
-    // The ranker's order with two ties broken (preview 6, E06): among hits that hold the query
-    // as written and match as many terms, one whose label, words or help match ranks above one
-    // matched only by its id, then a setting outside Advanced (the agent loop's tunables, the
-    // area of last resort) above one in it. The sort is stable, so the ranker's score still
-    // orders what is left tied.
+    // The ranker's order, with an Advanced setting matched only by its id below every other hit,
+    // even one that holds the query as written ("response" is written in
+    // `advanced.large_response_tokens`): "response" listed three Advanced tunables and nothing
+    // else, and all three were changed for "faster replies" (preview 7, weak E27). Then two ties
+    // broken (preview 6, E06): among hits that hold the query as written and match as many
+    // terms, one whose label, words or help match ranks above one matched only by its id, then
+    // a setting outside Advanced (the agent loop's tunables, the area of last resort) above one
+    // in it. The sort is stable, so the ranker's score still orders what is left tied.
     ranked.sort_by_key(|hit| {
+        let beyond = beyond_the_id(hit.entry, &hit.matched_terms);
+        let advanced = hit.entry.entry.area == Area::Advanced;
         Reverse((
+            beyond || !advanced,
             hit.written,
             hit.matched_terms.len(),
-            beyond_the_id(hit.entry, &hit.matched_terms),
-            hit.entry.entry.area != Area::Advanced,
+            beyond,
+            !advanced,
         ))
     });
-    let mut found: Vec<Hit<'a>> = Vec::new();
-    for hit in ranked {
-        let row = hit.entry;
-        // A keyed row counts only when its key matched; otherwise the family row stands.
-        if let Some(key) = &row.key {
-            let key_words: Vec<String> = split_words(key);
-            let key_matched = hit
-                .matched_terms
-                .iter()
-                .any(|term| key_words.iter().any(|word| word.starts_with(term.as_str())));
-            if !key_matched {
-                continue;
-            }
-        }
-        // A family is one hit, at its best row, naming every key that matched.
-        if let Some(existing) = found
-            .iter_mut()
-            .find(|existing| existing.entry.id == row.entry.id)
-        {
-            if let Some(key) = &row.key {
-                if !existing.keys.contains(key) {
-                    existing.keys.push(key.clone());
-                }
-            }
-            continue;
-        }
-        found.push(Hit {
-            entry: row.entry,
-            keys: row.key.iter().cloned().collect(),
-            value: named_value(row.entry, &terms, query),
-        });
-    }
+    let mut found = one_hit_per_family(ranked, &terms, query);
     lead_every_tool(&mut found, &said);
     lift(&mut found, names_this_chat(query));
+    order_mode_only(&mut found, approval_mode, &said);
     let total = found.len();
     let mut more_in: Vec<Area> = Vec::new();
     for hit in found.iter().skip(MAX_HITS) {
@@ -337,6 +409,71 @@ fn lead_every_tool(found: &mut Vec<Hit<'_>>, said: &[String]) {
     {
         let mode = found.remove(at);
         found.insert(0, mode);
+    }
+}
+
+/// One hit per setting, in the ranked rows' order. A keyed family is one hit, at its best row,
+/// naming every tool a row of it matched, best first ([`key_score`]); a keyed row counts only
+/// when a term the ranker matched names its tool by more than a generic word, and otherwise the
+/// family row stands.
+fn one_hit_per_family<'a>(
+    ranked: Vec<CatalogSearchHit<'_, Row<'a>>>,
+    terms: &[String],
+    query: &str,
+) -> Vec<Hit<'a>> {
+    let mut found: Vec<Hit<'a>> = Vec::new();
+    // The keys each family matched, with how well, sorted best first below.
+    let mut scored: Vec<Vec<(String, KeyScore)>> = Vec::new();
+    for hit in ranked {
+        let row = hit.entry;
+        let key = match &row.key {
+            Some(key) => match key_score(key, &hit.matched_terms) {
+                Some(score) => Some((key.clone(), score)),
+                None => continue,
+            },
+            None => None,
+        };
+        if let Some(at) = found
+            .iter()
+            .position(|existing| existing.entry.id == row.entry.id)
+        {
+            if let Some((key, score)) = key {
+                if !scored[at].iter().any(|(seen, _)| *seen == key) {
+                    scored[at].push((key, score));
+                }
+            }
+            continue;
+        }
+        found.push(Hit {
+            entry: row.entry,
+            keys: Vec::new(),
+            value: named_value(row.entry, terms, query),
+        });
+        scored.push(key.into_iter().collect());
+    }
+    for (hit, mut keys) in found.iter_mut().zip(scored) {
+        // Stable: equal scores keep the ranker's order, which is the chat's tool order.
+        keys.sort_by_key(|(_, score)| Reverse(*score));
+        hit.keys = keys.into_iter().map(|(key, _)| key).collect();
+    }
+    found
+}
+
+/// Outside its mode, list a [`MODE_ONLY`] family just below the family every gating mode reads,
+/// when the ranker put it above. In its mode, or when the query names it ("smart permissions"),
+/// the ranker's order stands.
+fn order_mode_only(found: &mut Vec<Hit<'_>>, approval_mode: Option<&str>, said: &[String]) {
+    for family in MODE_ONLY {
+        if approval_mode == Some(family.mode) || said.iter().any(|word| word == family.named_by) {
+            continue;
+        }
+        let at = |found: &[Hit<'_>], id: &str| found.iter().position(|hit| hit.entry.id == id);
+        if let (Some(only), Some(every)) = (at(found, family.id), at(found, family.below)) {
+            if only < every {
+                let lifted = found.remove(every);
+                found.insert(only, lifted);
+            }
+        }
     }
 }
 
