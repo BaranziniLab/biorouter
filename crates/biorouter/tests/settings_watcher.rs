@@ -59,12 +59,16 @@ async fn changes_naming(id: &str, since: u64, within: Duration) -> Vec<CatalogCh
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+/// ⚠ A current-thread runtime, and the hand edit written before this test first yields, so the
+/// watcher's task cannot have run when the file moves: every time, the order a loaded machine
+/// produces only now and then. A baseline taken inside the task read the edit as the state the
+/// daemon started with and never announced it (PR #695, run 48351512137, where this test
+/// slept 500 ms for the task to start and that was not enough). `spawn_config_watcher` takes
+/// the baseline before it returns, so the edit lands after it.
+#[tokio::test(flavor = "current_thread")]
 async fn a_hand_edit_is_announced_and_a_chat_change_is_announced_once() {
     let path = sandbox();
     spawn_config_watcher();
-    // The watcher takes its baseline as it starts; give it the moment.
-    tokio::time::sleep(Duration::from_millis(500)).await;
 
     // A hand edit: another process writes the file.
     let since = CatalogEvents::global().revision();
@@ -85,7 +89,9 @@ async fn a_hand_edit_is_announced_and_a_chat_change_is_announced_once() {
     assert_eq!(delta.change_id, None);
 
     // A chat's change through the host: one event, with its change id, and the watcher, which
-    // sees the file move, finds nothing left to announce.
+    // sees the file move, finds nothing left to announce. (Here the watcher can look only once
+    // the host has written and recorded; a look between the two, which the daemon's threads
+    // allow, is `catalog`'s `a_look_and_a_settings_write_never_interleave`.)
     let since = CatalogEvents::global().revision();
     let outcome = SettingsHost::core()
         .set(

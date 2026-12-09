@@ -268,7 +268,9 @@ pub struct CatalogEvents {
     last: Mutex<Option<CatalogSnapshot>>,
     /// The registry's `config.yaml` settings as this process last knew them,
     /// for the same reason as `last`: the settings host updates it in the step
-    /// it writes, so the watcher announces only what moved under it.
+    /// it writes, so the watcher announces only what moved under it. The lock
+    /// is held across that write and across the watcher's read of the file
+    /// ([`Self::write_setting`], [`Self::detect_moved_settings`]).
     settings_last: Mutex<Option<SettingsSnapshot>>,
 }
 
@@ -545,34 +547,63 @@ impl CatalogEvents {
     }
 
     /// Record that this process wrote `key` (`None`: removed it), so the
-    /// watcher does not announce the write a second time. The settings host
-    /// calls it in the step it writes. Before a baseline exists there is
-    /// nothing to keep current.
+    /// watcher does not announce the write a second time. Before a baseline
+    /// exists there is nothing to keep current. A write the watcher may look
+    /// at concurrently goes through [`Self::write_setting`] instead.
     pub fn sync_setting_value(&self, key: &str, value: Option<serde_json::Value>) {
         let mut last = self
             .settings_last
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(snapshot) = last.as_mut() {
-            match value {
-                Some(value) => {
-                    snapshot.insert(key.to_string(), value);
-                }
-                None => {
-                    snapshot.remove(key);
-                }
-            }
+            record_setting(snapshot, key, value);
         }
+    }
+
+    /// Run `write`, which changes `key` in `config.yaml`, and record what the
+    /// file then holds for it (`stored`), as one step. The snapshot stays
+    /// locked across both, and the watcher reads the file with it locked
+    /// ([`Self::detect_moved_settings`]), so a look lands wholly before the
+    /// write or wholly after the record. Written and recorded separately, a
+    /// look between the two found the new value against the old record and
+    /// announced a chat's change a second time, without its change id.
+    ///
+    /// The settings host writes every `config.yaml` setting through this. A
+    /// failed write records nothing, and before a baseline exists there is
+    /// nothing to keep current.
+    pub fn write_setting<T, E>(
+        &self,
+        key: &str,
+        write: impl FnOnce() -> Result<T, E>,
+        stored: impl FnOnce() -> Option<serde_json::Value>,
+    ) -> Result<T, E> {
+        let mut last = self
+            .settings_last
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let written = write()?;
+        if let Some(snapshot) = last.as_mut() {
+            record_setting(snapshot, key, stored());
+        }
+        Ok(written)
     }
 
     /// Compare the registry's settings in `config.yaml` against the last known
     /// values and adopt them. Returns the keys whose stored value moved. The
     /// first call adopts silently, like [`Self::detect_external_change`].
     pub fn detect_external_setting_changes(&self, values: SettingsSnapshot) -> Vec<String> {
+        self.detect_moved_settings(|| values)
+    }
+
+    /// [`Self::detect_external_setting_changes`] with the file read by `read`
+    /// while the snapshot is locked, which is how the watcher looks, so it
+    /// cannot fall between a [`Self::write_setting`] write and its record.
+    pub fn detect_moved_settings(&self, read: impl FnOnce() -> SettingsSnapshot) -> Vec<String> {
         let mut last = self
             .settings_last
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let values = read();
         let moved = match last.as_ref() {
             None => Vec::new(),
             Some(before) => {
@@ -631,14 +662,31 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(2);
 ///
 /// Spawned once by the daemon. Cheap enough to run unconditionally: it wakes,
 /// stats one file, and goes back to sleep.
+///
+/// ⚠ **The baseline is taken here, before this returns, never inside the
+/// task.** A spawned task runs when the runtime gets to it, and a write that
+/// landed before then (a hand edit, a `biorouter configure` run in another
+/// terminal) was read into the baseline as the state the daemon started with,
+/// so it was never announced: `settings_watcher`'s hand edit, on a loaded CI
+/// runner (PR #695, run 48351512137). Taking it here costs the caller one
+/// read of the extension map and the registry's settings from `config.yaml`, the
+/// same work each look below does when the file moves. The daemon has loaded the
+/// file before it gets here, so neither read parses it again.
+///
+/// The stamp is read before the baseline. A write landing while the baseline is
+/// read is then either in the baseline, and the first look re-reads it for
+/// nothing, or after it, and announced. Read after, such a write would be in the
+/// stamp and missing from the baseline, so nothing would look until the next
+/// change. (The baseline's own read may write the file, the Copilot capability
+/// migration of a config that lacks it, which costs the same one look.)
 pub fn spawn_config_watcher() {
+    let path = crate::config::paths::Paths::config_dir().join("config.yaml");
+    let mut seen = file_stamp(&path);
+    // Establish the baseline without publishing: a daemon that has just
+    // started has not changed anything.
+    CatalogEvents::global().sync_snapshot(&crate::config::extensions::get_all_extensions());
+    CatalogEvents::global().sync_settings_snapshot(crate::settings::watch::stored_settings());
     tokio::spawn(async move {
-        let path = crate::config::paths::Paths::config_dir().join("config.yaml");
-        // Establish the baseline without publishing: a daemon that has just
-        // started has not changed anything.
-        CatalogEvents::global().sync_snapshot(&crate::config::extensions::get_all_extensions());
-        CatalogEvents::global().sync_settings_snapshot(crate::settings::watch::stored_settings());
-        let mut seen = file_stamp(&path);
         loop {
             tokio::time::sleep(WATCH_INTERVAL).await;
             let stamp = file_stamp(&path);
@@ -650,10 +698,12 @@ pub fn spawn_config_watcher() {
             let changes = CatalogEvents::global().detect_external_change(&entries);
             // Settings moved under this process too: a `biorouter configure`
             // run, a classic CLI `/t`, a hand edit. Announced in the same event
-            // as the extension rows the same look found.
+            // as the extension rows the same look found. Read with the snapshot
+            // locked, so a chat's write through the settings host is never seen
+            // before its record (`CatalogEvents::write_setting`).
             let settings = crate::settings::watch::moved_settings(
                 CatalogEvents::global()
-                    .detect_external_setting_changes(crate::settings::watch::stored_settings()),
+                    .detect_moved_settings(crate::settings::watch::stored_settings),
             );
             // A rewrite with identical contents — which `save_extensions_map`
             // produces on every write — moves the mtime and nothing else.
@@ -665,6 +715,19 @@ pub fn spawn_config_watcher() {
             );
         }
     });
+}
+
+/// Put `key`'s stored value (`None`: the file does not hold it) into a settings
+/// snapshot.
+fn record_setting(snapshot: &mut SettingsSnapshot, key: &str, value: Option<serde_json::Value>) {
+    match value {
+        Some(value) => {
+            snapshot.insert(key.to_string(), value);
+        }
+        None => {
+            snapshot.remove(key);
+        }
+    }
 }
 
 /// Size and mtime, as one comparable value. `None` when the file is absent,
@@ -983,5 +1046,97 @@ mod tests {
         );
         let delta = poll.await.expect("the poll task");
         assert_eq!(delta.changes.len(), 1);
+    }
+
+    fn settings(value: serde_json::Value) -> SettingsSnapshot {
+        SettingsSnapshot::from([("BIOROUTER_MAX_TURNS".to_string(), value)])
+    }
+
+    /// The settings host's write and its record, and the watcher's read and its comparison,
+    /// never interleave, so a chat's change is announced once, by the host. A look between the
+    /// write and its record found the new value against the old record and announced it again;
+    /// a write between the read and the comparison would compare the old value with the new
+    /// record, and adopt the old value.
+    #[test]
+    fn a_look_and_a_settings_write_never_interleave() {
+        let events = Arc::new(CatalogEvents::default());
+        events.sync_settings_snapshot(settings(serde_json::json!(40)));
+        let file = Arc::new(Mutex::new(serde_json::json!(40)));
+        let look_at_file = {
+            let file = Arc::clone(&file);
+            move || settings(file.lock().unwrap().clone())
+        };
+
+        // A look that comes while the host writes waits for the record.
+        let look = events
+            .write_setting(
+                "BIOROUTER_MAX_TURNS",
+                || {
+                    *file.lock().unwrap() = serde_json::json!(25);
+                    let look = std::thread::spawn({
+                        let events = Arc::clone(&events);
+                        let look_at_file = look_at_file.clone();
+                        move || events.detect_moved_settings(look_at_file)
+                    });
+                    std::thread::sleep(Duration::from_millis(100));
+                    assert!(
+                        !look.is_finished(),
+                        "the watcher read the file before the write was recorded"
+                    );
+                    Ok::<_, ()>(look)
+                },
+                || Some(serde_json::json!(25)),
+            )
+            .unwrap();
+        assert_eq!(
+            look.join().unwrap(),
+            Vec::<String>::new(),
+            "a chat's write was found as an outside change"
+        );
+
+        // A write that comes while the watcher reads waits for the look.
+        let mut writer = None;
+        let moved = events.detect_moved_settings(|| {
+            let read = look_at_file();
+            let write = std::thread::spawn({
+                let events = Arc::clone(&events);
+                let file = Arc::clone(&file);
+                move || {
+                    events.write_setting(
+                        "BIOROUTER_MAX_TURNS",
+                        || {
+                            *file.lock().unwrap() = serde_json::json!(12);
+                            Ok::<_, ()>(())
+                        },
+                        || Some(serde_json::json!(12)),
+                    )
+                }
+            });
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(
+                !write.is_finished(),
+                "the settings host wrote while the watcher was reading"
+            );
+            writer = Some(write);
+            read
+        });
+        assert_eq!(moved, Vec::<String>::new());
+        writer.unwrap().join().unwrap().unwrap();
+        assert_eq!(
+            events.detect_moved_settings(look_at_file),
+            Vec::<String>::new(),
+            "a chat's write was found as an outside change"
+        );
+
+        // A failed write records nothing.
+        let failed: Result<(), &str> = events.write_setting(
+            "BIOROUTER_MAX_TURNS",
+            || Err("refused"),
+            || unreachable!("a failed write is not read back"),
+        );
+        assert_eq!(failed, Err("refused"));
+        assert!(events
+            .detect_external_setting_changes(settings(serde_json::json!(12)))
+            .is_empty());
     }
 }

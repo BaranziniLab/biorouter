@@ -216,14 +216,21 @@ pub async fn apply_config(
     if let Some(refusal) = gate.refusal(config, key, &value, standing).await {
         return Err(refusal);
     }
-    let written = if value.is_null() {
-        config.delete(key)
-    } else {
-        config.set_param(key, &value)
-    };
-    written.map_err(|error| format!("Biorouter could not save it ({error}); nothing changed."))?;
-    // The watcher announces only what moved under this process.
-    catalog.sync_setting_value(key, stored_in_file(config, key));
+    // The watcher announces only what moved under this process, so the write and its record
+    // are one step it cannot look between.
+    catalog
+        .write_setting(
+            key,
+            || {
+                if value.is_null() {
+                    config.delete(key)
+                } else {
+                    config.set_param(key, &value)
+                }
+            },
+            || stored_in_file(config, key),
+        )
+        .map_err(|error| format!("Biorouter could not save it ({error}); nothing changed."))?;
     let after = config_value(entry, config);
     let wanted = if to.is_null() {
         entry.default.clone().unwrap_or(Value::Null)
