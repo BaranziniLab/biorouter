@@ -308,13 +308,30 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 # builds [M], the Intel macOS ones before signing: Linux x86_64 211,038,136 B and
 # 209,691,720 B, macOS x86_64 197,645,632 B and 196,325,124 B, each still more than
 # 14 MiB under its ceiling, so they keep their 32 MiB of slack.
+#
+# Re-measured 2026-12-09 on the 1.95.0 release build, whose verify failed here: the
+# shipped, signed macOS arm64 binaries were 196,395,968 B (biorouter) and 195,434,352 B
+# (biorouterd), +32,006,208 B and +40,658,688 B over v1.94.1's shipped binaries [M], past
+# the 2026-12-03 lines by 5,330,176 B and 5,826,064 B. The growth is the work merged since
+# 1.94.9 (#614 and #623 to #696), chiefly the two campaign merges: #649 (the Models page
+# and model setup from a chat, the settings registry, skill auto-update, live Claude Code
+# and Codex model lists) and #695 (agent settings read and changed from a chat, provider
+# accounts, local decision models, Biorouter tools for Claude Code and Codex subagents, the
+# freeze fixes). Every binary on every platform grew by 3.4 to 3.7% since 1.94.9 and
+# Cargo.lock adds no package, so no speech model, which would be 264 MB or more. The arm64
+# lines take the new growth, with the same 1 MiB of slack. The other legs were measured on
+# this release's builds [M]: Linux x86_64 218,135,608 B and 217,047,816 B, macOS x86_64
+# 206,004,000 B and 205,074,048 B shipped and signed, so biorouter is 17 to 18 MiB under
+# its ceiling and biorouterd 7.8 MiB (Linux) and 8.6 MiB (macOS). They keep their 32 MiB of
+# slack, but one more release growing like this one would bring the Linux daemon within
+# 1 MiB of its line.
 dictation_size_ceiling() { # <platform> <binary>
   local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784
   case "$1/$2" in
     linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + inferred)) ;;
     linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + inferred)) ;;
-    darwin-arm64/biorouter) echo $((164389760 + 25627456 + slack)) ;;
-    darwin-arm64/biorouterd) echo $((154775664 + 33784048 + slack)) ;;
+    darwin-arm64/biorouter) echo $((164389760 + 32006208 + slack)) ;;
+    darwin-arm64/biorouterd) echo $((154775664 + 40658688 + slack)) ;;
     darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + inferred)) ;;
     darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + inferred)) ;;
     *) die "no dictation size ceiling for $1/$2" ;;
