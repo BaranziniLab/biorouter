@@ -237,7 +237,7 @@ function valuesText(entry) {
     case 'keyed':
       return type.values.map((value) => `\`${value.value}\``).join(', ');
     case 'bool':
-      return '`true`, `false`';
+      return type.note ? `\`true\`, \`false\` (${type.note})` : '`true`, `false`';
     case 'int':
     case 'number':
     case 'percent': {

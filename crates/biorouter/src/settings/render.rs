@@ -160,7 +160,10 @@ pub fn values_text(entry: &Entry) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        ValueType::Bool { .. } => "on, off".into(),
+        ValueType::Bool { note: None, .. } => "on, off".into(),
+        ValueType::Bool {
+            note: Some(note), ..
+        } => format!("on, off ({note})"),
         ValueType::Int {
             min,
             max,
@@ -410,8 +413,11 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, reach: Reach<'_>) ->
 
 /// One line for one setting.
 pub fn line(registry: &Registry, entry: &Entry, effective: &Effective) -> String {
-    line_for(registry, entry, None, effective, everywhere())
+    line_for(registry, entry, &[], effective, everywhere())
 }
+
+/// The most keys a keyed family's search line names; the rest are counted.
+const KEYS_NAMED: usize = 4;
 
 /// The values field of a line: `values: a, b`, or `values per key: a, b` for a keyed family.
 fn values_field(values: &str) -> String {
@@ -421,23 +427,32 @@ fn values_field(values: &str) -> String {
     }
 }
 
+/// One line for `entry`: `id[key]` for one key of a keyed family, and `id` naming its keys
+/// for several (one line however many of the chat's tools a search matched; preview 6, E11).
 fn line_for(
     registry: &Registry,
     entry: &Entry,
-    key: Option<&str>,
+    keys: &[String],
     effective: &Effective,
     reach: Reach<'_>,
 ) -> String {
-    let address = match key {
-        Some(key) => format!("{}[{key}]", entry.id),
-        None => entry.id.clone(),
+    let address = match keys {
+        [key] => format!("{}[{key}]", entry.id),
+        _ => entry.id.clone(),
     };
-    let mut parts = Vec::with_capacity(4);
+    let mut parts = Vec::with_capacity(5);
     match value_text(entry, effective) {
-        Some(value) if key.is_none() => {
+        Some(value) if keys.is_empty() => {
             parts.push(format!("{address} | {} = {value}", entry.label))
         }
         _ => parts.push(format!("{address} | {}", entry.label)),
+    }
+    if keys.len() > 1 {
+        let named = keys[..keys.len().min(KEYS_NAMED)].join(", ");
+        parts.push(match keys.len() - keys.len().min(KEYS_NAMED) {
+            0 => format!("keys: {named}"),
+            more => format!("keys: {named} and {more} more"),
+        });
     }
     if entry.is_settable() || entry.held.is_some() {
         if let Some(values) = values_text(entry) {
@@ -572,7 +587,7 @@ pub fn describe_area_in(
         format!("{title}:")
     }];
     for entry in selected.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
-        out.push(line_for(registry, entry, None, &read(entry), reach));
+        out.push(line_for(registry, entry, &[], &read(entry), reach));
     }
     Ok(out.join("\n"))
 }
@@ -740,7 +755,7 @@ pub fn get_in(registry: &Registry, ids: &[&str], read: &Reader<'_>, reach: Reach
                 Some(value) => format!("{id} = {value} ({})", read(entry).source.as_str()),
                 None => match &entry.store {
                     Store::Pointer { .. } | Store::Action => {
-                        line_for(registry, entry, None, &read(entry), reach)
+                        line_for(registry, entry, &[], &read(entry), reach)
                     }
                     _ => format!("{id}: {}", unread_text(entry, read(entry).source)),
                 },
@@ -792,22 +807,43 @@ pub fn search_answer_in(
             areas.join(", ")
         );
     }
-    result
+    let mut lines: Vec<String> = result
         .hits
         .iter()
         .map(|hit| {
-            let mut text = line_for(
-                registry,
-                hit.entry,
-                hit.key.as_deref(),
-                &read(hit.entry),
-                reach,
-            );
+            let mut text = line_for(registry, hit.entry, &hit.keys, &read(hit.entry), reach);
             if let Some(value) = hit.value {
                 text.push_str(&format!(" | matches {value}"));
             }
             text
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    if let Some(more) = more_line(result) {
+        lines.push(more);
+    }
+    lines.join("\n")
+}
+
+/// The line after a search that cut at eight: how many more settings matched and how to list
+/// them. Without it a bare "terminal" read as the whole area, eight of its thirteen settings
+/// (preview 6, E19).
+fn more_line(result: &SearchResult<'_>) -> Option<String> {
+    let more = result
+        .total
+        .checked_sub(result.hits.len())
+        .filter(|&more| more > 0)?;
+    let counted = if more == 1 {
+        "1 more setting matches".to_string()
+    } else {
+        format!("{more} more settings match")
+    };
+    let areas: Vec<&str> = result.more_in.iter().map(|area| area.as_str()).collect();
+    Some(match areas.as_slice() {
+        [] => format!("{counted}; a longer query narrows the search."),
+        [area] => format!("{counted} in {area}; describe {{\"area\": \"{area}\"}} lists them."),
+        [rest @ .., last] => format!(
+            "{counted} in {} and {last}; describe {{area}} lists one.",
+            rest.join(", ")
+        ),
+    })
 }

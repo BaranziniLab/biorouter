@@ -222,5 +222,13 @@
   {
     "phrase": "show the model's thinking",
     "in_top_3": "terminal.show_thinking"
+  },
+  {
+    "phrase": "Stop asking me before every tool",
+    "in_top_3": "approvals.mode"
+  },
+  {
+    "phrase": "tool permissions",
+    "in_top_3": "approvals.tool_permission"
   }
 ]

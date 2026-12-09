@@ -510,7 +510,11 @@
         "don't ask me anymore",
         "stop the popups",
         "approve every tool",
-        "run without asking"
+        "run without asking",
+        "every tool",
+        "all tools",
+        "before tools",
+        "run them"
       ],
       "type": {
         "kind": "enum",
@@ -3955,7 +3959,7 @@
       "label": "Stream tool output live",
       "help": "Show tool output as it arrives rather than when the tool finishes; turning it off hides nothing.",
       "words": ["stream tool output", "live tool output"],
-      "type": {"kind": "bool", "on": "On", "off": "Off"},
+      "type": {"kind": "bool", "on": "On", "off": "Off", "note": "off hides nothing"},
       "default": true,
       "store": {"kind": "config", "key": "BIOROUTER_TOOL_RESPONSE_STREAMING"},
       "scope": "machine",
