@@ -29,7 +29,7 @@ use tokio_util::sync::CancellationToken;
 use super::appliers::{self, same, shown_text, ConfigGate, CoreConfigGate};
 use super::approval::{self, CardChange, ReachCounts};
 use super::effective::{effective, shown, stored, Effective, Source};
-use super::journal::{new_change_id, Journal, JournalEntry};
+use super::journal::{new_change_id, Journal, JournalEntry, UndoClaim};
 use super::policy::{
     tier_for, Decision, Process, StoreSet, DESKTOP_APP_CHANGE, DESKTOP_APP_SETTING,
 };
@@ -38,6 +38,7 @@ use super::registry::{
 };
 use super::render::{unknown_id, values_text};
 use super::standing::{Approved, PersonApproved, Standing};
+use super::unregistered;
 use super::window::{self, answer_text, WindowAnswer, WindowChannel, NO_WINDOW};
 use crate::agents::usage_limit::{self, ChatLimitOverride};
 use crate::catalog::{CatalogChangeReason, CatalogEvents, CatalogExtensionChange, SettingDelta};
@@ -311,6 +312,9 @@ struct Planned<'r> {
     decision: Decision,
     /// A `config.yaml` reset: the key is removed rather than written ([`Validated::reset`]).
     reset: bool,
+    /// A reset whose key `config.yaml` holds at the default's value: nothing moves, but the
+    /// key is still removed, so the setting follows a later change of its default.
+    removes_key: bool,
     /// Why the call made this change without naming it: the other of the menu bar and Dock
     /// icons turned back on, so one of them stays on ([`SettingsHost::keep_one_icon`]).
     because: Option<&'static str>,
@@ -490,6 +494,12 @@ impl SettingsHost {
         self.cards_now()
     }
 
+    /// Whether this is an ACP host, which takes cosmetic changes and tightening only: its
+    /// reads say so (L6).
+    pub fn is_acp(&self) -> bool {
+        self.acp
+    }
+
     /// `entry`'s value for a chat's read, and where it came from: `config.yaml`, a capability
     /// default and the environment as [`effective`] reads them, and every other store through
     /// its owner ([`Self::read`]). A store this host cannot read says so, a window-owned value
@@ -506,7 +516,7 @@ impl SettingsHost {
             Store::Permission { .. } => Effective::of(None, Source::NotReadHere),
             Store::AppWindow { .. } | Store::Main { .. } => match self.window_read(entry) {
                 // A chat's own window value is held by the window that has the chat open.
-                Ok(_) if entry.scope == Scope::Chat => Effective::of(None, Source::NotReadHere),
+                Ok(_) if entry.scope == Scope::Chat => Effective::of(None, Source::ChatWindow),
                 Ok(value) => Effective::of(Some(value), Source::Window),
                 Err(text) if text == DESKTOP_APP_SETTING => Effective::of(None, Source::DesktopApp),
                 Err(text) if text == NO_WINDOW => Effective::of(None, Source::NoWindow),
@@ -737,10 +747,11 @@ impl SettingsHost {
             },
             None => (asked, None),
         };
-        let entry = self
-            .registry
-            .entry(id)
-            .ok_or_else(|| unknown_id(self.registry, id))?;
+        // A key the registry leaves out on purpose (`OLLAMA_HOST`) says why and where it is
+        // changed, as a read of it does (L5).
+        let entry = self.registry.entry(id).ok_or_else(|| {
+            unregistered::answer(id).unwrap_or_else(|| unknown_id(self.registry, id))
+        })?;
         let keyed = matches!(entry.value_type, Some(ValueType::Keyed { .. }));
         match (keyed, key) {
             (true, Some(key)) => {
@@ -772,7 +783,53 @@ impl SettingsHost {
         offered_tool: &(dyn Fn(&str) -> bool + Sync),
         cancel: Option<&CancellationToken>,
     ) -> SetOutcome {
-        let parsed = match self.validate(changes) {
+        self.change_all(session_id, changes, false, offered_tool, cancel)
+            .await
+    }
+
+    /// Reset a chat's settings, each `changes` value the one its reset leaves (the default, or
+    /// unset for a keyed family): a `config.yaml` setting has its key removed, whatever value
+    /// the file held, so it follows its default from then on.
+    pub async fn reset(
+        &self,
+        session_id: &str,
+        changes: &[ChangeAsked],
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
+        cancel: Option<&CancellationToken>,
+    ) -> SetOutcome {
+        self.change_all(session_id, changes, true, offered_tool, cancel)
+            .await
+    }
+
+    /// The tier one change gets through this host's own steps (validate, read, decide), for a
+    /// test that asks what a whole call would decide without applying it.
+    #[cfg(test)]
+    pub(crate) async fn decided(
+        &self,
+        session_id: &str,
+        change: &ChangeAsked,
+    ) -> Result<Tier, String> {
+        let parsed = self.validate(std::slice::from_ref(change), false)?;
+        let mut lines = Vec::new();
+        let plans = self
+            .plan_all(session_id, parsed, &|_| false, &mut lines)
+            .await;
+        plans
+            .into_iter()
+            .next()
+            .map(|plan| plan.decision.tier)
+            .ok_or_else(|| lines.join("\n"))
+    }
+
+    async fn change_all(
+        &self,
+        session_id: &str,
+        changes: &[ChangeAsked],
+        resetting: bool,
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
+        cancel: Option<&CancellationToken>,
+    ) -> SetOutcome {
+        let parsed = match self.validate(changes, resetting) {
             Ok(parsed) => parsed,
             Err(text) => {
                 return SetOutcome {
@@ -886,6 +943,15 @@ impl SettingsHost {
             let decision = self
                 .decide(entry, key.as_deref(), &from, &to, offered_tool)
                 .await;
+            let removes_key = reset
+                && same(&from, &to)
+                && match &entry.store {
+                    Store::Config { key } => self
+                        .config
+                        .all_values()
+                        .is_ok_and(|values| values.contains_key(key)),
+                    _ => false,
+                };
             plans.push(Planned {
                 entry,
                 key,
@@ -893,6 +959,7 @@ impl SettingsHost {
                 to,
                 decision,
                 reset,
+                removes_key,
                 because: None,
             });
         }
@@ -903,16 +970,17 @@ impl SettingsHost {
     /// each a known id (with a key for a keyed family), asked for once, held where this host
     /// runs, with a value its entry takes and its store can hold. A value is taken in any
     /// spelling the search, describe and refusal lines show (`"off"`, `"Automatic"`,
-    /// `"$200"`) and kept in its canonical form from here on. `Err` is the whole answer, ending
-    /// "Nothing changed."
-    fn validate(&self, changes: &[ChangeAsked]) -> Result<Vec<Validated>, String> {
+    /// `"$200"`) and kept in its canonical form from here on. `resetting` makes every
+    /// `config.yaml` setting a reset. `Err` is the whole answer, ending "Nothing changed."
+    fn validate(&self, changes: &[ChangeAsked], resetting: bool) -> Result<Vec<Validated>, String> {
         if changes.is_empty() || changes.len() > MAX_CHANGES {
             return Err(format!("Send 1 to {MAX_CHANGES} changes; nothing changed."));
         }
         let mut seen = BTreeSet::new();
-        let mut parsed = Vec::with_capacity(changes.len());
-        // A served daemon answers a setting only the desktop app holds before its value is
-        // judged: no value would make it apply here (SV-2).
+        let mut addressed = Vec::with_capacity(changes.len());
+        // A served daemon answers a setting only the desktop app holds before any value of the
+        // call is judged: no value would make it apply here (SV-2), and a bad value elsewhere
+        // in the call must not hide where it is changed.
         let mut desktop_only = Vec::new();
         for change in changes {
             let (entry, key) = self
@@ -929,22 +997,32 @@ impl SettingsHost {
                 desktop_only.push(format!("{}: {DESKTOP_APP_CHANGE}", entry.label));
                 continue;
             }
+            addressed.push((entry, key, change));
+        }
+        if !desktop_only.is_empty() {
+            desktop_only.push("Nothing changed.".into());
+            return Err(desktop_only.join("\n"));
+        }
+        let mut parsed = Vec::with_capacity(addressed.len());
+        for (entry, key, change) in addressed {
             let mut value = match &entry.value_type {
                 Some(value_type) => value_type.normalize(&change.value),
                 None => change.value.clone(),
             };
-            // `null` for a `config.yaml` setting that takes no `null` of its own is a reset: the
-            // key is removed and the setting follows its default.
-            let reset = value.is_null()
-                && matches!(entry.store, Store::Config { .. })
-                && entry
-                    .value_type
-                    .as_ref()
-                    .is_some_and(|value_type| !value_type.accepts(&Value::Null))
+            // A reset of a `config.yaml` setting removes the key, so the setting follows its
+            // default; so does `null` for one that takes no `null` of its own.
+            let config = matches!(entry.store, Store::Config { .. }) && !entry.is_keyed();
+            let reset = config
                 && entry
                     .default
                     .as_ref()
-                    .is_some_and(|default| !default.is_null());
+                    .is_some_and(|default| !default.is_null())
+                && (resetting
+                    || (value.is_null()
+                        && entry
+                            .value_type
+                            .as_ref()
+                            .is_some_and(|value_type| !value_type.accepts(&Value::Null))));
             if reset {
                 value = entry.default.clone().unwrap_or(Value::Null);
             }
@@ -968,10 +1046,6 @@ impl SettingsHost {
                 value,
                 reset,
             });
-        }
-        if !desktop_only.is_empty() {
-            desktop_only.push("Nothing changed.".into());
-            return Err(desktop_only.join("\n"));
         }
         Ok(parsed)
     }
@@ -1021,13 +1095,21 @@ impl SettingsHost {
         offered_tool: &(dyn Fn(&str) -> bool + Sync),
         lines: &mut Vec<String>,
     ) {
-        let hides = |plans: &[Planned<'_>], id: &str| {
-            plans.iter().any(|plan| {
-                plan.entry.id == id
-                    && plan.to == Value::Bool(false)
-                    && plan.from != Value::Bool(false)
-                    && hiding_needs_the_other(id)
-            })
+        // The plan that hides `id`, where this host could make the change at all.
+        let hiding = |plans: &[Planned<'_>], id: &str| {
+            plans
+                .iter()
+                .find(|plan| {
+                    plan.entry.id == id
+                        && plan.to == Value::Bool(false)
+                        && plan.from != Value::Bool(false)
+                        && hiding_needs_the_other(id)
+                        && matches!(
+                            plan.decision.tier,
+                            Tier::Direct | Tier::Card | Tier::CardAndOsAuth
+                        )
+                })
+                .map(|plan| plan.decision.clone())
         };
         let names = |plans: &[Planned<'_>], id: &str| plans.iter().any(|plan| plan.entry.id == id);
         if names(plans, MENU_BAR_ICON)
@@ -1042,7 +1124,10 @@ impl SettingsHost {
             return;
         }
         for (hidden, other) in [(DOCK_ICON, MENU_BAR_ICON), (MENU_BAR_ICON, DOCK_ICON)] {
-            if !hides(plans, hidden) || names(plans, other) {
+            let Some(leader) = hiding(plans, hidden) else {
+                continue;
+            };
+            if names(plans, other) {
                 continue;
             }
             let Some(entry) = self.registry.entry(other) else {
@@ -1053,7 +1138,14 @@ impl SettingsHost {
                 continue;
             }
             let (from, to) = (Value::Bool(false), Value::Bool(true));
-            let decision = self.decide(entry, None, &from, &to, offered_tool).await;
+            // The other icon goes with the hide: on its card, or not at all. Its own tier only
+            // decides when it asks more than the hide does.
+            let own = self.decide(entry, None, &from, &to, offered_tool).await;
+            let decision = if own.tier == Tier::Direct {
+                leader
+            } else {
+                own
+            };
             plans.push(Planned {
                 entry,
                 key: None,
@@ -1061,6 +1153,7 @@ impl SettingsHost {
                 to,
                 decision,
                 reset: false,
+                removes_key: false,
                 because: Some(ONE_ICON_STAYS_ON),
             });
         }
@@ -1131,6 +1224,8 @@ impl SettingsHost {
         }
         let answers: HashMap<String, WindowAnswer> =
             windows.deliver(deltas, cancel).await.into_iter().collect();
+        let first = done.applied.len();
+        let mut companions = Vec::new();
         for (change_id, plan) in issued {
             let answer = answers
                 .get(&change_id)
@@ -1149,8 +1244,12 @@ impl SettingsHost {
                         tier: plan.decision.tier,
                         approved,
                         undoes: None,
+                        follows: None,
                     };
                     done.lines.push(applied_line(plan, &journal));
+                    if plan.because == Some(ONE_ICON_STAYS_ON) {
+                        companions.push(done.applied.len());
+                    }
                     done.applied.push(journal);
                 }
                 // The window already shows it: the line a daemon store's "already so" reads,
@@ -1166,6 +1265,15 @@ impl SettingsHost {
                     answer_text(plan.entry, &other).unwrap_or_default()
                 )),
             }
+        }
+        // An icon turned back on follows the hide that needed it, so one Undo reverts both.
+        for index in companions {
+            let other = other_icon(&done.applied[index].setting);
+            let leader = done.applied[first..]
+                .iter()
+                .find(|change| change.setting == other)
+                .map(|change| change.change_id.clone());
+            done.applied[index].follows = leader;
         }
     }
 
@@ -1220,6 +1328,7 @@ impl SettingsHost {
             tier: plan.decision.tier,
             approved,
             undoes: None,
+            follows: None,
         };
         Ok((journal, row))
     }
@@ -1314,19 +1423,26 @@ impl SettingsHost {
             to: original.before.clone(),
             decision,
             reset: false,
+            removes_key: false,
             because: None,
         };
         // An Undo that would leave both the menu bar icon and the Dock icon off is refused:
-        // the renderer would turn the other back on behind the journal's back (SL-4).
+        // the renderer would turn the other back on behind the journal's back (SL-4). An icon
+        // turned back on by a hide is reverted with that hide's Undo, which the refusal names.
         if plan.to == Value::Bool(false) && hiding_needs_the_other(&entry.id) {
-            let other = if entry.id == DOCK_ICON {
-                MENU_BAR_ICON
-            } else {
-                DOCK_ICON
-            };
-            if let Some(other) = self.registry.entry(other) {
+            if let Some(other) = self.registry.entry(other_icon(&entry.id)) {
                 if self.read(session_id, other, None).await == Ok(Value::Bool(false)) {
-                    return Err(format!("{BOTH_ICONS_OFF} Nothing changed."));
+                    let instead = original
+                        .follows
+                        .as_ref()
+                        .map(|_| {
+                            format!(
+                                " Undo the change to {} instead; it reverts both.",
+                                other.label
+                            )
+                        })
+                        .unwrap_or_default();
+                    return Err(format!("{BOTH_ICONS_OFF}{instead} Nothing changed."));
                 }
             }
         }
@@ -1351,24 +1467,102 @@ impl SettingsHost {
             tier: plan.decision.tier,
             approved,
             undoes: Some(change_id.to_string()),
+            follows: None,
         };
-        self.finish(
-            session_id,
-            std::slice::from_ref(&journal),
-            row.into_iter().collect(),
-        )
-        .await;
+        let mut note = format!(
+            "Undone: {} is back to {}",
+            label_of(&plan),
+            shown_text(entry, &plan.to)
+        );
+        let mut reverted = vec![journal.clone()];
+        // The changes this one made without naming them (the menu bar icon it turned back on)
+        // are reverted with it, once its own reverse has applied. Each claim is held until its
+        // reverse is journaled, as this change's own is.
+        let mut claims = Vec::new();
+        for companion in entries.iter().filter(|candidate| {
+            candidate.follows.as_deref() == Some(change_id) && candidate.session_id == session_id
+        }) {
+            if let Some((reverse, line, claim)) =
+                self.undo_companion(session_id, companion, by, cancel).await
+            {
+                note.push_str(&format!(", and {line}"));
+                reverted.push(reverse);
+                claims.push(claim);
+            }
+        }
+        self.finish(session_id, &reverted, row.into_iter().collect())
+            .await;
+        drop(claims);
         if let Some(mode) = mode_of(&plan) {
             self.surroundings.set_chat_mode(session_id, mode).await;
         }
         Ok(UndoOutcome {
-            note: format!(
-                "Undone: {} is back to {}",
-                label_of(&plan),
-                shown_text(entry, &plan.to)
-            ),
+            note,
             entry: journal,
         })
+    }
+
+    /// Revert a change another change made without naming it, after that change's own Undo
+    /// applied: its reverse, "Show in menu bar is back to off" and the claim to hold until the
+    /// reverse is journaled, or `None` when it was undone already, moved since, or its reverse
+    /// did not apply (the change it followed stays undone).
+    async fn undo_companion(
+        &self,
+        session_id: &str,
+        companion: &JournalEntry,
+        by: UndoBy,
+        cancel: Option<&CancellationToken>,
+    ) -> Option<(JournalEntry, String, UndoClaim)> {
+        let claim = self.journal.claim_undo(&companion.change_id).ok()?;
+        let entry = self.registry.entry(&companion.setting)?;
+        let live = self.read(session_id, entry, None).await.ok()?;
+        if !same(&live, &companion.after) {
+            return None;
+        }
+        let cards = match by {
+            UndoBy::Chat => self.cards_now(),
+            UndoBy::ToolRow(_) | UndoBy::ToolRowWithoutProof => true,
+        };
+        let decision = self
+            .decide_with_cards(entry, None, &live, &companion.before, &|_| false, cards)
+            .await;
+        let plan = Planned {
+            entry,
+            key: None,
+            from: live,
+            to: companion.before.clone(),
+            decision,
+            reset: false,
+            removes_key: false,
+            because: None,
+        };
+        let (_, approved) = self
+            .undo_standing(session_id, &plan, by, cancel)
+            .await
+            .ok()?;
+        let (before, after, change_id) = self
+            .deliver_undo(session_id, &plan, &companion.after, cancel)
+            .await
+            .ok()?;
+        let reverse = JournalEntry {
+            change_id,
+            at_ms: crate::catalog::server_now_ms(),
+            session_id: session_id.to_string(),
+            setting: entry.id.clone(),
+            key: None,
+            before,
+            after,
+            tier: plan.decision.tier,
+            approved,
+            undoes: Some(companion.change_id.clone()),
+            follows: None,
+        };
+        let line = format!(
+            "{} is back to {}",
+            label_of(&plan),
+            shown_text(entry, &plan.to)
+        );
+        Some((reverse, line, claim))
     }
 
     /// An Undo's reverse of a window-owned or main-owned change, through the windows: the
@@ -1548,6 +1742,7 @@ fn sort_plans<'r>(
         // "Already so" only where this host could have made the change: a pointer, the
         // person's own setting or a refusal answers with its reason whatever the values.
         if same(&plan.from, &plan.to)
+            && !plan.removes_key
             && matches!(
                 plan.decision.tier,
                 Tier::Direct | Tier::Card | Tier::CardAndOsAuth
@@ -1595,6 +1790,11 @@ fn label_of(plan: &Planned<'_>) -> String {
 fn applied_line(plan: &Planned<'_>, journal: &JournalEntry) -> String {
     let what = if plan.entry.sensitive_value {
         "changed".to_string()
+    } else if plan.removes_key {
+        format!(
+            "reset to its default, {}",
+            shown_text(plan.entry, &journal.after)
+        )
     } else {
         format!(
             "{} to {}",
@@ -1630,6 +1830,15 @@ const BOTH_ICONS_OFF: &str =
 /// (the renderer's `menuBarDock.ts` rule).
 fn hiding_needs_the_other(id: &str) -> bool {
     id == DOCK_ICON || (id == MENU_BAR_ICON && cfg!(target_os = "macos"))
+}
+
+/// The other of the menu bar icon and the Dock icon.
+fn other_icon(id: &str) -> &'static str {
+    if id == DOCK_ICON {
+        MENU_BAR_ICON
+    } else {
+        DOCK_ICON
+    }
 }
 
 /// The approval mode a plan moves to, when it is the approval mode.

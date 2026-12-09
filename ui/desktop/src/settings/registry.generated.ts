@@ -2823,7 +2823,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'advanced.tool_response_streaming': {
     area: 'advanced',
-    label: 'Stream tool output',
+    label: 'Stream tool output live',
     class: 'V',
     store: {
       kind: 'config',

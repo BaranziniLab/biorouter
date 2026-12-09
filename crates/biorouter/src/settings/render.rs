@@ -1,11 +1,12 @@
 //! The text the model reads: one line per setting, pages of 25, one setting in full.
 //!
-//! Every list uses one line per setting:
+//! Every list uses one line per setting, each field after the value named, so a tier word is
+//! never read as a value:
 //!
 //! ```text
-//! appearance.theme | Theme = system | light, dark, system | direct
-//! approvals.mode | Approval mode = auto | chat, approve, smart_approve, auto | looser (toward auto) needs approval; this chat and new chats
-//! elsewhere.default_model | Default model | use models__change set_default
+//! appearance.theme | Theme = system | values: light, dark, system | change: direct
+//! approvals.mode | Approval mode = auto | values: chat, approve, smart_approve, auto | change: looser (toward auto) needs approval; this chat and new chats
+//! elsewhere.default_model | Default model | change: use models__change set_default
 //! ```
 //!
 //! The budgets the tests hold: a page under 700 tokens, `describe {id}` under 260,
@@ -16,7 +17,8 @@ use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
 use super::registry::{
-    Area, Direction, Entry, LimitUnit, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE, UNLIMITED,
+    Area, Class, Direction, Entry, LimitUnit, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE,
+    UNLIMITED,
 };
 use super::search::{nearest_ids, SearchResult};
 
@@ -27,26 +29,58 @@ pub type Reader<'r> = dyn Fn(&Entry) -> Effective + 'r;
 /// Whether a tool (prefixed, `models__change`) is offered in the calling chat: a setting owned
 /// by another capability names its tool only where the chat has it, and the person's place
 /// otherwise, as its tier does (E17).
-pub type Offered<'r> = dyn Fn(&str) -> bool + 'r;
+pub type Offered<'r> = dyn Fn(&str) -> bool + Sync + 'r;
 
 /// Every tool offered: the text a pointer reads wherever its tool exists.
 pub fn every_tool(_tool: &str) -> bool {
     true
 }
 
-/// Why a value is not shown: the sentence for a source that carries none.
-pub fn unread_text(source: Source) -> &'static str {
+/// The calling chat, as its answers are written for it: the tools it is offered, and whether it
+/// runs over ACP, which takes cosmetic changes and tightening only (decision O-8), so a line
+/// says what a change can do there (L6).
+#[derive(Clone, Copy)]
+pub struct Reach<'r> {
+    pub offered: &'r Offered<'r>,
+    pub acp: bool,
+}
+
+impl<'r> Reach<'r> {
+    /// A chat offered the tools `offered` says, not over ACP.
+    pub fn offered(offered: &'r Offered<'r>) -> Self {
+        Self {
+            offered,
+            acp: false,
+        }
+    }
+}
+
+/// Every tool offered, not over ACP.
+pub fn everywhere() -> Reach<'static> {
+    Reach::offered(&every_tool)
+}
+
+/// Why a value is not shown: the sentence for a source that carries none. A chat's own value
+/// that the window with the chat open holds reads the sentence a change gets where no window
+/// has the chat open (L2), so the model neither guesses it nor gives up on it.
+pub fn unread_text(entry: &Entry, source: Source) -> String {
     match source {
-        Source::NoWindow => "no Biorouter window reported it in the last minute",
-        Source::DesktopApp => super::policy::DESKTOP_APP_SETTING,
-        _ => "not read in this process",
+        Source::NoWindow => "no Biorouter window reported it in the last minute".into(),
+        Source::DesktopApp => super::policy::DESKTOP_APP_SETTING.into(),
+        Source::ChatWindow => format!(
+            "held by the window that has this chat open; open this chat to change its {}",
+            entry.label.to_lowercase()
+        ),
+        _ => "not read in this process".into(),
     }
 }
 
 /// A value as the model reads it, or `None` when this process cannot read it.
 pub fn value_text(entry: &Entry, effective: &Effective) -> Option<String> {
     let value = match (&effective.value, effective.source) {
-        (_, Source::NoValue | Source::NoWindow | Source::DesktopApp) => return None,
+        (_, Source::NoValue | Source::NoWindow | Source::DesktopApp | Source::ChatWindow) => {
+            return None
+        }
         (None, Source::NotReadHere) => return None,
         (None, _) => Value::Null,
         (Some(value), _) => value.clone(),
@@ -137,18 +171,21 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             &max.to_string(),
             unit,
             zero_means.as_deref(),
+            None,
         ),
         ValueType::Number {
             min,
             max,
             unit,
             zero_means,
+            note,
             ..
         } => range_text(
             &min.to_string(),
             &max.to_string(),
             unit,
             zero_means.as_deref(),
+            note.as_deref(),
         ),
         ValueType::Percent {
             min,
@@ -160,6 +197,7 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             &format!("{max}%"),
             "",
             zero_means.as_deref(),
+            None,
         ),
         ValueType::Text { example, .. } => format!("text like {example}"),
         ValueType::Shortcut => "a key combination, or none".into(),
@@ -209,16 +247,27 @@ pub fn limit_shape_of(entry: &Entry) -> String {
     }
 }
 
-fn range_text(min: &str, max: &str, unit: &str, zero_means: Option<&str>) -> String {
+/// `0 to 1 priority, higher hides more`: the range, what 0 means, and which way it runs.
+fn range_text(
+    min: &str,
+    max: &str,
+    unit: &str,
+    zero_means: Option<&str>,
+    note: Option<&str>,
+) -> String {
     let unit = if unit.is_empty() {
         String::new()
     } else {
         format!(" {unit}")
     };
-    match zero_means {
-        Some(meaning) => format!("{min} to {max}{unit}, 0 {meaning}"),
-        None => format!("{min} to {max}{unit}"),
+    let mut text = format!("{min} to {max}{unit}");
+    if let Some(meaning) = zero_means {
+        text.push_str(&format!(", 0 {meaning}"));
     }
+    if let Some(note) = note {
+        text.push_str(&format!(", {note}"));
+    }
+    text
 }
 
 /// The words for a value on a direction: `on`, `off`, or the value itself.
@@ -242,12 +291,43 @@ fn tier_phrase(tier: Tier) -> &'static str {
 
 /// How a change is approved, as one clause, where every tool is offered.
 pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
-    approval_text_in(registry, entry, &every_tool)
+    approval_text_in(registry, entry, everywhere())
 }
 
-/// How a change is approved, as one clause, in a chat that is offered the tools `offered`
-/// says: a pointer whose tool the chat lacks is the person's, at its place.
-pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_>) -> String {
+/// Where an ACP chat changes what it may not: the app or a desktop chat (`ACP_REFUSAL`).
+const ACP_ELSEWHERE: &str = "only in the Biorouter app or a desktop chat";
+
+/// What an ACP chat may change of a setting that is not cosmetic: the tightening direction at
+/// once, nothing else (decision O-8). A capability switched off is a tightening.
+fn acp_clause(entry: &Entry) -> String {
+    let tighter = match (&entry.store, &entry.rule) {
+        (Store::ExtensionDefault { .. }, _) => Some("off".to_string()),
+        (
+            _,
+            Rule::ByDirection {
+                direction, tighten, ..
+            },
+        ) if tighten.unwrap_or(Tier::Direct) == Tier::Direct => Some(match direction {
+            Direction::Looser(value) => direction_value(!*value).to_string(),
+            Direction::Order(order) => match order.first() {
+                Some(first) => format!("tighter (toward {first})"),
+                None => "tighter".into(),
+            },
+            Direction::Higher if entry.zero_means().is_some() => "lowering, not to 0".into(),
+            Direction::Higher => "lowering".into(),
+            Direction::Lower => "raising".into(),
+        }),
+        _ => None,
+    };
+    match tighter {
+        Some(tighter) => format!("{tighter} is direct; the other way {ACP_ELSEWHERE}"),
+        None => ACP_ELSEWHERE.to_string(),
+    }
+}
+
+/// How a change is approved, as one clause, in the chat `reach` describes: a pointer whose tool
+/// the chat lacks is the person's, at its place, and an ACP chat reads what ACP takes.
+pub fn approval_text_in(registry: &Registry, entry: &Entry, reach: Reach<'_>) -> String {
     if entry.held.is_some() {
         return "not settable yet".into();
     }
@@ -259,7 +339,7 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_
                 action,
             },
             _,
-        ) if offered(tool) => {
+        ) if (reach.offered)(tool) => {
             return match action {
                 Some(action) => format!("use {tool} {action}"),
                 None => format!("use {tool}"),
@@ -267,7 +347,7 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_
         }
         // A pointer with no tool, or one whose tool this chat is not offered, is the person's.
         (Store::Pointer { .. }, _) | (_, Rule::Person) => {
-            return format!("only the person: {place}");
+            return format!("only the person, in {place}");
         }
         (_, Rule::Refused { .. }) | (Store::Env { .. }, _) => {
             return format!(
@@ -276,6 +356,11 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_
             );
         }
         (_, Rule::Delegated) => return "owned by another tool".into(),
+        _ if reach.acp
+            && (entry.class != Class::Cosmetic || !matches!(entry.rule, Rule::Direct)) =>
+        {
+            acp_clause(entry)
+        }
         (_, Rule::Direct) => "direct".to_string(),
         (_, Rule::Card) => "needs approval".to_string(),
         (_, Rule::AnyChange) => "any change needs approval".to_string(),
@@ -324,7 +409,15 @@ pub fn approval_text_in(registry: &Registry, entry: &Entry, offered: &Offered<'_
 
 /// One line for one setting.
 pub fn line(registry: &Registry, entry: &Entry, effective: &Effective) -> String {
-    line_for(registry, entry, None, effective, &every_tool)
+    line_for(registry, entry, None, effective, everywhere())
+}
+
+/// The values field of a line: `values: a, b`, or `values per key: a, b` for a keyed family.
+fn values_field(values: &str) -> String {
+    match values.strip_prefix("per key: ") {
+        Some(levels) => format!("values per key: {levels}"),
+        None => format!("values: {values}"),
+    }
 }
 
 fn line_for(
@@ -332,7 +425,7 @@ fn line_for(
     entry: &Entry,
     key: Option<&str>,
     effective: &Effective,
-    offered: &Offered<'_>,
+    reach: Reach<'_>,
 ) -> String {
     let address = match key {
         Some(key) => format!("{}[{key}]", entry.id),
@@ -347,10 +440,13 @@ fn line_for(
     }
     if entry.is_settable() || entry.held.is_some() {
         if let Some(values) = values_text(entry) {
-            parts.push(values);
+            parts.push(values_field(&values));
         }
     }
-    parts.push(approval_text_in(registry, entry, offered));
+    parts.push(format!(
+        "change: {}",
+        approval_text_in(registry, entry, reach)
+    ));
     parts.join(" | ")
 }
 
@@ -378,17 +474,17 @@ pub fn describe_area(
     page: usize,
     read: &Reader<'_>,
 ) -> Result<String, String> {
-    describe_area_in(registry, area, group, page, read, &every_tool)
+    describe_area_in(registry, area, group, page, read, everywhere())
 }
 
-/// [`describe_area`] in a chat offered the tools `offered` says.
+/// [`describe_area`] in the chat `reach` describes.
 pub fn describe_area_in(
     registry: &Registry,
     area: Area,
     group: Option<&str>,
     page: usize,
     read: &Reader<'_>,
-    offered: &Offered<'_>,
+    reach: Reach<'_>,
 ) -> Result<String, String> {
     let info = registry
         .area_info(area)
@@ -475,7 +571,7 @@ pub fn describe_area_in(
         format!("{title}:")
     }];
     for entry in selected.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
-        out.push(line_for(registry, entry, None, &read(entry), offered));
+        out.push(line_for(registry, entry, None, &read(entry), reach));
     }
     Ok(out.join("\n"))
 }
@@ -527,16 +623,16 @@ pub fn describe_entry(
     effective: &Effective,
     keys: &[(String, Option<String>)],
 ) -> String {
-    describe_entry_in(registry, entry, effective, keys, &every_tool)
+    describe_entry_in(registry, entry, effective, keys, everywhere())
 }
 
-/// [`describe_entry`] in a chat offered the tools `offered` says.
+/// [`describe_entry`] in the chat `reach` describes.
 pub fn describe_entry_in(
     registry: &Registry,
     entry: &Entry,
     effective: &Effective,
     keys: &[(String, Option<String>)],
-    offered: &Offered<'_>,
+    reach: Reach<'_>,
 ) -> String {
     let place = registry
         .place_of(entry)
@@ -551,7 +647,7 @@ pub fn describe_entry_in(
             Some(value) => format!("Now: {value} ({}).", effective.source.as_str()),
             None => format!(
                 "Now: {}.",
-                unread_text(effective.source).trim_end_matches('.')
+                unread_text(entry, effective.source).trim_end_matches('.')
             ),
         };
         let default = entry
@@ -593,8 +689,8 @@ pub fn describe_entry_in(
     }
 
     out.push(format!(
-        "Approval: {}.",
-        approval_text_in(registry, entry, offered)
+        "Change: {}.",
+        approval_text_in(registry, entry, reach)
     ));
     if !entry.reaches.is_empty() {
         let reaches: Vec<&str> = entry.reaches.iter().map(|reach| reach.phrase()).collect();
@@ -631,25 +727,21 @@ pub fn describe_entry_in(
 
 /// `get {ids}`: one line per id, unknown ids answered with the nearest. Every tool is offered.
 pub fn get(registry: &Registry, ids: &[&str], read: &Reader<'_>) -> String {
-    get_in(registry, ids, read, &every_tool)
+    get_in(registry, ids, read, everywhere())
 }
 
-/// [`get`] in a chat offered the tools `offered` says.
-pub fn get_in(
-    registry: &Registry,
-    ids: &[&str],
-    read: &Reader<'_>,
-    offered: &Offered<'_>,
-) -> String {
+/// [`get`] in the chat `reach` describes. A setting with no value (a pointer, an act) reads
+/// as its line does.
+pub fn get_in(registry: &Registry, ids: &[&str], read: &Reader<'_>, reach: Reach<'_>) -> String {
     ids.iter()
         .map(|id| match registry.entry(id) {
             Some(entry) => match value_text(entry, &read(entry)) {
                 Some(value) => format!("{id} = {value} ({})", read(entry).source.as_str()),
                 None => match &entry.store {
                     Store::Pointer { .. } | Store::Action => {
-                        format!("{id}: {}", approval_text_in(registry, entry, offered))
+                        line_for(registry, entry, None, &read(entry), reach)
                     }
-                    _ => format!("{id}: {}", unread_text(read(entry).source)),
+                    _ => format!("{id}: {}", unread_text(entry, read(entry).source)),
                 },
             },
             None => unknown_id(registry, id),
@@ -676,16 +768,16 @@ pub fn search_answer(
     result: &SearchResult<'_>,
     read: &Reader<'_>,
 ) -> String {
-    search_answer_in(registry, query, result, read, &every_tool)
+    search_answer_in(registry, query, result, read, everywhere())
 }
 
-/// [`search_answer`] in a chat offered the tools `offered` says.
+/// [`search_answer`] in the chat `reach` describes.
 pub fn search_answer_in(
     registry: &Registry,
     query: &str,
     result: &SearchResult<'_>,
     read: &Reader<'_>,
-    offered: &Offered<'_>,
+    reach: Reach<'_>,
 ) -> String {
     if result.hits.is_empty() {
         let areas: Vec<&str> = result
@@ -708,7 +800,7 @@ pub fn search_answer_in(
                 hit.entry,
                 hit.key.as_deref(),
                 &read(hit.entry),
-                offered,
+                reach,
             );
             if let Some(value) = hit.value {
                 text.push_str(&format!(" | matches {value}"));

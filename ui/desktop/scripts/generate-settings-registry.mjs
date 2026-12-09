@@ -249,6 +249,7 @@ function valuesText(entry) {
       else if (!open) parts.push(`up to ${type.max}`);
       if (type.unit) parts.push(type.unit);
       if (type.zero_means) parts.push(`0 means ${type.zero_means}`);
+      if (type.note) parts.push(type.note);
       return parts.join(', ');
     }
     case 'text':

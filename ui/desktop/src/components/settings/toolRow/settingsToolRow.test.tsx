@@ -69,6 +69,27 @@ describe('the settings tool row item', () => {
     expect(isSettingsRowItem('settings__change', item(ONE_CHANGE))).toBe(true);
   });
 
+  it('reads only Open in Settings from a settings__read result, never Undo', () => {
+    const resetData = {
+      changes: [],
+      sections: [{ label: 'Reset data', section: 'app' }],
+    };
+    const row = settingsToolRowFrom('settings__read', [
+      { type: 'text', text: 'elsewhere.reset_data | Reset data | change: only the person' },
+      item(resetData),
+    ]);
+    expect(row).toEqual(resetData);
+    expect(isSettingsRowItem('settings__read', item(resetData))).toBe(true);
+    // A read changes nothing, so a change in its item is never offered for Undo.
+    expect(settingsToolRowFrom('settings__read', [item(ONE_CHANGE)])).toEqual({
+      changes: [],
+      sections: ONE_CHANGE.sections,
+    });
+    expect(
+      settingsToolRowFrom('settings__read', [item({ changes: ONE_CHANGE.changes, sections: [] })])
+    ).toBeNull();
+  });
+
   it('ignores an item the model would also read', () => {
     expect(settingsRowOf(item(ONE_CHANGE, ['user', 'assistant']))).toBeNull();
     expect(settingsRowOf(item(ONE_CHANGE, []))).toBeNull();

@@ -513,7 +513,7 @@ fn render_tool_request(req: &ToolRequest, theme: Theme, debug: bool) {
 /// `docs/configuration/config-file-reference.md` documented 0.0 the whole time,
 /// so the code was the side that disagreed with everything else.
 /// `the_documented_default_is_the_one_the_code_uses` keeps the three in step.
-const DEFAULT_CLI_MIN_PRIORITY: f32 = 0.0;
+pub(crate) const DEFAULT_CLI_MIN_PRIORITY: f32 = 0.0;
 
 /// Whether a tool-result content item is printed.
 ///

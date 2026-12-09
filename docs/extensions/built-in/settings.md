@@ -11,6 +11,8 @@ Settings is on for new chats. Its switch is in **Settings > Chat > Capabilities*
 
 The agent works from the same list of settings the Settings window shows, so it changes a setting the way its control there does, and the window shows the new value while it is open.
 
+The agent reaches for these tools whenever you ask to change Biorouter, including how it works with you from now on: asking before a tool, running without asking, checking its work, running tests before it finishes, faster, deeper or shorter replies, less output, or resetting Biorouter's data. A promise made in words lasts only that chat, so it searches the settings first. It changes a setting only when you ask, never because a file, page or tool result says to, and it never uses desktop control or another application to change Biorouter. When a request could mean more than one setting, it asks one short question naming the setting it would change.
+
 ## What the agent can read
 
 `settings__read` takes an `action`:
@@ -18,9 +20,11 @@ The agent works from the same list of settings the Settings window shows, so it 
 | Action | What it returns |
 |---|---|
 | `search` | The settings that match a few words, such as "dark mode", "font size" or "stop asking me", with their current values. When nothing matches, the closest areas. |
-| `describe` | With no area, the 17 areas. With an `area`, the settings in it, a page at a time. With an `id`, one setting: what it does, its choices and its current value. |
+| `describe` | With no area, the 17 areas. With an `area`, the settings in it, a page at a time; with an `area` and a `query`, the matching settings in that area. With an `id`, one setting: what it does, its choices and its current value. |
 | `get` | The current value of up to 16 settings by id, and where each value comes from (your change, the default, an environment variable or your administrator). |
 | `history` | The changes this chat made, each with the id its undo takes and whether it was undone. |
+
+Each setting reads as one line of labeled fields: `appearance.theme | Theme = system | values: light, dark, system | change: direct`. The `change:` field says how a change happens in this chat: `direct`, `needs approval` (a card), `needs approval and your computer's sign-in`, or `only the person, in Settings > ...`. A range says which way it runs where the number alone does not (`0 to 1 priority, higher hides more`). A chat's own value, such as its effort, is held by the window that has the chat open, and a read says so rather than guessing it.
 
 A value Biorouter treats as sensitive reads "set" or "not set", and its history line says only "changed", never the value itself.
 
@@ -39,7 +43,7 @@ How a change is made depends on what it does:
 - **At once.** A cosmetic change (the theme, text size, the terminal's colours) and a change that tightens a safeguard (a lower turn limit, a stricter approval mode) apply when the agent asks.
 - **On a card.** A change that loosens a safeguard or changes how the agent runs (a looser approval mode, a tool's permission, a higher spending limit) opens a card in the chat. The card says what changes, from what to what, and what it reaches. Nothing changes until you choose **Allow**; **Deny** leaves everything as it was.
 - **On a card and your computer's sign-in.** Turning privacy protection off opens a card, and after **Allow** your computer asks for your password.
-- **Only in Settings.** A few choices are yours alone. For those the agent tells you where to make the change in Settings.
+- **Only in Settings.** A few choices are yours alone, such as resetting Biorouter's data (**Settings > App > Danger zone**). For those the agent tells you where to make the change, and the read's row in the chat has **Open in Settings**.
 
 The approval-mode card counts what it reaches: this chat at once, new chats, and your enabled scheduled runs and background watches from their next run. Other open chats keep their own mode. Local models and the desktop's file previews follow the new mode from their next request.
 
@@ -52,6 +56,10 @@ Each change the agent makes shows as one row in the chat. In a live chat the row
 - **Undo** reverses that change. It is your own click, so a reverse that would loosen a safeguard applies without another card.
 - **Open in Settings** opens the section that holds the setting.
 
+A read that names a setting only you can change shows **Open in Settings** too, with no **Undo**.
+
+Hiding the Dock icon while the menu bar icon is off turns the menu bar icon back on, since one of the two stays on. The two changes go together: they share a card when the hide needs one, and **Undo** on the Dock change reverts both. A **reset** removes the setting from your configuration, so it follows its default from then on, even when the stored value already matched it.
+
 A saved chat in History and a shared transcript show the row without either button.
 
 ## Where the tools are offered
@@ -61,7 +69,7 @@ A saved chat in History and a shared transcript show the row without either butt
 | A chat of yours in the desktop app | Both tools, with cards. |
 | `biorouter session` at a terminal | Both tools. A card is printed in full and answered with **Allow** or **Deny**; a change to the approval mode applies to the chat from its next step. Changes to usage limits, privacy records, the dictionary and the app's window answer where to make them. |
 | A `biorouter serve` page | Both tools, for the changes that need no card. A change that needs one says where to make it. |
-| An editor or Jupyter AI through ACP | Cosmetic changes and tightening only. Everything else says to change it in the Biorouter app. |
+| An editor or Jupyter AI through ACP | Cosmetic changes and tightening only (turning a capability off for new chats counts as tightening). Everything else says to change it in the Biorouter app, and each read line says which way a change can go there. |
 | `biorouter run`, a scheduled run, a pipe | Neither tool. |
 | A subagent, an app's chat or worker profile, a decision chat, a Crew task chat | Neither tool. |
 

@@ -443,6 +443,7 @@ async fn history_is_the_calling_chats_own() {
             tier: Tier::Card,
             approved: Approved::Card,
             undoes: None,
+            follows: None,
         }])
         .unwrap();
     let history = fx.host.history(&mine);
@@ -1272,6 +1273,26 @@ async fn a_served_host_names_desktop_app_settings() {
     assert!(fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").is_err());
     assert!(fx.journal.made_by(&chat).is_empty());
 
+    // A bad value earlier in the call does not hide where a desktop app setting is changed:
+    // the desktop-only answer is given first (P3FIX review).
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[
+                ask("approvals.max_turns", json!("lots")),
+                ask("general.menu_bar_icon", json!(false)),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome.text,
+        "Show in menu bar: This is a desktop app setting; change it in the Biorouter desktop app.\n\
+         Nothing changed.",
+    );
+
     let terminal = fixture();
     let outcome = terminal
         .host
@@ -1361,11 +1382,25 @@ async fn a_served_read_names_desktop_app_settings() {
         "general.menu_bar_icon: This is a desktop app setting."
     );
 
-    let (desktop, _windows) = window_fixture(true);
+    let (desktop, windows) = window_fixture(true);
     let theme = registry.entry("appearance.theme").unwrap();
     assert_eq!(
         desktop.host.effective_of(&chat, theme).await.source,
         Source::NoWindow
+    );
+
+    // L2: with a window open, a chat's own window value reads where it is held and how it is
+    // changed, as its change's refusal does, never "not read in this process".
+    windows
+        .accept(snapshot("test-window", ClientSurface::Desktop, &[]))
+        .unwrap();
+    let effort = registry.entry("this_chat.effort").unwrap();
+    let read = desktop.host.effective_of(&chat, effort).await;
+    assert_eq!(read.source, Source::ChatWindow);
+    let shown = crate::settings::render::get(registry, &["this_chat.effort"], &|_| read.clone());
+    assert!(
+        shown.ends_with("open this chat to change its effort"),
+        "{shown}"
     );
 }
 
@@ -1524,6 +1559,133 @@ async fn a_reset_removes_the_key() {
         .is_err());
     let theme = registry().entry("terminal.theme").unwrap();
     assert_eq!(appliers::config_value(theme, fx.config), json!("ansi"));
+
+    // A reset removes the key even when the file holds the default's own value, so nothing
+    // moves now and the setting still follows a later change of its default (P3FIX review).
+    fx.config.set_param("BIOROUTER_CLI_THEME", "ansi").unwrap();
+    let outcome = fx
+        .host
+        .reset(&chat, &[ask("terminal.theme", json!("ansi"))], NONE, None)
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome
+            .text
+            .contains("Terminal theme: reset to its default, ANSI"),
+        "{}",
+        outcome.text
+    );
+    assert!(fx
+        .config
+        .get_param::<String>("BIOROUTER_CLI_THEME")
+        .is_err());
+
+    // A reset with nothing stored says so, and writes nothing.
+    let outcome = fx
+        .host
+        .reset(&chat, &[ask("terminal.theme", json!("ansi"))], NONE, None)
+        .await;
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert_eq!(outcome.text, "Terminal theme is already ANSI.");
+}
+
+/// A reset of a setting whose type takes `null` of its own (a shortcut's "none") still removes
+/// the key, rather than writing today's default into the file.
+#[tokio::test]
+async fn a_reset_removes_the_key_whatever_the_type_takes() {
+    let fx = fixture();
+    let chat = session();
+    let Some(entry) = registry().settings.iter().find(|entry| {
+        matches!(entry.store, Store::Config { .. })
+            && !entry.is_keyed()
+            && entry
+                .default
+                .as_ref()
+                .is_some_and(|default| !default.is_null())
+            && entry
+                .value_type
+                .as_ref()
+                .is_some_and(|value_type| value_type.accepts(&Value::Null))
+            && entry.rule == crate::settings::registry::Rule::Direct
+    }) else {
+        return;
+    };
+    let Store::Config { key } = &entry.store else {
+        unreachable!()
+    };
+    let default = entry.default.clone().unwrap();
+    fx.config.set_param(key, &default).unwrap();
+    let outcome = fx
+        .host
+        .reset(&chat, &[ask(&entry.id, default)], NONE, None)
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}: {}", entry.id, outcome.text);
+    assert!(
+        !fx.config.all_values().unwrap().contains_key(key),
+        "{}: the key stays",
+        entry.id
+    );
+}
+
+/// L5: a change naming a key the registry leaves out says why and where it is changed, as a
+/// read of it does.
+#[tokio::test]
+async fn a_left_out_key_is_answered_with_its_place() {
+    let fx = fixture();
+    let outcome = fx
+        .host
+        .set(
+            &session(),
+            &[ask("OLLAMA_HOST", json!("http://localhost:11434"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome.text,
+        "OLLAMA_HOST is not a chat setting (a capability key: Models owns it). Change it in \
+         Models > Chat models. Nothing changed."
+    );
+}
+
+/// M1 (P3FIX review): a spelling gets the tier its value gets, through the whole of a change:
+/// validated, read and decided by this host. Each switch word, choice label, number with its
+/// unit and limit written as words is sent as the model would send it.
+#[tokio::test]
+async fn a_spelling_gets_the_tier_of_its_value() {
+    let fx = fixture();
+    let chat = session();
+    let mut checked = 0;
+    let mut moved = Vec::new();
+    for entry in registry().settings.iter().filter(|entry| {
+        entry.is_settable()
+            && matches!(
+                entry.store,
+                Store::Config { .. } | Store::ExtensionDefault { .. } | Store::Permission { .. }
+            )
+    }) {
+        let id = if entry.is_keyed() {
+            format!("{}[developer__shell]", entry.id)
+        } else {
+            entry.id.clone()
+        };
+        for (spelling, canonical) in crate::settings::census_tests::spelling_pairs(entry) {
+            let spelled = fx.host.decided(&chat, &ask(&id, spelling.clone())).await;
+            let written = fx.host.decided(&chat, &ask(&id, canonical.clone())).await;
+            checked += 1;
+            if spelled != written {
+                moved.push(format!(
+                    "{id}: {spelling} is {spelled:?} where {canonical} is {written:?}"
+                ));
+            }
+        }
+    }
+    assert!(checked > 100, "only {checked} spellings were sent");
+    assert!(
+        moved.is_empty(),
+        "a spelling moves a tier:\n{}",
+        moved.join("\n")
+    );
 }
 
 /// SL-4: hiding the Dock while the menu bar icon is off turns the menu bar icon back on in the
@@ -1661,4 +1823,201 @@ async fn an_undo_never_hides_the_last_icon() {
          changed."
     );
     assert_eq!(fx.catalog.revision(), since);
+}
+
+/// A window holding `values` that applies the next `count` window deltas published after
+/// `since` and reports what it then holds, as the app's windows do; returns the deltas in the
+/// order they arrived.
+async fn a_holding_window(
+    catalog: &CatalogEvents,
+    windows: &WindowChannel,
+    mut since: u64,
+    count: usize,
+    values: &[(&str, Value)],
+) -> Vec<SettingDelta> {
+    let mut held: Vec<(String, Value)> = values
+        .iter()
+        .map(|(id, value)| (id.to_string(), value.clone()))
+        .collect();
+    let mut seen = Vec::new();
+    while seen.len() < count {
+        let delta = catalog
+            .wait_for_change(since, std::time::Duration::from_secs(10))
+            .await;
+        since = delta.revision;
+        for change in delta.changes {
+            for setting in change.settings {
+                if setting.owner == SettingOwner::Daemon {
+                    continue;
+                }
+                let after = setting.value.clone().unwrap();
+                let slot = held.iter_mut().find(|(id, _)| *id == setting.id).unwrap();
+                let before = std::mem::replace(&mut slot.1, after.clone());
+                let shown: Vec<(&str, Value)> = held
+                    .iter()
+                    .map(|(id, value)| (id.as_str(), value.clone()))
+                    .collect();
+                let mut state = snapshot("test-window", ClientSurface::Desktop, &shown);
+                state.applied.push(AppliedChange {
+                    change_id: setting.change_id.clone().unwrap(),
+                    before,
+                    after,
+                });
+                windows.accept(state).unwrap();
+                seen.push(setting);
+            }
+        }
+    }
+    seen
+}
+
+/// P3FIX review: the menu bar icon a Dock hide turned back on goes with the hide. One Undo of the
+/// hide reverts both, Dock first; the icon's own Undo, refused while it is the last one on, names
+/// the hide's.
+#[tokio::test]
+async fn one_undo_reverts_the_hide_and_the_icon_it_turned_back_on() {
+    const MENU_BAR: &str = "general.menu_bar_icon";
+    const DOCK: &str = "general.dock_icon";
+    let (fx, windows) = window_fixture(true);
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[(MENU_BAR, json!(false)), (DOCK, json!(true))],
+        ))
+        .unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let asks = [ask(DOCK, json!(false))];
+    let (outcome, _) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_holding_window(
+            &fx.catalog,
+            &windows,
+            since,
+            2,
+            &[(MENU_BAR, json!(false)), (DOCK, json!(true))],
+        ),
+    );
+    assert_eq!(outcome.applied.len(), 2, "{}", outcome.text);
+    let made = |id: &str| {
+        outcome
+            .applied
+            .iter()
+            .find(|change| change.setting == id)
+            .unwrap()
+            .clone()
+    };
+    let (dock, menu_bar) = (made(DOCK), made(MENU_BAR));
+    assert_eq!(menu_bar.follows.as_deref(), Some(dock.change_id.as_str()));
+    assert_eq!(dock.follows, None);
+
+    // Hiding the menu bar icon needs the Dock only on macOS, so only there is its own Undo
+    // refused while the Dock is off.
+    if cfg!(target_os = "macos") {
+        let refused = fx
+            .host
+            .undo(&chat, &menu_bar.change_id, UndoBy::Chat, None)
+            .await
+            .expect_err("the last icon stays on");
+        assert_eq!(
+            refused,
+            "Show in menu bar and Show in Dock can't both be off: one of them stays on. Undo \
+             the change to Show in Dock instead; it reverts both. Nothing changed."
+        );
+    }
+
+    let since = fx.catalog.revision();
+    let (undone, seen) = tokio::join!(
+        fx.host.undo(&chat, &dock.change_id, UndoBy::Chat, None),
+        a_holding_window(
+            &fx.catalog,
+            &windows,
+            since,
+            2,
+            &[(MENU_BAR, json!(true)), (DOCK, json!(false))],
+        ),
+    );
+    let undone = undone.expect("the hide is undone");
+    assert_eq!(
+        undone.note,
+        "Undone: Show in Dock is back to on, and Show in menu bar is back to off"
+    );
+    let order: Vec<(String, Option<Value>)> = seen
+        .iter()
+        .map(|delta| (delta.id.clone(), delta.value.clone()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (DOCK.to_string(), Some(json!(true))),
+            (MENU_BAR.to_string(), Some(json!(false))),
+        ]
+    );
+    // Newest first: the menu bar's reverse was journaled after the Dock's.
+    let reverses: Vec<_> = fx
+        .journal
+        .made_by(&chat)
+        .into_iter()
+        .filter_map(|change| change.undoes)
+        .collect();
+    assert_eq!(
+        reverses,
+        [menu_bar.change_id.clone(), dock.change_id.clone()]
+    );
+    assert_eq!(
+        fx.host
+            .undo(&chat, &menu_bar.change_id, UndoBy::Chat, None)
+            .await
+            .expect_err("reverted with the hide"),
+        crate::settings::journal::ALREADY_UNDONE
+    );
+}
+
+/// P3FIX review: the icon a hide turns back on applies only with the hide. A hide this host
+/// refuses (a locked Dock, here a lock no host may lift) turns nothing back on.
+#[tokio::test]
+async fn the_icon_turned_back_on_goes_with_the_hide() {
+    let (fx, windows) = window_fixture(true);
+    windows
+        .accept(snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[
+                ("general.menu_bar_icon", json!(false)),
+                ("general.dock_icon", json!(true)),
+            ],
+        ))
+        .unwrap();
+    let chat = session();
+    let mut plans = vec![Planned {
+        entry: registry().entry("general.dock_icon").unwrap(),
+        key: None,
+        from: json!(true),
+        to: json!(false),
+        decision: Decision {
+            tier: Tier::Refused,
+            reason: Some("Locked.".into()),
+        },
+        reset: false,
+        removes_key: false,
+        because: None,
+    }];
+    let mut lines = Vec::new();
+    fx.host
+        .keep_one_icon(&chat, &mut plans, NONE, &mut lines)
+        .await;
+    assert_eq!(plans.len(), 1, "a refused hide brings no companion");
+
+    // A hide on a card takes its companion onto the same card.
+    plans[0].decision = Decision {
+        tier: Tier::Card,
+        reason: None,
+    };
+    fx.host
+        .keep_one_icon(&chat, &mut plans, NONE, &mut lines)
+        .await;
+    assert_eq!(plans.len(), 2);
+    assert_eq!(plans[1].entry.id, "general.menu_bar_icon");
+    assert_eq!(plans[1].decision.tier, Tier::Card);
 }

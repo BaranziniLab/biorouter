@@ -88,16 +88,33 @@ fn fields<'b, 'a: 'b>(row: &'b Row<'a>) -> Vec<(&'b str, Weight)> {
 /// Search the registry. `tool_names` are the calling chat's tools, which a keyed family's
 /// keys come from.
 pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) -> SearchResult<'a> {
+    search_in(registry, query, tool_names, None)
+}
+
+/// [`search`] within one area, when `area` names one: `describe {area, query}` asks both.
+pub fn search_in<'a>(
+    registry: &'a Registry,
+    query: &str,
+    tool_names: &[String],
+    area: Option<Area>,
+) -> SearchResult<'a> {
+    let within = |entry: &&Entry| area.is_none_or(|area| entry.area == area);
     let mut rows: Vec<Row<'a>> = registry
         .settings
         .iter()
+        .filter(within)
         .map(|entry| Row {
             entry,
             key: None,
             area: entry.area.as_str(),
         })
         .collect();
-    for entry in registry.settings.iter().filter(|entry| entry.is_keyed()) {
+    for entry in registry
+        .settings
+        .iter()
+        .filter(within)
+        .filter(|entry| entry.is_keyed())
+    {
         for tool in tool_names {
             rows.push(Row {
                 entry,
@@ -140,10 +157,10 @@ pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) ->
         }
     }
 
-    let closest_areas = if hits.is_empty() {
-        closest_areas(registry, query)
-    } else {
-        Vec::new()
+    let closest_areas = match (hits.is_empty(), area) {
+        (false, _) => Vec::new(),
+        (true, Some(area)) => vec![area],
+        (true, None) => closest_areas(registry, query),
     };
     SearchResult {
         hits,

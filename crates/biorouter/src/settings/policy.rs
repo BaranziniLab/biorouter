@@ -236,11 +236,11 @@ pub fn tier_for(
         Tier::Direct => {}
     }
 
-    // 8. ACP keeps cosmetic changes and tightening.
-    if process.acp
-        && entry.class != Class::Cosmetic
-        && !matches!(entry.movement(from, to), Movement::Tighter | Movement::Same)
-    {
+    // 8. ACP keeps cosmetic changes and tightening. A capability switched off is a tightening:
+    // new chats start with fewer tools (L6).
+    let tightens = matches!(entry.movement(from, to), Movement::Tighter | Movement::Same)
+        || (matches!(entry.store, Store::ExtensionDefault { .. }) && *to == Value::Bool(false));
+    if process.acp && entry.class != Class::Cosmetic && !tightens {
         return Decision::because(Tier::Refused, ACP_REFUSAL);
     }
 

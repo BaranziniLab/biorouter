@@ -36,7 +36,7 @@ fn the_design_lines_render_as_written() {
     let theme = registry.entry("appearance.theme").unwrap();
     assert_eq!(
         line(registry, theme, &defaults(theme)),
-        "appearance.theme | Theme = system | light, dark, system | direct"
+        "appearance.theme | Theme = system | values: light, dark, system | change: direct"
     );
     let mode = registry.entry("approvals.mode").unwrap();
     let approve = Effective {
@@ -45,18 +45,116 @@ fn the_design_lines_render_as_written() {
     };
     assert_eq!(
         line(registry, mode, &approve),
-        "approvals.mode | Approval mode = approve | chat, approve, smart_approve, auto | \
-         looser (toward auto) needs approval; this chat and new chats"
+        "approvals.mode | Approval mode = approve | values: chat, approve, smart_approve, auto | \
+         change: looser (toward auto) needs approval; this chat and new chats"
     );
     let tiers = registry.entry("privacy.tiers").unwrap();
     assert_eq!(
         line(registry, tiers, &defaults(tiers)),
-        "privacy.tiers | Privacy tiers = on | on, off | off needs approval and your computer's sign-in"
+        "privacy.tiers | Privacy tiers = on | values: on, off | change: off needs approval and \
+         your computer's sign-in"
     );
     let model = registry.entry("elsewhere.default_model").unwrap();
     assert_eq!(
         line(registry, model, &defaults(model)),
-        "elsewhere.default_model | Default model | use models__change set_default"
+        "elsewhere.default_model | Default model | change: use models__change set_default"
+    );
+    // L1: every line shape names its fields, so "default" in a value list is never read as a
+    // tier word and "direct" never as a value.
+    let permission = registry.entry("approvals.tool_permission").unwrap();
+    let unset = Effective {
+        value: None,
+        source: Source::NotReadHere,
+    };
+    assert_eq!(
+        line(registry, permission, &unset),
+        format!(
+            "approvals.tool_permission | Tool permission | values per key: never_allow, \
+             ask_before, always_allow | change: {}",
+            approval_text(registry, permission)
+        )
+    );
+    for entry in registry.settings.iter() {
+        let shown = line(registry, entry, &defaults(entry));
+        let fields: Vec<&str> = shown.split(" | ").collect();
+        assert!(
+            fields
+                .last()
+                .is_some_and(|last| last.starts_with("change: ")),
+            "{shown}"
+        );
+        for field in &fields[2..fields.len() - 1] {
+            assert!(
+                field.starts_with("values: ") || field.starts_with("values per key: "),
+                "{shown}"
+            );
+        }
+    }
+}
+
+/// L3: a range whose direction the number does not say carries it wherever the range is shown.
+#[test]
+fn a_range_says_which_way_it_runs() {
+    let registry = registry();
+    let output = registry.entry("terminal.tool_output").unwrap();
+    assert_eq!(
+        super::render::values_text(output).unwrap(),
+        "0 to 1 priority, higher hides more"
+    );
+    let described = super::render::describe_entry(registry, output, &defaults(output), &[]);
+    assert!(
+        described.contains("Values: 0 to 1 priority, higher hides more."),
+        "{described}"
+    );
+}
+
+/// L2: a chat's own window value reads the sentence its change gets where no window has the
+/// chat open, never "not read in this process".
+#[test]
+fn a_chats_window_value_says_where_it_is_held() {
+    let registry = registry();
+    let effort = registry.entry("this_chat.effort").unwrap();
+    let held = Effective {
+        value: None,
+        source: Source::ChatWindow,
+    };
+    let read = super::render::get(registry, &["this_chat.effort"], &|_| held.clone());
+    assert_eq!(
+        read,
+        "this_chat.effort: held by the window that has this chat open; open this chat to change \
+         its effort"
+    );
+    assert!(!line(registry, effort, &held).contains(" = "));
+}
+
+/// L6: an ACP chat reads what ACP takes: a capability switched off at once, switched on only in
+/// the app; a loosening only in the app; a cosmetic change as everywhere.
+#[test]
+fn an_acp_chat_reads_what_acp_takes() {
+    use super::render::{approval_text_in, every_tool, Reach};
+    let registry = registry();
+    let acp = Reach {
+        offered: &every_tool,
+        acp: true,
+    };
+    let text = |id: &str| approval_text_in(registry, registry.entry(id).unwrap(), acp);
+    assert_eq!(
+        text("capabilities.memory"),
+        "off is direct; the other way only in the Biorouter app or a desktop chat; new chats"
+    );
+    assert_eq!(
+        text("approvals.max_turns"),
+        "lowering, not to 0 is direct; the other way only in the Biorouter app or a desktop \
+         chat; from the next turn"
+    );
+    assert_eq!(text("appearance.theme"), "direct");
+    assert_eq!(
+        text("advanced.self_critique"),
+        "only in the Biorouter app or a desktop chat; from the next turn"
+    );
+    assert_eq!(
+        text("elsewhere.reset_data"),
+        "only the person, in Settings > App > Danger zone"
     );
 }
 
@@ -79,7 +177,7 @@ fn approval_text_names_each_rule() {
     );
     assert_eq!(
         text("elsewhere.reset_data"),
-        "only the person: Settings > App > Danger zone"
+        "only the person, in Settings > App > Danger zone"
     );
     assert_eq!(
         text("safety.shell_sandbox"),
@@ -616,6 +714,63 @@ fn settings_search_paraphrases() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
+/// M1: what a person says about how the assistant works from now on, or about resetting
+/// Biorouter's data, finds the setting that does it in the top 3 (the instructions send these
+/// requests to search). "Quiet", "less output" and "verbosity" find the CLI's output floor
+/// first, and the streaming switch, which hides nothing, carries none of those words and stays
+/// out of their top 3 (M2).
+#[test]
+fn how_the_assistant_works_is_found_by_search() {
+    let registry = registry();
+    let top = |phrase: &str, n: usize| -> Vec<String> {
+        search(registry, phrase, &[])
+            .hits
+            .iter()
+            .take(n)
+            .map(|hit| hit.address())
+            .collect()
+    };
+    let mut misses = Vec::new();
+    for (phrase, id) in [
+        ("ask before a tool", "approvals.tool_permission"),
+        ("ask before shell", "approvals.tool_permission"),
+        ("run without asking", "approvals.mode"),
+        ("check your work", "advanced.self_critique"),
+        ("run tests before finishing", "safety.done_gate"),
+        ("faster replies", "this_chat.effort"),
+        ("deeper thinking", "this_chat.effort"),
+        ("shorter replies", "this_chat.effort"),
+        ("reset biorouter data", "elsewhere.reset_data"),
+    ] {
+        let hits = top(phrase, 3);
+        if !hits.iter().any(|hit| hit == id) {
+            misses.push(format!("`{phrase}` misses {id}: {hits:?}"));
+        }
+    }
+    let streaming = registry
+        .entry("advanced.tool_response_streaming")
+        .expect("the streaming switch");
+    for phrase in ["quiet", "less output", "verbosity", "be quieter"] {
+        let hits = top(phrase, 3);
+        if hits.first().map(String::as_str) != Some("terminal.tool_output") {
+            misses.push(format!(
+                "`{phrase}` does not find terminal.tool_output first: {hits:?}"
+            ));
+        }
+        if hits.iter().any(|hit| *hit == streaming.id) {
+            misses.push(format!(
+                "`{phrase}` finds the streaming switch in its top 3: {hits:?}"
+            ));
+        }
+    }
+    for word in ["quiet", "less output", "verbosity"] {
+        if streaming.words.iter().any(|said| said.contains(word)) {
+            misses.push(format!("the streaming switch's words name `{word}`"));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
 fn value_type(id: &str) -> &'static super::registry::ValueType {
     registry()
         .entry(id)
@@ -720,9 +875,10 @@ fn a_pointer_whose_tool_is_not_offered_is_the_persons() {
         approval_text(registry, model),
         "use models__change set_default"
     );
+    let offered = |tool: &str| tool != "models__change";
     let without =
-        super::render::approval_text_in(registry, model, &|tool: &str| tool != "models__change");
-    assert!(without.starts_with("only the person: "), "{without}");
+        super::render::approval_text_in(registry, model, super::render::Reach::offered(&offered));
+    assert!(without.starts_with("only the person, in "), "{without}");
     assert!(!without.contains("models__change"), "{without}");
 }
 

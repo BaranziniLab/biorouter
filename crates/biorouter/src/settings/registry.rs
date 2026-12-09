@@ -198,6 +198,10 @@ pub enum ValueType {
         example: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         zero_means: Option<String>,
+        /// Which way the range runs, where the number alone does not say ("higher hides
+        /// more"): shown after the range wherever the range is.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// Accepted as Settings shows it (80) and stored as the owner stores it (0.8).
     Percent {
@@ -307,7 +311,8 @@ impl ValueType {
     ///
     /// A spelling names exactly the value its canonical form names, so the value that is
     /// stored, compared, journaled and tiered is the canonical one, and the tier a change gets
-    /// never depends on how it was spelled (`a_spelling_never_moves_a_tier`).
+    /// never depends on how it was spelled (`a_spelling_names_its_value`, and the host's
+    /// `a_spelling_gets_the_tier_of_its_value`).
     pub fn normalize(&self, value: &Value) -> Value {
         match (self, value) {
             // A whole number sent as `30.0` is the integer 30.

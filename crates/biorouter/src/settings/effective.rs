@@ -39,6 +39,9 @@ pub enum Source {
     NoWindow,
     /// Asked of a `biorouter serve` daemon for a setting only the desktop app holds.
     DesktopApp,
+    /// One chat's own window value (its effort): the window that has the chat open holds it,
+    /// and no snapshot carries it.
+    ChatWindow,
 }
 
 impl Source {
@@ -55,6 +58,7 @@ impl Source {
             Source::Window => "window",
             Source::NoWindow => "no_window",
             Source::DesktopApp => "desktop app",
+            Source::ChatWindow => "chat window",
         }
     }
 

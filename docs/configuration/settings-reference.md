@@ -266,7 +266,7 @@ Area `terminal`: classic CLI.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `terminal.theme` | **Terminal theme**. The classic CLI's colours. | `light`, `dark`, `ansi` | `ansi` | `BIOROUTER_CLI_THEME` in `config.yaml` | C | direct |
-| `terminal.tool_output` | **Hide tool output below**. A floor: the classic CLI hides tool output ranked below it, so higher hides more. 0 shows all, 0.2 hides the least important, 0.8 shows only the most important. | 0 to 1, priority | `0` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
+| `terminal.tool_output` | **Hide tool output below**. The way to see less tool output in the classic CLI: it hides output ranked below this floor. 0 shows all, 0.2 hides the least important, 0.8 shows only the most important. | 0 to 1, priority, higher hides more | `0` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
 | `terminal.show_cost` | **Cost line**. Print what each reply cost in the classic CLI. | `true`, `false` | off | `BIOROUTER_CLI_SHOW_COST` in `config.yaml` | C | direct |
 | `terminal.edit_mode` | **Edit mode**. The classic CLI's line editing keys. | `emacs`, `vi` | `emacs` | `EDIT_MODE` in `config.yaml` | C | direct |
 | `terminal.newline_key` | **Newline key**. The letter that, with Control, adds a new line in the terminal. | text, for example `j` | `j` | `BIOROUTER_CLI_NEWLINE_KEY` in `config.yaml` | C | direct |
@@ -353,7 +353,7 @@ Area `advanced`: agent loop tunables.
 | `advanced.scheduler_pause_when_active` | **Pause schedules while you work** (Workspace and tools). Hold scheduled runs while a chat is busy. | `true`, `false` | on | `BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE` in `config.yaml` | V | direct |
 | `advanced.confirmation_timeout` | **Approval card timeout** (Workspace and tools). Seconds an approval card waits. 0 waits without end. | 0 to 86400, seconds, 0 means unlimited | `3600` | `BIOROUTER_CONFIRMATION_TIMEOUT_SECS` in `config.yaml` | $ | raising or 0 needs approval |
 | `advanced.tool_max_concurrent` | **Tool calls at once** (Workspace and tools). Tool calls one reply runs at once. | 1 to 1024, calls | `8` | `BIOROUTER_TOOL_MAX_CONCURRENT` in `config.yaml` | $ | raising needs approval |
-| `advanced.tool_response_streaming` | **Stream tool output** (Workspace and tools). Show tool output while it runs. | `true`, `false` | on | `BIOROUTER_TOOL_RESPONSE_STREAMING` in `config.yaml` | V | direct |
+| `advanced.tool_response_streaming` | **Stream tool output live** (Workspace and tools). Show tool output as it arrives rather than when the tool finishes; turning it off hides nothing. | `true`, `false` | on | `BIOROUTER_TOOL_RESPONSE_STREAMING` in `config.yaml` | V | direct |
 | `advanced.tool_write_ordering` | **Order file writes** (Workspace and tools). Run tool calls that write files one after another. | `true`, `false` | on | `BIOROUTER_TOOL_WRITE_ORDERING` in `config.yaml` | V | direct |
 | `advanced.tool_call_batching` | **Batch tool calls** (Workspace and tools). Ask models to send several tool calls at once. | `true`, `false` | on | `BIOROUTER_TOOL_CALL_BATCHING` in `config.yaml` | V | direct |
 | `advanced.persist_undo` | **Keep edit undo history** (Workspace and tools). Keep the editor's undo history across restarts. | `true`, `false` | on | `BIOROUTER_PERSIST_UNDO` in `config.yaml` | V | direct |

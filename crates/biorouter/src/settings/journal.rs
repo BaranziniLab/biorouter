@@ -67,6 +67,10 @@ pub struct JournalEntry {
     /// The change this one reverted, for an Undo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<String>,
+    /// The change that made this one without naming it (the menu bar icon turned back on when
+    /// the Dock icon was hidden): an Undo of that change reverts this one with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows: Option<String>,
 }
 
 impl JournalEntry {
@@ -309,6 +313,7 @@ mod tests {
             tier: Tier::Direct,
             approved: Approved::None,
             undoes: None,
+            follows: None,
         }
     }
 
