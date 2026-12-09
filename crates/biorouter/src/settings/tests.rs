@@ -534,6 +534,42 @@ fn compact_lists_the_contexts_default_above_every_advanced_row() {
     );
 }
 
+/// Preview 6, L1: a setting whose label, words or help say the query ranks above one that says
+/// it only in its id, even across areas: for "loop", Advanced's loop trace and loop run limit
+/// come before the repeat and back and forth rules, whose ids alone say loop.
+#[test]
+fn a_match_beyond_the_id_ranks_above_an_id_only_match() {
+    let registry = registry();
+    let id_only = [
+        "safety.loop_near_duplicate_warn",
+        "safety.loop_oscillation_warn",
+        "safety.loop_oscillation_stop",
+    ];
+    for id in id_only {
+        let entry = registry.entry(id).unwrap();
+        let said_elsewhere = [entry.label.as_str(), entry.help.as_str()]
+            .into_iter()
+            .chain(entry.words.iter().map(String::as_str))
+            .any(|text| text.to_lowercase().contains("loop"));
+        assert!(!said_elsewhere, "{id} says loop beyond its id");
+    }
+    let ids: Vec<String> = search(registry, "loop", &[])
+        .hits
+        .iter()
+        .map(|hit| hit.entry.id.clone())
+        .collect();
+    let at = |id: &str| ids.iter().position(|hit| hit == id);
+    assert!(at("safety.loop_near_duplicate_warn").is_some(), "{ids:?}");
+    for labelled in ["advanced.loop_safety_trace", "advanced.loop_max_runs"] {
+        let labelled_at = at(labelled).unwrap_or_else(|| panic!("{labelled}: {ids:?}"));
+        for id in id_only {
+            if let Some(id_at) = at(id) {
+                assert!(labelled_at < id_at, "{labelled} after {id}: {ids:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_search_with_no_hit_names_the_closest_areas() {
     let registry = registry();

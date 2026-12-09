@@ -215,15 +215,16 @@ pub fn search_in<'a>(
     let terms = ranked.terms;
     let mut ranked = ranked.hits;
     // The ranker's order with two ties broken (preview 6, E06): among hits that hold the query
-    // as written and match as many terms, a setting outside Advanced (the agent loop's
-    // tunables, the area of last resort) ranks first, then one the query names beyond its id.
-    // The sort is stable, so the ranker's score still orders what is left tied.
+    // as written and match as many terms, one whose label, words or help match ranks above one
+    // matched only by its id, then a setting outside Advanced (the agent loop's tunables, the
+    // area of last resort) above one in it. The sort is stable, so the ranker's score still
+    // orders what is left tied.
     ranked.sort_by_key(|hit| {
         Reverse((
             hit.written,
             hit.matched_terms.len(),
-            hit.entry.entry.area != Area::Advanced,
             beyond_the_id(hit.entry, &hit.matched_terms),
+            hit.entry.entry.area != Area::Advanced,
         ))
     });
     let mut found: Vec<Hit<'a>> = Vec::new();

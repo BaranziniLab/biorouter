@@ -2537,8 +2537,8 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   fails. Effort is thinking depth and speed only; quiet and less output are
   `terminal.tool_output`, and a query asking for less never lists a `HIDES_NOTHING` entry
   (tool streaming) unless it says that entry's own words. Ties in `rank` (shared with the
-  marketplace, so never re-weighted for settings) break toward an entry outside Advanced and one
-  whose label, words or help matched over one matched only by its id. A keyed family is one hit
+  marketplace, so never re-weighted for settings) break toward an entry whose label, words or
+  help matched over one matched only by its id, then toward one outside Advanced. A keyed family is one hit
   with its matched keys (`Hit::keys`); `EVERY_TOOL` phrases put `approvals.mode` first, and the
   keyed refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming
   the areas holding them (`total`, `more_in`), and a query that is only an area's name is that
