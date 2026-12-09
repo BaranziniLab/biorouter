@@ -86,7 +86,6 @@ fn approval_text_names_each_rule() {
         "looser (toward off) needs approval; now when tightened, after a restart when loosened"
     );
     assert!(text("terminal.classic").starts_with("refused: "));
-    assert_eq!(text("display.tool_call_details"), "not settable yet");
     assert_eq!(
         text("capabilities.dictionary"),
         "on needs approval; new chats"
@@ -355,14 +354,6 @@ fn the_static_tier_follows_each_direction() {
     assert_eq!(
         tier("general.external_server_url", json!(null), json!(null)),
         Tier::Person
-    );
-    assert_eq!(
-        tier(
-            "display.tool_call_details",
-            json!("concise"),
-            json!("detailed")
-        ),
-        Tier::Refused
     );
     // A cosmetic setting is direct.
     assert_eq!(

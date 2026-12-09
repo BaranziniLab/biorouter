@@ -21,7 +21,7 @@
  *   `settings/config/**`).
  * - `usage`: WS-USAGE (`settings/usage/**`).
  * Every other id is rendered by WS-SETTINGS-A (`SettingsView`,
- * `settings/{app,chat,mode,response_styles,privacy}/**`).
+ * `settings/{app,chat,mode,privacy}/**`).
  *
  * ⚠ The deep-link KEYS in {@link SETTINGS_DEEP_LINKS} are an API: callers pass
  * them in route state or the `?section=` query (`PrivacyTiersOffNote.tsx`,

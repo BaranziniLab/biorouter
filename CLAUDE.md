@@ -2448,6 +2448,107 @@ soft-interrupt queue and must always reach the loop or be stored as unanswered. 
   (`soft_interrupt_agent_loop`, `turn_abort_tests`, `subagent_delegation`), and
   `ui/desktop/src/hooks/chatStreamStore.steerLands.test.tsx`.
 
+### Settings registry (changing settings from a chat)
+
+A chat reads and changes Biorouter's own settings with the default-on `settings` capability
+(`settings__read`, `settings__change`; `agents/settings_extension.rs`), all of it driven by one
+registry. User guide:
+[`docs/agent-loop/changing-settings-from-a-chat.md`](docs/agent-loop/changing-settings-from-a-chat.md);
+tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-in/settings.md).
+
+- **One hand-edited file.** `crates/biorouter/src/settings/registry.json` is compiled in
+  (`REGISTRY_JSON`, `include_str!`), every struct denies unknown fields, and `Registry::problems`
+  is census 1. 261 settings in 17 areas, measured 2026-12-08. `npm run settings-registry` in
+  `ui/desktop` (`scripts/generate-settings-registry.mjs`) writes
+  `ui/desktop/src/settings/registry.generated.ts` and `docs/configuration/settings-reference.md`;
+  `check:settings-registry`, inside `lint:check`, fails while either is stale. Never hand-edit
+  the two outputs. Every configuration key the code reads is an entry or a line with a reason in
+  `settings/unregistered.rs` (census 2).
+- **The tier is computed, never stored.** `settings/policy.rs` `tier_for` decides each move from
+  the entry's class (C, V, P, $, X, D), its rule and the live before and after, first match wins:
+  a pointer to another tool, then held, environment, refused, an environment shadow and a missing
+  store (all Refused), an administrator's lock, then the person's own (class D, actions, rule
+  `person`, and any capability or destination configuration key), then the rule by direction,
+  where a direct move of a record becomes a card wherever that record's own HTTP door would ask
+  the person (`door_asks_person`: a chat is never weaker than its door), and last ACP, which may
+  only make cosmetic changes or tighten (O-8). Ranks: Direct 0, Card 1,
+  CardAndOsAuth 2, Delegated or Person 3, Refused 4. A card tier where no card can be shown (ACP,
+  a keyless `serve` page) or no OS sign-in exists is refused there, not downgraded. Undo and the
+  journal never feed it: an Undo is decided again from the live value.
+- **The golden table is the brake on a careless registry edit.**
+  `settings/golden_tiers_tests.rs` (census 5) is written by hand and never reads the JSON, so an
+  edit that inverts a direction or demotes a class fails it; a new P, $ or X entry needs a row
+  (`every_sensitive_entry_has_a_golden_row`). `.github/CODEOWNERS` asks the owner's review on
+  both files. P, $, X and D entries are never plainly `direct` (census 6) except the capability
+  defaults the owner made direct both ways (O-3, `DIRECT_BY_OWNER_DECISION`); turning the
+  dictionary capability on still asks.
+- **Three hosts, first install wins.** `SettingsHost` (`settings/host.rs`) is installed once per
+  process into a `OnceLock` (`host::install`; tests use the task-local `with_host_for_tests`,
+  never `install`): the daemon's (`routes/settings_tools/mod.rs` `host`, from
+  `commands/agent.rs`, with every record, chat store and the window channel; `main` is false on a
+  `serve` daemon), the terminal's in-process one (`settings::terminal::terminal_host`, only for
+  an interactive `biorouter session` on a tty that is not a scheduled run), and ACP's stdio one
+  (`acp_host`, cards off; the WebSocket transport installs none). A second `install` is silently
+  ignored, so a process that installs the wrong host first keeps it.
+- **The window channel** (`settings/window.rs`). Settings stored in the window (`app_window`) or
+  the desktop's main process (`main`) are applied by an open window through the control's own
+  function (`ui/desktop/src/settings/appliers.ts`, census 14), never by the daemon. A change goes
+  out as a `CatalogChanged.settings` delta carrying its change id, the before the card showed and
+  a 4 s expiry (`EXPIRY`); the host waits 5 s (`WAIT`) for the first applied answer, and a window
+  counts as open only with a snapshot under 60 s old (`FRESH`). With none, "No Biorouter window
+  answered; nothing changed." comes back before any card. Windows answer with
+  `PUT /settings/client-state` (`routes/settings.rs`), which needs the user-action proof or, on a
+  keyless `serve`, the served person (SD-23); a chat-scoped answer asks `reach_chat`, and
+  `check_report` refuses the whole report for a client id outside 8 to 64 characters, more than
+  32 answers or 64 snapshot values, or a snapshot naming an entry that is not `reportable`.
+- **The journal and Undo** (`settings/journal.rs`). `<state>/settings/changes.jsonl`, 0600,
+  newest 500 kept, written by every process that holds a host under an `fs2` lock on
+  `changes.jsonl.lock`; `claim_undo` makes one change's Undo single-shot across processes. The
+  tool row's Undo is `POST /sessions/{session_id}/settings/changes/{change_id}/undo`: the
+  user-action proof makes the click the approval (`UndoBy::ToolRow`), a keyless `serve` page may
+  only make a direct reverse (`ToolRowWithoutProof`), and the chat's own `undo` is
+  `UndoBy::Chat`, which raises a card like any change. History is the calling chat's lines only.
+- ⚠ **A window value is never written by the daemon.** It lives in the window's storage or the
+  main process's `settings.json`, and only its owner's function applies it with its side effects
+  (the theme provider writes both appearance axes and paints the document, main's IPC keeps the
+  menu bar and Dock pair from both going off), so a raw store write would leave open windows
+  drawing the old value. Appliers never broadcast: every window receives the delta and applies it
+  itself. `a_delta_no_window_owns_is_refused_unpublished` keeps the channel to window-owned
+  entries.
+- ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
+  person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
+  carries no value at all (a window re-reads it), so nothing secret rides the catalog feed
+  (`a_report_naming_what_a_window_may_not_report_is_refused`,
+  `the_client_snapshot_never_carries_a_sensitive_value` in `settings_window_channel.rs`).
+- ⚠ **Capability and destination keys are never written by settings.** They move a chat's
+  privacy tier or where a key is sent (`privacy::CAPABILITY_CONFIG_KEYS`), so both write gates
+  refuse them for the agent and for an approved card alike, and no entry may read one unless it
+  is the person's or refused (`capability_and_destination_keys_are_never_written_by_settings`,
+  in `census_tests.rs` and `floor_tests.rs`). Settings never calls the HTTP upsert route either
+  (`settings_never_calls_the_http_upsert`): it writes through the owners' own functions behind
+  the host's gate.
+- ⚠ **A new reader of the approval mode fails census 11** until it has a row saying what a
+  written mode does to it (`every_reader_of_the_approval_mode_is_classified`,
+  `config/biorouter_mode/reader_census_tests.rs`), because the approval card's reach ("this chat,
+  new chats, N scheduled runs") is built from that table. `Agent::set_mode` is the only door to a
+  chat's `ModeCell` (`only_agent_set_mode_changes_an_agents_mode`); the daemon's host calls it for
+  the calling chat only, so other open chats keep their mode (O-4), and the Settings page, which
+  writes `BIOROUTER_MODE` alone, moves no open chat.
+- **A row no reader honours is removed, not held.** `held` still exists for a row waiting on its
+  first live check, but none is held: Tool call details (`display.tool_call_details`,
+  `response_style`) was removed on 2026-12-08 (O-7) because nothing had read it since
+  `9dcee424f` (2026-09-21) made the transcript decide its own disclosure.
+- **Tests:** `cargo test -p biorouter --lib -- settings:: config::biorouter_mode
+  agents::settings_extension` (registry, policy, golden, census, window, journal, host, floor and
+  the approval-mode censuses; census 9 pins the two tool descriptions byte stable within 480
+  tokens), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
+  --test settings_undo_route --test settings_privacy_card` and the keyless binaries
+  `settings_no_user_key`, `settings_undo_no_user_key`, `settings_client_state_no_user_key`,
+  `settings_records_no_user_key` (each its own binary: the user-action digest is a process-global
+  `OnceLock`), `cargo test -p biorouter-cli --test settings_in_process`, `cargo test -p
+  biorouter-acp --test settings_acp`, and in `ui/desktop` `npx vitest run src/settings` (census
+  12, 13, 14 and 16; `settingsLive.browser.test.tsx` runs in the browser project).
+
 ### Browser access (`biorouter serve`)
 
 `biorouter serve` (alias `headless`) starts `biorouterd`, points it at the built interface and

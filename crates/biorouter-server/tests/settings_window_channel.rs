@@ -263,7 +263,6 @@ async fn the_client_snapshot_never_carries_a_sensitive_value() {
         ("general.external_server_secret", json!("a-secret")),
         ("general.external_server_user_action", json!("a-key")),
         ("general.external_server", json!(true)),
-        ("display.tool_call_details", json!("concise")),
         ("this_chat.effort", json!("deep")),
     ] {
         let (status, body) = report(
