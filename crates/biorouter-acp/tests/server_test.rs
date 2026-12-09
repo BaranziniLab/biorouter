@@ -22,6 +22,7 @@ use sacp::schema::{
 };
 use sacp::{ClientToAgent, JrConnectionCx};
 use std::future::Future;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,7 +45,34 @@ const CLIENT_RUN_LIMIT: Duration = Duration::from_secs(120);
 /// hang the test after its last assertion.
 const SHUTDOWN_LIMIT: Duration = Duration::from_secs(30);
 
+/// How long one whole test may take, its runtime's shutdown included, before
+/// the binary is aborted with the test's name. A test here takes seconds. The
+/// async limits above cannot see a stall in synchronous code, such as a `Drop`
+/// that blocks on a nested executor (see [`drop_mock_server`]): CI hit one twice
+/// and ran to the job's 75 minute timeout with no output.
+const TEST_LIMIT: Duration = Duration::from_secs(300);
+
+#[track_caller]
 fn run_async_test(future: impl Future<Output = ()>) {
+    let test = format!(
+        "{} ({})",
+        std::thread::current().name().unwrap_or("an unnamed test"),
+        std::panic::Location::caller()
+    );
+    let (finished, watched) = std::sync::mpsc::channel::<()>();
+    let watchdog = std::thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = watched.recv_timeout(TEST_LIMIT) {
+            // Straight to stderr rather than `eprintln!`: the test harness
+            // captures that macro's output on this thread too, and would never
+            // print it, because the process ends here.
+            let _ = writeln!(
+                std::io::stderr(),
+                "{test} did not finish within {TEST_LIMIT:?}; aborting so the run fails with this name instead of at the job's timeout"
+            );
+            std::process::abort();
+        }
+    });
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_stack_size(16 * 1024 * 1024)
@@ -55,6 +83,8 @@ fn run_async_test(future: impl Future<Output = ()>) {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| runtime.block_on(future)));
     let shutdown_started = std::time::Instant::now();
     runtime.shutdown_timeout(SHUTDOWN_LIMIT);
+    drop(finished);
+    let _ = watchdog.join();
     if let Err(panic) = outcome {
         std::panic::resume_unwind(panic);
     }
@@ -71,6 +101,20 @@ async fn bounded<T>(step: &str, future: impl Future<Output = T>) -> T {
         Ok(value) => value,
         Err(_) => panic!("{step} did not finish within {STEP_LIMIT:?}"),
     }
+}
+
+/// Drop `server` where tokio's cooperative budget cannot stop it.
+///
+/// wiremock's `MockServer` checks its expectations when dropped, inside
+/// `futures::executor::block_on`, which takes tokio `RwLock` reads. Dropped
+/// in a poll that has spent tokio's per-poll budget, each read answers
+/// `Pending` and wakes itself, and the nested executor polls it again
+/// forever: the test's thread spins after every `bounded` limit has passed,
+/// so none of them fires. Closing a session store could spend that budget
+/// (see `SessionStorage::close`), so a test that closes one and then lets its
+/// mock server drop ends through here.
+async fn drop_mock_server(server: MockServer) {
+    tokio::task::coop::unconstrained(async move { drop(server) }).await;
 }
 
 #[test]
@@ -641,6 +685,7 @@ fn test_acp_load_session_is_not_activity() {
             empty_after.updated_at, empty_before,
             "applying the directory while loading is not activity either"
         );
+        drop_mock_server(mock_server).await;
     });
 }
 
@@ -929,6 +974,7 @@ fn test_acp_cancel_leaves_one_cancel_note() {
             "the person and the model both read the note: {:?}",
             notes[0]
         );
+        drop_mock_server(mock_server).await;
     });
 }
 
@@ -1006,6 +1052,7 @@ fn test_acp_new_session_uses_the_client_cwd() {
             dirs[2], process_dir,
             "a folder that does not exist is refused the same way"
         );
+        drop_mock_server(mock_server).await;
     });
 }
 
