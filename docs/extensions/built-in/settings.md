@@ -9,7 +9,7 @@ Settings is on for new chats. Its switch is in **Settings > Chat > Capabilities*
 - `settings__read` finds and reads settings. Reading changes nothing.
 - `settings__change` changes them. A cosmetic change applies at once; a change that loosens a safeguard waits for you on a card in the chat.
 
-The agent works from the same list of settings the Settings window shows, so it changes a setting the way its control there does, and the window shows the new value while it is open.
+The agent works from the same list of settings the Settings window shows, so it changes a setting the way its control there does, and the window shows the new value while it is open. For what each kind of change needs, when it applies and how Undo decides, see [changing settings from a chat](../../agent-loop/changing-settings-from-a-chat.md).
 
 ## What the agent can read
 
@@ -81,6 +81,8 @@ Then you can say, "Stop asking me before every tool." The agent changes the appr
 
 ## Related documentation
 
+- [Changing settings from a chat](../../agent-loop/changing-settings-from-a-chat.md)
+- [Settings reference](../../configuration/settings-reference.md)
 - [Built-in capabilities](README.md)
 - [Model setup](models.md)
 - [Privacy tiers](../../security/privacy-tiers.md)
