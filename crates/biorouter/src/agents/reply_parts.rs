@@ -194,6 +194,64 @@ fn offered_names_listing(name: &str, tools: &[Tool]) -> Option<String> {
     ))
 }
 
+/// The refusal for a prefixed name nobody offered whose extension this turn DID offer
+/// (preview 6, L2): `settings__search`, the search action of `settings__read` called as a tool,
+/// raised an approval card with risk unknown for a tool that does not exist. Such a name is
+/// refused at admission like an unknown bare name, naming the tools that extension offers and
+/// the actions each takes. `None` for a name this turn offered or renamed, a bare name, and a
+/// name whose extension offered nothing here (an extension enabled in the same reply is routed
+/// by dispatch, as before). The caller also leaves alone every name some extension really
+/// lists, and every name the agent loop routes itself, so no real tool skips its inspection.
+///
+/// ⚠ `tools` is the roster this turn offered: the refusal names only those tools.
+fn unknown_tool_of_an_offered_extension(name: &str, tools: &[Tool]) -> Option<String> {
+    if !matches!(
+        offered_tool_for_name(tools, name),
+        OfferedToolName::Unresolved
+    ) {
+        return None;
+    }
+    let (owner, _) = name.split_once("__")?;
+    let siblings: Vec<&Tool> = tools
+        .iter()
+        .filter(|tool| {
+            tool.name
+                .split_once("__")
+                .is_some_and(|(prefix, _)| prefix == owner)
+        })
+        .collect();
+    if siblings.is_empty() {
+        return None;
+    }
+    let listed = siblings
+        .iter()
+        .take(UNKNOWN_NAME_LISTED_TOOLS)
+        .map(|tool| match tool_actions(tool) {
+            Some(actions) => format!("`{}` (action: {actions})", tool.name),
+            None => format!("`{}`", tool.name),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "No tool named `{name}` is offered for this turn, so the call was not run. \
+         `{owner}` offers {listed}. Call one of them by its full name."
+    ))
+}
+
+/// The values a tool's `action` argument takes, when its schema lists them.
+fn tool_actions(tool: &Tool) -> Option<String> {
+    let actions = tool
+        .input_schema
+        .get("properties")?
+        .get("action")?
+        .get("enum")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    (!actions.is_empty()).then(|| actions.join(", "))
+}
+
 /// What a not-found answer for a prefixed name nobody offered (`developer__shel`)
 /// gets appended (#545), so it lists real names as the bare-name refusal does.
 /// The call still goes to dispatch, which may route a name the roster did not
@@ -226,11 +284,25 @@ pub(crate) fn is_tool_not_found_error(message: &str) -> bool {
 fn offered_request(
     req: &ToolRequest,
     tools: &[Tool],
+    unknown_names: &HashMap<String, String>,
     admission_denials: &mut Vec<crate::tool_inspection::InspectionResult>,
     unresolved_name_hints: &mut HashMap<String, String>,
 ) -> ToolRequest {
     let mut coerced_req = req.clone();
     if let Ok(ref mut tool_call) = coerced_req.tool_call {
+        // A name no extension lists, of an extension this turn offered: refused here, with
+        // no card (preview 6, L2).
+        if let Some(reason) = unknown_names.get(tool_call.name.as_ref()) {
+            admission_denials.push(crate::tool_inspection::InspectionResult {
+                tool_request_id: req.id.clone(),
+                action: crate::tool_inspection::InspectionAction::Deny,
+                reason: reason.clone(),
+                confidence: 1.0,
+                inspector_name: OFFERED_ROSTER_INSPECTOR_NAME.to_string(),
+                finding_id: None,
+            });
+            return coerced_req;
+        }
         if let Some(hint) = unoffered_prefixed_name_hint(tool_call.name.as_ref(), tools) {
             unresolved_name_hints.insert(req.id.clone(), hint);
         }
@@ -1698,14 +1770,51 @@ impl Agent {
         ))
     }
 
+    /// The tool names in `response` that no extension lists, under the prefix of an extension
+    /// this turn offered, each with its refusal (preview 6, L2). A name the agent loop routes
+    /// itself (the spawn tool, a platform or frontend tool, the final output) is never one:
+    /// dispatch decides those, as it always has.
+    async fn unknown_names_of_offered_extensions(
+        &self,
+        response: &Message,
+        tools: &[Tool],
+    ) -> HashMap<String, String> {
+        let mut unknown_names: HashMap<String, String> = HashMap::new();
+        for content in &response.content {
+            let MessageContent::ToolRequest(req) = content else {
+                continue;
+            };
+            let Ok(tool_call) = &req.tool_call else {
+                continue;
+            };
+            let name = tool_call.name.as_ref();
+            if unknown_names.contains_key(name)
+                || crate::agents::agent::is_spawn_tool_call(name)
+                || crate::agents::platform_tools::is_platform_tool_name(name)
+                || name == FINAL_OUTPUT_TOOL_NAME
+            {
+                continue;
+            }
+            let Some(refusal) = unknown_tool_of_an_offered_extension(name, tools) else {
+                continue;
+            };
+            if self.is_frontend_tool(name).await || self.extension_manager.lists_tool(name).await {
+                continue;
+            }
+            unknown_names.insert(name.to_string(), refusal);
+        }
+        unknown_names
+    }
+
     /// Categorize tool requests from the response into different types
     /// Returns:
     /// - frontend_requests: Tool requests that should be handled by the frontend
     /// - other_requests: All other tool requests (including requests to enable extensions)
     /// - filtered_message: The original message with frontend tool requests removed
     /// - admission_denials: refusals for bare names that match no offered tool or
-    ///   several (#545), for the inspection results; their requests stay in
-    ///   `other_requests` so the denial path answers them
+    ///   several (#545), and for a name no extension lists under an offered
+    ///   extension's prefix (preview 6, L2), for the inspection results; their
+    ///   requests stay in `other_requests` so the denial path answers them
     ///
     /// `tools` is the roster this turn offered (see [`offered_tool_for_name`]).
     pub(crate) async fn categorize_tool_requests(
@@ -1719,6 +1828,10 @@ impl Agent {
         Vec<crate::tool_inspection::InspectionResult>,
         HashMap<String, String>,
     ) {
+        let unknown_names = self
+            .unknown_names_of_offered_extensions(response, tools)
+            .await;
+
         // First collect all tool requests with the offered name and coercion applied
         let mut admission_denials = Vec::new();
         let mut unresolved_name_hints = HashMap::new();
@@ -1730,6 +1843,7 @@ impl Agent {
                     Some(offered_request(
                         req,
                         tools,
+                        &unknown_names,
                         &mut admission_denials,
                         &mut unresolved_name_hints,
                     ))
@@ -4591,7 +4705,13 @@ mod offered_name_tests {
                         proven.then_some("gptr__r")
                     );
                     let mut hints = HashMap::new();
-                    let admitted = offered_request(&request, &tools, &mut Vec::new(), &mut hints);
+                    let admitted = offered_request(
+                        &request,
+                        &tools,
+                        &HashMap::new(),
+                        &mut Vec::new(),
+                        &mut hints,
+                    );
                     assert_eq!(admitted.tool_call.unwrap().name, "gptragent__r");
                     assert_eq!(hints.contains_key("fixture-request"), !proven);
                 })
@@ -4667,6 +4787,49 @@ mod offered_name_tests {
             resolved(&tools, crate::agents::subagent_tool::SUBAGENT_TOOL_NAME),
             Some(crate::agents::subagent_tool::SUBAGENT_TOOL_PREFIXED)
         );
+    }
+
+    /// Preview 6, L2: `settings__search` (an action written as a tool) names a tool of an
+    /// extension this turn offered. It is refused with that extension's tools and their
+    /// actions, and nothing of another extension. A prefix nobody offered, an offered name and
+    /// a bare name are left to their usual paths.
+    #[test]
+    fn an_unknown_name_of_an_offered_extension_names_that_extensions_tools() {
+        let mut tools = offered(&["developer__shell"]);
+        let schema = json!({"type": "object", "properties": {
+            "action": {"type": "string", "enum": ["search", "describe"]}
+        }});
+        tools.push(Tool::new(
+            "settings__read",
+            "test tool",
+            schema.as_object().unwrap().clone(),
+        ));
+        tools.push(tool("settings__change"));
+
+        let reason = unknown_tool_of_an_offered_extension("settings__search", &tools).unwrap();
+        assert!(
+            reason.contains("No tool named `settings__search` is offered for this turn"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("`settings__read` (action: search, describe)"),
+            "{reason}"
+        );
+        assert!(reason.contains("`settings__change`"), "{reason}");
+        assert!(!reason.contains("developer__shell"), "{reason}");
+
+        for left_alone in [
+            "docker__shell",
+            "settings__read",
+            "search",
+            "developer_shell",
+        ] {
+            assert_eq!(
+                unknown_tool_of_an_offered_extension(left_alone, &tools),
+                None,
+                "{left_alone}"
+            );
+        }
     }
 
     #[test]

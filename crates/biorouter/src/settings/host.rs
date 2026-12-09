@@ -765,9 +765,13 @@ impl SettingsHost {
                 }
                 Ok((entry, Some(key.to_string())))
             }
+            // A family asked for with no key is often "every tool", which only the mode sets
+            // (preview 6, E11 and E18), so the refusal names it.
             (true, None) => Err(format!(
-                "{} is set one tool at a time: {}[developer__shell].",
-                entry.label, entry.id
+                "{} is set one tool at a time: {}[developer__shell]. For every tool at once, set {}.",
+                entry.label,
+                entry.id,
+                super::search::EVERY_TOOL_SETTING
             )),
             (false, Some(_)) => Err(format!("{} takes no key.", entry.id)),
             (false, None) => Ok((entry, None)),

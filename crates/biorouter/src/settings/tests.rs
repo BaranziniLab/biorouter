@@ -8,7 +8,7 @@ use super::render::{
     approval_text, describe_area, describe_entry, describe_root, get, line, search_answer,
     unknown_id,
 };
-use super::search::{search, MAX_HITS};
+use super::search::{search, EVERY_TOOL, EVERY_TOOL_SETTING, MAX_HITS};
 
 /// Every value at its default, from `config.yaml`; no store outside the process is read.
 fn defaults(entry: &Entry) -> Effective {
@@ -362,6 +362,214 @@ fn search_reaches_a_keyed_family_through_the_chats_tools() {
     );
 }
 
+/// Preview 6, E28: a request for less output never lists the tool streaming switch, whose off
+/// value hides nothing; a query that names streaming still finds it, and its values say so.
+#[test]
+fn a_request_for_less_never_lists_tool_streaming() {
+    let registry = registry();
+    let streaming = "advanced.tool_response_streaming";
+    for query in [
+        "quiet mode",
+        "Quiet mode, please.",
+        "quiet mode tool output",
+        "less tool output",
+        "hide tool output",
+        "make tool output quieter",
+    ] {
+        let result = search(registry, query, &[]);
+        assert!(
+            !result.hits.iter().any(|hit| hit.entry.id == streaming),
+            "`{query}` lists {streaming}"
+        );
+    }
+    let named: Vec<&str> = search(registry, "stream tool output", &[])
+        .hits
+        .iter()
+        .take(3)
+        .map(|hit| hit.entry.id.as_str())
+        .collect();
+    assert!(named.contains(&streaming), "{named:?}");
+    let entry = registry.entry(streaming).unwrap();
+    let text = line(registry, entry, &defaults(entry));
+    assert!(text.contains("on, off (off hides nothing)"), "{text}");
+}
+
+/// Preview 6, E19: a search cut at eight says how many more settings match and which areas
+/// hold them, so a bare "terminal" is not read as the whole area. A search that fits says
+/// nothing more.
+#[test]
+fn a_cut_search_says_how_many_more_match_and_where() {
+    let registry = registry();
+    for query in ["compact", "terminal", "tool permissions"] {
+        let result = search(registry, query, &[]);
+        assert_eq!(result.hits.len(), MAX_HITS, "{query}");
+        assert!(result.total > MAX_HITS, "{query}");
+        assert!(!result.more_in.is_empty(), "{query}");
+        let text = search_answer(registry, query, &result, &defaults);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), MAX_HITS + 1, "{text}");
+        let more = result.total - MAX_HITS;
+        let last = lines[MAX_HITS];
+        assert!(last.starts_with(&format!("{more} more setting")), "{last}");
+        for area in &result.more_in {
+            assert!(last.contains(area.as_str()), "{last}");
+        }
+        assert!(last.contains("describe"), "{last}");
+    }
+
+    let compact = search(registry, "compact", &[]);
+    assert_eq!(compact.more_in, vec![Area::Advanced]);
+    let more = compact.total - MAX_HITS;
+    let counted = if more == 1 {
+        "1 more setting matches".to_string()
+    } else {
+        format!("{more} more settings match")
+    };
+    let text = search_answer(registry, "compact", &compact, &defaults);
+    assert_eq!(
+        text.lines().last().unwrap(),
+        format!("{counted} in advanced; describe {{\"area\": \"advanced\"}} lists them.")
+    );
+
+    let fits = search(registry, "sidebar width", &[]);
+    assert_eq!(fits.total, fits.hits.len());
+    let text = search_answer(registry, "sidebar width", &fits, &defaults);
+    assert_eq!(text.lines().count(), fits.hits.len(), "{text}");
+    assert!(!text.contains("more setting"), "{text}");
+}
+
+/// Preview 6, E11 and E18: a keyed family is listed once, with the keys that matched named on
+/// its line, rather than once per tool.
+#[test]
+fn a_keyed_family_is_listed_once_with_its_keys() {
+    let registry = registry();
+    let tools: Vec<String> = [
+        "developer__shell",
+        "developer__text_editor",
+        "developer__analyze",
+        "memory__remember",
+    ]
+    .map(String::from)
+    .to_vec();
+    let result = search(registry, "developer permission", &tools);
+    let text = search_answer(registry, "developer permission", &result, &defaults);
+    for id in ["approvals.tool_permission", "approvals.smart_permission"] {
+        let family: Vec<_> = result
+            .hits
+            .iter()
+            .filter(|hit| hit.entry.id == id)
+            .collect();
+        assert_eq!(family.len(), 1, "{id}: {text}");
+        let mut keys = family[0].keys.clone();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "developer__analyze",
+                "developer__shell",
+                "developer__text_editor"
+            ]
+        );
+        assert_eq!(family[0].address(), id);
+        let line = text
+            .lines()
+            .find(|line| line.starts_with(&format!("{id} |")))
+            .unwrap_or_else(|| panic!("{id} has no line: {text}"));
+        assert!(line.contains("keys: developer__"), "{line}");
+        for key in &keys {
+            assert!(line.contains(key.as_str()), "{line}");
+        }
+        assert!(!line.contains("memory__remember"), "{line}");
+    }
+}
+
+/// Preview 6, E11 and E18: a request about every tool at once leads with the approval mode,
+/// not with one tool's permission.
+#[test]
+fn a_request_about_every_tool_leads_with_the_approval_mode() {
+    let registry = registry();
+    let tools: Vec<String> = ["developer__shell", "developer__text_editor"]
+        .map(String::from)
+        .to_vec();
+    let mode = registry.entry(EVERY_TOOL_SETTING).unwrap();
+    for phrase in EVERY_TOOL {
+        assert!(
+            mode.words.iter().any(|word| word == phrase),
+            "{EVERY_TOOL_SETTING} lacks the words `{phrase}`"
+        );
+    }
+    for query in [
+        "Stop asking me before every tool",
+        "ask before all tools",
+        "always ask me before tools run",
+        "just run them without asking",
+        "every tool",
+    ] {
+        for offered in [&[][..], &tools[..]] {
+            let result = search(registry, query, offered);
+            assert_eq!(
+                result.hits.first().map(|hit| hit.entry.id.as_str()),
+                Some(EVERY_TOOL_SETTING),
+                "`{query}`"
+            );
+        }
+    }
+}
+
+/// Preview 6, L1: "compact" lists the contexts default first and this chat's value after it,
+/// above every advanced compaction row.
+#[test]
+fn compact_lists_the_contexts_default_above_every_advanced_row() {
+    let registry = registry();
+    let ids: Vec<String> = search(registry, "compact", &[])
+        .hits
+        .iter()
+        .map(|hit| hit.entry.id.clone())
+        .collect();
+    assert_eq!(ids[0], "contexts.auto_compaction", "{ids:?}");
+    assert_eq!(ids[1], "this_chat.auto_compaction", "{ids:?}");
+    assert!(
+        ids[2..].iter().all(|id| id.starts_with("advanced.")),
+        "{ids:?}"
+    );
+}
+
+/// Preview 6, L1: a setting whose label, words or help say the query ranks above one that says
+/// it only in its id, even across areas: for "loop", Advanced's loop trace and loop run limit
+/// come before the repeat and back and forth rules, whose ids alone say loop.
+#[test]
+fn a_match_beyond_the_id_ranks_above_an_id_only_match() {
+    let registry = registry();
+    let id_only = [
+        "safety.loop_near_duplicate_warn",
+        "safety.loop_oscillation_warn",
+        "safety.loop_oscillation_stop",
+    ];
+    for id in id_only {
+        let entry = registry.entry(id).unwrap();
+        let said_elsewhere = [entry.label.as_str(), entry.help.as_str()]
+            .into_iter()
+            .chain(entry.words.iter().map(String::as_str))
+            .any(|text| text.to_lowercase().contains("loop"));
+        assert!(!said_elsewhere, "{id} says loop beyond its id");
+    }
+    let ids: Vec<String> = search(registry, "loop", &[])
+        .hits
+        .iter()
+        .map(|hit| hit.entry.id.clone())
+        .collect();
+    let at = |id: &str| ids.iter().position(|hit| hit == id);
+    assert!(at("safety.loop_near_duplicate_warn").is_some(), "{ids:?}");
+    for labelled in ["advanced.loop_safety_trace", "advanced.loop_max_runs"] {
+        let labelled_at = at(labelled).unwrap_or_else(|| panic!("{labelled}: {ids:?}"));
+        for id in id_only {
+            if let Some(id_at) = at(id) {
+                assert!(labelled_at < id_at, "{labelled} after {id}: {ids:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_search_with_no_hit_names_the_closest_areas() {
     let registry = registry();
@@ -663,11 +871,10 @@ fn settings_search_gold() {
 const SHARED_SEARCH_QUERIES: &[&str] = &["automatic", "context", "contexts"];
 
 /// Value labels other settings carry in their own names, so the bare label ranks those first:
-/// "Large" is `advanced.large_response_tokens` before it is a text size. Each is held with its
-/// setting's label beside it, the way a person names a value ("text size large"); see
+/// "Smart" is `approvals.smart_permission` before it is an approval mode. Each is held with its
+/// setting's label beside it, the way a person names a value ("approval mode smart"); see
 /// [`settings_search_gold`].
 const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
-    ("appearance.text_size", "Large"),
     ("approvals.mode", "Smart"),
     ("privacy.mixing", "Open"),
     ("advanced.prompt_variant", "Default"),
@@ -675,7 +882,7 @@ const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
     ("dictation.key", "fn"),
 ];
 
-/// `settings_search_paraphrases`: fifty-six phrases a person might use, written by hand, each with
+/// `settings_search_paraphrases`: fifty-eight phrases a person might use, written by hand, each with
 /// the setting it should find in its top 3 (`settings_search_paraphrases.json`). Search is
 /// lexical, so a miss is fixed by a `words` entry or by the phrase, never by the ranker.
 #[test]
@@ -687,7 +894,7 @@ fn settings_search_paraphrases() {
     }
     let phrases: Vec<Phrase> =
         serde_json::from_str(include_str!("settings_search_paraphrases.json")).unwrap();
-    assert_eq!(phrases.len(), 56);
+    assert_eq!(phrases.len(), 58);
     let registry = registry();
     let mut misses = Vec::new();
     for Phrase { phrase, in_top_3 } in &phrases {

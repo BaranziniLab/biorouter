@@ -4090,6 +4090,18 @@ impl ExtensionManager {
         Ok(snapshot)
     }
 
+    /// Whether a loaded extension lists a tool by exactly this name (its `available_tools`
+    /// applied, the bound model's tier not). Admission asks it before refusing a prefixed name
+    /// the turn did not offer (preview 6, L2): only a name no extension lists is refused
+    /// there, so every real tool keeps its way through inspection to dispatch. A failed read
+    /// answers yes, which leaves the call on that way.
+    pub(crate) async fn lists_tool(&self, name: &str) -> bool {
+        match self.get_all_tools_cached().await {
+            Ok(snapshot) => snapshot.tools.iter().any(|tool| tool.name == name),
+            Err(_) => true,
+        }
+    }
+
     async fn invalidate_tools_cache_and_bump_version(&self) {
         self.tools_cache_version.fetch_add(1, Ordering::SeqCst);
         *self.tools_cache.lock().await = None;

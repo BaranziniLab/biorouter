@@ -295,7 +295,7 @@ fn card_value(entry: &Entry, value: &Value) -> String {
             .map(|candidate| candidate.label.clone())
             .unwrap_or_else(|| sentence_value(text)),
         (Some(ValueType::Keyed { .. }), Value::Null) => "not set".into(),
-        (Some(ValueType::Bool { on, off }), Value::Bool(flag)) => {
+        (Some(ValueType::Bool { on, off, .. }), Value::Bool(flag)) => {
             if *flag {
                 on.clone()
             } else {

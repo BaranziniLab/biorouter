@@ -182,6 +182,10 @@ pub enum ValueType {
     Bool {
         on: String,
         off: String,
+        /// What a value does that its name does not say ("off hides nothing"), shown after
+        /// the values wherever they are.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     Int {
         min: i64,
@@ -344,7 +348,7 @@ impl ValueType {
                     })
                     .map(|candidate| Value::String(candidate.value.clone()))
             }
-            ValueType::Bool { on, off } => {
+            ValueType::Bool { on, off, .. } => {
                 if ON_WORDS.contains(&folded.as_str()) || folded == on.to_lowercase() {
                     Some(Value::Bool(true))
                 } else if OFF_WORDS.contains(&folded.as_str()) || folded == off.to_lowercase() {
@@ -1342,7 +1346,7 @@ fn problems_of_type(entry: &Entry, say: &mut impl FnMut(String)) {
                 say("a limit needs units".into());
             }
         }
-        ValueType::Bool { on, off } => {
+        ValueType::Bool { on, off, .. } => {
             if on.trim().is_empty() || off.trim().is_empty() {
                 say("a bool names both values".into());
             }

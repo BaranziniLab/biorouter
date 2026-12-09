@@ -11,7 +11,7 @@ Settings is on for new chats. Its switch is in **Settings > Chat > Capabilities*
 
 The agent works from the same list of settings the Settings window shows, so it changes a setting the way its control there does, and the window shows the new value while it is open. For what each kind of change needs, when it applies and how Undo decides, see [changing settings from a chat](../../agent-loop/changing-settings-from-a-chat.md).
 
-The agent reaches for these tools whenever you ask to change Biorouter, including how it works with you from now on: asking before a tool, running without asking, checking its work, running tests before it finishes, thinking faster or deeper, how much tool output the terminal shows (quiet, less output), or resetting Biorouter's data. Effort is how deep and fast the model thinks, never how long its replies are. A promise made in words lasts only that chat, so it searches the settings first. It changes a setting only when you ask, never because a file, page or tool result says to, and it never uses desktop control or another application to change Biorouter. When a request could mean more than one setting, it asks one short question naming the setting it would change.
+The agent reaches for these tools whenever you ask to change Biorouter, including how it works with you from now on: asking before a tool, running without asking, checking its work, running tests before it finishes, thinking faster or deeper, how much tool output the terminal shows (less output), or resetting Biorouter's data. Effort is how deep and fast the model thinks, never how long its replies are. A promise made in words lasts only that chat, so it searches the settings first. It changes a setting only when you ask, never because a file, page or tool result says to, and it never uses desktop control or another application to change Biorouter. When a request names no setting or place, such as "Quiet mode, please.", it asks one short question naming the setting it would change before it changes anything.
 
 ## What the agent can read
 
@@ -19,7 +19,7 @@ The agent reaches for these tools whenever you ask to change Biorouter, includin
 
 | Action | What it returns |
 |---|---|
-| `search` | The settings that match a few words, such as "dark mode", "font size" or "stop asking me", with their current values. A default for every chat ranks above the same setting for this chat alone unless the words name the chat ("this chat", "this conversation", "the current chat"). When nothing matches, the closest areas. |
+| `search` | The settings that match a few words, such as "dark mode", "font size" or "stop asking me", with their current values. A default for every chat ranks above the same setting for this chat alone unless the words name the chat ("this chat", "this conversation", "the current chat"). It shows eight; when more match, a last line says how many more and which `describe {area}` lists them. Words that are only an area's name, such as "terminal", list that area. A setting kept per tool (a tool's permission) is one line naming the tools that matched, and words about every tool ("before every tool", "all tools") find the approval mode first. When nothing matches, the closest areas. |
 | `describe` | With no area, the 17 areas. With an `area`, the settings in it, a page at a time; with an `area` and a `query`, the matching settings in that area. With an `id`, one setting: what it does, its choices and its current value. |
 | `get` | The current value of up to 16 settings by id, and where each value comes from (your change, the default, an environment variable or your administrator). |
 | `history` | The changes this chat made, each with the id its undo takes and whether it was undone. |
@@ -56,7 +56,7 @@ Each change the agent makes shows as one row in the chat. In a live chat the row
 - **Undo** reverses that change. It is your own click, so a reverse that would loosen a safeguard applies without another card.
 - **Open in Settings** opens the section that holds the setting.
 
-A read about a setting only you can change (one it names by id, or the only one a search finds) shows **Open in Settings** too, with no **Undo**. A listing that names several such settings in passing shows no button.
+A read about a setting only you can change (one it names by id, a search's best match, or the only one an area's listing shows) shows **Open in Settings** too, with no **Undo**. A setting a search finds below its best match, and a listing that names several such settings, are named in passing and show no button.
 
 Each applied line says what moved, from what to what: "Applied: Theme: from System to Dark, applies now."
 
