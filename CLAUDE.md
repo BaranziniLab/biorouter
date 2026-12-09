@@ -2471,7 +2471,8 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   `person`, and any capability or destination configuration key), then the rule by direction,
   where a direct move of a record becomes a card wherever that record's own HTTP door would ask
   the person (`door_asks_person`: a chat is never weaker than its door), and last ACP, which may
-  only make cosmetic changes or tighten (O-8). Ranks: Direct 0, Card 1,
+  only make cosmetic changes or tighten (O-8; a capability switched off counts as tightening, and
+  an ACP host's reads say which way a change can go). Ranks: Direct 0, Card 1,
   CardAndOsAuth 2, Delegated or Person 3, Refused 4. A card tier where no card can be shown (ACP,
   a keyless `serve` page) or no OS sign-in exists is refused there, not downgraded. Undo and the
   journal never feed it: an Undo is decided again from the live value.
@@ -2508,6 +2509,8 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   user-action proof makes the click the approval (`UndoBy::ToolRow`), a keyless `serve` page may
   only make a direct reverse (`ToolRowWithoutProof`), and the chat's own `undo` is
   `UndoBy::Chat`, which raises a card like any change. History is the calling chat's lines only.
+  The menu bar icon a Dock hide turns back on (`keep_one_icon`) rides the hide's plan and card,
+  and its journal entry records `follows: <hide's change id>`, so the hide's Undo reverts both.
 - ⚠ **A window value is never written by the daemon.** It lives in the window's storage or the
   main process's `settings.json`, and only its owner's function applies it with its side effects
   (the theme provider writes both appearance axes and paints the document, main's IPC keeps the
@@ -2540,8 +2543,10 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   `9dcee424f` (2026-09-21) made the transcript decide its own disclosure.
 - **Tests:** `cargo test -p biorouter --lib -- settings:: config::biorouter_mode
   agents::settings_extension` (registry, policy, golden, census, window, journal, host, floor and
-  the approval-mode censuses; census 9 pins the two tool descriptions byte stable within 480
-  tokens), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
+  the approval-mode censuses; census 9 pins the two tool descriptions byte stable, and
+  `the_settings_tools_fit_in_581_tokens` holds the instructions plus both tools under 581
+  tokens: DESIGN's 480 plus the 101 the instructions grew when they began to reach how the
+  assistant works and resetting data), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
   --test settings_undo_route --test settings_privacy_card` and the keyless binaries
   `settings_no_user_key`, `settings_undo_no_user_key`, `settings_client_state_no_user_key`,
   `settings_records_no_user_key` (each its own binary: the user-action digest is a process-global

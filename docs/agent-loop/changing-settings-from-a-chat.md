@@ -19,6 +19,13 @@ Say what you want in your own words. The agent searches the registry ("dark mode
 "stop asking me"), reads the setting's current value and the values it takes, and asks for the
 change. You never need a setting's id, though `settings__read` shows it.
 
+A request about how the agent works from now on is a setting too: ask before a tool, run without
+asking, check its work, run tests before finishing, faster, deeper or shorter replies, less
+output. So is resetting Biorouter's data. A promise made in words lasts only that chat, so the
+agent searches first. When a request could mean more than one setting it asks one short question
+naming the setting, and it changes a setting only when you ask, never because a file, a page or a
+tool result says to.
+
 A change made by asking is decided by Biorouter, not by the model: the model asks, and the
 registry's rule for that setting decides whether the change applies at once, waits for you, or
 cannot be made from a chat. Every answer says which, and says when the change applies.
@@ -82,7 +89,10 @@ table of what each way of changing the mode reaches is in
 
 In `biorouter session`, a mode the chat changes applies from the session's next tool call. An
 editor or Jupyter AI chat over ACP can only make the mode stricter: the change reaches new chats
-and unattended work, and the ACP server's own agent keeps the mode it started with.
+and unattended work, and the ACP server's own agent keeps the mode it started with. The same holds
+for every setting there: ACP takes cosmetic changes and tightening only (turning a capability off
+for new chats counts), and each line `settings__read` shows over ACP says which way a change can
+go.
 
 ## Settings that live in the app's window
 
@@ -95,7 +105,7 @@ control uses, and the window says what it applied. Biorouter waits a few seconds
   It says so before any card is shown, so you are never asked to approve a change that cannot
   land.
 - A setting that belongs to one chat, such as that chat's effort, is applied only by a window
-  that has the chat open.
+  that has the chat open, and reading it says so rather than guessing its value.
 - If the value changed in the window since the card was shown, the window applies nothing and the
   answer says what the value is now.
 
@@ -111,7 +121,9 @@ each setting's values with its current value, and a refusal says which values ar
 - A switch takes true or false.
 - A choice takes one of the values the setting lists, written exactly as listed (the value, not
   the label Settings shows for it).
-- A number shows its range and unit; where 0 means no limit, the setting says so.
+- A number shows its range and unit; where 0 means no limit, the setting says so, and where the
+  number alone does not say which way it runs, the range does (`0 to 1 priority, higher hides
+  more`).
 - A spending limit is an amount in dollars or tokens; reading the setting shows the shape it takes.
 
 A sensitive value reads "set" or "not set", and its history line says only "changed". The registry
@@ -121,7 +133,8 @@ holds no secrets: credentials are never settings.
 
 Each change shows as one row in the chat. In a live chat the row has **Undo**, which reverses that
 change, and **Open in Settings**, which opens the section that holds the setting. A saved chat in
-History and a shared transcript show the row without either button.
+History and a shared transcript show the row without either button. A read that names a setting
+only you change, such as resetting data, shows **Open in Settings** alone.
 
 - **Your Undo click is the approval.** A reverse that would loosen a safeguard applies without
   another card; one that needs your computer's sign-in still asks for it; one only you make in
@@ -131,6 +144,11 @@ History and a shared transcript show the row without either button.
   card.
 - **A change undoes once.** Two clicks, or a click and the chat's own undo, reverse it once. If
   the setting was changed again since, Undo changes nothing and says what the value is now.
+- **Hiding the Dock icon while the menu bar icon is off turns the menu bar icon back on**, since
+  one of the two stays on. The two go together: they share a card when the hide needs one, and
+  Undo on the Dock change reverts both.
+- **A reset removes the setting from your configuration**, so it follows its default from then
+  on, even when the stored value already matched it.
 - **History is per chat.** `settings__read` with `history` lists the changes this chat made, each
   with its change id and whether it was undone. Changes you make by hand in Settings are yours and
   are not recorded.
