@@ -5,7 +5,8 @@
 //! as the file holds them, and when the file moves under it, announces a [`SettingDelta`] for
 //! each setting whose stored value moved: a `biorouter configure` run, a classic CLI `/t`, a
 //! hand edit. The settings host updates the same snapshot in the step it writes
-//! (`CatalogEvents::sync_setting_value`), so a chat-made change is announced once, by the host.
+//! (`CatalogEvents::write_setting`, which the watcher's read cannot fall inside), so a chat-made
+//! change is announced once, by the host.
 //!
 //! The watcher sees only the file. Every read-back and `get` uses `get_param` with its source,
 //! so an environment shadow is reported as the value in force, never the file's.
