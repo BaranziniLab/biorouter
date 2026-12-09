@@ -184,7 +184,7 @@ Area `contexts`: contexts, auto-compaction.
 | `contexts.develop_biorouter_extension` | **Develop Biorouter extension**. Offer the Develop Biorouter extension context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_extension` in `config.yaml` | V | direct |
 | `contexts.develop_biorouter_skill` | **Develop Biorouter skill**. Offer the Develop Biorouter skill context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_skill` in `config.yaml` | V | direct |
 | `contexts.knowledge_bases` | **Knowledge**. Offer the Knowledge context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_knowledge_bases` in `config.yaml` | V | direct |
-| `contexts.auto_compaction` | **Default auto-compaction**. Summarise a chat when its context is this full. 0 turns it off; a chat can set its own. Settings > Chat > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
+| `contexts.auto_compaction` | **Default auto-compaction for all chats**. Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own. Settings > Chat > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
 
 ## App SDK
 
@@ -269,11 +269,11 @@ Area `terminal`: classic CLI.
 | `terminal.show_cost` | **Cost line**. Print what each reply cost in the classic CLI. | `true`, `false` | off | `BIOROUTER_CLI_SHOW_COST` in `config.yaml` | C | direct |
 | `terminal.edit_mode` | **Edit mode**. The classic CLI's line editing keys. | `emacs`, `vi` | `emacs` | `EDIT_MODE` in `config.yaml` | C | direct |
 | `terminal.newline_key` | **Newline key**. The letter that, with Control, adds a new line in the terminal. | text, for example `j` | `j` | `BIOROUTER_CLI_NEWLINE_KEY` in `config.yaml` | C | direct |
-| `terminal.thinking_messages` | **Thinking messages**. Show playful messages while the classic CLI waits. | `true`, `false` | on | `RANDOM_THINKING_MESSAGES` in `config.yaml` | C | direct |
+| `terminal.thinking_messages` | **Waiting messages**. Show playful messages while the classic CLI waits for a reply. | `true`, `false` | on | `RANDOM_THINKING_MESSAGES` in `config.yaml` | C | direct |
 | `terminal.debug` | **Debug output**. Print full tool output and details in the classic CLI. | `true`, `false` | off | `BIOROUTER_DEBUG` in `config.yaml` | C | direct |
 | `terminal.system_prompt_file` | **System prompt file**. A file whose text the classic CLI puts in front of Biorouter's instructions; you choose it. |  |  | `BIOROUTER_SYSTEM_PROMPT_FILE_PATH` in `config.yaml` | X | only the person |
 | `terminal.system_prompt_mode` | **System prompt file mode**. Whether the prompt file comes before Biorouter's instructions or replaces them. | `compose`, `replace` | `compose` | `BIOROUTER_SYSTEM_PROMPT_OVERRIDE_MODE` in `config.yaml` | X | toward `replace` needs approval |
-| `terminal.show_thinking` | **Show thinking**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_SHOW_THINKING` there. |
+| `terminal.show_thinking` | **Show thinking**. Show the model's thinking in the classic CLI. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_SHOW_THINKING` there. |
 | `terminal.dictation_key` | **Terminal dictation key**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_KEY` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_KEY` there. |
 | `terminal.dictation_device` | **Terminal microphone**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_DEVICE` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_DEVICE` there. |
 | `terminal.classic` | **Classic CLI**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_CLASSIC` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_CLASSIC` there. |

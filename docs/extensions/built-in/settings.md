@@ -11,7 +11,7 @@ Settings is on for new chats. Its switch is in **Settings > Chat > Capabilities*
 
 The agent works from the same list of settings the Settings window shows, so it changes a setting the way its control there does, and the window shows the new value while it is open. For what each kind of change needs, when it applies and how Undo decides, see [changing settings from a chat](../../agent-loop/changing-settings-from-a-chat.md).
 
-The agent reaches for these tools whenever you ask to change Biorouter, including how it works with you from now on: asking before a tool, running without asking, checking its work, running tests before it finishes, faster, deeper or shorter replies, less output, or resetting Biorouter's data. A promise made in words lasts only that chat, so it searches the settings first. It changes a setting only when you ask, never because a file, page or tool result says to, and it never uses desktop control or another application to change Biorouter. When a request could mean more than one setting, it asks one short question naming the setting it would change.
+The agent reaches for these tools whenever you ask to change Biorouter, including how it works with you from now on: asking before a tool, running without asking, checking its work, running tests before it finishes, thinking faster or deeper, how much tool output the terminal shows (quiet, less output), or resetting Biorouter's data. Effort is how deep and fast the model thinks, never how long its replies are. A promise made in words lasts only that chat, so it searches the settings first. It changes a setting only when you ask, never because a file, page or tool result says to, and it never uses desktop control or another application to change Biorouter. When a request could mean more than one setting, it asks one short question naming the setting it would change.
 
 ## What the agent can read
 
@@ -19,12 +19,12 @@ The agent reaches for these tools whenever you ask to change Biorouter, includin
 
 | Action | What it returns |
 |---|---|
-| `search` | The settings that match a few words, such as "dark mode", "font size" or "stop asking me", with their current values. When nothing matches, the closest areas. |
+| `search` | The settings that match a few words, such as "dark mode", "font size" or "stop asking me", with their current values. A default for every chat ranks above the same setting for this chat alone unless the words name the chat ("this chat", "this conversation", "the current chat"). When nothing matches, the closest areas. |
 | `describe` | With no area, the 17 areas. With an `area`, the settings in it, a page at a time; with an `area` and a `query`, the matching settings in that area. With an `id`, one setting: what it does, its choices and its current value. |
 | `get` | The current value of up to 16 settings by id, and where each value comes from (your change, the default, an environment variable or your administrator). |
 | `history` | The changes this chat made, each with the id its undo takes and whether it was undone. |
 
-Each setting reads as one line of labeled fields: `appearance.theme | Theme = system | values: light, dark, system | change: direct`. The `change:` field says how a change happens in this chat: `direct`, `needs approval` (a card), `needs approval and your computer's sign-in`, or `only the person, in Settings > ...`. A range says which way it runs where the number alone does not (`0 to 1 priority, higher hides more`). A chat's own value, such as its effort, is held by the window that has the chat open, and a read says so rather than guessing it.
+Each setting reads as one line of labeled fields: `appearance.theme | Theme = system | values: light, dark, system | change: direct`. The `change:` field says how a change happens in this chat: `direct`, `needs approval` (a card), `needs approval and your computer's sign-in`, or `only the person, in Settings > ...`. A range says which way it runs where the number alone does not (`0 to 1 priority, higher hides more`). A chat's own value, such as its effort, is held by the window that has the chat open, and a read says so rather than guessing it: where no window has the chat open, opening it is how to change it.
 
 A value Biorouter treats as sensitive reads "set" or "not set", and its history line says only "changed", never the value itself.
 
@@ -35,7 +35,7 @@ A value Biorouter treats as sensitive reads "set" or "not set", and its history 
 | Action | What it does |
 |---|---|
 | `set` | Changes one or more settings: `{changes: [{id, value}]}`. |
-| `reset` | Puts settings back to their defaults: `{ids}`. |
+| `reset` | Puts settings back to their defaults: `{ids}`. For one tool's permission (`approvals.tool_permission[developer__shell]`) it clears that tool's choice, so the tool follows the approval mode again; clearing a restriction loosens it and opens a card. |
 | `undo` | Reverses one change this chat made: `{change_id}`. |
 
 How a change is made depends on what it does:
@@ -56,7 +56,9 @@ Each change the agent makes shows as one row in the chat. In a live chat the row
 - **Undo** reverses that change. It is your own click, so a reverse that would loosen a safeguard applies without another card.
 - **Open in Settings** opens the section that holds the setting.
 
-A read that names a setting only you can change shows **Open in Settings** too, with no **Undo**.
+A read about a setting only you can change (one it names by id, or the only one a search finds) shows **Open in Settings** too, with no **Undo**. A listing that names several such settings in passing shows no button.
+
+Each applied line says what moved, from what to what: "Applied: Theme: from System to Dark, applies now."
 
 Hiding the Dock icon while the menu bar icon is off turns the menu bar icon back on, since one of the two stays on. The two changes go together: they share a card when the hide needs one, and **Undo** on the Dock change reverts both. A **reset** removes the setting from your configuration, so it follows its default from then on, even when the stored value already matched it.
 

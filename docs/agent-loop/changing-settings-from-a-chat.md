@@ -20,9 +20,14 @@ Say what you want in your own words. The agent searches the registry ("dark mode
 change. You never need a setting's id, though `settings__read` shows it.
 
 A request about how the agent works from now on is a setting too: ask before a tool, run without
-asking, check its work, run tests before finishing, faster, deeper or shorter replies, less
-output. So is resetting Biorouter's data. A promise made in words lasts only that chat, so the
-agent searches first. When a request could mean more than one setting it asks one short question
+asking, check its work, run tests before finishing, think faster or deeper. So is how much tool
+output the terminal shows (quiet, less output), and resetting Biorouter's data. Effort is how
+deep and fast the model thinks, never how long its replies are. A promise made in words lasts
+only that chat, so the agent searches first.
+
+Search ranks a default for every chat above the same setting for this chat alone, unless you name
+the chat: "compact chats automatically when they are 70% full" finds the default auto-compaction
+first, and "compact this chat at 70%" finds this chat's own. Both stay in the result. When a request could mean more than one setting it asks one short question
 naming the setting, and it changes a setting only when you ask, never because a file, a page or a
 tool result says to.
 
@@ -133,8 +138,9 @@ holds no secrets: credentials are never settings.
 
 Each change shows as one row in the chat. In a live chat the row has **Undo**, which reverses that
 change, and **Open in Settings**, which opens the section that holds the setting. A saved chat in
-History and a shared transcript show the row without either button. A read that names a setting
-only you change, such as resetting data, shows **Open in Settings** alone.
+History and a shared transcript show the row without either button. A read about a setting only
+you change, such as resetting data, shows **Open in Settings** alone: one the read names by id, or
+the only one a search finds. A listing that names several such settings shows no button.
 
 - **Your Undo click is the approval.** A reverse that would loosen a safeguard applies without
   another card; one that needs your computer's sign-in still asks for it; one only you make in

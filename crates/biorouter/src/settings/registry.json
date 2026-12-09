@@ -1976,9 +1976,20 @@
     {
       "id": "contexts.auto_compaction",
       "area": "contexts",
-      "label": "Default auto-compaction",
-      "help": "Summarise a chat when its context is this full. 0 turns it off; a chat can set its own.",
-      "words": ["compaction", "auto compact", "summarise when full", "summarize when full", "context full"],
+      "label": "Default auto-compaction for all chats",
+      "help": "Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own.",
+      "words": [
+        "compaction",
+        "auto compact",
+        "summarise when full",
+        "summarize when full",
+        "context full",
+        "compact chats",
+        "compact chats automatically",
+        "all chats",
+        "every chat",
+        "default compaction"
+      ],
       "type": {
         "kind": "percent",
         "min": 0.0,
@@ -2520,7 +2531,15 @@
       "area": "this_chat",
       "label": "Effort",
       "help": "How hard this chat's model thinks. Deep raises the output budget and the cost.",
-      "words": ["effort", "think harder", "reasoning", "faster", "quick", "deep thinking", "deeper", "shorter replies"],
+      "words": [
+        "effort",
+        "think harder",
+        "reasoning",
+        "faster",
+        "quick",
+        "deep thinking",
+        "deeper"
+      ],
       "type": {
         "kind": "enum",
         "values": [
@@ -2663,9 +2682,9 @@
     {
       "id": "terminal.thinking_messages",
       "area": "terminal",
-      "label": "Thinking messages",
-      "help": "Show playful messages while the classic CLI waits.",
-      "words": ["spinner messages", "thinking text"],
+      "label": "Waiting messages",
+      "help": "Show playful messages while the classic CLI waits for a reply.",
+      "words": ["spinner messages", "waiting text", "loading messages"],
       "type": {"kind": "bool", "on": "On", "off": "Off"},
       "default": true,
       "store": {"kind": "config", "key": "RANDOM_THINKING_MESSAGES"},
@@ -2734,8 +2753,8 @@
       "id": "terminal.show_thinking",
       "area": "terminal",
       "label": "Show thinking",
-      "help": "Read from the terminal's environment when it starts.",
-      "words": ["show thinking", "reasoning text"],
+      "help": "Show the model's thinking in the classic CLI. Read from the terminal's environment when it starts.",
+      "words": ["show thinking", "reasoning text", "model's thinking", "show the model's thinking"],
       "store": {"kind": "env", "key": "BIOROUTER_CLI_SHOW_THINKING"},
       "scope": "machine",
       "effect": "next_session",

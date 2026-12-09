@@ -1026,8 +1026,11 @@ impl SettingsHost {
             if reset {
                 value = entry.default.clone().unwrap_or(Value::Null);
             }
+            // A reset of one key of a keyed family clears that key, so the tool follows its
+            // mode again; the plan's tier decides whether that waits for a card (preview 5).
+            let clears_key = resetting && entry.is_keyed() && value.is_null();
             if let Some(value_type) = &entry.value_type {
-                if !value_type.accepts(&value) {
+                if !clears_key && !value_type.accepts(&value) {
                     let takes = values_text(entry)
                         .map(|values| format!(" It takes {values}."))
                         .unwrap_or_default();
@@ -1687,7 +1690,7 @@ impl SettingsHost {
                     "changed".to_string()
                 } else {
                     format!(
-                        "{} to {}",
+                        "from {} to {}",
                         shown_text(entry, &change.before),
                         shown_text(entry, &change.after)
                     )
@@ -1809,8 +1812,9 @@ fn applied_line(plan: &Planned<'_>, journal: &JournalEntry) -> String {
             shown_text(plan.entry, &journal.after)
         )
     } else {
+        // "from X to Y": a bare "not set to Ask before" read as a refusal (preview 5).
         format!(
-            "{} to {}",
+            "from {} to {}",
             shown_text(plan.entry, &journal.before),
             shown_text(plan.entry, &journal.after)
         )

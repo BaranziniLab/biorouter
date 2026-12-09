@@ -8,6 +8,7 @@
  * id that fails that check. A `settings__read` row offers only Open in Settings, for a setting
  * only the person changes; it never offers Undo.
  */
+import { modelsPageRedirect, resolveSettingsDeepLink } from '../settingsSections';
 
 /** The key the item's JSON is under (`TOOL_ROW_ITEM` in `settings_extension.rs`). */
 export const SETTINGS_TOOL_ROW_ITEM = 'settings_row';
@@ -40,7 +41,16 @@ export type SettingsToolRow = {
 };
 
 const CHANGE_ID = /^c[0-9a-f]{32}$/;
-const SECTION = /^[a-z0-9_-]{1,64}$/;
+
+/**
+ * Whether `section` is a key Open in Settings can land on: one Settings resolves, or one the
+ * Settings route sends on to the Models page. The keys are the registry's `ui.section` values,
+ * camelCase among them (`appDangerZone`, `defaultModel`); a pattern of lowercase letters dropped
+ * those, and the row drew no button (preview 5).
+ */
+export function isSettingsRowSection(section: string): boolean {
+  return resolveSettingsDeepLink(section) !== null || modelsPageRedirect(section) !== null;
+}
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -85,7 +95,7 @@ export function settingsRowOf(content: unknown): SettingsToolRow | null {
       label,
       before: bounded(change.before) ?? '',
       after: bounded(change.after) ?? '',
-      section: section && SECTION.test(section) ? section : null,
+      section: section && isSettingsRowSection(section) ? section : null,
     });
   }
   const sections: SettingsRowSection[] = [];
@@ -93,7 +103,7 @@ export function settingsRowOf(content: unknown): SettingsToolRow | null {
     const entry = recordOf(raw);
     const section = bounded(entry?.section, 64);
     const label = bounded(entry?.label);
-    if (section && label && SECTION.test(section)) sections.push({ label, section });
+    if (section && label && isSettingsRowSection(section)) sections.push({ label, section });
   }
   return { changes, sections };
 }

@@ -68,7 +68,8 @@ pub fn unread_text(entry: &Entry, source: Source) -> String {
         Source::NoWindow => "no Biorouter window reported it in the last minute".into(),
         Source::DesktopApp => super::policy::DESKTOP_APP_SETTING.into(),
         Source::ChatWindow => format!(
-            "held by the window that has this chat open; open this chat to change its {}",
+            "held by the window that has this chat open; if no window has it open, open this \
+             chat to change its {}",
             entry.label.to_lowercase()
         ),
         _ => "not read in this process".into(),

@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
-use super::registry::{registry, Area, Entry, Movement, Tier, PAGE_SIZE};
+use super::registry::{registry, Area, Entry, Movement, Scope, Tier, PAGE_SIZE};
 use super::render::{
     approval_text, describe_area, describe_entry, describe_root, get, line, search_answer,
     unknown_id,
@@ -121,8 +121,8 @@ fn a_chats_window_value_says_where_it_is_held() {
     let read = super::render::get(registry, &["this_chat.effort"], &|_| held.clone());
     assert_eq!(
         read,
-        "this_chat.effort: held by the window that has this chat open; open this chat to change \
-         its effort"
+        "this_chat.effort: held by the window that has this chat open; if no window has it open, \
+         open this chat to change its effort"
     );
     assert!(!line(registry, effort, &held).contains(" = "));
 }
@@ -675,7 +675,7 @@ const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
     ("dictation.key", "fn"),
 ];
 
-/// `settings_search_paraphrases`: fifty phrases a person might use, written by hand, each with
+/// `settings_search_paraphrases`: fifty-six phrases a person might use, written by hand, each with
 /// the setting it should find in its top 3 (`settings_search_paraphrases.json`). Search is
 /// lexical, so a miss is fixed by a `words` entry or by the phrase, never by the ranker.
 #[test]
@@ -687,7 +687,7 @@ fn settings_search_paraphrases() {
     }
     let phrases: Vec<Phrase> =
         serde_json::from_str(include_str!("settings_search_paraphrases.json")).unwrap();
-    assert_eq!(phrases.len(), 50);
+    assert_eq!(phrases.len(), 56);
     let registry = registry();
     let mut misses = Vec::new();
     for Phrase { phrase, in_top_3 } in &phrases {
@@ -730,7 +730,6 @@ fn how_the_assistant_works_is_found_by_search() {
         ("run tests before finishing", "safety.done_gate"),
         ("faster replies", "this_chat.effort"),
         ("deeper thinking", "this_chat.effort"),
-        ("shorter replies", "this_chat.effort"),
         ("reset biorouter data", "elsewhere.reset_data"),
     ] {
         let hits = top(phrase, 3);
@@ -759,7 +758,145 @@ fn how_the_assistant_works_is_found_by_search() {
             misses.push(format!("the streaming switch's words name `{word}`"));
         }
     }
+    // Effort is how deep and fast the model thinks, never how much it says: "Quiet mode,
+    // please." searched with the instructions' own words beside it and changed this chat's
+    // effort (preview 5, strong E28).
+    let effort = registry.entry("this_chat.effort").expect("effort");
+    for phrase in [
+        "quiet mode",
+        "quiet mode shorter replies verbosity",
+        "less output",
+        "shorter replies",
+    ] {
+        let hits = top(phrase, 3);
+        if hits.contains(&effort.id) {
+            misses.push(format!("`{phrase}` finds this chat's effort: {hits:?}"));
+        }
+    }
+    // Not "replies" either: "faster replies" as a word found effort for "shorter replies".
+    for word in ["quiet", "output", "shorter", "replies"] {
+        if effort.words.iter().any(|said| said.contains(word)) {
+            misses.push(format!("effort's words name `{word}`"));
+        }
+    }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// The scope tiebreak (preview 5, E06): "Compact chats automatically when they are 70% full"
+/// wrote this chat's auto-compaction. Without words naming this chat the machine default ranks
+/// above this chat's own value; with them, this chat's value ranks above the default. Both stay
+/// in the result.
+#[test]
+fn a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat() {
+    let registry = registry();
+    let order = |phrase: &str| -> Vec<String> {
+        search(registry, phrase, &[])
+            .hits
+            .iter()
+            .map(|hit| hit.address())
+            .collect()
+    };
+    let position = |hits: &[String], id: &str| hits.iter().position(|hit| hit == id);
+    let mut misses = Vec::new();
+    for (phrase, first, then) in [
+        (
+            "Compact chats automatically when they are 70% full",
+            "contexts.auto_compaction",
+            "this_chat.auto_compaction",
+        ),
+        (
+            "auto compaction",
+            "contexts.auto_compaction",
+            "this_chat.auto_compaction",
+        ),
+        (
+            "chat limit",
+            "usage.chat_default_limit",
+            "this_chat.usage_limit",
+        ),
+        (
+            "compact this chat automatically when it is 70% full",
+            "this_chat.auto_compaction",
+            "contexts.auto_compaction",
+        ),
+        (
+            "auto compaction for this conversation",
+            "this_chat.auto_compaction",
+            "contexts.auto_compaction",
+        ),
+        (
+            "auto compaction in the current chat",
+            "this_chat.auto_compaction",
+            "contexts.auto_compaction",
+        ),
+        (
+            "limit this chat",
+            "this_chat.usage_limit",
+            "usage.chat_default_limit",
+        ),
+    ] {
+        let hits = order(phrase);
+        match (position(&hits, first), position(&hits, then)) {
+            (Some(ahead), Some(behind)) if ahead < behind => {}
+            (Some(_), None) => {}
+            _ => misses.push(format!(
+                "`{phrase}` does not rank {first} above {then}: {hits:?}"
+            )),
+        }
+    }
+    // Every `this_chat` entry is paired with the default every chat starts from, or listed as
+    // having none, and each default is a machine setting.
+    for entry in registry
+        .settings
+        .iter()
+        .filter(|entry| entry.area == Area::ThisChat)
+    {
+        let paired = super::search::CHAT_DEFAULTS
+            .iter()
+            .filter(|(chat, _)| *chat == entry.id)
+            .count();
+        let alone = super::search::CHAT_ONLY.contains(&entry.id.as_str());
+        if paired + usize::from(alone) != 1 {
+            misses.push(format!(
+                "{} is not listed once in CHAT_DEFAULTS or CHAT_ONLY",
+                entry.id
+            ));
+        }
+    }
+    for (chat, default) in super::search::CHAT_DEFAULTS {
+        let chat = registry.entry(chat).expect("a listed chat setting");
+        let default = registry.entry(default).expect("a listed default");
+        if chat.area != Area::ThisChat || default.scope != Scope::Machine {
+            misses.push(format!(
+                "{} and {} are not a chat value and its default",
+                chat.id, default.id
+            ));
+        }
+    }
+    assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+/// Waiting messages are the classic CLI's playful lines while it waits, not the model's
+/// thinking: "show the model's thinking" finds the CLI's Show thinking first, and the waiting
+/// messages carry no word about thinking (preview 5).
+#[test]
+fn the_models_thinking_is_not_the_waiting_messages() {
+    let registry = registry();
+    let hits: Vec<String> = search(registry, "show the model's thinking", &[])
+        .hits
+        .iter()
+        .map(|hit| hit.address())
+        .collect();
+    assert_eq!(
+        hits.first().map(String::as_str),
+        Some("terminal.show_thinking"),
+        "{hits:?}"
+    );
+    let waiting = registry
+        .entry("terminal.thinking_messages")
+        .expect("waiting messages");
+    assert!(!waiting.label.to_lowercase().contains("thinking"));
+    assert!(waiting.words.iter().all(|word| !word.contains("thinking")));
 }
 
 fn value_type(id: &str) -> &'static super::registry::ValueType {

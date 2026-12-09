@@ -614,7 +614,7 @@ async fn a_persons_chat_reads_and_changes_through_the_host() {
         assert_eq!(reset.is_error, Some(false), "{}", text_of(&reset));
         // A reset removes the key, so the theme follows its default (L8).
         assert!(
-            text_of(&reset).contains("Terminal theme: Light to ANSI"),
+            text_of(&reset).contains("Terminal theme: from Light to ANSI"),
             "{}",
             text_of(&reset)
         );
@@ -862,6 +862,79 @@ async fn a_read_of_a_person_only_setting_offers_open_in_settings() {
     .await;
 }
 
+/// A listing names its person-only settings in passing: the row offers Open in Settings only
+/// for the ones the read was about (preview 5). An area listing several carries no row; a query
+/// that is one id, and a get naming two, carry those (a search's best hit is
+/// `a_read_of_a_person_only_setting_offers_open_in_settings`).
+#[tokio::test]
+async fn a_listing_of_person_only_settings_offers_open_in_settings_for_none() {
+    let fx = host_fixture(true);
+    let (_dir, _manager, session, client) = persons_chat().await;
+    host::with_host_for_tests(Some(fx.host.clone()), async {
+        let row_of = |result: &CallToolResult| -> Option<Value> {
+            result.content.iter().find_map(|content| {
+                let text = content.as_text()?;
+                let parsed: Value = serde_json::from_str(&text.text).ok()?;
+                parsed.get(TOOL_ROW_ITEM).cloned()
+            })
+        };
+        let sections = |row: &Value| -> Vec<Value> {
+            row["sections"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|named| named["section"].clone())
+                .collect()
+        };
+        let reset_data = section_of(registry().entry("elsewhere.reset_data").unwrap()).unwrap();
+        let reset_provider =
+            section_of(registry().entry("elsewhere.reset_provider").unwrap()).unwrap();
+
+        let area = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "describe",
+            json!({"area": "general"}),
+        )
+        .await;
+        let text = text_of(&area);
+        assert!(
+            text.matches("only the person").count() >= 2,
+            "the listing names several person-only settings: {text}"
+        );
+        assert!(row_of(&area).is_none(), "{text}");
+
+        let exact = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "search",
+            json!({"query": "elsewhere.reset_data"}),
+        )
+        .await;
+        let row = row_of(&exact).expect("a row for the setting the query names");
+        assert_eq!(sections(&row), vec![json!(reset_data)], "{row}");
+
+        let got = call(
+            &client,
+            &session,
+            READ_TOOL,
+            "get",
+            json!({"ids": ["elsewhere.reset_data", "elsewhere.reset_provider"]}),
+        )
+        .await;
+        let row = row_of(&got).expect("a row for the settings a get names");
+        let got_sections = sections(&row);
+        assert!(
+            got_sections.contains(&json!(reset_data))
+                && got_sections.contains(&json!(reset_provider)),
+            "{row}"
+        );
+    })
+    .await;
+}
+
 /// M1: the instructions reach the requests that are settings though they do not sound like it
 /// (how the assistant works from now on, and resetting data), say a promise in words lasts only
 /// the chat, rule out desktop control and applications, and keep a change to the person's own
@@ -874,7 +947,8 @@ fn the_instructions_reach_how_the_assistant_works_and_resetting_data() {
         "run without asking",
         "check your work",
         "run tests before finishing",
-        "less output",
+        "faster or deeper thinking",
+        "how much tool output the CLI shows (quiet, less output)",
         "reset Biorouter's data",
         "a promise in words lasts only this chat",
         "desktop control or an application",
@@ -886,6 +960,13 @@ fn the_instructions_reach_how_the_assistant_works_and_resetting_data() {
             "the instructions lack `{phrase}`"
         );
     }
+    // Effort is how deep and fast the model thinks; quiet and less output are the CLI's tool
+    // output. Listed side by side, "Quiet mode, please." changed this chat's effort (preview 5,
+    // strong E28), so no reply length sits beside them.
+    assert!(
+        !INSTRUCTIONS.contains("shorter replies"),
+        "the instructions offer shorter replies, which no setting makes"
+    );
 }
 
 /// With no host the chat's call changes nothing and says where settings are changed; outside a

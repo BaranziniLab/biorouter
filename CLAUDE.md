@@ -2517,7 +2517,14 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   menu bar and Dock pair from both going off), so a raw store write would leave open windows
   drawing the old value. Appliers never broadcast: every window receives the delta and applies it
   itself. `a_delta_no_window_owns_is_refused_unpublished` keeps the channel to window-owned
-  entries.
+  entries. A window that answers `already` for a main-owned value still re-reads its own
+  Settings rows, because another window's write through main is why it already holds it.
+- **Search ranks the default for every chat above this chat's own value** unless the query
+  names the chat ("this chat", "this conversation", "current chat"; `settings/search.rs`
+  `lift`, over the pairs in `CHAT_DEFAULTS`). With the chat named, this chat's value ranks
+  first. Nothing is removed. A new `this_chat` entry goes in `CHAT_DEFAULTS` or `CHAT_ONLY`, or
+  `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat` fails. Effort is
+  thinking depth and speed only; quiet and less output are `terminal.tool_output`.
 - ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
   person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
   carries no value at all (a window re-reads it), so nothing secret rides the catalog feed

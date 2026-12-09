@@ -1,4 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ undoSettingChange: vi.fn() }));
@@ -15,11 +18,19 @@ vi.mock('../../../toasts', async (importOriginal) => ({
 import { SETTINGS_ROW_COPY, SettingsToolRowActions } from './SettingsToolRowActions';
 import {
   isSettingsRowItem,
+  isSettingsRowSection,
   settingsRowOf,
   settingsRowSection,
   settingsSectionHash,
   settingsToolRowFrom,
 } from './settingsToolRow';
+import { resolveSettingsDeepLink, SETTINGS_SECTION_IDS } from '../settingsSections';
+import { SETTINGS_REGISTRY, SETTINGS_SECTION_PATHS } from '../../../settings/registry.generated';
+
+const REGISTRY_JSON = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../../../crates/biorouter/src/settings/registry.json'
+);
 
 const CHANGE = 'c0123456789abcdef0123456789abcdef';
 const OTHER = 'cfedcba9876543210fedcba9876543210';
@@ -111,6 +122,73 @@ describe('the settings tool row item', () => {
     expect(row?.changes.map((change) => change.changeId)).toEqual([OTHER]);
     expect(row?.changes[0].section).toBeNull();
     expect(row?.sections).toEqual([]);
+  });
+});
+
+describe('the sections a settings tool row opens', () => {
+  // Preview 5: `appDangerZone`, `appSdk` and `defaultModel` failed a lowercase pattern, so a row
+  // for Reset data drew no Open in Settings.
+  it.each(['appDangerZone', 'appSdk', 'defaultModel', 'modelsDangerZone', 'localModels'])(
+    'keeps the camelCase key %s from a change and from a section',
+    (section) => {
+      const row = settingsRowOf(
+        item({
+          changes: [{ ...ONE_CHANGE.changes[0], section }],
+          sections: [{ label: 'Named', section }],
+        })
+      );
+      expect(row?.changes[0].section).toBe(section);
+      expect(row?.sections).toEqual([{ label: 'Named', section }]);
+    }
+  );
+
+  it('opens Settings > App > Danger zone for Reset data', () => {
+    const resetData = {
+      changes: [],
+      sections: [{ label: 'Reset data', section: 'appDangerZone' }],
+    };
+    const row = settingsToolRowFrom('settings__read', [item(resetData)])!;
+    expect(row).toEqual(resetData);
+    render(<SettingsToolRowActions row={row} sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: SETTINGS_ROW_COPY.open }));
+    expect(window.location.hash).toBe('#/settings?section=appDangerZone');
+    expect(resolveSettingsDeepLink('appDangerZone')).toEqual({
+      tab: 'app',
+      sectionId: SETTINGS_SECTION_IDS.appDangerZone,
+    });
+  });
+
+  it('opens the first section of a change that names only a camelCase one', () => {
+    const row = settingsRowOf(
+      item({ changes: [{ ...ONE_CHANGE.changes[0], section: 'appSdk' }], sections: [] })
+    )!;
+    render(<SettingsToolRowActions row={row} sessionId="s1" />);
+    fireEvent.click(screen.getByRole('button', { name: SETTINGS_ROW_COPY.open }));
+    expect(window.location.hash).toBe('#/settings?section=appSdk');
+  });
+
+  it('accepts every section the settings registry names, in registry.json and generated', () => {
+    const json = JSON.parse(readFileSync(REGISTRY_JSON, 'utf8')) as {
+      sections: Record<string, string>;
+      settings: { id: string; ui?: { section?: string } }[];
+    };
+    const named = new Set<string>([
+      ...Object.keys(json.sections),
+      ...json.settings.flatMap((entry) => (entry.ui?.section ? [entry.ui.section] : [])),
+      ...Object.keys(SETTINGS_SECTION_PATHS),
+      ...Object.values(SETTINGS_REGISTRY).flatMap((entry) =>
+        'section' in entry && entry.section ? [entry.section] : []
+      ),
+    ]);
+    expect(named.size).toBeGreaterThan(20);
+    const refused = [...named].filter((section) => !isSettingsRowSection(section));
+    expect(refused).toEqual([]);
+  });
+
+  it('refuses a key Settings does not know', () => {
+    for (const section of ['../../etc', 'javascript:alert(1)', 'nosuchsection', '__proto__']) {
+      expect(isSettingsRowSection(section)).toBe(false);
+    }
   });
 });
 

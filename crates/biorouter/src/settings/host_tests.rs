@@ -120,7 +120,7 @@ async fn a_direct_change_applies_and_is_announced_once() {
     assert!(
         outcome
             .text
-            .starts_with("Applied: Max turns: 0 (unlimited) to 40"),
+            .starts_with("Applied: Max turns: from 0 (unlimited) to 40"),
         "{}",
         outcome.text
     );
@@ -415,7 +415,7 @@ async fn history_is_the_calling_chats_own() {
         .await;
     let history = fx.host.history(&mine);
     assert!(
-        history.contains("Max turns: 0 (unlimited) to 40"),
+        history.contains("Max turns: from 0 (unlimited) to 40"),
         "{history}"
     );
     // Not "30" alone: a change id is hex and may hold those digits.
@@ -482,6 +482,73 @@ async fn a_tool_permission_loosening_waits_for_the_card() {
         answer_card(&chat, true),
     );
     assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+}
+
+/// A reset of one tool's permission clears that key, so the tool follows its approval mode
+/// again (preview 5: the reset answered "That is not a value Tool permission takes"). Clearing a
+/// restriction loosens and waits for the card; clearing an Always allow tightens and applies.
+#[tokio::test]
+async fn a_reset_of_one_tools_permission_clears_it_at_the_plans_tier() {
+    let fx = fixture();
+    fx.config.set_param("BIOROUTER_MODE", "approve").unwrap();
+    let chat = session();
+    let address = "approvals.tool_permission[developer__shell]";
+    let outcome = fx
+        .host
+        .set(&chat, &[ask(address, json!("never_allow"))], NONE, None)
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+
+    let clear = [ask(address, Value::Null)];
+    let (outcome, ()) = tokio::join!(
+        fx.host.reset(&chat, &clear, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome
+            .text
+            .contains("Tool permission (developer__shell): from Never allow to not set"),
+        "{}",
+        outcome.text
+    );
+    let entry = registry().entry("approvals.tool_permission").unwrap();
+    assert_eq!(
+        fx.host
+            .read(&chat, entry, Some("developer__shell"))
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    let journaled = fx.journal.entries();
+    let last = journaled.last().unwrap();
+    assert_eq!((last.tier, last.after.clone()), (Tier::Card, Value::Null));
+
+    // Always allow, then a reset: back to asking first in Manual mode, with no card.
+    let allow = [ask(address, json!("always_allow"))];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &allow, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        fx.host.reset(&chat, &clear, NONE, None),
+    )
+    .await
+    .expect("a tightening reset needs no card");
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(fx.journal.entries().last().unwrap().tier, Tier::Direct);
+
+    // `set` to null still names the values the family takes.
+    let outcome = fx.host.set(&chat, &clear, NONE, None).await;
+    assert!(
+        outcome
+            .text
+            .starts_with("That is not a value Tool permission takes."),
+        "{}",
+        outcome.text
+    );
 }
 
 /// A level the store cannot hold is refused before any tier: no card is parked, nothing is
@@ -800,7 +867,7 @@ async fn a_chats_usage_limit_is_read_whole_and_undone_exactly() {
         answer_card(&chat, true),
     );
     assert!(
-        outcome.text.contains("unlimited to the default"),
+        outcome.text.contains("from unlimited to the default"),
         "{}",
         outcome.text
     );
@@ -979,7 +1046,9 @@ async fn a_window_change_is_journaled_with_the_windows_before() {
     assert_eq!(seen[0].0.change_id.as_ref(), Some(&change.change_id));
     assert_eq!(seen[0].0.expected_before, None);
     assert!(
-        outcome.text.starts_with("Applied: Theme: System to Dark"),
+        outcome
+            .text
+            .starts_with("Applied: Theme: from System to Dark"),
         "{}",
         outcome.text
     );
@@ -1440,7 +1509,7 @@ async fn a_value_written_as_words_is_stored_as_the_value_it_names() {
         40
     );
     assert!(
-        outcome.text.contains("Edit mode: Emacs to Vi"),
+        outcome.text.contains("Edit mode: from Emacs to Vi"),
         "{}",
         outcome.text
     );
@@ -1482,7 +1551,7 @@ async fn the_sandbox_says_now_when_tightened() {
     assert!(
         outcome
             .text
-            .contains("Shell sandbox: Off to Strict, applies now."),
+            .contains("Shell sandbox: from Off to Strict, applies now."),
         "{}",
         outcome.text
     );
@@ -1496,7 +1565,7 @@ async fn the_sandbox_says_now_when_tightened() {
     assert!(
         outcome
             .text
-            .contains("Shell sandbox: Strict to Off, applies after a restart."),
+            .contains("Shell sandbox: from Strict to Off, applies after a restart."),
         "{}",
         outcome.text
     );
@@ -1549,7 +1618,7 @@ async fn a_reset_removes_the_key() {
     assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
     assert_eq!(outcome.applied[0].after, json!("ansi"));
     assert!(
-        outcome.text.contains("Terminal theme: Light to ANSI"),
+        outcome.text.contains("Terminal theme: from Light to ANSI"),
         "{}",
         outcome.text
     );
@@ -1730,21 +1799,27 @@ async fn one_of_the_menu_bar_and_the_dock_stays_on() {
     assert!(
         outcome
             .text
-            .contains("Show in Dock: on to off, applies now."),
+            .contains("Show in Dock: from on to off, applies now."),
         "{}",
         outcome.text
     );
     assert!(
         outcome.text.contains(
-            "Show in menu bar: off to on (turned back on: one of Show in menu bar and Show in \
+            "Show in menu bar: from off to on (turned back on: one of Show in menu bar and Show in \
              Dock stays on), applies now."
         ),
         "{}",
         outcome.text
     );
     let history = fx.host.history(&chat);
-    assert!(history.contains("Show in Dock: on to off"), "{history}");
-    assert!(history.contains("Show in menu bar: off to on"), "{history}");
+    assert!(
+        history.contains("Show in Dock: from on to off"),
+        "{history}"
+    );
+    assert!(
+        history.contains("Show in menu bar: from off to on"),
+        "{history}"
+    );
 
     // Both at once: neither moves.
     windows.accept(off_and_on()).unwrap();
