@@ -10,7 +10,7 @@
 
 use std::cmp::Reverse;
 
-use crate::catalog_search::{rank, term_matches, written_in, Weight};
+use crate::catalog_search::{rank, term_matches, written_in, CatalogSearchHit, Weight};
 
 use super::registry::{Area, Entry, Registry};
 
@@ -177,12 +177,16 @@ const HIDES_NOTHING: &[(&str, &[&str])] = &[
 /// tool approval" listed `webdocuments__docx_tool` beside the shell (preview 7, strong E04).
 const GENERIC_KEY_WORDS: &[&str] = &["tool", "tools"];
 
+/// How well a query names one tool, best highest: the summed term strength, then how few of the
+/// tool's words went unnamed ([`key_score`]).
+type KeyScore = (u32, Reverse<usize>);
+
 /// How well the `terms` the ranker matched on a keyed row name its tool `key`: for each term, 3
 /// where it is one of the key's words and 2 where it starts one, summed, then how few of the
 /// key's words went unmatched, so "shell" ranks `developer__shell` above `developer__shell_kill`.
 /// `None` when only a generic word named it. A term inside a word or a plural never names a
 /// tool, as before keys were ranked: "members" is not `memory__remember_memory`.
-fn key_score(key: &str, terms: &[String]) -> Option<(u32, Reverse<usize>)> {
+fn key_score(key: &str, terms: &[String]) -> Option<KeyScore> {
     let words = split_words(key);
     let mut strength = 0;
     let mut named = vec![false; words.len()];
@@ -325,44 +329,7 @@ pub fn search_in<'a>(
             !advanced,
         ))
     });
-    let mut found: Vec<Hit<'a>> = Vec::new();
-    // The keys each family matched, with how well (`key_score`), sorted best first below.
-    let mut scored: Vec<Vec<(String, (u32, Reverse<usize>))>> = Vec::new();
-    for hit in ranked {
-        let row = hit.entry;
-        // A keyed row counts only when a term the ranker matched names its tool by more than a
-        // generic word; otherwise the family row stands.
-        let key = match &row.key {
-            Some(key) => match key_score(key, &hit.matched_terms) {
-                Some(score) => Some((key.clone(), score)),
-                None => continue,
-            },
-            None => None,
-        };
-        // A family is one hit, at its best row, naming every key that matched.
-        if let Some(at) = found
-            .iter()
-            .position(|existing| existing.entry.id == row.entry.id)
-        {
-            if let Some((key, score)) = key {
-                if !scored[at].iter().any(|(seen, _)| *seen == key) {
-                    scored[at].push((key, score));
-                }
-            }
-            continue;
-        }
-        found.push(Hit {
-            entry: row.entry,
-            keys: Vec::new(),
-            value: named_value(row.entry, &terms, query),
-        });
-        scored.push(key.into_iter().collect());
-    }
-    for (hit, mut keys) in found.iter_mut().zip(scored) {
-        // Stable: equal scores keep the ranker's order, which is the chat's tool order.
-        keys.sort_by_key(|(_, score)| Reverse(*score));
-        hit.keys = keys.into_iter().map(|(key, _)| key).collect();
-    }
+    let mut found = one_hit_per_family(ranked, &terms, query);
     lead_every_tool(&mut found, &said);
     lift(&mut found, names_this_chat(query));
     order_mode_only(&mut found, approval_mode, &said);
@@ -443,6 +410,53 @@ fn lead_every_tool(found: &mut Vec<Hit<'_>>, said: &[String]) {
         let mode = found.remove(at);
         found.insert(0, mode);
     }
+}
+
+/// One hit per setting, in the ranked rows' order. A keyed family is one hit, at its best row,
+/// naming every tool a row of it matched, best first ([`key_score`]); a keyed row counts only
+/// when a term the ranker matched names its tool by more than a generic word, and otherwise the
+/// family row stands.
+fn one_hit_per_family<'a>(
+    ranked: Vec<CatalogSearchHit<'_, Row<'a>>>,
+    terms: &[String],
+    query: &str,
+) -> Vec<Hit<'a>> {
+    let mut found: Vec<Hit<'a>> = Vec::new();
+    // The keys each family matched, with how well, sorted best first below.
+    let mut scored: Vec<Vec<(String, KeyScore)>> = Vec::new();
+    for hit in ranked {
+        let row = hit.entry;
+        let key = match &row.key {
+            Some(key) => match key_score(key, &hit.matched_terms) {
+                Some(score) => Some((key.clone(), score)),
+                None => continue,
+            },
+            None => None,
+        };
+        if let Some(at) = found
+            .iter()
+            .position(|existing| existing.entry.id == row.entry.id)
+        {
+            if let Some((key, score)) = key {
+                if !scored[at].iter().any(|(seen, _)| *seen == key) {
+                    scored[at].push((key, score));
+                }
+            }
+            continue;
+        }
+        found.push(Hit {
+            entry: row.entry,
+            keys: Vec::new(),
+            value: named_value(row.entry, terms, query),
+        });
+        scored.push(key.into_iter().collect());
+    }
+    for (hit, mut keys) in found.iter_mut().zip(scored) {
+        // Stable: equal scores keep the ranker's order, which is the chat's tool order.
+        keys.sort_by_key(|(_, score)| Reverse(*score));
+        hit.keys = keys.into_iter().map(|(key, _)| key).collect();
+    }
+    found
 }
 
 /// Outside its mode, list a [`MODE_ONLY`] family just below the family every gating mode reads,
