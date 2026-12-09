@@ -2542,9 +2542,10 @@ fn the_instruction_file_names_take_effect_at_the_next_turn() {
     assert_eq!(entry.effect, Effect::NextTurn);
 }
 
-/// The spellings a values text names (`light, dark, system`; `on, off`; `0 to 1000 calls,
-/// 0 off`; `{"dollars": 200} or {"tokens": 500000}, "unlimited", or none`), read back out of
-/// the text itself, so a text that names a spelling the type refuses cannot ship.
+/// The spellings a values text names (`light, dark, system`; `on, off`; `on, off (off hides
+/// nothing)`; `0 to 1000 calls, 0 off`; `{"dollars": 200} or {"tokens": 500000}, "unlimited",
+/// or none`), read back out of the text itself, so a text that names a spelling the type
+/// refuses cannot ship.
 fn spellings_named_by(value_type: &ValueType, text: &str) -> Vec<Value> {
     let words = |list: &str| -> Vec<Value> {
         list.split(", ")
@@ -2552,6 +2553,14 @@ fn spellings_named_by(value_type: &ValueType, text: &str) -> Vec<Value> {
             .collect()
     };
     match value_type {
+        // What a switch's value does that its name does not say is said last, in parentheses,
+        // and names no value.
+        ValueType::Bool {
+            note: Some(note), ..
+        } => words(
+            text.strip_suffix(&format!(" ({note})"))
+                .expect("the note is said last"),
+        ),
         ValueType::Enum { .. } | ValueType::Bool { .. } => words(text),
         ValueType::Keyed { .. } => words(text.strip_prefix("per key: ").unwrap_or(text)),
         ValueType::Int { .. } | ValueType::Number { .. } | ValueType::Percent { .. } => {
@@ -2640,7 +2649,7 @@ pub(crate) fn spelling_pairs(entry: &Entry) -> Vec<(Value, Value)> {
         return Vec::new();
     };
     match value_type {
-        ValueType::Bool { on, off } => {
+        ValueType::Bool { on, off, .. } => {
             let (on_words, off_words) = switch_words(on, off);
             on_words
                 .into_iter()
@@ -2735,7 +2744,7 @@ fn every_spelling_names_one_value() {
     let mut ambiguous = Vec::new();
     for entry in &registry().settings {
         match entry.value_type.as_ref() {
-            Some(ValueType::Bool { on, off }) => {
+            Some(ValueType::Bool { on, off, .. }) => {
                 let (on_words, off_words) = switch_words(on, off);
                 for word in &on_words {
                     if off_words.contains(word) {

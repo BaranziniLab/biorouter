@@ -197,6 +197,31 @@ async fn a_bad_call_changes_nothing() {
     assert!(fx.journal.entries().is_empty());
 }
 
+/// A keyed family asked for with no key is refused, and the refusal names the approval mode
+/// for every tool at once: "Stop asking me before every tool" never reached it (preview 6, E11
+/// and E18).
+#[tokio::test]
+async fn a_family_with_no_key_names_the_mode_for_every_tool() {
+    let fx = fixture();
+    let chat = session();
+    for id in ["approvals.tool_permission", "approvals.smart_permission"] {
+        let outcome = fx
+            .host
+            .set(&chat, &[ask(id, json!("always_allow"))], NONE, None)
+            .await;
+        assert!(outcome.applied.is_empty(), "{id}");
+        assert!(
+            outcome.text.contains("one tool at a time")
+                && outcome
+                    .text
+                    .contains("For every tool at once, set approvals.mode."),
+            "{id}: {}",
+            outcome.text
+        );
+    }
+    assert!(fx.journal.entries().is_empty());
+}
+
 /// A mixed call applies the direct change, waits on one card for the rest, and a denied card
 /// leaves the direct change applied and says which did not.
 #[tokio::test]

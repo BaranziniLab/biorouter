@@ -21,15 +21,23 @@ change. You never need a setting's id, though `settings__read` shows it.
 
 A request about how the agent works from now on is a setting too: ask before a tool, run without
 asking, check its work, run tests before finishing, think faster or deeper. So is how much tool
-output the terminal shows (quiet, less output), and resetting Biorouter's data. Effort is how
+output the terminal shows (less output), and resetting Biorouter's data. Effort is how
 deep and fast the model thinks, never how long its replies are. A promise made in words lasts
 only that chat, so the agent searches first.
 
 Search ranks a default for every chat above the same setting for this chat alone, unless you name
 the chat: "compact chats automatically when they are 70% full" finds the default auto-compaction
-first, and "compact this chat at 70%" finds this chat's own. Both stay in the result. When a request could mean more than one setting it asks one short question
-naming the setting, and it changes a setting only when you ask, never because a file, a page or a
-tool result says to.
+first, and "compact this chat at 70%" finds this chat's own. Both stay in the result, above the
+advanced compaction settings. A search shows eight settings; when more match, a last line says how
+many more and which `describe {area}` lists them, and words that are only an area's name
+("terminal") list that area. A setting kept per tool is one line naming the tools that matched,
+and words about every tool ("stop asking me before every tool") find the approval mode first, which
+is also what a change to a tool's permission with no tool named points to. A request for less
+output never finds the tool streaming switch, whose off value hides nothing.
+
+When a request names no setting or place ("Quiet mode, please.") the agent asks one short question
+naming the setting before any change, and it changes a setting only when you ask, never because a
+file, a page or a tool result says to.
 
 A change made by asking is decided by Biorouter, not by the model: the model asks, and the
 registry's rule for that setting decides whether the change applies at once, waits for you, or
@@ -139,8 +147,9 @@ holds no secrets: credentials are never settings.
 Each change shows as one row in the chat. In a live chat the row has **Undo**, which reverses that
 change, and **Open in Settings**, which opens the section that holds the setting. A saved chat in
 History and a shared transcript show the row without either button. A read about a setting only
-you change, such as resetting data, shows **Open in Settings** alone: one the read names by id, or
-the only one a search finds. A listing that names several such settings shows no button.
+you change, such as resetting data, shows **Open in Settings** alone: one the read names by id, a
+search's best match, or the only one an area's listing shows. One a search finds below its best
+match, and a listing that names several such settings, show no button.
 
 - **Your Undo click is the approval.** A reverse that would loosen a safeguard applies without
   another card; one that needs your computer's sign-in still asks for it; one only you make in

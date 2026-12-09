@@ -2525,7 +2525,14 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   first. Nothing is removed. A new `this_chat` entry goes in `CHAT_DEFAULTS` or the test's
   `CHAT_ONLY`, or `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat`
   fails. Effort is thinking depth and speed only; quiet and less output are
-  `terminal.tool_output`.
+  `terminal.tool_output`, and a query asking for less never lists a `HIDES_NOTHING` entry
+  (tool streaming) unless it says that entry's own words. Ties in `rank` (shared with the
+  marketplace, so never re-weighted for settings) break toward an entry outside Advanced and one
+  whose label, words or help matched over one matched only by its id. A keyed family is one hit
+  with its matched keys (`Hit::keys`); `EVERY_TOOL` phrases put `approvals.mode` first, and the
+  keyed refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming
+  the areas holding them (`total`, `more_in`), and a query that is only an area's name is that
+  area's listing (`area_named`), preview 6.
 - ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
   person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
   carries no value at all (a window re-reads it), so nothing secret rides the catalog feed
@@ -2552,9 +2559,10 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
 - **Tests:** `cargo test -p biorouter --lib -- settings:: config::biorouter_mode
   agents::settings_extension` (registry, policy, golden, census, window, journal, host, floor and
   the approval-mode censuses; census 9 pins the two tool descriptions byte stable, and
-  `the_settings_tools_fit_in_581_tokens` holds the instructions plus both tools under 581
-  tokens: DESIGN's 480 plus the 101 the instructions grew when they began to reach how the
-  assistant works and resetting data), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
+  `the_settings_tools_fit_in_572_tokens` holds the instructions plus both tools under 572
+  tokens, their measured size (571 without cards) since preview 6: DESIGN's 480 plus the 101
+  the instructions grew when they began to reach how the assistant works and resetting data,
+  and 5 more for the vague-request sentence), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
   --test settings_undo_route --test settings_privacy_card` and the keyless binaries
   `settings_no_user_key`, `settings_undo_no_user_key`, `settings_client_state_no_user_key`,
   `settings_records_no_user_key` (each its own binary: the user-action digest is a process-global
