@@ -79,7 +79,7 @@ fn test_acp_basic_completion() {
         let temp_dir = tempfile::tempdir().unwrap();
         let prompt = "what is 1+1";
         let mock_server = setup_mock_openai(vec![(
-            format!(r#"</info-msg>\n{prompt}""#),
+            format!(r#""{prompt}\n<info-msg>"#),
             include_str!("./test_data/openai_basic_response.txt"),
         )])
         .await;
@@ -255,7 +255,7 @@ fn test_acp_with_mcp_http_server() {
 
         let mock_server = setup_mock_openai(vec![
             (
-                format!(r#"</info-msg>\n{prompt}""#),
+                format!(r#""{prompt}\n<info-msg>"#),
                 include_str!("./test_data/openai_tool_call_response.txt"),
             ),
             (
@@ -380,7 +380,7 @@ fn test_acp_with_builtin_and_mcp() {
 
         let mock_server = setup_mock_openai(vec![
             (
-                format!(r#"</info-msg>\n{prompt}""#),
+                format!(r#""{prompt}\n<info-msg>"#),
                 include_str!("./test_data/openai_builtin_search.txt"),
             ),
             (
@@ -444,7 +444,7 @@ fn test_acp_load_session_replays_history() {
         let prompt = "what is 1+1";
 
         let mock_server = setup_mock_openai(vec![(
-            format!(r#"</info-msg>\n{prompt}""#),
+            format!(r#""{prompt}\n<info-msg>"#),
             include_str!("./test_data/openai_basic_response.txt"),
         )])
         .await;
@@ -730,7 +730,7 @@ fn test_acp_cancel_answers_cancelled_when_the_stream_ends_on_its_own() {
         )
         .await;
         let mock = &mock_server;
-        let provider_request = format!(r#"</info-msg>\n{prompt}""#);
+        let provider_request = format!(r#""{prompt}\n<info-msg>"#);
 
         run_acp_session(
             mock,
@@ -832,7 +832,7 @@ fn test_acp_cancel_leaves_one_cancel_note() {
             .mount(&mock_server)
             .await;
         let mock = &mock_server;
-        let first_request = format!(r#"</info-msg>\n{first}""#);
+        let first_request = format!(r#""{first}\n<info-msg>"#);
         let first_request = &first_request;
         let session_seen = Arc::new(Mutex::new(None::<String>));
 
@@ -1327,7 +1327,7 @@ fn test_permission_persistence(
 
         let mock_server = setup_mock_openai(vec![
             (
-                format!(r#"</info-msg>\n{prompt}""#),
+                format!(r#""{prompt}\n<info-msg>"#),
                 include_str!("./test_data/openai_tool_call_response.txt"),
             ),
             (

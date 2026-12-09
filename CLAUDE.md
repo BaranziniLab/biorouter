@@ -975,7 +975,17 @@ prompt both catalog models made structured tool calls reliably.
   `BIOROUTER_MOIM_ANCHORED`), so each request is the previous one plus its new
   tail: re-inserting the block at the tail every request kept Versa's cache to
   the 35k system+tools prefix (2026-11). The minute clock refreshes when a block
-  is written anyway, or at most every 15 minutes.
+  is written anyway, or at most every 15 minutes. ⚠ **A new block goes after
+  the person's own words, never ahead of them**: it is anchored after the last
+  message of the request it is first sent with (the person's message, a steer,
+  or the newest tool result; `choose_anchor`), and the stateless and kill-switch
+  block goes at the end too. It used to be anchored ahead of the person's
+  message, so a merged first turn reached Chat Completions as the block, a
+  newline, then their words, and Baseten's gpt-oss-120b answered "How can I
+  help you today?"
+  (0 to 3 of 6 engaged with the block first, 6 of 6 with the words first,
+  2026-12-08). A block a chat already stored keeps its place, `Before` anchors
+  included, so its cached prefix holds; never re-anchor stored blocks.
 - **Tier: a cloud model is Public even on a loopback host.** `tier()` is
   `self_hosted_tier(base URL)` (loopback → Private) EXCEPT when the model is
   served remotely: a tag that is `cloud` or ends in `-cloud`

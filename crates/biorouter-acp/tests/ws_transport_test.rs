@@ -60,7 +60,7 @@ fn ws_acp_basic_completion() {
         let temp_dir = tempfile::tempdir().unwrap();
         let prompt = "what is 1+1";
         let mock_server = setup_mock_openai(vec![(
-            format!(r#"</info-msg>\n{prompt}""#),
+            format!(r#""{prompt}\n<info-msg>"#),
             include_str!("./test_data/openai_basic_response.txt"),
         )])
         .await;
