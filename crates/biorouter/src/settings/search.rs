@@ -178,16 +178,13 @@ fn names_this_chat(query: &str) -> bool {
     })
 }
 
-/// This chat's own settings and the default every chat starts from (preview 5, E06). Entries of
-/// `this_chat` with no default of their own are in [`CHAT_ONLY`]; a test holds the two lists to
-/// the registry, so a new `this_chat` entry is a decision.
+/// This chat's own settings and the default every chat starts from (preview 5, E06). A test
+/// holds the list to the registry, with the `this_chat` entries that have no default of their
+/// own, so a new `this_chat` entry is a decision.
 pub(crate) const CHAT_DEFAULTS: &[(&str, &str)] = &[
     ("this_chat.auto_compaction", "contexts.auto_compaction"),
     ("this_chat.usage_limit", "usage.chat_default_limit"),
 ];
-
-/// `this_chat` entries no machine setting is the default of.
-pub(crate) const CHAT_ONLY: &[&str] = &["this_chat.effort"];
 
 /// The scope tiebreak (preview 5, E06): where a search finds both this chat's own value and the
 /// default every chat starts from, the default ranks first unless the query names this chat,

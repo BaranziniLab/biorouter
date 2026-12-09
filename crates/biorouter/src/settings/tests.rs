@@ -782,6 +782,10 @@ fn how_the_assistant_works_is_found_by_search() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
+/// `this_chat` entries no machine setting is the default of (`search::CHAT_DEFAULTS` holds the
+/// rest).
+const CHAT_ONLY: &[&str] = &["this_chat.effort"];
+
 /// The scope tiebreak (preview 5, E06): "Compact chats automatically when they are 70% full"
 /// wrote this chat's auto-compaction. Without words naming this chat the machine default ranks
 /// above this chat's own value; with them, this chat's value ranks above the default. Both stay
@@ -855,7 +859,7 @@ fn a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat() 
             .iter()
             .filter(|(chat, _)| *chat == entry.id)
             .count();
-        let alone = super::search::CHAT_ONLY.contains(&entry.id.as_str());
+        let alone = CHAT_ONLY.contains(&entry.id.as_str());
         if paired + usize::from(alone) != 1 {
             misses.push(format!(
                 "{} is not listed once in CHAT_DEFAULTS or CHAT_ONLY",

@@ -2522,9 +2522,10 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
 - **Search ranks the default for every chat above this chat's own value** unless the query
   names the chat ("this chat", "this conversation", "current chat"; `settings/search.rs`
   `lift`, over the pairs in `CHAT_DEFAULTS`). With the chat named, this chat's value ranks
-  first. Nothing is removed. A new `this_chat` entry goes in `CHAT_DEFAULTS` or `CHAT_ONLY`, or
-  `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat` fails. Effort is
-  thinking depth and speed only; quiet and less output are `terminal.tool_output`.
+  first. Nothing is removed. A new `this_chat` entry goes in `CHAT_DEFAULTS` or the test's
+  `CHAT_ONLY`, or `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat`
+  fails. Effort is thinking depth and speed only; quiet and less output are
+  `terminal.tool_output`.
 - ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
   person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
   carries no value at all (a window re-reads it), so nothing secret rides the catalog feed
