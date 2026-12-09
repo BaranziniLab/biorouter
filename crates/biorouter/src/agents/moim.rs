@@ -39,7 +39,30 @@
 //! rewrite (compaction, an edit, a rewind) that removes a block's anchor resets
 //! the anchors, and the next request starts over with one full block.
 //!
-//! `BIOROUTER_MOIM_ANCHORED=false` restores the old block-at-the-tail.
+//! # Where a new block goes
+//!
+//! A block written now goes after the last message of the request it is first
+//! sent with: after the person's own words on a turn's first request (and
+//! after a steer that arrived mid-turn), after the newest tool results
+//! otherwise. It never precedes the person's words in the turn it is merged
+//! into, and it never separates a tool call from its result, which always
+//! comes before it.
+//!
+//! It used to go after the last assistant message and the tool results that
+//! follow it, which is AHEAD of anything the person wrote after that reply.
+//! The block and the person's message are both user turns, so they were merged
+//! into one, block first, and Chat Completions sends such a turn as one string
+//! joined with a newline. Baseten's `openai/gpt-oss-120b` read a first turn
+//! built that way as if no request had been given ("How can I help you
+//! today?"): in a direct probe it engaged with the request 0 to 3 times in 6
+//! with the block first and 6 times in 6 with the person's words first
+//! (2026-12-08). A block an earlier build stored ahead of the person's words
+//! (anchored [`MoimAnchor::Before`] their first message, or after the reply
+//! before a later one) keeps its place, so that chat's cached prefix is
+//! unchanged; only blocks written from now on follow this rule.
+//!
+//! `BIOROUTER_MOIM_ANCHORED=false` restores the old one block per request, at
+//! the end of the request like any new block.
 
 use crate::agents::extension_manager::{ExtensionManager, MOIM_CLOSE_TAG, MOIM_OPEN_TAG};
 use crate::context_budget::{estimate_tokens, max_moim_tokens, truncate_to_tokens};
@@ -294,29 +317,13 @@ fn normalize_with_blocks(
     Some(fixed)
 }
 
-/// Where a fresh block goes: after the last assistant message AND any
-/// trailing tool responses that follow it. Inserting between an assistant
-/// tool_call and its tool_result would put a user message there, which the
-/// OpenAI API rejects with a 400 error.
-fn tail_index(messages: &[Message]) -> usize {
-    let after_last_assistant = messages
-        .iter()
-        .rposition(|m| m.role == Role::Assistant)
-        .map(|i| i + 1)
-        .unwrap_or(0);
-    messages[after_last_assistant..]
-        .iter()
-        .position(|m| !m.is_tool_response())
-        .map(|offset| after_last_assistant + offset)
-        .unwrap_or(messages.len())
-}
-
 /// Inject the MOIM `<info-msg>` block into the conversation handed to the model,
 /// returning the (re-normalized) conversation and whether a block was injected.
 ///
-/// This is the stateless form: one full block, at the tail, replacing any
-/// block already there. The agent loop uses [`inject_anchored_moim`], which
-/// falls back to this when a chat's anchors cannot be read or used.
+/// This is the stateless form: one full block, at the end of the request,
+/// replacing any block already there. The agent loop uses
+/// [`inject_anchored_moim`], which falls back to this when a chat's anchors
+/// cannot be read or used, and when `BIOROUTER_MOIM_ANCHORED=false`.
 ///
 /// `reminder` is a first-party line the agent loop wants in front of the model
 /// — the planning gate's "write the checklist first". It rides inside the
@@ -362,8 +369,9 @@ fn inject_at_tail(
     // multi-tool turn never accumulates several near-identical (and
     // differently-timestamped) `<info-msg>` blocks.
     strip_existing_moim(&mut messages);
-    let idx = tail_index(&messages);
-    messages.insert(idx, Message::user().with_text(moim));
+    // At the end, after the person's words and the newest tool results alike
+    // (module docs, "Where a new block goes").
+    messages.push(Message::user().with_text(moim));
     match normalize_with_blocks(normalizer, messages) {
         Some(fixed) => (fixed, true),
         None => (conversation, false),
@@ -375,7 +383,9 @@ fn inject_at_tail(
 // ---------------------------------------------------------------------------
 
 /// Where a block sits: right after one message, or right before one. Both by
-/// stored message id, so the place survives a restart.
+/// stored message id, so the place survives a restart. A new block is always
+/// `After` ([`choose_anchor`]); `Before` is what an earlier build wrote for a
+/// chat's first block, and it is still honoured so that chat's prefix holds.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MoimAnchor {
@@ -479,19 +489,28 @@ impl MoimAnchors {
     }
 }
 
-/// The anchor for a block injected now: after the message before the tail
-/// position, or, at the very start, before the first message. Only an
-/// agent-visible message with an id can anchor; `None` when neither can.
+/// The anchor for a block written now: right after the last message the model
+/// sees, so the block follows the person's own words in the turn it is merged
+/// into (module docs, "Where a new block goes"). It is never `Before`: that
+/// anchor is only read back from what an earlier build stored.
+///
+/// Only an agent-visible message with a stored id can anchor. Biorouter's own
+/// agent-only messages that have no id (the `<explicit-resource-context>` a
+/// skill or extension mention adds for one turn, never stored) are passed
+/// over, so the block goes just before them and still after the person's
+/// words. `None` when the message at the end is a tool result, or a message
+/// the person sees, that is not stored yet: the block then rides at the end
+/// of this request alone and is written again, anchored, once it can be.
 fn choose_anchor(messages: &[Message]) -> Option<MoimAnchor> {
-    let idx = tail_index(messages);
-    let anchorable = |m: &Message| m.metadata.agent_visible && m.id.is_some();
-    if idx > 0 && anchorable(&messages[idx - 1]) {
-        return messages[idx - 1].id.clone().map(MoimAnchor::After);
+    for message in messages.iter().rev().filter(|m| m.metadata.agent_visible) {
+        if let Some(id) = &message.id {
+            return Some(MoimAnchor::After(id.clone()));
+        }
+        if message.is_tool_response() || message.metadata.user_visible {
+            return None;
+        }
     }
-    match messages.get(idx) {
-        Some(next) if anchorable(next) => next.id.clone().map(MoimAnchor::Before),
-        _ => None,
-    }
+    None
 }
 
 /// What [`plan_blocks`] decided: insert `state`'s blocks, write `state` back
@@ -793,8 +812,8 @@ pub async fn inject_anchored_moim_at(
     );
     let mut with_blocks = insert_blocks(messages, &state.blocks);
     if let Some(text) = unanchored {
-        let idx = tail_index(&with_blocks);
-        with_blocks.insert(idx, Message::user().with_text(text));
+        // At the end, as an anchored block would be.
+        with_blocks.push(Message::user().with_text(text));
     }
     // The planning gate's reminder is for the requests it is raised on only,
     // so it is never anchored: a block of its own at the very end, gone from
@@ -1288,6 +1307,55 @@ mod tests {
             .filter_map(|c| c.as_text())
             .any(|t| t.contains("Working directory: /test/dir")));
     }
+
+    /// The stateless block (the fallback, and the whole of
+    /// `BIOROUTER_MOIM_ANCHORED=false`) goes after the person's words too, on
+    /// a first turn and on a later one, and Chat Completions sends the words
+    /// first in the turn the block joins.
+    #[tokio::test]
+    async fn the_stateless_block_follows_the_persons_words() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+        for (conversation, words) in [
+            (vec![Message::user().with_text("Hello")], "Hello"),
+            (
+                vec![
+                    Message::user().with_text("Hello"),
+                    Message::assistant().with_text("Hi"),
+                    Message::user().with_text("Bye"),
+                ],
+                "Bye",
+            ),
+        ] {
+            let (result, injected) = inject_moim(
+                "test-session-id",
+                Conversation::new_unvalidated(conversation),
+                &em,
+                &PathBuf::from("/test/dir"),
+                &SharedNormalizer::new(),
+                None,
+                None,
+            )
+            .await;
+            assert!(injected);
+            assert_eq!(count_info_msgs(&result), 1);
+            let last = result.messages().last().unwrap();
+            let parts: Vec<&str> = last.content.iter().filter_map(|c| c.as_text()).collect();
+            assert_eq!(parts.len(), 2, "{parts:#?}");
+            assert_eq!(parts[0], words, "the person's words first");
+            assert!(is_moim_block(parts[1]), "{parts:#?}");
+
+            let input = crate::providers::formats::openai::format_messages(
+                result.messages(),
+                &crate::providers::utils::ImageFormat::OpenAi,
+            );
+            let content = input.last().unwrap()["content"].as_str().unwrap();
+            assert!(
+                content.starts_with(&format!("{words}\n{MOIM_OPEN_TAG}")),
+                "{content}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1469,6 +1537,14 @@ mod anchored_tests {
         }
 
         async fn anchors(&self) -> MoimAnchors {
+            self.stored()
+                .await
+                .map(|value| MoimAnchors::from_value(&value).unwrap())
+                .unwrap_or_default()
+        }
+
+        /// The chat's `moim_anchors.v1` exactly as stored.
+        async fn stored(&self) -> Option<Value> {
             self.sm
                 .get_extension_state(
                     &self.session_id,
@@ -1477,8 +1553,25 @@ mod anchored_tests {
                 )
                 .await
                 .unwrap()
-                .map(|value| MoimAnchors::from_value(&value).unwrap())
-                .unwrap_or_default()
+        }
+
+        /// Store `anchors` as the chat's `moim_anchors.v1`, as an earlier
+        /// build would have.
+        async fn store(&self, anchors: &MoimAnchors) {
+            let value = anchors.to_value().unwrap();
+            self.sm
+                .update_extension_state(
+                    &self.session_id,
+                    MoimAnchors::EXTENSION_NAME,
+                    MoimAnchors::VERSION,
+                    move |_| Ok(value),
+                )
+                .await
+                .unwrap();
+        }
+
+        fn last_id(&self) -> String {
+            self.messages.last().unwrap().id.clone().unwrap()
         }
     }
 
@@ -1858,5 +1951,365 @@ mod anchored_tests {
         assert!(changed);
         assert_eq!(state.blocks.len(), 1);
         assert!(state.blocks[0].text.starts_with('b'));
+    }
+
+    // -----------------------------------------------------------------------
+    // Where a new block goes (module docs): after the person's words.
+    // -----------------------------------------------------------------------
+
+    /// The Chat Completions content of each user turn of a request, in order.
+    fn openai_user_turns(messages: &[Message]) -> Vec<String> {
+        openai_chat_input(messages)
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(|m| {
+                m["content"]
+                    .as_str()
+                    .expect("a text-only user turn")
+                    .to_string()
+            })
+            .collect()
+    }
+
+    fn openai_roles(messages: &[Message]) -> Vec<String> {
+        openai_chat_input(messages)
+            .iter()
+            .map(|m| m["role"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// Where `needle` first occurs in a request as one wire format sends it.
+    fn position(input: &[Value], needle: &str) -> usize {
+        serde_json::to_string(input)
+            .unwrap()
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle:?} was not sent"))
+    }
+
+    /// Checkpoint 2, preview 5, finding 4: the first turn's block went ahead of
+    /// the person's words, Chat Completions sent "<info-msg>...</info-msg>\nUse
+    /// GPT-5.5 for new chats.", and Baseten's gpt-oss-120b answered "How can I
+    /// help you today?". Now the words open the turn and the block follows
+    /// them, through the real formatters.
+    #[tokio::test]
+    async fn a_first_turn_sends_the_persons_words_before_the_block() {
+        const WORDS: &str = "Use GPT-5.5 for new chats.";
+        let mut chat = Chat::new().await;
+        chat.user(WORDS);
+        let r1 = chat.request(0, false).await;
+
+        let anchors = chat.anchors().await;
+        assert_eq!(anchors.blocks.len(), 1);
+        assert_eq!(anchors.blocks[0].anchor, MoimAnchor::After("m001".into()));
+        let block = &anchors.blocks[0].text;
+
+        // Chat Completions joins the parts of the merged turn with a newline.
+        let input = openai_chat_input(&r1);
+        assert_eq!(input.len(), 1, "{input:#?}");
+        assert_eq!(input[0]["role"], "user");
+        assert_eq!(
+            input[0]["content"],
+            Value::String(format!("{WORDS}\n{block}")),
+            "the person's words first, the block after them"
+        );
+
+        for (format, input) in [
+            ("responses", responses_input(&r1)),
+            ("anthropic", anthropic_input(&r1)),
+        ] {
+            assert!(
+                position(&input, WORDS) < position(&input, MOIM_OPEN_TAG),
+                "{format}: the block precedes the person's words\n{}",
+                serde_json::to_string_pretty(&input).unwrap()
+            );
+        }
+    }
+
+    /// Three turns, with a change at the start of the second and a steer
+    /// mid-turn: every block written follows the person's words in the turn
+    /// it joins, and each request is still the previous one plus its new tail
+    /// in every wire format.
+    #[tokio::test]
+    async fn new_blocks_follow_the_persons_words_on_every_turn() {
+        let mut chat = Chat::new().await;
+        chat.user("Turn one: count the rows.");
+        let r1 = chat.request(0, false).await;
+        chat.tool_round("c1", "10 rows");
+        let r2 = chat.request(1, false).await;
+        assert_continues(&r1, &r2);
+        assert_eq!(block_texts(&r2).len(), 1, "nothing changed");
+        chat.answer("10 rows.");
+
+        // Turn two opens with a changed checklist: its block follows the words.
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [ ] #1 report".into());
+        chat.user("Turn two: write the report.");
+        let turn_two = chat.last_id();
+        let r3 = chat.request(2, false).await;
+        assert_continues(&r2, &r3);
+        let anchors = chat.anchors().await;
+        assert_eq!(anchors.blocks.len(), 2);
+        assert_eq!(anchors.blocks[1].anchor, MoimAnchor::After(turn_two));
+        let turns = openai_user_turns(&r3);
+        let last = turns.last().unwrap();
+        assert!(
+            last.starts_with(&format!("Turn two: write the report.\n{MOIM_OPEN_TAG}")),
+            "{last}"
+        );
+        assert!(last.contains("#1 report"), "{last}");
+
+        // A steer mid-turn, with another change: the block follows the steer.
+        chat.tool_round("c2", "draft written");
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [x] #1 report".into());
+        chat.user("Also add a title.");
+        let steer = chat.last_id();
+        let r4 = chat.request(3, false).await;
+        assert_continues(&r3, &r4);
+        assert_eq!(
+            chat.anchors().await.blocks[2].anchor,
+            MoimAnchor::After(steer)
+        );
+        let turns = openai_user_turns(&r4);
+        let last = turns.last().unwrap();
+        assert!(
+            last.starts_with(&format!("Also add a title.\n{MOIM_OPEN_TAG}")),
+            "{last}"
+        );
+        assert!(last.contains("[x] #1 report"), "{last}");
+        chat.answer("Report written, with a title.");
+
+        // Turn three changes nothing: no block, the words alone.
+        chat.user("Turn three: thanks.");
+        let r5 = chat.request(4, false).await;
+        assert_continues(&r4, &r5);
+        assert_eq!(chat.anchors().await.blocks.len(), 3);
+        assert_eq!(
+            openai_user_turns(&r5).last().unwrap(),
+            "Turn three: thanks."
+        );
+    }
+
+    /// Mid-turn a block still goes after the newest tool result, anchored to
+    /// it, and never between a call and its result.
+    #[tokio::test]
+    async fn a_mid_turn_block_follows_the_newest_tool_result() {
+        let mut chat = Chat::new().await;
+        chat.user("Run the two checks.");
+        let r1 = chat.request(0, false).await;
+
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [ ] #1 checks".into());
+        chat.tool_round("c1", "check one passed");
+        let result = chat.last_id();
+        let r2 = chat.request(1, false).await;
+        assert_continues(&r1, &r2);
+        assert_eq!(
+            chat.anchors().await.blocks[1].anchor,
+            MoimAnchor::After(result)
+        );
+        let n = r2.len();
+        assert!(r2[n - 3].is_tool_call(), "{r2:#?}");
+        assert!(r2[n - 2].is_tool_response(), "{r2:#?}");
+        assert!(is_moim_block(&r2[n - 1].as_concat_text()), "{r2:#?}");
+        assert_eq!(openai_roles(&r2), ["user", "assistant", "tool", "user"]);
+
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [x] #1 checks".into());
+        chat.tool_round("c2", "check two passed");
+        let result = chat.last_id();
+        let r3 = chat.request(2, false).await;
+        assert_continues(&r2, &r3);
+        assert_eq!(
+            chat.anchors().await.blocks[2].anchor,
+            MoimAnchor::After(result)
+        );
+        assert_eq!(
+            openai_roles(&r3),
+            [
+                "user",
+                "assistant",
+                "tool",
+                "user",
+                "assistant",
+                "tool",
+                "user"
+            ]
+        );
+        let turns = openai_user_turns(&r3);
+        assert!(turns[2].starts_with(MOIM_OPEN_TAG), "{}", turns[2]);
+        assert!(turns[2].contains("[x] #1 checks"), "{}", turns[2]);
+    }
+
+    /// A chat an earlier build anchored: its first block `Before` the person's
+    /// first message, and a later turn's block after the reply before that
+    /// turn's message. Both keep their place and their stored bytes, so the
+    /// requests that chat sent are still a prefix of the ones it sends now;
+    /// only blocks written from now on follow the person's words.
+    #[tokio::test]
+    async fn blocks_an_earlier_build_stored_keep_their_place() {
+        let mut chat = Chat::new().await;
+        chat.user("Turn one.");
+        chat.request(0, false).await;
+        // What an earlier build stored for this request: the same block,
+        // anchored before the message.
+        let mut old = chat.anchors().await;
+        old.blocks[0].anchor = MoimAnchor::Before("m001".into());
+        chat.store(&old).await;
+        let stored = chat.stored().await.unwrap();
+
+        let r1 = chat.request(0, false).await;
+        assert_eq!(
+            chat.stored().await.unwrap(),
+            stored,
+            "nothing was rewritten"
+        );
+        assert_eq!(
+            openai_user_turns(&r1),
+            [format!("{}\nTurn one.", old.blocks[0].text)],
+            "the stored block still comes first"
+        );
+
+        // Turn two, as the earlier build anchored it: after the reply.
+        chat.answer("Done.");
+        let reply = chat.last_id();
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [ ] #1 a".into());
+        chat.user("Turn two.");
+        chat.request(1, false).await;
+        let mut old = chat.anchors().await;
+        assert_eq!(old.blocks.len(), 2);
+        old.blocks[1].anchor = MoimAnchor::After(reply);
+        chat.store(&old).await;
+        let stored = chat.stored().await.unwrap();
+
+        let r2 = chat.request(1, false).await;
+        assert_eq!(
+            chat.stored().await.unwrap(),
+            stored,
+            "nothing was rewritten"
+        );
+        assert_continues(&r1, &r2);
+        let turns = openai_user_turns(&r2);
+        assert_eq!(
+            turns,
+            [
+                format!("{}\nTurn one.", old.blocks[0].text),
+                format!("{}\nTurn two.", old.blocks[1].text),
+            ]
+        );
+
+        // The next change is this build's: after the newest tool result.
+        *chat.todo.lock().unwrap() = Some("Current tasks:\n- [x] #1 a".into());
+        chat.tool_round("c1", "ok");
+        let r3 = chat.request(2, false).await;
+        assert_continues(&r2, &r3);
+        let now = chat.anchors().await;
+        assert_eq!(now.blocks.len(), 3);
+        assert_eq!(
+            now.blocks[..2],
+            old.blocks[..],
+            "the stored blocks are untouched"
+        );
+        assert_eq!(now.blocks[2].anchor, MoimAnchor::After(chat.last_id()));
+        let now_stored = chat.stored().await.unwrap();
+        assert_eq!(now_stored["blocks"][0], stored["blocks"][0]);
+        assert_eq!(now_stored["blocks"][1], stored["blocks"][1]);
+        assert_eq!(openai_user_turns(&r3)[..2], turns[..]);
+    }
+
+    /// Biorouter's own agent-only context that is never stored (the
+    /// `<explicit-resource-context>` a skill or extension mention adds for one
+    /// turn) has no id: the block is anchored to the person's message, goes
+    /// after their words and before that context, and is stored, so the next
+    /// request continues the first.
+    #[tokio::test]
+    async fn unstored_agent_only_context_keeps_the_block_after_the_words() {
+        let mut chat = Chat::new().await;
+        chat.user("Use the cohort-analysis skill.");
+        chat.messages.push(
+            Message::user()
+                .with_text("<explicit-resource-context>\nskill body\n</explicit-resource-context>")
+                .with_visibility(false, true),
+        );
+        let r1 = chat.request(0, false).await;
+        assert_eq!(
+            chat.anchors().await.blocks[0].anchor,
+            MoimAnchor::After("m001".into())
+        );
+        let turns = openai_user_turns(&r1);
+        assert_eq!(turns.len(), 1, "{turns:#?}");
+        assert!(
+            turns[0].starts_with(&format!("Use the cohort-analysis skill.\n{MOIM_OPEN_TAG}")),
+            "{}",
+            turns[0]
+        );
+        assert!(
+            turns[0].ends_with("</explicit-resource-context>"),
+            "{}",
+            turns[0]
+        );
+        chat.tool_round("c1", "ok");
+        let r2 = chat.request(1, false).await;
+        assert_continues(&r1, &r2);
+    }
+
+    /// A message the person sees that is not stored yet cannot anchor, and the
+    /// block must not be anchored ahead of it: it rides at the end of this
+    /// request alone, after the words, and nothing is stored.
+    #[tokio::test]
+    async fn an_unstored_message_of_the_person_still_comes_first() {
+        let mut chat = Chat::new().await;
+        chat.user("Earlier.");
+        chat.answer("Noted.");
+        chat.messages
+            .push(Message::user().with_text("Not stored yet."));
+        let r = chat.request(0, false).await;
+        assert!(chat.anchors().await.blocks.is_empty(), "nothing stored");
+        let turns = openai_user_turns(&r);
+        assert_eq!(turns[0], "Earlier.");
+        assert!(
+            turns[1].starts_with(&format!("Not stored yet.\n{MOIM_OPEN_TAG}")),
+            "{}",
+            turns[1]
+        );
+    }
+
+    /// `BIOROUTER_MOIM_ANCHORED=false`: one block per request, stored nowhere,
+    /// after the person's words on a turn's first request and after the newest
+    /// tool result mid-turn.
+    #[tokio::test]
+    async fn with_anchoring_off_the_block_still_follows_the_persons_words() {
+        let overrides = HashMap::from([(ANCHORED_KEY.to_string(), "false".to_string())]);
+        crate::config::with_config_overrides(overrides, async {
+            let mut chat = Chat::new().await;
+            chat.user("Turn one.");
+            let r1 = chat.request(0, false).await;
+            assert!(chat.stored().await.is_none(), "anchoring is off");
+            let turns = openai_user_turns(&r1);
+            assert_eq!(turns.len(), 1, "{turns:#?}");
+            assert!(
+                turns[0].starts_with(&format!("Turn one.\n{MOIM_OPEN_TAG}")),
+                "{}",
+                turns[0]
+            );
+
+            chat.tool_round("c1", "ok");
+            let r2 = chat.request(1, false).await;
+            assert_eq!(openai_roles(&r2), ["user", "assistant", "tool", "user"]);
+            let turns = openai_user_turns(&r2);
+            assert_eq!(turns[0], "Turn one.", "the earlier block is gone");
+            assert!(turns[1].starts_with(MOIM_OPEN_TAG), "{}", turns[1]);
+
+            chat.answer("Done.");
+            chat.user("Turn two.");
+            let r3 = chat.request(2, false).await;
+            assert_eq!(block_texts(&r3).len(), 1);
+            let turns = openai_user_turns(&r3);
+            assert!(
+                turns
+                    .last()
+                    .unwrap()
+                    .starts_with(&format!("Turn two.\n{MOIM_OPEN_TAG}")),
+                "{turns:#?}"
+            );
+            assert!(chat.stored().await.is_none(), "anchoring is off");
+        })
+        .await;
     }
 }
