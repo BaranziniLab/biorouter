@@ -648,6 +648,22 @@ fn a_keyed_family_leads_with_its_best_keys_address_and_level() {
         first(Some("approve")),
         "approvals.tool_permission[developer__shell]"
     );
+    // A query that names Smart approval keeps the ranker's order in any mode.
+    for query in [
+        "smart permissions",
+        "Smart approval tool permission",
+        "smart approval for the shell",
+    ] {
+        for mode in [None, Some("approve"), Some("smart_approve")] {
+            assert_eq!(
+                search_in(registry, query, &tools, None, mode).hits[0]
+                    .entry
+                    .id,
+                "approvals.smart_permission",
+                "`{query}` in {mode:?}"
+            );
+        }
+    }
     // A key named only by a generic word is no key.
     let generic = search(registry, "tool permission", &tools);
     let family = generic
@@ -656,6 +672,33 @@ fn a_keyed_family_leads_with_its_best_keys_address_and_level() {
         .find(|hit| hit.entry.id == "approvals.tool_permission")
         .expect("the tool permission");
     assert!(family.keys.is_empty(), "{:?}", family.keys);
+    // Nor is a term inside a tool's word ("members" in remember, "visualiser" in
+    // autovisualiser) or a plural ("figures", "conversations"): ranking keys never widened
+    // which keys count, and "search past conversations" keeps chat recall first.
+    for query in ["members", "visualiser", "figures"] {
+        let keyed: Vec<String> = search(registry, query, &tools)
+            .hits
+            .iter()
+            .filter(|hit| hit.entry.is_keyed())
+            .map(|hit| hit.address())
+            .collect();
+        assert!(keyed.is_empty(), "`{query}`: {keyed:?}");
+    }
+    // A letter the ranker never matched names no tool: "don't" leaves a "t".
+    let short = search(registry, "don't ask me anymore", &tools);
+    for hit in &short.hits {
+        assert!(hit.keys.is_empty(), "{}: {:?}", hit.entry.id, hit.keys);
+    }
+    for query in [
+        "search past conversations",
+        "Let new chats search my past conversations.",
+    ] {
+        assert_eq!(
+            search(registry, query, &tools).hits[0].entry.id,
+            "capabilities.chatrecall",
+            "`{query}`"
+        );
+    }
 }
 
 /// Preview 7, strong E04: no search answer names a keyed family without an `id[key]` address,

@@ -40,7 +40,7 @@ A setting kept per tool is one line, led by the address and level of the tool th
 `approvals.tool_permission[developer__shell]`, above `developer__shell_kill`), then the other tools
 that matched; a word such as "tool" alone matches no tool, and with no tool matched the line reads
 `id[<tool>]`. The Smart approval tool permission is read only in Smart approval mode, so its line
-says so and the tool permission ranks above it unless Smart mode is on. Words about every tool
+says so and the tool permission ranks above it unless Smart mode is on or the words say "smart". Words about every tool
 ("stop asking me before every tool") find the approval mode first, which is also what a change to
 a tool's permission with no tool named points to. A request for less output never finds the tool
 streaming switch, whose off value hides nothing.

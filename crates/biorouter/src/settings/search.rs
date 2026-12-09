@@ -10,7 +10,7 @@
 
 use std::cmp::Reverse;
 
-use crate::catalog_search::{rank, term_matches, term_strength_in, written_in, Weight};
+use crate::catalog_search::{rank, term_matches, written_in, Weight};
 
 use super::registry::{Area, Entry, Registry};
 
@@ -177,9 +177,11 @@ const HIDES_NOTHING: &[(&str, &[&str])] = &[
 /// tool approval" listed `webdocuments__docx_tool` beside the shell (preview 7, strong E04).
 const GENERIC_KEY_WORDS: &[&str] = &["tool", "tools"];
 
-/// How well a query's `terms` name the tool `key`: the summed strength of the terms that match
-/// its words, then how few of its words went unmatched, so "shell" ranks `developer__shell`
-/// above `developer__shell_kill`. `None` when no term but a generic word matched it.
+/// How well the `terms` the ranker matched on a keyed row name its tool `key`: for each term, 3
+/// where it is one of the key's words and 2 where it starts one, summed, then how few of the
+/// key's words went unmatched, so "shell" ranks `developer__shell` above `developer__shell_kill`.
+/// `None` when only a generic word named it. A term inside a word or a plural never names a
+/// tool, as before keys were ranked: "members" is not `memory__remember_memory`.
 fn key_score(key: &str, terms: &[String]) -> Option<(u32, Reverse<usize>)> {
     let words = split_words(key);
     let mut strength = 0;
@@ -190,7 +192,13 @@ fn key_score(key: &str, terms: &[String]) -> Option<(u32, Reverse<usize>)> {
     {
         let mut best = 0;
         for (at, word) in words.iter().enumerate() {
-            let here = term_strength_in(term, word);
+            let here = if word == term {
+                3
+            } else if word.starts_with(term.as_str()) {
+                2
+            } else {
+                0
+            };
             if here > 0 {
                 named[at] = true;
             }
@@ -214,6 +222,8 @@ pub(crate) struct ModeOnly {
     pub id: &'static str,
     /// The `approvals.mode` value it is read in.
     pub mode: &'static str,
+    /// The word that names it: a query that says it keeps the ranker's order.
+    pub named_by: &'static str,
     /// What its line says.
     pub scope: &'static str,
     /// The family every gating mode reads, listed above it outside `mode`.
@@ -224,6 +234,7 @@ pub(crate) struct ModeOnly {
 pub(crate) const MODE_ONLY: &[ModeOnly] = &[ModeOnly {
     id: "approvals.smart_permission",
     mode: "smart_approve",
+    named_by: "smart",
     scope: "only in Smart approval mode (approvals.mode smart_approve)",
     below: "approvals.tool_permission",
 }];
@@ -319,10 +330,10 @@ pub fn search_in<'a>(
     let mut scored: Vec<Vec<(String, (u32, Reverse<usize>))>> = Vec::new();
     for hit in ranked {
         let row = hit.entry;
-        // A keyed row counts only when the query names its tool by more than a generic word;
-        // otherwise the family row stands.
+        // A keyed row counts only when a term the ranker matched names its tool by more than a
+        // generic word; otherwise the family row stands.
         let key = match &row.key {
-            Some(key) => match key_score(key, &terms) {
+            Some(key) => match key_score(key, &hit.matched_terms) {
                 Some(score) => Some((key.clone(), score)),
                 None => continue,
             },
@@ -354,7 +365,7 @@ pub fn search_in<'a>(
     }
     lead_every_tool(&mut found, &said);
     lift(&mut found, names_this_chat(query));
-    order_mode_only(&mut found, approval_mode);
+    order_mode_only(&mut found, approval_mode, &said);
     let total = found.len();
     let mut more_in: Vec<Area> = Vec::new();
     for hit in found.iter().skip(MAX_HITS) {
@@ -435,10 +446,11 @@ fn lead_every_tool(found: &mut Vec<Hit<'_>>, said: &[String]) {
 }
 
 /// Outside its mode, list a [`MODE_ONLY`] family just below the family every gating mode reads,
-/// when the ranker put it above. In its mode the ranker's order stands.
-fn order_mode_only(found: &mut Vec<Hit<'_>>, approval_mode: Option<&str>) {
+/// when the ranker put it above. In its mode, or when the query names it ("smart permissions"),
+/// the ranker's order stands.
+fn order_mode_only(found: &mut Vec<Hit<'_>>, approval_mode: Option<&str>, said: &[String]) {
     for family in MODE_ONLY {
-        if approval_mode == Some(family.mode) {
+        if approval_mode == Some(family.mode) || said.iter().any(|word| word == family.named_by) {
             continue;
         }
         let at = |found: &[Hit<'_>], id: &str| found.iter().position(|hit| hit.entry.id == id);

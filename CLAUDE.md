@@ -2546,8 +2546,8 @@ tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-i
   the best key's address and level, `id[key] | Label = level | also matches: ...`, or
   `id[<tool>]` with no key: a bare family id read as one setting for every tool (preview 7,
   E04). `MODE_ONLY` families (Smart approval tool permission) say their mode and rank below the
-  tool permission outside it. `EVERY_TOOL` phrases put `approvals.mode` first, and the keyed
-  refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming the
+  tool permission outside it, unless the query says their word ("smart"). `EVERY_TOOL` phrases
+  put `approvals.mode` first, and the keyed refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming the
   areas holding them (`total`, `more_in`), and a query that is only an area's name is that
   area's listing (`area_named`), preview 6.
 - ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
