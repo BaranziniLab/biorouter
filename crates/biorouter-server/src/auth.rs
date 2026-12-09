@@ -96,6 +96,21 @@ pub fn install_computer_use_action_digest(digest: Option<[u8; 32]>) {
     let _ = COMPUTER_USE_ACTION_DIGEST.set(digest);
 }
 
+/// Whether anybody can ever answer Biorouter Copilot's card on this daemon (SD-8): the person's
+/// own key, or the passphrase `serve --computer-use-approval` installed. These are exactly the
+/// two answers [`computer_use_action_proof`] admits; holding neither, it answers
+/// `NoKeyInstalled` to every Allow.
+pub fn computer_use_approval_possible(user_key_installed: bool) -> bool {
+    approval_possible(
+        user_key_installed,
+        COMPUTER_USE_ACTION_DIGEST.get().and_then(Option::as_ref),
+    )
+}
+
+fn approval_possible(user_key_installed: bool, computer_use_digest: Option<&[u8; 32]>) -> bool {
+    user_key_installed || computer_use_digest.is_some()
+}
+
 /// Browser approval authority for Biorouter Copilot is deliberately separate from
 /// general user authority.
 /// The launcher passes only a digest on stdin; neither the browser cookie nor the
@@ -436,6 +451,48 @@ pub fn provider_choice_proof(headers: &axum::http::HeaderMap) -> UserActionProof
 /// refusal to give.
 pub fn is_provider_choice_proven(headers: &axum::http::HeaderMap) -> bool {
     matches!(provider_choice_proof(headers), UserActionProof::Proven)
+}
+
+/// Who reads a refusal to change a provider choice, or `None` for a caller
+/// [`provider_choice_proof`] admits, whom nothing refuses (SD-18: the person in
+/// a served page may move a provider choice as the desktop's person may).
+///
+/// The gate is the same for every reader; only the sentence differs. A desktop
+/// daemon whose key did not arrive (`launch::expected_a_user_action_key`) is a
+/// fault a restart repairs, so its reader is told that rather than sent to the
+/// host computer.
+pub fn provider_choice_reader(
+    headers: &axum::http::HeaderMap,
+) -> Option<biorouter::settings::write_gate::RefusalReader> {
+    use biorouter::settings::write_gate::RefusalReader;
+    match provider_choice_proof(headers) {
+        UserActionProof::Proven => None,
+        UserActionProof::Unproven => Some(RefusalReader::Agent),
+        UserActionProof::NoKeyInstalled => Some(if crate::launch::expected_a_user_action_key() {
+            RefusalReader::DesktopWithoutItsKey
+        } else {
+            RefusalReader::HostComputer
+        }),
+    }
+}
+
+/// What a request proved about who asked, for a configuration write's gates
+/// (agent settings S2): [`is_user_action`] for the usage limits, the mixing
+/// policy and the master switch's record, and [`provider_choice_reader`] for the
+/// capability and destination keys. The two proofs stay apart, as they are in
+/// the request: SD-18's served person is proven for the provider choices and
+/// for nothing else.
+///
+/// The one way a route turns its headers into a
+/// [`biorouter::settings::write_gate::WriteStanding`];
+/// `privacy_guard_wiring` counts who calls it.
+pub fn write_standing(
+    headers: &axum::http::HeaderMap,
+) -> biorouter::settings::write_gate::WriteStanding {
+    biorouter::settings::write_gate::WriteStanding::from_request_proofs(
+        is_user_action(headers),
+        provider_choice_reader(headers),
+    )
 }
 
 /// Whether `headers` carry the cookie of the document a serve daemon served.
@@ -1360,15 +1417,28 @@ mod tests {
                 "async fn agent_add_extension",
                 "PrivateExtensionOverHttp",
             ),
+            // Agent settings S2: the two config routes read their standing from
+            // their own headers and hand it to `settings::write_gate`, whose
+            // capability gate asks it (pinned below).
             (
                 config_rs,
                 "pub async fn upsert_config",
-                "is_provider_choice_proven(",
+                "write_standing(&headers)",
+            ),
+            (
+                config_rs,
+                "pub async fn upsert_config",
+                "config_write_refusal(",
             ),
             (
                 config_rs,
                 "pub async fn remove_config",
-                "is_provider_choice_proven(",
+                "write_standing(&headers)",
+            ),
+            (
+                config_rs,
+                "pub async fn remove_config",
+                "config_write_refusal(",
             ),
             (
                 config_rs,
@@ -1390,6 +1460,34 @@ mod tests {
         assert!(
             !body_of(agent_rs, "async fn agent_remove_extension").contains("is_user_action("),
             "the body scan is over-reading: a handler with no guard reported one"
+        );
+
+        // The standing the two config routes hand on is this file's reading of
+        // their headers (SD-18's served person is proven for a provider choice
+        // and for nothing else), and the capability gate it reaches asks it.
+        let auth_rs = include_str!("auth.rs");
+        assert!(
+            body_of(auth_rs, "pub fn write_standing(").contains("provider_choice_reader(headers)"),
+            "`write_standing` no longer reads the provider-choice proof"
+        );
+        assert!(
+            body_of(auth_rs, "pub fn provider_choice_reader(")
+                .contains("provider_choice_proof(headers)"),
+            "`provider_choice_reader` no longer asks `provider_choice_proof`"
+        );
+        let gate_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../biorouter/src/settings/write_gate.rs");
+        let gate_rs = std::fs::read_to_string(&gate_path)
+            .unwrap_or_else(|e| panic!("could not read {}: {e}", gate_path.display()));
+        assert!(
+            body_of(&gate_rs, "pub async fn config_guard_refusal(")
+                .contains("is_capability_key(key)"),
+            "the configuration write gates no longer ask about capability keys"
+        );
+        assert!(
+            body_of(&gate_rs, "pub async fn config_guard_refusal(")
+                .contains("standing.is_provider_choice_proven()"),
+            "the capability gate no longer asks the standing for the provider-choice proof"
         );
     }
 
@@ -2946,6 +3044,31 @@ mod computer_use_proof_tests {
         assert_eq!(attempts.len(), COMPUTER_USE_ATTEMPT_BUDGET);
         prune_computer_use_attempts(&mut attempts, now + COMPUTER_USE_ATTEMPT_WINDOW);
         assert!(attempts.is_empty());
+    }
+
+    /// SD-8: Copilot is offered exactly where an answer can land, which is where
+    /// `computer_use_proof_with_digest` can answer `Proven`.
+    #[test]
+    fn copilot_approval_is_possible_only_with_the_persons_key_or_a_serve_passphrase() {
+        let digest: [u8; 32] =
+            <sha2::Sha256 as sha2::Digest>::digest(b"human-held-computer-key").into();
+        assert!(approval_possible(true, None), "the desktop app's own key");
+        assert!(
+            approval_possible(false, Some(&digest)),
+            "serve --computer-use-approval"
+        );
+        assert!(
+            !approval_possible(false, None),
+            "serve with neither: every Allow answers NoKeyInstalled"
+        );
+        assert_eq!(
+            computer_use_proof_with_digest(
+                &axum::http::HeaderMap::new(),
+                UserActionProof::NoKeyInstalled,
+                None
+            ),
+            UserActionProof::NoKeyInstalled
+        );
     }
 
     #[test]

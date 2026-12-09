@@ -1336,17 +1336,21 @@ enum DecisionModelCommand {
         )]
         format: String,
     },
-    /// Install a decision model into the Ollama on this computer
+    /// Install a decision model on this computer
     #[command(
-        about = "Install a decision model into the Ollama on this computer (default tev1:0.8b)",
-        long_about = "Downloads a decision model Biorouter offers (tev1:0.8b, about 1.5 GB, or \
-                      clef-flash:latest, about 12 GB) into the Ollama that OLLAMA_HOST names, \
-                      which must run on this computer, and checks that Ollama answers decisions \
-                      with it. A decision model on this computer is the only kind that may read \
-                      a private chat. No daemon is needed: the next model listing sees it."
+        about = "Install a decision model on this computer (default tev1:0.8b)",
+        long_about = "Downloads a decision model Biorouter offers and checks that it answers \
+                      decisions. tev1:0.8b (about 1.5 GB) and clef-flash:latest (about 12 GB) go \
+                      into the Ollama that OLLAMA_HOST names, which must run on this computer. \
+                      clef-flash-9b (about 7.4 GB) and clef-27b (about 20.2 GB) run on the \
+                      bundled Llama Server, with no Ollama, and every file is checked against \
+                      its published SHA-256. A decision model on this computer is the only kind \
+                      that may read a private chat. No daemon is needed: the next model listing \
+                      sees it."
     )]
     Pull {
-        /// The model to install: tev1:0.8b (the default) or clef-flash:latest.
+        /// The model to install: tev1:0.8b (the default), clef-flash:latest,
+        /// clef-flash-9b or clef-27b.
         #[arg(value_name = "MODEL")]
         model: Option<String>,
     },
@@ -3167,6 +3171,8 @@ fn get_command_name(command: &Option<Command>) -> &'static str {
 async fn handle_mcp_command(server: McpCommand) -> Result<()> {
     let name = server.name();
     crate::logging::setup_logging(Some(&format!("mcp-{name}")), None)?;
+    // The developer server's sandbox and shell settings live in config.yaml too.
+    biorouter::config::install_sandbox_settings();
     match server {
         McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
         McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,

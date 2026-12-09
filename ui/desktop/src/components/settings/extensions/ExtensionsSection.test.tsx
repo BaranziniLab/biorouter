@@ -316,3 +316,70 @@ describe('ExtensionsSection — the groups and the row menu', () => {
     );
   });
 });
+
+describe('ExtensionsSection: renaming an extension in the configure dialog', () => {
+  const REFUSAL =
+    '"crew" is a name Biorouter uses for its own Crew capability, so choose another name for this extension.';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    // With its timeout, as the daemon lists it: the dialog will not save without one.
+    mocks.extensionsList = [{ ...customEntry, timeout: 300 }];
+  });
+
+  /** Open Configure… on the one row, replace its name with `name`, and save. */
+  async function rename(name: string) {
+    const user = userEvent.setup({ delay: null });
+    render(<ExtensionsSection />);
+    await user.click(await screen.findByRole('button', { name: 'More actions for Medcp' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Configure…' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Update extension' });
+    const field = within(dialog).getByLabelText('Name');
+    await user.clear(field);
+    await user.type(field, name);
+    await user.click(within(dialog).getByTestId('extension-submit-btn'));
+    return dialog;
+  }
+
+  it('keeps the original and the dialog open when the daemon refuses the new name', async () => {
+    // The generated client throws the response body, and the route's refusal is plain text.
+    mocks.addExtension.mockRejectedValueOnce(REFUSAL);
+
+    const dialog = await rename('crew');
+
+    const shown = await within(dialog).findByTestId('extension-submit-error');
+    expect(shown).toHaveTextContent(REFUSAL);
+    expect(shown).toHaveAttribute('role', 'alert');
+    expect(mocks.addExtension).toHaveBeenCalledTimes(1);
+    expect((mocks.addExtension.mock.calls[0] as unknown[])[0]).toBe('crew');
+    // The old name was never removed: the refused write cost the person nothing.
+    expect(mocks.removeExtension).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Update extension' })).toBe(dialog);
+    expect(within(dialog).getByLabelText('Name')).toHaveValue('crew');
+    expect(within(dialog).getByTestId('extension-submit-btn')).toBeEnabled();
+    expect(mocks.error).not.toHaveBeenCalled();
+  });
+
+  it('writes the new name first and removes the old one only after it was accepted', async () => {
+    await rename('lab-medcp');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.addExtension).toHaveBeenCalledTimes(1);
+    expect((mocks.addExtension.mock.calls[0] as unknown[])[0]).toBe('lab-medcp');
+    expect(mocks.removeExtension).toHaveBeenCalledTimes(1);
+    expect(mocks.removeExtension).toHaveBeenCalledWith('medcp');
+    expect(mocks.addExtension.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.removeExtension.mock.invocationCallOrder[0]
+    );
+  });
+
+  it('never removes the entry it just wrote when the new name is the same id', async () => {
+    // `MED CP` and `medcp` reduce to one stored key, so the write replaced it in place.
+    await rename('MED CP');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(mocks.addExtension).toHaveBeenCalledTimes(1);
+    expect((mocks.addExtension.mock.calls[0] as unknown[])[0]).toBe('MED CP');
+    expect(mocks.removeExtension).not.toHaveBeenCalled();
+  });
+});

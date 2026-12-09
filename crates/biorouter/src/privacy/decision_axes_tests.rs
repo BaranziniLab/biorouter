@@ -456,6 +456,30 @@ fn an_unknown_decision_provider_is_not_counted() {
     );
 }
 
+/// A local Clef model on the bundled decision server is Private on this
+/// computer, by name alone, whatever `LLAMACPP_EXTERNAL_HOST` says: so a
+/// standing monitor on it never lowers a chat.
+#[test]
+fn llamacpp_decision_is_private_in_declared_name() {
+    let _env = env_lock::lock_env([(
+        "LLAMACPP_EXTERNAL_HOST",
+        Some("http://elsewhere.example.org:8080"),
+    )]);
+    for name in [
+        "llamacpp_decision/clef-27b",
+        "llamacpp_decision/clef-flash-9b",
+    ] {
+        let declared = declared_name(&model(name)).expect("a known decision provider");
+        assert_eq!(declared.tier, Private, "{name}");
+        assert_eq!(declared.host, HostLabel::ThisComputer, "{name}");
+        assert_eq!(
+            declared.affiliation,
+            Some(crate::privacy::ModelAffiliation::Local),
+            "{name}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // from_row, against the readers of the same records.
 // ---------------------------------------------------------------------------

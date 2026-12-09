@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ConfigProvider, useConfig } from './ConfigContext';
+import { CONFIG_READ_REUSE_MS, ConfigProvider, useConfig } from './ConfigContext';
+import {
+  announceAppModelSelection,
+  subscribeAppModelSelectionChanges,
+} from '../utils/sessionBindingSync';
 
 // Issue #52 — the cached `config` object was only ever re-read when a write
 // went through this context's own `upsert`. Every key written straight to the
@@ -652,5 +656,323 @@ describe('backend-owned capability defaults', () => {
     expect(screen.getByTestId('extensions')).toHaveTextContent('"enabled":false');
     expect(mocks.addExtension).not.toHaveBeenCalled();
     expect(mocks.syncBundledExtensions).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The split catalog handler (agent-settings design, "Live propagation"). A chat that changes a
+ * setting publishes a settings-only change: this window re-reads its config once and tells the
+ * open rows, and does not refetch the extension inventory it did not touch.
+ */
+describe('ConfigContext settings deltas', () => {
+  it('re-reads the config once, skips the extension list, and announces the moved setting', async () => {
+    let served = false;
+    mocks.catalogChanges.mockImplementation(({ query }: { query: { since: number } }) => {
+      if (query.since >= 7 || served) return new Promise(() => {});
+      served = true;
+      return Promise.resolve({
+        data: {
+          revision: 7,
+          truncated: false,
+          changes: [
+            {
+              revision: 7,
+              reason: 'settings',
+              extensions: [],
+              skills: [],
+              sessionId: 's1',
+              settings: [
+                { id: 'approvals.mode', owner: 'daemon', changeId: 'c1' },
+                { id: 'approvals.max_turns', owner: 'daemon', changeId: 'c1' },
+              ],
+            },
+          ],
+        },
+      });
+    });
+    const heard: unknown[] = [];
+    const listener = (event: Event) => heard.push((event as CustomEvent).detail);
+    window.addEventListener('biorouter-setting-changed', listener);
+
+    try {
+      renderProbe();
+      await waitFor(() => expect(heard).toHaveLength(1));
+    } finally {
+      window.removeEventListener('biorouter-setting-changed', listener);
+    }
+
+    expect(heard[0]).toEqual({
+      ids: ['approvals.mode', 'approvals.max_turns'],
+      changes: [
+        { id: 'approvals.mode', changeId: 'c1' },
+        { id: 'approvals.max_turns', changeId: 'c1' },
+      ],
+    });
+    // The mount reads each once; the settings change adds one config read and no extension read.
+    expect(mocks.readAllConfig).toHaveBeenCalledTimes(2);
+    expect(mocks.getExtensions).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * A page mounts many components that each ask the same few config keys and the provider
+ * catalog. These reads are shared while out and reused briefly, and never across a write:
+ * every write this context makes or learns of forgets them before anyone can read again.
+ */
+describe('ConfigContext shares reads, and never across a write', () => {
+  let api: ReturnType<typeof useConfig>;
+  function Capture() {
+    api = useConfig();
+    return null;
+  }
+
+  let clock = 1_000_000;
+  let values: Record<string, unknown>;
+
+  function deferred<T>() {
+    let resolve: (value: T) => void = () => {};
+    const promise = new Promise<T>((settle) => {
+      resolve = settle;
+    });
+    return { promise, resolve };
+  }
+
+  const keyCalls = (key: string) =>
+    mocks.readConfig.mock.calls.filter(
+      ([options]) => (options as { body: { key: string } }).body.key === key
+    ).length;
+
+  async function mountConfig() {
+    render(
+      <ConfigProvider>
+        <Capture />
+      </ConfigProvider>
+    );
+    await waitFor(() => expect(mocks.providers).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.providersList.map(({ name }) => name)).toEqual(['openai']));
+  }
+
+  beforeEach(() => {
+    clock = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    values = { BIOROUTER_MODEL: 'gpt-old', OPENAI_API_KEY: 'sk-test' };
+    // A fresh object per answer, as a parsed response body is.
+    mocks.readConfig.mockImplementation(async ({ body }: { body: { key: string } }) => ({
+      data: structuredClone(values[body.key] ?? null),
+    }));
+    mocks.removeConfig.mockResolvedValue({ data: {} });
+    mocks.providers.mockImplementation(async () => ({ data: [{ name: 'openai' }] }));
+  });
+
+  afterEach(() => {
+    vi.mocked(Date.now).mockRestore();
+  });
+
+  it('asks once for a key every reader asks while the request is out', async () => {
+    await mountConfig();
+    const answer = deferred<{ data: unknown }>();
+    mocks.readConfig.mockImplementationOnce(() => answer.promise);
+
+    const first = api.read('BIOROUTER_MODEL', false);
+    const second = api.read('BIOROUTER_MODEL', false);
+    answer.resolve({ data: 'gpt-old' });
+
+    await expect(first).resolves.toBe('gpt-old');
+    await expect(second).resolves.toBe('gpt-old');
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(1);
+  });
+
+  it(`reuses an answer for ${CONFIG_READ_REUSE_MS} ms, then asks again`, async () => {
+    await mountConfig();
+    await api.read('BIOROUTER_MODEL', false);
+
+    clock += CONFIG_READ_REUSE_MS - 1;
+    await api.read('BIOROUTER_MODEL', false);
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(1);
+
+    clock += 1;
+    values.BIOROUTER_MODEL = 'gpt-new';
+    await expect(api.read('BIOROUTER_MODEL', false)).resolves.toBe('gpt-new');
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(2);
+  });
+
+  it('never shares or reuses a secret read', async () => {
+    await mountConfig();
+    await Promise.all([api.read('OPENAI_API_KEY', true), api.read('OPENAI_API_KEY', true)]);
+    await api.read('OPENAI_API_KEY', true);
+    expect(keyCalls('OPENAI_API_KEY')).toBe(3);
+  });
+
+  it('never reuses a read that failed', async () => {
+    await mountConfig();
+    mocks.readConfig.mockResolvedValueOnce({ data: undefined, error: { message: 'refused' } });
+    await expect(api.read('BIOROUTER_MODEL', false)).resolves.toBeUndefined();
+    mocks.readConfig.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(api.read('BIOROUTER_MODEL', false)).rejects.toThrow('Failed to fetch');
+
+    await expect(api.read('BIOROUTER_MODEL', false)).resolves.toBe('gpt-old');
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(3);
+  });
+
+  it('gives each reader its own copy of an object', async () => {
+    values.model_limits = { gpt: 128_000 };
+    await mountConfig();
+    const first = (await api.read('model_limits', false)) as Record<string, number>;
+    first.gpt = 1;
+    const second = (await api.read('model_limits', false)) as Record<string, number>;
+    expect(second).toEqual({ gpt: 128_000 });
+    second.gpt = 2;
+    await expect(api.read('model_limits', false)).resolves.toEqual({ gpt: 128_000 });
+    expect(keyCalls('model_limits')).toBe(1);
+  });
+
+  it('answers a read made after a write from after it, whatever lands last', async () => {
+    await mountConfig();
+    const beforeWrite = deferred<{ data: unknown }>();
+    const afterWrite = deferred<{ data: unknown }>();
+    mocks.readConfig
+      .mockImplementationOnce(() => beforeWrite.promise)
+      .mockImplementationOnce(() => afterWrite.promise);
+
+    const early = api.read('BIOROUTER_MODEL', false);
+    await act(async () => {
+      await api.upsert('BIOROUTER_MODEL', 'gpt-new', false);
+    });
+    const late = api.read('BIOROUTER_MODEL', false);
+    // The request out before the write is not joined.
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(2);
+
+    afterWrite.resolve({ data: 'gpt-new' });
+    await expect(late).resolves.toBe('gpt-new');
+    beforeWrite.resolve({ data: 'gpt-old' });
+    await expect(early).resolves.toBe('gpt-old');
+
+    // The late answer from before the write is not what the next reader gets.
+    await expect(api.read('BIOROUTER_MODEL', false)).resolves.toBe('gpt-new');
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(2);
+  });
+
+  it.each<[string, () => Promise<unknown> | void]>([
+    ['an upsert', () => api.upsert('BIOROUTER_MODE', 'auto', false)],
+    ['a remove', () => api.remove('BIOROUTER_MODE', false)],
+    ['a config re-read', () => api.refreshConfig()],
+    ['a forced provider catalog read', () => api.getProviders(true)],
+    ['an app model selection announced by another window', () => announceAppModelSelection()],
+  ])('asks again after %s', async (_name, forget) => {
+    await mountConfig();
+    await api.read('BIOROUTER_MODEL', false);
+    await act(async () => {
+      await forget();
+    });
+    await api.read('BIOROUTER_MODEL', false);
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(2);
+  });
+
+  it('asks again after a catalog change', async () => {
+    const change = deferred<unknown>();
+    mocks.catalogChanges
+      .mockImplementationOnce(() => change.promise)
+      .mockImplementation(() => new Promise(() => {}));
+    await mountConfig();
+    await api.read('BIOROUTER_MODEL', false);
+    const readsBefore = mocks.readAllConfig.mock.calls.length;
+
+    await act(async () => {
+      change.resolve({
+        data: {
+          revision: 1,
+          changes: [{ revision: 1, reason: 'enable', extensions: [], skills: [] }],
+          truncated: false,
+        },
+      });
+    });
+    await waitFor(() => expect(mocks.readAllConfig.mock.calls.length).toBeGreaterThan(readsBefore));
+
+    await api.read('BIOROUTER_MODEL', false);
+    expect(keyCalls('BIOROUTER_MODEL')).toBe(2);
+  });
+
+  it('forgets before any app model selection listener runs, so a listener reads the new value', async () => {
+    const seen: unknown[] = [];
+    // Subscribed before the provider mounts, so it is the first listener in line.
+    const unsubscribe = subscribeAppModelSelectionChanges(() => {
+      void api.read('BIOROUTER_MODEL', false).then((value) => seen.push(value));
+    });
+    try {
+      await mountConfig();
+      await api.read('BIOROUTER_MODEL', false);
+      values.BIOROUTER_MODEL = 'gpt-new';
+      announceAppModelSelection();
+      await waitFor(() => expect(seen).toEqual(['gpt-new']));
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it('a recent catalog read joins the request out or recent rows; a forced one never does', async () => {
+    await mountConfig();
+    const mountAnsweredAt = clock;
+
+    clock = mountAnsweredAt + 1_000;
+    await expect(api.getProviders({ maxAgeMs: 1_000 })).resolves.toEqual([{ name: 'openai' }]);
+    expect(mocks.providers).toHaveBeenCalledTimes(1);
+
+    clock = mountAnsweredAt + 1_001;
+    const out = deferred<{ data: { name: string }[] }>();
+    mocks.providers.mockImplementationOnce(() => out.promise);
+    const asked = api.getProviders({ maxAgeMs: 1_000 });
+    const joined = api.getProviders({ maxAgeMs: 1_000 });
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+    await act(async () => out.resolve({ data: [{ name: 'openai' }, { name: 'ollama' }] }));
+    await expect(asked).resolves.toHaveLength(2);
+    await expect(joined).resolves.toHaveLength(2);
+
+    await act(async () => {
+      await api.getProviders(true);
+    });
+    expect(mocks.providers).toHaveBeenCalledTimes(3);
+  });
+
+  it('a recent catalog read does not take rows answered before a write', async () => {
+    await mountConfig();
+    await act(async () => {
+      await api.upsert('OPENAI_HOST', 'https://example.invalid', false);
+    });
+    mocks.providers.mockResolvedValueOnce({ data: [{ name: 'openai@new-host' }] });
+    let recent: { name: string }[] = [];
+    await act(async () => {
+      recent = (await api.getProviders({ maxAgeMs: 30_000 })) as { name: string }[];
+    });
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+    expect(recent.map(({ name }) => name)).toEqual(['openai@new-host']);
+  });
+
+  it('a recent catalog read after a write asks again, and keeps its rows over an older late answer', async () => {
+    const mountRead = deferred<{ data: { name: string }[] }>();
+    mocks.providers.mockImplementationOnce(() => mountRead.promise);
+    render(
+      <ConfigProvider>
+        <Capture />
+      </ConfigProvider>
+    );
+    await waitFor(() => expect(mocks.providers).toHaveBeenCalledTimes(1));
+
+    await act(async () => {
+      await api.upsert('OPENAI_HOST', 'https://example.invalid', false);
+    });
+    mocks.providers.mockResolvedValueOnce({ data: [{ name: 'openai@new-host' }] });
+    let recent: { name: string }[] = [];
+    await act(async () => {
+      recent = (await api.getProviders({ maxAgeMs: 30_000 })) as { name: string }[];
+    });
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
+    expect(recent.map(({ name }) => name)).toEqual(['openai@new-host']);
+
+    await act(async () => mountRead.resolve({ data: [{ name: 'openai@old-host' }] }));
+    expect(api.providersList.map(({ name }) => name)).toEqual(['openai@new-host']);
+    await expect(api.getProviders({ maxAgeMs: 30_000 })).resolves.toEqual([
+      { name: 'openai@new-host' },
+    ]);
+    expect(mocks.providers).toHaveBeenCalledTimes(2);
   });
 });

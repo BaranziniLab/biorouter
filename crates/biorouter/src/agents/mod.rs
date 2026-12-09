@@ -26,7 +26,9 @@ pub(crate) mod code_delta;
 pub(crate) mod code_execution_extension;
 /// End a chat's job watches at once (the delete route).
 pub use code_execution_extension::cancel_job_watches_for_session;
-pub use code_execution_extension::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
+pub use code_execution_extension::{
+    restore_job_watches, restore_watch_agent, saved_watch_count, WatchAgentLoader,
+};
 // Decision models: the `decide` and `decision_models` tools (a default-on
 // platform extension the delegation gate does not count).
 pub mod decisions_extension;

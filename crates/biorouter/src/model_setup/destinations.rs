@@ -5,10 +5,12 @@
 //!
 //! - [`leaves_destination_unchanged`] and [`declared_defaults`]: whether a
 //!   change to a destination key ([`crate::providers::is_destination_key`])
-//!   moves where a provider sends its requests. `/config/upsert`,
-//!   `/config/remove` and `destination_change_refusal` in `biorouter-server`
-//!   call them; they moved here from `routes/config_management.rs` with no
-//!   change in what they answer, so a later card writer applies the same rule.
+//!   moves where a provider sends its requests.
+//!   [`crate::settings::write_gate::destination_change_refusal`], which
+//!   `/config/upsert` and `/config/remove` ask, calls them; they moved here from
+//!   `routes/config_management.rs` with no change in what they answer, so a later
+//!   card writer applies the same rule, and agent settings S2 moved the gate that
+//!   calls them beside them in this crate.
 //! - [`describe`]: the address a provider, decision or chat target's key goes
 //!   to now, whether that is the address the provider declares, and the one
 //!   plain line a person reads before a check sends the key. Every surface that
@@ -246,6 +248,19 @@ fn current_value(config: &Config, key: &str) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
 }
 
+/// The current value of `key` for `target`: an account's (`openai@work`) own saved
+/// setting and never the global one, or the global value for a provider's main setup.
+pub(crate) fn target_value(config: &Config, target: &str, key: &str) -> Option<String> {
+    use crate::providers::provider_profiles::{get_profile, parse_profile_selector};
+    match parse_profile_selector(target) {
+        Ok(Some(_)) => get_profile(target)
+            .ok()
+            .and_then(|profile| profile.settings.get(key).cloned())
+            .filter(|text| !text.trim().is_empty()),
+        _ => current_value(config, key),
+    }
+}
+
 /// The regional host an AWS provider signs requests for, when no endpoint
 /// override names one.
 fn aws_regional_host(provider: &str, config: &Config, keys: &[ResolvedKey]) -> Option<String> {
@@ -253,8 +268,8 @@ fn aws_regional_host(provider: &str, config: &Config, keys: &[ResolvedKey]) -> O
         .iter()
         .find(|key| key.name == "AWS_REGION")
         .and_then(|key| key.current.clone().or(key.declared_default.clone()))?;
-    let profile = current_value(config, "AWS_PROFILE");
-    let service = match provider {
+    let profile = target_value(config, provider, "AWS_PROFILE");
+    let service = match crate::providers::provider_profiles::canonical_provider_name(provider) {
         "sagemaker_tgi" => format!("runtime.sagemaker.{region}.amazonaws.com"),
         _ => format!("bedrock-runtime.{region}.amazonaws.com"),
     };
@@ -396,7 +411,7 @@ pub fn describe_among(
         .map(|declared| ResolvedKey {
             name: declared.name.clone(),
             declared_default: declared.default.clone(),
-            current: current_value(config, &declared.name),
+            current: target_value(config, &metadata.name, &declared.name),
         })
         .collect();
     if let Some(versa) = versa_address(&metadata.name) {
@@ -413,16 +428,17 @@ pub fn describe_among(
         .filter(|declared| declared.secret)
         .map(|declared| declared.name.clone())
         .collect();
-    let host_override = match metadata.name.as_str() {
-        "aws_bedrock" | "sagemaker_tgi"
-            if !keys
-                .iter()
-                .any(|key| key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()) =>
-        {
-            aws_regional_host(&metadata.name, config, &keys)
-        }
-        _ => None,
-    };
+    let host_override =
+        match crate::providers::provider_profiles::canonical_provider_name(&metadata.name) {
+            "aws_bedrock" | "sagemaker_tgi"
+                if !keys.iter().any(|key| {
+                    key.name.starts_with("AWS_ENDPOINT_URL") && key.current.is_some()
+                }) =>
+            {
+                aws_regional_host(&metadata.name, config, &keys)
+            }
+            _ => None,
+        };
     judge(&keys, host_override, key_names, None)
 }
 
@@ -611,14 +627,19 @@ mod tests {
         );
     }
 
-    /// The destination rule has one definition: the HTTP config routes call
-    /// these, and no other file defines them.
+    /// The destination rule has one definition: the configuration write gates
+    /// call these, and no other file defines them. Agent settings S2 moved the
+    /// gate from the HTTP config routes into `settings::write_gate`, so the
+    /// caller asserted here moved with it, and the routes are still held to not
+    /// defining the rule.
     #[test]
     fn destination_rule_has_one_definition() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let routes =
             std::fs::read_to_string(root.join("biorouter-server/src/routes/config_management.rs"))
                 .expect("config routes");
+        let gate = std::fs::read_to_string(root.join("biorouter/src/settings/write_gate.rs"))
+            .expect("the configuration write gates");
         for name in [
             "fn leaves_destination_unchanged",
             "fn declared_defaults",
@@ -626,13 +647,13 @@ mod tests {
             "enum DestinationChange",
         ] {
             assert!(
-                !routes.contains(name),
-                "{name} must live in model_setup::destinations, not the routes"
+                !routes.contains(name) && !gate.contains(name),
+                "{name} must live in model_setup::destinations, not the routes or the gates"
             );
         }
         assert!(
-            routes.contains("model_setup::destinations"),
-            "the config routes call the core destination rule"
+            gate.contains("model_setup::destinations"),
+            "the configuration write gates call the core destination rule"
         );
         // Built at run time, so this test's own text is not counted.
         let needle = format!("fn {}(", "leaves_destination_unchanged");

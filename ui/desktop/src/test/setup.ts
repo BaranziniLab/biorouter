@@ -7,6 +7,7 @@ import { waitForQueuedZeroDelayTimers } from './queuedTimers';
 import { client } from '../api/client.gen';
 import { resetComposerQueuesForTests } from '../utils/composerQueues';
 import { resetLastKnownForTests } from '../components/settings/lastKnown';
+import { resetSharedCodingAgentStatusForTests } from '../components/onboarding/sharedCodingAgentStatus';
 
 // This is the standard setup to ensure that React Testing Library's
 // automatic cleanup runs after each test.
@@ -31,6 +32,9 @@ afterEach(() => {
   // Settings' controls start from the last answer this window heard (settings/lastKnown.ts), so
   // one test's answer must not be the next test's first paint.
   resetLastKnownForTests();
+  // A surface's mount reads a recent shared coding-agent status
+  // (`onboarding/codingAgentControls.tsx`), so one test's probe must not answer the next.
+  resetSharedCodingAgentStatusForTests();
   assertNoUnexpectedNetworkAttempts(expect.getState().testPath);
 });
 

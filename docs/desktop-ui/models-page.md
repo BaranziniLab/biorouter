@@ -4,8 +4,7 @@
 > opens it, its four sections, the status chip and check every row shares, Check all, the provider
 > dialog's check before a save, what a chat's check shows, what stayed in Settings' Models tab, and
 > the guard that keeps every sentence pointing at the page.
-> **Status:** Current (models page design PRs 2 and 4). Install and sign-in rows (PR 5) and the local
-> Clef decision models (PR 6) are not built yet.
+> **Status:** Current (models page design PRs 2, 4, 5 and 6).
 > **Audience:** contributors working on the desktop renderer, the provider catalog or the model
 > check routes.
 
@@ -31,8 +30,8 @@ Each section is a `SettingSection` over rows that read apart by air and the hove
 | Section | What it holds | Component |
 |---|---|---|
 | **In use** | New chats (the default model), Default worker model and Crew task model, each with **Change…** | `InUseSection.tsx`, which mounts the rows moved from Settings unchanged |
-| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory` | `ChatModelsSection.tsx` |
-| **Decision models** | One row per installed decision model, **Install…** (which opens `DecisionModelInstall` in place) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
+| **Chat models** | The provider catalog in `page` mode: the Local, Institutional and Public tabs, the Llama Server and Ollama cards, the AI agents group, and at the end of the Local tab a **Downloaded models (n)** disclosure holding `LocalModelInventory`, where a model file that does not match the published one says so and offers **Download again** | `ChatModelsSection.tsx` |
+| **Decision models** | One row per installed decision model, and a row for each Clef model on Llama Server whether or not it is downloaded (**Download** naming its size and its fit for this computer when it is not; "Reads images" and a `⋯` menu with **Delete**, plus **Download again** when its files do not match the published ones, when it is), **Install…** (which opens `DecisionModelInstall` in place, with the Clef downloads) and a line saying a chat's monitors are chosen in that chat's Monitors dialog | `DecisionModelsSection.tsx` |
 | **Speech models** | `SpeechModelSection` with its link to the Dictionary page; each installed model's row carries its chip and **Check** (the section's `rowSlot`), and a model that is not installed has **Install** in their place | `settings/models/SpeechModelSection.tsx` |
 
 Decision models are counted toward a chat's tier (DR-33), so which ones a chat uses stays in that
@@ -144,6 +143,79 @@ same check job a chat's setup ends in, for that provider (`savedProviderTarget` 
 `ModelsView.tsx`), and the row moves through Checking… to its result. That check asks nothing
 more: the dialog showed the address and its warning line beside the field the person saved.
 
+## One list of setup fields
+
+The first setup and a second account of the same provider ask the same questions, in the same
+places, with the same values. One list owned by the daemon decides them:
+`crates/biorouter/src/providers/setup_fields.rs`.
+
+- **What a field carries.** Its key, its kind (secret, address or setting), whether it is
+  required, its place (Main, Advanced or Hidden), a default that is filled in as a value, and a
+  placeholder that is only a hint.
+- **The placement rule.** A required field with no default goes above the fold. Everything else
+  goes under Advanced, prefilled where a default exists. When nothing is above the fold, every
+  field shows open (AWS Bedrock's profile and region). A field that is sealed but never asked is
+  Hidden: Versa API Azure's deployment name.
+- **Required fields with a default sit under Advanced** (decision P-7). OpenAI's host and base path
+  and Anthropic's host were above the fold. Both forms now ask for the key only.
+- **Where it reaches the page.** `GET /config/providers` annotates each key with its `place` and
+  `placeholder`, so the first setup (`DefaultProviderSetupForm.tsx`) and the Versa card
+  (`InstitutionalSetupCard.tsx`) read the defaults from the daemon. The account dialog
+  (`ProviderProfileDialog.tsx`) reads the account's list from `GET /config/provider_profiles` and
+  the documented difference line from `GET /config/setup_fields/{target}`. One component,
+  `ProviderSetupFields.tsx`, draws the fold for all three. The renderer keeps no table of
+  defaults or placeholders.
+- **A second account differs in two documented ways.** Azure OpenAI and Databricks ask for a key
+  the first setup marks optional, because the first account's sign-in belongs to the first
+  account. AWS Bedrock also asks for an optional bearer token and endpoint.
+- **Defaults stay implicit for an account** (decision P-3). A value equal to a default the provider
+  falls back to is not saved, so the account follows the shipped default.
+- **The account's own values.** A row's address line, the setup card's fields and its "address
+  changed" guard read an account's own settings, never the first account's.
+- **Add checks first.** The dialog runs the same candidate check as the first setup before it
+  saves. The daemon builds the provider in the account's sealed candidate scope
+  (`with_candidate_profile_config`): a field left empty reads the account's default, never the
+  first account's value, so the key goes only to the address the dialog shows. A check that could
+  not reach the address turns Save into **Save anyway**.
+
+## Naming accounts
+
+A provider can hold several accounts, and each one has a name the person chooses: "Lab", "Wet lab
+2", "Home". The name tells two accounts of one provider apart everywhere they show.
+
+- **The row menu.** On this page and in Settings, the `⋯` on a provider's row offers **Add another
+  account**, **Rename** and, on an account's own row, **Remove account…**. First run draws no menu.
+  Rename edits the name in place, like a chat's rename in the sidebar: Enter saves, Escape cancels,
+  and a refused name stays in the field with the reason under it.
+- **The rule.** Letters in any script, digits, spaces, `.`, `-` and `_`, 1 to 40 characters once
+  the spaces are collapsed. A name is unique per provider, with case folded, across its accounts
+  and its main account: "You already have a Claude Code account named Lab." The dialog and the
+  row answer before they send anything, in the daemon's own words.
+- **The main account can be named too** (decision P-10), from the same Rename. Until it is, it
+  reads as the provider's name.
+- **What a rename keeps.** The account's id (`claude_code@lab`, derived once from the first name),
+  its folder, its saved settings, its chats, and the default, worker and Crew task models that
+  name it. Only the label changes.
+- **Where the name shows.** Every model picker reads `"<Provider> (<name>)"`, as the daemon serves
+  the account's `display_name`. The model chip and the chat summary add the name after the model:
+  "Claude Opus 5.5 · Lab", one rule in `accountLabel` (`bottom_menu/modelLabel.ts`). An unnamed
+  main account adds nothing. A usage limit or a rejected sign-in names the account the same way:
+  "Claude Code (Lab): You've hit your limit".
+- **Removal.** The confirmation says what stops working. The default, worker and Crew task models
+  refuse it until they are changed, and the daemon's sentence shows in the dialog. A Claude Code
+  or Codex account is signed out first; when that cannot finish, the dialog offers **Remove
+  anyway** (the route's 424, `may_remove_anyway`).
+- **Claude Code and Codex accounts** also get **Sign in** and **Sign out…** in the menu, and their
+  row reads the account's state ("Signed in as a…@example.com · Max", "Same account as Claude
+  Code.") from `GET /coding_agents/accounts`. The sign-in body (`onboarding/AccountSignIn.tsx`) is
+  shared by the account dialog, the row and a chat's sign-in card. Its **Sign in** opens a dialog
+  holding a terminal whose program is `biorouter models profile login <account>`, started by main
+  with no shell (`terminal:sign-in`); the dialog reads that one account every 3 seconds for at
+  most 15 minutes. A main account has neither item. Guide:
+  [Several accounts](../providers/several-accounts.md).
+- **Where the names live.** `<config>/provider_profiles/names.json`, beside the account files and
+  under the same lock. An older Biorouter never reads it and shows the account's id, as before.
+
 ## From a chat
 
 A chat does what this page does through the `models` capability
@@ -229,13 +301,27 @@ The Chat models section uses the provider routes as the Settings catalog does
 desktop. A private row on a page whose operator's model is Public comes back reduced (see "Where
 the rows come from") and Check all lists it under Left out.
 
+## Installing and signing in
+
+A coding agent that is not installed shows its install command with **Install** beside **Check
+again** (`InstallButton` in `onboarding/codingAgentControls.tsx`). The button runs main's own entry
+for the CLI (`dep:install`), and it is drawn only when that entry's command is the one the row
+shows and main started the daemon (`BIOROUTER_LOCAL_BACKEND`), so what the row shows is what runs,
+on the computer the daemon runs on. A `serve` page or an external backend shows the command alone.
+After the installer ends, the row checks again. An installed row keeps **Update**.
+
+A chat reaches the same installs through `models__change install` and `sign_in`, which open a
+step card (`components/models/ModelStepCard.tsx`): the same command from main, an **Install**
+button under the same rule, **Open in terminal** for a command that needs `sudo`, **Open the
+download page** for Ollama on macOS and Windows, and **Not now**. A sign-in card draws the coding
+agent's signed-out body. The card follows WI-17 as a Crew step card does: buttons only while the
+daemon waits on it, one fixed line once read back. Ollama models download through the daemon's
+`POST /ollama/pull` (`pullOllamaModel` in `utils/ollamaDetection.ts`), the one pull path.
+
 ## What is left for later
 
 - **Fix…, Details… and Sign in…** are reached through the chip's card (its fix and Check again),
   not as separate row buttons.
-- **Install and sign-in rows** for coding agents and runtimes, and the commands a `serve` page
-  shows for them, are PR 5.
-- **Clef 27B and Clef-Flash 9B** rows in Decision models are PR 6.
 
 ## Files
 
@@ -254,6 +340,13 @@ the rows come from") and Check all lists it under Left out.
 | `ui/desktop/src/components/models/useModelChecks.ts` | Status reads, the page's jobs and their progress |
 | `ui/desktop/src/components/models/copy.ts`, `models.css` | The page's words (tests import them) and its geometry |
 | `ui/desktop/src/components/settings/providers/modal/subcomponents/handlers/unreachable.ts` | `UnreachableProviderError` |
+| `ui/desktop/src/components/settings/providers/modal/subcomponents/forms/ProviderSetupFields.tsx` | The fold every setup form draws, from the daemon's setup fields |
+| `crates/biorouter/src/providers/setup_fields.rs` | The one list of setup fields, its placement rule and the account differences |
+| `crates/biorouter-server/src/routes/setup_fields.rs` | `GET /config/setup_fields/{target}` |
+| `crates/biorouter/src/providers/provider_profiles.rs` | Account names (`names.json`), the name rule, uniqueness, the id derived from a name, rename |
+| `crates/biorouter-server/src/routes/provider_profiles.rs` | The account routes, `POST /config/provider_profiles/rename` among them |
+| `ui/desktop/src/components/settings/providers/accountName.ts` | The name rule and the taken-name sentence, answered before a request |
+| `ui/desktop/src/components/settings/providers/subcomponents/ProviderRowMenu.tsx`, `AccountRenameInput.tsx` | A row's `⋯` menu and its in-place rename |
 | `ui/desktop/src/components/settings/models/ModelsSection.tsx` | Settings' Models tab: the link row and the danger zone |
 | `ui/desktop/src/components/settings/settingsSections.ts` | `MODELS_PAGE_LINKS`, `modelsPageRedirect`, `resolveModelsPageSection` |
 
@@ -269,6 +362,12 @@ the rows come from") and Check all lists it under Left out.
   every word stays inside the well in the chat column and in the narrowest pane at the three Text
   sizes, the well is one fill with no lines, and a failed model's glyph is ink.
 - `components/models/modelsCopyGuard.test.ts`: the copy rule above.
+- `settings/providers/accountName.test.ts`, `ProviderProfileDialog.test.tsx` and the account menu
+  block of `ProviderCatalog.test.tsx`: the name rule, a taken name, Rename in place and Remove;
+  `bottom_menu/modelLabel.test.ts`: the chip's account suffix.
+- `cargo test -p biorouter-server --test provider_profiles_routes`: create, rename and remove need
+  a person, a taken name is refused with the dialog's sentence, and a private account's settings
+  are withheld without private standing.
 - `ProviderConfigurationModal.unreachable.test.tsx` and `DefaultSubmitHandler.test.ts`: Save
   anyway and Try again.
 

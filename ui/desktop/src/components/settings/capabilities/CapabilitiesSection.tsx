@@ -141,17 +141,19 @@ export const CapabilitiesSection = () => {
   // scope (R-27), and a row is told apart by its rhythm and its hover fill.
   return (
     <>
-      {CAPABILITIES.filter((meta) => !yieldsToPersonsOwn(meta, extensionsList)).map((meta) => {
-        const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
-        return (
-          <Item
-            key={meta.key}
-            meta={meta}
-            entry={entriesByKey.get(meta.key)}
-            onToggle={handleToggle}
-          />
-        );
-      })}
+      {CAPABILITIES.filter((meta) => !yieldsToPersonsOwn(meta, extensionsList, extensionsList)).map(
+        (meta) => {
+          const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
+          return (
+            <Item
+              key={meta.key}
+              meta={meta}
+              entry={entriesByKey.get(meta.key)}
+              onToggle={handleToggle}
+            />
+          );
+        }
+      )}
     </>
   );
 };

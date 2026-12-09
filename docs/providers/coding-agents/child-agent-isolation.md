@@ -265,16 +265,22 @@ Isolation is not a sandbox, and this section is the honest statement of the boun
   therefore the child's complete MCP server set. An event from any other MCP server is still shown
   as a `child` tool card so an upstream isolation regression is visible rather than misattributed.
 - **It has network access**, because it must reach its vendor to do inference at all.
-- **It has only an audited workspace-control subset, read-only Knowledge tools, and the transactional
-  `platform__ingest_source` macro in the turn's bridge grant**, gated as described in
-  [the tool bridge](tool-bridge.md#what-still-fires-on-a-bridged-call). Raw Knowledge mutations,
-  generic extensions and custom extensions are withheld because they can read or write arbitrary
-  host files, including the subscription credential the child process itself needs. A delegated
-  child's persisted extension profile is narrowed to the same Knowledge surface even if it
-  overrides its provider. An explicit request for an extension outside that surface is refused
-  before the child is created instead of recording a capability the child cannot receive.
-  `tools/call` also checks exact membership in the grant, so calling an unadvertised bare or
-  prefixed name cannot bypass the filter.
+- **Its BioRouter tools are the turn's bridge grant and nothing else.** Each built-in capability
+  reaches it through its row in `CODING_AGENT_BRIDGE_POLICIES`, Code Execution is withheld on
+  purpose (`CODING_AGENT_BRIDGE_EXCLUSIONS`), and an ordinary extension crosses only once the tool,
+  privacy-tier and extension-reach filters admit it, with its configuration pinned for the turn.
+  Every call is gated as described in
+  [the tool bridge](tool-bridge.md#what-still-fires-on-a-bridged-call), and `tools/call` checks
+  exact membership in the grant, so calling an unadvertised bare or prefixed name cannot bypass
+  the filter.
+- **A delegated child holds what a subagent on any other model holds.** A subagent that runs on
+  Claude Code or Codex, or that a Claude Code or Codex chat spawns, starts from its chat's roster,
+  narrowed or added to by the spawn, and its persisted profile keeps every tool of what it loaded,
+  so a cold restore loads them back. A private extension never reaches a public child (the parent
+  is told which ones were left out), a request for an extension the chat does not hold is refused
+  before the child is created, and Workspace Control, Crew, Models and Settings never reach a
+  subagent. Its bridge also refuses a workspace or spawn tool at dispatch. See
+  [the tool bridge](tool-bridge.md#a-subagent-holds-what-a-subagent-on-any-other-model-holds).
 - **It does not have BioRouter's own credentials.** `BIOROUTER_SERVER__SECRET_KEY` and the rest of
   the daemon's secrets are stripped from the child's environment, so it cannot act as the daemon
   against its REST API. The inference-diverting credentials are stripped too — see

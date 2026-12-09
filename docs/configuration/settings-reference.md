@@ -6,17 +6,17 @@
 
 This page is written by `ui/desktop/scripts/generate-settings-registry.mjs` from `crates/biorouter/src/settings/registry.json`, and `npm run check:settings-registry` fails when it is stale. To add or change a setting, edit the registry and run `npm run settings-registry` in `ui/desktop`. The daemon's census tests require every configuration key the code reads to be listed in the registry or left out on purpose with a reason.
 
-Nothing in a chat writes a setting yet; the registry is read only. The **Approval** column says what a change made from a chat will need once it can: `direct` applies at once, `needs approval` shows a card the person accepts, and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
+A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md); [changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md) explains what each kind of change needs and when it applies. The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
 
 ## Contents
 
 - [Appearance](#appearance) (3): theme, palette, text size
 - [Layout](#layout) (6): sidebar, chat list, summary panel
-- [Display](#display) (4): links, spellcheck, costs
+- [Display](#display) (3): links, spellcheck, costs
 - [General](#general) (9): menu bar, Dock, sleep, tabs
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
-- [Capabilities](#capabilities) (18): what new chats start with
+- [Capabilities](#capabilities) (19): what new chats start with
 - [Contexts](#contexts) (10): contexts, auto-compaction
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
@@ -25,7 +25,7 @@ Nothing in a chat writes a setting yet; the registry is read only. The **Approva
 - [Privacy](#privacy) (4): privacy tiers, mixing
 - [This chat](#this-chat) (3): effort, compaction, limit
 - [Terminal](#terminal) (13): classic CLI
-- [Advanced](#advanced) (81): agent loop tunables
+- [Advanced](#advanced) (82): agent loop tunables
 - [Elsewhere](#elsewhere) (34): owned by other tools
 
 ## Appearance
@@ -57,7 +57,6 @@ Area `display`: links, spellcheck, costs.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `display.tool_call_details` | **Tool call details**. Whether tool calls in a chat show expanded or collapsed. Settings > Chat > Display. | `detailed`, `concise` | `concise` | the app's `response_style` | C | not settable yet |
 | `display.open_links_in` | **Open links in**. Where a link in a chat opens. Settings > Chat > Display. | `biorouter`, `default` | `biorouter` | the app's `biorouter:open-links-in` | V | direct |
 | `display.spellcheck` | **Spellcheck**. Underline misspelled words while typing. Settings > Chat > Display. | `true`, `false` | on | `settings.json` (`spellcheckEnabled`) | C | direct |
 | `display.show_costs` | **Show costs**. Show what each chat has cost under its composer. Settings > App > General. | `true`, `false` | on | the app's `show_pricing` | C | direct |
@@ -135,11 +134,11 @@ Area `safety`: guardrails, stop rules.
 | `safety.mistake_nudge` | **Mistake streak nudge** (Stop rules: stalls, failures and mistakes). The mistake that earns a nudge. 0 turns it off. | 0 to 1000, calls, 0 means off | `3` | `BIOROUTER_MISTAKE_STREAK_NUDGE` in `config.yaml` | V | direct |
 | `safety.mistake_escalate` | **Mistake streak warning** (Stop rules: stalls, failures and mistakes). The mistake that earns a firm warning. 0 turns it off. | 0 to 1000, calls, 0 means off | `6` | `BIOROUTER_MISTAKE_STREAK_ESCALATE` in `config.yaml` | V | direct |
 | `safety.provider_error_retries` | **Provider error retries** (Stop rules: stalls, failures and mistakes). How many times a reply is retried after the model's provider fails. | 0 to 20, retries | `1` | `BIOROUTER_PROVIDER_ERROR_RETRIES` in `config.yaml` | $ | raising needs approval |
-| `safety.shell_sandbox` | **Shell sandbox** (Sandbox, checkpoints and hooks). Run shell commands inside the operating system's sandbox. |  |  | `BIOROUTER_SHELL_SANDBOX` in the environment | X | refused: Read only from the environment Biorouter starts with; set it there. |
-| `safety.shell_sandbox_backend` | **Shell sandbox backend** (Sandbox, checkpoints and hooks). Which sandbox runs shell commands on Linux. |  |  | `BIOROUTER_SHELL_SANDBOX_BACKEND` in the environment | X | refused: Read only from the environment Biorouter starts with; set it there. |
-| `safety.shell_sandbox_network` | **Shell sandbox network** (Sandbox, checkpoints and hooks). Whether sandboxed shell commands may reach the network. |  |  | `BIOROUTER_SHELL_SANDBOX_NETWORK` in the environment | X | refused: Read only from the environment Biorouter starts with; set it there. |
-| `safety.checkpoints` | **Checkpoints** (Sandbox, checkpoints and hooks). Save a restorable copy of files before tools change them. |  |  | `BIOROUTER_CHECKPOINTS` in the environment | X | refused: Read only from the environment Biorouter starts with; set it there. |
-| `safety.project_hooks` | **Project hooks** (Sandbox, checkpoints and hooks). Run hooks a project's folder declares. |  |  | `BIOROUTER_ALLOW_PROJECT_HOOKS` in the environment | X | refused: Read only from the environment Biorouter starts with; set it there. |
+| `safety.shell_sandbox` | **Shell sandbox** (Sandbox, checkpoints and hooks). Run shell commands inside the operating system's sandbox. | `strict`, `auto`, `off` | `off` | `BIOROUTER_SHELL_SANDBOX` in `config.yaml` | X | toward `off` needs approval |
+| `safety.shell_sandbox_backend` | **Shell sandbox backend** (Sandbox, checkpoints and hooks). Which sandbox runs shell commands on Linux. | `auto`, `landlock`, `bubblewrap` | `auto` | `BIOROUTER_SHELL_SANDBOX_BACKEND` in `config.yaml` | X | any change needs approval |
+| `safety.shell_sandbox_network` | **Shell sandbox network** (Sandbox, checkpoints and hooks). Whether sandboxed shell commands may reach the network. | `true`, `false` | off | `BIOROUTER_SHELL_SANDBOX_NETWORK` in `config.yaml` | X | on needs approval |
+| `safety.checkpoints` | **Checkpoints** (Sandbox, checkpoints and hooks). Save a restorable copy of files before tools change them. | `true`, `false` | off | `BIOROUTER_CHECKPOINTS` in `config.yaml` | X | off needs approval |
+| `safety.project_hooks` | **Project hooks** (Sandbox, checkpoints and hooks). Run hooks a project's folder declares. | `true`, `false` | off | `BIOROUTER_ALLOW_PROJECT_HOOKS` in `config.yaml` | X | on needs approval |
 | `safety.ca_certificate` | **CA certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CA_CERT_PATH` in `config.yaml` | X | only the person |
 | `safety.client_certificate` | **Client certificate** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CLIENT_CERT_PATH` in `config.yaml` | X | only the person |
 | `safety.client_certificate_private` | **Client certificate private file** (Certificates). A certificate file for the connections to model providers; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_CLIENT_KEY_PATH` in `config.yaml` | X | only the person |
@@ -167,6 +166,7 @@ Area `capabilities`: what new chats start with.
 | `capabilities.crew` | **Crew**. Whether new chats start with Crew. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.crew.enabled` in `config.yaml` | P | direct |
 | `capabilities.decisions` | **Decisions**. Whether new chats start with Decisions. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.decisions.enabled` in `config.yaml` | $ | direct |
 | `capabilities.models` | **Model setup**. Whether new chats start with Model setup. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.models.enabled` in `config.yaml` | V | direct |
+| `capabilities.settings` | **Settings**. Whether new chats start with Settings, which reads and changes these settings when you ask. Open chats keep their own tools. Settings > Chat > Capabilities. | `true`, `false` | on | `extensions.settings.enabled` in `config.yaml` | V | direct |
 | `capabilities.dictionary` | **Dictionary**. Whether new chats start with the Dictionary, which suggests words from your messages. Models > Speech models > Dictionary. | `true`, `false` | on | `extensions.dictionary.enabled` in `config.yaml` | P | on needs approval |
 
 ## Contexts
@@ -184,7 +184,7 @@ Area `contexts`: contexts, auto-compaction.
 | `contexts.develop_biorouter_extension` | **Develop Biorouter extension**. Offer the Develop Biorouter extension context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_extension` in `config.yaml` | V | direct |
 | `contexts.develop_biorouter_skill` | **Develop Biorouter skill**. Offer the Develop Biorouter skill context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_develop_biorouter_skill` in `config.yaml` | V | direct |
 | `contexts.knowledge_bases` | **Knowledge**. Offer the Knowledge context to chats. Settings > Chat > Contexts. | `true`, `false` | on | `context_knowledge_bases` in `config.yaml` | V | direct |
-| `contexts.auto_compaction` | **Default auto-compaction**. Summarise a chat when its context is this full. 0 turns it off; a chat can set its own. Settings > Chat > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
+| `contexts.auto_compaction` | **Default auto-compaction for all chats**. Summarise a chat when its context is this full: the default for every chat. 0 turns it off; a chat can set its own. Settings > Chat > Contexts. | 0 to 99, 0 means off | `80` | `BIOROUTER_AUTO_COMPACT_THRESHOLD` in `config.yaml` | V | direct |
 
 ## App SDK
 
@@ -204,7 +204,7 @@ Area `dictation`: speech input.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `dictation.language` | **Language**. The language dictation listens for, as a language code. Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
+| `dictation.language` | **Dictation language**. The language dictation listens for, as a language code. Models > Speech models. | text, for example `en` | `en` | `BIOROUTER_DICTATION_LANGUAGE` in `config.yaml` | V | direct |
 | `dictation.microphone` | **Microphone**. Which microphone dictation records from, by the browser's device id; System default when unset. Models > Speech models. | text, for example `default` | `default` | the app's `biorouter:dictation-viewer` (`deviceId`) | V | direct |
 | `dictation.noise_reduction` | **Noise reduction**. Reduce background noise while recording. Models > Speech models. | `true`, `false` | off | the app's `biorouter:dictation-viewer` (`noiseReduction`) | V | direct |
 | `dictation.floating_button` | **Dictation button**. Show the microphone button in the composer. Models > Speech models. | `true`, `false` | on | the app's `biorouter:dictation-viewer` (`showButton`) | V | direct |
@@ -234,8 +234,8 @@ Area `usage`: spending limits.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > App > Usage. | a limit in dollars or tokens | none | the usage record | $ | needs approval |
-| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > App > Usage. | a limit in dollars or tokens | none | the usage record | $ | needs approval |
+| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > App > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
 
 ## Privacy
 
@@ -244,7 +244,7 @@ Area `privacy`: privacy tiers, mixing.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `privacy.tiers` | **Privacy tiers**. Keep chats that touch a private model or source away from public models. Settings > App > Privacy. | `true`, `false` | on | the privacy_master_switch record | X | off needs approval and sign-in |
-| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. Settings > App > Privacy. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
+| `privacy.mixing` | **Cross-institution mixing**. What happens before data crosses between institutions. It has no control yet. Settings > App > Configuration. | `strict`, `standard`, `open` | `standard` | the privacy_mixing record | X | toward `open` needs approval and sign-in |
 | `privacy.disclosure_acknowledgement` | **Privacy disclosure acknowledgement**. Your acknowledgement of the privacy statement; only you give it. Settings > App > Privacy. |  |  |  | X | only the person |
 | `privacy.declassify_chat` | **Declassify a chat**. Return a private chat to public; only you can. |  |  |  | X | only the person |
 
@@ -256,7 +256,7 @@ Area `this_chat`: effort, compaction, limit.
 |----|---------|--------|---------|-----------|-------|----------|
 | `this_chat.effort` | **Effort**. How hard this chat's model thinks. Deep raises the output budget and the cost. | `quick`, `normal`, `deep` | `normal` | the app's `biorouter.reasoningEffort.v2:session:{session}` | V | direct |
 | `this_chat.auto_compaction` | **This chat's auto-compaction**. Summarise this chat when its context is this full. 0 turns it off. | 0 to 99, 0 means off | `80` | the chat | V | direct |
-| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | a limit in dollars or tokens | none | the chat | $ | needs approval |
+| `this_chat.usage_limit` | **This chat's usage limit**. Stop this chat once it has spent this much. | `{"dollars": 200}` or `{"tokens": 500000}`, `"unlimited"`, or none | none | the chat | $ | needs approval |
 
 ## Terminal
 
@@ -265,18 +265,18 @@ Area `terminal`: classic CLI.
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
 | `terminal.theme` | **Terminal theme**. The classic CLI's colours. | `light`, `dark`, `ansi` | `ansi` | `BIOROUTER_CLI_THEME` in `config.yaml` | C | direct |
-| `terminal.tool_output` | **Tool output shown**. The least important tool output the classic CLI prints: 0.8 high only, 0.2 medium, 0 all. | 0 to 1, priority | `0.5` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
+| `terminal.tool_output` | **Hide tool output below**. The way to see less tool output in the classic CLI: it hides output ranked below this floor. 0 shows all, 0.2 hides the least important, 0.8 shows only the most important. | 0 to 1, priority, higher hides more | `0` | `BIOROUTER_CLI_MIN_PRIORITY` in `config.yaml` | C | direct |
 | `terminal.show_cost` | **Cost line**. Print what each reply cost in the classic CLI. | `true`, `false` | off | `BIOROUTER_CLI_SHOW_COST` in `config.yaml` | C | direct |
 | `terminal.edit_mode` | **Edit mode**. The classic CLI's line editing keys. | `emacs`, `vi` | `emacs` | `EDIT_MODE` in `config.yaml` | C | direct |
 | `terminal.newline_key` | **Newline key**. The letter that, with Control, adds a new line in the terminal. | text, for example `j` | `j` | `BIOROUTER_CLI_NEWLINE_KEY` in `config.yaml` | C | direct |
-| `terminal.thinking_messages` | **Thinking messages**. Show playful messages while the classic CLI waits. | `true`, `false` | on | `RANDOM_THINKING_MESSAGES` in `config.yaml` | C | direct |
+| `terminal.thinking_messages` | **Waiting messages**. Show playful messages while the classic CLI waits for a reply. | `true`, `false` | on | `RANDOM_THINKING_MESSAGES` in `config.yaml` | C | direct |
 | `terminal.debug` | **Debug output**. Print full tool output and details in the classic CLI. | `true`, `false` | off | `BIOROUTER_DEBUG` in `config.yaml` | C | direct |
 | `terminal.system_prompt_file` | **System prompt file**. A file whose text the classic CLI puts in front of Biorouter's instructions; you choose it. |  |  | `BIOROUTER_SYSTEM_PROMPT_FILE_PATH` in `config.yaml` | X | only the person |
 | `terminal.system_prompt_mode` | **System prompt file mode**. Whether the prompt file comes before Biorouter's instructions or replaces them. | `compose`, `replace` | `compose` | `BIOROUTER_SYSTEM_PROMPT_OVERRIDE_MODE` in `config.yaml` | X | toward `replace` needs approval |
-| `terminal.show_thinking` | **Show thinking**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.dictation_key` | **Terminal dictation key**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_KEY` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.dictation_device` | **Terminal microphone**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_DEVICE` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
-| `terminal.classic` | **Classic CLI**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_CLASSIC` in the environment | C | refused: Read only from the terminal's environment; set it where the terminal starts. |
+| `terminal.show_thinking` | **Show thinking**. Show the model's thinking in the classic CLI. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_SHOW_THINKING` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_SHOW_THINKING` there. |
+| `terminal.dictation_key` | **Terminal dictation key**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_KEY` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_KEY` there. |
+| `terminal.dictation_device` | **Terminal microphone**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_DICTATION_DEVICE` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_DICTATION_DEVICE` there. |
+| `terminal.classic` | **Classic CLI**. Read from the terminal's environment when it starts. |  |  | `BIOROUTER_CLI_CLASSIC` in the environment | C | refused: Read only from the environment the terminal starts with. Set `BIOROUTER_CLI_CLASSIC` there. |
 
 ## Advanced
 
@@ -344,27 +344,28 @@ Area `advanced`: agent loop tunables.
 | `advanced.llamacpp_binary` | **Llama Server program** (Local runtime). The llama-server program Biorouter runs; you choose the file. Settings > App > Configuration. |  |  | `BIOROUTER_LLAMACPP_BIN` in `config.yaml` | X | only the person |
 | `advanced.loop_safety_trace` | **Loop safety trace** (Diagnostics). Log what the stop rules saw and decided. | `true`, `false` | on | `BIOROUTER_LOOP_SAFETY_TRACE` in `config.yaml` | V | direct |
 | `advanced.prompt_variant` | **Prompt variant** (Diagnostics). Pin the instructions' variant instead of choosing by model. | `auto`, `default`, `small_local` | `auto` | `BIOROUTER_SYSTEM_PROMPT_VARIANT` in `config.yaml` | V | direct |
-| `advanced.subagent_max_turns` | **Subagent max turns** (Workspace and tabs). Turns one subagent may take. |  |  | `BIOROUTER_SUBAGENT_MAX_TURNS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.subagent_max_concurrent` | **Subagents at once** (Workspace and tabs). Subagents that may run at once. |  |  | `BIOROUTER_SUBAGENT_MAX_CONCURRENT` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.subagent_max_inflight` | **Subagents in flight** (Workspace and tabs). Subagents that may be started and unfinished. |  |  | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.max_child_tabs` | **Subagent tabs shown** (Workspace and tabs). Subagent tabs a chat shows at once. |  |  | `BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.scheduler_pause_when_active` | **Pause schedules while you work** (Workspace and tabs). Hold scheduled runs while a chat is busy. |  |  | `BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.confirmation_timeout` | **Approval card timeout** (Workspace and tabs). Seconds an approval card waits. |  |  | `BIOROUTER_CONFIRMATION_TIMEOUT_SECS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.tool_max_concurrent` | **Tool calls at once** (Workspace and tabs). Tool calls one reply runs at once. |  |  | `BIOROUTER_TOOL_MAX_CONCURRENT` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.tool_response_streaming` | **Stream tool output** (Workspace and tabs). Show tool output while it runs. |  |  | `BIOROUTER_TOOL_RESPONSE_STREAMING` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.tool_write_ordering` | **Order file writes** (Workspace and tabs). Run tool calls that write files one after another. |  |  | `BIOROUTER_TOOL_WRITE_ORDERING` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.tool_call_batching` | **Batch tool calls** (Workspace and tabs). Ask models to send several tool calls at once. |  |  | `BIOROUTER_TOOL_CALL_BATCHING` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.persist_undo` | **Keep edit undo history** (Workspace and tabs). Keep the editor's undo history across restarts. |  |  | `BIOROUTER_PERSIST_UNDO` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.todo_max_items` | **Todo list length** (Workspace and tabs). Items a chat's todo list may hold. |  |  | `BIOROUTER_TODO_MAX_ITEMS` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.todo_max_chars` | **Todo list size** (Workspace and tabs). Characters a chat's todo list may hold. |  |  | `BIOROUTER_TODO_MAX_CHARS` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.checkpoint_ignore` | **Checkpoint ignore list** (Workspace and tabs). Files checkpoints leave out. |  |  | `BIOROUTER_CHECKPOINT_IGNORE` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.checkpoint_max_file` | **Largest checkpointed file** (Workspace and tabs). Megabytes above which a file is not checkpointed. |  |  | `BIOROUTER_CHECKPOINT_MAX_FILE_MB` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.checkpoint_max_tree` | **Largest checkpointed folder** (Workspace and tabs). Megabytes above which a folder is not checkpointed. |  |  | `BIOROUTER_CHECKPOINT_MAX_TREE_MB` in the environment | V | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.shell_foreground_timeout` | **Shell command timeout** (Workspace and tabs). Seconds a foreground shell command may run. |  |  | `BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.loop_max_runs` | **Loop run limit** (Workspace and tabs). How many times a /loop job runs before it stops. |  |  | `BIOROUTER_LOOP_MAX_RUNS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.http_timeout` | **Request timeout** (Network). Request timeout in seconds for requests to model providers. |  |  | `BIOROUTER_HTTP_TIMEOUT_SECS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.http_connect_timeout` | **Connect timeout** (Network). Connect timeout in seconds for requests to model providers. |  |  | `BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
-| `advanced.http_read_timeout` | **Read timeout** (Network). Read timeout in seconds for requests to model providers. |  |  | `BIOROUTER_HTTP_READ_TIMEOUT_SECS` in the environment | $ | refused: Read only from the environment Biorouter starts with; set it there. |
+| `advanced.subagent_max_turns` | **Subagent max turns** (Subagents). Turns one subagent may take. | 1 to 1000, turns | `25` | `BIOROUTER_SUBAGENT_MAX_TURNS` in `config.yaml` | $ | raising needs approval |
+| `advanced.subagent_max_concurrent` | **Subagents at once** (Subagents). Subagents that may run at once. | 1 to 256, subagents | `8` | `BIOROUTER_SUBAGENT_MAX_CONCURRENT` in `config.yaml` | $ | raising needs approval |
+| `advanced.subagent_max_inflight` | **Subagents in flight** (Subagents). Subagents that may be started and unfinished. | 1 to 10000, subagents | `64` | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` in `config.yaml` | $ | raising needs approval |
+| `advanced.max_child_tabs` | **Subagent tabs shown** (Subagents). Subagent tabs a chat shows at once. | 1 to 64, tabs | `4` | `BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS` in `config.yaml` | V | direct |
+| `advanced.max_injected_turns` | **Prompts sent at once** (Subagents). Prompts one chat may send into other chats at once. | 1 to 64, prompts | `4` | `BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS` in `config.yaml` | $ | raising needs approval |
+| `advanced.scheduler_pause_when_active` | **Pause schedules while you work** (Workspace and tools). Hold scheduled runs while a chat is busy. | `true`, `false` | on | `BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE` in `config.yaml` | V | direct |
+| `advanced.confirmation_timeout` | **Approval card timeout** (Workspace and tools). Seconds an approval card waits. 0 waits without end. | 0 to 86400, seconds, 0 means unlimited | `3600` | `BIOROUTER_CONFIRMATION_TIMEOUT_SECS` in `config.yaml` | $ | raising or 0 needs approval |
+| `advanced.tool_max_concurrent` | **Tool calls at once** (Workspace and tools). Tool calls one reply runs at once. | 1 to 1024, calls | `8` | `BIOROUTER_TOOL_MAX_CONCURRENT` in `config.yaml` | $ | raising needs approval |
+| `advanced.tool_response_streaming` | **Stream tool output live** (Workspace and tools). Show tool output as it arrives rather than when the tool finishes; turning it off hides nothing. | `true`, `false` (off hides nothing) | on | `BIOROUTER_TOOL_RESPONSE_STREAMING` in `config.yaml` | V | direct |
+| `advanced.tool_write_ordering` | **Order file writes** (Workspace and tools). Run tool calls that write files one after another. | `true`, `false` | on | `BIOROUTER_TOOL_WRITE_ORDERING` in `config.yaml` | V | direct |
+| `advanced.tool_call_batching` | **Batch tool calls** (Workspace and tools). Ask models to send several tool calls at once. | `true`, `false` | on | `BIOROUTER_TOOL_CALL_BATCHING` in `config.yaml` | V | direct |
+| `advanced.persist_undo` | **Keep edit undo history** (Workspace and tools). Keep the editor's undo history across restarts. | `true`, `false` | on | `BIOROUTER_PERSIST_UNDO` in `config.yaml` | V | direct |
+| `advanced.todo_max_items` | **Todo list length** (Workspace and tools). Items a chat's todo list may hold. | 1 to 100000, items | `200` | `BIOROUTER_TODO_MAX_ITEMS` in `config.yaml` | V | direct |
+| `advanced.todo_max_chars` | **Todo list size** (Workspace and tools). Characters a chat's todo list may hold. | 1 to 10000000, characters | `50000` | `BIOROUTER_TODO_MAX_CHARS` in `config.yaml` | V | direct |
+| `advanced.checkpoint_ignore` | **Checkpoint ignore list** (Workspace and tools). Patterns for files checkpoints leave out. | a list of paths | empty | `BIOROUTER_CHECKPOINT_IGNORE` in `config.yaml` | X | any change needs approval |
+| `advanced.checkpoint_max_file` | **Largest checkpointed file** (Workspace and tools). Megabytes above which a file is not checkpointed. | 1 to 102400, megabytes | `2` | `BIOROUTER_CHECKPOINT_MAX_FILE_MB` in `config.yaml` | X | lowering needs approval |
+| `advanced.checkpoint_max_tree` | **Largest checkpointed folder** (Workspace and tools). Megabytes above which a folder is not checkpointed. | 1 to 1048576, megabytes | `512` | `BIOROUTER_CHECKPOINT_MAX_TREE_MB` in `config.yaml` | X | lowering needs approval |
+| `advanced.shell_foreground_timeout` | **Shell command timeout** (Workspace and tools). Seconds a foreground shell command may run. 0 removes the limit. | 0 to 86400, seconds, 0 means unlimited | `240` | `BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS` in `config.yaml` | $ | raising or 0 needs approval |
+| `advanced.loop_max_runs` | **Loop run limit** (Workspace and tools). How many times a /loop job runs before it stops. | 1 to 100000, runs | `100` | `BIOROUTER_LOOP_MAX_RUNS` in `config.yaml` | $ | raising needs approval |
+| `advanced.http_timeout` | **Request timeout** (Network). Request timeout in seconds for requests to model providers. | 1 to 86400, seconds | `1800` | `BIOROUTER_HTTP_TIMEOUT_SECS` in `config.yaml` | $ | raising needs approval |
+| `advanced.http_connect_timeout` | **Connect timeout** (Network). Connect timeout in seconds for requests to model providers. | 1 to 3600, seconds | `15` | `BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS` in `config.yaml` | $ | raising needs approval |
+| `advanced.http_read_timeout` | **Read timeout** (Network). Seconds a reply from a model provider may go silent. Unset, the longer of 300 and the provider's own timeout. | 1 to 86400, seconds | `300` | `BIOROUTER_HTTP_READ_TIMEOUT_SECS` in `config.yaml` | $ | raising needs approval |
 
 ## Elsewhere
 
@@ -412,3 +413,4 @@ Area `elsewhere`: owned by other tools.
 - [Configuration file reference](config-file-reference.md): the `config.yaml` file most of these settings are stored in.
 - [Environment variables](environment-variables.md): the variables that override a setting for one run, and the ones a chat can never set.
 - [Managed policy](../security/managed-policy.md): what an administrator can lock, which no chat can change.
+- [Changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md): asking a chat to change a setting, its card, and Undo.

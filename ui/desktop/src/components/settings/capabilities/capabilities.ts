@@ -196,6 +196,20 @@ export const CAPABILITIES: CapabilityMeta[] = [
     defaultEnabled: true,
     yieldsItsKey: true,
   },
+  {
+    /*
+     * Settings (`PLATFORM_EXTENSIONS["settings"]`, agent-settings S5): a chat reads and changes
+     * Biorouter's own settings when the person asks. A change that loosens an approval, safety,
+     * spending, privacy or dictation setting waits for the person's card, and what only the
+     * person can do is named with its place in Settings.
+     */
+    key: 'settings',
+    label: 'Settings',
+    description:
+      "Read and change Biorouter's own settings from a chat when you ask. Changes that loosen a safeguard wait for your approval.",
+    defaultEnabled: true,
+    yieldsItsKey: true,
+  },
 ];
 
 /** Set of normalized capability keys, for quick membership checks. */
@@ -220,20 +234,29 @@ export function isCapabilityExtension(extension: NamedExtension): boolean {
 }
 
 /**
- * True when an extension of the person's own among `extensions` holds the capability's key, so
- * the capability is not offered: it has no switch, and theirs is listed as any extension is.
+ * True when an extension of the person's own holds the capability's key, so the capability is
+ * not offered: it has no switch, and theirs is listed as any extension is.
+ *
+ * Theirs is found among `extensions` by its name. A caller that also has the whole configuration,
+ * as `/config/extensions` lists it, passes it as `configuration`: the daemon leaves the
+ * capability's own entry out whenever theirs holds the key, also when theirs is stored under the
+ * key with a name of its own, which no name here shows. An empty list has not loaded yet.
  */
 export function yieldsToPersonsOwn(
   capability: CapabilityMeta,
-  extensions: readonly NamedExtension[]
+  extensions: readonly NamedExtension[],
+  configuration?: readonly NamedExtension[]
 ): boolean {
-  return (
-    capability.yieldsItsKey === true &&
-    extensions.some(
-      (extension) =>
-        nameToKey(extension.name) === capability.key && !isCapabilityExtension(extension)
-    )
+  if (capability.yieldsItsKey !== true) return false;
+  const holdsKey = (extension: NamedExtension) => nameToKey(extension.name) === capability.key;
+  const theirsByName = extensions.some(
+    (extension) => holdsKey(extension) && !isCapabilityExtension(extension)
   );
+  const leftOut =
+    configuration !== undefined &&
+    configuration.length > 0 &&
+    !configuration.some((extension) => holdsKey(extension) && isCapabilityExtension(extension));
+  return theirsByName || leftOut;
 }
 
 export function isCapabilityDefaultEnabled(extension: { name: string } | ExtensionConfig): boolean {

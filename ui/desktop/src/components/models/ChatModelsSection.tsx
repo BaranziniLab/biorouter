@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ProviderDetails } from '../../api';
 import { useConfig } from '../ConfigContext';
+import { PAGE_MOUNT_PROVIDER_CATALOG } from '../../utils/providerCatalogRead';
 import { SettingSection } from '../ui/setting-row';
 import { Disclosure } from '../ui/disclosure';
 import ProviderCatalog, { type ProviderRowDecoration } from '../settings/providers/ProviderCatalog';
@@ -55,7 +56,7 @@ export default function ChatModelsSection({
 
   // The provider page's reading, kept: a warm list paints at once while a fresh one is fetched.
   useEffect(() => {
-    void getProviders(initialLoadDone.current)
+    void getProviders(initialLoadDone.current ? PAGE_MOUNT_PROVIDER_CATALOG : false)
       .catch((error: unknown) => console.error('Failed to load providers:', error))
       .finally(() => {
         initialLoadDone.current = true;
@@ -132,6 +133,7 @@ export default function ChatModelsSection({
         onProviderSaved={onProviderSaved}
         localFooter={localFooter}
         addCustomProviderRequest={addCustomProviderRequest}
+        accountMenu
       />
     </SettingSection>
   );

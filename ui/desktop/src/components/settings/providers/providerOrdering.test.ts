@@ -120,6 +120,8 @@ describe('getOrderedProviderGroups', () => {
       provider('baseten_decision', {}, 'Baseten decision models'),
       provider('ollama', PRIVATE_LOCAL),
       provider('ollama_decision', PRIVATE_LOCAL, 'Ollama decision models'),
+      provider('llamacpp', PRIVATE_LOCAL),
+      provider('llamacpp_decision', PRIVATE_LOCAL, 'Llama Server decision models'),
     ]);
     const all = groups.flatMap((group) => [
       ...names(group.providers),
@@ -127,12 +129,13 @@ describe('getOrderedProviderGroups', () => {
     ]);
     expect(all).not.toContain('baseten_decision');
     expect(all).not.toContain('ollama_decision');
+    expect(all).not.toContain('llamacpp_decision');
     const byKey = Object.fromEntries(groups.map((group) => [group.key, group]));
-    expect(names(byKey.local!.decisionProviders)).toEqual(['ollama_decision']);
+    expect(names(byKey.local!.decisionProviders)).toEqual(['llamacpp_decision', 'ollama_decision']);
     expect(names(byKey.commercial!.decisionProviders)).toEqual(['baseten_decision']);
     expect(byKey.institutional!.decisionProviders).toEqual([]);
     // Their chat siblings, which set them up, keep their rows.
-    expect(names(byKey.local!.providers)).toEqual(['ollama']);
+    expect(names(byKey.local!.providers)).toEqual(['llamacpp', 'ollama']);
     expect(names(byKey.commercial!.providers).sort()).toEqual(['baseten', 'openai']);
   });
 

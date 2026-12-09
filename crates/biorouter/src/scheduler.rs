@@ -94,11 +94,12 @@ fn interactive_active() -> bool {
 }
 
 /// Whether to pause scheduled work while a user is interacting. Default on; set
-/// `BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE=0` to disable.
+/// `BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE` to `0` or `false`, in the environment or in
+/// `config.yaml`, to disable.
 fn pause_on_active() -> bool {
     !matches!(
-        std::env::var("BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE")
-            .ok()
+        crate::config::Config::global()
+            .get_param_text("BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE")
             .as_deref(),
         Some("0") | Some("false")
     )

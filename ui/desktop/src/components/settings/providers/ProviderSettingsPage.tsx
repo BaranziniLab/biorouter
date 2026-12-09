@@ -5,6 +5,7 @@ import { PageHeader } from '../../Layout/PageHeader';
 import { getTitlebarControlInset } from '../../Layout/TitlebarControls';
 import ProviderCatalog from './ProviderCatalog';
 import { useConfig } from '../../ConfigContext';
+import { PAGE_MOUNT_PROVIDER_CATALOG } from '../../../utils/providerCatalogRead';
 import type { SessionClassification } from '../../../api';
 import { createNavigationHandler } from '../../../utils/navigationUtils';
 import { persistDetectedProviderSetup } from '../../onboarding/CommercialSetupCard';
@@ -56,7 +57,7 @@ export default function ProviderSettings({
   useEffect(() => {
     if (initialLoadStarted.current) return;
     initialLoadStarted.current = true;
-    void getProviders(initialLoadDone.current)
+    void getProviders(initialLoadDone.current ? PAGE_MOUNT_PROVIDER_CATALOG : false)
       .catch((error: unknown) => console.error('Failed to load providers:', error))
       .finally(() => {
         initialLoadDone.current = true;
@@ -163,6 +164,7 @@ export default function ProviderSettings({
             chatSessionId={chatSessionId}
             chatPrivacyTier={chatPrivacyTier}
             heldChatTabId={heldChatTabId}
+            accountMenu={!isOnboarding}
           />
         </div>
       </ScrollArea>

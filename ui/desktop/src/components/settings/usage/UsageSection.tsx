@@ -8,11 +8,15 @@ import { Skeleton } from '../../ui/skeleton';
 import { settingsUsageCopy as copy } from '../../usage/copy';
 import { useCurrentModelPriced } from '../../usage/useCurrentModelPriced';
 import { isBrowserSurface } from '../../../utils/surface';
+import { useSettingRevision } from '../../../settings/useSettingValue';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { loadUsage } from './loadUsage';
 import { UsagePanel } from './UsagePanel';
 import { UsageLimitsRows, type ConfiguredLimits } from './UsageLimitsRows';
 import { readUsageSnapshot } from './usageSnapshot';
+
+/** The two limits this section shows, whose changes from a chat re-read it. */
+const LIMIT_SETTINGS = ['usage.monthly_limit', 'usage.chat_default_limit'] as const;
 
 /**
  * Settings > App > Usage: fetches the month-to-date summary and the matching
@@ -83,6 +87,9 @@ function UsageReport({ showCosts }: { showCosts: boolean }) {
   const [savedVersion, setSavedVersion] = useState(0);
   // A new limit starts in dollars while the current model has a price.
   const priced = useCurrentModelPriced();
+  // A chat that sets or removes a limit (`settings__change`) re-reads the month the same way, so
+  // the rows never show a limit the daemon no longer holds.
+  const limitsRevision = useSettingRevision(LIMIT_SETTINGS);
 
   useEffect(() => {
     let cancelled = false;
@@ -107,7 +114,7 @@ function UsageReport({ showCosts }: { showCosts: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [retryVersion, savedVersion]);
+  }, [retryVersion, savedVersion, limitsRevision]);
 
   const onLimitsSaved = (limits: ConfiguredLimits) => {
     setSummary((current) => (current ? { ...current, ...limits } : current));

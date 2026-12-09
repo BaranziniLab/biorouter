@@ -7,6 +7,7 @@ import ProviderSettings from './ProviderSettingsPage';
 import { getTitlebarControlInset } from '../../Layout/TitlebarControls';
 import { providerPageCopy } from './copy';
 import { KEY_STORAGE_NOTICE } from './modal/subcomponents/SecureStorageNotice';
+import { PAGE_MOUNT_PROVIDER_CATALOG } from '../../../utils/providerCatalogRead';
 
 /**
  * The provider page's band (codex simplicity redesign, spec 3.13; vision round 1, V4-14 and
@@ -105,7 +106,8 @@ describe('the provider page', () => {
     const catalog = screen.getByTestId('catalog');
     expect(catalog).toHaveAttribute('data-loading', 'false');
     expect(catalog).toHaveAttribute('data-providers', 'codex@cached');
-    expect(mocks.getProviders).toHaveBeenCalledExactlyOnceWith(true);
+    // A list asked within the last second will do: the page follows no write of its own.
+    expect(mocks.getProviders).toHaveBeenCalledExactlyOnceWith(PAGE_MOUNT_PROVIDER_CATALOG);
 
     mocks.providersList = [{ name: 'codex@cached' }, { name: 'codex@created-in-cli' }];
     rerender(

@@ -1,8 +1,9 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModeSection } from './ModeSection';
 import { approvalsCopy } from '../chat/copy';
+import { announceSettingChanges } from '../../../settings/useSettingValue';
 
 const config = vi.hoisted(() => ({
   read: vi.fn(),
@@ -29,6 +30,32 @@ describe('Settings > Chat > Approvals', () => {
     config.read.mockReset();
     config.upsert.mockReset();
     config.upsert.mockResolvedValue(undefined);
+  });
+
+  /**
+   * A chat (or a hand edit) changes the mode while this tab is open: the daemon announces it and
+   * the select reads it again in place, with no visit to another tab.
+   */
+  it('reads the mode again when the daemon announces it moved', async () => {
+    storedMode('approve');
+    render(<ModeSection />);
+    expect(
+      await screen.findByRole('button', { name: `${approvalsCopy.mode} Manual` })
+    ).toBeInTheDocument();
+
+    storedMode('smart_approve');
+    act(() =>
+      announceSettingChanges({
+        ids: ['approvals.max_turns'],
+        changes: [{ id: 'approvals.max_turns' }],
+      })
+    );
+    act(() =>
+      announceSettingChanges({ ids: ['approvals.mode'], changes: [{ id: 'approvals.mode' }] })
+    );
+    expect(
+      await screen.findByRole('button', { name: `${approvalsCopy.mode} Smart` })
+    ).toBeInTheDocument();
   });
 
   /**

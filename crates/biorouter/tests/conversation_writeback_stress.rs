@@ -59,7 +59,7 @@ use biorouter::session::SessionManager;
 use futures::StreamExt;
 use rmcp::model::{CallToolResult, Content, Tool};
 use tempfile::TempDir;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -1094,6 +1094,20 @@ struct SnapshotAppendGate {
     requests: mpsc::UnboundedSender<SnapshotAppendRequest>,
 }
 
+/// Holds every summarization window open until the outside writer has landed
+/// `per_window` appends inside it.
+///
+/// The writer is never paused or aimed: this only stops a window from closing
+/// before the writer was scheduled at all. Without it, a starved writer on a
+/// loaded runner left the workload unraced (a hosted Ubuntu job, 2026-12-07:
+/// 2 of 816 appends landed inside a window, against a floor of 8).
+struct RaceFloor {
+    /// How many appends the writer both started and saw acknowledged while
+    /// `summarizing` was set. Only the writer moves it.
+    landed: watch::Receiver<usize>,
+    per_window: usize,
+}
+
 /// A provider whose summarization round-trip takes real wall-clock time and
 /// announces itself, so appenders can be aimed precisely at the window between
 /// the compaction's snapshot and its write-back. Everything appended while
@@ -1117,6 +1131,7 @@ struct SlowSummarizer {
     /// message away" from "something destroyed it".
     payloads: Mutex<Vec<String>>,
     snapshot_appender: Option<SnapshotAppendGate>,
+    race_floor: Option<RaceFloor>,
 }
 
 impl SlowSummarizer {
@@ -1166,7 +1181,18 @@ impl Provider for SlowSummarizer {
                     .expect("the snapshot appender must acknowledge its write")
                     .expect("the snapshot appender must finish its write");
             }
+            let floor = self.race_floor.as_ref().map(|floor| {
+                let mut landed = floor.landed.clone();
+                let target = *landed.borrow_and_update() + floor.per_window;
+                (landed, target)
+            });
             tokio::time::sleep(self.window).await;
+            if let Some((mut landed, target)) = floor {
+                tokio::time::timeout(Duration::from_secs(10), landed.wait_for(|n| *n >= target))
+                    .await
+                    .expect("the outside writer must land appends inside every window")
+                    .expect("the outside writer must remain available");
+            }
             self.summarizing.store(false, Ordering::SeqCst);
             return Ok((Message::assistant().with_text(GOOD_SUMMARY), usage));
         }
@@ -1242,6 +1268,7 @@ async fn a_live_turn_compacting_cannot_lose_concurrent_appends() {
         session_id: OnceLock::new(),
         payloads: Mutex::new(Vec::new()),
         snapshot_appender: None,
+        race_floor: None,
     });
 
     let agent = Arc::new(Agent::with_config(AgentConfig::new(
@@ -1537,7 +1564,10 @@ async fn a_rewrite_basis_cannot_cross_a_wipe_that_recycled_the_session_id() {
 ///
 /// The hammer remains unsynchronized. A separate final-snapshot rendezvous
 /// guarantees that at least one acknowledged append remains owed, even when
-/// later compactions legitimately summarize every append from the hammer.
+/// later compactions legitimately summarize every append from the hammer, and
+/// each summarization holds its window open until the hammer has landed two
+/// appends inside it ([`RaceFloor`]), so a starved hammer cannot leave the run
+/// unraced.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_live_turn_recovering_from_two_overflows_cannot_lose_concurrent_appends() {
     /// How many turns to run back to back. Each opens its own set of windows.
@@ -1549,6 +1579,7 @@ async fn a_live_turn_recovering_from_two_overflows_cannot_lose_concurrent_append
 
     let summarizing = Arc::new(AtomicBool::new(false));
     let (snapshot_requests, mut snapshots) = mpsc::unbounded_channel();
+    let (landed_in_window, landed) = watch::channel(0usize);
     let provider = Arc::new(SlowSummarizer {
         summarizing: Arc::clone(&summarizing),
         summarizer_calls: AtomicUsize::new(0),
@@ -1567,6 +1598,12 @@ async fn a_live_turn_recovering_from_two_overflows_cannot_lose_concurrent_append
         snapshot_appender: Some(SnapshotAppendGate {
             after_main_calls: 3 * TURNS - 1,
             requests: snapshot_requests,
+        }),
+        // Two per window over at least `2 * TURNS` windows clears the floor of 8
+        // asserted below whatever the scheduler does.
+        race_floor: Some(RaceFloor {
+            landed,
+            per_window: 2,
         }),
     });
 
@@ -1654,8 +1691,14 @@ async fn a_live_turn_recovering_from_two_overflows_cannot_lose_concurrent_append
                     // window: the file's standing measure of "this workload
                     // really did race" (see test 7).
                     Ok(_) => {
-                        let raced = before || summarizing.load(Ordering::SeqCst);
-                        written.push((uid, text, raced));
+                        let after = summarizing.load(Ordering::SeqCst);
+                        if before && after {
+                            // Started and acknowledged with the window open,
+                            // so strictly after its snapshot: the summarizer
+                            // holds the window until two of these land.
+                            landed_in_window.send_modify(|n| *n += 1);
+                        }
+                        written.push((uid, text, before || after));
                     }
                     Err(e) if is_busy(&e.to_string()) => {}
                     Err(e) => panic!("append {uid} failed for a non-lock reason: {e}"),
@@ -1706,10 +1749,12 @@ async fn a_live_turn_recovering_from_two_overflows_cannot_lose_concurrent_append
 
     // Non-vacuity, measured the way the rest of this file measures it: how many
     // acknowledged appends landed strictly inside a snapshot -> write-back
-    // window. This is stable (a 30 ms summarization against sub-millisecond
-    // appends) where a floor on `owed` below is not: with several compactions in
-    // a row, most appends are legitimately summarized by a LATER one, so `owed`
-    // varies with the schedule and a floor on it would flake.
+    // window. A 30 ms summarization against sub-millisecond appends was meant to
+    // make this stable, and on a loaded runner it was not (2 of 816), so
+    // `RaceFloor` now keeps each window open until two appends land in it. A
+    // floor on `owed` below would still flake: with several compactions in a
+    // row, most appends are legitimately summarized by a LATER one, so `owed`
+    // varies with the schedule.
     let raced = appended.iter().filter(|(_, _, raced)| *raced).count();
     assert!(
         raced >= 8,

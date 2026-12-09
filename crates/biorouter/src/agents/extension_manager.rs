@@ -2271,6 +2271,9 @@ impl ExtensionManager {
         // person at all (a scheduled run, `/agent/call_tool`) `permit_for` refuses with its own
         // sentence.
         if status.grant.is_none() && !crate::user_surface::no_human_surface() {
+            // SD-8: a server where nobody can answer the card (`serve` without
+            // `--computer-use-approval`) never offers Copilot; a direct call is refused here.
+            computer_use::refuse_without_an_approver(computer_use::consent_available())?;
             computer_use::refuse_unless_a_window_holds(session_id)?;
             // A host with no workspace services (the CLI's own process) shows the card only at
             // its prompt, which polls the chat the person is in and never a subagent's, so a
@@ -2877,6 +2880,9 @@ impl ExtensionManager {
                             })?;
                         let (server_read, client_write) = tokio::io::duplex(65536);
                         let (client_read, server_write) = tokio::io::duplex(65536);
+                        // The developer server reads its sandbox and shell settings
+                        // through this process's configuration.
+                        crate::config::install_sandbox_settings();
                         // Pass the resolved working directory so in-process builtins
                         // that run shell commands (the developer extension) execute in
                         // the session's directory instead of the daemon's process cwd.
@@ -3111,10 +3117,10 @@ impl ExtensionManager {
         removed
     }
 
-    /// The person capabilities (Model setup, Settings) whose key this chat holds through the
-    /// capability's own platform client: the extension under `models` or `settings` IS that
-    /// client ([`crate::agents::person_tools::capability_of_client`]). A person's own extension
-    /// keyed `models` or `settings` is not among them, so nothing treats its tools as the
+    /// The person capabilities (Crew, Model setup, Settings) whose key this chat holds through
+    /// the capability's own platform client: the extension under `crew`, `models` or `settings`
+    /// IS that client ([`crate::agents::person_tools::held_through_own_client`]). A person's own
+    /// extension under one of those keys is not among them, so nothing treats its tools as the
     /// capability's (`person_tools::tool_in_chat`): the permission inspector asks about them as
     /// it asks about any extension's, and scripts, the bridge and `/agent/call_tool` reach them.
     pub async fn own_person_clients(&self) -> Vec<crate::agents::person_tools::PersonCapability> {
@@ -3123,22 +3129,21 @@ impl ExtensionManager {
             .await
             .iter()
             .filter_map(|(key, extension)| {
-                crate::agents::person_tools::capability_of_client(&extension.config)
-                    .filter(|capability| key == capability.extension_key())
+                crate::agents::person_tools::held_through_own_client(key, &extension.config)
             })
             .collect()
     }
 
     /// The person capability whose read or change tool `tool_name` (prefixed) is in this chat
-    /// ([`crate::agents::person_tools::tool_in_chat`]): Model setup's or Settings' only while
-    /// this chat holds that capability's own client, Crew's by name.
+    /// ([`crate::agents::person_tools::tool_in_chat`]): a capability's only while this chat
+    /// holds that capability's own client.
     pub async fn person_tool(
         &self,
         tool_name: &str,
     ) -> Option<crate::agents::person_tools::PersonCapability> {
-        use crate::agents::person_tools::{tool_in_chat, PERSON_ONLY};
+        use crate::agents::person_tools::{tool_in_chat, PersonCapability};
         // By name first, so a call of any other tool is answered without the lock.
-        tool_in_chat(tool_name, &PERSON_ONLY)?;
+        tool_in_chat(tool_name, &PersonCapability::ALL)?;
         tool_in_chat(tool_name, &self.own_person_clients().await)
     }
 
@@ -4083,6 +4088,18 @@ impl ExtensionManager {
         }
 
         Ok(snapshot)
+    }
+
+    /// Whether a loaded extension lists a tool by exactly this name (its `available_tools`
+    /// applied, the bound model's tier not). Admission asks it before refusing a prefixed name
+    /// the turn did not offer (preview 6, L2): only a name no extension lists is refused
+    /// there, so every real tool keeps its way through inspection to dispatch. A failed read
+    /// answers yes, which leaves the call on that way.
+    pub(crate) async fn lists_tool(&self, name: &str) -> bool {
+        match self.get_all_tools_cached().await {
+            Ok(snapshot) => snapshot.tools.iter().any(|tool| tool.name == name),
+            Err(_) => true,
+        }
     }
 
     async fn invalidate_tools_cache_and_bump_version(&self) {
@@ -5086,6 +5103,14 @@ impl ExtensionManager {
         // left off its tool list, by the same rule.
         if let Some(refusal) =
             crate::agents::models_extension::dispatch_refusal(self, session_id, &prefixed_name)
+                .await
+        {
+            anyhow::bail!(refusal);
+        }
+        // Settings: a `settings__` tool this chat is not offered is refused here as well as
+        // left off its tool list, by the same rule (agent-settings S5).
+        if let Some(refusal) =
+            crate::agents::settings_extension::dispatch_refusal(self, session_id, &prefixed_name)
                 .await
         {
             anyhow::bail!(refusal);
@@ -8375,8 +8400,17 @@ mod tests {
         let temp_dir = tempfile::tempdir().unwrap();
         let extension_manager =
             ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+        // Crew's own client, by identity: the platform configuration it is spawned from.
         extension_manager
-            .add_mock_extension("crew".to_string(), Arc::new(CrewToolsClient))
+            .add_client(
+                "crew".to_string(),
+                crate::agents::person_tools::test_clients::own_client(
+                    crate::agents::person_tools::PersonCapability::Crew,
+                ),
+                Arc::new(CrewToolsClient),
+                None,
+                None,
+            )
             .await;
         async fn catalogue(manager: &ExtensionManager) -> Vec<String> {
             let mut names: Vec<String> = manager

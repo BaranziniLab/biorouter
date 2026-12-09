@@ -26,6 +26,8 @@ import {
   NotificationEvent,
 } from '../types/message';
 import { toolIdentifierToTitleCase } from '../utils';
+import { SettingsToolRowActions } from './settings/toolRow/SettingsToolRowActions';
+import { isSettingsRowItem, settingsToolRowFrom } from './settings/toolRow/settingsToolRow';
 import { isBrowserSurface } from '../utils/surface';
 import { useNavigate } from 'react-router-dom';
 import { Button } from './ui/button';
@@ -66,6 +68,7 @@ import {
   parseModelCheckProgress,
   parseModelCheckResult,
   summarizeModelCheckCall,
+  useModelSetupIsTheirs,
 } from './models/ModelCheckToolSummary';
 import { InfoTip } from './ui/info-tip';
 import { acceptTerms, keepTerms, undoAgentAdd } from './dictionary/useDictionary';
@@ -152,6 +155,13 @@ interface ToolCallWithResponseProps {
    * false so a read-only replay never spins.
    */
   turnActive?: boolean;
+  /**
+   * Whether the row is in the person's live chat. Only a live chat draws a control that acts now
+   * on what the row reports (a settings change's Undo and Open in Settings). History and a
+   * schedule's run detail pass the chat's real session id (for scrolling and Branch), so a session
+   * id alone cannot tell a record from a live chat. Defaults to false: a record never acts.
+   */
+  liveChat?: boolean;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
 }
@@ -588,6 +598,7 @@ function ToolCallWithResponseContent({
   notifications,
   isStreamingMessage,
   turnActive = false,
+  liveChat = false,
   onOpenArtifact,
   workingDir,
 }: ToolCallWithResponseProps) {
@@ -621,6 +632,7 @@ function ToolCallWithResponseContent({
             notifications,
             isStreamingMessage,
             turnActive,
+            liveChat,
             onOpenArtifact,
             workingDir,
           }}
@@ -699,6 +711,8 @@ interface ToolCallViewProps {
    * {@link ProviderExecution}).
    */
   providerExecution?: ProviderExecution | null;
+  /** See {@link ToolCallWithResponseProps.liveChat}. */
+  liveChat?: boolean;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
 }
@@ -1746,11 +1760,28 @@ const summarizeFigureCall = (toolName: string, args: Record<string, unknown>): s
  * with its own name keeps that name's spelling ("Listing MedCP clinical
  * tables", V2-R2-5).
  */
-export function summarizeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown): string {
-  return spellServerName(describeToolCall(toolCall, toolResult), toolServerName(toolCall.name));
+export function summarizeToolCall(
+  toolCall: ToolCallSummaryInput,
+  toolResult?: unknown,
+  { modelSetupIsTheirs = false }: SummaryContext = {}
+): string {
+  return spellServerName(
+    describeToolCall(toolCall, toolResult, modelSetupIsTheirs),
+    toolServerName(toolCall.name)
+  );
 }
 
-function describeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown): string {
+/** What a row's words depend on beyond the call itself. */
+interface SummaryContext {
+  /** A `models` extension of the person's own holds the key ({@link useModelSetupIsTheirs}). */
+  modelSetupIsTheirs?: boolean;
+}
+
+function describeToolCall(
+  toolCall: ToolCallSummaryInput,
+  toolResult: unknown,
+  modelSetupIsTheirs: boolean
+): string {
   const args = toolCall.arguments ?? {};
   const toolName = getToolName(toolCall.name);
   const toolWords = toolCallNameWords(toolCall.name);
@@ -1788,7 +1819,7 @@ function describeToolCall(toolCall: ToolCallSummaryInput, toolResult?: unknown):
   if (toolName === 'workspace_orchestrate') return summarizeOrchestration(args);
   // One row per batch, counting what it asked of how many chunks (owner addendum A1).
   if (toolCall.name === DECIDE_TOOL_NAME) return summarizeDecideCall(args);
-  if (isModelCheckCall(toolCall.name, args)) {
+  if (isModelCheckCall(toolCall.name, args, modelSetupIsTheirs)) {
     return summarizeModelCheckCall(args, resultRecord(toolResult));
   }
 
@@ -2037,6 +2068,7 @@ function ToolCallView({
   notifications,
   turnActive = false,
   providerExecution = null,
+  liveChat = false,
   onOpenArtifact,
   workingDir,
 }: ToolCallViewProps) {
@@ -2222,7 +2254,10 @@ function ToolCallView({
   };
 
   const toolCallStatus = getToolCallStatus(loadingStatus);
-  const toolSummary = summarizeToolCall(toolCall, toolResponse?.toolResult);
+  const modelSetupIsTheirs = useModelSetupIsTheirs();
+  const toolSummary = summarizeToolCall(toolCall, toolResponse?.toolResult, {
+    modelSetupIsTheirs,
+  });
   // Where a Crew change went, from the daemon's answer (WI-16): only in the person's own chat on
   // the desktop, where Crew is and the click is theirs. A saved or shared transcript has no chat.
   const crewLinks = (() => {
@@ -2234,6 +2269,14 @@ function ToolCallView({
     const taskChat = crewTaskChat(action, answer);
     return target || taskChat ? <CrewChangeLinks target={target} taskChat={taskChat} /> : null;
   })();
+  // A settings change's Undo and Open in Settings, from the person-only item the daemon adds to
+  // the result. Only in a live chat: History, a run's detail and a shared transcript are records,
+  // and History carries the chat's real session id, so `sessionId` alone would draw them there.
+  const settingsRow = settingsToolRowFrom(toolCall.name, toolResults);
+  const settingsActions =
+    settingsRow && liveChat && sessionId && loadingStatus === 'success' ? (
+      <SettingsToolRowActions row={settingsRow} sessionId={sessionId} />
+    ) : null;
   // The verb carries the state ("Running ls", "Ran ls", "Failed to run ls",
   // "Stopped running ls"), so the row needs no suffix. The one exception is a
   // real progress message from a tool that is still working: issue #72's shell
@@ -2251,7 +2294,7 @@ function ToolCallView({
   // A model check: one line per model in place of the progress bar and the result's
   // JSON. The person asked for it on a card, so what it found shows without a click;
   // a read of earlier checks stays closed.
-  const isModelCheck = isModelCheckCall(toolCall.name, toolCall.arguments);
+  const isModelCheck = isModelCheckCall(toolCall.name, toolCall.arguments, modelSetupIsTheirs);
   const modelCheck = !isModelCheck
     ? null
     : loadingStatus === 'loading'
@@ -2291,6 +2334,7 @@ function ToolCallView({
   // was an "Output" label over nothing (V2-19); it says "No output" instead.
   const visibleResults = listedResults.filter((result) => {
     if (isBlankTextResult(result)) return false;
+    if (isSettingsRowItem(toolCall.name, result)) return false;
     if (
       toolCall.name !== 'dictionary__add_terms' ||
       !('text' in result) ||
@@ -2574,12 +2618,13 @@ function ToolCallView({
               {TOOL_ROW_COPY.dictionaryReview}
             </Button>
           </span>
-        ) : providerExecution === 'child' || crewLinks ? (
+        ) : providerExecution === 'child' || crewLinks || settingsActions ? (
           <>
             {providerExecution === 'child' && (
               <InfoTip label={TOOL_ROW_COPY.notGatedName} help={TOOL_ROW_COPY.notGatedHelp} />
             )}
             {crewLinks}
+            {settingsActions}
           </>
         ) : undefined
       }
@@ -2780,8 +2825,13 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
           lineValue(call.todoTask.title)
         )
       : null;
+  // A script never runs Model setup's tools: they run only from the agent loop. So a `models__`
+  // call here is an extension of the person's own, and its row is drawn as any tool's.
   const summary =
-    taskSummary ?? summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} });
+    taskSummary ??
+    summarizeToolCall({ name: call.tool, arguments: parsedArgs ?? {} }, undefined, {
+      modelSetupIsTheirs: true,
+    });
   const glyph = toolGlyphFor(call.tool, parsedArgs);
   return (
     <div className="min-w-0">

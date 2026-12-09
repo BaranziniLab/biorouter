@@ -1,4 +1,11 @@
-import { codingAgentsStatus } from '../../api';
+import {
+  codingAgentAccountStatus,
+  codingAgentAccounts,
+  codingAgentsStatus,
+  deleteProviderProfile,
+  signOutProviderAccount,
+} from '../../api';
+import { userActionHeaders } from '../../utils/userAction';
 
 /**
  * `GET /coding_agents/status` — is each vendor CLI installed, and is the user
@@ -65,12 +72,23 @@ export interface CodingAgentStatusResponse {
 /**
  * Probe both CLIs.
  *
- * ⚠ Each call **spawns the vendor CLIs** (`--version` plus a credential probe),
+ * ⚠ A call can **spawn the vendor CLIs** (`--version` plus a credential probe),
  * which is why the card fetches on mount and on an explicit user action only, and
- * never polls.
+ * never polls. The daemon answers a plain read from a probe of the last few
+ * seconds when it has one; `refresh` asks both CLIs now, and is for a person's
+ * explicit check (Check again, I've signed in, the check after setup or an
+ * update), never for a read on mount.
  */
-export async function fetchCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
-  const { data } = await codingAgentsStatus({ throwOnError: true });
+export async function fetchCodingAgentStatus(
+  options: { refresh?: boolean } = {}
+): Promise<CodingAgentStatusResponse> {
+  // The signed-in address is whole only for the person's own page: the request carries the
+  // user-action proof, and without it the daemon answers with a short hint (`a…@example.com`).
+  const { data } = await codingAgentsStatus({
+    ...(options.refresh ? { query: { refresh: true } } : {}),
+    headers: await userActionHeaders(),
+    throwOnError: true,
+  });
   return data as CodingAgentStatusResponse;
 }
 
@@ -137,3 +155,97 @@ export const AGENT_SUBSCRIPTION: Record<CodingAgentKind, string> = {
   claude_code: 'Claude',
   codex: 'ChatGPT',
 };
+
+/** What one Claude Code or Codex account's folder holds. snake_case on the wire. */
+export type CodingAgentAccountState =
+  | 'not_checked'
+  | 'not_installed'
+  | 'not_signed_in'
+  | 'signed_in'
+  | 'signed_in_api_key'
+  | 'unknown';
+
+/** One account's row (`CodingAgentAccount`). camelCase on the wire. */
+export interface CodingAgentAccount {
+  /** `claude_code@lab`, or the bare provider id for the main account. */
+  account: string;
+  provider: string;
+  /** "Claude Code (Lab)". */
+  displayName: string;
+  name?: string | null;
+  main: boolean;
+  state: CodingAgentAccountState;
+  plan?: string | null;
+  /** The whole address: only in an answer to the person's own page. */
+  address?: string | null;
+  /** `a…@example.com`, for everyone else. */
+  hint?: string | null;
+  /** Another account signed in to the same vendor account. */
+  sameAccountAs?: string | null;
+  checkedAt?: string | null;
+  folder?: string | null;
+  detail?: string | null;
+  loginCommand: string;
+}
+
+/**
+ * Read one account now (`GET /coding_agents/accounts/{account}/status`). It spawns that account's
+ * CLI once, so it is called on a person's click and in a sign-in wait, never on a timer elsewhere.
+ */
+export async function fetchAccountStatus(account: string): Promise<CodingAgentAccount> {
+  const { data } = await codingAgentAccountStatus({
+    path: { account },
+    headers: await userActionHeaders(),
+    throwOnError: true,
+  });
+  return data as CodingAgentAccount;
+}
+
+/** Every stored account with its last known state (`GET /coding_agents/accounts`). */
+export async function fetchCodingAgentAccounts(): Promise<CodingAgentAccount[]> {
+  const { data } = await codingAgentAccounts({
+    headers: await userActionHeaders(),
+    throwOnError: true,
+  });
+  return ((data as { accounts?: CodingAgentAccount[] } | undefined)?.accounts ?? []).slice();
+}
+
+/** Sign a stored account out on this computer, under its own folder. Never a main account. */
+export async function signOutAccount(account: string): Promise<CodingAgentAccount> {
+  const [provider, alias] = account.split('@');
+  const { data } = await signOutProviderAccount({
+    path: { provider, alias },
+    headers: await userActionHeaders(),
+    throwOnError: true,
+  });
+  return data as CodingAgentAccount;
+}
+
+/** How a removal went: done, or refused with the daemon's sentence. */
+export type RemoveAccountResult =
+  | { removed: true }
+  | {
+      removed: false;
+      message: string;
+      /** The sign-out could not finish (the daemon's 424): "Remove anyway" may follow. */
+      mayRemoveAnyway: boolean;
+    };
+
+/**
+ * Remove a stored account: a Claude Code or Codex account is signed out first. `anyway` removes it
+ * without the sign-out, after one that could not finish.
+ */
+export async function removeAccount(account: string, anyway = false): Promise<RemoveAccountResult> {
+  const [provider, alias] = account.split('@');
+  const { error, response } = (await deleteProviderProfile({
+    path: { provider, alias },
+    query: anyway ? { anyway: true } : undefined,
+    headers: await userActionHeaders(),
+  })) as { error?: unknown; response?: Response };
+  if (error === undefined) return { removed: true };
+  return {
+    removed: false,
+    message: typeof error === 'string' ? error : '',
+    mayRemoveAnyway: response?.status === 424,
+  };
+}

@@ -9,7 +9,11 @@
 //! every configured provider under a three-second timeout to sample its tier, and a
 //! probe there would stall the whole settings page.
 //!
-//! * `GET /coding_agents/status`: install and sign-in state. Starts a model-list
+//! * `GET /coding_agents/status`: install and sign-in state, from a probe of the
+//!   last few seconds when there is one (`discovery::Freshness::Recent`), so the
+//!   pages that read it on every mount do not start four processes each time;
+//!   `?refresh=true` (a person's "Check again", and the check after setup) asks
+//!   both CLIs now. Starts a model-list
 //!   refresh (not awaited) for an installed, signed-in CLI whose list was read
 //!   under another version or never, and whose last refresh did not just fail.
 //! * `GET /coding_agents/{provider}/catalog`: the model list with where it came
@@ -34,8 +38,12 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use utoipa::{IntoParams, ToSchema};
 
+use biorouter::model_setup::{reduce_address, AddressStanding};
+use biorouter::providers::coding_agent::accounts::{self, AccountError, CodingAgentAccount};
 use biorouter::providers::coding_agent::catalog::{self, CatalogRead};
-use biorouter::providers::coding_agent::discovery::{self, AgentAvailability, CodingAgentKind};
+use biorouter::providers::coding_agent::discovery::{
+    self, AgentAvailability, CodingAgentKind, Freshness, Probed,
+};
 use biorouter::providers::coding_agent::update::{self, UpdateReport};
 use biorouter::providers::provider_profiles::parse_profile_selector;
 
@@ -57,6 +65,15 @@ pub struct CodingAgentStatusResponse {
 }
 
 #[derive(Deserialize, IntoParams)]
+pub struct CodingAgentStatusQuery {
+    /// Ask both CLIs now, and every named profile on its next read, rather than
+    /// answer from a probe of the last few seconds. For a person's explicit
+    /// check, never for a read on mount.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+#[derive(Deserialize, IntoParams)]
 pub struct CodingAgentCatalogQuery {
     /// Ask the CLI again even when the list Biorouter holds is fresh.
     #[serde(default)]
@@ -71,18 +88,114 @@ pub struct CodingAgentUpdateResponse {
     pub report: UpdateReport,
 }
 
+/// Who may see an account's full address and folder: the person, on a request
+/// carrying the user-action proof. Everyone else gets the hint.
+fn address_standing(headers: &HeaderMap) -> AddressStanding {
+    match user_action_proof(headers) {
+        UserActionProof::Proven => AddressStanding::Person,
+        _ => AddressStanding::Other,
+    }
+}
+
 #[utoipa::path(
     get,
     path = "/coding_agents/status",
+    params(CodingAgentStatusQuery),
     responses(
-        (status = 200, description = "Install and sign-in state for each coding-agent CLI", body = CodingAgentStatusResponse)
+        (status = 200, description = "Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint", body = CodingAgentStatusResponse)
     ),
 )]
-async fn coding_agents_status() -> Json<CodingAgentStatusResponse> {
-    let probed_at = std::time::Instant::now();
-    let agents = discovery::probe_all().await;
-    refresh_stale_catalogs(&agents, probed_at);
-    Json(CodingAgentStatusResponse { agents })
+async fn coding_agents_status(
+    headers: HeaderMap,
+    Query(query): Query<CodingAgentStatusQuery>,
+) -> Json<CodingAgentStatusResponse> {
+    let freshness = if query.refresh {
+        // A person checking again has probably just signed in or out, in a
+        // terminal Biorouter cannot watch: every answer kept for either CLI is
+        // stale, a named profile's included.
+        for kind in CodingAgentKind::all() {
+            discovery::forget_probes(kind);
+        }
+        Freshness::Now
+    } else {
+        Freshness::Recent
+    };
+    let probed = discovery::probe_all_with(freshness).await;
+    refresh_stale_catalogs(&probed);
+    for probed in &probed {
+        accounts::record_main(probed.availability.kind, &probed.availability.auth);
+    }
+    let standing = address_standing(&headers);
+    Json(CodingAgentStatusResponse {
+        agents: probed
+            .into_iter()
+            .map(|probed| reduce_address(probed.availability, standing))
+            .collect(),
+    })
+}
+
+#[derive(Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CodingAgentAccountsResponse {
+    pub accounts: Vec<CodingAgentAccount>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/coding_agents/accounts",
+    responses(
+        (status = 200, description = "Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds", body = CodingAgentAccountsResponse)
+    ),
+)]
+async fn coding_agent_accounts(headers: HeaderMap) -> Json<CodingAgentAccountsResponse> {
+    let standing = address_standing(&headers);
+    let accounts = accounts::list_for_page()
+        .await
+        .into_iter()
+        .map(|row| reduce_address(row, standing))
+        .collect();
+    Json(CodingAgentAccountsResponse { accounts })
+}
+
+#[utoipa::path(
+    get,
+    path = "/coding_agents/accounts/{account}/status",
+    params(
+        ("account" = String, Path, description = "A stored account (`claude_code@lab`), or a main account's provider id")
+    ),
+    responses(
+        (status = 200, description = "That one account's state, read now (a reading under two seconds old is reused)", body = CodingAgentAccount),
+        (status = 404, description = "Not a Claude Code or Codex account")
+    ),
+)]
+async fn coding_agent_account_status(
+    headers: HeaderMap,
+    Path(account): Path<String>,
+) -> Result<Json<CodingAgentAccount>, ErrorResponse> {
+    let standing = address_standing(&headers);
+    let row = accounts::probe_status(&account)
+        .await
+        .map_err(|error| account_error(&account, error))?;
+    Ok(Json(reduce_address(row, standing)))
+}
+
+/// An account route's refusal: an id that names no account is 404; the rest
+/// are 409 with the sentence.
+pub(crate) fn account_error(account: &str, error: AccountError) -> ErrorResponse {
+    let status = match &error {
+        AccountError::NotAnAccount
+        | AccountError::Profile(biorouter::providers::provider_profiles::ProfileError::NotFound)
+        | AccountError::Profile(
+            biorouter::providers::provider_profiles::ProfileError::InvalidSelector,
+        ) => {
+            return not_a_coding_agent(account);
+        }
+        _ => StatusCode::CONFLICT,
+    };
+    ErrorResponse {
+        status,
+        message: error.to_string(),
+    }
 }
 
 /// Start a list refresh, not awaited, for every installed and signed-in CLI
@@ -91,18 +204,24 @@ async fn coding_agents_status() -> Json<CodingAgentStatusResponse> {
 /// [`catalog::NOT_LISTED_FOR`] (`catalog::needs_refresh`): a CLI with no
 /// `model/list`, or a silent one, would otherwise start a child on every status
 /// request. The status answer does not wait, and the next picker opens on the
-/// new list. A probe that started at `probed_at` and saw a subscription sign-in
-/// first ends a sign-out the catalog remembered from before it, which is what
-/// makes "Check again" after signing in show the account's list at once.
-fn refresh_stale_catalogs(agents: &[AgentAvailability], probed_at: std::time::Instant) {
-    for agent in agents {
+/// new list. A probe that started at `auth_checked_at` and saw a subscription
+/// sign-in first ends a sign-out the catalog remembered from before it, which is
+/// what makes "Check again" after signing in show the account's list at once.
+/// A recent answer carries the time it was really asked, so it never ends a
+/// sign-out remembered after it.
+fn refresh_stale_catalogs(probed: &[Probed]) {
+    for Probed {
+        availability: agent,
+        auth_checked_at,
+    } in probed
+    {
         let Some(path) = agent.path.as_deref() else {
             continue;
         };
         if !agent.auth.is_subscription() {
             continue;
         }
-        catalog::observed_signed_in(agent.kind, None, probed_at);
+        catalog::observed_signed_in(agent.kind, None, *auth_checked_at);
         if !catalog::needs_refresh(
             agent.kind,
             FsPath::new(path),
@@ -237,6 +356,11 @@ async fn coding_agent_update(
 pub fn routes(state: std::sync::Arc<crate::state::AppState>) -> Router {
     Router::new()
         .route("/coding_agents/status", get(coding_agents_status))
+        .route("/coding_agents/accounts", get(coding_agent_accounts))
+        .route(
+            "/coding_agents/accounts/{account}/status",
+            get(coding_agent_account_status),
+        )
         .route(
             "/coding_agents/{provider}/catalog",
             get(coding_agent_catalog),
@@ -301,6 +425,28 @@ mod tests {
                 .unwrap_or_default()
                 .is_empty());
             assert!(!agent["installHint"].as_str().unwrap_or_default().is_empty());
+        }
+    }
+
+    /// A person's "Check again" asks with `?refresh=true`; the route takes it,
+    /// and both spellings answer for both providers.
+    #[tokio::test]
+    async fn status_takes_an_explicit_refresh() {
+        for uri in [
+            "/coding_agents/status?refresh=true",
+            "/coding_agents/status?refresh=false",
+        ] {
+            let app = Router::new().route("/coding_agents/status", get(coding_agents_status));
+            let response = app
+                .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{uri}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["agents"].as_array().map(Vec::len), Some(2), "{uri}");
         }
     }
 

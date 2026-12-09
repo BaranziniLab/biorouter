@@ -781,6 +781,7 @@ fn build_fitted_window(
     let allowed = context_tokens.saturating_sub(context_margin(context_tokens));
     let mut state = build_window(conversation, spec, iteration)?;
     let mut request = DecisionRequest {
+        images: Vec::new(),
         questions,
         context: state.context.clone(),
     };
@@ -790,6 +791,7 @@ fn build_fitted_window(
             break;
         }
         let state_tokens = estimate_tokens_now(&DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::new(),
             context: state.context.clone(),
         });
@@ -1601,6 +1603,7 @@ impl MonitorRegistry {
                 model,
                 criteria: asked,
                 request: DecisionRequest {
+                    images: Vec::new(),
                     questions,
                     context: state.context,
                 },
@@ -4285,6 +4288,7 @@ mod tests {
         }
         fn caps(&self) -> crate::decision::DecisionCaps {
             crate::decision::DecisionCaps {
+                max_images: 0,
                 kinds: vec![super::super::types::DecisionKindTag::Binary],
                 max_questions: 64,
                 context_tokens: 16_000,
@@ -4703,6 +4707,7 @@ mod tests {
         outcome: DecisionOutcome,
     ) -> DecisionLogEntry {
         DecisionLogEntry {
+            image_sizes: Vec::new(),
             session_id: Some("s".into()),
             origin,
             origin_id: Some(id.into()),

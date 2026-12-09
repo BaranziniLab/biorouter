@@ -99,7 +99,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, Semaphore};
 use utoipa::ToSchema;
 
-use super::error::{DecisionError, DecisionResult, INSTALL_ADVICE};
+use super::error::{DecisionError, DecisionResult};
 use super::model::{DecisionCaps, DecisionModel, DecisionModelEntry, DecisionModelSource};
 use super::settings::{DecisionSettings, MonitorCriterion};
 use super::types::{
@@ -561,6 +561,9 @@ pub struct DecisionLogEntry {
     /// content; for an ad hoc decision it is whatever the caller sent.
     pub context: DecisionContext,
     pub context_bytes: usize,
+    /// The decoded size of each image the request carried, in order. The
+    /// log keeps the count and these sizes, never the images.
+    pub image_sizes: Vec<usize>,
     pub outcome: DecisionOutcome,
     pub decisions: Vec<Decision>,
     pub error: Option<String>,
@@ -773,6 +776,12 @@ impl DecisionService {
     /// The models available now, local first.
     pub async fn models(&self) -> Vec<super::model::DecisionModelEntry> {
         rank_local_first(self.source.list().await)
+    }
+
+    /// How a person gets a decision model on this computer, in the source's
+    /// words ([`DecisionModelSource::install_advice`]), as the refusals say it.
+    pub async fn install_advice(&self) -> String {
+        self.source.install_advice().await
     }
 
     /// [`Self::models`], each with the reason `session` may not use it, or
@@ -1095,6 +1104,7 @@ impl DecisionService {
         held.sort_by_key(|(index, _)| *index);
         let ids: Vec<&str> = held.iter().map(|(_, id)| id.as_str()).collect();
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: batch.questions.clone(),
             context: DecisionContext::Text(unsent_partway_text(total, &ids)),
         };
@@ -1135,6 +1145,7 @@ impl DecisionService {
             };
         }
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: batch.questions.clone(),
             context: chunk.context,
         };
@@ -1240,8 +1251,8 @@ impl DecisionService {
                 None => match self.source.unavailable_hint().await {
                     Some(hint) => format!("{reason} {hint}"),
                     None => format!(
-                        "{reason} No decision model on this computer is installed. \
-                         {INSTALL_ADVICE}"
+                        "{reason} No decision model on this computer is installed. {}",
+                        self.source.install_advice().await
                     ),
                 },
             };
@@ -1251,7 +1262,14 @@ impl DecisionService {
             return Err(DecisionError::Refused(text));
         }
         let hint = self.source.unavailable_hint().await;
-        Err(no_model_error(session, listed, unloadable, hint.as_deref()))
+        let advice = self.source.install_advice().await;
+        Err(no_model_error(
+            session,
+            listed,
+            unloadable,
+            hint.as_deref(),
+            &advice,
+        ))
     }
 
     /// [`automatic_choice`] among the `entries` the workspace's gate admits
@@ -1525,12 +1543,22 @@ impl DecisionService {
             .lock()
             .map(|warm| warm.contains(&model.model_ref().label()))
             .unwrap_or(false);
+        // A model that needs longer than the defaults says so (a local Clef
+        // prefilling a 16k-token state); a test's own deadlines still win.
+        let (warm_floor, first_floor) = if self.remote_timeout.is_some() {
+            (Duration::ZERO, Duration::ZERO)
+        } else {
+            model
+                .minimum_timeouts()
+                .unwrap_or((Duration::ZERO, Duration::ZERO))
+        };
         if warm {
-            remote
+            remote.max(warm_floor)
         } else {
             self.local_first_timeout
                 .unwrap_or(DEFAULT_LOCAL_FIRST_TIMEOUT)
                 .max(remote)
+                .max(first_floor)
         }
     }
 
@@ -1600,6 +1628,7 @@ impl DecisionService {
             };
         let session = attempt.session;
         let entry = DecisionLogEntry {
+            image_sizes: request.image_sizes(),
             session_id: session.map(|s| s.session_id.clone()),
             origin: session.map(|s| s.origin).unwrap_or_default(),
             origin_id: session.and_then(|s| s.origin_id.clone()),
@@ -1627,7 +1656,7 @@ impl DecisionService {
     }
 
     /// What is checked before one request is sent: the kinds, privacy as it
-    /// stands now, and the size.
+    /// stands now, the images, and the size.
     async fn preflight(
         &self,
         model: &dyn DecisionModel,
@@ -1638,6 +1667,15 @@ impl DecisionService {
         self.check_kinds(model, caps, &request.questions)?;
         if let Some(session) = attempt.session {
             self.check_privacy(session, model, attempt.source).await?;
+        }
+        // More images than the model reads: refused here, never sent. After
+        // privacy, so a chat's images meet the same gate its text does first.
+        if let Some(refusal) = crate::providers::decision::system_one::image_refusal(
+            &model.display_name(),
+            caps,
+            request,
+        ) {
+            return Err(refusal);
         }
         check_size(model, caps, request, attempt.chunk_id).await
     }
@@ -1796,6 +1834,7 @@ impl DecisionService {
         error: &DecisionError,
     ) {
         let request = DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(unsent_batch_text(chunk_ids)),
         };
@@ -1838,6 +1877,7 @@ impl DecisionService {
             DecisionOutcome::Error
         };
         let entry = DecisionLogEntry {
+            image_sizes: request.image_sizes(),
             session_id: session.map(|s| s.session_id.clone()),
             origin: session.map(|s| s.origin).unwrap_or_default(),
             origin_id: session.and_then(|s| s.origin_id.clone()),
@@ -2042,6 +2082,7 @@ impl DecisionService {
         let mut split = WindowSplit::default();
         for (place, chunk) in chunks {
             let request = DecisionRequest {
+                images: Vec::new(),
                 questions: questions.clone(),
                 context: chunk.context.clone(),
             };
@@ -2237,11 +2278,12 @@ fn kind_in_words(tag: super::types::DecisionKindTag) -> &'static str {
 /// A decision provider as a refusal says it: "Baseten", "Ollama", else its id.
 fn provider_in_words(provider: &str) -> String {
     use crate::providers::decision::catalog::{
-        BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+        BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
     };
     match provider {
         BASETEN_DECISION_PROVIDER => "Baseten".to_string(),
         OLLAMA_DECISION_PROVIDER => "Ollama".to_string(),
+        LLAMACPP_DECISION_PROVIDER => "Llama Server".to_string(),
         other => other.to_string(),
     }
 }
@@ -2523,6 +2565,7 @@ impl LateAnswer {
             }
         }
         let entry = DecisionLogEntry {
+            image_sizes: self.request.image_sizes(),
             session_id: Some(session_id),
             origin: self.origin,
             origin_id: self.origin_id,
@@ -2631,9 +2674,10 @@ fn no_model_error(
     listed: bool,
     unloadable: Option<&str>,
     hint: Option<&str>,
+    advice: &str,
 ) -> DecisionError {
     let private = session.is_some_and(|s| s.enforced && s.classification.is_private());
-    let fix = hint.unwrap_or(INSTALL_ADVICE);
+    let fix = hint.unwrap_or(advice);
     let text = if private {
         format!(
             "No decision model this private chat may use is available: only a decision model on \
@@ -2776,6 +2820,14 @@ async fn raw_tokens(request: &DecisionRequest) -> usize {
         // the context budget uses, which errs low, so the margin below matters.
         Err(_) => crate::context_budget::estimate_tokens(&text),
     }) + extra_digit_tokens(&text)
+        + image_tokens(request)
+}
+
+/// What a request's images are taken to cost in the window, at
+/// [`crate::decision::types::DECISION_IMAGE_TOKENS`] each, so an image never
+/// pushes a request past the server's single micro-batch.
+fn image_tokens(request: &DecisionRequest) -> usize {
+    request.images.len() * crate::decision::types::DECISION_IMAGE_TOKENS
 }
 
 /// [`estimate_tokens`] without waiting, for fitting a state while a lock is
@@ -2787,7 +2839,8 @@ pub(crate) fn estimate_tokens_now(request: &DecisionRequest) -> usize {
     let raw = match LOADED_COUNTER.get() {
         Some(counter) => counter.count_tokens(&text),
         None => text.chars().count().div_ceil(3),
-    } + extra_digit_tokens(&text);
+    } + extra_digit_tokens(&text)
+        + image_tokens(request);
     with_margin(raw, request.questions.len())
 }
 
@@ -2908,6 +2961,7 @@ fn text_room(context_tokens: usize, questions: usize) -> usize {
 async fn text_tokens_and_room(request: &DecisionRequest, context_tokens: usize) -> (usize, usize) {
     let total = raw_tokens(request).await;
     let questions_only = raw_tokens(&DecisionRequest {
+        images: Vec::new(),
         questions: request.questions.clone(),
         context: DecisionContext::Text(String::new()),
     })
@@ -3068,6 +3122,7 @@ pub fn fit_text_to_window(
     let allowed = context_tokens.saturating_sub(context_margin(context_tokens));
     let estimate = |text: &str| {
         estimate_tokens_now(&DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(text.to_string()),
         })
@@ -3168,6 +3223,7 @@ mod tests {
         Answer, DecisionAdapter, DecisionKindTag, ModelVerdicts, ProbabilitySource,
         QuestionVerdict, Threshold, NO, YES,
     };
+    use crate::decision::INSTALL_ADVICE;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A model that answers P(yes) = `p` to every binary question and counts
@@ -3195,6 +3251,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: self.entry.kinds.clone(),
                 max_questions: 64,
                 context_tokens: self.entry.context_tokens,
@@ -3338,6 +3395,7 @@ mod tests {
 
     fn request(text: &str, threshold: Option<Threshold>) -> DecisionRequest {
         DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "done".to_string(),
                 Question {
@@ -4409,6 +4467,7 @@ mod tests {
             }
             fn caps(&self) -> DecisionCaps {
                 DecisionCaps {
+                    max_images: 0,
                     kinds: self.0.kinds.clone(),
                     max_questions: 64,
                     context_tokens: self.0.context_tokens,
@@ -4627,6 +4686,7 @@ mod tests {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: self.entry.kinds.clone(),
                 max_questions: 64,
                 context_tokens: self.entry.context_tokens,
@@ -5159,6 +5219,7 @@ mod tests {
             }
             fn caps(&self) -> DecisionCaps {
                 DecisionCaps {
+                    max_images: 0,
                     kinds: self.0.kinds.clone(),
                     max_questions: 64,
                     context_tokens: self.0.context_tokens,
@@ -5589,6 +5650,7 @@ mod tests {
         });
         let (svc, _) = service(Vec::new(), Duration::ZERO);
         let choice = |n: usize| DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "kind".to_string(),
                 Question {
@@ -5800,6 +5862,7 @@ mod tests {
         let fitted = fit_text_to_window(&dense, 2_048, &questions);
         assert!(fitted.len() < dense.len() && dense.starts_with(&fitted));
         let fitted_request = DecisionRequest {
+            images: Vec::new(),
             questions: questions.clone(),
             context: DecisionContext::Text(fitted),
         };
@@ -6579,5 +6642,47 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains(INSTALL_ADVICE), "{text}");
+    }
+
+    /// The refusals quote the source's own install advice, so where a
+    /// llama-server binary is part of this install they name the Clef models
+    /// the Models page offers, not only the Ollama default (M6-8b).
+    #[tokio::test]
+    async fn the_no_model_refusals_quote_the_sources_install_advice() {
+        struct WithLlamaServer;
+        #[async_trait]
+        impl DecisionModelSource for WithLlamaServer {
+            async fn list(&self) -> Vec<DecisionModelEntry> {
+                Vec::new()
+            }
+            async fn open(&self, _: &DecisionModelRef) -> DecisionResult<Arc<dyn DecisionModel>> {
+                Err(DecisionError::NoModel("unknown".into()))
+            }
+            async fn install_advice(&self) -> String {
+                crate::providers::decision::install::install_advice_for(true)
+            }
+        }
+        let advice = crate::providers::decision::install::install_advice_for(true);
+        assert!(advice.contains("clef-27b"), "{advice}");
+        let svc = DecisionService::new(Arc::new(WithLlamaServer))
+            .with_use_gate(Arc::new(Allow))
+            .with_default_model(None);
+        let err = svc
+            .decide(Some(&private_chat()), None, &request("x", None))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err,
+            DecisionError::NoModel(format!(
+                "No decision model this private chat may use is available: only a decision \
+                 model on this computer may read a private chat. {advice} Or set \
+                 BIOROUTER_DECISION_MODEL to a private one."
+            ))
+        );
+        let err = svc
+            .decide(None, None, &request("x", None))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().ends_with(&advice), "{err}");
     }
 }

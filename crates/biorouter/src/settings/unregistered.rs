@@ -6,8 +6,9 @@
 //! names Biorouter only sets for a process it starts.
 //!
 //! A key here is not settable from a chat (unknown keys are refused, decision O-6); the
-//! person can still edit `config.yaml` in Settings > App > Configuration. A pattern ending in
-//! `*` matches every key with that prefix.
+//! person can still edit `config.yaml` in Settings > App > Configuration. A chat that names one
+//! reads why and, for Models' keys, where it is changed ([`answer`]). A pattern ending in `*`
+//! matches every key with that prefix.
 
 /// Models owns these (`models__change`, the Models page); `elsewhere.*` pointers name the door.
 const MODELS: &str = "Models owns it: models__change or the Models page";
@@ -188,10 +189,6 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_PHASE_TIMING", DIAGNOSTIC),
     ("BIOROUTER_DEBUG_ALLOC", DIAGNOSTIC),
     ("BIOROUTER_AUTOVIS_DEBUG", DIAGNOSTIC),
-    (
-        "BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS",
-        "an operations cap on prompts injected into one conversation at once",
-    ),
     ("BIOROUTER_SHARED_MCP_POOL", "an experiment, off by default"),
     (
         "BIOROUTER_APPS_CATALOG_STRICT",
@@ -217,6 +214,42 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_TUNNEL_WORKER_URL", DEAD),
     ("tunnel_auto_start", DEAD),
 ];
+
+/// Where Models' own keys are changed.
+const MODELS_PLACE: &str = "Models > Chat models";
+
+/// What a chat reads when it names a key the registry leaves out (`OLLAMA_HOST`): that it is
+/// not a chat setting, why, and where it is changed when another page owns it, so the model
+/// sends the person to a place that exists rather than guessing one (S2-5). `None` for anything
+/// that is not such a key. Matched as written and upper-cased, so `ollama_host` is found too.
+pub fn answer(asked: &str) -> Option<String> {
+    let key = asked.trim().trim_matches('`');
+    let shaped = key.contains('_')
+        && key.len() <= 128
+        && key.starts_with(|c: char| c.is_ascii_alphabetic())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    if !shaped {
+        return None;
+    }
+    let (key, reason) = [key.to_string(), key.to_ascii_uppercase()]
+        .into_iter()
+        .find_map(|key| unregistered_reason(&key).map(|reason| (key, reason)))?;
+    // A reason that names its own place (`Models > Speech models`) says it already.
+    let place = (!reason.contains(" > ")
+        && (reason.contains("Models owns it") || reason == PROVIDER))
+        .then_some(MODELS_PLACE);
+    Some(match place {
+        Some(place) => format!("{key} is not a chat setting ({reason}). Change it in {place}."),
+        None => format!("{key} is not a chat setting ({reason})."),
+    })
+}
+
+/// [`answer`] for the first left-out key a search query names among its words.
+pub fn named_in(query: &str) -> Option<String> {
+    query
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .find_map(answer)
+}
 
 /// The reason a key is left out, if it is.
 pub fn unregistered_reason(key: &str) -> Option<&'static str> {

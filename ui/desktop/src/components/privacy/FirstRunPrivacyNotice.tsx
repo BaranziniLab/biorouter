@@ -31,6 +31,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   ollama: 'Ollama',
   // Decision models, named for where they run, never by their provider key (R3).
   ollama_decision: 'Decision models on this computer',
+  llamacpp_decision: 'Decision models on this computer',
   baseten_decision: 'Decision models on Baseten',
   [UNKNOWN_PROVIDER]: 'Provider not recorded',
 };

@@ -110,10 +110,11 @@ export const SKILLS_COPY = {
   confirmDeleteSkillMessage: 'This removes the skill folder from disk and cannot be undone.',
   /**
    * One line: a removal deletes the routine copies with the skill and keeps the saved copies of
-   * the person's own edits, which stay listed here to put back or delete.
+   * the person's own edits, which stay listed here to put back or delete. "Earlier", because each
+   * was taken when an update replaced the edits: edits made since then are not in it.
    */
   confirmDeleteKeepsEditedCopies: (count: number) =>
-    `${count} saved ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} in Settings > Skills.`,
+    `${count} earlier ${count === 1 ? 'copy' : 'copies'} of your edits ${count === 1 ? 'is' : 'are'} kept; delete ${count === 1 ? 'it' : 'them'} on the Skills page.`,
   confirmDeletePackage: 'Delete package',
   confirmDelete: 'Delete',
   cancel: 'Cancel',

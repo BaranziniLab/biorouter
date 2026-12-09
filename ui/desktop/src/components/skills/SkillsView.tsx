@@ -80,7 +80,7 @@ import {
 import { CREDITS_COPY } from '../baam/copy';
 
 /**
- * Settings → Skills.
+ * The Skills page.
  *
  * ⚠ **The inventory is the daemon's** (#113). This view used to scan
  * `BIOROUTER_SKILLS_DIR` and `OTHER_SKILL_DIRS` itself — three roots against the

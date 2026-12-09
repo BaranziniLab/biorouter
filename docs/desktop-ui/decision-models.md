@@ -572,12 +572,23 @@ not yet say which phase's gate is the last public one.
 computer ([Installing a local decision model](../agent-loop/decision-models.md#installing-a-local-decision-model)).
 It is mounted at the top of the Monitors dialog when the model list was read and no listed model
 may read the chat, unless the chat's Crew grant no longer stands (installing cannot help there).
-In the model picker it is mounted in a quiet form when "Ollama decision models" is chosen, and
-shows something only when `tev1:0.8b` is not installed or Ollama is not running. On the Models
+In the model picker it is mounted in a quiet form when "Ollama decision models" or "Llama Server
+decision models" is chosen, and shows something only when `tev1:0.8b` is not installed, Ollama is
+not running, or a Clef model is not downloaded. On the Models
 page (`/models`, [The Models page](models-page.md)) the Decision models section's **Install…**
 opens it in place under the section heading, and an install that ends re-reads the page's rows.
-That section lists one row per installed decision model with its status chip and Check, and says
-that a chat's monitors are chosen in that chat's Monitors dialog: the page has no switch for
+That section lists one row per installed decision model with its status chip and Check. The two
+Clef models on Llama Server (`llamacpp_decision`) have rows whether or not they are downloaded:
+one that is not says "Not downloaded · Reads images" and offers **Download (7.4 GB)**, its fit for
+this computer in an InfoTip after the button, or as a visible line when it is below its memory
+minimum or the computer has no GPU; the download opens the install panel on its progress. A
+downloaded Clef row also says "Reads images", and its `⋯` menu holds **Delete**, which asks first
+and frees the model and its image file. When its files were found not to match their published
+SHA-256, it says "Its files do not match the published ones", with the daemon's sentence in an
+InfoTip, and the menu adds **Download again**, which deletes the files, starts the install afresh
+and opens the install panel on its progress. A computer without Llama Server gets no Download
+rows. The section says that a chat's monitors are chosen in that chat's
+Monitors dialog: the page has no switch for
 which decision models a chat uses, because they count toward the chat's tier (DR-33).
 
 - **Its first sentence** says why: "This chat is private, so only a decision model on this
@@ -592,6 +603,16 @@ which decision models a chat uses, because they count toward the chat's tier (DR
   installed."; a failure in the daemon's words with Retry; Ollama not running, with Get Ollama
   and Check again; and an Ollama on another computer, with the daemon's sentence alone. An install
   already running is joined. After an install the dialog reads the model list again.
+- **The Clef models on Llama Server** (`clef-flash-9b`, `clef-27b`) each get a "Download
+  Clef-Flash 9B" button, whatever Ollama's state, followed by an InfoTip: "About 7.4 GB, runs in
+  Llama Server on this computer. Reads images." and the fit for this computer. When the model
+  is below its memory minimum or the computer has no GPU, that fit is a visible line under the
+  button instead. They are offered only where a llama-server binary is part of this install,
+  as on the Models page. The Install button and the Download buttons share one row that wraps,
+  and the panel's note is never folded behind "Show more", so no offer is hidden (the notice
+  ceiling hid both Clef downloads in the Monitors dialog until December 2026). While one downloads, the progress line names it, and "Checking Clef-Flash 9B
+  and starting it…" covers the hash check and the first start. Retry asks for the model the
+  person pressed.
 - **An old failure is not shown over an installed model.** A failure is shown only when this panel
   watched that install, or while the model is still not installed, so a model installed meanwhile
   with `ollama pull` or `biorouter models decision pull` reads "tev1:0.8b is installed."

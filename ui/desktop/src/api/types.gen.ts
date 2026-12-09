@@ -124,6 +124,10 @@ export type ActionRequiredData = {
     actionType: 'crewStep';
     id: string;
     step: CrewStepRequest;
+} | {
+    actionType: 'modelStep';
+    id: string;
+    step: ModelStepRequest;
 };
 
 export type ActiveKbResponse = {
@@ -352,6 +356,21 @@ export type Answer = {
     label: string;
     level: number;
     type: 'score';
+};
+
+/**
+ * A change a window applied.
+ */
+export type AppliedChange = {
+    /**
+     * What it holds now, read back after the owner's function ran.
+     */
+    after: unknown;
+    /**
+     * What the window held before it applied the change.
+     */
+    before: unknown;
+    changeId: string;
 };
 
 export type ApplySkillUpdatesRequest = {
@@ -735,7 +754,7 @@ export type CatalogBundle = {
     state: SkillState;
 };
 
-export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import';
+export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import' | 'settings';
 
 export type CatalogChanged = {
     extensions?: Array<CatalogExtensionChange>;
@@ -761,6 +780,13 @@ export type CatalogChanged = {
      * is stale after it.
      */
     sessionId?: string | null;
+    /**
+     * Settings that changed (agent-settings design, "Live propagation"): one
+     * delta per setting, every delta of one chat's `set` call in one event.
+     * A daemon-owned delta carries no value (the client re-reads it); a
+     * window-owned or main-owned one carries the value the windows apply.
+     */
+    settings?: Array<SettingDelta>;
     skills?: Array<CatalogSkillChange>;
 };
 
@@ -773,6 +799,11 @@ export type CatalogDelta = {
      * The current revision. A client stores this and passes it as `since`.
      */
     revision: number;
+    /**
+     * This daemon's clock when it answered, so a client can compare a
+     * [`SettingDelta::expires_at_ms`] without trusting its own clock.
+     */
+    serverNowMs?: number;
     /**
      * The client fell further behind than the buffer holds, so `changes` is
      * not a complete history. **Refetch the inventory** rather than applying
@@ -1071,6 +1102,14 @@ export type CheckModelResponse = {
 
 export type CheckProviderRequest = {
     /**
+     * `"new"` checks `candidate` as a new account of `provider`, which is not saved
+     * yet. A candidate for an existing account names it as `provider` instead
+     * (`openai@work`). Either way the check runs in the account's sealed candidate
+     * scope, so a field left empty reads the account's own default and the key goes
+     * only to the address the form shows, never the first account's.
+     */
+    account?: string | null;
+    /**
      * W2-PRV-2. Values to check BEFORE they are saved: keys this provider
      * declares, applied as task-local overrides for the check only
      * (`with_config_overrides`, the mechanism provider auto-detection uses).
@@ -1142,7 +1181,79 @@ export type ClaimSkillNoticesRequest = {
     surface: NoticeSurface;
 };
 
+/**
+ * One window's report (`PUT /settings/client-state`). It names no chat: a chat-scoped change's
+ * chat is the one the daemon recorded when it issued the change id.
+ */
+export type ClientState = {
+    applied?: Array<AppliedChange>;
+    /**
+     * The window's own id for this run, kept in memory only.
+     */
+    clientId: string;
+    skipped?: Array<SkippedChange>;
+    /**
+     * The window's window-owned and main-owned values by registry id. Never a sensitive,
+     * person-only, held or chat-scoped entry.
+     */
+    snapshot?: {
+        [key: string]: unknown;
+    };
+    surface: ClientSurface;
+};
+
+/**
+ * Which surface a window runs in.
+ */
+export type ClientSurface = 'desktop' | 'served';
+
 export type ClusterMode = 'public' | 'private';
+
+/**
+ * One account's row. `address` and `folder` are the person's only:
+ * [`crate::model_setup::reduce_address`] drops them for everyone else.
+ */
+export type CodingAgentAccount = {
+    /**
+     * `provider@slug`, or the bare provider id for the main account.
+     */
+    account: string;
+    address?: string | null;
+    checkedAt?: string | null;
+    detail?: string | null;
+    /**
+     * "Claude Code (Lab)", or "Claude Code" for an unnamed main account.
+     */
+    displayName: string;
+    folder?: string | null;
+    /**
+     * The first character and the domain of the address (P-4).
+     */
+    hint?: string | null;
+    /**
+     * The command a person runs to sign this account in.
+     */
+    loginCommand: string;
+    main: boolean;
+    name?: string | null;
+    plan?: string | null;
+    provider: string;
+    /**
+     * The display name of another account signed in to the same vendor
+     * account (P-11), told from the full addresses inside the daemon.
+     */
+    sameAccountAs?: string | null;
+    state: CodingAgentAccountState;
+};
+
+/**
+ * What one account's folder holds, as a word the interface and a model read.
+ */
+export type CodingAgentAccountState = 'not_checked' | 'not_installed' | 'not_signed_in' | 'signed_in' | 'signed_in_api_key' | 'unknown';
+
+export type CodingAgentAccountsResponse = {
+    accounts: Array<CodingAgentAccount>;
+};
 
 /**
  * Which vendor CLI. Kept as an enum rather than a string so the match arms that
@@ -1225,6 +1336,11 @@ export type ConfigKey = {
      * When true, the provider's configure_oauth() method will be called instead of prompting for manual input
      */
     oauth_flow: boolean;
+    place?: FieldPlace | null;
+    /**
+     * A hint shown in an empty field and never saved, from `setup_fields`.
+     */
+    placeholder?: string | null;
     /**
      * Whether this key is required for the provider to function
      */
@@ -2115,6 +2231,13 @@ export type DecideRequest = {
      */
     chunks?: Array<DecisionChunk> | null;
     context?: DecisionContext | null;
+    /**
+     * Images the questions are about, with `context` only: `data:` URLs
+     * (PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon
+     * never fetches an image, so a web address or a file path is refused. A
+     * model without an image projector refuses them before anything is sent.
+     */
+    images?: Array<string>;
     model?: DecisionModelRef | null;
     /**
      * Question name -> question, in the order they are answered (1 to 64).
@@ -2286,6 +2409,11 @@ export type DecisionDetail = {
 };
 
 /**
+ * Whether an entry's files are on this computer.
+ */
+export type DecisionFilesState = 'not_downloaded' | 'partial' | 'downloaded';
+
+/**
  * The install that is running, or the last one, which is kept until the
  * next one starts.
  */
@@ -2317,11 +2445,16 @@ export type DecisionInstallJob = {
  */
 export type DecisionInstallRequest = {
     /**
-     * One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,
-     * `tev1:0.8b`.
+     * One of the offered models (`tev1:0.8b`, `clef-flash:latest`,
+     * `clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.
      */
     model?: string | null;
 };
+
+/**
+ * What an offered decision model runs on.
+ */
+export type DecisionInstallRuntime = 'ollama' | 'llama_server';
 
 /**
  * Where an install stands.
@@ -2339,6 +2472,18 @@ export type DecisionInstallStatus = {
      */
     offers: Array<InstallableDecisionModelInfo>;
     ollama: OllamaPlaceInfo;
+};
+
+/**
+ * How a Llama Server decision model fits this computer, beside the local
+ * chat model it runs with.
+ */
+export type DecisionInstallSuitability = {
+    /**
+     * One sentence to show on the row.
+     */
+    message: string;
+    status: DecisionSuitability;
 };
 
 /**
@@ -2394,7 +2539,7 @@ export type DecisionModelInfo = {
     local: boolean;
     model: string;
     /**
-     * `baseten_decision` or `ollama_decision`.
+     * `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
      */
     provider: string;
     tier: ProviderTier;
@@ -2413,7 +2558,7 @@ export type DecisionModelRef = {
     adapter?: DecisionAdapter | null;
     model: string;
     /**
-     * `baseten_decision` or `ollama_decision`.
+     * `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
      */
     provider: string;
 };
@@ -2564,6 +2709,33 @@ export type DecisionSettingsWrite = DecisionSettings & {
      */
     acceptPublicDecisionModels?: boolean;
 };
+
+/**
+ * What the decision instance is doing, for `/llamacpp/status` and the
+ * Models page.
+ */
+export type DecisionSidecarStatus = {
+    build: string;
+    /**
+     * The last log line, or why it stopped.
+     */
+    detail?: string | null;
+    /**
+     * True while it downloads the model's files.
+     */
+    downloading: boolean;
+    /**
+     * The decision model it serves or is starting.
+     */
+    model?: string | null;
+    port?: number | null;
+    state: SidecarState;
+};
+
+/**
+ * How well `entry` fits this computer, with the chat model it runs beside.
+ */
+export type DecisionSuitability = 'suitable' | 'above_recommendation' | 'below_minimum' | 'cpu_only' | 'unknown_resources';
 
 /**
  * What a per-turn transcript marker carries (in `MessageMetadata::decision_summary`):
@@ -4038,6 +4210,16 @@ export type ExtensionResponse = {
 };
 
 /**
+ * What a field holds, which decides how it is shown.
+ */
+export type FieldKind = 'secret' | 'address' | 'setting';
+
+/**
+ * Where a field sits in the form.
+ */
+export type FieldPlace = 'main' | 'advanced' | 'hidden';
+
+/**
  * A file selection the person made, as `POST /crew/files` and its confirm route answer it:
  * the capability a transfer is started with, and what was chosen.
  */
@@ -4706,7 +4888,7 @@ export type InspectJobResponse = {
 };
 
 /**
- * One decision model Biorouter installs into the Ollama on this computer.
+ * One decision model Biorouter installs on this computer.
  */
 export type InstallableDecisionModelInfo = {
     /**
@@ -4716,7 +4898,8 @@ export type InstallableDecisionModelInfo = {
     displayName: string;
     /**
      * Listed already by the configured Ollama on this computer as a
-     * decision model it loads. Never asked of an Ollama elsewhere.
+     * decision model it loads, or for a Llama Server entry, every file on
+     * disk. Never asked of an Ollama elsewhere.
      */
     installed: boolean;
     /**
@@ -4731,6 +4914,12 @@ export type InstallableDecisionModelInfo = {
      * One phrase on what it is for.
      */
     note: string;
+    /**
+     * Whether it reads images (a Llama Server entry with its projector).
+     */
+    readsImages: boolean;
+    runtime: DecisionInstallRuntime;
+    suitability?: DecisionInstallSuitability | null;
 };
 
 /**
@@ -5198,10 +5387,49 @@ export type ListWorkflowResponse = {
     manifests: Array<WorkflowManifest>;
 };
 
+/**
+ * One local decision model (Clef) on the decision instance.
+ */
+export type LlamaCppDecisionModel = {
+    description: string;
+    displayName: string;
+    downloadSize: string;
+    /**
+     * Bytes on disk, partial downloads included.
+     */
+    downloadedBytes: number;
+    /**
+     * Set when a file was found not to match its published digest: the row
+     * offers Download again.
+     */
+    fileWarning?: string | null;
+    files: DecisionFilesState;
+    maxImages: number;
+    name: string;
+    readsImages: boolean;
+    suitabilityMessage: string;
+    suitabilityStatus: DecisionSuitability;
+    /**
+     * Model and projector, in bytes.
+     */
+    totalBytes: number;
+    window: number;
+};
+
+/**
+ * The decision instance of Llama Server and its catalog.
+ */
+export type LlamaCppDecisionStatus = {
+    catalog: Array<LlamaCppDecisionModel>;
+    sidecar: DecisionSidecarStatus;
+};
+
 export type LlamaCppDeleteRequest = {
     /**
      * Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose
-     * own cache is deleted), or raw Hugging Face spec.
+     * own cache is deleted), raw Hugging Face spec, or a local decision model
+     * (`clef-27b`, `clef-flash-9b`), whose model file and projector are
+     * deleted.
      */
     model: string;
 };
@@ -5250,6 +5478,11 @@ export type LlamaCppModel = {
      */
     fallback_downloaded: boolean;
     family: string;
+    /**
+     * Set when the file on disk does not match the published one: it still
+     * works, and Download again replaces it.
+     */
+    file_warning?: string | null;
     hf_spec: string;
     /**
      * True for the model Biorouter preselects.
@@ -5279,6 +5512,7 @@ export type LlamaCppModel = {
 
 export type LlamaCppStatusResponse = {
     catalog: Array<LlamaCppModel>;
+    decision: LlamaCppDecisionStatus;
     sidecar: SidecarStatus;
     system: LlamaCppSystemInfo;
 };
@@ -5895,6 +6129,11 @@ export type ModelInfo = {
     supports_vision?: boolean | null;
 };
 
+/**
+ * What an install step card installs: a closed list.
+ */
+export type ModelInstallTarget = 'claude_code' | 'codex' | 'ollama' | 'node';
+
 export type ModelRef = {
     model: string;
     provider: string;
@@ -5943,11 +6182,64 @@ export type ModelRow = {
 };
 
 /**
+ * Which coding agent a sign-in step card is for.
+ */
+export type ModelSignInAgent = 'claude_code' | 'codex';
+
+/**
  * Every row, in the page's section order: chat providers and coding agents,
  * then decision models, then speech models.
  */
 export type ModelStatus = {
     rows: Array<ModelRow>;
+};
+
+/**
+ * Dismissing a model step card (`POST /action-required/model-step/dismiss`).
+ */
+export type ModelStepDismissRequest = {
+    /**
+     * The card's ID, as the `modelStep` message carries it.
+     */
+    id: string;
+    /**
+     * The chat the card is in.
+     */
+    session_id: string;
+};
+
+/**
+ * The step an [`ActionRequiredData::ModelStep`] card opens.
+ */
+export type ModelStepRequest = {
+    /**
+     * The daemon's own install command for its computer, shown as text to run in a
+     * terminal where the app cannot run it (an external backend, an older app).
+     */
+    commandForServer?: string | null;
+    /**
+     * The tool's name as people know it, from the daemon's install spec.
+     */
+    displayName: string;
+    /**
+     * A download page, where there is no command (Ollama on macOS and Windows).
+     */
+    downloadUrl?: string | null;
+    kind: 'install';
+    /**
+     * The install command needs `sudo`, so the app never runs it.
+     */
+    requiresSudo: boolean;
+    target: ModelInstallTarget;
+} | {
+    /**
+     * A stored account (`claude_code@lab`), for a sign-in into that account's own
+     * folder. `None` is the main account. Never run: the app builds the command from
+     * this id itself, after checking it is an account id.
+     */
+    account?: string | null;
+    agent: ModelSignInAgent;
+    kind: 'signIn';
 };
 
 /**
@@ -6306,6 +6598,17 @@ export type OllamaPlaceInfo = {
  * it goes.
  */
 export type OllamaPlaceState = 'running' | 'not_running' | 'not_this_computer' | 'invalid_host';
+
+/**
+ * A chat model to download into the Ollama on this computer.
+ */
+export type OllamaPullRequest = {
+    /**
+     * A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama
+     * Server catalog lists.
+     */
+    model: string;
+};
 
 export type OllamaReadiness = {
     base_url: string;
@@ -6988,6 +7291,12 @@ export type ProviderCardLine = {
 };
 
 export type ProviderDetails = {
+    /**
+     * The name the person gave this account ("Lab"), or its main account (decision P-10).
+     * `None` for an unnamed main account. An unnamed stored account reads its alias. The chip
+     * and the chat header append it (" · Lab"), so two accounts on one model read apart.
+     */
+    account_name?: string | null;
     affiliation?: ProviderAffiliation | null;
     is_configured: boolean;
     metadata: ProviderMetadata;
@@ -7108,8 +7417,22 @@ export type ProviderMetadata = {
 
 export type ProviderProfile = {
     alias: string;
+    /**
+     * How many saved chats are on this account, for the line a removal's confirmation shows
+     * ("Chats on it (2) will ask you to choose another model"). A count, never a chat's name.
+     * Absent on a reduced row: a private account's use is withheld with its settings.
+     */
+    chats?: number | null;
     configured_secrets: Array<string>;
+    /**
+     * The name the person gave the account ("Lab"), if any. Shown instead of the alias.
+     */
+    name?: string | null;
     provider: string;
+    /**
+     * The settings are withheld: a private account read without private standing.
+     */
+    reduced: boolean;
     selector: string;
     settings: {
         [key: string]: string;
@@ -7123,6 +7446,12 @@ export type ProviderProfileProvider = {
 };
 
 export type ProviderProfiles = {
+    /**
+     * Main accounts the person named (decision P-10), by provider id: `{"claude_code": "Home"}`.
+     */
+    main_names: {
+        [key: string]: string;
+    };
     profiles: Array<ProviderProfile>;
     providers: Array<ProviderProfileProvider>;
 };
@@ -7422,7 +7751,7 @@ export type RemovePackageRequest = {
 export type RemovedPackage = PackageSummary & {
     /**
      * The saved copies of the person's own edits, which outlive the skill.
-     * Settings > Skills restores or deletes them.
+     * The Skills page restores or deletes them.
      */
     keptSavedCopies: number;
     /**
@@ -7434,6 +7763,14 @@ export type RemovedPackage = PackageSummary & {
 export type Rename = {
     from: string;
     to: string;
+};
+
+/**
+ * Rename an account (`provider@alias`) or name a provider's main account (its provider id).
+ */
+export type RenameProviderAccount = {
+    name: string;
+    target: string;
 };
 
 export type ResetCategory = 'applications' | 'knowledge' | 'skills' | 'extensions' | 'schedules' | 'workflows' | 'history';
@@ -8578,10 +8915,72 @@ export type SetSlashCommandRequest = {
     slash_command?: string | null;
 };
 
+/**
+ * One setting that changed, as the catalog feed announces it.
+ */
+export type SettingDelta = {
+    /**
+     * The journal's id for this change, when a chat made it.
+     */
+    changeId?: string | null;
+    /**
+     * The value an approval card showed as the one it replaces; a window that
+     * holds another refuses to apply. Window-owned and main-owned only.
+     */
+    expectedBefore?: unknown;
+    /**
+     * After this server time (milliseconds since the epoch) a window drops the
+     * delta unapplied. Window-owned and main-owned only.
+     */
+    expiresAtMs?: number | null;
+    /**
+     * The applier group a window applies it with (`appearance`), for
+     * window-owned and main-owned settings.
+     */
+    group?: string | null;
+    /**
+     * The registry id, keyed as `id[key]` for one key of a keyed family.
+     */
+    id: string;
+    owner: SettingOwner;
+    /**
+     * For a chat-scoped setting, the one chat whose value changed.
+     */
+    sessionId?: string | null;
+    /**
+     * The new value. Window-owned and main-owned settings only: a daemon-owned
+     * value is re-read, so a sensitive one never rides the feed.
+     */
+    value?: unknown;
+};
+
+/**
+ * Who owns a setting's value, and so who applies a [`SettingDelta`].
+ */
+export type SettingOwner = 'daemon' | 'appWindow' | 'main';
+
 export type Settings = {
     biorouter_model?: string | null;
     biorouter_provider?: string | null;
     temperature?: number | null;
+};
+
+/**
+ * What an Undo did.
+ */
+export type SettingsUndoResponse = {
+    /**
+     * The journal's id for the Undo itself.
+     */
+    changeId: string;
+    /**
+     * The line the chat shows: "Undone: Approval mode is back to Manual".
+     */
+    note: string;
+    /**
+     * Whether the note was added to the chat (it is not while a turn runs).
+     */
+    noted: boolean;
 };
 
 /**
@@ -8651,6 +9050,56 @@ export type SetupError = {
      * One plain sentence for a person.
      */
     message: string;
+};
+
+/**
+ * One field of a provider's setup.
+ */
+export type SetupField = {
+    /**
+     * Filled in as a value, not a placeholder.
+     */
+    default?: string | null;
+    key: string;
+    kind: FieldKind;
+    place: FieldPlace;
+    /**
+     * A hint only, never saved.
+     */
+    placeholder?: string | null;
+    required: boolean;
+    /**
+     * The provider builds the same request with the key unset as with its default, so
+     * an account leaves the default implicit (decision P-3).
+     */
+    runtime_default: boolean;
+};
+
+/**
+ * What `GET /config/setup_fields/{target}` answers.
+ */
+export type SetupFieldsResponse = {
+    /**
+     * Whether the target is an account (saved or new) rather than the main setup.
+     */
+    account: boolean;
+    /**
+     * The documented line for a field a second account asks differently.
+     */
+    difference?: string | null;
+    /**
+     * The fields, in order, Hidden ones left out: they are sealed, never asked.
+     */
+    fields: Array<TargetSetupField>;
+    /**
+     * The provider the target belongs to.
+     */
+    provider: string;
+    /**
+     * Values withheld: a private target read without private standing.
+     */
+    reduced: boolean;
+    target: string;
 };
 
 /**
@@ -9347,6 +9796,24 @@ export type SkillUpdatesOverview = {
     source?: string | null;
 };
 
+/**
+ * Why a window did not apply a change.
+ */
+export type SkipReason = 'chat_not_open' | 'moved' | 'unmoved' | 'refused' | 'already';
+
+/**
+ * A change a window did not apply.
+ */
+export type SkippedChange = {
+    changeId: string;
+    /**
+     * For [`SkipReason::Moved`], the value the window holds. A `null` here is a value (the
+     * setting is unset), kept apart from a field that is absent.
+     */
+    now?: unknown;
+    reason: SkipReason;
+};
+
 export type SlashCommand = {
     command: string;
     command_type: CommandType;
@@ -9724,6 +10191,21 @@ export type TargetProgress = {
      */
     steps?: Array<StepResult>;
     target: CheckTarget;
+};
+
+/**
+ * One setup field and the target's own value for it.
+ */
+export type TargetSetupField = {
+    field: SetupField;
+    /**
+     * For a secret: whether one is saved for this target.
+     */
+    saved: boolean;
+    /**
+     * The current value of a setting or address; never a secret's.
+     */
+    value?: string | null;
 };
 
 export type TextContent = {
@@ -10120,8 +10602,13 @@ export type UpsertPermissionsQuery = {
     tool_permissions: Array<ToolPermission>;
 };
 
+/**
+ * Save an account. A new account the person named is sent with `name` and no `alias`: its
+ * alias is derived once from the name. An existing account is sent with its `alias`.
+ */
 export type UpsertProviderProfile = {
-    alias: string;
+    alias?: string | null;
+    name?: string | null;
     provider: string;
     values: {
         [key: string]: string;
@@ -10718,6 +11205,35 @@ export type RevokeFolderAccessResponses = {
     200: unknown;
 };
 
+export type DismissModelStepData = {
+    body: ModelStepDismissRequest;
+    path?: never;
+    query?: never;
+    url: '/action-required/model-step/dismiss';
+};
+
+export type DismissModelStepErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)
+     */
+    403: unknown;
+    /**
+     * No model step card with that ID is waiting in that chat
+     */
+    404: unknown;
+};
+
+export type DismissModelStepResponses = {
+    /**
+     * Dismissed: the call that parked the card was released
+     */
+    200: unknown;
+};
+
 export type SubmitSecretsData = {
     body: SubmitSecretsRequest;
     path?: never;
@@ -10832,6 +11348,10 @@ export type AgentAddExtensionData = {
 };
 
 export type AgentAddExtensionErrors = {
+    /**
+     * Refused: the extension's name takes a key one of Biorouter's own capabilities holds (Crew, Skills), so the body is the sentence asking for another name
+     */
+    400: unknown;
     /**
      * Unauthorized - invalid secret key
      */
@@ -11721,16 +12241,67 @@ export type CatalogRevisionResponses = {
 
 export type CatalogRevisionResponse = CatalogRevisionResponses[keyof CatalogRevisionResponses];
 
-export type CodingAgentsStatusData = {
+export type CodingAgentAccountsData = {
     body?: never;
     path?: never;
     query?: never;
+    url: '/coding_agents/accounts';
+};
+
+export type CodingAgentAccountsResponses = {
+    /**
+     * Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds
+     */
+    200: CodingAgentAccountsResponse;
+};
+
+export type CodingAgentAccountsResponse2 = CodingAgentAccountsResponses[keyof CodingAgentAccountsResponses];
+
+export type CodingAgentAccountStatusData = {
+    body?: never;
+    path: {
+        /**
+         * A stored account (`claude_code@lab`), or a main account's provider id
+         */
+        account: string;
+    };
+    query?: never;
+    url: '/coding_agents/accounts/{account}/status';
+};
+
+export type CodingAgentAccountStatusErrors = {
+    /**
+     * Not a Claude Code or Codex account
+     */
+    404: unknown;
+};
+
+export type CodingAgentAccountStatusResponses = {
+    /**
+     * That one account's state, read now (a reading under two seconds old is reused)
+     */
+    200: CodingAgentAccount;
+};
+
+export type CodingAgentAccountStatusResponse = CodingAgentAccountStatusResponses[keyof CodingAgentAccountStatusResponses];
+
+export type CodingAgentsStatusData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Ask both CLIs now, and every named profile on its next read, rather than
+         * answer from a probe of the last few seconds. For a person's explicit
+         * check, never for a read on mount.
+         */
+        refresh?: boolean;
+    };
     url: '/coding_agents/status';
 };
 
 export type CodingAgentsStatusResponses = {
     /**
-     * Install and sign-in state for each coding-agent CLI
+     * Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint
      */
     200: CodingAgentStatusResponse;
 };
@@ -12254,7 +12825,7 @@ export type UpsertProviderProfileData = {
 
 export type UpsertProviderProfileErrors = {
     /**
-     * Invalid profile or field
+     * Invalid profile, name or field
      */
     400: string;
     /**
@@ -12262,7 +12833,7 @@ export type UpsertProviderProfileErrors = {
      */
     403: string;
     /**
-     * The profile changed during the update
+     * The profile changed during the update, or the name is taken
      */
     409: string;
 };
@@ -12278,6 +12849,43 @@ export type UpsertProviderProfileResponses = {
 
 export type UpsertProviderProfileResponse = UpsertProviderProfileResponses[keyof UpsertProviderProfileResponses];
 
+export type RenameProviderAccountData = {
+    body: RenameProviderAccount;
+    path?: never;
+    query?: never;
+    url: '/config/provider_profiles/rename';
+};
+
+export type RenameProviderAccountErrors = {
+    /**
+     * Not a name, or not an account
+     */
+    400: string;
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * The provider already has an account of that name
+     */
+    409: string;
+};
+
+export type RenameProviderAccountError = RenameProviderAccountErrors[keyof RenameProviderAccountErrors];
+
+export type RenameProviderAccountResponses = {
+    /**
+     * The account's name was saved
+     */
+    204: void;
+};
+
+export type RenameProviderAccountResponse = RenameProviderAccountResponses[keyof RenameProviderAccountResponses];
+
 export type DeleteProviderProfileData = {
     body?: never;
     path: {
@@ -12290,7 +12898,13 @@ export type DeleteProviderProfileData = {
          */
         alias: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Remove a Claude Code or Codex account without signing it out, after a removal that
+         * could not sign it out ("Remove anyway").
+         */
+        anyway?: boolean;
+    };
     url: '/config/provider_profiles/{provider}/{alias}';
 };
 
@@ -12304,21 +12918,71 @@ export type DeleteProviderProfileErrors = {
      */
     404: string;
     /**
-     * The profile is in use as the default
+     * The profile is the default, worker or Crew task model
      */
     409: string;
+    /**
+     * The account could not be signed out; it may be removed anyway
+     */
+    424: string;
 };
 
 export type DeleteProviderProfileError = DeleteProviderProfileErrors[keyof DeleteProviderProfileErrors];
 
 export type DeleteProviderProfileResponses = {
     /**
-     * Provider account removed
+     * Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name
      */
     204: void;
 };
 
 export type DeleteProviderProfileResponse = DeleteProviderProfileResponses[keyof DeleteProviderProfileResponses];
+
+export type SignOutProviderAccountData = {
+    body?: never;
+    path: {
+        /**
+         * `claude_code` or `codex`
+         */
+        provider: string;
+        /**
+         * Account alias
+         */
+        alias: string;
+    };
+    query?: never;
+    url: '/config/provider_profiles/{provider}/{alias}/sign_out';
+};
+
+export type SignOutProviderAccountErrors = {
+    /**
+     * This action requires a person
+     */
+    403: string;
+    /**
+     * The account does not exist
+     */
+    404: string;
+    /**
+     * A main account, which Biorouter never signs out
+     */
+    409: string;
+    /**
+     * The sign-out could not be confirmed
+     */
+    424: string;
+};
+
+export type SignOutProviderAccountError = SignOutProviderAccountErrors[keyof SignOutProviderAccountErrors];
+
+export type SignOutProviderAccountResponses = {
+    /**
+     * The account after the vendor's own sign-out ran under its folder
+     */
+    200: CodingAgentAccount;
+};
+
+export type SignOutProviderAccountResponse = SignOutProviderAccountResponses[keyof SignOutProviderAccountResponses];
 
 export type GetProviderSetupAccessData = {
     body?: never;
@@ -12441,7 +13105,7 @@ export type RemoveConfigData = {
 
 export type RemoveConfigErrors = {
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof
      */
     403: unknown;
     /**
@@ -12492,6 +13156,45 @@ export type SetConfigProviderResponses = {
     200: unknown;
 };
 
+export type GetSetupFieldsData = {
+    body?: never;
+    path: {
+        /**
+         * A provider id or an account id
+         */
+        target: string;
+    };
+    query?: {
+        /**
+         * `new` for a second account that is not saved yet.
+         */
+        account?: string | null;
+    };
+    url: '/config/setup_fields/{target}';
+};
+
+export type GetSetupFieldsErrors = {
+    /**
+     * The target cannot hold accounts
+     */
+    400: string;
+    /**
+     * Unknown provider or account
+     */
+    404: string;
+};
+
+export type GetSetupFieldsError = GetSetupFieldsErrors[keyof GetSetupFieldsErrors];
+
+export type GetSetupFieldsResponses = {
+    /**
+     * The target's setup fields and values
+     */
+    200: SetupFieldsResponse;
+};
+
+export type GetSetupFieldsResponse = GetSetupFieldsResponses[keyof GetSetupFieldsResponses];
+
 export type GetSlashCommandsData = {
     body?: never;
     path?: never;
@@ -12517,11 +13220,11 @@ export type UpsertConfigData = {
 
 export type UpsertConfigErrors = {
     /**
-     * Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited)
+     * Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds
      */
     400: unknown;
     /**
-     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user
+     * Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof
      */
     403: unknown;
     /**
@@ -17686,6 +18389,41 @@ export type OllamaContextWindowResponses = {
 
 export type OllamaContextWindowResponse2 = OllamaContextWindowResponses[keyof OllamaContextWindowResponses];
 
+export type OllamaPullData = {
+    body: OllamaPullRequest;
+    path?: never;
+    query?: never;
+    url: '/ollama/pull';
+};
+
+export type OllamaPullErrors = {
+    /**
+     * Not a model Biorouter's catalog names
+     */
+    400: unknown;
+    /**
+     * The user-action proof is required
+     */
+    403: unknown;
+    /**
+     * Another download runs, or OLLAMA_HOST is not this computer or does not resolve
+     */
+    409: unknown;
+    /**
+     * Ollama is not running on this computer
+     */
+    503: unknown;
+};
+
+export type OllamaPullResponses = {
+    /**
+     * Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{"status":"success"}` or `{"error":"..."}`
+     */
+    200: string;
+};
+
+export type OllamaPullResponse = OllamaPullResponses[keyof OllamaPullResponses];
+
 export type OllamaRecommendedData = {
     body?: never;
     path?: never;
@@ -19497,6 +20235,58 @@ export type DecidePhaseGateResponses = {
 
 export type DecidePhaseGateResponse = DecidePhaseGateResponses[keyof DecidePhaseGateResponses];
 
+export type UndoSettingChangeData = {
+    body?: never;
+    path: {
+        /**
+         * The chat that made the change
+         */
+        session_id: string;
+        /**
+         * The change to revert, as the tool row shows it
+         */
+        change_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/settings/changes/{change_id}/undo';
+};
+
+export type UndoSettingChangeErrors = {
+    /**
+     * Invalid session id (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * No such chat, or no such change of this chat (plain text)
+     */
+    404: unknown;
+    /**
+     * Not reverted: the setting moved since, the reverse needs the person in Settings, or the approval was refused; the body is the sentence that says why (plain text)
+     */
+    409: unknown;
+    /**
+     * This daemon has no settings host (plain text)
+     */
+    503: unknown;
+};
+
+export type UndoSettingChangeResponses = {
+    /**
+     * The change was reverted
+     */
+    200: SettingsUndoResponse;
+};
+
+export type UndoSettingChangeResponse = UndoSettingChangeResponses[keyof UndoSettingChangeResponses];
+
 export type GetSessionSubagentsData = {
     body?: never;
     path: {
@@ -19714,6 +20504,41 @@ export type UpdateSessionUserWorkflowValuesResponses = {
 };
 
 export type UpdateSessionUserWorkflowValuesResponse2 = UpdateSessionUserWorkflowValuesResponses[keyof UpdateSessionUserWorkflowValuesResponses];
+
+export type PutClientStateData = {
+    body: ClientState;
+    path?: never;
+    query?: never;
+    url: '/settings/client-state';
+};
+
+export type PutClientStateErrors = {
+    /**
+     * Not a window report, or a snapshot naming a setting a window may not report (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * This daemon has no window channel (plain text)
+     */
+    503: unknown;
+};
+
+export type PutClientStateResponses = {
+    /**
+     * The report was taken (an answer refused by a chat's reach, or for a change no longer waiting, counts for nothing)
+     */
+    204: void;
+};
+
+export type PutClientStateResponse = PutClientStateResponses[keyof PutClientStateResponses];
 
 export type SkillCatalogHandlerData = {
     body?: never;

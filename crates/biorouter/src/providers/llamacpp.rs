@@ -496,6 +496,185 @@ pub fn retired_model(name: &str) -> Option<&'static RetiredModel> {
     RETIRED_MODELS.iter().find(|model| model.name == name)
 }
 
+/// One file of a local decision model, pinned to the upload it was checked
+/// against: its name in the repository, its size and its SHA-256, read from the
+/// Hugging Face API at the entry's commit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct PinnedFile {
+    pub file: &'static str,
+    pub size_bytes: u64,
+    #[serde(skip)]
+    pub sha256: &'static str,
+}
+
+/// One local decision model: a second Llama Server instance runs it
+/// (`llamacpp_sidecar::SidecarKind::Decision`), and the decision service opens
+/// it under the `llamacpp_decision` provider. Never a chat model: the chat path
+/// refuses these names ([`resolve_chat_model_source`]).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct DecisionCatalogEntry {
+    pub name: &'static str,
+    pub display_name: &'static str,
+    /// The Hugging Face repository the files come from.
+    pub repo: &'static str,
+    /// The commit the files are downloaded at: named in the download URL
+    /// itself, so a later upload to the repository changes nothing here.
+    #[serde(skip)]
+    pub commit: &'static str,
+    pub model_file: PinnedFile,
+    /// The image projector (`--mmproj`). A model with one reads images.
+    pub projector: Option<PinnedFile>,
+    /// The window the GGUF was trained to (`context_length`).
+    pub trained_context: usize,
+    /// The window the decision server runs at (`--ctx-size`, and the batch and
+    /// micro-batch, because a decision server needs the whole prompt in one
+    /// micro-batch).
+    pub window: usize,
+    /// Server slots (`--parallel`); requests queue on the lease in-process.
+    pub parallel: usize,
+    /// Images one request may carry.
+    pub max_images: usize,
+    /// GPU-addressable memory for the model alone.
+    pub min_gpu_memory_gib: u64,
+    /// GPU-addressable memory beside a local chat model, which runs at the
+    /// same time.
+    pub recommended_gpu_memory_gib: u64,
+    /// The deadline of a call once the model is loaded, and of the first call,
+    /// which includes loading it.
+    #[serde(skip)]
+    pub call_timeout_secs: u64,
+    #[serde(skip)]
+    pub first_call_timeout_secs: u64,
+    pub download_size: &'static str,
+    pub description: &'static str,
+}
+
+impl DecisionCatalogEntry {
+    /// The files a launch needs, the model first.
+    pub fn files(&self) -> impl Iterator<Item = &PinnedFile> {
+        std::iter::once(&self.model_file).chain(self.projector.iter())
+    }
+
+    /// The download URL of `file`, at the pinned commit.
+    pub fn url(&self, file: &PinnedFile) -> String {
+        format!(
+            "https://huggingface.co/{}/resolve/{}/{}",
+            self.repo, self.commit, file.file
+        )
+    }
+
+    /// Bytes to download for the whole entry.
+    pub fn total_bytes(&self) -> u64 {
+        self.files().map(|file| file.size_bytes).sum()
+    }
+}
+
+/// Clef 27B and Clef-Flash 9B, the two local decision models (owner,
+/// 2026-12-05: no Laya). Both are `ggml-org`'s own conversions with an image
+/// projector. Sizes, SHA-256 digests and commits were read from the Hugging
+/// Face API on 2026-12-05 and again on 2026-12-06; no file was downloaded to
+/// pin them. The window is 16,384 for both, far under the 262,144 they were
+/// trained to, because a decision server holds the whole prompt in one
+/// micro-batch. The timeouts are estimates from Qwen3.8 27B's measured prefill
+/// (about 197 tokens per second on an M4 Max) until the live speed run (L21)
+/// measures these two.
+pub const DECISION_MODEL_CATALOG: &[DecisionCatalogEntry] = &[
+    DecisionCatalogEntry {
+        name: "clef-27b",
+        display_name: "Clef 27B",
+        repo: "ggml-org/Clef-GGUF",
+        commit: "415c1d23f2355fb087cfd4cdb2c04ff6422f4970",
+        model_file: PinnedFile {
+            file: "Clef-Q4_K_M.gguf",
+            size_bytes: 19_540_136_096,
+            sha256: "06a819954debafc9664ac6bf3898818185d21d7efe36d0f01009d9958bf6e1fd",
+        },
+        projector: Some(PinnedFile {
+            file: "mmproj-Clef-Q8_0.gguf",
+            size_bytes: 629_247_456,
+            sha256: "744ad2db24c336fc9120dd5ba06344c0601b9efd365fe96be01ce5c4e6ab64cf",
+        }),
+        trained_context: 262_144,
+        window: 16_384,
+        parallel: 1,
+        max_images: 4,
+        min_gpu_memory_gib: 32,
+        recommended_gpu_memory_gib: 64,
+        call_timeout_secs: 120,
+        first_call_timeout_secs: 600,
+        download_size: "20.2 GB",
+        description: "The larger local decision model. Reads images.",
+    },
+    DecisionCatalogEntry {
+        name: "clef-flash-9b",
+        display_name: "Clef-Flash 9B",
+        repo: "ggml-org/Clef-Flash-GGUF",
+        commit: "c3d925454595d792d5333da8b35f3c09911f7568",
+        model_file: PinnedFile {
+            file: "Clef-Flash-Q4_K_M.gguf",
+            size_bytes: 6_732_781_824,
+            sha256: "eef2968c238a80d49d340430f22410ea3db9934ad1c6fdb233a503cbf9a9b54e",
+        },
+        projector: Some(PinnedFile {
+            file: "mmproj-Clef-Flash-Q8_0.gguf",
+            size_bytes: 624_229_728,
+            sha256: "9dd8bc279f57d33b0697d4d0fe900fe751a24c9e3d30ab90969d4714ffc0722d",
+        }),
+        trained_context: 262_144,
+        window: 16_384,
+        parallel: 1,
+        max_images: 4,
+        min_gpu_memory_gib: 16,
+        recommended_gpu_memory_gib: 24,
+        call_timeout_secs: 60,
+        first_call_timeout_secs: 300,
+        download_size: "7.4 GB",
+        description: "The faster local decision model. Reads images.",
+    },
+];
+
+/// The decision catalog entry `name` names.
+pub fn decision_catalog_entry(name: &str) -> Option<&'static DecisionCatalogEntry> {
+    DECISION_MODEL_CATALOG
+        .iter()
+        .find(|entry| entry.name == name)
+}
+
+/// The decision catalog entry whose repository a raw `owner/repo[:quant]` spec
+/// names, compared without case.
+pub fn decision_catalog_repo(spec: &str) -> Option<&'static DecisionCatalogEntry> {
+    let repo = spec.split(':').next().unwrap_or(spec);
+    DECISION_MODEL_CATALOG
+        .iter()
+        .find(|entry| entry.repo.eq_ignore_ascii_case(repo))
+}
+
+/// The sentence the chat path refuses a decision model with.
+pub fn decision_model_on_chat_path(name: &str) -> String {
+    format!(
+        "{name} is a decision model: it answers questions through the Decision Model API and \
+         writes no text, so it cannot be a chat model. Choose it under Models › Decision \
+         models, and a chat model such as {DEFAULT_MODEL} here."
+    )
+}
+
+/// True when llama-server's `/v1/models` says the loaded model only makes
+/// decisions (`architecture.output_modalities` is `["decisions"]`, b12977).
+pub fn decision_only_model(models: &Value) -> bool {
+    let first = models
+        .get("data")
+        .and_then(Value::as_array)
+        .and_then(|data| data.first());
+    let modalities = first
+        .and_then(|model| model.get("architecture"))
+        .and_then(|architecture| architecture.get("output_modalities"))
+        .and_then(Value::as_array);
+    matches!(
+        modalities.map(Vec::as_slice),
+        Some([only]) if only.as_str() == Some("decisions")
+    )
+}
+
 /// The model to actually run for `model_name`: a retired catalog name runs
 /// [`DEFAULT_MODEL`] (logged once per name per process); anything else is
 /// itself. Use this for chat — never for cache deletion (see
@@ -544,8 +723,23 @@ fn model_for_host(mut model: ModelConfig, external_host: bool) -> ModelConfig {
     model
 }
 
-/// [`chat_model_name`] plus the source to launch it from.
+/// [`chat_model_name`] plus the source to launch it from. A decision model is
+/// refused by name, and by repository for a raw spec, so it never reaches a
+/// chat (where every turn would fail with llama-server's 501); a raw spec of
+/// another decision model is caught once loaded (`decision_only_model`).
 pub fn resolve_chat_model_source(model_name: &str) -> Result<(String, ModelSource), ProviderError> {
+    if let Some(entry) = decision_catalog_entry(model_name) {
+        return Err(ProviderError::RequestFailed(decision_model_on_chat_path(
+            entry.display_name,
+        )));
+    }
+    if model_name.contains('/') {
+        if let Some(entry) = decision_catalog_repo(model_name) {
+            return Err(ProviderError::RequestFailed(decision_model_on_chat_path(
+                entry.display_name,
+            )));
+        }
+    }
     let name = chat_model_name(model_name);
     Ok((name.to_string(), resolve_model_source(name)?))
 }
@@ -2856,5 +3050,92 @@ mod tests {
             .find(|k| k.name == "LLAMACPP_HF_TOKEN")
             .expect("LLAMACPP_HF_TOKEN is a declared setting");
         assert!(token_key.secret && !token_key.required);
+    }
+
+    #[test]
+    fn decision_catalog_shape() {
+        let mut names = HashSet::new();
+        for entry in DECISION_MODEL_CATALOG {
+            assert!(names.insert(entry.name), "{} is listed twice", entry.name);
+            assert!(
+                catalog_entry(entry.name).is_none() && retired_model(entry.name).is_none(),
+                "{} is also a chat name",
+                entry.name
+            );
+            assert_eq!(entry.commit.len(), 40, "{}: a full commit", entry.name);
+            assert!(entry.commit.bytes().all(|b| b.is_ascii_hexdigit()));
+            let projector = entry
+                .projector
+                .expect("every local decision model reads images");
+            for file in entry.files() {
+                assert_eq!(file.sha256.len(), 64, "{}: {}", entry.name, file.file);
+                assert!(
+                    file.sha256
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+                    "{}: lower-case hex",
+                    file.file
+                );
+                assert!(file.size_bytes > 0 && file.file.ends_with(".gguf"));
+                assert!(entry.url(file).contains(entry.commit));
+            }
+            assert!(projector.file.starts_with("mmproj-"));
+            assert_eq!(
+                entry.total_bytes(),
+                entry.model_file.size_bytes + projector.size_bytes
+            );
+            assert!(entry.window <= entry.trained_context, "{}", entry.name);
+            assert!(entry.window >= 8_192, "{}", entry.name);
+            assert!(entry.parallel >= 1 && entry.max_images >= 1);
+            assert!(entry.min_gpu_memory_gib < entry.recommended_gpu_memory_gib);
+            assert!(entry.call_timeout_secs < entry.first_call_timeout_secs);
+        }
+        assert_eq!(names.len(), 2, "Clef 27B and Clef-Flash 9B, no Laya");
+    }
+
+    #[test]
+    fn no_decision_entry_resolves_as_a_chat_model() {
+        for entry in DECISION_MODEL_CATALOG {
+            for name in [entry.name.to_string(), entry.repo.to_string()] {
+                let error = resolve_chat_model_source(&name)
+                    .expect_err("a decision model is never a chat model");
+                assert!(
+                    error.to_string().contains("is a decision model"),
+                    "{name}: {error}"
+                );
+            }
+            let spec = format!("{}:Q4_K_M", entry.repo.to_ascii_lowercase());
+            assert!(resolve_chat_model_source(&spec).is_err(), "{spec}");
+        }
+        for entry in MODEL_CATALOG {
+            assert!(decision_catalog_entry(entry.name).is_none());
+            assert!(
+                resolve_chat_model_source(entry.name).is_ok(),
+                "{}",
+                entry.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_raw_decision_gguf_is_refused_on_the_chat_path() {
+        let decisions = serde_json::json!({
+            "data": [{"id": "x", "architecture": {"output_modalities": ["decisions"]}}]
+        });
+        assert!(decision_only_model(&decisions));
+        for not_only in [
+            serde_json::json!({"data": [{"architecture": {"output_modalities": ["text"]}}]}),
+            serde_json::json!({
+                "data": [{"architecture": {"output_modalities": ["text", "decisions"]}}]
+            }),
+            serde_json::json!({"data": [{"id": "x"}]}),
+            serde_json::json!({"data": []}),
+            serde_json::json!({}),
+        ] {
+            assert!(!decision_only_model(&not_only), "{not_only}");
+        }
+        let sentence = decision_model_on_chat_path("Clef 27B");
+        assert!(sentence.contains("Clef 27B is a decision model"));
+        assert!(sentence.contains(DEFAULT_MODEL));
     }
 }

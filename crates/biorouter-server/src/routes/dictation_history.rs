@@ -802,7 +802,9 @@ fn authority_of(caller: &HttpCaller) -> DictationHistoryAuthority {
     }
 }
 
-async fn settings_answer(caller: &HttpCaller) -> Answer<DictationHistorySettings> {
+/// The history's switches as they are, with what `caller` may do. The settings capability
+/// reads its two dictation history entries through this (`routes::settings_tools::records`).
+pub(crate) async fn settings_answer(caller: &HttpCaller) -> Answer<DictationHistorySettings> {
     let store = shared_history();
     let settings = tokio::task::spawn_blocking(move || store.settings())
         .await
@@ -860,6 +862,21 @@ pub async fn change_dictation_history_settings(
 ) -> Answer<Json<DictationHistorySettings>> {
     let caller = session_reach::http_caller(&headers).await;
     let request: DictationHistorySettingsRequest = json_body(body, MAX_JSON_BYTES)?;
+    write_dictation_history_settings(&caller, request)
+        .await
+        .map(Json)
+}
+
+/// Make the switch change `request` asks for, for `caller`, and answer the switches as they
+/// now are: the body of `POST /dictation/history/settings` once it has read who asks and a
+/// valid request, lifted out of the route (agent settings S2) so the settings capability can
+/// call the same owner. A raise is admitted by `caller`'s
+/// `authorizes_dictation_history_write` and the managed policy; anything else writes only
+/// what lowers.
+pub async fn write_dictation_history_settings(
+    caller: &HttpCaller,
+    request: DictationHistorySettingsRequest,
+) -> Answer<DictationHistorySettings> {
     let current = on_history(|store| store.read_settings()).await?;
     let raising = raised_option(current, &request);
     let raises = raising.is_some();
@@ -878,7 +895,7 @@ pub async fn change_dictation_history_settings(
         public_by_default: lower_only(request.public_by_default),
     };
     on_history(move |store| store.set_settings(change)).await?;
-    Ok(Json(settings_answer(&caller).await?))
+    settings_answer(caller).await
 }
 
 // ── the router ───────────────────────────────────────────────────────────────────────

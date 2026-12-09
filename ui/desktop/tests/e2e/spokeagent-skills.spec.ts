@@ -243,7 +243,7 @@ test.describe('SPOKEAgent .brxt — skills integration & propagation', () => {
     expect(content).toContain('user-invocable: true');
     console.log('Confirmed: ralph skill has user-invocable: true frontmatter');
 
-    // In the Settings > Skills view, verify ralph appears without errors
+    // In the Skills page, verify ralph appears without errors
     await goToSkills();
     await page.screenshot({ path: 'test-results/spoke-09-skills-with-hooks.png' });
 

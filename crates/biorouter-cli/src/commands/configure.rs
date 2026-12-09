@@ -8,8 +8,9 @@ use biorouter::agents::Agent;
 use biorouter::agents::{extension::Envs, ExtensionConfig};
 use biorouter::config::declarative_providers::{create_custom_provider, remove_custom_provider};
 use biorouter::config::extensions::{
-    get_all_extension_names, get_all_extensions, get_enabled_extensions, get_extension_by_name,
-    name_to_key, set_extension, set_extension_enabled,
+    get_all_extensions, get_enabled_extensions, get_extension_by_name, name_to_key,
+    names_a_new_extension_cannot_take, reserved_extension_name_refusal, set_extension,
+    set_extension_enabled, try_set_extension,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionLevel;
@@ -26,6 +27,7 @@ use biorouter::providers::provider_test::test_provider_configuration;
 // copy that used to live here had to be pinned to the provider's test cases.
 use biorouter::providers::coding_agent::catalog::{CatalogRead, CatalogReason, CatalogSource};
 use biorouter::providers::decision::chat::is_decision_chat_provider;
+use biorouter::providers::setup_fields::FieldPlace;
 use biorouter::providers::utils::is_ollama_cloud_model;
 use biorouter::providers::{create, providers, retry_operation, RetryConfig};
 use biorouter::session::SessionType;
@@ -1647,12 +1649,37 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
 
     // Configure required provider keys
     for key in &provider_meta.config_keys {
-        if !key.required {
+        if !key.required || key.place == Some(FieldPlace::Hidden) {
             continue;
         }
 
         // First check if the value is set via environment variable
         let from_env = std::env::var(&key.name).ok();
+
+        // Decision P-7: a required key with a default sits under Advanced, as in the
+        // desktop's first setup, so the dialog asks for the key only. With nothing
+        // saved, its default is kept as pressing Enter on the prefilled prompt did,
+        // and the optional settings below offer it for a change.
+        if let (Some(FieldPlace::Advanced), Some(default), None, false) = (
+            key.place,
+            key.default.as_ref(),
+            from_env.as_ref(),
+            key.oauth_flow,
+        ) {
+            let saved = if key.secret {
+                config.get_secret::<String>(&key.name).is_ok()
+            } else {
+                config.get_param::<String>(&key.name).is_ok()
+            };
+            if !saved {
+                typed.push(TypedSetting {
+                    name: key.name.clone(),
+                    secret: key.secret,
+                    value: default.clone(),
+                });
+            }
+            continue;
+        }
 
         match from_env {
             Some(env_value) => {
@@ -1752,7 +1779,8 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
     let optional_keys: Vec<_> = provider_meta
         .config_keys
         .iter()
-        .filter(|k| !k.required)
+        .filter(|k| !k.required || (k.place == Some(FieldPlace::Advanced) && !k.oauth_flow))
+        .filter(|k| k.place != Some(FieldPlace::Hidden))
         .collect();
     if !optional_keys.is_empty() {
         let mut select = cliclack::multiselect(format!(
@@ -1797,6 +1825,7 @@ pub async fn configure_provider_dialog() -> anyhow::Result<bool> {
                 }
                 input.interact()?
             };
+            typed.retain(|setting| setting.name != key.name);
             typed.push(TypedSetting {
                 name: key.name.clone(),
                 secret: key.secret,
@@ -2049,21 +2078,32 @@ fn prompt_extension_description() -> anyhow::Result<String> {
 }
 
 fn prompt_extension_name(placeholder: &str) -> anyhow::Result<String> {
-    let extensions = get_all_extension_names();
+    // Not every key of the read map: Model setup's and Settings' own entries give way to an
+    // extension of the person's own under their key, so `models` is not "already" taken.
+    let extensions = names_a_new_extension_cannot_take();
     Ok(
         cliclack::input("What would you like to call this extension?")
             .placeholder(placeholder)
             .validate(move |input: &String| {
-                if input.is_empty() {
-                    Err("Please enter a name")
-                } else if extensions.contains(input) {
-                    Err("An extension with this name already exists")
-                } else {
-                    Ok(())
-                }
+                extension_name_problem(&extensions, input).map_or(Ok(()), Err)
             })
             .interact()?,
     )
+}
+
+/// Why `input` cannot name a new extension, asked before the rest of the extension is: a
+/// name Biorouter keeps for one of its own capabilities is refused with the sentence every
+/// extension write is refused with, so the person can choose another at once.
+fn extension_name_problem(existing: &[String], input: &str) -> Option<String> {
+    if input.is_empty() {
+        Some("Please enter a name".to_string())
+    } else if let Some(refusal) = reserved_extension_name_refusal(input) {
+        Some(refusal)
+    } else if existing.iter().any(|name| name == input) {
+        Some("An extension with this name already exists".to_string())
+    } else {
+        None
+    }
 }
 
 fn collect_env_vars() -> anyhow::Result<(HashMap<String, String>, Vec<String>)> {
@@ -2170,7 +2210,7 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
         .map(|(_, name, desc)| (name.to_string(), desc.to_string()))
         .unwrap_or_else(|| (extension.clone(), extension.clone()));
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::Builtin {
             name: extension.clone(),
@@ -2180,7 +2220,7 @@ fn configure_builtin_extension() -> anyhow::Result<()> {
             description,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Enabled {} extension", style(extension).green()))?;
     Ok(())
@@ -2209,7 +2249,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
     let description = prompt_extension_description()?;
     let (envs, env_keys) = collect_env_vars()?;
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::Stdio {
             name: name.clone(),
@@ -2222,7 +2262,7 @@ fn configure_stdio_extension() -> anyhow::Result<()> {
             bundled: None,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -2252,7 +2292,7 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
     let envs = HashMap::new();
     let env_keys = Vec::new();
 
-    set_extension(ExtensionEntry {
+    try_set_extension(ExtensionEntry {
         enabled: true,
         config: ExtensionConfig::StreamableHttp {
             name: name.clone(),
@@ -2265,7 +2305,7 @@ fn configure_streamable_http_extension() -> anyhow::Result<()> {
             bundled: None,
             available_tools: Vec::new(),
         },
-    });
+    })?;
 
     cliclack::outro(format!("Added {} extension", style(name).green()))?;
     Ok(())
@@ -3377,13 +3417,13 @@ mod decision_provider_tests {
     use super::{chat_providers, default_worker_status};
     use biorouter::providers::providers;
 
-    /// The two decision providers are registered, and neither is offered as a
+    /// The three decision providers are registered, and none is offered as a
     /// chat's provider or as a default worker model: a decision model cannot
     /// pass the chat check, and it cannot carry out a subagent's task.
     #[tokio::test]
     async fn configure_offers_no_decision_provider() {
         let registered: Vec<String> = providers().await.into_iter().map(|(m, _)| m.name).collect();
-        for name in ["ollama_decision", "baseten_decision"] {
+        for name in ["ollama_decision", "baseten_decision", "llamacpp_decision"] {
             assert!(registered.iter().any(|n| n == name), "{name} is registered");
         }
         let offered: Vec<String> = chat_providers()
@@ -3396,7 +3436,7 @@ mod decision_provider_tests {
             "{offered:?}"
         );
         assert!(offered.iter().any(|n| n == "ollama"), "{offered:?}");
-        assert_eq!(offered.len(), registered.len() - 2);
+        assert_eq!(offered.len(), registered.len() - 3);
     }
 
     #[test]
@@ -4542,5 +4582,84 @@ mod issue_526_secret_entry_tests {
             .downcast_ref::<NeedsTerminal>()
             .expect("the typed refusal main maps to exit 2");
         assert_eq!(refusal.to_string(), SECRET_ENTRY_IS_A_PERSONS);
+    }
+}
+
+#[cfg(test)]
+mod extension_name_tests {
+    use super::extension_name_problem;
+
+    /// The CLI's name prompt refuses a name Biorouter keeps for one of its own capabilities
+    /// with the sentence every extension write is refused with, before the rest of the
+    /// extension is asked for.
+    #[test]
+    fn a_reserved_name_is_refused_at_the_prompt_with_the_write_sentence() {
+        let existing = vec!["lab-tools".to_string()];
+        assert_eq!(
+            extension_name_problem(&existing, "crew").as_deref(),
+            Some(
+                "\"crew\" is a name Biorouter uses for its own Crew capability, so choose \
+                 another name for this extension."
+            )
+        );
+        assert!(extension_name_problem(&existing, "Skills").is_some());
+        assert_eq!(
+            extension_name_problem(&existing, "").as_deref(),
+            Some("Please enter a name")
+        );
+        assert_eq!(
+            extension_name_problem(&existing, "lab-tools").as_deref(),
+            Some("An extension with this name already exists")
+        );
+        assert_eq!(extension_name_problem(&existing, "lab-crew"), None);
+    }
+
+    /// A person may call their own extension `models` or `settings` (Model setup and Settings
+    /// give way to it), so the prompt does not answer "already exists" because the read map
+    /// holds Biorouter's own entry under that key. A real duplicate is still refused.
+    #[test]
+    fn a_person_capability_key_held_by_biorouter_is_not_already_taken() {
+        use biorouter::agents::ExtensionConfig;
+        use biorouter::config::extensions::names_a_new_extension_cannot_take_in;
+        use biorouter::config::ExtensionEntry;
+
+        let platform = |name: &str| ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            },
+        };
+        let own = |name: &str| ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::stdio(name, "", "", 300u64),
+        };
+        let mut read = [
+            ("models", platform("models")),
+            ("settings", platform("settings")),
+            ("lab-tools", own("lab-tools")),
+        ];
+        let pairs = |read: &[(&'static str, ExtensionEntry)]| {
+            names_a_new_extension_cannot_take_in(read.iter().map(|(key, entry)| (*key, entry)))
+        };
+
+        let existing = pairs(&read[..]);
+        assert_eq!(existing, vec!["lab-tools".to_string()]);
+        assert_eq!(extension_name_problem(&existing, "models"), None);
+        assert_eq!(extension_name_problem(&existing, "settings"), None);
+        assert_eq!(
+            extension_name_problem(&existing, "lab-tools").as_deref(),
+            Some("An extension with this name already exists")
+        );
+
+        // The person's own `models` is theirs, so a second one is a duplicate.
+        read[0].1 = own("models");
+        let existing = pairs(&read[..]);
+        assert_eq!(
+            extension_name_problem(&existing, "models").as_deref(),
+            Some("An extension with this name already exists")
+        );
     }
 }

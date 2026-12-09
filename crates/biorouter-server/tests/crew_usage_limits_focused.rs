@@ -313,6 +313,7 @@ mod focused_decision_ledger {
         }
         fn caps(&self) -> DecisionCaps {
             DecisionCaps {
+                max_images: 0,
                 kinds: vec![DecisionKindTag::Binary],
                 max_questions: 1,
                 context_tokens: 8192,
@@ -435,6 +436,7 @@ mod focused_decision_ledger {
 
     fn request() -> DecisionRequest {
         DecisionRequest {
+            images: Vec::new(),
             questions: [(
                 "marker".into(),
                 Question {

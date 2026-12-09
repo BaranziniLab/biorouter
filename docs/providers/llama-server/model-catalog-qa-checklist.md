@@ -178,6 +178,34 @@ drive the same dev GUI from a terminal over the Chrome DevTools Protocol, see
 - [ ] **Status**: `/llamacpp/status` moves from `starting` to `ready`, and the card shows the
       model running.
 
+## Local decision models
+
+Six live runs cover the decision instance and the two Clef models (`clef-27b`, `clef-flash-9b`).
+They need the b12977 archive and about 27.5 GB of model and projector downloads, so they wait for
+the owner's go-ahead and run with `BIOROUTER_DISABLE_KEYRING=true`. The ignored binary
+`cargo test -p biorouter --test llamacpp_decision_live -- --ignored --test-threads=1` holds the
+automated parts; each run below says what it checks.
+
+- [ ] **L16, raw servers.** Biorouter's argv on each model: a text and an image decision through
+      `/v1/systemone`, a 401 without the key, and `/health` answering without one.
+- [ ] **L17, through the API.** `POST /decisions/decide` and `biorouter decide --image` against
+      each model: a `noul`, a `choice` and a `score` question, one and four images, a state over
+      the window (Biorouter's own sentence), five images (refused before sending), and a cold
+      first call inside the first-call timeout. Record the per-image token cost and the image
+      limits; they are estimates until then (1,024 tokens, 4 images of at most 4 MiB).
+- [ ] **L18, beside a chat model.** Qwen3.8 27B as the chat model and Clef as a monitor: the
+      monitor fires at turn boundaries while the chat model answers, a chat model switch leaves
+      the decision instance running, and quitting reaps both children.
+- [ ] **L19, install.** Clef-Flash 9B from Models › Decision models › **Install…**, ending in a
+      check where Decide and Image both pass.
+- [ ] **L20, a changed file.** One byte changed in a copy (same size, new mtime): refused with its
+      sentence for a decision model and for a freshly downloaded `qwen3.8-27b`; a `qwen3.8-27b`
+      file from before the verified record warns on its row and keeps working; **Download again**
+      restores both.
+- [ ] **L21, speed.** Prefill at 1k, 4k and 16k tokens for each model, idle and while the chat
+      model generates. The timeouts (Clef 27B 120 s, first call 600 s; Clef-Flash 9B 60 s and
+      300 s) are estimates from Qwen3.8 27B's prefill until this run sets them.
+
 ## Security invariants
 
 Each is enforced in code and covered by a unit test. Do not regress them:
@@ -210,6 +238,12 @@ Each is enforced in code and covered by a unit test. Do not regress them:
   refuses an archive with no pinned digest.
 - **`LLAMACPP_EXTERNAL_HOST`** rejects schemes other than `http` and `https`, and warns loudly
   when pointed at a host that is not this machine, because the whole conversation is sent there.
+- **The decision instance is always the bundled one.** It ignores `LLAMACPP_EXTERNAL_HOST` and
+  `LLAMACPP_EXTRA_ARGS`, binds loopback with its own key file, and is the only reason
+  `llamacpp_decision` can be Private from metadata alone.
+- **Downloaded files match their pins.** A file Biorouter downloaded is refused when its SHA-256
+  differs from the catalog's (`llamacpp_verify.rs`); only a file found before the record existed
+  keeps working, with a warning on its row.
 
 ## Related documentation
 

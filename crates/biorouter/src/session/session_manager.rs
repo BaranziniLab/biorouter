@@ -111,6 +111,16 @@ const PRIVACY_REPAIR_ARM: i32 = 20;
 pub const SESSIONS_FOLDER: &str = "sessions";
 pub const DB_NAME: &str = "sessions.db";
 
+/// How long [`SessionStorage::close`] waits for the store's connections to
+/// close. A connection that was checked out and never returned would otherwise
+/// make close, and so the end of a run or a test, wait forever.
+const STORE_CLOSE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long [`SessionStorage::close`] waits before each round after the first,
+/// so a connection being returned on another thread can arrive, and so the
+/// rounds never run back to back in one poll.
+const STORE_CLOSE_ROUND_PAUSE: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// FTS5 mirror of user-visible message text, used for relevance-ranked chat
 /// recall (BR-17). It is a contentful FTS5 table (it stores the flattened
 /// text) maintained from Rust at the message write sites, because the searchable
@@ -2769,7 +2779,9 @@ impl SessionManager {
     /// `--no-session` store's temp directory can only be deleted reliably on
     /// platforms where unlinking open files fails (Windows) if the pool is
     /// closed FIRST. Every later store operation fails with a pool-closed
-    /// error, so call this only when the run is done with the store.
+    /// error, so call this only when the run is done with the store. A
+    /// connection that is never returned cannot hold it forever: past its
+    /// deadline (`STORE_CLOSE_DEADLINE`, 30 seconds) it returns with a warning.
     pub async fn close(&self) {
         self.storage.close().await;
     }
@@ -3191,6 +3203,12 @@ impl SessionManager {
 
     pub async fn count_all_sessions(&self) -> Result<u64> {
         self.storage.count_all_sessions().await
+    }
+
+    /// How many saved chats are bound to `provider` (a provider id or an account's
+    /// `provider@slug`), for the line a removal's confirmation shows.
+    pub async fn count_sessions_on_provider(&self, provider: &str) -> Result<u64> {
+        self.storage.count_sessions_on_provider(provider).await
     }
 
     pub async fn get_insights_excluding(&self, excluded_ids: &[String]) -> Result<SessionInsights> {
@@ -4940,14 +4958,49 @@ impl SessionStorage {
 
     /// Close the SQLite pool (see [`SessionManager::close`]). Safe to call
     /// even if the lazy pool never connected; idempotent.
+    ///
+    /// When it returns, every connection is closed, or `STORE_CLOSE_DEADLINE`
+    /// passed first and a warning says how many are still open. Either way the
+    /// pool refuses new work from the moment this is called, and a connection
+    /// still checked out closes when its holder lets it go.
     pub async fn close(&self) {
-        self.pool.close().await;
-        // SQLx 0.8.0 can enqueue a returning connection during close's final
-        // semaphore wait, after its last idle-queue drain. The pool rejects new
-        // acquires now, but that late connection still needs a graceful close.
-        while self.pool.size() != 0 {
+        self.close_within(STORE_CLOSE_DEADLINE).await;
+    }
+
+    /// [`Self::close`] with its deadline as an argument, answering whether every
+    /// connection closed in time.
+    async fn close_within(&self, deadline: std::time::Duration) -> bool {
+        let drained = tokio::time::timeout(deadline, async {
             self.pool.close().await;
+            // SQLx 0.8.0 can enqueue a returning connection during close's
+            // final semaphore wait, after its last idle-queue drain. The pool
+            // rejects new acquires now, but that late connection still needs a
+            // graceful close.
+            while self.pool.size() != 0 {
+                // Wait before each further round. Without it the loop can run
+                // many rounds in one poll while the connection is still being
+                // returned on a worker thread, and end that poll with tokio's
+                // cooperative budget spent. Anything the caller then does in the
+                // same poll that needs the budget gets `Pending`: a wiremock
+                // `MockServer` dropped next blocks on its own verification with
+                // a nested executor and spins forever (biorouter-acp's
+                // server_test hung twice in CI this way). After the sleep each
+                // round starts on a fresh budget.
+                tokio::time::sleep(STORE_CLOSE_ROUND_PAUSE).await;
+                self.pool.close().await;
+            }
+        })
+        .await;
+        if drained.is_err() {
+            warn!(
+                open_connections = self.pool.size(),
+                deadline_secs = deadline.as_secs_f64(),
+                "the session store did not finish closing before its deadline: a connection \
+                 was checked out and not returned. The store refuses new work, and that \
+                 connection closes when its holder lets it go"
+            );
         }
+        drained.is_ok()
     }
 
     /// The migrated pool. `pub(crate)` rather than private because
@@ -6358,11 +6411,11 @@ impl SessionStorage {
     ///
     /// ⚠ Not every row is a turn. A decision model's call is a row too, written
     /// by `apply_side_usage_event` under its decision provider
-    /// (`baseten_decision`, `ollama_decision`). It records that the chat's
-    /// content was sent to that provider, not that a turn ran there. Neither
-    /// name is in [`Self::BACKFILL_PRIVATE_PROVIDERS`], so this backfill never
-    /// reads one; a future backfill that lists a decision provider must decide
-    /// what such a row proves first.
+    /// (`baseten_decision`, `ollama_decision`, `llamacpp_decision`). It records
+    /// that the chat's content was sent to that provider, not that a turn ran
+    /// there. None of those names is in [`Self::BACKFILL_PRIVATE_PROVIDERS`],
+    /// so this backfill never reads one; a future backfill that lists a
+    /// decision provider must decide what such a row proves first.
     ///
     /// **The reason is `turn:<provider>`, not `backfill:<provider>`, and that is
     /// a deliberate downgrade of the declassification control.** §12.4 grades on
@@ -9341,6 +9394,16 @@ impl SessionStorage {
         Ok(count as u64)
     }
 
+    async fn count_sessions_on_provider(&self, provider: &str) -> Result<u64> {
+        let pool = self.pool().await?;
+        let count =
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions WHERE provider_name = ?")
+                .bind(provider)
+                .fetch_one(pool)
+                .await?;
+        Ok(count as u64)
+    }
+
     async fn clear_all_sessions(&self) -> Result<u64> {
         let pool = self.pool().await?;
         let mut tx = pool.begin().await?;
@@ -11223,6 +11286,58 @@ mod tests {
             storage.pool.acquire().await,
             Err(sqlx::Error::PoolClosed)
         ));
+        dir.close().expect("closed SQLite files must be removable");
+    }
+
+    /// A connection checked out and never returned cannot hold close forever.
+    /// Past its deadline close answers that it did not finish (and warns), the
+    /// store already refuses new work, and the connection closes once its
+    /// holder lets it go. Time is paused once the connection is out, so the
+    /// deadline passes as soon as close has nothing left to do but wait: no
+    /// real waiting, and no race with the clock.
+    #[tokio::test]
+    async fn close_gives_up_at_its_deadline_on_a_connection_never_returned() {
+        let dir = tempfile::tempdir().unwrap();
+        let storage = SessionStorage {
+            pool: SessionStorage::create_pool(&dir.path().join(DB_NAME)),
+            initialized: tokio::sync::OnceCell::new(),
+            session_dir: dir.path().to_path_buf(),
+            ephemeral_prefix: None,
+        };
+        let mut leaked = storage.pool.acquire().await.unwrap();
+        sqlx::query("CREATE TABLE leak_test (id INTEGER)")
+            .execute(&mut *leaked)
+            .await
+            .unwrap();
+
+        tokio::time::pause();
+        let started = tokio::time::Instant::now();
+        assert!(
+            !storage.close_within(STORE_CLOSE_DEADLINE).await,
+            "close cannot finish while a connection is out"
+        );
+        assert!(
+            started.elapsed() >= STORE_CLOSE_DEADLINE,
+            "close waited for its whole deadline"
+        );
+        tokio::time::resume();
+
+        assert!(storage.pool.is_closed(), "the store refuses new work");
+        assert_eq!(storage.pool.size(), 1, "the connection is still out");
+        assert!(matches!(
+            storage.pool.acquire().await,
+            Err(sqlx::Error::PoolClosed)
+        ));
+
+        drop(leaked);
+        let closed = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            storage.close_within(STORE_CLOSE_DEADLINE),
+        )
+        .await
+        .expect("close finishes once the connection is returned");
+        assert!(closed, "every connection closed");
+        assert_eq!(storage.pool.size(), 0);
         dir.close().expect("closed SQLite files must be removable");
     }
     const NUM_CONCURRENT_SESSIONS: i32 = 10;
@@ -21990,6 +22105,7 @@ mod deleted_chat_side_rows_tests {
             session_manager: Arc::clone(sm),
         }
         .record(DecisionLogEntry {
+            image_sizes: Vec::new(),
             session_id: Some(session_id.to_string()),
             origin: DecisionOrigin::Tool,
             origin_id: Some("call_1".to_string()),

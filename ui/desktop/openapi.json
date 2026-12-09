@@ -187,6 +187,50 @@
         }
       }
     },
+    "/action-required/model-step/dismiss": {
+      "post": {
+        "tags": [
+          "super::routes::action_required"
+        ],
+        "summary": "Dismiss a model step card: an install or a coding agent sign-in a chat asked for.",
+        "description": "Held to [`dismiss_crew_step`]'s rule: the call that parked the card is released as\ncancelled and says nothing was installed or signed in; a dismissal grants nothing, because a\nmodel step accepts no outcome but cancelled (`UserActionRequest::ModelStep`). It names a\nchat, so it asks `session_reach` first, and it reaches only a model step card in that chat.",
+        "operationId": "dismiss_model_step",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelStepDismissRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Dismissed: the call that parked the card was released",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "403": {
+            "description": "Refused by a privacy boundary: the named chat is private (or absent) and the request carried neither the user-action proof nor a private caller (body = plain text)"
+          },
+          "404": {
+            "description": "No model step card with that ID is waiting in that chat",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/action-required/secrets": {
       "post": {
         "tags": [
@@ -351,6 +395,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Refused: the extension's name takes a key one of Biorouter's own capabilities holds (Crew, Skills), so the body is the sentence asking for another name"
           },
           "401": {
             "description": "Unauthorized - invalid secret key"
@@ -1474,15 +1521,80 @@
         }
       }
     },
+    "/coding_agents/accounts": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_accounts",
+        "responses": {
+          "200": {
+            "description": "Every stored Claude Code and Codex account with its last known state. An account with no state is read, at most once every 30 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccountsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/coding_agents/accounts/{account}/status": {
+      "get": {
+        "tags": [
+          "super::routes::coding_agents"
+        ],
+        "operationId": "coding_agent_account_status",
+        "parameters": [
+          {
+            "name": "account",
+            "in": "path",
+            "description": "A stored account (`claude_code@lab`), or a main account's provider id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "That one account's state, read now (a reading under two seconds old is reused)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not a Claude Code or Codex account"
+          }
+        }
+      }
+    },
     "/coding_agents/status": {
       "get": {
         "tags": [
           "super::routes::coding_agents"
         ],
         "operationId": "coding_agents_status",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "description": "Ask both CLIs now, and every named profile on its next read, rather than\nanswer from a probe of the last few seconds. For a person's explicit\ncheck, never for a read on mount.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
-            "description": "Install and sign-in state for each coding-agent CLI",
+            "description": "Install and sign-in state for each coding-agent CLI. The signed-in address is whole only with the user-action proof, otherwise its hint",
             "content": {
               "application/json": {
                 "schema": {
@@ -2178,7 +2290,7 @@
             }
           },
           "400": {
-            "description": "Invalid profile or field",
+            "description": "Invalid profile, name or field",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2198,7 +2310,70 @@
             }
           },
           "409": {
-            "description": "The profile changed during the update",
+            "description": "The profile changed during the update, or the name is taken",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/rename": {
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "rename_provider_account",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameProviderAccount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The account's name was saved"
+          },
+          "400": {
+            "description": "Not a name, or not an account",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The provider already has an account of that name",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2234,11 +2409,20 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "anyway",
+            "in": "query",
+            "description": "Remove a Claude Code or Codex account without signing it out, after a removal that\ncould not sign it out (\"Remove anyway\").",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
           "204": {
-            "description": "Provider account removed"
+            "description": "Provider account removed: signed out first for Claude Code and Codex, then its definition, folder and name"
           },
           "403": {
             "description": "This action requires a person",
@@ -2261,7 +2445,97 @@
             }
           },
           "409": {
-            "description": "The profile is in use as the default",
+            "description": "The profile is the default, worker or Crew task model",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The account could not be signed out; it may be removed anyway",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/provider_profiles/{provider}/{alias}/sign_out": {
+      "post": {
+        "tags": [
+          "super::routes::provider_profiles"
+        ],
+        "operationId": "sign_out_provider_account",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "`claude_code` or `codex`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "alias",
+            "in": "path",
+            "description": "Account alias",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account after the vendor's own sign-out ran under its folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodingAgentAccount"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "This action requires a person",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The account does not exist",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A main account, which Biorouter never signs out",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "424": {
+            "description": "The sign-out could not be confirmed",
             "content": {
               "text/plain": {
                 "schema": {
@@ -2443,7 +2717,7 @@
             }
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be changed from Settings > App > Privacy, never removed, and (issue #56, DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY` is set, never deleted, or the `usage` limits section was removed without proof the request came from the user, or removing a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would loosen it without that proof"
           },
           "404": {
             "description": "Configuration key not found"
@@ -2482,6 +2756,67 @@
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): this route writes BIOROUTER_PROVIDER, which decides what privacy capability new chats start at, so it requires proof the request came from the user"
+          }
+        }
+      }
+    },
+    "/config/setup_fields/{target}": {
+      "get": {
+        "tags": [
+          "super::routes::setup_fields"
+        ],
+        "operationId": "get_setup_fields",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "description": "A provider id or an account id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "account",
+            "in": "query",
+            "description": "`new` for a second account that is not saved yet.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The target's setup fields and values",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupFieldsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The target cannot hold accounts",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown provider or account",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }
@@ -2534,10 +2869,10 @@
             }
           },
           "400": {
-            "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited)"
+            "description": "Refused (issue #56, DR-27): `BIOROUTER_PRIVACY_MIXING_POLICY` is one of 'open', 'standard' or 'strict'. Also `BIOROUTER_MAX_TURNS`, which must be a whole number of at least 0 (0 means unlimited). Also `extensions`, when the map carries an extension of the person's own under a key one of Biorouter's own capabilities holds"
           },
           "403": {
-            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user"
+            "description": "Refused: `BIOROUTER_PRIVACY_TIERS` is the master privacy switch and may only be written from Settings > App > Privacy, with its typed confirmation, or (issue #56, DR-27) relaxing `BIOROUTER_PRIVACY_MIXING_POLICY` needed a system authentication that did not happen, or the `usage` limits section was written without proof the request came from the user, or a setting that was read only from the environment (the shell sandbox, checkpoints, project hooks, a cap) would be loosened without that proof"
           },
           "409": {
             "description": "Refused by a privacy boundary (issue #56, DR-16): the key decides what privacy capability new chats start at, so writing it requires proof the request came from the user. Also (DR-27) `BIOROUTER_PRIVACY_MIXING_POLICY`, which is user-only in every mode. Also a key that decides where a provider sends its requests and credentials (a host, an endpoint), when the write would change what it resolves to"
@@ -10897,6 +11232,48 @@
         }
       }
     },
+    "/ollama/pull": {
+      "post": {
+        "tags": [
+          "super::routes::ollama"
+        ],
+        "operationId": "ollama_pull",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OllamaPullRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Ollama's progress as NDJSON lines (`status`, `completed`, `total`), ending with `{\"status\":\"success\"}` or `{\"error\":\"...\"}`",
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a model Biorouter's catalog names"
+          },
+          "403": {
+            "description": "The user-action proof is required"
+          },
+          "409": {
+            "description": "Another download runs, or OLLAMA_HOST is not this computer or does not resolve"
+          },
+          "503": {
+            "description": "Ollama is not running on this computer"
+          }
+        }
+      }
+    },
     "/ollama/recommended": {
       "get": {
         "tags": [
@@ -13247,6 +13624,69 @@
         ]
       }
     },
+    "/sessions/{session_id}/settings/changes/{change_id}/undo": {
+      "post": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "undo_setting_change",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "The chat that made the change",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "change_id",
+            "in": "path",
+            "description": "The change to revert, as the tool row shows it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The change was reverted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsUndoResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid session id (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)"
+          },
+          "404": {
+            "description": "No such chat, or no such change of this chat (plain text)"
+          },
+          "409": {
+            "description": "Not reverted: the setting moved since, the reverse needs the person in Settings, or the approval was refused; the body is the sentence that says why (plain text)"
+          },
+          "503": {
+            "description": "This daemon has no settings host (plain text)"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/subagents": {
       "get": {
         "tags": [
@@ -13522,6 +13962,46 @@
                 }
               }
             }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/settings/client-state": {
+      "put": {
+        "tags": [
+          "Settings"
+        ],
+        "operationId": "put_client_state",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClientState"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The report was taken (an answer refused by a chat's reach, or for a change no longer waiting, counts for nothing)"
+          },
+          "400": {
+            "description": "Not a window report, or a snapshot naming a setting a window may not report (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the request does not carry the person's proof (plain text)"
+          },
+          "503": {
+            "description": "This daemon has no window channel (plain text)"
           }
         },
         "security": [
@@ -15284,6 +15764,29 @@
                 "$ref": "#/components/schemas/CrewStepRequest"
               }
             }
+          },
+          {
+            "type": "object",
+            "description": "A model setup step only the person can take, opened by `models__change`: installing a\nmodel runtime or a coding agent, or signing in to a coding agent.\n\nShaped like [`Self::CrewStep`], and held to the same rule: **the card is the ask, never\nthe answer.** The daemon names only a target from a closed list and the facts it reads\nfrom its own install spec; the model supplies none of it. On the desktop the card asks\nthe app for the command it will run and shows that, so what the card shows is what runs,\nafter the person's click. The parked call learns the result by probing for the tool, and\nthe card can only be dismissed: `UserActionRequest::ModelStep` accepts no outcome but\nCancelled, TimedOut or Failed.",
+            "required": [
+              "id",
+              "step",
+              "actionType"
+            ],
+            "properties": {
+              "actionType": {
+                "type": "string",
+                "enum": [
+                  "modelStep"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "step": {
+                "$ref": "#/components/schemas/ModelStepRequest"
+              }
+            }
           }
         ],
         "discriminator": {
@@ -15700,6 +16203,27 @@
         "discriminator": {
           "propertyName": "type"
         }
+      },
+      "AppliedChange": {
+        "type": "object",
+        "description": "A change a window applied.",
+        "required": [
+          "changeId",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "after": {
+            "description": "What it holds now, read back after the owner's function ran."
+          },
+          "before": {
+            "description": "What the window held before it applied the change."
+          },
+          "changeId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ApplySkillUpdatesRequest": {
         "type": "object",
@@ -16449,7 +16973,8 @@
           "update",
           "enable",
           "disable",
-          "import"
+          "import",
+          "settings"
         ]
       },
       "CatalogChanged": {
@@ -16483,6 +17008,13 @@
             "description": "The session the change was made from, when it was made from one.\n\n⚠ Present so a surface can offer \"attach to this chat\" — **not** a\ndelivery scope. The change is machine-wide and every session's inventory\nis stale after it.",
             "nullable": true
           },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SettingDelta"
+            },
+            "description": "Settings that changed (agent-settings design, \"Live propagation\"): one\ndelta per setting, every delta of one chat's `set` call in one event.\nA daemon-owned delta carries no value (the client re-reads it); a\nwindow-owned or main-owned one carries the value the windows apply."
+          },
           "skills": {
             "type": "array",
             "items": {
@@ -16508,6 +17040,12 @@
             "type": "integer",
             "format": "int64",
             "description": "The current revision. A client stores this and passes it as `since`.",
+            "minimum": 0
+          },
+          "serverNowMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "This daemon's clock when it answered, so a client can compare a\n[`SettingDelta::expires_at_ms`] without trusting its own clock.",
             "minimum": 0
           },
           "truncated": {
@@ -17035,6 +17573,11 @@
           "provider"
         ],
         "properties": {
+          "account": {
+            "type": "string",
+            "description": "`\"new\"` checks `candidate` as a new account of `provider`, which is not saved\nyet. A candidate for an existing account names it as `provider` instead\n(`openai@work`). Either way the check runs in the account's sealed candidate\nscope, so a field left empty reads the account's own default and the key goes\nonly to the address the form shows, never the first account's.",
+            "nullable": true
+          },
           "candidate": {
             "type": "object",
             "description": "W2-PRV-2. Values to check BEFORE they are saved: keys this provider\ndeclares, applied as task-local overrides for the check only\n(`with_config_overrides`, the mechanism provider auto-detection uses).\nNothing is written, so a rejected key never replaces a working one.",
@@ -17134,12 +17677,151 @@
           }
         }
       },
+      "ClientState": {
+        "type": "object",
+        "description": "One window's report (`PUT /settings/client-state`). It names no chat: a chat-scoped change's\nchat is the one the daemon recorded when it issued the change id.",
+        "required": [
+          "clientId",
+          "surface"
+        ],
+        "properties": {
+          "applied": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppliedChange"
+            }
+          },
+          "clientId": {
+            "type": "string",
+            "description": "The window's own id for this run, kept in memory only."
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SkippedChange"
+            }
+          },
+          "snapshot": {
+            "type": "object",
+            "description": "The window's window-owned and main-owned values by registry id. Never a sensitive,\nperson-only, held or chat-scoped entry.",
+            "additionalProperties": {}
+          },
+          "surface": {
+            "$ref": "#/components/schemas/ClientSurface"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ClientSurface": {
+        "type": "string",
+        "description": "Which surface a window runs in.",
+        "enum": [
+          "desktop",
+          "served"
+        ]
+      },
       "ClusterMode": {
         "type": "string",
         "enum": [
           "public",
           "private"
         ]
+      },
+      "CodingAgentAccount": {
+        "type": "object",
+        "description": "One account's row. `address` and `folder` are the person's only:\n[`crate::model_setup::reduce_address`] drops them for everyone else.",
+        "required": [
+          "account",
+          "provider",
+          "displayName",
+          "main",
+          "state",
+          "loginCommand"
+        ],
+        "properties": {
+          "account": {
+            "type": "string",
+            "description": "`provider@slug`, or the bare provider id for the main account."
+          },
+          "address": {
+            "type": "string",
+            "nullable": true
+          },
+          "checkedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string",
+            "nullable": true
+          },
+          "displayName": {
+            "type": "string",
+            "description": "\"Claude Code (Lab)\", or \"Claude Code\" for an unnamed main account."
+          },
+          "folder": {
+            "type": "string",
+            "nullable": true
+          },
+          "hint": {
+            "type": "string",
+            "description": "The first character and the domain of the address (P-4).",
+            "nullable": true
+          },
+          "loginCommand": {
+            "type": "string",
+            "description": "The command a person runs to sign this account in."
+          },
+          "main": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "plan": {
+            "type": "string",
+            "nullable": true
+          },
+          "provider": {
+            "type": "string"
+          },
+          "sameAccountAs": {
+            "type": "string",
+            "description": "The display name of another account signed in to the same vendor\naccount (P-11), told from the full addresses inside the daemon.",
+            "nullable": true
+          },
+          "state": {
+            "$ref": "#/components/schemas/CodingAgentAccountState"
+          }
+        }
+      },
+      "CodingAgentAccountState": {
+        "type": "string",
+        "description": "What one account's folder holds, as a word the interface and a model read.",
+        "enum": [
+          "not_checked",
+          "not_installed",
+          "not_signed_in",
+          "signed_in",
+          "signed_in_api_key",
+          "unknown"
+        ]
+      },
+      "CodingAgentAccountsResponse": {
+        "type": "object",
+        "required": [
+          "accounts"
+        ],
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CodingAgentAccount"
+            }
+          }
+        }
       },
       "CodingAgentKind": {
         "type": "string",
@@ -17331,6 +18013,19 @@
           "oauth_flow": {
             "type": "boolean",
             "description": "Whether this key should be configured using OAuth device code flow\nWhen true, the provider's configure_oauth() method will be called instead of prompting for manual input"
+          },
+          "place": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/FieldPlace"
+              }
+            ],
+            "nullable": true
+          },
+          "placeholder": {
+            "type": "string",
+            "description": "A hint shown in an empty field and never saved, from `setup_fields`.",
+            "nullable": true
           },
           "required": {
             "type": "boolean",
@@ -18935,6 +19630,13 @@
             ],
             "nullable": true
           },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Images the questions are about, with `context` only: `data:` URLs\n(PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon\nnever fetches an image, so a web address or a file path is refused. A\nmodel without an image projector refuses them before anything is sent."
+          },
           "model": {
             "allOf": [
               {
@@ -19247,6 +19949,15 @@
           }
         }
       },
+      "DecisionFilesState": {
+        "type": "string",
+        "description": "Whether an entry's files are on this computer.",
+        "enum": [
+          "not_downloaded",
+          "partial",
+          "downloaded"
+        ]
+      },
       "DecisionInstallJob": {
         "type": "object",
         "description": "The install that is running, or the last one, which is kept until the\nnext one starts.",
@@ -19293,11 +20004,19 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,\n`tev1:0.8b`.",
+            "description": "One of the offered models (`tev1:0.8b`, `clef-flash:latest`,\n`clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.",
             "nullable": true
           }
         },
         "additionalProperties": false
+      },
+      "DecisionInstallRuntime": {
+        "type": "string",
+        "description": "What an offered decision model runs on.",
+        "enum": [
+          "ollama",
+          "llama_server"
+        ]
       },
       "DecisionInstallState": {
         "type": "string",
@@ -19334,6 +20053,23 @@
           },
           "ollama": {
             "$ref": "#/components/schemas/OllamaPlaceInfo"
+          }
+        }
+      },
+      "DecisionInstallSuitability": {
+        "type": "object",
+        "description": "How a Llama Server decision model fits this computer, beside the local\nchat model it runs with.",
+        "required": [
+          "status",
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "One sentence to show on the row."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DecisionSuitability"
           }
         }
       },
@@ -19457,7 +20193,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           },
           "tier": {
             "$ref": "#/components/schemas/ProviderTier"
@@ -19490,7 +20226,7 @@
           },
           "provider": {
             "type": "string",
-            "description": "`baseten_decision` or `ollama_decision`."
+            "description": "`baseten_decision`, `ollama_decision` or `llamacpp_decision`."
           }
         },
         "additionalProperties": false
@@ -19821,6 +20557,54 @@
           }
         ],
         "description": "`PUT /sessions/{id}/decision-settings`'s body: the settings record, and the\nperson's confirmation of a lowering beside it."
+      },
+      "DecisionSidecarStatus": {
+        "type": "object",
+        "description": "What the decision instance is doing, for `/llamacpp/status` and the\nModels page.",
+        "required": [
+          "state",
+          "downloading",
+          "build"
+        ],
+        "properties": {
+          "build": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string",
+            "description": "The last log line, or why it stopped.",
+            "nullable": true
+          },
+          "downloading": {
+            "type": "boolean",
+            "description": "True while it downloads the model's files."
+          },
+          "model": {
+            "type": "string",
+            "description": "The decision model it serves or is starting.",
+            "nullable": true
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "minimum": 0
+          },
+          "state": {
+            "$ref": "#/components/schemas/SidecarState"
+          }
+        }
+      },
+      "DecisionSuitability": {
+        "type": "string",
+        "description": "How well `entry` fits this computer, with the chat model it runs beside.",
+        "enum": [
+          "suitable",
+          "above_recommendation",
+          "below_minimum",
+          "cpu_only",
+          "unknown_resources"
+        ]
       },
       "DecisionTurnMarker": {
         "type": "object",
@@ -23020,6 +23804,24 @@
           }
         }
       },
+      "FieldKind": {
+        "type": "string",
+        "description": "What a field holds, which decides how it is shown.",
+        "enum": [
+          "secret",
+          "address",
+          "setting"
+        ]
+      },
+      "FieldPlace": {
+        "type": "string",
+        "description": "Where a field sits in the form.",
+        "enum": [
+          "main",
+          "advanced",
+          "hidden"
+        ]
+      },
       "FileCapability": {
         "type": "object",
         "description": "A file selection the person made, as `POST /crew/files` and its confirm route answer it:\nthe capability a transfer is started with, and what was chosen.",
@@ -24275,14 +25077,16 @@
       },
       "InstallableDecisionModelInfo": {
         "type": "object",
-        "description": "One decision model Biorouter installs into the Ollama on this computer.",
+        "description": "One decision model Biorouter installs on this computer.",
         "required": [
           "model",
           "displayName",
           "approxSize",
           "note",
           "isDefault",
-          "installed"
+          "installed",
+          "runtime",
+          "readsImages"
         ],
         "properties": {
           "approxSize": {
@@ -24294,7 +25098,7 @@
           },
           "installed": {
             "type": "boolean",
-            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads. Never asked of an Ollama elsewhere."
+            "description": "Listed already by the configured Ollama on this computer as a\ndecision model it loads, or for a Llama Server entry, every file on\ndisk. Never asked of an Ollama elsewhere."
           },
           "isDefault": {
             "type": "boolean",
@@ -24307,6 +25111,21 @@
           "note": {
             "type": "string",
             "description": "One phrase on what it is for."
+          },
+          "readsImages": {
+            "type": "boolean",
+            "description": "Whether it reads images (a Llama Server entry with its projector)."
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/DecisionInstallRuntime"
+          },
+          "suitability": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DecisionInstallSuitability"
+              }
+            ],
+            "nullable": true
           }
         }
       },
@@ -25010,6 +25829,94 @@
           }
         }
       },
+      "LlamaCppDecisionModel": {
+        "type": "object",
+        "description": "One local decision model (Clef) on the decision instance.",
+        "required": [
+          "name",
+          "displayName",
+          "description",
+          "downloadSize",
+          "totalBytes",
+          "downloadedBytes",
+          "files",
+          "readsImages",
+          "maxImages",
+          "window",
+          "suitabilityStatus",
+          "suitabilityMessage"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "downloadSize": {
+            "type": "string"
+          },
+          "downloadedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Bytes on disk, partial downloads included.",
+            "minimum": 0
+          },
+          "fileWarning": {
+            "type": "string",
+            "description": "Set when a file was found not to match its published digest: the row\noffers Download again.",
+            "nullable": true
+          },
+          "files": {
+            "$ref": "#/components/schemas/DecisionFilesState"
+          },
+          "maxImages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "readsImages": {
+            "type": "boolean"
+          },
+          "suitabilityMessage": {
+            "type": "string"
+          },
+          "suitabilityStatus": {
+            "$ref": "#/components/schemas/DecisionSuitability"
+          },
+          "totalBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Model and projector, in bytes.",
+            "minimum": 0
+          },
+          "window": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "LlamaCppDecisionStatus": {
+        "type": "object",
+        "description": "The decision instance of Llama Server and its catalog.",
+        "required": [
+          "sidecar",
+          "catalog"
+        ],
+        "properties": {
+          "catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LlamaCppDecisionModel"
+            }
+          },
+          "sidecar": {
+            "$ref": "#/components/schemas/DecisionSidecarStatus"
+          }
+        }
+      },
       "LlamaCppDeleteRequest": {
         "type": "object",
         "required": [
@@ -25018,7 +25925,7 @@
         "properties": {
           "model": {
             "type": "string",
-            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), or raw Hugging Face spec."
+            "description": "Catalog model name (e.g. `qwen3.8-27b`), retired catalog name (whose\nown cache is deleted), raw Hugging Face spec, or a local decision model\n(`clef-27b`, `clef-flash-9b`), whose model file and projector are\ndeleted."
           }
         }
       },
@@ -25117,6 +26024,11 @@
           "family": {
             "type": "string"
           },
+          "file_warning": {
+            "type": "string",
+            "description": "Set when the file on disk does not match the published one: it still\nworks, and Download again replaces it.",
+            "nullable": true
+          },
           "hf_spec": {
             "type": "string"
           },
@@ -25170,7 +26082,8 @@
         "required": [
           "sidecar",
           "catalog",
-          "system"
+          "system",
+          "decision"
         ],
         "properties": {
           "catalog": {
@@ -25178,6 +26091,9 @@
             "items": {
               "$ref": "#/components/schemas/LlamaCppModel"
             }
+          },
+          "decision": {
+            "$ref": "#/components/schemas/LlamaCppDecisionStatus"
           },
           "sidecar": {
             "$ref": "#/components/schemas/SidecarStatus"
@@ -26609,6 +27525,16 @@
           }
         }
       },
+      "ModelInstallTarget": {
+        "type": "string",
+        "description": "What an install step card installs: a closed list.",
+        "enum": [
+          "claude_code",
+          "codex",
+          "ollama",
+          "node"
+        ]
+      },
       "ModelRef": {
         "type": "object",
         "required": [
@@ -26706,6 +27632,14 @@
           }
         }
       },
+      "ModelSignInAgent": {
+        "type": "string",
+        "description": "Which coding agent a sign-in step card is for.",
+        "enum": [
+          "claude_code",
+          "codex"
+        ]
+      },
       "ModelStatus": {
         "type": "object",
         "description": "Every row, in the page's section order: chat providers and coding agents,\nthen decision models, then speech models.",
@@ -26719,6 +27653,96 @@
               "$ref": "#/components/schemas/ModelRow"
             }
           }
+        }
+      },
+      "ModelStepDismissRequest": {
+        "type": "object",
+        "description": "Dismissing a model step card (`POST /action-required/model-step/dismiss`).",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The card's ID, as the `modelStep` message carries it."
+          },
+          "session_id": {
+            "type": "string",
+            "description": "The chat the card is in."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ModelStepRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Install a tool on the daemon's computer.",
+            "required": [
+              "target",
+              "displayName",
+              "requiresSudo",
+              "kind"
+            ],
+            "properties": {
+              "commandForServer": {
+                "type": "string",
+                "description": "The daemon's own install command for its computer, shown as text to run in a\nterminal where the app cannot run it (an external backend, an older app).",
+                "nullable": true
+              },
+              "displayName": {
+                "type": "string",
+                "description": "The tool's name as people know it, from the daemon's install spec."
+              },
+              "downloadUrl": {
+                "type": "string",
+                "description": "A download page, where there is no command (Ollama on macOS and Windows).",
+                "nullable": true
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "install"
+                ]
+              },
+              "requiresSudo": {
+                "type": "boolean",
+                "description": "The install command needs `sudo`, so the app never runs it."
+              },
+              "target": {
+                "$ref": "#/components/schemas/ModelInstallTarget"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Sign in to a coding agent: the vendor's own command, in the person's own terminal.",
+            "required": [
+              "agent",
+              "kind"
+            ],
+            "properties": {
+              "account": {
+                "type": "string",
+                "description": "A stored account (`claude_code@lab`), for a sign-in into that account's own\nfolder. `None` is the main account. Never run: the app builds the command from\nthis id itself, after checking it is an account id.",
+                "nullable": true
+              },
+              "agent": {
+                "$ref": "#/components/schemas/ModelSignInAgent"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "signIn"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The step an [`ActionRequiredData::ModelStep`] card opens.",
+        "discriminator": {
+          "propertyName": "kind"
         }
       },
       "ModelUsageRow": {
@@ -27322,6 +28346,19 @@
           "not_this_computer",
           "invalid_host"
         ]
+      },
+      "OllamaPullRequest": {
+        "type": "object",
+        "description": "A chat model to download into the Ollama on this computer.",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "A model Biorouter's catalog names: the recommended pair or an Ollama tag the Llama\nServer catalog lists."
+          }
+        }
       },
       "OllamaReadiness": {
         "type": "object",
@@ -28557,6 +29594,11 @@
           "provider_type"
         ],
         "properties": {
+          "account_name": {
+            "type": "string",
+            "description": "The name the person gave this account (\"Lab\"), or its main account (decision P-10).\n`None` for an unnamed main account. An unnamed stored account reads its alias. The chip\nand the chat header append it (\" · Lab\"), so two accounts on one model read apart.",
+            "nullable": true
+          },
           "affiliation": {
             "allOf": [
               {
@@ -28678,11 +29720,19 @@
           "alias",
           "selector",
           "settings",
-          "configured_secrets"
+          "configured_secrets",
+          "reduced"
         ],
         "properties": {
           "alias": {
             "type": "string"
+          },
+          "chats": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many saved chats are on this account, for the line a removal's confirmation shows\n(\"Chats on it (2) will ask you to choose another model\"). A count, never a chat's name.\nAbsent on a reduced row: a private account's use is withheld with its settings.",
+            "nullable": true,
+            "minimum": 0
           },
           "configured_secrets": {
             "type": "array",
@@ -28690,8 +29740,17 @@
               "type": "string"
             }
           },
+          "name": {
+            "type": "string",
+            "description": "The name the person gave the account (\"Lab\"), if any. Shown instead of the alias.",
+            "nullable": true
+          },
           "provider": {
             "type": "string"
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "The settings are withheld: a private account read without private standing."
           },
           "selector": {
             "type": "string"
@@ -28730,9 +29789,17 @@
         "type": "object",
         "required": [
           "profiles",
-          "providers"
+          "providers",
+          "main_names"
         ],
         "properties": {
+          "main_names": {
+            "type": "object",
+            "description": "Main accounts the person named (decision P-10), by provider id: `{\"claude_code\": \"Home\"}`.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "profiles": {
             "type": "array",
             "items": {
@@ -29331,7 +30398,7 @@
             "properties": {
               "keptSavedCopies": {
                 "type": "integer",
-                "description": "The saved copies of the person's own edits, which outlive the skill.\nSettings > Skills restores or deletes them.",
+                "description": "The saved copies of the person's own edits, which outlive the skill.\nThe Skills page restores or deletes them.",
                 "minimum": 0
               },
               "notice": {
@@ -29358,6 +30425,23 @@
             "type": "string"
           }
         }
+      },
+      "RenameProviderAccount": {
+        "type": "object",
+        "description": "Rename an account (`provider@alias`) or name a provider's main account (its provider id).",
+        "required": [
+          "target",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ResetCategory": {
         "type": "string",
@@ -31586,6 +32670,62 @@
           }
         }
       },
+      "SettingDelta": {
+        "type": "object",
+        "description": "One setting that changed, as the catalog feed announces it.",
+        "required": [
+          "id",
+          "owner"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "description": "The journal's id for this change, when a chat made it.",
+            "nullable": true
+          },
+          "expectedBefore": {
+            "description": "The value an approval card showed as the one it replaces; a window that\nholds another refuses to apply. Window-owned and main-owned only.",
+            "nullable": true
+          },
+          "expiresAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "After this server time (milliseconds since the epoch) a window drops the\ndelta unapplied. Window-owned and main-owned only.",
+            "nullable": true,
+            "minimum": 0
+          },
+          "group": {
+            "type": "string",
+            "description": "The applier group a window applies it with (`appearance`), for\nwindow-owned and main-owned settings.",
+            "nullable": true
+          },
+          "id": {
+            "type": "string",
+            "description": "The registry id, keyed as `id[key]` for one key of a keyed family."
+          },
+          "owner": {
+            "$ref": "#/components/schemas/SettingOwner"
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "For a chat-scoped setting, the one chat whose value changed.",
+            "nullable": true
+          },
+          "value": {
+            "description": "The new value. Window-owned and main-owned settings only: a daemon-owned\nvalue is re-read, so a sensitive one never rides the feed.",
+            "nullable": true
+          }
+        }
+      },
+      "SettingOwner": {
+        "type": "string",
+        "description": "Who owns a setting's value, and so who applies a [`SettingDelta`].",
+        "enum": [
+          "daemon",
+          "appWindow",
+          "main"
+        ]
+      },
       "Settings": {
         "type": "object",
         "properties": {
@@ -31601,6 +32741,29 @@
             "type": "number",
             "format": "float",
             "nullable": true
+          }
+        }
+      },
+      "SettingsUndoResponse": {
+        "type": "object",
+        "description": "What an Undo did.",
+        "required": [
+          "note",
+          "changeId",
+          "noted"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string",
+            "description": "The journal's id for the Undo itself."
+          },
+          "note": {
+            "type": "string",
+            "description": "The line the chat shows: \"Undone: Approval mode is back to Manual\"."
+          },
+          "noted": {
+            "type": "boolean",
+            "description": "Whether the note was added to the chat (it is not while a turn runs)."
           }
         }
       },
@@ -31663,6 +32826,85 @@
           "message": {
             "type": "string",
             "description": "One plain sentence for a person."
+          }
+        }
+      },
+      "SetupField": {
+        "type": "object",
+        "description": "One field of a provider's setup.",
+        "required": [
+          "key",
+          "kind",
+          "required",
+          "place",
+          "runtime_default"
+        ],
+        "properties": {
+          "default": {
+            "type": "string",
+            "description": "Filled in as a value, not a placeholder.",
+            "nullable": true
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FieldKind"
+          },
+          "place": {
+            "$ref": "#/components/schemas/FieldPlace"
+          },
+          "placeholder": {
+            "type": "string",
+            "description": "A hint only, never saved.",
+            "nullable": true
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "runtime_default": {
+            "type": "boolean",
+            "description": "The provider builds the same request with the key unset as with its default, so\nan account leaves the default implicit (decision P-3)."
+          }
+        }
+      },
+      "SetupFieldsResponse": {
+        "type": "object",
+        "description": "What `GET /config/setup_fields/{target}` answers.",
+        "required": [
+          "target",
+          "provider",
+          "account",
+          "fields",
+          "reduced"
+        ],
+        "properties": {
+          "account": {
+            "type": "boolean",
+            "description": "Whether the target is an account (saved or new) rather than the main setup."
+          },
+          "difference": {
+            "type": "string",
+            "description": "The documented line for a field a second account asks differently.",
+            "nullable": true
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TargetSetupField"
+            },
+            "description": "The fields, in order, Hidden ones left out: they are sealed, never asked."
+          },
+          "provider": {
+            "type": "string",
+            "description": "The provider the target belongs to."
+          },
+          "reduced": {
+            "type": "boolean",
+            "description": "Values withheld: a private target read without private standing."
+          },
+          "target": {
+            "type": "string"
           }
         }
       },
@@ -33003,6 +34245,38 @@
           }
         }
       },
+      "SkipReason": {
+        "type": "string",
+        "description": "Why a window did not apply a change.",
+        "enum": [
+          "chat_not_open",
+          "moved",
+          "unmoved",
+          "refused",
+          "already"
+        ]
+      },
+      "SkippedChange": {
+        "type": "object",
+        "description": "A change a window did not apply.",
+        "required": [
+          "changeId",
+          "reason"
+        ],
+        "properties": {
+          "changeId": {
+            "type": "string"
+          },
+          "now": {
+            "description": "For [`SkipReason::Moved`], the value the window holds. A `null` here is a value (the\nsetting is unset), kept apart from a field that is absent.",
+            "nullable": true
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SkipReason"
+          }
+        },
+        "additionalProperties": false
+      },
       "SlashCommand": {
         "type": "object",
         "required": [
@@ -33853,6 +35127,28 @@
           },
           "target": {
             "$ref": "#/components/schemas/CheckTarget"
+          }
+        }
+      },
+      "TargetSetupField": {
+        "type": "object",
+        "description": "One setup field and the target's own value for it.",
+        "required": [
+          "field",
+          "saved"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SetupField"
+          },
+          "saved": {
+            "type": "boolean",
+            "description": "For a secret: whether one is saved for this target."
+          },
+          "value": {
+            "type": "string",
+            "description": "The current value of a setting or address; never a secret's.",
+            "nullable": true
           }
         }
       },
@@ -34890,14 +36186,19 @@
       },
       "UpsertProviderProfile": {
         "type": "object",
+        "description": "Save an account. A new account the person named is sent with `name` and no `alias`: its\nalias is derived once from the name. An existing account is sent with its `alias`.",
         "required": [
           "provider",
-          "alias",
           "values"
         ],
         "properties": {
           "alias": {
-            "type": "string"
+            "type": "string",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
           },
           "provider": {
             "type": "string"

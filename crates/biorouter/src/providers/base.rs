@@ -6,6 +6,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::canonical::{map_to_canonical_model, CanonicalModelRegistry};
 use super::errors::ProviderError;
 use super::retry::RetryConfig;
+// Imported, not written as a path: utoipa names a schema reference after the path as
+// written, and `super::setup_fields::FieldPlace` became a reference to no schema.
+use super::setup_fields::FieldPlace;
 use crate::config::base::ConfigValue;
 use crate::conversation::message::Message;
 use crate::conversation::Conversation;
@@ -598,6 +601,13 @@ pub struct ConfigKey {
     /// Whether this key should be configured using OAuth device code flow
     /// When true, the provider's configure_oauth() method will be called instead of prompting for manual input
     pub oauth_flow: bool,
+    /// A hint shown in an empty field and never saved, from `setup_fields`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Where the setup form places the key, from `setup_fields`' one placement rule.
+    /// Absent on a key no listing annotated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<FieldPlace>,
 }
 
 impl ConfigKey {
@@ -609,6 +619,8 @@ impl ConfigKey {
             secret,
             default: default.map(|s| s.to_string()),
             oauth_flow: false,
+            placeholder: None,
+            place: None,
         }
     }
 
@@ -619,6 +631,8 @@ impl ConfigKey {
             secret,
             default: Some(T::DEFAULT.to_string()),
             oauth_flow: false,
+            placeholder: None,
+            place: None,
         }
     }
 
@@ -633,6 +647,8 @@ impl ConfigKey {
             secret,
             default: default.map(|s| s.to_string()),
             oauth_flow: true,
+            placeholder: None,
+            place: None,
         }
     }
 }
@@ -1385,13 +1401,7 @@ pub type ProviderStreamItem = (
 /// before it is persisted or replayed (`agent.rs`), so session history is
 /// identical either way.
 pub fn tool_call_batching_enabled() -> bool {
-    match std::env::var("BIOROUTER_TOOL_CALL_BATCHING") {
-        Ok(v) => !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        ),
-        Err(_) => true,
-    }
+    crate::agents::tool_dispatch_limits::switch_on_unless_off("BIOROUTER_TOOL_CALL_BATCHING")
 }
 
 /// A message stream yields partial text content but complete tool calls, all within the Message object

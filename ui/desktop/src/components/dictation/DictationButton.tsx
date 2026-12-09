@@ -56,6 +56,7 @@ import {
 import {
   readDictationViewer,
   resolveDictationPhase,
+  subscribeDictationViewer,
   useDictationStatus,
   type PhaseDecision,
 } from './dictationStore';
@@ -143,7 +144,10 @@ export function DictationButton({
   const decision = useMemo(() => resolveDictationPhase(statusSnapshot), [statusSnapshot]);
   const activity: DictationActivity = snapshot.key === control.key ? snapshot.activity : 'idle';
   const phase = dictationPhaseFor(activity, decision);
-  const [showButton] = useState(() => readDictationViewer().showButton);
+  // Followed, not read once: a chat that hides the microphone hides it here at once. A server
+  // render reads the same stored value (the defaults, when there is no storage).
+  const readShowButton = () => readDictationViewer().showButton;
+  const showButton = useSyncExternalStore(subscribeDictationViewer, readShowButton, readShowButton);
   const [setupOpen, setSetupOpen] = useState(false);
   const [compact, setCompact] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);

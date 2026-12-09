@@ -7,13 +7,16 @@
 > bundled Llama Server, with image input. Secrets go only into a password box. A person confirms
 > every change in a card, and every card that leads to a saved key being sent says where it goes.
 > After each setup, Biorouter runs a real check.
-> **Status:** Proposed (revision 4, 2026-12-05: the third review's findings fixed; see "Changes in
-> revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10 and added
-> local Clef). PR 1, the check service, its routes and the CLI, PR 2, the Models page, and PR 4,
-> the chat tools, are built; what each does differently from this text is in "What PR 1 built",
-> "What PR 2 built" and "What PR 4 built" near the end, and the page itself is described in
-> [The Models page](../desktop-ui/models-page.md). PR 3's extractions are built and recorded in
-> [privacy tiers](../security/privacy-tiers.md). PRs 5 and 6 are not built.
+> **Status:** Current: built (design revision 4, 2026-12-05: the third review's findings fixed; see
+> "Changes in revision 4". Revision 3 applied the orchestrator's decisions, reversed decision 10
+> and added local Clef). All six pull requests are built. For PR 1 (the check service, its routes
+> and the CLI), PR 2 (the Models page) and PR 4 (the chat tools), what each does differently from
+> this text is in "What PR 1 built", "What PR 2 built" and "What PR 4 built" near the end, and the
+> page itself is described in [The Models page](../desktop-ui/models-page.md). PR 3's extractions
+> are recorded in [privacy tiers](../security/privacy-tiers.md). PR 5, installs and sign-in (pull
+> request 652), and PR 6, local Clef decision models (pull request 655, with the chat install in
+> 669), are described in their sections here; the user guide for the chat tools is
+> [Model setup](../extensions/built-in/models.md).
 > Line numbers below were read at d178166e0 and drift as the code moves.
 > **Audience:** The maintainer who will approve the plan, and the agents who will build it in the
 > six pull requests listed at the end.
@@ -252,9 +255,10 @@ areas; every line number was read with `git grep` at d178166e0.
   (`commands/agent.rs:636`). It is false on `serve` and on ACP
   (`crates/biorouter-acp/src/server.rs:398`).
 - `crates/biorouter-server/src/routes/config_management.rs`:
-  - `upsert_config` (341) checks, in order: the master switch, usage limits, the capability key
-    under `is_provider_choice_proven`, then `destination_change_refusal` (583). After writing it
-    calls `adopt_person_provider_choice` (3010).
+  - `upsert_config` asks `config_write_refusal` (`crates/biorouter/src/settings/write_gate.rs`,
+    moved there from this file by agent settings S2), which checks, in order: the master switch,
+    usage limits, the capability key under the request's provider-choice proof, then
+    `destination_change_refusal`. After writing it calls `adopt_person_provider_choice`.
   - `set_config_provider` (2957) does one write of provider and model, then adoption.
   - `check_provider` (2570) refuses an unproven live or candidate check with 403 (line 2607). It
     builds the provider under overrides and reports an authentication failure as 422 through
@@ -296,11 +300,11 @@ areas; every line number was read with `git grep` at d178166e0.
   `is_destination_key` (310). The list also holds program and certificate paths that are not
   addresses: `CLAUDE_CODE_COMMAND`, `CODEX_COMMAND`, `BIOROUTER_CA_CERT_PATH`,
   `BIOROUTER_CLIENT_CERT_PATH`, `BIOROUTER_CLIENT_KEY_PATH` and `LLAMACPP_EXTRA_ARGS`.
-- `destination_change_refusal` (`config_management.rs:583`) asks the proof before
-  `/config/upsert` or `/config/remove` moves one, unless `leaves_destination_unchanged` says the
-  write moves nothing; `declared_defaults` (667) reads every default a provider declares for a
-  key. Both guard HTTP only: `config.yaml` is still writable by the agent's shell (DR-14
-  deferred), and every sender follows the file.
+- `destination_change_refusal` (`settings/write_gate.rs`, in `config_management.rs` until agent
+  settings S2) asks the proof before `/config/upsert` or `/config/remove` moves one, unless
+  `leaves_destination_unchanged` says the write moves nothing; `declared_defaults` (667) reads
+  every default a provider declares for a key. Both guard HTTP only: `config.yaml` is still
+  writable by the agent's shell (DR-14 deferred), and every sender follows the file.
 - Every write of a setting goes through `Config::save_values` (`config/base.rs:1772`) and every
   write of a secret through `write_secret_values` (2648).
 - Every provider's `tier()` and `affiliation()` come from pure host predicates over its resolved
@@ -435,7 +439,8 @@ areas; every line number was read with `git grep` at d178166e0.
     capability afterwards.
   - Chat models are pulled from the renderer (`pullOllamaModel`, `ollamaDetection.ts:289`), by
     `OllamaInlineCard` (240) and `LocalModelInventory` (292), always with a catalog or recommended
-    tag. No daemon route pulls a chat model.
+    tag. No daemon route pulls a chat model. (PR 5 added `POST /ollama/pull`, and
+    `pullOllamaModel` now calls it.)
 - `POST /llamacpp/ensure` asks only the daemon secret and accepts a raw `owner/repo:QUANT` spec as
   well as catalog names (`resolve_chat_model_source`, `providers/llamacpp.rs:535`).
 
@@ -915,8 +920,8 @@ card is already open in this chat."
 | `install` (PR 5) | `{ target: claude_code \| codex \| ollama \| node }` | Install step card (below) | The person's click runs the installer; the call waits and re-checks |
 | `sign_in` (PR 5) | `{ agent: claude_code \| codex }` | Sign-in step card (below) | The person signs in in a terminal; the call waits and re-checks |
 | `download_local` (PR 5) | `{ runtime: llama_server \| ollama, model }`, a catalog name only | Approval card naming the download size | Llama Server ensure, or the Ollama pull service, with progress |
-| `install_decision_model` (PR 5) | `{ name }`, from the one installable list | Approval card naming the size, the runtime and, for Llama Server entries, the memory suitability | The `/decisions/models/install` service function. It reads the one installable list, so it covers PR 6's Clef entries whichever of PR 5 and PR 6 lands first |
-| `install_speech_model`, `select_speech_model` (PR 5) | `{ id }` | Approval card | The dictation service functions, with `model_change_refusal` and `browser_install_locked` unchanged |
+| `install_decision_model` (PR 5) | `{ name }`, from the one installable list | Approval card naming the size, the runtime and, for Llama Server entries, the image projector and the memory suitability | The `/decisions/models/install` installer. An Ollama entry passes the Ollama checks before its card; a Clef entry asks no Ollama, and a computer without a llama-server binary is told so before any card. It reads the one installable list, so it covers PR 6's Clef entries |
+| `install_speech_model`, `select_speech_model` (PR 5) | `{ id }` | Approval card | The dictation service functions. The card is proof-backed, so the route's two person checks, `model_change_refusal` and `browser_install_locked`, do not run again after Allow (`SpeechModelChanger::ApprovedCard`); the managed policy, engine, catalog and running-install checks do. A keyless daemon never offers `models__change`, so the browser lock has nothing to add |
 
 There is no action that sets a chat's decision models, phase gates, classification or
 `public_basis.v1`. There is also no action for custom providers or for an address on its own: a
@@ -1180,6 +1185,9 @@ Results never hold a configuration value:
 
 - A step's sentence is Biorouter's own, plus the provider's error class.
 - A provider's response body is never copied.
+- When a coding agent reports its plan's usage limit ("You've hit your weekly limit, resets Dec 10
+  at 8am"), the step says which limit, with the class `rate_limit`, and the fix says when it
+  resets. The time is the only thing kept from the vendor's text, and only when it reads as a time.
 - A test seeds a secret and searches every serialized result for it, against a mock that echoes
   the key in its 401 body.
 
@@ -1365,7 +1373,8 @@ OpenAI, Anthropic, Google, OpenRouter, Baseten:
 
 - **Person:** approves the download from the page's Decision models row or a card. The card names
   the size (Clef 27B: 19.5 GB plus a 0.63 GB projector; Clef-Flash 9B: 6.7 GB plus a 0.62 GB
-  projector) and the memory suitability, counting the chat model that is loaded or configured.
+  projector) and the memory suitability, counting the Llama Server chat model when one is
+  configured.
 - **Agent:** `install_decision_model { name: "clef-27b" }` (or `"clef-flash-9b"`), which reads the
   same installable list the page does.
 - **Checked:** Decide, then Image.
@@ -1764,8 +1773,8 @@ on 2026-12-05:
   same daemon secret as today, and takes catalog names only. `GET /decisions/models/install`
   reports each entry's runtime, size and, for Llama Server entries, suitability.
 - Suitability uses the chat catalog's states (`suitable`, `above_recommendation`,
-  `below_minimum`, `cpu_only`, `unknown_resources`), counting the chat model that is loaded or
-  configured, because the two run together:
+  `below_minimum`, `cpu_only`, `unknown_resources`), counting the Llama Server chat model when
+  one is configured, because the two run together:
 
   | Model | Minimum | Recommended | CPU-only machines |
   |---|---|---|---|

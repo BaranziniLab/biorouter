@@ -8,8 +8,8 @@
 //! `direct_only_ok: false`, and Settings with `true`, so a chat where no card can be approved
 //! keeps the changes that need none.
 //!
-//! Settings is registered before its host exists: in this build its client lists no tools.
-//! What is here already holds for it, as for Model setup, is everything that keeps them out of
+//! Settings offers its tools since agent-settings S5. What is here holds for it as for Model
+//! setup: everything that keeps them out of
 //! a chat that is not the person's: the refusal at every door that attaches extensions
 //! ([`attach_refusal`], and the proof `/agent/add_extension` and `/agent/start` ask), ACP's
 //! WebSocket server, the drop from a subagent's inherited roster, the bridge registry
@@ -24,12 +24,16 @@
 //! name, its tools are asked about as any extension's are, and no door refuses it. Only Model
 //! setup's and Settings' own platform client ([`capability_of_client`]: the
 //! `ExtensionConfig::Platform` the extension manager spawns that client from) is the
-//! capability. Every reader of a TOOL name therefore also asks which capabilities' keys the
-//! chat holds through that client (`ExtensionManager::own_person_clients`, which the agent's
-//! turn preparation also records in the `ToolRiskRegistry`), through [`tool_in_chat`]: the
-//! permission inspector, the Code Execution catalogue and roster, the script backstop, the
-//! background option, `/agent/call_tool` and the coding-agent bridge. A door that is handed an
-//! EXTENSION name refuses it only while no extension of the person's answers to the name
+//! capability. Crew's key is reserved in the configuration, but a door that adds an extension
+//! to a running chat (a workflow's list, `/agent/add_extension`) can still load one of the
+//! person's own under `crew`, so Crew's tools go by the same rule
+//! ([`PersonCapability::is_own_client`]). Every reader of a TOOL name therefore also asks which
+//! capabilities' keys the chat holds through their own client
+//! (`ExtensionManager::own_person_clients`, which the agent's turn preparation also records in
+//! the `ToolRiskRegistry`), through [`tool_in_chat`]: the permission inspector, the Code
+//! Execution catalogue and roster, the script backstop, the background option,
+//! `/agent/call_tool` and the coding-agent bridge. A door that is handed an EXTENSION name
+//! refuses it only while no extension of the person's answers to the name
 //! ([`attach_refused_capability`]). In the configuration, where an offered capability's entry
 //! and the person's own extension want the same key, the person's keeps it and the capability
 //! is not offered (`config::extensions::inject_platform_extensions`).
@@ -174,8 +178,8 @@ impl PersonCapability {
     }
 
     /// The capability whose read or change tool is called `tool_name` (prefixed), if any, by
-    /// NAME alone. Private on purpose: an extension of the person's own keyed `models` or
-    /// `settings` may serve a tool of that name, so a reader asks [`tool_in_chat`].
+    /// NAME alone. Private on purpose: an extension of the person's own keyed `crew`, `models`
+    /// or `settings` may serve a tool of that name, so a reader asks [`tool_in_chat`].
     fn of_tool(tool_name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|capability| {
             tool_name == capability.read_tool() || tool_name == capability.change_tool()
@@ -300,10 +304,10 @@ pub const MODELS_ACP_WEBSOCKET_REFUSAL: &str =
 pub const SETTINGS_ACP_WEBSOCKET_REFUSAL: &str =
     "The Settings capability is unavailable over ACP WebSocket.";
 
-/// The capabilities an agent's door refuses to attach (`attach_refusal`), and whose tools a
-/// reader treats as the capability's only by identity. Crew is not among them: its doors are
-/// its own. Every rule here and every test that says "each such capability" reads this list,
-/// whether or not a capability on it is offered yet (`extension::NOT_YET_OFFERED`).
+/// The capabilities an agent's door refuses to attach (`attach_refusal`). Crew is not among
+/// them: its doors are its own. Its tools, like theirs, are the capability's only by identity
+/// ([`tool_in_chat`]). Every rule here and every test that says "each such capability" reads
+/// this list, whether or not a capability on it is offered yet (`extension::NOT_YET_OFFERED`).
 pub const PERSON_ONLY: [PersonCapability; 2] =
     [PersonCapability::Models, PersonCapability::Settings];
 
@@ -314,6 +318,16 @@ pub fn capability_of_client(config: &ExtensionConfig) -> Option<PersonCapability
     PERSON_ONLY
         .into_iter()
         .find(|capability| capability.is_own_client(config))
+}
+
+/// The person capability, Crew included, that a chat holds through the extension it keeps under
+/// `key`: the capability whose key `key` is, where `config` is that capability's own platform
+/// client ([`PersonCapability::is_own_client`]). `None` for an extension of the person's own
+/// under a capability's key, whatever its kind, and for every other key.
+pub fn held_through_own_client(key: &str, config: &ExtensionConfig) -> Option<PersonCapability> {
+    PersonCapability::ALL
+        .into_iter()
+        .find(|capability| key == capability.extension_key() && capability.is_own_client(config))
 }
 
 /// The capability among Model setup and Settings that an extension reference names, by key or
@@ -443,13 +457,14 @@ pub fn attach_refusal(name: &str) -> Option<&'static str> {
 /// a tool runs only from the agent loop: its card needs the loop's call id, so it never enters
 /// the Code Execution catalogue, and `/agent/call_tool` refuses it.
 ///
-/// Model setup and Settings by identity: `own` is the capabilities whose key the chat holds
-/// through their own platform client (`ExtensionManager::own_person_clients`). A
-/// `settings__change` served by an extension of the person's own is that extension's tool, and
-/// nothing treats it as the capability's. Crew by name, as AO-12 shipped it.
+/// By identity, Crew included: `own` is the capabilities whose key the chat holds through their
+/// own platform client (`ExtensionManager::own_person_clients`). A `settings__change` or a
+/// `crew__change` served by an extension of the person's own is that extension's tool, and
+/// nothing treats it as the capability's. A reader that only refuses and cannot see the chat
+/// may pass `&[PersonCapability::Crew]`, taking Crew's two tools to be Crew's: refusing is the
+/// safe side of that guess, and it exempts nothing.
 pub fn tool_in_chat(tool_name: &str, own: &[PersonCapability]) -> Option<PersonCapability> {
-    PersonCapability::of_tool(tool_name)
-        .filter(|capability| *capability == PersonCapability::Crew || own.contains(capability))
+    PersonCapability::of_tool(tool_name).filter(|capability| own.contains(capability))
 }
 
 /// Whether a call of `tool_name` (prefixed) carries its tool-call id in the task-local a person
@@ -686,19 +701,13 @@ mod tests {
         }
     }
 
-    /// The one rule from a tool name to a capability: Crew's two tools by name, Model setup's
-    /// and Settings' only where the chat holds that capability's own client. With no client
-    /// held, or only the other one, the name is whatever extension of the person's serves it.
+    /// The one rule from a tool name to a capability: Crew's, Model setup's and Settings' only
+    /// where the chat holds that capability's own client. With no client held, or only the
+    /// others, the name is whatever extension of the person's serves it.
     #[test]
     fn a_tool_is_a_capabilitys_only_where_the_chat_holds_its_own_client() {
-        let crew = PersonCapability::Crew;
-        for tool in [crew.read_tool(), crew.change_tool()] {
-            for own in [&[][..], &PERSON_ONLY[..]] {
-                assert_eq!(tool_in_chat(tool, own), Some(crew), "{tool} {own:?}");
-            }
-        }
-        for capability in PERSON_ONLY {
-            let others: Vec<_> = PERSON_ONLY
+        for capability in PersonCapability::ALL {
+            let others: Vec<_> = PersonCapability::ALL
                 .into_iter()
                 .filter(|other| *other != capability)
                 .collect();
@@ -711,8 +720,31 @@ mod tests {
             }
         }
         for other in ["crew__request", "models__other", "settingsx__read", "read"] {
-            assert_eq!(tool_in_chat(other, &PERSON_ONLY), None, "{other}");
+            assert_eq!(tool_in_chat(other, &PersonCapability::ALL), None, "{other}");
             assert!(!keys_on_a_call_id(other), "{other}");
+        }
+    }
+
+    /// The record a chat's clients are read through: a capability's key held by that
+    /// capability's own platform client, and nothing else. Crew's key held by an extension of
+    /// the person's own is not Crew, nor is Crew's client under another key.
+    #[test]
+    fn a_key_is_held_through_its_own_client_and_no_other() {
+        for capability in PersonCapability::ALL {
+            let key = capability.extension_key();
+            assert_eq!(
+                held_through_own_client(key, &test_clients::own_client(capability)),
+                Some(capability)
+            );
+            assert_eq!(
+                held_through_own_client(key, &test_clients::persons_own(capability)),
+                None,
+                "the person's own {key}"
+            );
+            assert_eq!(
+                held_through_own_client("elsewhere", &test_clients::own_client(capability)),
+                None
+            );
         }
     }
 
@@ -921,10 +953,11 @@ mod tests {
 
     /// The negative half: an extension of the person's own under a capability's key makes the
     /// chat hold no capability, and its tools, under the very names the capability's carry,
-    /// are its own.
+    /// are its own. Crew's key too: a door that adds an extension to a running chat can load
+    /// one under `crew`.
     #[tokio::test]
     async fn a_chat_that_loads_a_persons_own_extension_holds_no_capability() {
-        for capability in PERSON_ONLY {
+        for capability in PersonCapability::ALL {
             let dir = tempfile::tempdir().unwrap();
             let manager = manager(dir.path());
             test_clients::load(&manager, capability, test_clients::persons_own(capability)).await;
@@ -937,11 +970,23 @@ mod tests {
             for tool in [capability.read_tool(), capability.change_tool()] {
                 assert_eq!(manager.person_tool(tool).await, None, "{tool}");
             }
-            // Crew's two go by name, as AO-12 shipped it.
-            assert_eq!(
-                manager.person_tool("crew__change").await,
-                Some(PersonCapability::Crew)
-            );
+        }
+    }
+
+    /// Crew's own client, loaded under its key, is Crew: its two tools are the capability's,
+    /// and nothing else is.
+    #[tokio::test]
+    async fn a_chat_that_holds_crews_own_client_holds_crew() {
+        let crew = PersonCapability::Crew;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = manager(dir.path());
+        test_clients::load(&manager, crew, test_clients::own_client(crew)).await;
+        assert_eq!(manager.own_person_clients().await, [crew]);
+        for tool in [crew.read_tool(), crew.change_tool()] {
+            assert_eq!(manager.person_tool(tool).await, Some(crew), "{tool}");
+        }
+        for other in PERSON_ONLY {
+            assert_eq!(manager.person_tool(other.change_tool()).await, None);
         }
     }
 

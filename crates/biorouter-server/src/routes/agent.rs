@@ -14,6 +14,7 @@ use axum::{
 use biorouter::agents::ExtensionLoadResult;
 
 use base64::Engine;
+use biorouter::agents::person_tools::PersonCapability;
 use biorouter::agents::ExtensionConfig;
 use biorouter::config::resolve_extensions_for_new_session;
 use biorouter::config::{BioRouterMode, Config};
@@ -2244,6 +2245,13 @@ async fn permission_editor_tools(
             listed,
         )
         .await;
+        // And Settings'.
+        listed = biorouter::agents::settings_extension::offered_settings_tools(
+            &agent.extension_manager,
+            &session_id,
+            listed,
+        )
+        .await;
     }
     let mut tools: Vec<ToolInfo> = listed
         .into_iter()
@@ -2712,6 +2720,9 @@ fn unproven_person_capability_start<'a>(
                                       the chat crosses an institutional boundary, which is the \
                                       normal case.",
                        body = String),
+        (status = 400, description = "Refused: the extension's name takes a key one of \
+                                      Biorouter's own capabilities holds (Crew, Skills), so the \
+                                      body is the sentence asking for another name"),
         (status = 401, description = "Unauthorized - invalid secret key"),
         (status = 403, description = "Refused by a privacy or subagent-control boundary: the named \
                                       chat is private/absent, or is a subagent, and the request \
@@ -2771,6 +2782,17 @@ async fn agent_add_extension(
     // the capability outright (`person_tools::attach_refusal`).
     if let Some(refusal) = unproven_person_capability_attach(&request.config, &headers) {
         return Err(refusal);
+    }
+    // A chat-level attach under a key one of Biorouter's own capabilities holds (Crew, Skills)
+    // is refused with the sentence every extension write gives: the attach would be a silent
+    // no-op beside the capability's client, or would take its key from it.
+    if let Some(sentence) =
+        biorouter::config::extensions::reserved_extension_config_refusal(&request.config)
+    {
+        return Err(ErrorResponse {
+            status: StatusCode::BAD_REQUEST,
+            message: sentence,
+        });
     }
     let agent = state.get_agent(request.session_id.clone()).await?;
 
@@ -4319,8 +4341,9 @@ pub(crate) const DIRECT_PERSON_TOOL_REFUSAL: &str = "crew__read and crew__change
 /// cards need a turn, and their reads are shaped by the capability a turn admits. Only theirs:
 /// `own` is the capabilities whose key the chat holds through their own client
 /// (`ExtensionManager::own_person_clients`), so an extension of the person's own that serves a
-/// `settings__change` is reached here as any extension is. With `own` empty this is Crew's rule,
-/// which needs no chat.
+/// `settings__change` is reached here as any extension is. Asked first with Crew alone, before
+/// the chat is read, it is Crew's rule as AO-12 shipped it, which needs no chat: it takes
+/// Crew's two tools to be Crew's, and that guess only refuses.
 fn direct_person_tool_refusal(
     tool_name: &str,
     own: &[biorouter::agents::person_tools::PersonCapability],
@@ -4442,7 +4465,7 @@ async fn call_tool(
     headers: HeaderMap,
     Json(payload): Json<CallToolRequest>,
 ) -> Result<Json<CallToolResponse>, StatusCode> {
-    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &[]) {
+    if let Some(refusal) = direct_person_tool_refusal(&payload.name, &[PersonCapability::Crew]) {
         return Ok(Json(refusal));
     }
     let job_session = if payload.background.is_some()
@@ -8164,11 +8187,18 @@ mod gate_c_call_tool_tests {
     /// chat's standing or dispatches anything. The worker tools keep their own refusal.
     #[test]
     fn a_direct_person_tool_call_is_refused_for_every_chat() {
-        use biorouter::agents::person_tools::PERSON_ONLY;
+        use biorouter::agents::person_tools::{PersonCapability, PERSON_ONLY};
         for tool in ["crew__read", "crew__change"] {
-            let refused = super::direct_person_tool_refusal(tool, &[]).expect("refused");
+            let refused = super::direct_person_tool_refusal(tool, &[PersonCapability::Crew])
+                .expect("refused");
             assert!(refused.is_error);
             assert_eq!(text_of(&refused), super::DIRECT_PERSON_TOOL_REFUSAL);
+            // Crew's tools go by identity too; only the route's first ask, which cannot see the
+            // chat, takes them to be Crew's.
+            assert!(
+                super::direct_person_tool_refusal(tool, &[]).is_none(),
+                "{tool}"
+            );
         }
         for capability in PERSON_ONLY {
             for tool in [capability.read_tool(), capability.change_tool()] {
@@ -8204,7 +8234,7 @@ mod gate_c_call_tool_tests {
         let source = include_str!("agent.rs");
         let handler = crate::routes::body_of(source, "async fn call_tool");
         let refusal = handler
-            .find("direct_person_tool_refusal(&payload.name, &[])")
+            .find("direct_person_tool_refusal(&payload.name, &[PersonCapability::Crew])")
             .expect("Crew's refusal, before anything is read of the chat");
         let standing = handler.find("is_scoped_session(").expect("standing");
         let own = handler
@@ -8387,6 +8417,11 @@ mod person_capability_attach_tests {
             .expect("the person capability check");
         let agent = handler.find("state.get_agent(").expect("the agent fetch");
         assert!(reach < check && check < agent);
+        // RK1: the reserved key refusal leaves no agent behind either.
+        let reserved = handler
+            .find("reserved_extension_config_refusal(")
+            .expect("the reserved key check");
+        assert!(reach < reserved && reserved < agent);
     }
 }
 

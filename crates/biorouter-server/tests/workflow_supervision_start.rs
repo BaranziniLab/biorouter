@@ -108,6 +108,7 @@ impl DecisionModel for FakeModel {
     }
     fn caps(&self) -> DecisionCaps {
         DecisionCaps {
+            max_images: 0,
             kinds: self.entry.kinds.clone(),
             max_questions: 8,
             context_tokens: self.entry.context_tokens,

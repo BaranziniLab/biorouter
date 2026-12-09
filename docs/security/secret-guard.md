@@ -44,6 +44,12 @@ The floor is `DEFAULT_SECRET_PATTERNS` in
 provider-key store), `*.pem`, `id_rsa`, `id_dsa`, `id_ecdsa`, `id_ed25519`, `*.p12`, `*.pfx`,
 `.aws/credentials`, `.codex/auth.json` and `.claude/.credentials.json`, at any depth.
 
+Since 2026-12-07 it also names everything under `provider_profiles/native/`, the folders that
+hold each extra Claude Code and Codex account (its sign-in, `.claude.json` with the account, and
+Codex's state), and `biorouter-codex-home-*/auth.json`, a Codex turn's throwaway home, whose
+`auth.json` is a hard link or a copy on Windows that link resolution cannot map back to the
+account folder.
+
 Since 2026-09-25 it also names `.netrc`, `_netrc` (its Windows name), `.pgpass`,
 `.git-credentials`, `.docker/config.json`, `.kube/config` and `.config/gh/hosts.yml`. Crew's live
 QA (round 4, Q4-56) shared `~/.netrc`, `~/.pgpass`, `~/.git-credentials`, `~/.docker/config.json`
@@ -292,7 +298,10 @@ the way to the key), a name test after the action, and any path, regex or link t
 floor's files that sit in a folder of their own: `.aws/credentials`, the SSH private keys,
 `.kube/config`, `.docker/config.json`, `.config/gh/hosts.yml`, `.codex/auth.json`,
 `.claude/.credentials.json`, Biorouter's `secrets.yaml` and the shared daemon's user-action key,
-wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and `APPDATA` put them, and
+wherever `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT` and `APPDATA` put them, the
+`provider_profiles/native` folder as a whole under the home folder's `.config/biorouter`,
+`XDG_CONFIG_HOME`, `BIOROUTER_PATH_ROOT`, `APPDATA` and `LOCALAPPDATA` (where new Windows accounts
+live), each Codex throwaway home under `TMPDIR`, `TEMP` or `TMP` (at most 256 entries listed), and
 since 2026-12-03 (OP-P0-03) every store of the declared credential rows, found from each glob's
 literal head as "Declared credential rows" describes (the MCP server key file this list named
 before is one of them). A store whose name varies (a glob segment with a wildcard) is found by
@@ -713,6 +722,9 @@ recognises credential material in a tool result and replaces the value with a ma
   replaced, including a block cut off by `head` and one embedded in JSON;
 - **AWS** access key ids (`AKIA…`, `ASIA…`), the 40-character secret next to one or under an
   `aws_secret_access_key`-style name, and session tokens;
+- a Codex **`auth.json`**: the lowercase `access_token`, `refresh_token` and `id_token` fields
+  when their value is a token of 40 or more URL-safe characters, so the file keeps its shape and
+  loses its tokens, while a short value, a sentence or a path in a field of that name passes;
 - values of the **provider-key store's own key names** and of names that say they hold a secret
   (`*_API_KEY`, `*_TOKEN`, `*_SECRET`, `*_PASSWORD`, …) in the YAML, env and JSON shapes that
   `secrets.yaml`, the keyring blob and `.env` files use — a bare value only when it looks like a

@@ -6,6 +6,7 @@ import PermissionRulesModal from '../permission/PermissionRulesModal';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { approvalsCopy } from '../chat/copy';
 import { recall, useLastKnown } from '../lastKnown';
+import { useSettingRevision } from '../../../settings/useSettingValue';
 import { ApprovalModeSelect } from './ApprovalModeSelect';
 import { MaxTurnsRow } from './ConversationLimitsDropdown';
 import {
@@ -104,10 +105,17 @@ export const ModeSection = () => {
     return saved;
   };
 
+  // A chat or a hand edit can change either while this tab is open; the row reads it again.
+  const modeRevision = useSettingRevision('approvals.mode');
+  const maxTurnsRevision = useSettingRevision('approvals.max_turns');
+
   useEffect(() => {
-    fetchCurrentMode();
-    fetchMaxTurns();
-  }, [fetchCurrentMode, fetchMaxTurns]);
+    void fetchCurrentMode();
+  }, [fetchCurrentMode, modeRevision]);
+
+  useEffect(() => {
+    void fetchMaxTurns();
+  }, [fetchMaxTurns, maxTurnsRevision]);
 
   const permissionsApply =
     currentMode !== undefined && MODES_WITH_TOOL_PERMISSIONS.has(currentMode);

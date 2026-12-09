@@ -3,6 +3,7 @@
  * read from main once and then kept current by main's `dictation:fn:state` broadcasts. The
  * microphone's tooltip and the Settings rows read it through `useSyncExternalStore`.
  */
+import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 import type { FnKeySettings, FnKeyView } from '../../utils/dictationFnKey';
 
 let view: FnKeyView | null = null;
@@ -42,6 +43,7 @@ export function getFnKeySnapshot(): FnKeyView | null {
 export async function setFnKeySettings(settings: FnKeySettings): Promise<void> {
   const next = await window.electron?.dictationFnSet?.(settings);
   set(next ?? null);
+  noteWindowSettingChanged();
 }
 
 /** For tests: forget the view and the subscription. */

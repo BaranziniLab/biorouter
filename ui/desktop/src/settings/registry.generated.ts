@@ -168,7 +168,6 @@ export const SETTING_IDS = [
   'layout.chat_list_sort',
   'layout.summary_panel',
   'layout.home_usage_range',
-  'display.tool_call_details',
   'display.open_links_in',
   'display.spellcheck',
   'display.show_costs',
@@ -250,6 +249,7 @@ export const SETTING_IDS = [
   'capabilities.crew',
   'capabilities.decisions',
   'capabilities.models',
+  'capabilities.settings',
   'capabilities.dictionary',
   'contexts.office_word',
   'contexts.office_powerpoint',
@@ -368,6 +368,7 @@ export const SETTING_IDS = [
   'advanced.subagent_max_concurrent',
   'advanced.subagent_max_inflight',
   'advanced.max_child_tabs',
+  'advanced.max_injected_turns',
   'advanced.scheduler_pause_when_active',
   'advanced.confirmation_timeout',
   'advanced.tool_max_concurrent',
@@ -528,19 +529,6 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       group: 'home_usage_range',
     },
     surfaces: ['desktop', 'served'],
-  },
-  'display.tool_call_details': {
-    area: 'display',
-    label: 'Tool call details',
-    class: 'C',
-    store: {
-      kind: 'app_window',
-      key: 'response_style',
-      group: 'tool_call_details',
-    },
-    surfaces: ['desktop', 'served'],
-    section: 'display',
-    held: true,
   },
   'display.open_links_in': {
     area: 'display',
@@ -1180,7 +1168,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1191,7 +1179,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox backend',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX_BACKEND',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1202,7 +1190,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell sandbox network',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_SANDBOX_NETWORK',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1213,7 +1201,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Checkpoints',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINTS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1224,7 +1212,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Project hooks',
     class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_ALLOW_PROJECT_HOOKS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -1453,6 +1441,17 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     surfaces: ['desktop', 'served', 'terminal'],
     section: 'capabilities',
   },
+  'capabilities.settings': {
+    area: 'capabilities',
+    label: 'Settings',
+    class: 'V',
+    store: {
+      kind: 'extension_default',
+      key: 'settings',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    section: 'capabilities',
+  },
   'capabilities.dictionary': {
     area: 'capabilities',
     label: 'Dictionary',
@@ -1565,7 +1564,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'contexts.auto_compaction': {
     area: 'contexts',
-    label: 'Default auto-compaction',
+    label: 'Default auto-compaction for all chats',
     class: 'V',
     store: {
       kind: 'config',
@@ -1630,7 +1629,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'dictation.language': {
     area: 'dictation',
-    label: 'Language',
+    label: 'Dictation language',
     class: 'V',
     store: {
       kind: 'config',
@@ -1877,7 +1876,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       key: 'BIOROUTER_PRIVACY_MIXING_POLICY',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    section: 'privacy',
+    section: 'configuration',
   },
   'privacy.disclosure_acknowledgement': {
     area: 'privacy',
@@ -1941,7 +1940,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'terminal.tool_output': {
     area: 'terminal',
-    label: 'Tool output shown',
+    label: 'Hide tool output below',
     class: 'C',
     store: {
       kind: 'config',
@@ -1981,7 +1980,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'terminal.thinking_messages': {
     area: 'terminal',
-    label: 'Thinking messages',
+    label: 'Waiting messages',
     class: 'C',
     store: {
       kind: 'config',
@@ -2725,51 +2724,62 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Subagent max turns',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_TURNS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.subagent_max_concurrent': {
     area: 'advanced',
     label: 'Subagents at once',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_CONCURRENT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.subagent_max_inflight': {
     area: 'advanced',
     label: 'Subagents in flight',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SUBAGENT_MAX_INFLIGHT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
   },
   'advanced.max_child_tabs': {
     area: 'advanced',
     label: 'Subagent tabs shown',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
-    group: 'workspace',
+    group: 'subagents',
+  },
+  'advanced.max_injected_turns': {
+    area: 'advanced',
+    label: 'Prompts sent at once',
+    class: '$',
+    store: {
+      kind: 'config',
+      key: 'BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS',
+    },
+    surfaces: ['desktop', 'served', 'terminal'],
+    group: 'subagents',
   },
   'advanced.scheduler_pause_when_active': {
     area: 'advanced',
     label: 'Pause schedules while you work',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2780,7 +2790,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Approval card timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CONFIRMATION_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2791,7 +2801,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Tool calls at once',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_MAX_CONCURRENT',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2799,10 +2809,10 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'advanced.tool_response_streaming': {
     area: 'advanced',
-    label: 'Stream tool output',
+    label: 'Stream tool output live',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_RESPONSE_STREAMING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2813,7 +2823,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Order file writes',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_WRITE_ORDERING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2824,7 +2834,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Batch tool calls',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TOOL_CALL_BATCHING',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2835,7 +2845,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Keep edit undo history',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_PERSIST_UNDO',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2846,7 +2856,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Todo list length',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TODO_MAX_ITEMS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2857,7 +2867,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Todo list size',
     class: 'V',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_TODO_MAX_CHARS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2866,9 +2876,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_ignore': {
     area: 'advanced',
     label: 'Checkpoint ignore list',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_IGNORE',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2877,9 +2887,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_max_file': {
     area: 'advanced',
     label: 'Largest checkpointed file',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_MAX_FILE_MB',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2888,9 +2898,9 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   'advanced.checkpoint_max_tree': {
     area: 'advanced',
     label: 'Largest checkpointed folder',
-    class: 'V',
+    class: 'X',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_CHECKPOINT_MAX_TREE_MB',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2901,7 +2911,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Shell command timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2912,7 +2922,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Loop run limit',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_LOOP_MAX_RUNS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2923,7 +2933,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Request timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2934,7 +2944,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Connect timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -2945,7 +2955,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
     label: 'Read timeout',
     class: '$',
     store: {
-      kind: 'env',
+      kind: 'config',
       key: 'BIOROUTER_HTTP_READ_TIMEOUT_SECS',
     },
     surfaces: ['desktop', 'served', 'terminal'],
@@ -3067,7 +3077,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       kind: 'pointer',
       tool: 'skills__updateSkills',
     },
-    surfaces: ['desktop', 'served', 'terminal'],
+    surfaces: ['desktop', 'terminal'],
   },
   'elsewhere.skill_update_history': {
     area: 'elsewhere',
@@ -3306,7 +3316,6 @@ export type AppWindowSettingId =
   | 'layout.chat_list_sort'
   | 'layout.summary_panel'
   | 'layout.home_usage_range'
-  | 'display.tool_call_details'
   | 'display.open_links_in'
   | 'display.show_costs'
   | 'dictation.microphone'
@@ -3331,6 +3340,250 @@ export type MainSettingId =
   | 'dictation.fn_modifier'
   | 'dictation.fn_other_apps'
   | 'dictation.type_into_front_app';
+
+/** A window-owned or main-owned value's type, as a window checks it before applying a delta. */
+export type WindowValueType =
+  | { kind: 'enum'; values: readonly string[] }
+  | { kind: 'bool' }
+  | { kind: 'int'; min: number; max: number }
+  | { kind: 'text'; pattern: string }
+  | { kind: 'shortcut' };
+
+/** What a window checks before it applies a delta, and whether it reports the value. */
+export interface WindowSettingSpec {
+  type: WindowValueType | null;
+  scope: 'machine' | 'app_window' | 'chat';
+  /** Never applied from a delta: not settable yet (`held`), or only the person sets it. */
+  refuse?: 'held' | 'person';
+  /** A window reports it in its snapshot (the daemon refuses a snapshot naming anything else). */
+  reportable: boolean;
+}
+
+export const WINDOW_SETTINGS: Readonly<
+  Record<AppWindowSettingId | MainSettingId, WindowSettingSpec>
+> = {
+  'appearance.theme': {
+    type: {
+      kind: 'enum',
+      values: ['light', 'dark', 'system'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'appearance.palette': {
+    type: {
+      kind: 'enum',
+      values: ['parchment', 'alma-mater', 'roche-limit'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'appearance.text_size': {
+    type: {
+      kind: 'enum',
+      values: ['small', 'standard', 'large'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.sidebar_width': {
+    type: {
+      kind: 'int',
+      min: 216,
+      max: 360,
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.sidebar_open': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.chat_list_group': {
+    type: {
+      kind: 'enum',
+      values: ['date', 'folder', 'none'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.chat_list_sort': {
+    type: {
+      kind: 'enum',
+      values: ['activity', 'created', 'name'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.summary_panel': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'layout.home_usage_range': {
+    type: {
+      kind: 'enum',
+      values: ['1y', '30d', '7d'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'display.open_links_in': {
+    type: {
+      kind: 'enum',
+      values: ['biorouter', 'default'],
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'display.show_costs': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.microphone': {
+    type: {
+      kind: 'text',
+      pattern: '^(default|[A-Za-z0-9+/=_-]{8,128})$',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.noise_reduction': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'dictation.floating_button': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'this_chat.effort': {
+    type: {
+      kind: 'enum',
+      values: ['quick', 'normal', 'deep'],
+    },
+    scope: 'chat',
+    reportable: false,
+  },
+  'display.spellcheck': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.menu_bar_icon': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.dock_icon': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.prevent_sleep': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    reportable: true,
+  },
+  'general.external_server': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_url': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_secret': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'general.external_server_user_action': {
+    type: null,
+    scope: 'app_window',
+    refuse: 'person',
+    reportable: false,
+  },
+  'dictation.anywhere': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.shortcut': {
+    type: {
+      kind: 'shortcut',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_key': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.key': {
+    type: {
+      kind: 'enum',
+      values: ['automatic', 'fn', 'modifier'],
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_modifier': {
+    type: {
+      kind: 'enum',
+      values: ['option', 'control', 'shift'],
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.fn_other_apps': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+  'dictation.type_into_front_app': {
+    type: {
+      kind: 'bool',
+    },
+    scope: 'machine',
+    reportable: true,
+  },
+};
 
 export function isSettingId(value: string): value is SettingId {
   return Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, value);
@@ -3381,6 +3634,11 @@ const CONFIG_KEY_SETTINGS: Readonly<Record<string, SettingId>> = {
   BIOROUTER_MISTAKE_STREAK_NUDGE: 'safety.mistake_nudge',
   BIOROUTER_MISTAKE_STREAK_ESCALATE: 'safety.mistake_escalate',
   BIOROUTER_PROVIDER_ERROR_RETRIES: 'safety.provider_error_retries',
+  BIOROUTER_SHELL_SANDBOX: 'safety.shell_sandbox',
+  BIOROUTER_SHELL_SANDBOX_BACKEND: 'safety.shell_sandbox_backend',
+  BIOROUTER_SHELL_SANDBOX_NETWORK: 'safety.shell_sandbox_network',
+  BIOROUTER_CHECKPOINTS: 'safety.checkpoints',
+  BIOROUTER_ALLOW_PROJECT_HOOKS: 'safety.project_hooks',
   BIOROUTER_CA_CERT_PATH: 'safety.ca_certificate',
   BIOROUTER_CLIENT_CERT_PATH: 'safety.client_certificate',
   BIOROUTER_CLIENT_KEY_PATH: 'safety.client_certificate_private',
@@ -3470,6 +3728,28 @@ const CONFIG_KEY_SETTINGS: Readonly<Record<string, SettingId>> = {
   BIOROUTER_LLAMACPP_BIN: 'advanced.llamacpp_binary',
   BIOROUTER_LOOP_SAFETY_TRACE: 'advanced.loop_safety_trace',
   BIOROUTER_SYSTEM_PROMPT_VARIANT: 'advanced.prompt_variant',
+  BIOROUTER_SUBAGENT_MAX_TURNS: 'advanced.subagent_max_turns',
+  BIOROUTER_SUBAGENT_MAX_CONCURRENT: 'advanced.subagent_max_concurrent',
+  BIOROUTER_SUBAGENT_MAX_INFLIGHT: 'advanced.subagent_max_inflight',
+  BIOROUTER_WORKSPACE_MAX_VISIBLE_CHILD_TABS: 'advanced.max_child_tabs',
+  BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS: 'advanced.max_injected_turns',
+  BIOROUTER_SCHEDULER_PAUSE_ON_ACTIVE: 'advanced.scheduler_pause_when_active',
+  BIOROUTER_CONFIRMATION_TIMEOUT_SECS: 'advanced.confirmation_timeout',
+  BIOROUTER_TOOL_MAX_CONCURRENT: 'advanced.tool_max_concurrent',
+  BIOROUTER_TOOL_RESPONSE_STREAMING: 'advanced.tool_response_streaming',
+  BIOROUTER_TOOL_WRITE_ORDERING: 'advanced.tool_write_ordering',
+  BIOROUTER_TOOL_CALL_BATCHING: 'advanced.tool_call_batching',
+  BIOROUTER_PERSIST_UNDO: 'advanced.persist_undo',
+  BIOROUTER_TODO_MAX_ITEMS: 'advanced.todo_max_items',
+  BIOROUTER_TODO_MAX_CHARS: 'advanced.todo_max_chars',
+  BIOROUTER_CHECKPOINT_IGNORE: 'advanced.checkpoint_ignore',
+  BIOROUTER_CHECKPOINT_MAX_FILE_MB: 'advanced.checkpoint_max_file',
+  BIOROUTER_CHECKPOINT_MAX_TREE_MB: 'advanced.checkpoint_max_tree',
+  BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SECS: 'advanced.shell_foreground_timeout',
+  BIOROUTER_LOOP_MAX_RUNS: 'advanced.loop_max_runs',
+  BIOROUTER_HTTP_TIMEOUT_SECS: 'advanced.http_timeout',
+  BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS: 'advanced.http_connect_timeout',
+  BIOROUTER_HTTP_READ_TIMEOUT_SECS: 'advanced.http_read_timeout',
 };
 
 const CAPABILITY_SETTINGS: Readonly<Record<string, SettingId>> = {
@@ -3490,6 +3770,7 @@ const CAPABILITY_SETTINGS: Readonly<Record<string, SettingId>> = {
   crew: 'capabilities.crew',
   decisions: 'capabilities.decisions',
   models: 'capabilities.models',
+  settings: 'capabilities.settings',
   dictionary: 'capabilities.dictionary',
 };
 

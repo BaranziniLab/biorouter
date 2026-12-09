@@ -1,21 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { renderToString } from 'react-dom/server';
 import { displayCopy, projectCopy } from './copy';
 import { SpellcheckRow } from './SpellcheckToggle';
 import { OpenLinksInRow } from './OpenLinksInRow';
 import { ProjectHintsRow } from './BioRouterHintsSection';
-import {
-  RESPONSE_STYLE_STORAGE_KEY,
-  ToolCallDetailsRow,
-} from '../response_styles/ResponseStylesSection';
 
 // The dialog has its own test; this file is about the row that opens it.
 vi.mock('./BioRouterHintsModal', () => ({
   BioRouterHintsModal: () => <div role="dialog" aria-label="Project hints dialog" />,
 }));
-
-const [expanded, collapsed] = displayCopy.toolCallOptions;
 
 beforeEach(() => {
   localStorage.clear();
@@ -36,48 +29,6 @@ afterEach(() => {
  * Settings > Chat > Display and Project (spec §3.13): one row each, named by its visible label,
  * with the explanation as help the control hears rather than a paragraph.
  */
-describe('Tool call details', () => {
-  it('is one segmented choice named by its row, Collapsed by default and stored as concise', () => {
-    render(<ToolCallDetailsRow />);
-    const group = screen.getByRole('radiogroup', { name: displayCopy.toolCallDetails });
-    expect(group).toHaveAccessibleDescription(displayCopy.toolCallDetailsHelp);
-    expect(screen.getByRole('radio', { name: collapsed.label })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    );
-    expect(localStorage.getItem(RESPONSE_STYLE_STORAGE_KEY)).toBe('concise');
-  });
-
-  /**
-   * Effects do not run in a server render, so this is the FIRST paint: a stored "Expanded" has to
-   * be drawn as Expanded right then, or the thumb is drawn at Collapsed and slides across on every
-   * visit (a value read in an effect arrives one frame late).
-   */
-  it('draws the stored choice on the first render, not after an effect', () => {
-    localStorage.setItem(RESPONSE_STYLE_STORAGE_KEY, 'detailed');
-    const html = renderToString(<ToolCallDetailsRow />);
-    const expandedButton = html.match(/<button[^>]*data-testid="tool-call-details-detailed"[^>]*>/);
-    expect(expandedButton?.[0]).toMatch(/aria-checked="true"/);
-  });
-
-  it('shows the stored choice, and keeps the stored keys when the person picks the other', () => {
-    localStorage.setItem(RESPONSE_STYLE_STORAGE_KEY, 'detailed');
-    const heard = vi.fn();
-    window.addEventListener('responseStyleChanged', heard);
-    render(<ToolCallDetailsRow />);
-    expect(screen.getByRole('radio', { name: expanded.label })).toHaveAttribute(
-      'aria-checked',
-      'true'
-    );
-
-    fireEvent.click(screen.getByRole('radio', { name: collapsed.label }));
-    expect(localStorage.getItem(RESPONSE_STYLE_STORAGE_KEY)).toBe('concise');
-    // The transcript listens for this event to re-read the choice.
-    expect(heard).toHaveBeenCalledTimes(1);
-    window.removeEventListener('responseStyleChanged', heard);
-  });
-});
-
 describe('Spellcheck', () => {
   it('is a switch named by its row, with no status line until it is changed', async () => {
     render(<SpellcheckRow />);
@@ -203,5 +154,26 @@ describe('Open links in (BB-02)', () => {
     expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'Default browser' }));
     expect(localStorage.getItem('biorouter:open-links-in')).toBe('default');
+    expect(screen.getByRole('radio', { name: 'Default browser' })).toBeChecked();
+  });
+
+  it('follows a change another window made, without a reload (L1)', () => {
+    localStorage.setItem('biorouter:open-links-in', 'biorouter');
+    render(<OpenLinksInRow />);
+    expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
+    // Another window's write reaches this one as a `storage` event naming the key.
+    act(() => {
+      localStorage.setItem('biorouter:open-links-in', 'default');
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'biorouter:open-links-in', newValue: 'default' })
+      );
+    });
+    expect(screen.getByRole('radio', { name: 'Default browser' })).toBeChecked();
+    // A chat's change applied in this window announces itself with the window-setting event.
+    act(() => {
+      localStorage.setItem('biorouter:open-links-in', 'biorouter');
+      window.dispatchEvent(new Event('biorouter:window-setting-changed'));
+    });
+    expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
   });
 });

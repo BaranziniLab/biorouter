@@ -1,7 +1,8 @@
 # Llama Server model catalog
 
-> **What this is.** The two models the bundled Llama Server offers, where each comes from, how
-> the sidecar starts one, and the context, request and thinking policy it applies.
+> **What this is.** The two chat models the bundled Llama Server offers, where each comes from,
+> how the sidecar starts one, how files are checked against their pins, the context, request and
+> thinking policy it applies, and the two local decision models a second instance runs.
 > **Status:** Current. Checked against `MODEL_CATALOG` and `RETIRED_MODELS` in
 > [`crates/biorouter/src/providers/llamacpp.rs`](../../../crates/biorouter/src/providers/llamacpp.rs)
 > and against [`llamacpp_sidecar.rs`](../../../crates/biorouter/src/providers/llamacpp_sidecar.rs)
@@ -30,9 +31,8 @@ Both are dense models with a 262,144-token native window, and both are Apache 2.
 entry pins the exact GGUF file name, byte size and SHA-256 of the upload it was tested with,
 because llama.cpp's downloader cannot pin a repository revision and ggml-org has re-uploaded
 files under the same names. Gemma 4's values were read from the Hugging Face API on 2026-10-09
-and Qwen3.8's on 2026-12-06. Only the size is checked: a file in the Hugging Face cache whose
-size differs from the pin is still used, with a warning in the log at each launch. Nothing
-refuses a model by its SHA-256.
+and Qwen3.8's on 2026-12-06. How a file on disk is checked against its SHA-256 is under
+[Checking files against their pins](#checking-files-against-their-pins).
 
 ### Qwen3.8's uploads
 
@@ -116,6 +116,62 @@ The sidecar looks for a copy already on disk before downloading anything:
 
 `biorouter models local list` labels each model with the copy the sidecar would start from, in
 this order.
+
+## Checking files against their pins
+
+Every file a launch uses is hashed once and recorded in `<data>/llamacpp/verified.json`, with
+its size, modification time, SHA-256 and where it came from: `downloaded` (fetched by Biorouter)
+or `found` (already on the computer before the record existed). A later launch trusts the record
+while the size and modification time are unchanged, so a 19 GB file is not hashed on every
+start (`crates/biorouter/src/providers/llamacpp_verify.rs`).
+
+- **A downloaded file that does not match its pin is refused**, with a sentence naming the file
+  and **Download again**. It is never used: a chat model downloaded with `-hf` is hashed as soon
+  as the server that fetched it answers, before any request reaches it, and that server is
+  stopped on a mismatch. Until the check ends, `/llamacpp/status` reports `starting`.
+- **A chat model file found on the computer** keeps working while it is hashed once in the
+  background. If it does not match, its row on the Models page says "This file does not match
+  the published one" and offers **Download again**; the model keeps working, so a person's chats
+  never stop without notice.
+- **An Ollama layer** is checked against the digest in its own file name
+  (`sha256-<digest>`), which Ollama computed from its content, never against the Hugging Face
+  pin: Ollama publishes its own conversion.
+
+## Decision models
+
+A second Llama Server instance runs the two local **decision models**, which answer a monitor's
+or a workflow gate's questions through the Decision Model API and write no text
+(`DECISION_MODEL_CATALOG`; `crates/biorouter/src/providers/llamacpp_decision_server.rs`). They are
+never chat models: the chat path refuses their names and repositories, and a raw spec that turns
+out to be a decision model is stopped once it loads.
+
+| Name | Model | Source | Download | Memory |
+| --- | --- | --- | --- | --- |
+| `clef-flash-9b` | Clef-Flash 9B | `ggml-org/Clef-Flash-GGUF`, `Clef-Flash-Q4_K_M.gguf` and its image projector | 7.4 GB | 16 GiB minimum, 24 GiB recommended |
+| `clef-27b` | Clef 27B | `ggml-org/Clef-GGUF`, `Clef-Q4_K_M.gguf` and its image projector | 20.2 GB | 32 GiB minimum, 64 GiB recommended beside a local chat model |
+
+- **Pinned by commit.** Each file is downloaded at a pinned repository commit, with its size and
+  SHA-256 read from the Hugging Face API, and refused on a mismatch like any downloaded file;
+  its row in Models › Decision models then says so and offers **Download again**.
+- **Its own instance.** Port 11544, its own key file (`<pid>.decision.key`) and pidfile
+  (`<pid>.decision.pid`), reaped with the chat instance's. A chat model switch never stops it, and
+  a decision request never waits on a chat generation. It runs for as long as the process that
+  started it: the daemon keeps it after an install for the check that follows, while
+  `biorouter models decision pull` stops it before the command ends. The key file is removed
+  when the instance stops or fails its readiness check, and a server that never says which model
+  it loaded fails that check.
+- **One micro-batch.** The window is 16,384 tokens, and the batch and micro-batch are set to the
+  same number, because a decision server needs the whole prompt in one micro-batch.
+- **Images.** Both read images through `--mmproj`: at most 4 per request, each at most 4 MiB, sent
+  as data URLs and counted as 1,024 tokens each in the window estimate. Those limits are starting
+  values until the live image run measures them.
+- **Always this computer.** The instance ignores `LLAMACPP_EXTERNAL_HOST` and
+  `LLAMACPP_EXTRA_ARGS`, so its provider, `llamacpp_decision`, is always Private and local.
+- **Suitability.** The same states as the chat catalog, counting the local chat model that runs
+  beside it. A machine below the minimum is still offered the model, with that warning.
+
+Install one from Models › Decision models › **Install…**, from the model picker, or with
+`biorouter models decision pull clef-flash-9b`.
 
 ## Context window
 

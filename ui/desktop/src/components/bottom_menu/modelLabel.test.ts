@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  accountLabel,
   distinctModelLabels,
   distinguishModels,
   friendlyModelName,
   modelDisplayName,
   providerDisplayName,
   rememberProviderNames,
+  withAccount,
 } from './modelLabel';
 import displayNameTable from './modelDisplayName.cases.json';
 
@@ -238,5 +240,49 @@ describe('distinctModelLabels', () => {
     ];
     const labels = distinctModelLabels(rows);
     expect(new Set(labels).size).toBe(rows.length);
+  });
+});
+
+/**
+ * The account the model chip and the chat header append ("Opus 5.5 · Lab"), so two accounts on
+ * one model read apart. One rule for both surfaces.
+ */
+describe('accountLabel', () => {
+  afterEach(() => rememberProviderNames([]));
+
+  const list = [
+    { name: 'claude_code', metadata: { display_name: 'Claude Code' } },
+    { name: 'codex', metadata: { display_name: 'Codex (Home)' }, account_name: 'Home' },
+    {
+      name: 'claude_code@lab',
+      metadata: { display_name: 'Claude Code (Wet Lab)' },
+      account_name: 'Wet Lab',
+    },
+    { name: 'openai@work', metadata: { display_name: 'OpenAI (work)' }, account_name: null },
+  ];
+
+  it('names a named account, and an unnamed one by its alias', () => {
+    expect(accountLabel('claude_code@lab', list)).toBe('Wet Lab');
+    expect(accountLabel('openai@work', list)).toBe('work');
+  });
+
+  it('adds nothing for an unnamed main account, and names a named one', () => {
+    expect(accountLabel('claude_code', list)).toBeNull();
+    expect(accountLabel('codex', list)).toBe('Home');
+    expect(accountLabel(null, list)).toBeNull();
+    expect(accountLabel('', list)).toBeNull();
+  });
+
+  it('reads the list remembered last when the caller holds none', () => {
+    expect(accountLabel('claude_code@lab')).toBe('lab');
+    rememberProviderNames(list);
+    expect(accountLabel('claude_code@lab')).toBe('Wet Lab');
+    expect(accountLabel('codex')).toBe('Home');
+    expect(accountLabel('claude_code')).toBeNull();
+  });
+
+  it('appends the account to the model name, and nothing without one', () => {
+    expect(withAccount('Claude Opus 5.5', 'Lab')).toBe('Claude Opus 5.5 · Lab');
+    expect(withAccount('Claude Opus 5.5', null)).toBe('Claude Opus 5.5');
   });
 });

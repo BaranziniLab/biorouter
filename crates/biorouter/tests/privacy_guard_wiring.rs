@@ -389,6 +389,15 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "Check reach before looking up the chat identity and again before the bound snapshot.",
             },
+            Site {
+                file: SERVER_SETTINGS_RECORDS,
+                counts: c(0, 6, 1),
+                kind: SiteKind::Unrelated,
+                what: "the MODULE: its `use` and the qualifier on the six \
+                       `session_reach::settings_caller` calls of the dictionary's and the \
+                       history's settings stores (S3 Part B). A settings change names no chat \
+                       to reach, so the stores never call this function",
+            },
             // ⚠ The `refs` on these four rows are the MODULE qualifier: the gate
             // is called as `session_reach::session_reach(…)`, which is one
             // reference to the module and one call to the function on the same
@@ -415,14 +424,17 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/action_required.rs",
-                counts: c(3, 3, 0),
+                counts: c(4, 4, 0),
                 kind: SiteKind::Guard,
-                what: "three direct reach checks: the folder decision in \
+                what: "four direct reach checks: the folder decision in \
                        `POST /action-required/tool-confirmation` before resolving the pending \
                        request, the non-folder `allow_session` decision in the same route before \
-                       looking up the named chat's live agent, and `POST /action-required/crew-step` \
+                       looking up the named chat's live agent, `POST /action-required/crew-step` \
                        before reading the registry so an out-of-reach caller cannot learn whether \
-                       the chat exists from a missing card. Each call also names the module once",
+                       the chat exists from a missing card, and \
+                       `POST /action-required/model-step/dismiss` (models page design PR 5) on \
+                       the same rule before it looks for the install or sign-in card. Each call \
+                       also names the module once",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/folder_access.rs",
@@ -631,6 +643,16 @@ const REGISTRY: &[Guard] = &[
                        that names one chat",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(0, 1, 1),
+                kind: SiteKind::Unrelated,
+                what: "the MODULE: its `use` of `HttpCaller` and the qualifier on \
+                       `session_reach::http_caller` for `GET /catalog/changes`, which filters \
+                       the chat-scoped settings deltas it reports through `lists_session` \
+                       rather than refusing (agent-settings S4): a feed, not a route that names \
+                       one chat",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/session_events.rs",
                 counts: c(2, 2, 0),
                 kind: SiteKind::Guard,
@@ -669,9 +691,14 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`reach_chat`, the one helper both `GET /sessions/{id}/usage-limit` and `PUT \
                        /sessions/{id}/usage-limit` call before reading or writing the named \
-                       chat's limit. The ref is the module qualifier on the same line as the \
-                       call. The PUT then also needs the user-action proof on a keyed daemon, so \
-                       a model cannot lift its own limit; that proof is not this gate",
+                       chat's limit, that `POST /sessions/{id}/settings/changes/{change}/undo` \
+                       (`routes/settings.rs`) calls before it reverts a change of the named chat, \
+                       and that `PUT /settings/client-state` (`routes/settings.rs`, S4) calls on \
+                       the chat a chat-scoped change was issued for before a window's answer to \
+                       it counts. The ref is the module qualifier on the same line as the call. \
+                       The PUT then also needs the user-action proof on a keyed daemon, so a \
+                       model cannot lift its own limit, and so do the Undo and the window \
+                       report; that proof is not this gate",
             },
             Site {
                 file: SESSION_REACH,
@@ -701,6 +728,22 @@ const REGISTRY: &[Guard] = &[
                 what: "`use crate::routes::session_reach::{http_caller, HttpCaller}`: the \
                        MODULE's name. The Models routes name no chat; they resolve the caller \
                        with `http_caller` and ask `model_details_standing`, each its own row",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::http_caller`: the MODULE's name. The \
+                       account routes name no chat; `http_caller` and `model_details_standing` \
+                       are each their own row",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(0, 0, 1),
+                kind: SiteKind::Unrelated,
+                what: "`use crate::routes::session_reach::http_caller`: the MODULE's name. The \
+                       setup fields route names no chat; `http_caller` and \
+                       `model_details_standing` are each their own row",
             },
         ],
     },
@@ -951,6 +994,23 @@ const REGISTRY: &[Guard] = &[
                        import names the function once",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`GET /config/provider_profiles`, resolving the caller once for the whole \
+                       list to ask `model_details_standing`: a private provider's account \
+                       settings are withheld from a caller without it. The import names the \
+                       function once",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`GET /config/setup_fields/{target}`, resolving the caller once to ask \
+                       `model_details_standing`: a private provider's saved values are reduced \
+                       for a caller without it. The import names the function once",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/knowledge.rs",
                 counts: c(4, 0, 0),
                 kind: SiteKind::Guard,
@@ -1015,6 +1075,14 @@ const REGISTRY: &[Guard] = &[
                        switch (measured on 1038a113)",
             },
             Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /catalog/changes`, resolved ONCE for the life of the long poll: a \
+                       chat-scoped settings delta names its chat and, for a window-owned one \
+                       such as `this_chat.effort`, carries the value (agent-settings S4)",
+            },
+            Site {
                 file: "crates/biorouter-server/src/routes/session.rs",
                 counts: c(5, 0, 0),
                 kind: SiteKind::Guard,
@@ -1054,6 +1122,24 @@ const REGISTRY: &[Guard] = &[
                 what: "Resolve the caller before authorizing Add to dictionary and checking its provenance.",
             },
         ],
+    },
+    Guard {
+        ident: "settings_caller",
+        defined_in: SESSION_REACH,
+        decides: "who a settings change made from a chat is, at the dictionary's and the \
+                  dictation history's doors (agent settings S3, Part B): the chat's own request \
+                  is a caller holding only the daemon secret, with no stated capability; a \
+                  change the person approved on a card carries the user-action proof",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/settings_tools/records.rs",
+            counts: c(6, 0, 0),
+            kind: SiteKind::Guard,
+            what: "The dictionary's and the dictation history's settings records: each reads its \
+                   switches as the chat's own caller, writes through the owner's lifted writer \
+                   with the caller for the change's standing, and asks the door whether it \
+                   refuses the chat's own request, which turns a direct change into a card",
+        }],
     },
     Guard {
         ident: "lists_session",
@@ -1097,6 +1183,21 @@ const REGISTRY: &[Guard] = &[
                        independent QA 2026-09-14). The second call asks it once at `Private`, \
                        so a caller that could open every chat is answered without reading a row \
                        back",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/catalog.rs",
+                counts: c(3, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`GET /catalog/changes` (agent-settings S4): asked once at `Private`, so a \
+                       caller that could open every chat is answered without reading a row, \
+                       and, through `visible_changes`, of the chat each chat-scoped settings \
+                       delta names, AS IT IS NOW. A withheld delta is dropped from the answer \
+                       and the poll parks on to its deadline, so how soon it returns says \
+                       nothing about a chat the caller could not open. The third call (S5) asks \
+                       once at `Private` before a machine-wide window delta carrying a value \
+                       that is a secret or an identifier \
+                       (`settings::window::withheld_from_public`) goes out: a caller without \
+                       private standing is not sent that delta",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/session.rs",
@@ -1440,14 +1541,32 @@ const REGISTRY: &[Guard] = &[
                   proof, a private provider stated in `X-Caller-Provider`, or a `serve` \
                   daemon's Private operator tier (SD-10)",
         status: Status::Wired,
-        sites: &[Site {
-            file: "crates/biorouter-server/src/routes/models.rs",
-            counts: c(1, 0, 0),
-            kind: SiteKind::Guard,
-            what: "`standing`, which every Models route asks once: reduced rows and job views \
-                   (`reduce_for`, `reduce_job`), Check all leaving private rows out, and the \
-                   refusal of a private target to start or cancel",
-        }],
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/routes/models.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`standing`, which every Models route asks once: reduced rows and job \
+                       views (`reduce_for`, `reduce_job`), Check all leaving private rows out, \
+                       and the refusal of a private target to start or cancel",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/provider_profiles.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The account list: a private provider's account settings (its address \
+                       among them) are cleared and the row marked reduced for a caller without \
+                       private standing; names, the person's own labels, stay",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/setup_fields.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "The setup form of a private provider or account: its saved values are \
+                       left out for a caller without private standing, the same reduction the \
+                       Models routes make",
+            },
+        ],
     },
     Guard {
         ident: "lists_dictionary_entry",
@@ -1513,6 +1632,16 @@ const REGISTRY: &[Guard] = &[
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
                 what: "Judge the requested write tier before looking up any provenance.",
+            },
+            Site {
+                file: SERVER_SETTINGS_RECORDS,
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`DictionaryRecord::door_asks_person` (S3 Part B): asked with the chat's \
+                       own caller and the raise the move names, before any card or write, so a \
+                       change the registry calls direct and this door refuses the chat becomes \
+                       a card. The write itself passes this guard again inside \
+                       `write_dictionary_settings`",
             },
         ],
     },
@@ -1643,6 +1772,16 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`gate_dictation_history_entry`, which decides the tier route before it \
                        reads the id, so its answer is the same for every id",
+            },
+            Site {
+                file: SERVER_SETTINGS_RECORDS,
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`DictationHistoryRecord::door_asks_person` (S3 Part B): asked with the \
+                       chat's own caller and the raise the move names, before any card or \
+                       write, so a change the registry calls direct and this door refuses the \
+                       chat becomes a card. The write itself passes this guard again inside \
+                       `write_dictation_history_settings`",
             },
         ],
     },
@@ -4882,6 +5021,524 @@ fn only_the_provider_routes_adopt() {
         !write.contains("adopt_"),
         "`write_default_provider` adopts; it must write the two keys and nothing else"
     );
+}
+
+/// **The person in the served page is admitted only where a record says so** (SD-18 to
+/// SD-23).
+///
+/// `auth::served_person_present` reads the served document's `HttpOnly` cookie and the
+/// Fetch Metadata of a same-origin page script. A function that asks it admits the person
+/// in a `biorouter serve` page on a daemon that holds no key, which SD-18 forbids without a
+/// record. Each production caller below has one: SD-18's provider proof
+/// (`provider_choice_proof`), SD-19's update (`from_the_page`), SD-20's dictation history
+/// (`http_caller`'s `served_person` field), SD-21's skill updates and package removal
+/// (`a_person_asked`, `brxt_uninstall`), and SD-23's window report (`report_surface`). The
+/// definition itself is the first row.
+#[test]
+fn the_served_person_is_admitted_only_where_a_record_says() {
+    let tree = scan_tree();
+    let mut expected: Vec<(String, String)> = [
+        (SERVER_AUTH, "served_person_present"),
+        (SERVER_AUTH, "provider_choice_proof"),
+        (
+            "crates/biorouter-server/src/routes/serve_update.rs",
+            "from_the_page",
+        ),
+        (
+            "crates/biorouter-server/src/routes/session_reach.rs",
+            "http_caller",
+        ),
+        (
+            "crates/biorouter-server/src/routes/settings.rs",
+            "report_surface",
+        ),
+        (
+            "crates/biorouter-server/src/routes/shell.rs",
+            "brxt_uninstall",
+        ),
+        (
+            "crates/biorouter-server/src/routes/skills.rs",
+            "a_person_asked",
+        ),
+    ]
+    .iter()
+    .map(|(file, within)| (file.to_string(), within.to_string()))
+    .collect();
+    expected.sort();
+    assert_eq!(
+        lines_naming(&tree, "served_person_present("),
+        expected,
+        "`served_person_present` is asked outside the functions whose admission of the person \
+         in the served page a serve decision records (file, enclosing fn). A new caller admits \
+         that person on a new route: write its SD record in docs/deployment/serve-decisions.md \
+         and add its row here."
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Agent settings S2: the configuration routes' gates, the master switch's
+// confirmed change and the mixing policy's write moved out of
+// `routes/config_management.rs`, into `settings::write_gate`,
+// `privacy::master_switch::apply` and `privacy::mixing::apply`, so the settings
+// capability can call the same owners. Each takes a `WriteStanding`, and what a
+// standing says is only as good as where it was made, so who may make one, and
+// who may call the writers it admits, are counted here.
+
+const WRITE_GATE: &str = "crates/biorouter/src/settings/write_gate.rs";
+const SERVER_AUTH: &str = "crates/biorouter-server/src/auth.rs";
+const USAGE_ROUTES: &str = "crates/biorouter-server/src/routes/usage.rs";
+const MASTER_SWITCH: &str = "crates/biorouter/src/privacy/master_switch.rs";
+const MIXING: &str = "crates/biorouter/src/privacy/mixing.rs";
+// Agent settings S3, Part B: the settings host's daemon gate and its records.
+const SETTINGS_APPLIERS: &str = "crates/biorouter/src/settings/appliers.rs";
+const SETTINGS_RECORDS: &str = "crates/biorouter/src/settings/records.rs";
+const SERVER_SETTINGS_RECORDS: &str =
+    "crates/biorouter-server/src/routes/settings_tools/records.rs";
+const DICTIONARY_ROUTES: &str = "crates/biorouter-server/src/routes/dictionary.rs";
+const DICTATION_HISTORY_ROUTES: &str = "crates/biorouter-server/src/routes/dictation_history.rs";
+
+/// Every production line in the tree containing `needle`, as (file, enclosing
+/// fn), skipping lines whose code defines a function.
+fn lines_naming(tree: &Tree, needle: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for (rel, lines) in &tree.production {
+        for (index, (line_no, text)) in lines.iter().enumerate() {
+            for _ in 0..text.matches(needle).count() {
+                let within = lines[..=index]
+                    .iter()
+                    .rev()
+                    .find_map(|(_, line)| opened_fn(line))
+                    .unwrap_or_else(|| format!("no fn before line {line_no}"));
+                found.push((rel.clone(), within));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// **A configuration write's standing is its own request's proof reads**
+/// (agent settings S2; DR-16, SD-18).
+///
+/// `config_write_refusal`, `master_switch::apply`, `mixing::apply` and
+/// `write_usage_limits` decide nothing about who is asking: each is handed a
+/// `WriteStanding`, and DR-16's refusal of an unproven capability write, DR-19's
+/// of an unproven mixing change and the usage limits' proof are only as good as
+/// where that value came from. So:
+///
+/// 1. `WriteStanding::from_request_proofs` is called once, in
+///    `auth::write_standing`, with that function's own `is_user_action(headers)`
+///    and `provider_choice_reader(headers)`;
+/// 2. there is no other way to make one but the settings capability's: the
+///    `impl` has no third function that returns one, no struct literal is
+///    written outside the two, and the type derives no `Default`;
+/// 3. `write_standing` is called by the four doors that read these proofs from
+///    their headers before the move, and `provider_choice_reader` by it and by
+///    the custom-provider update, which read the same answer before the move;
+/// 4. S3's second constructor, `WriteStanding::from_settings`, takes nothing but
+///    a settings `Standing` (whose person token
+///    `person_approved_is_minted_only_where_the_design_says` pins), and is called
+///    by the settings host's stores and gate alone: the daemon's config gate,
+///    the two privacy records and the usage limits' record.
+#[test]
+fn write_standing_is_built_only_from_a_requests_proofs() {
+    let tree = scan_tree();
+
+    // 1. The one call, with the request's own reads.
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "from_request_proofs", WRITE_GATE);
+    assert!(
+        defined,
+        "the scan did not see `from_request_proofs` defined in {WRITE_GATE}. Either it moved, \
+         and this test must follow it, or the walk read nothing, which reports the same empty \
+         set as a clean tree."
+    );
+    assert_eq!(
+        found,
+        vec![(SERVER_AUTH.to_string(), "write_standing".to_string())],
+        "`WriteStanding::from_request_proofs` is called outside `auth::write_standing` (file, \
+         enclosing fn). Its two arguments are a request's own proof reads; anywhere else they \
+         are somebody else's request, or no request at all."
+    );
+    // rustfmt ends a wrapped argument list with a comma, so the comparison drops
+    // a comma that closes a call; the arguments and their order still have to
+    // match.
+    let built: String = function_text(&tree, SERVER_AUTH, "pub fn write_standing(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect::<String>()
+        .replace(",)", ")");
+    assert!(
+        built.contains(
+            "WriteStanding::from_request_proofs(is_user_action(headers),provider_choice_reader(headers))"
+        ),
+        "`write_standing` no longer builds the standing from its own `is_user_action(headers)` \
+         and `provider_choice_reader(headers)`: {built}"
+    );
+    let reader: String = function_text(&tree, SERVER_AUTH, "pub fn provider_choice_reader(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        reader.contains("matchprovider_choice_proof(headers){UserActionProof::Proven=>None,"),
+        "`provider_choice_reader` no longer answers `None` exactly when \
+         `provider_choice_proof` is `Proven` (SD-18): {reader}"
+    );
+
+    // 2. No other way to make one.
+    let text: String = tree
+        .production
+        .get(WRITE_GATE)
+        .unwrap_or_else(|| panic!("{WRITE_GATE} is not in the production tree"))
+        .iter()
+        .map(|(_, t)| t.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let impl_text = function_text(&tree, WRITE_GATE, "impl WriteStanding {");
+    // A signature rustfmt wraps puts `-> Self` on its last line, so the maker is
+    // the function opened at or above it.
+    let impl_lines: Vec<&str> = impl_text.lines().collect();
+    let makers: Vec<String> = impl_lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| line.contains("-> Self") || line.contains("-> WriteStanding"))
+        .filter_map(|(at, _)| impl_lines[..=at].iter().rev().find_map(|l| opened_fn(l)))
+        .collect();
+    assert_eq!(
+        makers,
+        vec![
+            "from_request_proofs".to_string(),
+            "from_settings".to_string()
+        ],
+        "`impl WriteStanding` returns a standing from something other than \
+         `from_request_proofs` and `from_settings`"
+    );
+    let literals = text.matches("WriteStanding {").count()
+        - text.matches("struct WriteStanding {").count()
+        - text.matches("impl WriteStanding {").count();
+    assert_eq!(
+        literals, 0,
+        "a `WriteStanding {{ .. }}` literal is written outside its constructor"
+    );
+    let constructor = function_text(&tree, WRITE_GATE, "pub fn from_request_proofs(");
+    let from_settings = function_text(&tree, WRITE_GATE, "pub fn from_settings(");
+    assert_eq!(
+        impl_text.matches("Self {").count(),
+        constructor.matches("Self {").count() + from_settings.matches("Self {").count(),
+        "`impl WriteStanding` writes a `Self {{ .. }}` literal outside `from_request_proofs` \
+         and `from_settings`"
+    );
+    // The settings constructor reads nothing but its standing: one parameter, and the
+    // person's proof only for the person's token.
+    let compact: String = from_settings
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert!(
+        compact.contains("pubfnfrom_settings(standing:Standing)->Self{matchstanding{")
+            && compact.contains(
+                "Standing::Agent=>Self{user_action:false,provider_choice_refused_for:Some(RefusalReader::Agent),}"
+            )
+            && compact.contains(
+                "Standing::PersonApproved(_)=>Self{user_action:true,provider_choice_refused_for:None,}"
+            ),
+        "`WriteStanding::from_settings` no longer gives the chat's own request no proof and \
+         only an approved card the person's: {from_settings}"
+    );
+    let at = text
+        .find("pub struct WriteStanding {")
+        .expect("the struct definition");
+    let line_start = text
+        .get(..at)
+        .and_then(|before| before.rfind('\n'))
+        .unwrap_or(0);
+    let attributes: Vec<&str> = text
+        .get(..line_start)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take_while(|line| {
+            let t = line.trim_start();
+            t.is_empty() || t.starts_with('#')
+        })
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    assert!(
+        attributes.iter().any(|line| line.contains("derive(")),
+        "the scan found no attributes on `WriteStanding`, so it cannot tell whether one \
+         derives `Default`"
+    );
+    assert!(
+        attributes.iter().all(|line| !line.contains("Default")),
+        "`WriteStanding` derives `Default`, a standing nobody read: {attributes:?}"
+    );
+
+    // 3. Who reads a request into a standing.
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_standing", SERVER_AUTH);
+    assert!(
+        defined,
+        "the scan did not see `write_standing` defined in {SERVER_AUTH}"
+    );
+    let mut expected = vec![
+        (
+            CONFIG_ROUTES.to_string(),
+            "check_bundle_secret_write".to_string(),
+        ),
+        (CONFIG_ROUTES.to_string(), "remove_config".to_string()),
+        (CONFIG_ROUTES.to_string(), "upsert_config".to_string()),
+        (USAGE_ROUTES.to_string(), "put_usage_limits".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "`write_standing` is called outside the four doors that read these proofs from their \
+         own headers before agent settings S2 (file, enclosing fn). A new door that judges a \
+         configuration write needs its row here."
+    );
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "provider_choice_reader", SERVER_AUTH);
+    assert!(
+        defined,
+        "the scan did not see `provider_choice_reader` defined in {SERVER_AUTH}"
+    );
+    let mut expected = vec![
+        (SERVER_AUTH.to_string(), "write_standing".to_string()),
+        (
+            CONFIG_ROUTES.to_string(),
+            "update_custom_provider".to_string(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "`provider_choice_reader` is called outside `write_standing` and the custom-provider \
+         update (file, enclosing fn). `None` from it is SD-18's admission; a new reader of it \
+         is a new door that admits the served person."
+    );
+
+    // 4. Who turns a settings standing into a write standing.
+    let mut expected = vec![
+        (SETTINGS_APPLIERS.to_string(), "refusal".to_string()),
+        (
+            SETTINGS_RECORDS.to_string(),
+            "apply_privacy_tiers".to_string(),
+        ),
+        (
+            SETTINGS_RECORDS.to_string(),
+            "apply_mixing_policy".to_string(),
+        ),
+        (SERVER_SETTINGS_RECORDS.to_string(), "write".to_string()),
+        (
+            SERVER_SETTINGS_RECORDS.to_string(),
+            "door_asks_person".to_string(),
+        ),
+    ];
+    expected.sort();
+    assert_eq!(
+        lines_naming(&tree, "WriteStanding::from_settings("),
+        expected,
+        "`WriteStanding::from_settings` is called outside the settings host's gate and stores \
+         (file, enclosing fn). A settings standing is evidence only inside a settings change; a \
+         new caller needs its row here."
+    );
+    // Its own definition is the one other line in the settings files that names it.
+    let mut with_definition = expected.clone();
+    with_definition.push((WRITE_GATE.to_string(), "from_settings".to_string()));
+    with_definition.sort();
+    assert_eq!(
+        lines_naming(&tree, "from_settings(")
+            .into_iter()
+            .filter(|(file, _)| file.contains("/settings"))
+            .collect::<Vec<_>>(),
+        with_definition,
+        "`from_settings` is named without its type in the settings files, so a call could \
+         reach it under another name"
+    );
+}
+
+/// **The privacy switch and the mixing policy are written by their owners, for
+/// one route** (agent settings S2; Task 30 measure (3), DR-22, DR-27).
+///
+/// The confirmed change of the master switch (the sign-in, the record, the live
+/// value and the report) is `master_switch::apply`, and the mixing policy's is
+/// `mixing::apply`. Before S2 both bodies were inline in `upsert_config`, the one
+/// HTTP door behind the typed phrase and the proof. So:
+///
+/// 1. the live switch has two production writers: start-up's
+///    `load_privacy_tiers_from_config` and `master_switch::apply`;
+/// 2. the record's Settings door, `write_for`, is called by `apply` alone;
+/// 3. each `apply` is called by `upsert_config` and by the settings host's record
+///    for it (agent settings S3, Part B: `apply_privacy_tiers` and
+///    `apply_mixing_policy` in `settings::records`, each after the configuration
+///    routes' own `config_write_refusal` for the key), and neither is imported by
+///    name, so a bare `apply(` elsewhere cannot be one of them.
+#[test]
+fn the_switch_and_the_mixing_policy_are_written_by_their_owners_only() {
+    const TOGGLE: &str = "crates/biorouter-mcp/src/privacy_toggle.rs";
+    const PRIVACY: &str = "crates/biorouter/src/privacy/mod.rs";
+    let tree = scan_tree();
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "set_privacy_tiers_enabled", TOGGLE);
+    assert!(
+        defined,
+        "the scan did not see `set_privacy_tiers_enabled` defined in {TOGGLE}"
+    );
+    let mut expected = vec![
+        (
+            PRIVACY.to_string(),
+            "load_privacy_tiers_from_config".to_string(),
+        ),
+        (MASTER_SWITCH.to_string(), "apply".to_string()),
+    ];
+    expected.sort();
+    assert_eq!(
+        found, expected,
+        "the live privacy switch has a production writer other than the start-up load and \
+         `master_switch::apply` (file, enclosing fn). A third writer moves what every gate \
+         reads without the typed phrase, the sign-in or the record."
+    );
+
+    let (defined, found) = mentions_by_enclosing_fn(&tree, "write_for", MASTER_SWITCH);
+    assert!(
+        defined,
+        "the scan did not see `write_for` defined in {MASTER_SWITCH}"
+    );
+    assert_eq!(
+        found,
+        vec![(MASTER_SWITCH.to_string(), "apply".to_string())],
+        "the master switch's record is written by something other than `master_switch::apply` \
+         (file, enclosing fn). The record is what the next start-up obeys."
+    );
+
+    for (owner, call, record) in [
+        (
+            MASTER_SWITCH,
+            "master_switch::apply(",
+            "apply_privacy_tiers",
+        ),
+        (MIXING, "mixing::apply(", "apply_mixing_policy"),
+    ] {
+        assert!(
+            tree.production
+                .get(owner)
+                .is_some_and(|lines| lines.iter().any(|(_, t)| defines(t, "apply"))),
+            "the scan did not see `apply` defined in {owner}"
+        );
+        let mut expected = vec![
+            (CONFIG_ROUTES.to_string(), "upsert_config".to_string()),
+            (SETTINGS_RECORDS.to_string(), record.to_string()),
+        ];
+        expected.sort();
+        assert_eq!(
+            lines_naming(&tree, call),
+            expected,
+            "`{call}` is called outside `upsert_config` and the settings host's record \
+             (file, enclosing fn). Its standing is evidence of who asked; a new caller needs a \
+             record and a row here."
+        );
+        // The settings record asks the routes' own chain for the key first, as
+        // `upsert_config` does, and only then calls the owner.
+        let body = function_text(&tree, SETTINGS_RECORDS, &format!("async fn {record}("));
+        let chain = body
+            .find("config_write_refusal(")
+            .unwrap_or_else(|| panic!("`{record}` does not ask `config_write_refusal`"));
+        let owner_at = body.find(call).expect("the owner's call");
+        assert!(
+            chain < owner_at,
+            "`{record}` calls `{call}` before the configuration routes' chain: {body}"
+        );
+        let path = call.trim_end_matches('(');
+        assert_eq!(
+            lines_naming(&tree, path),
+            lines_naming(&tree, call),
+            "`{path}` is named other than as a call, so it can be reached under another name"
+        );
+    }
+    let imports: Vec<(String, String)> = tree
+        .production
+        .iter()
+        .flat_map(|(rel, lines)| {
+            lines
+                .iter()
+                .filter(|(_, t)| {
+                    let t = t.trim_start();
+                    (t.starts_with("use ") || t.starts_with("pub use "))
+                        && (t.contains("master_switch") || t.contains("mixing"))
+                        && t.contains("apply")
+                })
+                .map(move |(_, t)| (rel.clone(), t.trim().to_string()))
+        })
+        .collect();
+    assert!(
+        imports.is_empty(),
+        "an `apply` of the master switch or the mixing policy is imported by name, so its \
+         callers cannot be counted: {imports:?}"
+    );
+}
+
+/// **The writers S2 lifted out of their routes have two callers each** (agent
+/// settings S2 and S3, Part B).
+///
+/// `write_usage_limits`, `write_dictionary_settings` and
+/// `write_dictation_history_settings` are the bodies of `PUT /usage/limits`,
+/// `POST /dictionary/settings` and `POST /dictation/history/settings` once each
+/// has read who asks: each judges the standing or caller it is handed and
+/// nothing else. So each is called by its route, with that route's own reading
+/// of its headers, and by the settings host's record for it, with the standing
+/// of a settings change (`WriteStanding::from_settings`, or
+/// `session_reach::settings_caller`). A third caller hands one of them a
+/// standing nobody here has read; it needs a record and a row here.
+#[test]
+fn the_lifted_writers_are_called_by_their_route_and_their_record_only() {
+    let tree = scan_tree();
+    for (ident, defined_in, route) in [
+        ("write_usage_limits", USAGE_ROUTES, "put_usage_limits"),
+        (
+            "write_dictionary_settings",
+            DICTIONARY_ROUTES,
+            "change_dictionary_settings",
+        ),
+        (
+            "write_dictation_history_settings",
+            DICTATION_HISTORY_ROUTES,
+            "change_dictation_history_settings",
+        ),
+    ] {
+        let (defined, found) = mentions_by_enclosing_fn(&tree, ident, defined_in);
+        assert!(
+            defined,
+            "the scan did not see `{ident}` defined in {defined_in}. Either it moved, and this \
+             test must follow it, or the walk read nothing."
+        );
+        let mut expected = vec![
+            (defined_in.to_string(), route.to_string()),
+            (SERVER_SETTINGS_RECORDS.to_string(), "write".to_string()),
+        ];
+        expected.sort();
+        assert_eq!(
+            found, expected,
+            "`{ident}` is named outside its route and the settings host's record for it (file, \
+             enclosing fn). It decides nothing about who asks; a new caller hands it a standing \
+             nobody has read."
+        );
+    }
+    // The records hand the dictionary and the history the settings caller, built from the
+    // change's own standing, and the usage limits the settings standing.
+    let records: String = tree
+        .production
+        .get(SERVER_SETTINGS_RECORDS)
+        .unwrap_or_else(|| panic!("{SERVER_SETTINGS_RECORDS} is not in the production tree"))
+        .iter()
+        .map(|(_, t)| t.chars().filter(|c| !c.is_whitespace()).collect::<String>())
+        .collect();
+    for call in [
+        "usage::write_usage_limits(&WriteStanding::from_settings(standing),&update",
+        "dictionary::write_dictionary_settings(&session_reach::settings_caller(standing),request",
+        "dictation_history::write_dictation_history_settings(&session_reach::settings_caller(standing),request",
+    ] {
+        assert!(
+            records.contains(call),
+            "the settings record no longer calls `{call}` with the change's own standing"
+        );
+    }
 }
 
 /// Gate H for model checks: a check builds a provider of the target it names,
