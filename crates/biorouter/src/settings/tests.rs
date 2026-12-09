@@ -757,7 +757,7 @@ fn how_the_assistant_works_is_found_by_search() {
                 "`{phrase}` does not find terminal.tool_output first: {hits:?}"
             ));
         }
-        if hits.iter().any(|hit| *hit == streaming.id) {
+        if hits.contains(&streaming.id) {
             misses.push(format!(
                 "`{phrase}` finds the streaming switch in its top 3: {hits:?}"
             ));

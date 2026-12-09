@@ -1426,26 +1426,8 @@ impl SettingsHost {
             removes_key: false,
             because: None,
         };
-        // An Undo that would leave both the menu bar icon and the Dock icon off is refused:
-        // the renderer would turn the other back on behind the journal's back (SL-4). An icon
-        // turned back on by a hide is reverted with that hide's Undo, which the refusal names.
-        if plan.to == Value::Bool(false) && hiding_needs_the_other(&entry.id) {
-            if let Some(other) = self.registry.entry(other_icon(&entry.id)) {
-                if self.read(session_id, other, None).await == Ok(Value::Bool(false)) {
-                    let instead = original
-                        .follows
-                        .as_ref()
-                        .map(|_| {
-                            format!(
-                                " Undo the change to {} instead; it reverts both.",
-                                other.label
-                            )
-                        })
-                        .unwrap_or_default();
-                    return Err(format!("{BOTH_ICONS_OFF}{instead} Nothing changed."));
-                }
-            }
-        }
+        self.refuse_hiding_both_icons(session_id, &plan, original)
+            .await?;
         let (standing, approved) = self.undo_standing(session_id, &plan, by, cancel).await?;
         let (row, before, after, new_id) = if is_window(entry) {
             let (before, after, new_id) = self
@@ -1500,6 +1482,37 @@ impl SettingsHost {
             note,
             entry: journal,
         })
+    }
+
+    /// An Undo that would leave both the menu bar icon and the Dock icon off is refused: the
+    /// renderer would turn the other back on behind the journal's back (SL-4). An icon turned
+    /// back on by a hide is reverted with that hide's Undo, which the refusal names.
+    async fn refuse_hiding_both_icons(
+        &self,
+        session_id: &str,
+        plan: &Planned<'_>,
+        original: &JournalEntry,
+    ) -> Result<(), String> {
+        if plan.to != Value::Bool(false) || !hiding_needs_the_other(&plan.entry.id) {
+            return Ok(());
+        }
+        let Some(other) = self.registry.entry(other_icon(&plan.entry.id)) else {
+            return Ok(());
+        };
+        if self.read(session_id, other, None).await != Ok(Value::Bool(false)) {
+            return Ok(());
+        }
+        let instead = original
+            .follows
+            .as_ref()
+            .map(|_| {
+                format!(
+                    " Undo the change to {} instead; it reverts both.",
+                    other.label
+                )
+            })
+            .unwrap_or_default();
+        Err(format!("{BOTH_ICONS_OFF}{instead} Nothing changed."))
     }
 
     /// Revert a change another change made without naming it, after that change's own Undo
