@@ -296,6 +296,199 @@ impl ValueType {
                 .is_some_and(|text| values.iter().any(|candidate| candidate.value == text)),
         }
     }
+
+    /// The value a spelling names, for the words the search, describe and refusal lines show:
+    /// `"on"` or `"Off"` (or the type's own on and off labels) for a switch, a value's label
+    /// (`"Off"`, `"Automatic"`) for a choice, `"80%"` or `"30 seconds"` for a number, the word
+    /// that means zero (`"unlimited"`), `"none"` for an empty shortcut, list or limit, and
+    /// `"$200"`, `"200 dollars"`, `"200 USD"` or `"500000 tokens"` for a limit. Anything else
+    /// comes back unchanged for [`ValueType::accepts`] to judge, so a bare number is still not
+    /// a limit.
+    ///
+    /// A spelling names exactly the value its canonical form names, so the value that is
+    /// stored, compared, journaled and tiered is the canonical one, and the tier a change gets
+    /// never depends on how it was spelled (`a_spelling_never_moves_a_tier`).
+    pub fn normalize(&self, value: &Value) -> Value {
+        match (self, value) {
+            // A whole number sent as `30.0` is the integer 30.
+            (ValueType::Int { .. }, Value::Number(number)) if number.as_i64().is_none() => number
+                .as_f64()
+                .and_then(whole_number)
+                .map(Value::from)
+                .unwrap_or_else(|| value.clone()),
+            (_, Value::String(text)) => self.normalize_text(text).unwrap_or_else(|| value.clone()),
+            _ => value.clone(),
+        }
+    }
+
+    fn normalize_text(&self, text: &str) -> Option<Value> {
+        let folded = text.trim().to_lowercase();
+        let none = matches!(folded.as_str(), "none" | "null");
+        match self {
+            ValueType::Enum { values } | ValueType::Keyed { values } => {
+                if values.iter().any(|candidate| candidate.value == text) {
+                    return None;
+                }
+                values
+                    .iter()
+                    .find(|candidate| candidate.value.to_lowercase() == folded)
+                    .or_else(|| {
+                        values
+                            .iter()
+                            .find(|candidate| candidate.label.to_lowercase() == folded)
+                    })
+                    .map(|candidate| Value::String(candidate.value.clone()))
+            }
+            ValueType::Bool { on, off } => {
+                if ON_WORDS.contains(&folded.as_str()) || folded == on.to_lowercase() {
+                    Some(Value::Bool(true))
+                } else if OFF_WORDS.contains(&folded.as_str()) || folded == off.to_lowercase() {
+                    Some(Value::Bool(false))
+                } else {
+                    None
+                }
+            }
+            ValueType::Int {
+                unit, zero_means, ..
+            } => {
+                if names_zero(&folded, zero_means.as_deref()) {
+                    return Some(Value::from(0));
+                }
+                amount(strip_unit(&folded, unit))
+                    .and_then(whole_number)
+                    .map(Value::from)
+            }
+            ValueType::Number {
+                unit, zero_means, ..
+            } => {
+                if names_zero(&folded, zero_means.as_deref()) {
+                    return Some(number_value(0.0));
+                }
+                amount(strip_unit(&folded, unit)).map(number_value)
+            }
+            ValueType::Percent { zero_means, .. } => {
+                if names_zero(&folded, zero_means.as_deref()) {
+                    return Some(number_value(0.0));
+                }
+                let bare = folded
+                    .strip_suffix('%')
+                    .or_else(|| folded.strip_suffix("percent"))
+                    .unwrap_or(&folded)
+                    .trim();
+                amount(bare).map(number_value)
+            }
+            ValueType::Text { .. } => None,
+            ValueType::Shortcut => (none || folded.is_empty()).then_some(Value::Null),
+            ValueType::List { .. } => none.then(|| Value::Array(Vec::new())),
+            ValueType::Limit { units, unlimited } => {
+                if none {
+                    return Some(Value::Null);
+                }
+                if *unlimited && folded == UNLIMITED {
+                    return Some(Value::String(UNLIMITED.into()));
+                }
+                limit_of(&folded, units)
+            }
+        }
+    }
+}
+
+/// What a switch's "on" is called besides its own label.
+const ON_WORDS: &[&str] = &["on", "true", "yes", "enabled", "enable"];
+/// What a switch's "off" is called besides its own label.
+const OFF_WORDS: &[&str] = &["off", "false", "no", "disabled", "disable"];
+
+/// The words a switch takes for on and for off: the shared words, then its own labels.
+pub fn switch_words(on: &str, off: &str) -> (Vec<String>, Vec<String>) {
+    let words = |shared: &[&str], label: &str| {
+        let mut words: Vec<String> = shared.iter().map(|word| word.to_string()).collect();
+        words.push(label.to_lowercase());
+        words
+    };
+    (words(ON_WORDS, on), words(OFF_WORDS, off))
+}
+
+/// Whether `folded` is the word a numeric type gives zero (`"unlimited"`, `"the default"` or
+/// just `"default"`).
+fn names_zero(folded: &str, zero_means: Option<&str>) -> bool {
+    zero_means.is_some_and(|meaning| {
+        let meaning = meaning.to_lowercase();
+        folded == meaning || Some(folded) == meaning.strip_prefix("the ")
+    })
+}
+
+/// `"30 seconds"` as `"30"`, for a type whose unit is seconds (or second).
+fn strip_unit<'t>(folded: &'t str, unit: &str) -> &'t str {
+    let unit = unit.to_lowercase();
+    if unit.is_empty() {
+        return folded;
+    }
+    let singular = unit.strip_suffix('s').unwrap_or(&unit);
+    folded
+        .strip_suffix(unit.as_str())
+        .or_else(|| folded.strip_suffix(singular))
+        .map(str::trim_end)
+        .unwrap_or(folded)
+}
+
+/// A plain decimal (`200`, `0.5`, `-1`), or one with thousands separators (`1,000`, `500,000`).
+/// A comma anywhere else is refused rather than read as a decimal point.
+fn amount(text: &str) -> Option<f64> {
+    static PLAIN: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r"^-?\d+(\.\d+)?$").expect("the plain amount pattern"));
+    static GROUPED: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"^\d{1,3}(,\d{3})+(\.\d+)?$").expect("the grouped amount pattern")
+    });
+    let text = text.trim();
+    if PLAIN.is_match(text) {
+        text.parse().ok()
+    } else if GROUPED.is_match(text) {
+        text.replace(',', "").parse().ok()
+    } else {
+        None
+    }
+}
+
+fn whole_number(number: f64) -> Option<i64> {
+    (number.is_finite() && number.fract() == 0.0 && number.abs() < 9_007_199_254_740_992.0)
+        .then_some(number as i64)
+}
+
+/// A number as the model would write it: `200`, not `200.0`, when it is whole.
+fn number_value(number: f64) -> Value {
+    match whole_number(number) {
+        Some(whole) => Value::from(whole),
+        None => Value::from(number),
+    }
+}
+
+/// `"$200"`, `"200 dollars"`, `"200 usd"` or `"500000 tokens"` (folded) as a limit of the
+/// units `units` lists, or several joined by `and`. A bare number names no unit, so it is none.
+fn limit_of(folded: &str, units: &[LimitUnit]) -> Option<Value> {
+    let mut limit = serde_json::Map::new();
+    for part in folded.split(" and ") {
+        let part = part.trim();
+        let (unit, number) = if let Some(rest) = part.strip_prefix('$') {
+            (LimitUnit::Dollars, rest.trim())
+        } else if let Some(rest) = ["dollars", "dollar", "usd"]
+            .iter()
+            .find_map(|word| part.strip_suffix(word))
+        {
+            (LimitUnit::Dollars, rest.trim())
+        } else if let Some(rest) = ["tokens", "token"]
+            .iter()
+            .find_map(|word| part.strip_suffix(word))
+        {
+            (LimitUnit::Tokens, rest.trim())
+        } else {
+            return None;
+        };
+        if !units.contains(&unit) || limit.contains_key(unit.as_str()) {
+            return None;
+        }
+        limit.insert(unit.as_str().into(), number_value(amount(number)?));
+    }
+    Some(Value::Object(limit))
 }
 
 /// `Command+Shift+D`, `Control+Alt+Space`: modifiers then one key, joined by `+`.
@@ -541,6 +734,10 @@ pub enum Effect {
     NewWindows,
     NextSession,
     Restart,
+    /// A tighter value applies at once and a looser one after a restart: the shell sandbox,
+    /// whose engine pins the loosest value it first read (`SandboxPin` in the developer
+    /// server). [`Entry::effect_of`] names the one a move gets.
+    RestartToLoosen,
 }
 
 impl Effect {
@@ -554,6 +751,7 @@ impl Effect {
             Effect::NewWindows => "new windows",
             Effect::NextSession => "the next terminal session",
             Effect::Restart => "after a restart",
+            Effect::RestartToLoosen => "now when tightened, after a restart when loosened",
         }
     }
 }
@@ -838,6 +1036,17 @@ impl Entry {
                     _ => Movement::Unordered,
                 }
             }
+        }
+    }
+
+    /// When a move from `from` to `to` applies: the entry's effect, with
+    /// [`Effect::RestartToLoosen`] resolved to now for a tightening and after a restart for
+    /// anything else.
+    pub fn effect_of(&self, from: &Value, to: &Value) -> Effect {
+        match self.effect {
+            Effect::RestartToLoosen if self.movement(from, to) == Movement::Tighter => Effect::Now,
+            Effect::RestartToLoosen => Effect::Restart,
+            effect => effect,
         }
     }
 

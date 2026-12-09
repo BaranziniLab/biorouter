@@ -1240,12 +1240,37 @@ async fn a_served_host_names_desktop_app_settings() {
             None,
         )
         .await;
-    // The window-owned one is refused at its read, so its line comes first; the main-owned one,
-    // whose store a served host does not write, is refused by its tier.
+    // Both are answered before their values are judged, in the order asked, and the call
+    // changes nothing (SV-2).
     assert_eq!(
         outcome.text,
-        "Open links in: This is a desktop app setting.\nShow in menu bar: This is a desktop app setting.",
+        "Show in menu bar: This is a desktop app setting; change it in the Biorouter desktop app.\n\
+         Open links in: This is a desktop app setting; change it in the Biorouter desktop app.\n\
+         Nothing changed.",
     );
+    assert!(outcome.applied.is_empty());
+
+    // A value the setting would refuse is not judged first: the answer is still where it is
+    // changed (M2), and a desktop-only change in a call stops the whole call.
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[
+                ask("approvals.max_turns", json!(40)),
+                ask("display.open_links_in", json!("somewhere else")),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(
+        outcome.text,
+        "Open links in: This is a desktop app setting; change it in the Biorouter desktop app.\n\
+         Nothing changed.",
+    );
+    assert!(fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").is_err());
+    assert!(fx.journal.made_by(&chat).is_empty());
 
     let terminal = fixture();
     let outcome = terminal
@@ -1342,4 +1367,298 @@ async fn a_served_read_names_desktop_app_settings() {
         desktop.host.effective_of(&chat, theme).await.source,
         Source::NoWindow
     );
+}
+
+/// M1: a value written as words is stored, journaled and shown as the value it names: a switch
+/// as `"off"`, a choice by its label, a number with its unit.
+#[tokio::test]
+async fn a_value_written_as_words_is_stored_as_the_value_it_names() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[
+                ask("terminal.edit_mode", json!("Vi")),
+                ask("approvals.max_turns", json!("40 turns")),
+                ask("terminal.debug", json!("on")),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 3, "{}", outcome.text);
+    let after = |id: &str| {
+        outcome
+            .applied
+            .iter()
+            .find(|change| change.setting == id)
+            .map(|change| change.after.clone())
+    };
+    assert_eq!(after("terminal.edit_mode"), Some(json!("vi")));
+    assert_eq!(after("approvals.max_turns"), Some(json!(40)));
+    assert_eq!(after("terminal.debug"), Some(json!(true)));
+    assert_eq!(fx.config.get_param::<String>("EDIT_MODE").unwrap(), "vi");
+    assert_eq!(
+        fx.config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(),
+        40
+    );
+    assert!(
+        outcome.text.contains("Edit mode: Emacs to Vi"),
+        "{}",
+        outcome.text
+    );
+    for change in &outcome.applied {
+        assert_eq!(fx.journal.find(&change.change_id).as_ref(), Some(change));
+    }
+
+    // A bare number is no limit, and the refusal names the shape to send.
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("usage.monthly_limit", json!(200))], NONE, None)
+        .await;
+    assert!(outcome.applied.is_empty());
+    assert!(
+        outcome
+            .text
+            .contains(r#"It takes {"dollars": 200} or {"tokens": 500000}, or none."#),
+        "{}",
+        outcome.text
+    );
+}
+
+/// L3: the shell sandbox applies at once when tightened and after a restart when loosened, and
+/// the applied line says which.
+#[tokio::test]
+async fn the_sandbox_says_now_when_tightened() {
+    let fx = fixture();
+    let chat = session();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[ask("safety.shell_sandbox", json!("Strict"))],
+            NONE,
+            None,
+        )
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome
+            .text
+            .contains("Shell sandbox: Off to Strict, applies now."),
+        "{}",
+        outcome.text
+    );
+
+    let changes = [ask("safety.shell_sandbox", json!("off"))];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, true),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert!(
+        outcome
+            .text
+            .contains("Shell sandbox: Strict to Off, applies after a restart."),
+        "{}",
+        outcome.text
+    );
+}
+
+/// L7: a denied card says where the person can make the change by hand, a place that exists.
+#[tokio::test]
+async fn a_denied_card_names_where_the_setting_is_changed() {
+    let fx = fixture();
+    fx.config.set_param("BIOROUTER_MODE", "approve").unwrap();
+    let chat = session();
+    let changes = [ask("approvals.mode", json!("auto"))];
+    let (outcome, ()) = tokio::join!(
+        fx.host.set(&chat, &changes, NONE, None),
+        answer_card(&chat, false),
+    );
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    let entry = registry().entry("approvals.mode").unwrap();
+    let place = registry()
+        .place_of(entry)
+        .expect("Approval mode has a place");
+    assert!(
+        outcome
+            .text
+            .ends_with(&format!(" The person can change it in {place}.")),
+        "{}",
+        outcome.text
+    );
+}
+
+/// L8: a reset removes the key from `config.yaml`, so the setting follows its default from then
+/// on rather than holding a copy of today's default.
+#[tokio::test]
+async fn a_reset_removes_the_key() {
+    let fx = fixture();
+    let chat = session();
+    fx.host
+        .set(&chat, &[ask("terminal.theme", json!("light"))], NONE, None)
+        .await;
+    assert_eq!(
+        fx.config
+            .get_param::<String>("BIOROUTER_CLI_THEME")
+            .unwrap(),
+        "light"
+    );
+    let outcome = fx
+        .host
+        .set(&chat, &[ask("terminal.theme", Value::Null)], NONE, None)
+        .await;
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    assert_eq!(outcome.applied[0].after, json!("ansi"));
+    assert!(
+        outcome.text.contains("Terminal theme: Light to ANSI"),
+        "{}",
+        outcome.text
+    );
+    assert!(fx
+        .config
+        .get_param::<String>("BIOROUTER_CLI_THEME")
+        .is_err());
+    let theme = registry().entry("terminal.theme").unwrap();
+    assert_eq!(appliers::config_value(theme, fx.config), json!("ansi"));
+}
+
+/// SL-4: hiding the Dock while the menu bar icon is off turns the menu bar icon back on in the
+/// same delivery, so the result and the history name both values; a call that hides both is
+/// answered and neither moves.
+#[tokio::test]
+async fn one_of_the_menu_bar_and_the_dock_stays_on() {
+    let (fx, windows) = window_fixture(true);
+    let off_and_on = || {
+        snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[
+                ("general.menu_bar_icon", json!(false)),
+                ("general.dock_icon", json!(true)),
+            ],
+        )
+    };
+    windows.accept(off_and_on()).unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let asks = [ask("general.dock_icon", json!("off"))];
+    let (outcome, seen) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 2, |delta| {
+            Reply::Apply(json!(delta.id != "general.menu_bar_icon"))
+        }),
+    );
+    assert_eq!(outcome.applied.len(), 2, "{}", outcome.text);
+    let mut delivered: Vec<(String, Option<Value>)> = seen
+        .iter()
+        .map(|(delta, _)| (delta.id.clone(), delta.value.clone()))
+        .collect();
+    delivered.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        delivered,
+        [
+            ("general.dock_icon".to_string(), Some(json!(false))),
+            ("general.menu_bar_icon".to_string(), Some(json!(true))),
+        ]
+    );
+    assert!(
+        outcome
+            .text
+            .contains("Show in Dock: on to off, applies now."),
+        "{}",
+        outcome.text
+    );
+    assert!(
+        outcome.text.contains(
+            "Show in menu bar: off to on (turned back on: one of Show in menu bar and Show in \
+             Dock stays on), applies now."
+        ),
+        "{}",
+        outcome.text
+    );
+    let history = fx.host.history(&chat);
+    assert!(history.contains("Show in Dock: on to off"), "{history}");
+    assert!(history.contains("Show in menu bar: off to on"), "{history}");
+
+    // Both at once: neither moves.
+    windows.accept(off_and_on()).unwrap();
+    let since = fx.catalog.revision();
+    let outcome = fx
+        .host
+        .set(
+            &chat,
+            &[
+                ask("general.dock_icon", json!(false)),
+                ask("general.menu_bar_icon", json!(false)),
+            ],
+            NONE,
+            None,
+        )
+        .await;
+    assert!(outcome.applied.is_empty(), "{}", outcome.text);
+    assert_eq!(
+        outcome.text,
+        "Show in menu bar and Show in Dock can't both be off: one of them stays on. \
+         Nothing changed for either."
+    );
+    assert_eq!(fx.catalog.revision(), since);
+}
+
+/// SL-4: an Undo that would hide the last icon is refused, and nothing moves.
+#[tokio::test]
+async fn an_undo_never_hides_the_last_icon() {
+    let (fx, windows) = window_fixture(true);
+    let state = |menu_bar: bool, dock: bool| {
+        snapshot(
+            "test-window",
+            ClientSurface::Desktop,
+            &[
+                ("general.menu_bar_icon", json!(menu_bar)),
+                ("general.dock_icon", json!(dock)),
+            ],
+        )
+    };
+    windows.accept(state(true, false)).unwrap();
+    let chat = session();
+    let since = fx.catalog.revision();
+    let asks = [ask("general.dock_icon", json!(true))];
+    let (outcome, _) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Apply(
+            json!(false)
+        )),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+    let dock_on = outcome.applied[0].change_id.clone();
+
+    // The menu bar icon goes off (the Dock is on, so nothing else moves) ...
+    windows.accept(state(true, true)).unwrap();
+    let since = fx.catalog.revision();
+    let asks = [ask("general.menu_bar_icon", json!(false))];
+    let (outcome, _) = tokio::join!(
+        fx.host.set(&chat, &asks, NONE, None),
+        a_window(&fx.catalog, &windows, &chat, since, 1, |_| Reply::Apply(
+            json!(true)
+        )),
+    );
+    assert_eq!(outcome.applied.len(), 1, "{}", outcome.text);
+
+    // ... so undoing the Dock's change would leave neither.
+    windows.accept(state(false, true)).unwrap();
+    let since = fx.catalog.revision();
+    let refused = fx
+        .host
+        .undo(&chat, &dock_on, UndoBy::Chat, None)
+        .await
+        .expect_err("the last icon stays on");
+    assert_eq!(
+        refused,
+        "Show in menu bar and Show in Dock can't both be off: one of them stays on. Nothing \
+         changed."
+    );
+    assert_eq!(fx.catalog.revision(), since);
 }

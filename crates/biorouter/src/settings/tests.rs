@@ -83,7 +83,7 @@ fn approval_text_names_each_rule() {
     );
     assert_eq!(
         text("safety.shell_sandbox"),
-        "looser (toward off) needs approval; after a restart"
+        "looser (toward off) needs approval; now when tightened, after a restart when loosened"
     );
     assert!(text("terminal.classic").starts_with("refused: "));
     assert_eq!(text("display.tool_call_details"), "not settable yet");
@@ -614,4 +614,134 @@ fn settings_search_paraphrases() {
         }
     }
     assert!(misses.is_empty(), "{}", misses.join("\n"));
+}
+
+fn value_type(id: &str) -> &'static super::registry::ValueType {
+    registry()
+        .entry(id)
+        .and_then(|entry| entry.value_type.as_ref())
+        .unwrap_or_else(|| panic!("{id} has a value type"))
+}
+
+/// M1: a switch takes on and off in the words people use and its own labels, a choice takes
+/// its labels and its values in any case, and a number takes its unit and its zero word.
+#[test]
+fn a_switch_a_choice_and_a_number_are_read_from_words() {
+    let spellcheck = value_type("display.spellcheck");
+    for word in ["on", "On", "TRUE", "yes", "enabled"] {
+        assert_eq!(spellcheck.normalize(&json!(word)), json!(true), "{word}");
+    }
+    for word in ["off", "False", "no", "Disabled"] {
+        assert_eq!(spellcheck.normalize(&json!(word)), json!(false), "{word}");
+    }
+    assert_eq!(spellcheck.normalize(&json!("maybe")), json!("maybe"));
+    assert!(!spellcheck.accepts(&spellcheck.normalize(&json!("maybe"))));
+
+    let sidebar = value_type("layout.sidebar_open");
+    assert_eq!(sidebar.normalize(&json!("Collapsed")), json!(false));
+    assert_eq!(sidebar.normalize(&json!("open")), json!(true));
+    let button = value_type("dictation.floating_button");
+    assert_eq!(button.normalize(&json!("hidden")), json!(false));
+
+    let mode = value_type("approvals.mode");
+    assert_eq!(mode.normalize(&json!("Manual")), json!("approve"));
+    assert_eq!(mode.normalize(&json!("Smart")), json!("smart_approve"));
+    assert_eq!(mode.normalize(&json!("AUTO")), json!("auto"));
+    assert_eq!(mode.normalize(&json!("approve")), json!("approve"));
+    let sandbox = value_type("safety.shell_sandbox");
+    assert_eq!(sandbox.normalize(&json!("Automatic")), json!("auto"));
+
+    let turns = value_type("approvals.max_turns");
+    assert_eq!(turns.normalize(&json!("50 turns")), json!(50));
+    assert_eq!(turns.normalize(&json!("1 turn")), json!(1));
+    assert_eq!(turns.normalize(&json!("unlimited")), json!(0));
+    assert_eq!(turns.normalize(&json!(30.0)), json!(30));
+    assert_eq!(turns.normalize(&json!("2.5 turns")), json!("2.5 turns"));
+    let timeout = value_type("advanced.coding_agent_tool_timeout");
+    assert_eq!(timeout.normalize(&json!("default")), json!(0));
+    let compaction = value_type("contexts.auto_compaction");
+    assert_eq!(compaction.normalize(&json!("80%")), json!(80));
+    assert_eq!(compaction.normalize(&json!("off")), json!(0));
+    let shortcut = value_type("dictation.shortcut");
+    assert_eq!(shortcut.normalize(&json!("none")), Value::Null);
+}
+
+/// M3: a limit is read from the words a person writes ("$200", "200 dollars", "200 USD",
+/// "500000 tokens"), and a bare number, which names no unit, is still refused.
+#[test]
+fn a_limit_is_read_from_words_and_a_bare_number_is_not() {
+    let limit = value_type("usage.monthly_limit");
+    let read = |text: &str| limit.normalize(&json!(text));
+    assert_eq!(read("$200"), json!({"dollars": 200}));
+    assert_eq!(read("200 dollars"), json!({"dollars": 200}));
+    assert_eq!(read("200 USD"), json!({"dollars": 200}));
+    assert_eq!(read("$1,000"), json!({"dollars": 1000}));
+    assert_eq!(read("$12.50"), json!({"dollars": 12.5}));
+    assert_eq!(read("500000 tokens"), json!({"tokens": 500000}));
+    assert_eq!(read("500,000 tokens"), json!({"tokens": 500000}));
+    assert_eq!(
+        read("$5 and 1000 tokens"),
+        json!({"dollars": 5, "tokens": 1000})
+    );
+    assert_eq!(read("none"), Value::Null);
+    for bare in ["200", "200 euros", "$1,00", "$5 and $6", "unlimited"] {
+        assert!(!limit.accepts(&read(bare)), "{bare} is refused");
+    }
+    assert!(!limit.accepts(&limit.normalize(&json!(200))));
+
+    let chat = value_type("this_chat.usage_limit");
+    assert_eq!(chat.normalize(&json!("Unlimited")), json!("unlimited"));
+    assert_eq!(chat.normalize(&json!("$3")), json!({"dollars": 3}));
+}
+
+/// M3: the shape every limit refusal names, one text for all of them.
+#[test]
+fn the_limit_shape_names_an_example_per_unit() {
+    let registry = registry();
+    let monthly = registry.entry("usage.monthly_limit").unwrap();
+    assert_eq!(
+        super::render::values_text(monthly).unwrap(),
+        r#"{"dollars": 200} or {"tokens": 500000}, or none"#
+    );
+    let chat = registry.entry("this_chat.usage_limit").unwrap();
+    assert_eq!(
+        super::render::values_text(chat).unwrap(),
+        r#"{"dollars": 200} or {"tokens": 500000}, "unlimited", or none to follow the default"#
+    );
+}
+
+/// L4: a setting another capability owns names its tool only where the chat is offered it;
+/// elsewhere it is the person's, at its place, as its tier says.
+#[test]
+fn a_pointer_whose_tool_is_not_offered_is_the_persons() {
+    let registry = registry();
+    let model = registry.entry("elsewhere.default_model").unwrap();
+    assert_eq!(
+        approval_text(registry, model),
+        "use models__change set_default"
+    );
+    let without =
+        super::render::approval_text_in(registry, model, &|tool: &str| tool != "models__change");
+    assert!(without.starts_with("only the person: "), "{without}");
+    assert!(!without.contains("models__change"), "{without}");
+}
+
+/// L7: a chat that names a key the registry leaves out reads where it is changed.
+#[test]
+fn a_left_out_key_says_where_it_is_changed() {
+    use super::unregistered::{answer, named_in};
+    let host = answer("OLLAMA_HOST").expect("OLLAMA_HOST is a left-out key");
+    assert!(
+        host.starts_with("OLLAMA_HOST is not a chat setting ("),
+        "{host}"
+    );
+    assert!(
+        host.ends_with("Change it in Models > Chat models."),
+        "{host}"
+    );
+    assert_eq!(answer("ollama_host"), Some(host.clone()));
+    assert_eq!(named_in("where do I set ollama_host?"), Some(host));
+    assert_eq!(answer("appearance.theme"), None);
+    assert_eq!(answer("theme"), None);
+    assert_eq!(named_in("dark mode please"), None);
 }

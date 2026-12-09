@@ -1359,7 +1359,7 @@
       "default": "off",
       "store": {"kind": "config", "key": "BIOROUTER_SHELL_SANDBOX"},
       "scope": "machine",
-      "effect": "restart",
+      "effect": "restart_to_loosen",
       "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"order": ["strict", "auto", "off"]}},
@@ -1400,7 +1400,7 @@
       "default": false,
       "store": {"kind": "config", "key": "BIOROUTER_SHELL_SANDBOX_NETWORK"},
       "scope": "machine",
-      "effect": "restart",
+      "effect": "restart_to_loosen",
       "reaches": ["schedules", "background"],
       "class": "X",
       "rule": {"kind": "by_direction", "direction": {"looser": true}},
@@ -2100,7 +2100,7 @@
     {
       "id": "dictation.language",
       "area": "dictation",
-      "label": "Language",
+      "label": "Dictation language",
       "help": "The language dictation listens for, as a language code.",
       "words": ["speech language", "dictation language", "spanish", "english", "transcribe in"],
       "type": {"kind": "text", "pattern": "^[a-z]{2,3}$|^auto$", "example": "en"},
@@ -2622,11 +2622,11 @@
     {
       "id": "terminal.tool_output",
       "area": "terminal",
-      "label": "Tool output shown",
-      "help": "The least important tool output the classic CLI prints: 0.8 high only, 0.2 medium, 0 all.",
+      "label": "Hide tool output below",
+      "help": "A floor: the classic CLI hides tool output ranked below it, so higher hides more. 0 shows all, 0.2 hides the least important, 0.8 shows only the most important.",
       "words": ["tool output", "verbose cli", "quiet", "show all output"],
-      "type": {"kind": "number", "min": 0.0, "max": 1.0, "unit": "priority", "example": 0.8},
-      "default": 0.5,
+      "type": {"kind": "number", "min": 0.0, "max": 1.0, "unit": "priority", "example": 0.2},
+      "default": 0.0,
       "store": {"kind": "config", "key": "BIOROUTER_CLI_MIN_PRIORITY"},
       "scope": "machine",
       "effect": "next_session",
@@ -2761,7 +2761,7 @@
       "class": "C",
       "rule": {
         "kind": "refused",
-        "reason": "Read only from the terminal's environment; set it where the terminal starts."
+        "reason": "Read only from the environment the terminal starts with."
       },
       "surfaces": ["terminal"]
     },
@@ -2777,7 +2777,7 @@
       "class": "C",
       "rule": {
         "kind": "refused",
-        "reason": "Read only from the terminal's environment; set it where the terminal starts."
+        "reason": "Read only from the environment the terminal starts with."
       },
       "surfaces": ["terminal"]
     },
@@ -2793,7 +2793,7 @@
       "class": "C",
       "rule": {
         "kind": "refused",
-        "reason": "Read only from the terminal's environment; set it where the terminal starts."
+        "reason": "Read only from the environment the terminal starts with."
       },
       "surfaces": ["terminal"]
     },
@@ -2809,7 +2809,7 @@
       "class": "C",
       "rule": {
         "kind": "refused",
-        "reason": "Read only from the terminal's environment; set it where the terminal starts."
+        "reason": "Read only from the environment the terminal starts with."
       },
       "surfaces": ["terminal"]
     },

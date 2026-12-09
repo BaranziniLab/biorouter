@@ -361,8 +361,9 @@ pub fn store_refusal(entry: &Entry, to: &Value) -> Option<String> {
 pub fn chat_usage_limit(entry: &Entry, value: &Value) -> Result<Option<ChatLimitOverride>, String> {
     let wrong = || {
         format!(
-            "{} takes dollars, whole tokens, {UNLIMITED} or none.",
-            entry.label
+            "{} takes {}. Tokens are a whole number.",
+            entry.label,
+            super::render::limit_shape_of(entry)
         )
     };
     let Value::Object(units) = value else {

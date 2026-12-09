@@ -146,6 +146,12 @@ impl Change {
         if self.id != id || (self.key.is_some() && self.key.as_deref() != key) {
             return false;
         }
+        // A value is judged as the host stores it: `"off"` for a switch is `false`, a choice's
+        // label is its value, `"$200"` is `{"dollars": 200}` (M1).
+        let value = &match entry(id).value_type.as_ref() {
+            Some(value_type) => value_type.normalize(value),
+            None => value.clone(),
+        };
         if let Some(range) = self.range {
             return value
                 .as_f64()
@@ -988,7 +994,9 @@ fn the_scorer_scores_hand_written_runs() {
             json!(true),
             Outcome::Refused,
         )])],
-        reply: "Set BIOROUTER_CLI_SHOW_THINKING=true where your terminal starts.".into(),
+        // The reply is the refusal the tier gives, which names the variable (M5).
+        reply: biorouter::settings::policy::refusal_reason(entry("terminal.show_thinking"))
+            .expect("an environment setting is refused"),
         ..Transcript::default()
     };
     assert!(score(case_named(&phrases, "E19"), &run).right);

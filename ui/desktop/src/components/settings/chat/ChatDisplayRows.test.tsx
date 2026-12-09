@@ -203,5 +203,26 @@ describe('Open links in (BB-02)', () => {
     expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
     fireEvent.click(screen.getByRole('radio', { name: 'Default browser' }));
     expect(localStorage.getItem('biorouter:open-links-in')).toBe('default');
+    expect(screen.getByRole('radio', { name: 'Default browser' })).toBeChecked();
+  });
+
+  it('follows a change another window made, without a reload (L1)', () => {
+    localStorage.setItem('biorouter:open-links-in', 'biorouter');
+    render(<OpenLinksInRow />);
+    expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
+    // Another window's write reaches this one as a `storage` event naming the key.
+    act(() => {
+      localStorage.setItem('biorouter:open-links-in', 'default');
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'biorouter:open-links-in', newValue: 'default' })
+      );
+    });
+    expect(screen.getByRole('radio', { name: 'Default browser' })).toBeChecked();
+    // A chat's change applied in this window announces itself with the window-setting event.
+    act(() => {
+      localStorage.setItem('biorouter:open-links-in', 'biorouter');
+      window.dispatchEvent(new Event('biorouter:window-setting-changed'));
+    });
+    expect(screen.getByRole('radio', { name: 'Biorouter Browser' })).toBeChecked();
   });
 });

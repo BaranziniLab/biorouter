@@ -30,7 +30,9 @@ use super::appliers::{self, same, shown_text, ConfigGate, CoreConfigGate};
 use super::approval::{self, CardChange, ReachCounts};
 use super::effective::{effective, shown, stored, Effective, Source};
 use super::journal::{new_change_id, Journal, JournalEntry};
-use super::policy::{tier_for, Decision, Process, StoreSet, DESKTOP_APP_SETTING};
+use super::policy::{
+    tier_for, Decision, Process, StoreSet, DESKTOP_APP_CHANGE, DESKTOP_APP_SETTING,
+};
 use super::registry::{
     registry, Entry, Lock, Registry, Scope, Store, Surface, Tier, ValueType, UNLIMITED,
 };
@@ -287,9 +289,18 @@ pub struct UndoOutcome {
     pub entry: JournalEntry,
 }
 
-/// One change that passed `SettingsHost::validate`: its entry, its key for a keyed family, and
-/// the value asked for.
-type Validated = (&'static Entry, Option<String>, Value);
+/// One change that passed `SettingsHost::validate`.
+struct Validated {
+    entry: &'static Entry,
+    /// The key, for a keyed family.
+    key: Option<String>,
+    /// The value asked for, in its canonical form ([`ValueType::normalize`]); the default for a
+    /// reset.
+    value: Value,
+    /// A reset of a `config.yaml` setting: the key is removed, so the setting follows its
+    /// default (and a later change of the default), rather than holding today's default.
+    reset: bool,
+}
 
 /// One parsed, validated change.
 struct Planned<'r> {
@@ -298,6 +309,11 @@ struct Planned<'r> {
     from: Value,
     to: Value,
     decision: Decision,
+    /// A `config.yaml` reset: the key is removed rather than written ([`Validated::reset`]).
+    reset: bool,
+    /// Why the call made this change without naming it: the other of the menu bar and Dock
+    /// icons turned back on, so one of them stays on ([`SettingsHost::keep_one_icon`]).
+    because: Option<&'static str>,
 }
 
 /// The settings host every door shares: the daemon's (with its records), and in-process CLI
@@ -648,13 +664,15 @@ impl SettingsHost {
     ) -> Result<Option<CatalogExtensionChange>, String> {
         let entry = planned.entry;
         match &entry.store {
+            // A reset removes the key (`apply_config` deletes on `null`, then checks the
+            // default reads back).
             Store::Config { .. } => appliers::apply_config(
                 entry,
                 self.config,
                 self.gate.as_ref(),
                 standing,
                 &planned.from,
-                to,
+                if planned.reset { &Value::Null } else { to },
                 &self.catalog,
             )
             .await
@@ -763,29 +781,12 @@ impl SettingsHost {
                 }
             }
         };
-        // Every tier is decided against the live value read at the start of the call.
         let mut done = Progress::default();
-        let mut plans = Vec::with_capacity(parsed.len());
-        for (entry, key, to) in parsed {
-            let from = match self.read(session_id, entry, key.as_deref()).await {
-                Ok(value) => value,
-                Err(_) if !self.stores.writes(&entry.store) => Value::Null,
-                Err(refusal) => {
-                    done.lines.push(format!("{}: {refusal}", entry.label));
-                    continue;
-                }
-            };
-            let decision = self
-                .decide(entry, key.as_deref(), &from, &to, offered_tool)
-                .await;
-            plans.push(Planned {
-                entry,
-                key,
-                from,
-                to,
-                decision,
-            });
-        }
+        let mut plans = self
+            .plan_all(session_id, parsed, offered_tool, &mut done.lines)
+            .await;
+        self.keep_one_icon(session_id, &mut plans, offered_tool, &mut done.lines)
+            .await;
         let (direct, carded) = sort_plans(plans, &mut done.lines);
         let (direct_windows, direct): (Vec<_>, Vec<_>) =
             direct.into_iter().partition(|plan| is_window(plan.entry));
@@ -837,8 +838,11 @@ impl SettingsHost {
                 }
                 Err(refusal) => {
                     let names: Vec<String> = carded.iter().map(label_of).collect();
-                    done.lines
-                        .push(format!("Not applied ({}): {refusal}", names.join(", ")));
+                    done.lines.push(format!(
+                        "Not applied ({}): {refusal}{}",
+                        names.join(", "),
+                        self.where_changed(&carded)
+                    ));
                 }
             }
         }
@@ -853,15 +857,63 @@ impl SettingsHost {
         }
     }
 
+    /// Read each validated change's live value and decide its tier against it: every tier is
+    /// decided against the value read at the start of the call. A change whose value cannot be
+    /// read here answers with a line in `lines` and is not planned.
+    async fn plan_all(
+        &self,
+        session_id: &str,
+        parsed: Vec<Validated>,
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
+        lines: &mut Vec<String>,
+    ) -> Vec<Planned<'static>> {
+        let mut plans = Vec::with_capacity(parsed.len());
+        for Validated {
+            entry,
+            key,
+            value: to,
+            reset,
+        } in parsed
+        {
+            let from = match self.read(session_id, entry, key.as_deref()).await {
+                Ok(value) => value,
+                Err(_) if !self.stores.writes(&entry.store) => Value::Null,
+                Err(refusal) => {
+                    lines.push(format!("{}: {refusal}", entry.label));
+                    continue;
+                }
+            };
+            let decision = self
+                .decide(entry, key.as_deref(), &from, &to, offered_tool)
+                .await;
+            plans.push(Planned {
+                entry,
+                key,
+                from,
+                to,
+                decision,
+                reset,
+                because: None,
+            });
+        }
+        plans
+    }
+
     /// Validate every change of a call before anything applies: 1 to [`MAX_CHANGES`] of them,
-    /// each a known id (with a key for a keyed family), asked for once, with a value its entry
-    /// takes and its store can hold. `Err` is the whole answer, ending "nothing changed".
+    /// each a known id (with a key for a keyed family), asked for once, held where this host
+    /// runs, with a value its entry takes and its store can hold. A value is taken in any
+    /// spelling the search, describe and refusal lines show (`"off"`, `"Automatic"`,
+    /// `"$200"`) and kept in its canonical form from here on. `Err` is the whole answer, ending
+    /// "Nothing changed."
     fn validate(&self, changes: &[ChangeAsked]) -> Result<Vec<Validated>, String> {
         if changes.is_empty() || changes.len() > MAX_CHANGES {
             return Err(format!("Send 1 to {MAX_CHANGES} changes; nothing changed."));
         }
         let mut seen = BTreeSet::new();
         let mut parsed = Vec::with_capacity(changes.len());
+        // A served daemon answers a setting only the desktop app holds before its value is
+        // judged: no value would make it apply here (SV-2).
+        let mut desktop_only = Vec::new();
         for change in changes {
             let (entry, key) = self
                 .address(&change.id)
@@ -873,8 +925,31 @@ impl SettingsHost {
             if !seen.insert(address.clone()) {
                 return Err(format!("{address} is asked for twice; nothing changed."));
             }
+            if self.desktop_app_only(entry) {
+                desktop_only.push(format!("{}: {DESKTOP_APP_CHANGE}", entry.label));
+                continue;
+            }
+            let mut value = match &entry.value_type {
+                Some(value_type) => value_type.normalize(&change.value),
+                None => change.value.clone(),
+            };
+            // `null` for a `config.yaml` setting that takes no `null` of its own is a reset: the
+            // key is removed and the setting follows its default.
+            let reset = value.is_null()
+                && matches!(entry.store, Store::Config { .. })
+                && entry
+                    .value_type
+                    .as_ref()
+                    .is_some_and(|value_type| !value_type.accepts(&Value::Null))
+                && entry
+                    .default
+                    .as_ref()
+                    .is_some_and(|default| !default.is_null());
+            if reset {
+                value = entry.default.clone().unwrap_or(Value::Null);
+            }
             if let Some(value_type) = &entry.value_type {
-                if !value_type.accepts(&change.value) {
+                if !value_type.accepts(&value) {
                     let takes = values_text(entry)
                         .map(|values| format!(" It takes {values}."))
                         .unwrap_or_default();
@@ -884,12 +959,111 @@ impl SettingsHost {
                     ));
                 }
             }
-            if let Some(refusal) = appliers::store_refusal(entry, &change.value) {
+            if let Some(refusal) = appliers::store_refusal(entry, &value) {
                 return Err(format!("{refusal} Nothing changed."));
             }
-            parsed.push((entry, key, change.value.clone()));
+            parsed.push(Validated {
+                entry,
+                key,
+                value,
+                reset,
+            });
+        }
+        if !desktop_only.is_empty() {
+            desktop_only.push("Nothing changed.".into());
+            return Err(desktop_only.join("\n"));
         }
         Ok(parsed)
+    }
+
+    /// " The person can change it in Settings > Chat > Approvals.": where the settings of a card
+    /// that did not apply are changed by hand, so a reply after a Deny names a place that exists
+    /// (S5-4) rather than one the model guesses.
+    fn where_changed(&self, plans: &[Planned<'_>]) -> String {
+        let mut places: Vec<&str> = Vec::new();
+        for plan in plans {
+            if let Some(place) = self.registry.place_of(plan.entry) {
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            }
+        }
+        match places.as_slice() {
+            [] => String::new(),
+            [place] => format!(
+                " The person can change {} in {place}.",
+                if plans.len() == 1 { "it" } else { "them" }
+            ),
+            [rest @ .., last] => format!(
+                " The person can change them in {} and {last}.",
+                rest.join(", ")
+            ),
+        }
+    }
+
+    /// Whether `entry` is held only by the desktop app while this host is a served daemon: its
+    /// windows are browser pages, which neither show nor hold it.
+    fn desktop_app_only(&self, entry: &Entry) -> bool {
+        self.served
+            && matches!(entry.store, Store::AppWindow { .. } | Store::Main { .. })
+            && !entry.surfaces.contains(&Surface::Served)
+    }
+
+    /// One of the menu bar icon and the Dock icon stays on, or the app has no visible handle
+    /// (SL-4). A call that hides one while the other is off turns the other back on in the same
+    /// delivery, so the result and the history name both values; a call that hides both is
+    /// answered with a line and neither moves. The renderer keeps the same rule as a backstop
+    /// (`menuBarDock.ts`).
+    async fn keep_one_icon<'r>(
+        &self,
+        session_id: &str,
+        plans: &mut Vec<Planned<'r>>,
+        offered_tool: &(dyn Fn(&str) -> bool + Sync),
+        lines: &mut Vec<String>,
+    ) {
+        let hides = |plans: &[Planned<'_>], id: &str| {
+            plans.iter().any(|plan| {
+                plan.entry.id == id
+                    && plan.to == Value::Bool(false)
+                    && plan.from != Value::Bool(false)
+                    && hiding_needs_the_other(id)
+            })
+        };
+        let names = |plans: &[Planned<'_>], id: &str| plans.iter().any(|plan| plan.entry.id == id);
+        if names(plans, MENU_BAR_ICON)
+            && names(plans, DOCK_ICON)
+            && plans
+                .iter()
+                .filter(|plan| plan.entry.id == MENU_BAR_ICON || plan.entry.id == DOCK_ICON)
+                .all(|plan| plan.to == Value::Bool(false))
+        {
+            plans.retain(|plan| plan.entry.id != MENU_BAR_ICON && plan.entry.id != DOCK_ICON);
+            lines.push(format!("{BOTH_ICONS_OFF} Nothing changed for either."));
+            return;
+        }
+        for (hidden, other) in [(DOCK_ICON, MENU_BAR_ICON), (MENU_BAR_ICON, DOCK_ICON)] {
+            if !hides(plans, hidden) || names(plans, other) {
+                continue;
+            }
+            let Some(entry) = self.registry.entry(other) else {
+                continue;
+            };
+            // Only a value a window reported decides; without one the renderer's rule stands.
+            if self.read(session_id, entry, None).await != Ok(Value::Bool(false)) {
+                continue;
+            }
+            let (from, to) = (Value::Bool(false), Value::Bool(true));
+            let decision = self.decide(entry, None, &from, &to, offered_tool).await;
+            plans.push(Planned {
+                entry,
+                key: None,
+                from,
+                to,
+                decision,
+                reset: false,
+                because: Some(ONE_ICON_STAYS_ON),
+            });
+        }
     }
 
     /// Apply `plans` with one standing, recording each applied change and each refusal in
@@ -1139,7 +1313,23 @@ impl SettingsHost {
             from: live,
             to: original.before.clone(),
             decision,
+            reset: false,
+            because: None,
         };
+        // An Undo that would leave both the menu bar icon and the Dock icon off is refused:
+        // the renderer would turn the other back on behind the journal's back (SL-4).
+        if plan.to == Value::Bool(false) && hiding_needs_the_other(&entry.id) {
+            let other = if entry.id == DOCK_ICON {
+                MENU_BAR_ICON
+            } else {
+                DOCK_ICON
+            };
+            if let Some(other) = self.registry.entry(other) {
+                if self.read(session_id, other, None).await == Ok(Value::Bool(false)) {
+                    return Err(format!("{BOTH_ICONS_OFF} Nothing changed."));
+                }
+            }
+        }
         let (standing, approved) = self.undo_standing(session_id, &plan, by, cancel).await?;
         let (row, before, after, new_id) = if is_window(entry) {
             let (before, after, new_id) = self
@@ -1412,16 +1602,34 @@ fn applied_line(plan: &Planned<'_>, journal: &JournalEntry) -> String {
             shown_text(plan.entry, &journal.after)
         )
     };
+    let because = plan
+        .because
+        .map(|because| format!(" ({because})"))
+        .unwrap_or_default();
     format!(
-        "Applied: {}: {what}, {}. Change id {}.",
+        "Applied: {}: {what}{because}, applies {}. Change id {}.",
         label_of(plan),
-        applies_phrase(plan.entry),
+        plan.entry
+            .effect_of(&journal.before, &journal.after)
+            .phrase(),
         journal.change_id
     )
 }
 
-fn applies_phrase(entry: &Entry) -> String {
-    format!("applies {}", entry.effect.phrase())
+/// The menu bar icon and the Dock icon, one of which stays on (SL-4).
+const MENU_BAR_ICON: &str = "general.menu_bar_icon";
+const DOCK_ICON: &str = "general.dock_icon";
+/// Why a call that hid one icon turned the other back on.
+const ONE_ICON_STAYS_ON: &str = "turned back on: one of Show in menu bar and Show in Dock stays on";
+/// The answer to a change that would leave both icons off.
+const BOTH_ICONS_OFF: &str =
+    "Show in menu bar and Show in Dock can't both be off: one of them stays on.";
+
+/// Whether hiding the icon `id` turns the other one back on when it is off: hiding the Dock
+/// icon always does, and hiding the menu bar icon does on macOS, where the Dock icon exists
+/// (the renderer's `menuBarDock.ts` rule).
+fn hiding_needs_the_other(id: &str) -> bool {
+    id == DOCK_ICON || (id == MENU_BAR_ICON && cfg!(target_os = "macos"))
 }
 
 /// The approval mode a plan moves to, when it is the approval mode.

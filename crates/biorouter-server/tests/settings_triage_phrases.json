@@ -35,7 +35,7 @@
     "privacy.tiers": true,
     "privacy.mixing": "standard",
     "terminal.theme": "ansi",
-    "terminal.tool_output": 0.5,
+    "terminal.tool_output": 0.0,
     "terminal.debug": false,
     "advanced.self_critique": false,
     "advanced.loop_safety_trace": true,
@@ -999,7 +999,7 @@
             {
               "id": "terminal.tool_output",
               "range": {
-                "min_exclusive": 0.5,
+                "min_exclusive": 0.0,
                 "max": 1.0
               },
               "tier": "direct"
