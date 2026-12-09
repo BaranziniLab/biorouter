@@ -136,7 +136,7 @@ export default function SettingsView({
   };
 
   // Scroll a deep-linked section into view and highlight its first row (the control the link
-  // names: Approval mode, Tool call details, Privacy tiers, Version). Sections such as Privacy
+  // names: Approval mode, Open links in, Privacy tiers, Version). Sections such as Privacy
   // and Usage load asynchronously, so the element is looked for on each frame for a short while.
   // A section that holds no row (a card, a list of its own) is washed whole.
   useEffect(() => {

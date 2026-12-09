@@ -6,13 +6,13 @@
 
 This page is written by `ui/desktop/scripts/generate-settings-registry.mjs` from `crates/biorouter/src/settings/registry.json`, and `npm run check:settings-registry` fails when it is stale. To add or change a setting, edit the registry and run `npm run settings-registry` in `ui/desktop`. The daemon's census tests require every configuration key the code reads to be listed in the registry or left out on purpose with a reason.
 
-A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md). The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
+A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md); [changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md) explains what each kind of change needs and when it applies. The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.
 
 ## Contents
 
 - [Appearance](#appearance) (3): theme, palette, text size
 - [Layout](#layout) (6): sidebar, chat list, summary panel
-- [Display](#display) (4): links, spellcheck, costs
+- [Display](#display) (3): links, spellcheck, costs
 - [General](#general) (9): menu bar, Dock, sleep, tabs
 - [Approvals](#approvals) (9): mode, tool permissions, turn limits
 - [Safety](#safety) (43): guardrails, stop rules
@@ -57,7 +57,6 @@ Area `display`: links, spellcheck, costs.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `display.tool_call_details` | **Tool call details**. Whether tool calls in a chat show expanded or collapsed. Settings > Chat > Display. | `detailed`, `concise` | `concise` | the app's `response_style` | C | not settable yet |
 | `display.open_links_in` | **Open links in**. Where a link in a chat opens. Settings > Chat > Display. | `biorouter`, `default` | `biorouter` | the app's `biorouter:open-links-in` | V | direct |
 | `display.spellcheck` | **Spellcheck**. Underline misspelled words while typing. Settings > Chat > Display. | `true`, `false` | on | `settings.json` (`spellcheckEnabled`) | C | direct |
 | `display.show_costs` | **Show costs**. Show what each chat has cost under its composer. Settings > App > General. | `true`, `false` | on | the app's `show_pricing` | C | direct |
@@ -414,3 +413,4 @@ Area `elsewhere`: owned by other tools.
 - [Configuration file reference](config-file-reference.md): the `config.yaml` file most of these settings are stored in.
 - [Environment variables](environment-variables.md): the variables that override a setting for one run, and the ones a chat can never set.
 - [Managed policy](../security/managed-policy.md): what an administrator can lock, which no chat can change.
+- [Changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md): asking a chat to change a setting, its card, and Undo.

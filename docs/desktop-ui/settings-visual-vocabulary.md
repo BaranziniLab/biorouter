@@ -274,7 +274,8 @@ control in Settings that could not be read in dark mode. `MODAL_SIZE` from
 > in a `className` override at the call site."
 
 The two inlined radio constructions that used to live in the Mode and Response styles rows
-are gone with the rows: Approval mode is a select and Tool call details a segmented control.
+are gone with the rows: Approval mode is a select. Response styles became Tool call details, a
+segmented control, which was removed in December 2026 because the transcript no longer read it.
 
 ### 9. When the words are load-bearing, change the shape only
 
@@ -410,7 +411,7 @@ paragraph in a row).
 | Job | Control | Never |
 |---|---|---|
 | On or off, applies now | `Switch`, trailing edge, named by the row label | a checkbox, a two-option segmented control |
-| One of 2 to 4 short options | `SegmentedControl` (Theme, Color palette, Text size, Tool call details) | radio rows on a page, toggle-button strips, native radios |
+| One of 2 to 4 short options | `SegmentedControl` (Theme, Color palette, Text size) | radio rows on a page, toggle-button strips, native radios |
 | One of 4 or more, or options that need a line each | `SettingSelect` (Approval mode, tool rules) | radio rows with paragraphs |
 | Pick several | `Checkbox` on the left of its label, inside a dialog (Reset data) | checkboxes on the page |
 | A number | `Input type="number"`, `w-20` | a disclosure hiding one field |

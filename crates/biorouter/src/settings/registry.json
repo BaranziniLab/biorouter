@@ -285,26 +285,6 @@
       "place": "Home's usage card"
     },
     {
-      "id": "display.tool_call_details",
-      "area": "display",
-      "label": "Tool call details",
-      "help": "Whether tool calls in a chat show expanded or collapsed.",
-      "words": ["tool details", "expand tool calls", "collapse tool calls", "verbose tools", "concise"],
-      "type": {
-        "kind": "enum",
-        "values": [{"value": "detailed", "label": "Expanded"}, {"value": "concise", "label": "Collapsed"}]
-      },
-      "default": "concise",
-      "store": {"kind": "app_window", "key": "response_style", "group": "tool_call_details"},
-      "scope": "app_window",
-      "effect": "now",
-      "class": "C",
-      "rule": {"kind": "direct"},
-      "surfaces": ["desktop", "served"],
-      "ui": {"section": "display"},
-      "held": "No reader shows an effect yet; held until live check SL-1 shows one."
-    },
-    {
       "id": "display.open_links_in",
       "area": "display",
       "label": "Open links in",

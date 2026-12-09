@@ -89,7 +89,6 @@ describe('every_app_window_and_main_setting_has_an_applier (census 14)', () => {
       const applier = APPLIERS[id as keyof typeof APPLIERS];
       expect(Boolean(applier.refusal), id).toBe(spec.refuse !== undefined);
     }
-    expect(APPLIERS['display.tool_call_details'].refusal).toBeTruthy();
     expect(APPLIERS['general.external_server_secret'].refusal).toBeTruthy();
   });
 });
@@ -207,14 +206,10 @@ describe('applyWindowDeltas', () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 
-  it('answers refused when the owner is not in this window, and for a held entry', async () => {
+  it('answers refused when the owner is not in this window', async () => {
     const theme = delta('appearance.theme', 'dark');
-    const held = delta('display.tool_call_details', 'detailed');
-    const { answers } = await apply([theme, held]);
-    expect(answers.skipped).toEqual([
-      { changeId: held.changeId, reason: 'refused' },
-      { changeId: theme.changeId, reason: 'refused' },
-    ]);
+    const { answers } = await apply([theme]);
+    expect(answers.skipped).toEqual([{ changeId: theme.changeId, reason: 'refused' }]);
   });
 
   it('answers unmoved when the write did not take', async () => {

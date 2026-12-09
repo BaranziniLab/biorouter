@@ -168,7 +168,6 @@ export const SETTING_IDS = [
   'layout.chat_list_sort',
   'layout.summary_panel',
   'layout.home_usage_range',
-  'display.tool_call_details',
   'display.open_links_in',
   'display.spellcheck',
   'display.show_costs',
@@ -530,19 +529,6 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
       group: 'home_usage_range',
     },
     surfaces: ['desktop', 'served'],
-  },
-  'display.tool_call_details': {
-    area: 'display',
-    label: 'Tool call details',
-    class: 'C',
-    store: {
-      kind: 'app_window',
-      key: 'response_style',
-      group: 'tool_call_details',
-    },
-    surfaces: ['desktop', 'served'],
-    section: 'display',
-    held: true,
   },
   'display.open_links_in': {
     area: 'display',
@@ -3330,7 +3316,6 @@ export type AppWindowSettingId =
   | 'layout.chat_list_sort'
   | 'layout.summary_panel'
   | 'layout.home_usage_range'
-  | 'display.tool_call_details'
   | 'display.open_links_in'
   | 'display.show_costs'
   | 'dictation.microphone'
@@ -3447,15 +3432,6 @@ export const WINDOW_SETTINGS: Readonly<
     },
     scope: 'app_window',
     reportable: true,
-  },
-  'display.tool_call_details': {
-    type: {
-      kind: 'enum',
-      values: ['detailed', 'concise'],
-    },
-    scope: 'app_window',
-    refuse: 'held',
-    reportable: false,
   },
   'display.open_links_in': {
     type: {
