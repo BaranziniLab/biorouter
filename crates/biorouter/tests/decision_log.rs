@@ -616,6 +616,19 @@ async fn a_malformed_system_one_answer_is_counted_in_usage() {
         "a decision's usage is not activity (R-30)"
     );
     pool.close().await;
+    drop_mock_server(server).await;
+}
+
+/// Drop `server` where tokio's cooperative budget cannot stop it.
+///
+/// wiremock's `MockServer` checks its expectations when dropped (the `expect(1)`
+/// above included), inside `futures::executor::block_on`, which takes tokio
+/// `RwLock` reads. Dropped in a poll that has spent tokio's per-poll budget, as
+/// closing a pool just before can, each read answers `Pending` and wakes itself,
+/// and the nested executor polls it again forever. Unconstrained, the reads go
+/// through and a missed expectation still fails the test.
+async fn drop_mock_server(server: MockServer) {
+    tokio::task::coop::unconstrained(async move { drop(server) }).await;
 }
 
 /// How [`Billed`] answers. Each is billed 42 input and 1 output token.
