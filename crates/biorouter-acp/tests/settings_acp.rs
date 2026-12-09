@@ -82,6 +82,16 @@ async fn settings_chat() -> SettingsChat {
 
 /// One `settings__change set`, dispatched in `chat`: the answer's text.
 async fn set(chat: &SettingsChat, id: &str, value: Value) -> String {
+    call(
+        chat,
+        CHANGE_TOOL,
+        json!({"action": "set", "params": {"changes": [{"id": id, "value": value}]}}),
+    )
+    .await
+}
+
+/// One settings tool call, dispatched in `chat`: the answer's text.
+async fn call(chat: &SettingsChat, tool: &str, arguments: Value) -> String {
     let call = chat
         .manager
         .dispatch_tool_call(
@@ -89,11 +99,8 @@ async fn set(chat: &SettingsChat, id: &str, value: Value) -> String {
             CallToolRequestParams {
                 meta: None,
                 task: None,
-                name: CHANGE_TOOL.into(),
-                arguments:
-                    json!({"action": "set", "params": {"changes": [{"id": id, "value": value}]}})
-                        .as_object()
-                        .cloned(),
+                name: tool.to_string().into(),
+                arguments: arguments.as_object().cloned(),
             },
             CallCapability::public_enforced(),
             CancellationToken::new(),
@@ -179,6 +186,37 @@ fn an_acp_chat_changes_cosmetic_settings_and_tightens_but_takes_no_card() {
             let answer = set(&changing, "approvals.max_turns", json!(40)).await;
             assert!(answer.contains(ACP_REFUSAL), "{answer}");
             assert_eq!(config.get_param::<u64>("BIOROUTER_MAX_TURNS").unwrap(), 10);
+
+            // A capability switched off for new chats is a tightening and applies; on again is
+            // refused, and a read says which way a change can go here (L6).
+            let answer = set(&changing, "capabilities.memory", json!(false)).await;
+            assert!(!answer.contains(ACP_REFUSAL), "{answer}");
+            assert!(answer.contains("Memory"), "{answer}");
+            let answer = set(&changing, "capabilities.memory", json!(true)).await;
+            assert!(answer.contains(ACP_REFUSAL), "{answer}");
+            let read = call(
+                &changing,
+                READ_TOOL,
+                json!({"action": "describe", "params": {"id": "capabilities.memory"}}),
+            )
+            .await;
+            assert!(
+                read.contains(
+                    "Change: off is direct; the other way only in the Biorouter app or a desktop \
+                     chat; new chats."
+                ),
+                "{read}"
+            );
+            let read = call(
+                &changing,
+                READ_TOOL,
+                json!({"action": "describe", "params": {"id": "approvals.mode"}}),
+            )
+            .await;
+            assert!(
+                read.contains("the other way only in the Biorouter app or a desktop chat"),
+                "{read}"
+            );
 
             // Every card tier is refused before any card: the approval mode, and the privacy
             // switch that also needs the computer's sign-in (whose record this host does not

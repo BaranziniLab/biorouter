@@ -88,16 +88,33 @@ fn fields<'b, 'a: 'b>(row: &'b Row<'a>) -> Vec<(&'b str, Weight)> {
 /// Search the registry. `tool_names` are the calling chat's tools, which a keyed family's
 /// keys come from.
 pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) -> SearchResult<'a> {
+    search_in(registry, query, tool_names, None)
+}
+
+/// [`search`] within one area, when `area` names one: `describe {area, query}` asks both.
+pub fn search_in<'a>(
+    registry: &'a Registry,
+    query: &str,
+    tool_names: &[String],
+    area: Option<Area>,
+) -> SearchResult<'a> {
+    let within = |entry: &&Entry| area.is_none_or(|area| entry.area == area);
     let mut rows: Vec<Row<'a>> = registry
         .settings
         .iter()
+        .filter(within)
         .map(|entry| Row {
             entry,
             key: None,
             area: entry.area.as_str(),
         })
         .collect();
-    for entry in registry.settings.iter().filter(|entry| entry.is_keyed()) {
+    for entry in registry
+        .settings
+        .iter()
+        .filter(within)
+        .filter(|entry| entry.is_keyed())
+    {
         for tool in tool_names {
             rows.push(Row {
                 entry,
@@ -109,7 +126,7 @@ pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) ->
 
     let ranked = rank(query, NOISE, rows.iter(), fields);
     let terms = ranked.terms.clone();
-    let mut hits: Vec<Hit<'a>> = Vec::new();
+    let mut found: Vec<Hit<'a>> = Vec::new();
     for hit in ranked.hits {
         let row = hit.entry;
         // A keyed row counts only when its key matched; otherwise the family row stands.
@@ -128,26 +145,72 @@ pub fn search<'a>(registry: &'a Registry, query: &str, tool_names: &[String]) ->
             key: row.key.clone(),
             value: named_value(row.entry, &terms, query),
         };
-        if hits
+        if found
             .iter()
             .any(|existing| existing.address() == candidate.address())
         {
             continue;
         }
-        hits.push(candidate);
-        if hits.len() == MAX_HITS {
-            break;
-        }
+        found.push(candidate);
     }
+    lift(&mut found, names_this_chat(query));
+    found.truncate(MAX_HITS);
+    let hits = found;
 
-    let closest_areas = if hits.is_empty() {
-        closest_areas(registry, query)
-    } else {
-        Vec::new()
+    let closest_areas = match (hits.is_empty(), area) {
+        (false, _) => Vec::new(),
+        (true, Some(area)) => vec![area],
+        (true, None) => closest_areas(registry, query),
     };
     SearchResult {
         hits,
         closest_areas,
+    }
+}
+
+/// Does the query name the chat it is asked in ("this chat", "this conversation", "the current
+/// chat")? `this` is a filler word to the ranker, so the ranker cannot tell.
+fn names_this_chat(query: &str) -> bool {
+    let words = split_words(query);
+    words.windows(2).any(|pair| {
+        matches!(pair[0].as_str(), "this" | "current")
+            && matches!(pair[1].as_str(), "chat" | "conversation")
+    })
+}
+
+/// This chat's own settings and the default every chat starts from (preview 5, E06). A test
+/// holds the list to the registry, with the `this_chat` entries that have no default of their
+/// own, so a new `this_chat` entry is a decision.
+pub(crate) const CHAT_DEFAULTS: &[(&str, &str)] = &[
+    ("this_chat.auto_compaction", "contexts.auto_compaction"),
+    ("this_chat.usage_limit", "usage.chat_default_limit"),
+];
+
+/// The scope tiebreak (preview 5, E06): where a search finds both this chat's own value and the
+/// default every chat starts from, the default ranks first unless the query names this chat,
+/// and this chat's value ranks first when it does. "Compact chats automatically when they are
+/// 70% full" wrote this chat's auto-compaction. The one that ranked lower moves just above the
+/// other; nothing is removed.
+fn lift(found: &mut Vec<Hit<'_>>, names_this_chat: bool) {
+    let at = |found: &[Hit<'_>], id: &str| {
+        found
+            .iter()
+            .position(|hit| hit.key.is_none() && hit.entry.id == id)
+    };
+    for (chat, default) in CHAT_DEFAULTS {
+        let (first, second) = if names_this_chat {
+            (*chat, *default)
+        } else {
+            (*default, *chat)
+        };
+        if let (Some(ahead), Some(behind)) =
+            (at(found.as_slice(), second), at(found.as_slice(), first))
+        {
+            if behind > ahead {
+                let lifted = found.remove(behind);
+                found.insert(ahead, lifted);
+            }
+        }
     }
 }
 

@@ -3560,7 +3560,7 @@ fn format_logging_notification(
                         let min_priority = config
                             .get_param::<f32>("BIOROUTER_CLI_MIN_PRIORITY")
                             .ok()
-                            .unwrap_or(0.5);
+                            .unwrap_or(output::DEFAULT_CLI_MIN_PRIORITY);
 
                         if min_priority > 0.1 && !debug {
                             if let Some(response_content) = msg.strip_prefix("Responded: ") {

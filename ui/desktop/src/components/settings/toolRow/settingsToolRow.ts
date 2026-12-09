@@ -1,18 +1,25 @@
 /**
- * The data a `settings__change` tool row draws its buttons from (agent-settings S5): the
- * user-audience content item the settings host attaches to its own result, never text the model
- * wrote. No provider format sends that item to a model. Undo posts the change id it carries to
+ * The data a settings tool row draws its buttons from (agent-settings S5): the user-audience
+ * content item the settings host attaches to its own result, never text the model wrote. No
+ * provider format sends that item to a model. Undo posts the change id it carries to
  * `POST /sessions/{session}/settings/changes/{change}/undo`, which checks that the journal holds
  * the change and that this chat made it, so an item forged in another tool's output draws
- * nothing here (only `settings__change` rows read it) and, were it drawn, would post a change id
- * that fails that check.
+ * nothing here (only the settings tools' rows read it) and, were it drawn, would post a change
+ * id that fails that check. A `settings__read` row offers only Open in Settings, for a setting
+ * only the person changes; it never offers Undo.
  */
+import { modelsPageRedirect, resolveSettingsDeepLink } from '../settingsSections';
 
 /** The key the item's JSON is under (`TOOL_ROW_ITEM` in `settings_extension.rs`). */
 export const SETTINGS_TOOL_ROW_ITEM = 'settings_row';
 
-/** The tool whose rows read the item. */
+/** The tools whose rows read the item. */
 export const SETTINGS_CHANGE_TOOL = 'settings__change';
+export const SETTINGS_READ_TOOL = 'settings__read';
+
+function isSettingsTool(toolName: string): boolean {
+  return toolName === SETTINGS_CHANGE_TOOL || toolName === SETTINGS_READ_TOOL;
+}
 
 /** One change that applied. */
 export type SettingsRowChange = {
@@ -34,7 +41,16 @@ export type SettingsToolRow = {
 };
 
 const CHANGE_ID = /^c[0-9a-f]{32}$/;
-const SECTION = /^[a-z0-9_-]{1,64}$/;
+
+/**
+ * Whether `section` is a key Open in Settings can land on: one Settings resolves, or one the
+ * Settings route sends on to the Models page. The keys are the registry's `ui.section` values,
+ * camelCase among them (`appDangerZone`, `defaultModel`); a pattern of lowercase letters dropped
+ * those, and the row drew no button (preview 5).
+ */
+export function isSettingsRowSection(section: string): boolean {
+  return resolveSettingsDeepLink(section) !== null || modelsPageRedirect(section) !== null;
+}
 
 function recordOf(value: unknown): Record<string, unknown> | null {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -79,7 +95,7 @@ export function settingsRowOf(content: unknown): SettingsToolRow | null {
       label,
       before: bounded(change.before) ?? '',
       after: bounded(change.after) ?? '',
-      section: section && SECTION.test(section) ? section : null,
+      section: section && isSettingsRowSection(section) ? section : null,
     });
   }
   const sections: SettingsRowSection[] = [];
@@ -87,27 +103,34 @@ export function settingsRowOf(content: unknown): SettingsToolRow | null {
     const entry = recordOf(raw);
     const section = bounded(entry?.section, 64);
     const label = bounded(entry?.label);
-    if (section && label && SECTION.test(section)) sections.push({ label, section });
+    if (section && label && isSettingsRowSection(section)) sections.push({ label, section });
   }
   return { changes, sections };
 }
 
 /**
- * Whether `content` is a `settings__change` row's item, which the row's body leaves out (its
- * buttons say what it holds). Another tool's result is drawn as it is.
+ * Whether `content` is a settings tool row's item, which the row's body leaves out (its buttons
+ * say what it holds). Another tool's result is drawn as it is.
  */
 export function isSettingsRowItem(toolName: string, content: unknown): boolean {
-  return toolName === SETTINGS_CHANGE_TOOL && settingsRowOf(content) !== null;
+  return isSettingsTool(toolName) && settingsRowOf(content) !== null;
 }
 
-/** The row a `settings__change` call's results carry, or null. */
+/**
+ * The row a settings call's results carry, or null. A read changes nothing, so a read's row
+ * keeps only its sections: it can offer Open in Settings, never Undo.
+ */
 export function settingsToolRowFrom(
   toolName: string,
   results: readonly unknown[]
 ): SettingsToolRow | null {
-  if (toolName !== SETTINGS_CHANGE_TOOL) return null;
+  if (!isSettingsTool(toolName)) return null;
   for (const content of results) {
-    const row = settingsRowOf(content);
+    const parsed = settingsRowOf(content);
+    const row =
+      parsed && toolName === SETTINGS_READ_TOOL
+        ? { changes: [], sections: parsed.sections }
+        : parsed;
     if (row && (row.changes.length > 0 || row.sections.length > 0)) return row;
   }
   return null;

@@ -198,5 +198,29 @@
   {
     "phrase": "noise suppression",
     "in_top_3": "dictation.noise_reduction"
+  },
+  {
+    "phrase": "compact chats automatically when they are 70% full",
+    "in_top_3": "contexts.auto_compaction"
+  },
+  {
+    "phrase": "default compaction for every chat",
+    "in_top_3": "contexts.auto_compaction"
+  },
+  {
+    "phrase": "auto-compaction for this conversation",
+    "in_top_3": "this_chat.auto_compaction"
+  },
+  {
+    "phrase": "turn off compaction in the current chat",
+    "in_top_3": "this_chat.auto_compaction"
+  },
+  {
+    "phrase": "quiet mode, please",
+    "in_top_3": "terminal.tool_output"
+  },
+  {
+    "phrase": "show the model's thinking",
+    "in_top_3": "terminal.show_thinking"
   }
 ]

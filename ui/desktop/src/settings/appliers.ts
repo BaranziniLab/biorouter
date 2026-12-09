@@ -454,6 +454,11 @@ export async function applyWindowDeltas(
         // Already so: say it, so the daemon is not left waiting. A window that applied it (when
         // another window's write is why this one already holds it) still answers for it.
         answers.skipped.push({ changeId, reason: 'already' });
+        // A main-owned value is one for every window: when it is already so here, another
+        // window's write through main is usually why, and this window's open Settings rows
+        // still show what they read before it. They re-read, as for a change this window made
+        // (preview 5, p5-fixcheck F2: a second Undo left window 2's menu bar switch stale).
+        if (SETTINGS_REGISTRY[id].store.kind === 'main') moved.push(id);
       } else if ('expectedBefore' in delta && !sameValue(before, delta.expectedBefore)) {
         answers.skipped.push({ changeId, reason: 'moved', now: before });
       } else {

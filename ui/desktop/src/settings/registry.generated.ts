@@ -1564,7 +1564,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'contexts.auto_compaction': {
     area: 'contexts',
-    label: 'Default auto-compaction',
+    label: 'Default auto-compaction for all chats',
     class: 'V',
     store: {
       kind: 'config',
@@ -1980,7 +1980,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'terminal.thinking_messages': {
     area: 'terminal',
-    label: 'Thinking messages',
+    label: 'Waiting messages',
     class: 'C',
     store: {
       kind: 'config',
@@ -2809,7 +2809,7 @@ export const SETTINGS_REGISTRY: Readonly<Record<SettingId, SettingEntry>> = {
   },
   'advanced.tool_response_streaming': {
     area: 'advanced',
-    label: 'Stream tool output',
+    label: 'Stream tool output live',
     class: 'V',
     store: {
       kind: 'config',

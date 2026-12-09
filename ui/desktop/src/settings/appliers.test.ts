@@ -206,6 +206,37 @@ describe('applyWindowDeltas', () => {
     expect(report).toHaveBeenCalledTimes(1);
   });
 
+  it("re-reads this window's rows for a main-owned value another window already wrote", async () => {
+    // Window 1 wrote the menu bar through main; this window answers `already`, and its open
+    // Settings > App switch re-reads rather than keep what it read before (preview 5, F2).
+    vi.stubGlobal('electron', { getMenuBarIconState: async () => false });
+    const announced: SettingChangedDetail[] = [];
+    const listener = (event: Event) =>
+      announced.push((event as CustomEvent<SettingChangedDetail>).detail);
+    window.addEventListener(SETTING_CHANGED_EVENT, listener);
+    const menuBar = delta('general.menu_bar_icon', false);
+    const { answers } = await apply([menuBar]);
+    window.removeEventListener(SETTING_CHANGED_EVENT, listener);
+    vi.unstubAllGlobals();
+    expect(answers).toEqual({
+      applied: [],
+      skipped: [{ changeId: menuBar.changeId, reason: 'already' }],
+    });
+    expect(announced.map((detail) => detail.ids)).toEqual([['general.menu_bar_icon']]);
+  });
+
+  it('announces nothing for a value this window alone already holds', async () => {
+    const owner = appearanceOwner();
+    owner.state['appearance.theme'] = 'dark';
+    const announced: SettingChangedDetail[] = [];
+    const listener = (event: Event) =>
+      announced.push((event as CustomEvent<SettingChangedDetail>).detail);
+    window.addEventListener(SETTING_CHANGED_EVENT, listener);
+    await apply([delta('appearance.theme', 'dark')]);
+    window.removeEventListener(SETTING_CHANGED_EVENT, listener);
+    expect(announced).toEqual([]);
+  });
+
   it('answers refused when the owner is not in this window', async () => {
     const theme = delta('appearance.theme', 'dark');
     const { answers } = await apply([theme]);

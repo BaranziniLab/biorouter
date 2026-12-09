@@ -100,6 +100,12 @@ describe('a settings__change row', () => {
     expect(screen.queryByRole('button', { name: SETTINGS_ROW_COPY.open })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Undo/ })).toBeNull();
   });
+
+  it('offers only Open in Settings on a settings__read row (L4)', () => {
+    renderRow('settings__read');
+    expect(openButton()).toBeTruthy();
+    expect(undoButton()).toBeNull();
+  });
 });
 
 /**

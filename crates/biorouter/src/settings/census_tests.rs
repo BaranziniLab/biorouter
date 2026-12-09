@@ -2555,6 +2555,15 @@ fn spellings_named_by(value_type: &ValueType, text: &str) -> Vec<Value> {
         ValueType::Enum { .. } | ValueType::Bool { .. } => words(text),
         ValueType::Keyed { .. } => words(text.strip_prefix("per key: ").unwrap_or(text)),
         ValueType::Int { .. } | ValueType::Number { .. } | ValueType::Percent { .. } => {
+            // Which way the range runs is said last, and names no value.
+            let text = match value_type {
+                ValueType::Number {
+                    note: Some(note), ..
+                } => text
+                    .strip_suffix(&format!(", {note}"))
+                    .expect("the note is said last"),
+                _ => text,
+            };
             let (range, zero) = match text.split_once(", 0 ") {
                 Some((range, meaning)) => (range, Some(meaning)),
                 None => (text, None),
@@ -2621,76 +2630,84 @@ fn every_value_the_values_text_names_is_accepted() {
     );
 }
 
-/// M1: a spelling names exactly the value its canonical form names, so the tier a change gets
-/// never depends on how the model spelled it. Each switch word, each choice's label and folded
-/// value, each number with its unit and each limit written as words is checked through
-/// `tier_for` against the canonical value.
-#[test]
-fn a_spelling_never_moves_a_tier() {
-    use super::policy::{test_support, tier_for};
+/// The spellings the search and describe lines and the refusals lead a model to send for
+/// `entry`, each with the canonical value it names: each switch word, each choice's label and
+/// folded value, each number with its unit and each limit written as words. The host's own
+/// test (`a_spelling_gets_the_tier_of_its_value`) sends each through a whole change.
+pub(crate) fn spelling_pairs(entry: &Entry) -> Vec<(Value, Value)> {
     use super::registry::switch_words;
-    let registry = registry();
-    let stores = test_support::everything();
-    let process = test_support::process(&stores);
+    let Some(value_type) = entry.value_type.as_ref() else {
+        return Vec::new();
+    };
+    match value_type {
+        ValueType::Bool { on, off } => {
+            let (on_words, off_words) = switch_words(on, off);
+            on_words
+                .into_iter()
+                .map(|word| (Value::String(word.to_uppercase()), Value::Bool(true)))
+                .chain(
+                    off_words
+                        .into_iter()
+                        .map(|word| (Value::String(word), Value::Bool(false))),
+                )
+                .collect()
+        }
+        ValueType::Enum { values } | ValueType::Keyed { values } => values
+            .iter()
+            .flat_map(|candidate| {
+                let canonical = Value::String(candidate.value.clone());
+                [
+                    (Value::String(candidate.label.clone()), canonical.clone()),
+                    (Value::String(candidate.value.to_uppercase()), canonical),
+                ]
+            })
+            .collect(),
+        ValueType::Int { unit, example, .. } => vec![(
+            Value::String(format!("{example} {unit}")),
+            Value::from(*example),
+        )],
+        ValueType::Number { unit, example, .. } => vec![(
+            Value::String(format!("{example} {unit}")),
+            serde_json::json!(example),
+        )],
+        ValueType::Percent { example, .. } => vec![(
+            Value::String(format!("{example}%")),
+            serde_json::json!(example),
+        )],
+        ValueType::Limit { .. } => vec![
+            (
+                Value::String("$200".into()),
+                serde_json::json!({"dollars": 200}),
+            ),
+            (
+                Value::String("200 USD".into()),
+                serde_json::json!({"dollars": 200}),
+            ),
+            (
+                Value::String("500,000 tokens".into()),
+                serde_json::json!({"tokens": 500000}),
+            ),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// M1: a spelling names exactly the value its canonical form names, so the value a change
+/// carries never depends on how the model spelled it. The tier half is the host's
+/// `a_spelling_gets_the_tier_of_its_value`, which sends each spelling through a whole change:
+/// asked here of `tier_for` with the value already folded, it could never fail.
+#[test]
+fn a_spelling_names_its_value() {
     let mut moved = Vec::new();
-    for entry in registry.settings.iter().filter(|entry| entry.is_settable()) {
+    for entry in registry()
+        .settings
+        .iter()
+        .filter(|entry| entry.is_settable())
+    {
         let Some(value_type) = entry.value_type.as_ref() else {
             continue;
         };
-        let key = matches!(value_type, ValueType::Keyed { .. }).then_some("developer__shell");
-        let pairs: Vec<(Value, Value)> = match value_type {
-            ValueType::Bool { on, off } => {
-                let (on_words, off_words) = switch_words(on, off);
-                on_words
-                    .into_iter()
-                    .map(|word| (Value::String(word.to_uppercase()), Value::Bool(true)))
-                    .chain(
-                        off_words
-                            .into_iter()
-                            .map(|word| (Value::String(word), Value::Bool(false))),
-                    )
-                    .collect()
-            }
-            ValueType::Enum { values } | ValueType::Keyed { values } => values
-                .iter()
-                .flat_map(|candidate| {
-                    let canonical = Value::String(candidate.value.clone());
-                    [
-                        (Value::String(candidate.label.clone()), canonical.clone()),
-                        (Value::String(candidate.value.to_uppercase()), canonical),
-                    ]
-                })
-                .collect(),
-            ValueType::Int { unit, example, .. } => vec![(
-                Value::String(format!("{example} {unit}")),
-                Value::from(*example),
-            )],
-            ValueType::Number { unit, example, .. } => vec![(
-                Value::String(format!("{example} {unit}")),
-                serde_json::json!(example),
-            )],
-            ValueType::Percent { example, .. } => vec![(
-                Value::String(format!("{example}%")),
-                serde_json::json!(example),
-            )],
-            ValueType::Limit { .. } => vec![
-                (
-                    Value::String("$200".into()),
-                    serde_json::json!({"dollars": 200}),
-                ),
-                (
-                    Value::String("200 USD".into()),
-                    serde_json::json!({"dollars": 200}),
-                ),
-                (
-                    Value::String("500,000 tokens".into()),
-                    serde_json::json!({"tokens": 500000}),
-                ),
-            ],
-            _ => Vec::new(),
-        };
-        let from = entry.default.clone().unwrap_or(Value::Null);
-        for (spelling, canonical) in pairs {
+        for (spelling, canonical) in spelling_pairs(entry) {
             let value = value_type.normalize(&spelling);
             let as_number = |value: &Value| value.as_f64();
             let same = value == canonical
@@ -2700,21 +2717,12 @@ fn a_spelling_never_moves_a_tier() {
                     "{}: {spelling} names {value}, not {canonical}",
                     entry.id
                 ));
-                continue;
-            }
-            let spelled = tier_for(registry, entry, key, &from, &value, &process).tier;
-            let written = tier_for(registry, entry, key, &from, &canonical, &process).tier;
-            if spelled != written {
-                moved.push(format!(
-                    "{}: {spelling} is {spelled:?} where {canonical} is {written:?}",
-                    entry.id
-                ));
             }
         }
     }
     assert!(
         moved.is_empty(),
-        "a spelling moves a value or a tier:\n{}",
+        "a spelling moves a value:\n{}",
         moved.join("\n")
     );
 }
