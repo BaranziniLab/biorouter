@@ -108,8 +108,9 @@ key) cannot be changed from a served page's chat; the answer says it is a deskto
 Ask in plain words; the agent turns them into the value the setting takes. `settings__read` lists
 each setting's values with its current value, and a refusal says which values are accepted.
 
-- A switch is on or off.
-- A choice takes one of the values or labels the setting lists.
+- A switch takes true or false.
+- A choice takes one of the values the setting lists, written exactly as listed (the value, not
+  the label Settings shows for it).
 - A number shows its range and unit; where 0 means no limit, the setting says so.
 - A spending limit is an amount in dollars or tokens; reading the setting shows the shape it takes.
 
