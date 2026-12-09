@@ -470,7 +470,6 @@ fn a_report_naming_what_a_window_may_not_report_is_refused() {
         "general.external_server_secret",
         "general.external_server_user_action",
         "general.external_server",
-        "display.tool_call_details",
         "this_chat.effort",
         "approvals.max_turns",
         "no.such_setting",

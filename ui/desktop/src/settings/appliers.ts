@@ -72,7 +72,6 @@ export interface Applier {
   refusal?: string;
 }
 
-const NOT_SETTABLE = 'This setting is not settable yet.';
 const PERSON_ONLY = 'Only the person changes this, in Settings.';
 
 const refused = (refusal: string): Applier => ({
@@ -146,7 +145,6 @@ export const APPLIERS: Record<WindowSettingId, Applier> = {
     read: () => homeUsageRangeStore.get(),
     write: (value) => homeUsageRangeStore.set(value as UsageRange),
   },
-  'display.tool_call_details': refused(NOT_SETTABLE),
   'display.open_links_in': {
     read: () => readLinkTarget(),
     write: (value) => writeLinkTarget(value === 'default' ? 'default' : 'biorouter'),

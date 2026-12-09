@@ -65,7 +65,6 @@ describe('the snapshot', () => {
       'general.external_server_url',
       'general.external_server_secret',
       'general.external_server_user_action',
-      'display.tool_call_details',
       'this_chat.effort',
     ]) {
       expect(reported, id).not.toContain(id);
