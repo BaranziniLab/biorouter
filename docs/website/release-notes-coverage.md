@@ -2,8 +2,9 @@
 
 > **What this is.** A table of every feature a user sees in the release notes from v1.75.2 to
 > v1.94.8, where the website documents it, and what the documentation sweep of 2026-12-04
-> changed.
-> **Status:** Current. Made on 2026-12-04 from the release notes v1.75.2 to v1.94.8.
+> changed, with rows added since for the features later releases ship and the site documents.
+> **Status:** Current. Made on 2026-12-04 from the release notes v1.75.2 to v1.94.8; the v1.95.0
+> rows were added on 2026-12-10.
 > **Audience:** maintainers and agents who edit the website documentation.
 
 Each row is one feature, grouped under the website page that documents it. **Where documented**
@@ -35,6 +36,7 @@ Source: [`pages/app.html`](pages/app.html).
 | Settings reset | v1.88.1 | `#app-settings` (after the list) | Added the **Reset data** dialog: its seven areas with counts, **Select all**, **Reset everything**, what Biorouter restores, what it keeps, and that a reset is refused while a chat or scheduled run is still running. |
 | Windows and macOS app behavior | v1.89.2, v1.94.6 | `#app-menus`, `#app-shortcuts` | Unchanged. Left out the startup freeze fix and the menu bar icon leaving windows in place, which ask nothing of the reader. |
 | Chat wording and naming | v1.86.1, v1.89.0, v1.89.1 | `#app-sidebar` | Added how a chat gets its name: **New chat** until the model names it from your first messages, settled after three messages, and a name set with **Rename** is never replaced. The page already said **Diverge**, and the app has no Branch label. |
+| Automatic skill updates | v1.95.0 | `#app-menus` | Updated for v1.95.0: the macOS **Biorouter** menu item is now **Check for Extension and Skill Updates**. How installed BAAM skills update themselves (from pinned, checksummed releases, never over a skill you edited, with a backup you can restore) is not on the site yet. |
 
 ## Command line
 
@@ -71,6 +73,8 @@ Source: [`pages/providers.html`](pages/providers.html).
 | Provider reliability and caching | v1.76.0, v1.85.4, v1.89.0, v1.89.1, v1.90.0, v1.91.0, v1.94.6 | `#providers-api` (Amazon Bedrock), `#providers-failures`, `#providers-request-log`; Configuration `#config-files` (Logs) | Added the 64,000 token output allowance and `BEDROCK_PROMPT_CACHING=false` for Bedrock and Versa API Bedrock, and a section on request logs: every request is logged, as metadata only. The notes said only failed requests are logged; the page follows the code. Added a section on failures: a failure a second try may fix, such as a server error or a dropped connection, is tried once more (`BIOROUTER_PROVIDER_ERROR_RETRIES`, 0 turns it off), text already received stays, and a rejected key is not tried again. An empty reply is asked for once more, and a second one ends the turn, with `biorouter run` exiting 70. The Logs row on Configuration now points to the request logs. Left out tool result filtering as internal. |
 | Model switching per chat | v1.76.0, v1.89.6, v1.90.4, v1.92.0, v1.94.0 | `#providers-switching`; The desktop app `#app-models` | Unchanged. |
 | Reasoning effort | v1.94.0, v1.94.5 | The desktop app `#app-chat` (the model chip); Command line `#cli-slash` (`/effort`) | Unchanged. The page names Quick, Normal and Deep and does not call the control a slider, which matches the current code. |
+| The Models page | v1.95.0 | `#providers-tabs`, `#providers-local`, `#providers-profiles`; Security `#vaulting-saved-keys`; Extensions `#extensions-built-in` (Dictionary); Subagents and orchestration `#orchestration-model`; The agent loop `#agentloop-delegation` | Updated for v1.95.0: the providers are under **Models › Chat models** in the sidebar, the local model list is **Downloaded models** at the end of its **Local** tab, a saved key is replaced there, **Suggest dictionary words from my chats** is in **Models › Speech models**, the default worker model is under **Models › In use**, and the button for a second account is **Add another account**, named for the provider. Not on the site yet: each row's **Check**, **Check all**, `biorouter models check`, and installing and signing in from the page or from a chat. Fourteen places on The desktop app, Command line, Configuration, Crew and Getting started still send you to the old place of the models in Settings, written with non-breaking spaces, which `modelsCopyGuard.test.ts` does not match. |
+| Codex model list, default and CLI update | v1.95.0 | `#providers-agents` | Updated for v1.95.0: the Codex default is `gpt-6.2-sol`. The picker reads every model the account offers from `codex` itself, then falls back to the list from the last sign-in and then to a built-in list read from `codex-cli` 0.174.0, and the **Update** button on the Codex row runs `codex update` once you approve it. The install step says the default was checked on `codex-cli` 0.174.0. Not on the site yet: the one-click sign-in terminal and sign-out for each Claude Code and Codex account, subagents on Claude Code or Codex getting Biorouter's tools, and that the Claude Code picker is read from `claude` itself. |
 
 ## Private and public
 
@@ -116,6 +120,7 @@ Source: [`pages/extensions.html`](pages/extensions.html).
 | BAAM extension installs | v1.85.0, v1.89.5, v1.94.5, v1.94.7, v1.94.8 | `#extensions-add` | Added renamed ids (`cdw`, `ucsfomop`, `spoke`, `gptr`) that keep their old names working, that a `.brxt` needs `uv` and installs the versions in its `uv.lock`, that a failed install puts the old version back, that an agent install works in that chat at once, and where each extension's credit shows. The configure example now uses `cdw`. Added removal in a terminal: `biorouter extension remove` with the name `biorouter extension list` shows, or the **Removal id** it prints for one installed under its older id, and `--purge` for the installed files. Added that an extension you install yourself is not added to a chat already open; turn it on in the **+** popover. |
 | Skills catalog and packages | v1.76.1, v1.86.0, v1.88.6, v1.89.0, v1.89.5, v1.89.8, v1.90.2, v1.94.5, v1.94.7 | `#skills`; `#extensions-add` (From BAAM, the search paragraph) | Added that search in **Browse marketplace** reads a skill query word by word, as it does for extensions (see the BAAM rows below). The single Knowledge context and skill credits are not named. |
 | Multi monitor screen capture | v1.86.0 | Not on the site: it is a detail of one Copilot tool, and the site does not list Copilot's tools one by one. | Left out. |
+| gptr is public | v1.95.0 | Extensions (Extension agents in the marketplace, a heading with no id) | Updated for v1.95.0: gptr's Privacy column reads **Public**, with a note to use a private model when the R session holds private data. The paragraph above the table names UCSF Clinical Data Warehouse and UCSF OMOP as the private extensions and says a public extension works with any model and can still handle private data in a private chat. Not on the site: that a chat that already used gptr stays private, and that v1.94.9 and earlier still treat gptr as private. |
 
 ## Workflows and scheduling
 
@@ -203,6 +208,7 @@ Source: [`pages/config.html`](pages/config.html).
 |---|---|---|---|
 | Lifecycle hooks | v1.85.0, v1.88.0 | `#config-hooks`, `#config-precedence` | Added a Hooks section: the `hooks` key, `matcher` and `input_matcher`, command and prompt hooks, exit codes and JSON answers, all thirteen events, and project hooks in `.biorouter/hooks.yaml`, which stay off until `allow_project_hooks: true` or `BIOROUTER_ALLOW_PROJECT_HOOKS=1`. Corrected the six events of the notes to thirteen. Added that hooks do not run in a chat connected to Crew, and that Crew refuses agent tasks and chat access when a managed policy adds hooks or turns project hooks on. |
 | Environment variables, config and paths | v1.85.3, v1.91.1, v1.94.0, v1.94.6 | `#config-file`, `#config-files`, `#config-env` | Added to the Chats row that only your account can open the `sessions` folder, that Biorouter will not open your chats when that folder or a database file in it is a link or belongs to another account, and to set `BIOROUTER_PATH_ROOT` rather than link the folder. The Logs row now points to the request logs, and `BIOROUTER_DONE_GATE_MAX_ITERATIONS`, how many times `biorouter run --require-file` sends the agent back (default 3), joins the variables table. That a blank `BIOROUTER_PATH_ROOT` is ignored is not stated. |
+| Environment-only settings read from `config.yaml` | v1.95.0 | `#config-precedence`, `#config-env`; Security `#vaulting-sandbox` | Updated for v1.95.0: in the table of variables that work only from the environment, `BIOROUTER_SUBAGENT_MAX_TURNS` and `BIOROUTER_SHELL_SANDBOX` are marked as also read from `config.yaml` after v1.94.9, with the variable still winning. Shell sandbox says the same of `BIOROUTER_SHELL_SANDBOX_NETWORK`, and that a stricter value in `config.yaml` applies to the next command while a looser one applies only after Biorouter restarts. The release notes count 27 such settings; the site marks these three. |
 
 ## Architecture
 
@@ -234,7 +240,8 @@ Source: [`landing/baam.html`](../../landing/baam.html), published as `https://bi
 ## Still left out
 
 Every feature the sweep's second round looked at is now documented at least in part. These parts
-of them are not.
+of them are not. The v1.95.0 rows at the end are features that release shipped and the site does
+not describe yet.
 
 | Feature | Release | What is left out | Why |
 |---|---|---|---|
@@ -260,6 +267,8 @@ of them are not.
 | `kb_delete_base` tool | v1.90.1 | The notes say the agent deletes only a base it created, and that a delete on a base open in another chat gives up after 45 seconds. | The agent may delete any base except Soul once you approve, and the page says so. The 45 seconds were not checked this round. |
 | Word by word skill and extension search | v1.90.4 | Search on the **Skills** page and in the composer's skill picker, and a skill bundle installing under its real name. | The Skills page's list also matches the start of a name as you type, so the page's rule for short words does not hold there. The bundle name was not checked this round. |
 | Subagent approvals reach a person | v1.89.0 | That a chat higher in the chain never answers for a rule that always asks. | Not checked in code this round. |
+| Settings from a chat | v1.95.0 | The **Settings** capability: a chat that reads and changes Biorouter's settings when you ask, the approval card for a change that loosens a protection, and the **Undo** and **Open in Settings** row for each change. | Not on the site yet. The built-in table on Extensions, which gives the defaults of v1.95.0, lists no Settings or Models capability. |
+| Local decision models on Llama Server | v1.95.0 | The Clef decision models on a second Llama Server, the memory fit the Models page and install cards state, and installing one from a chat. | Not on the site yet. The Decision models page still says Biorouter installs decision models only into an Ollama on this computer. |
 
 ## Related documentation
 
