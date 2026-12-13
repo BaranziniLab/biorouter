@@ -295,6 +295,12 @@ describe('codingAgentCatalogNote', () => {
     expect(codingAgentCatalogNote('Codex', { ...base, source: 'cached' })).toBeNull();
   });
 
+  it('reports a failed refresh even if the previous list is still cached', () => {
+    expect(
+      codingAgentCatalogNote('Codex', { ...base, source: 'cached', reason: 'did_not_answer' })
+    ).toContain('Codex did not list its models');
+  });
+
   it('says why a list is not the account’s own, in one line', () => {
     expect(
       codingAgentCatalogNote('Codex', { ...base, source: 'previous', reason: 'signed_out' })
