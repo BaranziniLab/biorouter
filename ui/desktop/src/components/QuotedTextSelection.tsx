@@ -1,20 +1,24 @@
 import {
-  previewSelectionFromMessage,
+  previewSelectionReport,
+  previewMenuPoint,
+  previewZoom,
+  type PreviewSelection,
   hasSelectedText,
-  type SelectedText,
 } from '../utils/previewTextSelection';
 import { useEffect, useRef, useState, type RefObject, type ReactElement } from 'react';
 import {
   ContextMenu,
   ContextMenuTrigger,
   ContextMenuContent,
+  ContextMenuLabel,
+  ContextMenuSeparator,
   ContextMenuItem,
 } from './ui/context-menu';
 import { sendQuotedText, type QuoteSource } from '../utils/quotedText';
 import { toastError } from '../toasts';
 import { selectionSort, sourceWithSort } from './tableSortSelection';
 
-export type SelectionSnapshot = { text: SelectedText; sort?: string };
+export type SelectionSnapshot = PreviewSelection & { sort?: string };
 
 export function textSelectedInside(root: HTMLElement | null): string {
   const selection = root?.ownerDocument.getSelection();
@@ -61,8 +65,8 @@ export function useTextSelection(
     };
     const receive = (event: MessageEvent) => {
       if (!root.current) return;
-      const text = previewSelectionFromMessage(root.current, event);
-      if (text !== null) setSelection({ key: sourceKey, text });
+      const report = previewSelectionReport(root.current, event);
+      if (report) setSelection({ key: sourceKey, ...report });
     };
     setSelection((previous) =>
       previous.key === sourceKey ? previous : { key: sourceKey, text: '' }
@@ -77,15 +81,24 @@ export function useTextSelection(
   return selection.key === sourceKey ? selection : { text: '' };
 }
 
+function selectionContext({ preview, menu, sort }: SelectionSnapshot, origin?: HTMLElement) {
+  if (!preview) return sort;
+  const zoom = origin && previewZoom(origin, preview, !!menu);
+  return zoom ? `Zoom ${zoom}%` : null;
+}
+
 export function attachSelectedText(
   source: QuoteSource,
-  { text, sort }: SelectionSnapshot,
+  selection: SelectionSnapshot,
   origin?: HTMLElement
 ): boolean {
   try {
-    if (origin && !origin.isConnected) throw new Error('Select text in the current chat.');
+    const context = selectionContext(selection, origin);
+    if ((origin && !origin.isConnected) || context === null)
+      throw new Error('Select text in the current chat.');
+    const { text } = selection;
     if (typeof text !== 'string') throw new Error(text.error);
-    sendQuotedText({ source: sourceWithSort(source, sort), text }, origin);
+    sendQuotedText({ source: sourceWithSort(source, context), text }, origin);
     return true;
   } catch (error) {
     toastError({
@@ -128,8 +141,31 @@ export function QuotedTextSelection({
     origin: HTMLElement;
     sourceKey?: string;
   } | null>(null);
+  const lastMenu = useRef<SelectionSnapshot['menu']>(undefined);
+  const lastOpened = useRef(-Infinity);
+  useEffect(() => {
+    const { preview, menu } = selection;
+    const root = trigger.current;
+    if (!menu || lastMenu.current === menu) return;
+    lastMenu.current = menu;
+    // A message can only display the same host menu as a native right-click.
+    // Never replace an open menu's frozen selection or replay a request on close.
+    if (!root || !preview || snapshot || performance.now() - lastOpened.current < 500) return;
+    const point = previewMenuPoint(root, preview, menu);
+    if (!point) return;
+    lastOpened.current = performance.now();
+    root.dispatchEvent(
+      new MouseEvent('contextmenu', {
+        ...point,
+        bubbles: true,
+        cancelable: true,
+        button: 2,
+      })
+    );
+  }, [selection, snapshot]);
   const current =
     snapshot &&
+    selectionContext(snapshot.selection, snapshot.origin) !== null &&
     snapshot.sourceKey === sourceKey &&
     snapshot.source.sessionId === source.sessionId &&
     snapshot.source.scope === source.scope &&
@@ -151,11 +187,23 @@ export function QuotedTextSelection({
         {children}
       </ContextMenuTrigger>
       <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
+        {snapshot?.selection.preview && typeof snapshot.selection.text === 'string' && (
+          <>
+            <ContextMenuLabel>From preview</ContextMenuLabel>
+            <blockquote
+              dir="auto"
+              className="mx-1 max-h-28 overflow-y-auto overscroll-contain rounded-element bg-background-well px-2 py-1.5 font-mono text-code text-text-default whitespace-pre-wrap [overflow-wrap:anywhere] [unicode-bidi:plaintext]"
+            >
+              {snapshot.selection.text}
+            </blockquote>
+            <ContextMenuSeparator />
+          </>
+        )}
         {!readOnly && (source.sessionId || source.scope) && (
           <ContextMenuItem
             disabled={!current}
             onSelect={() => {
-              if (!current) return;
+              if (!current || selectionContext(current.selection, current.origin) === null) return;
               if (onAsk) {
                 const { text, sort } = current.selection;
                 onAsk({ text, sort });
@@ -170,7 +218,11 @@ export function QuotedTextSelection({
         <ContextMenuItem
           disabled={!current || typeof current.selection.text !== 'string'}
           onSelect={() => {
-            if (current && typeof current.selection.text === 'string')
+            if (
+              current &&
+              selectionContext(current.selection, current.origin) !== null &&
+              typeof current.selection.text === 'string'
+            )
               void copySelection(current.selection.text);
           }}
         >

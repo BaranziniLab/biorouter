@@ -1,5 +1,5 @@
 import { PREVIEW_CENTRING_INSTALL } from './previewCentring';
-import { PREVIEW_SELECTION_INSTALL } from './previewTextSelection';
+import { previewInteractions } from './previewInteraction';
 /**
  * How tall a previewed HTML document WANTS to be, told to the panel that frames it.
  *
@@ -100,8 +100,13 @@ export const PREVIEW_SIZE_INSTALL = `(() => {
  * which is why the centring rides along rather than needing a second wrapper at
  * each call site.
  */
-export function withPreviewSizeReporting(html: string, extraInstall = ''): string {
-  const installs = [PREVIEW_SIZE_INSTALL, PREVIEW_SELECTION_INSTALL, PREVIEW_CENTRING_INSTALL];
+export function withPreviewSizeReporting(
+  source: string,
+  extraInstall = '',
+  gesture?: string
+): string {
+  const { html, install } = previewInteractions(source, gesture);
+  const installs = [install, PREVIEW_SIZE_INSTALL, PREVIEW_CENTRING_INSTALL];
   if (extraInstall) installs.push(extraInstall);
   const script = `<script>${installs.join(';')}</script>`;
   const head = /<head\b[^>]*>/i.exec(html);

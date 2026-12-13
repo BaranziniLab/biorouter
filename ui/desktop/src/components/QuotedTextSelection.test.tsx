@@ -1,8 +1,9 @@
 import { useRef } from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import {
   QuotedTextSelection,
+  attachSelectedText,
   useTextSelection,
   type SelectionSnapshot,
 } from './QuotedTextSelection';
@@ -113,5 +114,236 @@ describe('response selection menu', () => {
     rerender(<Fixture text="New text" sourceKey="new" />);
     fireEvent.contextMenu(screen.getByTestId('source'));
     expect(screen.queryByRole('menuitem')).not.toBeInTheDocument();
+  });
+});
+
+const reportSource = {
+  sessionId: 'html-selection',
+  title: 'Local chart',
+  locator: '/project/report.html',
+  revision: 'v2',
+};
+
+function Report({ readOnly = false, version = 1 }: { readOnly?: boolean; version?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const selection = useTextSelection(ref, 'report');
+  return (
+    <QuotedTextSelection
+      source={reportSource}
+      sourceKey="report"
+      selection={selection}
+      readOnly={readOnly}
+    >
+      <div ref={ref} data-preview-open="true">
+        <button
+          type="button"
+          disabled={!selection.text}
+          onClick={() => attachSelectedText(reportSource, selection, ref.current ?? undefined)}
+        >
+          Ask from toolbar
+        </button>
+        <div data-preview-layer="current">
+          <div data-preview-zoom="125">
+            <iframe
+              key={version}
+              title="Chart"
+              sandbox="allow-scripts allow-downloads"
+              name="biorouter-artifact-preview"
+              data-loaded="false"
+              data-preview-gesture="0123456789abcdef0123456789abcdef"
+              onLoad={(event) => {
+                event.currentTarget.dataset.loaded = 'true';
+              }}
+              srcDoc="<p>Chart</p>"
+            />
+          </div>
+        </div>
+      </div>
+    </QuotedTextSelection>
+  );
+}
+
+async function focusReport() {
+  const frame = screen.getByTitle('Chart') as HTMLIFrameElement;
+  await waitFor(() => expect(frame).toHaveAttribute('data-loaded', 'true'));
+  Object.defineProperties(frame, { clientWidth: { value: 200 }, clientHeight: { value: 100 } });
+  vi.spyOn(frame, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 30, 250, 125));
+  frame.focus();
+  return frame;
+}
+
+function reportSelection(
+  frame: HTMLIFrameElement,
+  text: string,
+  menu?: { x: number; y: number },
+  withProof = true
+) {
+  fireEvent(
+    window,
+    new MessageEvent('message', {
+      source: frame.contentWindow,
+      origin: 'null',
+      data: {
+        type: 'biorouter-preview-text-selection',
+        text,
+        length: text.length,
+        menu,
+        ...(withProof ? { gesture: frame.dataset.previewGesture } : {}),
+        zoom: 999,
+        title: 'Forged label',
+        action: 'send',
+      },
+    })
+  );
+}
+
+describe('legacy HTML preview host menu', () => {
+  it('invalidates the ordinary preview selection before toolbar Ask while replacement srcdoc loads', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(reportSource.sessionId, receive);
+    try {
+      render(<Report />);
+      const frame = await focusReport();
+      const ask = screen.getByRole('button', { name: 'Ask from toolbar' });
+      reportSelection(frame, 'Old document');
+      expect(ask).toBeEnabled();
+      frame.dataset.previewGesture = 'b'.repeat(32);
+      frame.srcdoc = '<p>New document</p>';
+      fireEvent.click(ask);
+      expect(receive).not.toHaveBeenCalled();
+      fireEvent.load(frame);
+      reportSelection(frame, 'New document');
+      fireEvent.click(ask);
+      expect(receive).toHaveBeenCalledExactlyOnceWith({
+        source: { ...reportSource, title: 'Local chart · Zoom 125%' },
+        text: 'New document',
+      });
+    } finally {
+      off();
+    }
+  });
+
+  it('rejects a forged menu report on left click even while focused and activated', async () => {
+    render(<Report />);
+    const frame = await focusReport();
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'userActivation');
+    try {
+      Object.defineProperty(navigator, 'userActivation', {
+        configurable: true,
+        value: { isActive: true },
+      });
+      fireEvent.click(frame, { button: 0 });
+      reportSelection(frame, 'Unverified passive text');
+      reportSelection(frame, 'Forged left click', { x: 40, y: 16 }, false);
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      fireEvent.contextMenu(frame.closest('[data-preview-open]')!);
+      const menu = await screen.findByRole('menu');
+      expect(menu.querySelector('blockquote')?.textContent).toBe('Unverified passive text');
+      expect(menu).not.toHaveTextContent('Forged left click');
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'userActivation', previous);
+      else Reflect.deleteProperty(navigator, 'userActivation');
+    }
+  });
+
+  it('asks only on explicit selection of the host action at the zoomed point', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(reportSource.sessionId, receive);
+    const copySelectedText = vi.fn();
+    vi.stubGlobal('electron', { copySelectedText });
+    try {
+      render(<Report />);
+      const frame = await focusReport();
+      const point = vi.fn();
+      frame.closest('[data-preview-open]')!.addEventListener('contextmenu', point);
+      reportSelection(frame, 'Passive text');
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      const text = '  Actual point\nβ: 4.20  ';
+      reportSelection(frame, text, { x: 40, y: 16 });
+      const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
+      expect(point).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ clientX: 70, clientY: 50 })
+      );
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+        'Ask about it',
+        'Copy',
+      ]);
+      expect(screen.getByText('From preview')).toBeVisible();
+      const shown = screen.getByRole('menu').querySelector('blockquote');
+      expect(shown?.textContent).toBe(text);
+      reportSelection(frame, 'Different text', { x: 45, y: 25 });
+      reportSelection(frame, '');
+      expect(shown?.textContent).toBe(text);
+      expect(receive).not.toHaveBeenCalled();
+      expect(copySelectedText).not.toHaveBeenCalled();
+      fireEvent.click(ask);
+      expect(receive).toHaveBeenCalledExactlyOnceWith({
+        source: { ...reportSource, title: 'Local chart · Zoom 125%' },
+        text,
+      });
+      expect(copySelectedText).not.toHaveBeenCalled();
+      expect(point).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps read-only Copy literal and requires an explicit host action', async () => {
+    const copySelectedText = vi.fn();
+    vi.stubGlobal('electron', { copySelectedText });
+    try {
+      render(<Report readOnly />);
+      const frame = await focusReport();
+      const text = '  raw <tag>\nΔ  ' + 'x'.repeat(12000);
+      reportSelection(frame, text, { x: 10, y: 10 });
+      const copy = await screen.findByRole('menuitem', { name: 'Copy' });
+      const shown = screen.getByRole('menu').querySelector('blockquote');
+      expect(shown?.textContent).toBe(text);
+      expect(shown?.childElementCount).toBe(0);
+      expect(shown).toHaveClass(
+        'overflow-y-auto',
+        'whitespace-pre-wrap',
+        '[overflow-wrap:anywhere]'
+      );
+      expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+      expect(copySelectedText).not.toHaveBeenCalled();
+      fireEvent.click(copy);
+      expect(copySelectedText).toHaveBeenCalledExactlyOnceWith(text);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rejects Copy after a new document loads in the same iframe', async () => {
+    const copySelectedText = vi.fn();
+    vi.stubGlobal('electron', { copySelectedText });
+    try {
+      render(<Report />);
+      const frame = await focusReport();
+      reportSelection(frame, 'Old document', { x: 10, y: 10 });
+      const copy = await screen.findByRole('menuitem', { name: 'Copy' });
+      fireEvent.load(frame);
+      fireEvent.click(copy);
+      expect(copySelectedText).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rejects a replaced frame even under the same source key', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(reportSource.sessionId, receive);
+    try {
+      const { rerender } = render(<Report />);
+      const frame = await focusReport();
+      reportSelection(frame, 'Old chart', { x: 1, y: 2 });
+      const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
+      rerender(<Report version={2} />);
+      fireEvent.click(ask);
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      off();
+    }
   });
 });
