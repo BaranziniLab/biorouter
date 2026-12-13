@@ -128,6 +128,16 @@ describe('Max turns in the production settings layout', () => {
     }
   }
 
+  async function chooseMaxTurns(page: Page, name: 'Custom…' | 'Unlimited') {
+    const trigger = page.getByTestId('max-turns-trigger');
+    await trigger.click();
+    const menu = page.getByRole('menu');
+    await menu.getByRole('menuitemradio', { name, exact: true }).click();
+    // The selected value updates before the portalled menu finishes its exit animation.
+    await menu.waitFor({ state: 'detached' });
+    expect(await trigger.getAttribute('aria-expanded')).toBe('false');
+  }
+
   async function geometry(page: Page) {
     return page.locator('.br-max-turns-row').evaluate((row) => {
       const rect = (element: Element) => {
@@ -166,8 +176,7 @@ describe('Max turns in the production settings layout', () => {
         expect(unlimited.valueSlots).toBe(0);
         expect(unlimited.input).toBeNull();
         expect(unlimited.selector.mid).toBeCloseTo(unlimited.label.mid, 1);
-        await page.getByTestId('max-turns-trigger').click();
-        await page.getByRole('menuitemradio', { name: 'Custom…' }).click();
+        await chooseMaxTurns(page, 'Custom…');
         await page.getByRole('spinbutton', { name: 'Turns' }).fill('40');
         const finite = await geometry(page);
         expect(finite.input!.height).toBeCloseTo(finite.selector.height, 1);
@@ -196,8 +205,7 @@ describe('Max turns in the production settings layout', () => {
     ]) {
       const page = await open(width, zoom);
       try {
-        await page.getByTestId('max-turns-trigger').click();
-        await page.getByRole('menuitemradio', { name: 'Custom…' }).click();
+        await chooseMaxTurns(page, 'Custom…');
         await page.getByRole('alert').waitFor();
         const boxes = await geometry(page);
         expect(boxes.horizontalOverflow).toBe(false);
@@ -209,8 +217,7 @@ describe('Max turns in the production settings layout', () => {
         }
         expect(boxes.label.bottom).toBeLessThanOrEqual(boxes.selector.top);
         await page.getByRole('spinbutton', { name: 'Turns' }).fill('4294967295');
-        await page.getByTestId('max-turns-trigger').click();
-        await page.getByRole('menuitemradio', { name: 'Unlimited' }).click();
+        await chooseMaxTurns(page, 'Unlimited');
         await page.getByRole('spinbutton').waitFor({ state: 'detached' });
         await page.getByRole('button', { name: 'Max turns Unlimited', exact: true }).waitFor();
       } finally {
