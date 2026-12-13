@@ -2360,6 +2360,31 @@ fn rejected_tool_error_provenance(value: &JsValue) -> Option<ErrorProvenance> {
     })
 }
 
+fn module_tools_by_server(tools: &[ToolInfo]) -> BTreeMap<&str, Vec<&ToolInfo>> {
+    let mut by_server: BTreeMap<&str, Vec<&ToolInfo>> = BTreeMap::new();
+    for tool in tools {
+        by_server.entry(&tool.server_name).or_default().push(tool);
+    }
+
+    // Saved scripts can import the former figure server. Export only its original
+    // tools, already filtered by this chat's grants, and dispatch by canonical name.
+    if let Some(renderer) = by_server.get("a2ui") {
+        let legacy = renderer
+            .iter()
+            .copied()
+            .filter(|tool| {
+                crate::config::extensions::LEGACY_FIGURE_TOOLS.contains(&tool.tool_name.as_str())
+            })
+            .collect::<Vec<_>>();
+        if !legacy.is_empty() {
+            for alias in ["autovisualiser", "autovisualizer"] {
+                by_server.entry(alias).or_insert_with(|| legacy.clone());
+            }
+        }
+    }
+    by_server
+}
+
 fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, ScriptFailure> {
     let loader = Rc::new(ToolModuleLoader::default());
     let mut ctx = Context::builder()
@@ -2398,28 +2423,7 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
         .map_err(|e| format!("Failed to register record_result: {e}"))?;
     register_wait_functions(&mut ctx, tools)?;
 
-    let mut by_server: BTreeMap<&str, Vec<&ToolInfo>> = BTreeMap::new();
-    for tool in tools {
-        by_server.entry(&tool.server_name).or_default().push(tool);
-    }
-
-    // Saved scripts can import the former figure server. Export only its original
-    // tools, already filtered by this chat's grants, and dispatch by canonical name.
-    if let Some(renderer) = by_server.get("a2ui") {
-        let legacy = renderer
-            .iter()
-            .copied()
-            .filter(|tool| {
-                crate::config::extensions::LEGACY_FIGURE_TOOLS.contains(&tool.tool_name.as_str())
-            })
-            .collect::<Vec<_>>();
-        if !legacy.is_empty() {
-            for alias in ["autovisualiser", "autovisualizer"] {
-                by_server.entry(alias).or_insert_with(|| legacy.clone());
-            }
-        }
-    }
-
+    let by_server = module_tools_by_server(tools);
     for (server_name, server_tools) in &by_server {
         let module = create_server_module(server_name, server_tools, &mut ctx);
         loader.insert(*server_name, module);
