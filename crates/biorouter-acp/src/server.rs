@@ -789,7 +789,7 @@ impl BioRouterAcpAgent {
 
     fn handle_tool_permission_request(
         agent: Arc<Agent>,
-        request_id: String,
+        card_id: String,
         tool_name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
         prompt: Option<String>,
@@ -802,7 +802,12 @@ impl BioRouterAcpAgent {
 
         let formatted_name = format_tool_name(&tool_name);
 
-        // Use the request_id (provider's tool call ID) directly
+        // ACP progress uses the provider call ID. A decision always goes
+        // back to this one card, even if that call ID is reused. Bridged
+        // approvals have no separate provider call in this agent.
+        let tool_call_id = agent
+            .confirmation_tool_request_id(&card_id)
+            .unwrap_or_else(|| card_id.clone());
         let mut fields = ToolCallUpdateFields::new()
             .title(formatted_name)
             .kind(ToolKind::default())
@@ -813,7 +818,7 @@ impl BioRouterAcpAgent {
                 ContentBlock::Text(TextContent::new(p)),
             ))]);
         }
-        let tool_call_update = ToolCallUpdate::new(ToolCallId::new(request_id.clone()), fields);
+        let tool_call_update = ToolCallUpdate::new(ToolCallId::new(tool_call_id), fields);
 
         fn option(kind: PermissionOptionKind) -> PermissionOption {
             let id = serde_json::to_value(kind)
@@ -840,7 +845,7 @@ impl BioRouterAcpAgent {
                         agent
                             .handle_confirmation_for_session(
                                 &biorouter_session_id,
-                                request_id,
+                                card_id,
                                 outcome_to_confirmation(&response.outcome),
                                 // The protocol cannot distinguish an editor's
                                 // click from an auto-allow policy, so it cannot
@@ -855,7 +860,7 @@ impl BioRouterAcpAgent {
                         agent
                             .handle_confirmation_for_session(
                                 &biorouter_session_id,
-                                request_id,
+                                card_id,
                                 PermissionConfirmation {
                                     principal_type: PrincipalType::Tool,
                                     permission: Permission::Cancel,

@@ -47,6 +47,8 @@ fn one_second_approval_window() {
     let _ = ROOT.set(root);
 }
 
+const CALL_ID: &str = "call_1";
+
 /// Asks for one shell call, then answers in text.
 struct ShellOnce {
     calls: AtomicUsize,
@@ -72,7 +74,7 @@ impl Provider for ShellOnce {
                 arguments: Some(object!({"command": "echo synthetic"})),
             };
             return Ok((
-                Message::assistant().with_tool_request("call_1", Ok(call)),
+                Message::assistant().with_tool_request(CALL_ID, Ok(call)),
                 usage,
             ));
         }
@@ -123,6 +125,43 @@ fn card_id(message: &Message) -> Option<String> {
         },
         _ => None,
     })
+}
+
+fn assert_card_expiry(yielded: &[Message]) -> String {
+    let mut cards = yielded
+        .iter()
+        .enumerate()
+        .filter_map(|(i, message)| card_id(message).map(|id| (i, id)));
+    let (card_at, id) = cards.next().expect("Approve mode shows a permission card");
+    assert!(cards.next().is_none(), "only one card for the one call");
+    assert_ne!(id, CALL_ID, "the approval has its own single-use identity");
+    let mut notices = yielded.iter().enumerate().filter_map(|(i, message)| {
+        biorouter::pending_user_action::expired_card_id(message).map(|id| (i, message, id))
+    });
+    let (notice_at, notice, expired_id) = notices.next().expect("the card must expire");
+    assert!(notices.next().is_none(), "only one expiry for the one card");
+    assert_eq!(expired_id, id);
+    assert!(card_at < notice_at, "the expiry follows the card it names");
+    assert!(notice.metadata.user_visible && !notice.metadata.agent_visible);
+    assert!(biorouter::pending_user_action::is_card_expiry_notice(
+        notice
+    ));
+    id
+}
+
+fn assert_expired_tool_result(messages: &[Message]) {
+    let mut responses = messages
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(MessageContent::as_tool_response);
+    let response = responses.next().expect("the expired call needs a response");
+    assert!(responses.next().is_none(), "one response for the one call");
+    assert_eq!(response.id, CALL_ID);
+    let result = response.tool_result.as_ref().unwrap();
+    assert_eq!(result.is_error, Some(true));
+    assert!(result.content.iter().any(|item| item
+        .as_text()
+        .is_some_and(|text| text.text.contains("expired before the user answered"))));
 }
 
 #[tokio::test]
@@ -180,30 +219,15 @@ async fn an_unanswered_permission_card_is_followed_by_its_expiry() -> Result<()>
         }
     }
 
-    let card_at = yielded
-        .iter()
-        .position(|message| card_id(message).is_some())
-        .expect("Approve mode shows a permission card");
-    let id = card_id(&yielded[card_at]).unwrap();
-    let notice_at = yielded
-        .iter()
-        .position(|message| {
-            biorouter::pending_user_action::expired_card_id(message) == Some(id.as_str())
-        })
-        .unwrap_or_else(|| panic!("no expiry named card {id}: {yielded:#?}"));
-    assert!(card_at < notice_at, "the expiry follows the card it names");
-    let notice = &yielded[notice_at];
-    assert!(notice.metadata.user_visible && !notice.metadata.agent_visible);
-    assert!(biorouter::pending_user_action::is_card_expiry_notice(
-        notice
-    ));
+    let id = assert_card_expiry(&yielded);
+    assert_expired_tool_result(&yielded);
 
     // A click after the window closed lands nowhere.
     assert!(matches!(
         agent
             .handle_confirmation_for_session(
                 &session.id,
-                id.clone(),
+                id,
                 biorouter::permission::PermissionConfirmation {
                     principal_type:
                         biorouter::permission::permission_confirmation::PrincipalType::Tool,
@@ -229,13 +253,6 @@ async fn an_unanswered_permission_card_is_followed_by_its_expiry() -> Result<()>
         }),
         "neither the card nor its expiry is stored"
     );
-    assert!(
-        stored.messages().iter().any(|message| message
-            .content
-            .iter()
-            .any(|content| matches!(content, MessageContent::ToolResponse(response)
-                if format!("{:?}", response.tool_result).contains("expired before the user answered")))),
-        "the tool response records the expiry"
-    );
+    assert_expired_tool_result(stored.messages());
     Ok(())
 }

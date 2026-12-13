@@ -1,7 +1,7 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import type { ComponentProps } from 'react';
 import PermissionModal from './settings/permission/PermissionModal';
-import { Check, Clock, X, AlertTriangle } from './icons/app-icons';
+import { Check, Clock, Info, X, AlertTriangle } from './icons/app-icons';
 import { confirmToolAction, ActionRequired } from '../api';
 import { Button } from './ui/button';
 import { folderAccessHelp, ToolCallPreview, ToolRiskBadge } from './ToolCallPreview';
@@ -9,6 +9,7 @@ import { Disclosure } from './ui/disclosure';
 import { InfoTip } from './ui/info-tip';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 import { TranscriptRow } from './TranscriptRow';
+import { cardEndingOf, useCardEnding } from './crew/chat/streamedCrewSteps';
 import {
   APPROVAL_COPY,
   CREW_READ_CONSENT_EVENT,
@@ -357,14 +358,17 @@ export default function ToolConfirmation({
     isBrowserSurface() && !folderAccess ? BROWSER_CANNOT_APPROVE : ''
   );
   const sendingRef = useRef(false);
-  // Expired by the daemon's notice, or learned from a late click that found
-  // nothing waiting (`status: unknown`, kept in the module map so a remount
-  // still knows).
-  const expired = !clicked && (isExpired || status === EXPIRED);
+  const ending = useCardEnding(sessionId, toolConfirmationId);
+  // Our own ending can arrive before the acknowledgement. Only the latter
+  // tells us whether this client's choice was delivered.
+  const observedEnding =
+    !clicked && !isClicked && !isSending && !isCancelledMessage ? ending : undefined;
+  const expired =
+    !clicked && (isExpired || observedEnding === 'timed_out' || (!ending && status === EXPIRED));
 
   useEffect(() => {
-    if (isCancelledMessage || isClicked || clicked || expired) setFolderApprovalKey('');
-  }, [isCancelledMessage, isClicked, clicked, expired]);
+    if (isCancelledMessage || isClicked || clicked || expired || ending) setFolderApprovalKey('');
+  }, [isCancelledMessage, isClicked, clicked, expired, ending]);
 
   // Sync internal state with stored state and props
   useEffect(() => {
@@ -393,7 +397,8 @@ export default function ToolConfirmation({
   }, [isClicked, clicked, status, toolName, toolConfirmationId]);
 
   const handleButtonClick = async (newStatus: string) => {
-    if (sendingRef.current || clicked || isClicked || isCancelledMessage || expired) return;
+    if (sendingRef.current || clicked || isClicked || isCancelledMessage || expired || ending)
+      return;
     sendingRef.current = true;
     setIsSending(true);
     setConfirmationError('');
@@ -414,9 +419,11 @@ export default function ToolConfirmation({
     }
 
     try {
+      const proof = await userActionHeaders();
+      if (cardEndingOf(sessionId, toolConfirmationId)) return;
       const response = await confirmToolAction({
         headers: {
-          ...(await userActionHeaders()),
+          ...proof,
           ...(browserFolderAccess && folderApprovalKey
             ? { 'X-Folder-Access-Key': folderApprovalKey }
             : {}),
@@ -565,10 +572,26 @@ export default function ToolConfirmation({
     );
   }
 
-  if (isCancelledMessage && !clicked && !isClicked) {
+  if ((isCancelledMessage || observedEnding === 'dismissed') && !clicked && !isClicked) {
     return (
       <div className="biorouter-message-content text-body">
         <TranscriptRow icon={X} label={APPROVAL_COPY.canceled} />
+      </div>
+    );
+  }
+
+  if (observedEnding) {
+    const label =
+      observedEnding === 'answered'
+        ? APPROVAL_COPY.resolved(
+            sentenceStart(friendlyToolName(toolName)),
+            APPROVAL_COPY.outcome.alreadyResolved
+          )
+        : APPROVAL_COPY.unavailable;
+    return (
+      <div className="biorouter-message-content text-body">
+        <TranscriptRow icon={Info} label={label} />
+        {findingLine && <div className="pl-6">{findingLine}</div>}
       </div>
     );
   }

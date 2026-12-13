@@ -39,7 +39,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
-use rmcp::model::{ErrorCode, ErrorData, Role};
+use rmcp::model::Role;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
@@ -1338,7 +1338,7 @@ async fn drive_response(
                 match res {
                     Some(Ok(AgentEvent::Message(message))) => {
                         session.follow_settings_mode();
-                        if let Some((id, prompt)) = super::find_tool_confirmation(&message) {
+                        if let Some((ids, prompt)) = super::find_tool_confirmation(&message, |id| session.agent.confirmation_tool_request_id(id)) {
                             commit_stream_to_session(app, &mut session.messages);
                             app.push_message(&message, debug);
                             app.thinking = None;
@@ -1350,16 +1350,7 @@ async fn drive_response(
                             let permission =
                                 run_permission_modal(app, tui, rx, prompt, settings_card).await?;
                             if permission == Permission::Cancel {
-                                let mut resp = Message::user();
-                                resp.content.push(MessageContent::tool_response(
-                                    id,
-                                    Err(ErrorData {
-                                        code: ErrorCode::INVALID_REQUEST,
-                                        message: std::borrow::Cow::from("Tool call cancelled by user"),
-                                        data: None,
-                                    }),
-                                ));
-                                session.messages.push(resp);
+                                ids.cancel(&mut session.messages);
                                 // The cancel note the turn's end stores is the one
                                 // line about it.
                                 stop.cancel(&cancel);
@@ -1372,7 +1363,7 @@ async fn drive_response(
                                 .agent
                                 .handle_confirmation_for_session(
                                     session.session_id(),
-                                    id,
+                                    ids.card_id,
                                     PermissionConfirmation {
                                         principal_type: PrincipalType::Tool,
                                         permission,
@@ -3860,7 +3851,7 @@ mod tests {
     #[test]
     fn the_tui_modal_shows_a_settings_card_whole_with_allow_and_deny() {
         let (message, summary) = super::super::tests::settings_card_message();
-        let (_, prompt) = super::super::find_tool_confirmation(&message).unwrap();
+        let (_, prompt) = super::super::find_tool_confirmation(&message, |_| None).unwrap();
         let shown = with_artefact(prompt, super::super::confirmation_artefact(&message)).unwrap();
         assert!(shown.starts_with(&summary), "{shown}");
         assert!(shown.contains("cargo test --workspace"), "{shown}");

@@ -1243,7 +1243,7 @@ async fn run_acp_client<F, Fut>(
     let run = async {
         let (client_read, client_write, server) =
             spawn_server_in_process(mock_server, builtins, data_root, mode).await;
-        let client = run_acp_client_on(client_read, client_write, select, test_fn);
+        let client = run_acp_client_on(client_read, client_write, mode, select, test_fn);
         tokio::select! {
             () = client => {}
             ended = server => panic!(
@@ -1259,6 +1259,7 @@ async fn run_acp_client<F, Fut>(
 async fn run_acp_client_on<F, Fut>(
     client_read: tokio::io::DuplexStream,
     client_write: tokio::io::DuplexStream,
+    mode: BioRouterMode,
     select: Option<PermissionOptionKind>,
     test_fn: F,
 ) where
@@ -1267,6 +1268,8 @@ async fn run_acp_client_on<F, Fut>(
 {
     let updates = Arc::new(Mutex::new(Vec::new()));
 
+    let permissions = Arc::new(Mutex::new(Vec::new()));
+    let observed_permissions = Arc::clone(&permissions);
     let transport = sacp::ByteStreams::new(client_write.compat_write(), client_read.compat());
 
     ClientToAgent::builder()
@@ -1282,6 +1285,10 @@ async fn run_acp_client_on<F, Fut>(
         )
         .on_receive_request(
             async move |req: RequestPermissionRequest, request_cx, _connection_cx| {
+                observed_permissions
+                    .lock()
+                    .unwrap()
+                    .push((req.session_id.clone(), req.tool_call.tool_call_id.clone()));
                 let response = match select {
                     Some(kind) => {
                         let id = req
@@ -1319,6 +1326,29 @@ async fn run_acp_client_on<F, Fut>(
         })
         .await
         .unwrap();
+
+    if mode != BioRouterMode::Approve {
+        return;
+    }
+    let permissions = permissions.lock().unwrap();
+    assert!(
+        !permissions.is_empty(),
+        "the fixture must prompt for its tool call"
+    );
+    let updates = updates.lock().unwrap();
+    for (session, id) in permissions.iter() {
+        let mut in_session = updates.iter().filter(|n| n.session_id == *session);
+        assert!(
+            in_session.any(|n| matches!(&n.update, SessionUpdate::ToolCall(call)
+            if call.tool_call_id == *id)),
+            "permission must identify the pending provider call"
+        );
+        assert!(
+            in_session.any(|n| matches!(&n.update, SessionUpdate::ToolCallUpdate(call)
+            if call.tool_call_id == *id)),
+            "permission must correlate with the provider result"
+        );
+    }
 }
 
 async fn run_acp_session<F, Fut>(

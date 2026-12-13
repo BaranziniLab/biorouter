@@ -336,6 +336,14 @@ it would be wrong:
 | `POST /agent/call_tool` | Privacy Gate C at the extension-manager dispatch point, plus the uninspected-boundary refusals. |
 | `POST /agent/read_resource` | Gate C's sibling at the extension-manager resource read. Like `call_tool` it has no caller identity, so it declares `CallCapability::public_enforced()` rather than sampling the named session: naming a private chat buys nothing, and a private extension is refused with `403`. |
 
+For a tool permission, keep the card's opaque `id` together with the chat that showed it.
+When the person chooses `allow_once` or `deny`, send that `id` and the chat's `sessionId`
+to `POST /action-required/tool-confirmation`. For a session grant, offer `allow_session`
+only if the tool card includes `sessionApprovalToken`, and send that token in the `id`
+field for that choice. The provider's call ID still pairs the tool request with its
+response. It cannot identify the permission prompt. If the server reports `unknown`,
+discard the old card. Each new prompt needs a fresh decision from the person.
+
 **Ungated, and low-yield.** These name a session but return only skill state, not its contents:
 `GET /skills/catalog`, `POST /skills/refresh`. They are listed as a measurement, not as a ruling:
 nothing in the source records a decision to exempt them, so read this row as "not gated" rather

@@ -224,6 +224,47 @@ describe('the life of a Crew step card on the chat stream (WI-17)', () => {
     expect(cardEndingOf('another-chat', 'card-early')).toBeUndefined();
   });
 
+  it('does not reopen a retired approval on replay or lose another waiting card', async () => {
+    const sid = 'permission-replay';
+    vi.mocked(resumeAgent).mockResolvedValue({ data: { session: session(sid, []) } } as never);
+    const feed = controlledStream();
+    vi.mocked(reply).mockResolvedValue({ stream: feed.stream } as never);
+    const controller = new ChatStreamRegistry().getController(sid);
+    const submitted = controller.handleSubmit('review both prompts');
+    await settle();
+    const approval = (id: string) =>
+      ({
+        type: 'Message',
+        token_state: tokenState,
+        message: {
+          ...stepCard('row-' + id, id),
+          content: [
+            {
+              type: 'actionRequired',
+              data: { actionType: 'toolConfirmation', id, toolName: 'developer__shell' },
+            },
+          ],
+        },
+      }) as MessageEvent;
+
+    feed.push(ended('done', 'answered'));
+    feed.push(approval('done'));
+    await settle();
+    expect(controller.getSnapshot().chatState).toBe(ChatState.Streaming);
+    feed.push(approval('current'));
+    feed.push(ended('late', 'withdrawn'));
+    feed.push(approval('late'));
+    await settle();
+    expect(controller.getSnapshot().chatState).toBe(ChatState.WaitingForUserInput);
+    feed.push(ended('current', 'dismissed'));
+    await settle();
+    expect(controller.getSnapshot().chatState).toBe(ChatState.Streaming);
+
+    feed.push({ type: 'Finish', reason: 'done', token_state: tokenState } as MessageEvent);
+    feed.close();
+    await submitted;
+  });
+
   it('does not wait on a changed host key, which is a notice', async () => {
     const sid = 'crew-step-changed-key';
     vi.mocked(resumeAgent).mockResolvedValue({ data: { session: session(sid, []) } } as never);

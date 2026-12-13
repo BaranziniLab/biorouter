@@ -41,11 +41,9 @@
 //!
 //! # Identity
 //!
-//! Two identities, both pre-existing, neither invented here:
-//!
-//! * [`AskId`] — *which parked prompt does this decision resolve*: the tool
-//!   request id [`crate::agents::Agent::handle_confirmation`] already routes by
-//!   (BR-62), paired with the session that owns it.
+//! * [`AskId`] — *which parked prompt does this decision resolve*: the approval
+//!   card id paired with the session that owns it. A provider call id can be
+//!   reused, so each new prompt gets its own card id.
 //! * [`AskKey`] — *what was approved*: the permission store's exact-args key
 //!   ([`crate::permission::permission_store::exact_call_key`]). "That very
 //!   specific ask" is this tool with these exact arguments — the narrowest
@@ -54,13 +52,15 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
-use crate::agents::Agent;
+use crate::agents::{Agent, ConfirmationOutcome};
 use crate::conversation::message::ToolRequest;
 use crate::permission::permission_confirmation::PrincipalType;
 use crate::permission::permission_store::exact_call_key;
 use crate::permission::{Permission, PermissionConfirmation};
 use crate::session::{Session, SessionManager};
 use crate::tool_inspection::{InspectionAction, InspectionResult};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 /// How far up a delegation chain the walk will climb. Bounds the work and, with
 /// the visited set in [`ancestor_chain`], makes a corrupted `parent_session_id`
@@ -106,7 +106,7 @@ pub const HUMAN_ONLY_INSPECTORS: &[&str] = &[
 pub struct AskId {
     /// The session whose agent is parked on this prompt — the **origin**.
     pub session_id: String,
-    /// The tool request id, the key `Agent::pending_confirmations` uses.
+    /// The approval card id, the key `Agent::pending_confirmations` uses.
     pub request_id: String,
 }
 
@@ -305,7 +305,14 @@ struct MemoScope {
     working_dir: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Generation {
+    Prompt(Uuid),
+    Detached(Uuid),
+}
+
 struct Pending {
+    generation: Generation,
     key: AskKey,
     class: AskClass,
     /// Where a decision on this ask may be replayed (A-5).
@@ -353,11 +360,28 @@ pub enum ResolveOutcome {
     Unknown,
 }
 
-/// Start tracking an ask. `working_dir` is the **origin session's** working
-/// directory: it scopes any memo this ask produces, so a grant is replayed only
-/// where the paths it named still mean the same thing.
+/// Track a standalone ask. It can route a decision, but without a registered
+/// tool waiter there is no acknowledgment that could grant reuse.
 pub fn register(
     origin: AskId,
+    key: AskKey,
+    class: AskClass,
+    root_session_id: String,
+    working_dir: String,
+) {
+    register_generation(
+        origin,
+        Generation::Detached(Uuid::new_v4()),
+        key,
+        class,
+        root_session_id,
+        working_dir,
+    );
+}
+
+fn register_generation(
+    origin: AskId,
+    generation: Generation,
     key: AskKey,
     class: AskClass,
     root_session_id: String,
@@ -366,6 +390,7 @@ pub fn register(
     lock().pending.insert(
         origin,
         Pending {
+            generation,
             key,
             class,
             scope: MemoScope {
@@ -380,34 +405,85 @@ pub fn register(
 
 /// Record that `session_id` is rendering a card for this ask.
 pub fn add_surface(origin: &AskId, session_id: &str) {
+    add_surface_for(origin, None, session_id)
+}
+
+fn add_surface_for(origin: &AskId, generation: Option<Generation>, session_id: &str) {
     if let Some(entry) = lock().pending.get_mut(origin) {
+        if generation.is_some_and(|expected| entry.generation != expected) {
+            return;
+        }
         if !entry.surfaces.iter().any(|s| s.as_str() == session_id) {
             entry.surfaces.push(session_id.to_string());
         }
     }
 }
 
+/// A surface lookup bound to the registration it saw, even if fetching the
+/// origin agent yields and a later tool call reuses the provider's request id.
+pub struct ApprovalRoute {
+    origin: AskId,
+    generation: Generation,
+}
+
+impl ApprovalRoute {
+    pub fn origin(&self) -> &AskId {
+        &self.origin
+    }
+
+    pub fn resolve(&self, decision: Permission, decided_by: &str) -> ResolveOutcome {
+        resolve_for(&self.origin, Some(self.generation), decision, decided_by)
+    }
+
+    pub async fn deliver(
+        &self,
+        agent: &Agent,
+        confirmation: PermissionConfirmation,
+        authority: crate::pending_user_action::DecisionAuthority,
+    ) -> ConfirmationOutcome {
+        match self.generation {
+            Generation::Prompt(token) => {
+                agent.deliver_registered_confirmation(&self.origin.request_id, token, confirmation)
+            }
+            Generation::Detached(_) => {
+                agent
+                    .handle_confirmation_for_session(
+                        &self.origin.session_id,
+                        self.origin.request_id.clone(),
+                        confirmation,
+                        authority,
+                    )
+                    .await
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn has_pending_in_tree(root: &str) -> bool {
+    lock()
+        .pending
+        .values()
+        .any(|entry| entry.scope.root_session_id == root)
+}
+
+pub fn lookup(request_id: &str, from_session_id: &str) -> Option<AskId> {
+    lookup_route(request_id, from_session_id).map(|route| route.origin)
+}
+
 /// Find the ask a decision addresses. **Fails closed**, twice over.
 ///
 /// 1. The posting session must itself be a surface, so a request id from
 ///    another tree resolves nothing.
-/// 2. If the pair names **more than one** live ask, it names none. [`AskId`] is
-///    (session, request id) precisely so ids from different agents cannot
-///    collide — but the root is a surface for *every* child in its tree, so a
-///    decision posted from the root has only the bare request id to go on. Two
-///    siblings parked on the same provider-assigned id (short or index-derived
-///    ids are common on toolshim and OpenAI-compatible local servers) would
-///    otherwise be separated by `HashMap` iteration order: the click lands on
-///    whichever came out first, granting one child's call from the other
-///    child's card. Returning `None` instead costs the root click — the user
-///    answers from the sub-agent's own tab, where the pair *is* unique — and
-///    never grants the wrong call.
-pub fn lookup(request_id: &str, from_session_id: &str) -> Option<AskId> {
+/// 2. A root can display multiple children's cards. Engine prompts use unique
+///    card IDs, but standalone registrations can supply the same ID in two
+///    sessions. Never choose one by hash map iteration order.
+pub fn lookup_route(request_id: &str, from_session_id: &str) -> Option<ApprovalRoute> {
     let relay = lock();
     let mut matched = relay.pending.iter().filter(|(id, entry)| {
         id.request_id == request_id && entry.surfaces.iter().any(|s| s.as_str() == from_session_id)
     });
-    let (id, _) = matched.next()?;
+    let (id, entry) = matched.next()?;
     if matched.next().is_some() {
         tracing::warn!(
             request_id,
@@ -418,50 +494,72 @@ pub fn lookup(request_id: &str, from_session_id: &str) -> Option<AskId> {
         );
         return None;
     }
-    Some(id.clone())
+    Some(ApprovalRoute {
+        origin: id.clone(),
+        generation: entry.generation,
+    })
 }
 
-/// A-5. First writer wins, in one critical section — a check-then-set would let
-/// two surfaces both believe they granted.
+/// Select the first decision. A reusable grant requires a live waiter to
+/// consume it. Callers that cross an await must use [`lookup_route`] and
+/// [`ApprovalRoute::resolve`] to preserve the original registration.
 pub fn resolve(origin: &AskId, decision: Permission, decided_by: &str) -> ResolveOutcome {
+    resolve_for(origin, None, decision, decided_by)
+}
+
+fn resolve_for(
+    origin: &AskId,
+    generation: Option<Generation>,
+    decision: Permission,
+    decided_by: &str,
+) -> ResolveOutcome {
     let mut relay = lock();
-    let (notify, memo_key) = {
-        let Some(entry) = relay.pending.get_mut(origin) else {
-            return ResolveOutcome::Unknown;
-        };
-        if let Some(existing) = entry.decision.clone() {
-            return ResolveOutcome::AlreadyResolved(existing);
-        }
-        entry.decision = Some(decision.clone());
-        let notify: Vec<String> = entry
-            .surfaces
-            .iter()
-            .filter(|s| s.as_str() != decided_by)
-            .cloned()
-            .collect();
-        // ⚠ The surfaces are deliberately RETAINED, not cleared. `lookup`
-        // requires the posting session to be a surface, so clearing them here
-        // would make a decided-but-not-yet-forgotten ask unroutable from
-        // anywhere — and the second click would fall through to the
-        // pre-Task-36b path, find no prompt parked in that session, and answer
-        // `unknown`. `AlreadyResolved` would be unreachable from the route.
-        //
-        // That matters because `already_resolved` IS the consistency mechanism
-        // while the renderer still ignores the `resolve_confirmation` dismissal
-        // frame (see `dismiss_on`): the other card keeps rendering as pending,
-        // and the only thing that reconciles it is the answer its own click
-        // gets. `decision` being `Some` — not an empty surface list — is what
-        // makes this ask closed; `forget` is what makes it gone.
-        // Decision 31: an always-confirm ask is answered once per call, never
-        // remembered for the tree.
-        let memo_key =
-            (entry.class == AskClass::Delegable).then(|| (entry.scope.clone(), entry.key.clone()));
-        (notify, memo_key)
+    let Some(entry) = relay.pending.get_mut(origin) else {
+        return ResolveOutcome::Unknown;
     };
-    if let Some(key) = memo_key {
-        relay.memo.insert(key, decision.clone());
+    if generation.is_some_and(|expected| entry.generation != expected) {
+        return ResolveOutcome::Unknown;
     }
+    if let Some(existing) = entry.decision.clone() {
+        return ResolveOutcome::AlreadyResolved(existing);
+    }
+    entry.decision = Some(decision.clone());
+    // Retain both surfaces so a second click gets AlreadyResolved until
+    // retirement. Selecting a decision alone never grants reuse.
+    let notify = entry
+        .surfaces
+        .iter()
+        .filter(|s| s.as_str() != decided_by)
+        .cloned()
+        .collect();
     ResolveOutcome::Resolved { decision, notify }
+}
+
+/// Only a waiter that actually received its winning decision may remember
+/// it. Even a successful oneshot send can race a dropped, unpolled stream.
+pub(super) fn retire_prompt(
+    origin: &AskId,
+    token: Uuid,
+    received: Option<&Permission>,
+    cancellation: Option<&CancellationToken>,
+) {
+    let mut relay = lock();
+    let Some(entry) = relay.pending.get(origin) else {
+        return;
+    };
+    if entry.generation != Generation::Prompt(token) {
+        return;
+    }
+    if let Some(permission) = received {
+        if entry.class == AskClass::Delegable
+            && entry.decision.as_ref() == Some(permission)
+            && !cancellation.is_some_and(CancellationToken::is_cancelled)
+        {
+            let key = (entry.scope.clone(), entry.key.clone());
+            relay.memo.insert(key, permission.clone());
+        }
+    }
+    relay.pending.remove(origin);
 }
 
 /// A-5: a decision already made for this exact ask, anywhere in this tree —
@@ -475,8 +573,7 @@ pub fn remembered(root_session_id: &str, working_dir: &str, key: &AskKey) -> Opt
     lock().memo.get(&(scope, key.clone())).cloned()
 }
 
-/// Drop a finished ask. Idempotent — called once per prompt beside
-/// `Agent::forget_confirmation`, whatever the outcome.
+/// Remove a manually registered ask without acknowledging a decision.
 pub fn forget(origin: &AskId) {
     lock().pending.remove(origin);
 }
@@ -497,13 +594,37 @@ pub enum Delegation {
     AwaitingHuman { surfaced_in: String },
 }
 
-/// A-1/A-2/A-3. Called from `handle_approval_tool_requests` *after* the prompt's
-/// channel is registered and *before* the card would be yielded.
+/// A-1/A-2/A-3. Start delegation for the currently registered prompt. The
+/// tool loop passes its own generation directly so it never adopts a successor.
 pub async fn begin_delegated_approval(
     agent: &Agent,
     request: &ToolRequest,
     session: &Session,
     inspection_results: &[InspectionResult],
+) -> Delegation {
+    let token = agent
+        .pending_confirmations
+        .lock()
+        .ok()
+        .and_then(|pending| pending.get(&request.id).map(|entry| entry.token));
+    begin_delegated_approval_for_prompt(
+        agent,
+        request,
+        session,
+        inspection_results,
+        &request.id,
+        token,
+    )
+    .await
+}
+
+pub(super) async fn begin_delegated_approval_for_prompt(
+    agent: &Agent,
+    request: &ToolRequest,
+    session: &Session,
+    inspection_results: &[InspectionResult],
+    card_id: &str,
+    token: Option<Uuid>,
 ) -> Delegation {
     // A-1: only an agent-CREATED session delegates. A root conversation's
     // approvals were always the user's.
@@ -523,7 +644,13 @@ pub async fn begin_delegated_approval(
     let class = DelegationPolicy::class_of(&request.id, inspection_results);
     let origin = AskId {
         session_id: session.id.clone(),
-        request_id: request.id.clone(),
+        request_id: card_id.to_owned(),
+    };
+
+    let generation = token.map_or_else(|| Generation::Detached(Uuid::new_v4()), Generation::Prompt);
+    let route = ApprovalRoute {
+        origin: origin.clone(),
+        generation,
     };
 
     // The directory the call's paths resolve against, and therefore the scope a
@@ -533,14 +660,36 @@ pub async fn begin_delegated_approval(
     // A-5: the same ask, already answered in this tree.
     if DelegationPolicy::may_decide(class) {
         if let Some(decision) = remembered(&root, &working_dir, &key) {
-            deliver(agent, &origin, decision.clone()).await;
+            deliver(agent, &route, decision.clone()).await;
             return Delegation::DecidedByAncestor(decision);
         }
     }
 
-    register(origin.clone(), key, class, root.clone(), working_dir);
+    {
+        // A slow ancestry lookup must not overwrite a newer registration.
+        // This is the only nested relay lock: sender map, then relay.
+        let Ok(pending) = agent.pending_confirmations.lock() else {
+            return Delegation::NotDelegated;
+        };
+        if let Some(token) = token {
+            if !pending
+                .get(card_id)
+                .is_some_and(|entry| entry.token == token && entry.is_waiting())
+            {
+                return Delegation::NotDelegated;
+            }
+        }
+        register_generation(
+            origin.clone(),
+            generation,
+            key,
+            class,
+            root.clone(),
+            working_dir,
+        );
+    }
     // A-4, surface one: the sub-agent's own conversation tab.
-    add_surface(&origin, &session.id);
+    add_surface_for(&origin, Some(generation), &session.id);
 
     // A-3: one level at a time. A depth-3 agent asks depth 2, not the user.
     for ancestor_id in &chain {
@@ -553,15 +702,13 @@ pub async fn begin_delegated_approval(
         let Some(decision) = DelegationPolicy::agent_decision(&verdict) else {
             continue; // Escalate: relay to its own layer.
         };
-        match resolve(&origin, decision.clone(), ancestor_id) {
+        match route.resolve(decision.clone(), ancestor_id) {
             ResolveOutcome::Resolved { .. } => {
-                deliver(agent, &origin, decision.clone()).await;
+                deliver(agent, &route, decision.clone()).await;
                 return Delegation::DecidedByAncestor(decision);
             }
             // Raced with a human at one of the surfaces; their decision stands
-            // — and it has ALREADY been delivered to this prompt by whoever
-            // resolved it (`confirm_tool_action` calls `handle_confirmation`
-            // before it returns). So the ask is answered, and the caller must
+            // and the route that won owns delivery. The caller must
             // show no card: reporting `AwaitingHuman` here would publish a
             // second card into the root for a question nobody can still answer,
             // at a surface that was never registered — `add_surface(&root)` is
@@ -581,7 +728,7 @@ pub async fn begin_delegated_approval(
     // two. Registering the surface is what authorizes a decision POSTED from
     // that session (`lookup` fails closed otherwise); the caller then publishes
     // the very same card there, so the two surfaces are one ask on the wire.
-    add_surface(&origin, &root);
+    add_surface_for(&origin, Some(generation), &root);
     Delegation::AwaitingHuman { surfaced_in: root }
 }
 
@@ -631,24 +778,15 @@ pub(crate) async fn surface_where_a_person_is_watching(
         .then(|| root.clone())
 }
 
-/// Hand a decision to the prompt that is parked on it. Reuses BR-62's routing
-/// wholesale: `handle_confirmation` finds the `oneshot` `register_confirmation`
-/// created and `await_confirmation` is already waiting on it, so the turn loop
-/// needs no new plumbing for the agent-decided path.
-async fn deliver(origin_agent: &Agent, origin: &AskId, permission: Permission) {
-    let _ = origin_agent
-        .handle_confirmation_for_session(
-            &origin.session_id,
-            origin.request_id.clone(),
+/// An ancestor acts within its existing policy, never as a person.
+async fn deliver(origin_agent: &Agent, route: &ApprovalRoute, permission: Permission) {
+    let _ = route
+        .deliver(
+            origin_agent,
             PermissionConfirmation {
                 principal_type: PrincipalType::Tool,
                 permission,
             },
-            // An ancestor AGENT decided. That is a model, by definition, so
-            // the honest word is `unproven()` — even though no behaviour
-            // changes today, because `register_confirmation` runs before
-            // `begin_delegated_approval` and this therefore reaches the
-            // `pending_confirmations` map rather than the registry.
             crate::pending_user_action::DecisionAuthority::unproven(),
         )
         .await;
@@ -955,8 +1093,10 @@ mod tests {
             session_id: "child-1".into(),
             request_id: "call-1".into(),
         };
-        register(
+        let token = Uuid::new_v4();
+        register_generation(
             origin.clone(),
+            Generation::Prompt(token),
             AskKey::for_request(&request("call-1", "acme__widget", serde_json::json!({}))).unwrap(),
             AskClass::Delegable,
             "root-1".to_string(),
@@ -997,6 +1137,8 @@ mod tests {
         // A-5: satisfied for the whole chain, by ask identity.
         let same_ask =
             AskKey::for_request(&request("call-9", "acme__widget", serde_json::json!({}))).unwrap();
+        assert_eq!(remembered("root-1", "/work/a", &same_ask), None);
+        retire_prompt(&origin, token, Some(&Permission::AllowOnce), None);
         assert_eq!(
             remembered("root-1", "/work/a", &same_ask),
             Some(crate::permission::Permission::AllowOnce)
@@ -1027,8 +1169,10 @@ mod tests {
         };
         let key =
             AskKey::for_request(&request("call-2", "acme__gadget", serde_json::json!({}))).unwrap();
-        register(
+        let token = Uuid::new_v4();
+        register_generation(
             origin.clone(),
+            Generation::Prompt(token),
             key.clone(),
             AskClass::HumanOnly,
             "root-2".into(),
@@ -1039,6 +1183,7 @@ mod tests {
             resolve(&origin, crate::permission::Permission::AllowOnce, "root-2"),
             ResolveOutcome::Resolved { .. }
         ));
+        retire_prompt(&origin, token, Some(&Permission::AllowOnce), None);
         assert_eq!(remembered("root-2", "/work/b", &key), None);
         forget(&origin);
     }
@@ -1339,8 +1484,10 @@ mod tests {
             session_id: near.id.clone(),
             request_id: "call-m0".to_string(),
         };
-        register(
+        let token = Uuid::new_v4();
+        register_generation(
             seed.clone(),
+            Generation::Prompt(token),
             AskKey::for_request(&first).unwrap(),
             AskClass::Delegable,
             root.id.clone(),
@@ -1351,13 +1498,18 @@ mod tests {
             resolve(&seed, crate::permission::Permission::AllowOnce, &root.id),
             ResolveOutcome::Resolved { .. }
         ));
-        forget(&seed);
+        retire_prompt(&seed, token, Some(&Permission::AllowOnce), None);
 
         // The same ask again, same directory: decided from the memo, no card.
         let again = request("call-m1", "acme__widget", serde_json::json!({"n": 7}));
+        let (mut receiver, _) = agent.register_confirmation_channel(&again.id, &again.id, None);
         assert_eq!(
             begin_delegated_approval(&agent, &again, &near, &[]).await,
             Delegation::DecidedByAncestor(crate::permission::Permission::AllowOnce)
+        );
+        assert_eq!(
+            receiver.try_recv().unwrap().permission,
+            Permission::AllowOnce
         );
         assert_eq!(lookup("call-m1", &near.id), None, "no card, so no surface");
 

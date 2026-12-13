@@ -357,7 +357,15 @@ pub async fn observe_session_events(
         follow_session_events(&sender, rx, cards, token_state, initial_event_turn_id).await;
     });
 
-    SseResponse::from_rx(rx_out).into_response()
+    // Older daemons used the provider's call ID for an engine approval. Tell
+    // attach it must only retire our prompts by their own endings, even when
+    // a provider happens to reuse one of those IDs. This grants no stream access.
+    let mut response = SseResponse::from_rx(rx_out).into_response();
+    response.headers_mut().insert(
+        "x-approval-ids",
+        axum::http::HeaderValue::from_static("opaque"),
+    );
+    response
 }
 
 struct ObserverSender {
@@ -1331,6 +1339,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(response.headers()["x-approval-ids"], "opaque");
         response.into_body()
     }
 
