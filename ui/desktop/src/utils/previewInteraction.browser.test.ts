@@ -35,7 +35,10 @@ function report(panel: string) {
   // Match tools_dashboard.rs: the embedded panel carries a comment, and the
   // dashboard matches it using a JS-safe string literal in its hydration script.
   const placeholder = '<!--AUTOVIS_ASSETS-->';
-  const child = panel.replace('</head>', placeholder + '</head>');
+  // Keep real pointer targets at known offsets inside the opaque child frame.
+  const layout =
+    '<style>body,p{margin:0}p{line-height:24px}input{display:block;height:24px;box-sizing:border-box}svg{display:block}</style>';
+  const child = panel.replace('</head>', layout + placeholder + '</head>');
   return fromTemplates('dashboard_template.html')
     .replace("'{{ASSET_PLACEHOLDER}}'", JSON.stringify(placeholder).replace('<', '\\u003c'))
     .replace('{{TITLE}}', 'Quarterly')
@@ -98,12 +101,13 @@ async function dashboardPanel(page: Page) {
     expect(await panel.getAttribute('sandbox')).toBe('allow-scripts');
     await expect.poll(() => panel.getAttribute('srcdoc')).toBeTruthy();
     expect(await report.locator('figure.panel iframe[srcdoc]').count()).toBe(1);
-    // The opaque iframe may still be changing processes after srcdoc was
-    // assigned. Resolve the document at the time each child locator is used.
-    const child = panel.contentFrame();
-    await child.locator('p').waitFor({ state: 'visible' });
-    expect(await child.locator('p').allTextContents()).toEqual(['Only the selected words']);
-    return child;
+    // Chromium can paint a nested sandbox without exposing that child in
+    // Playwright's frame tree. Drive the visible panel from its outer box.
+    await report.locator('.panel-skeleton').waitFor({ state: 'detached' });
+    expect(await panel.getAttribute('srcdoc')).toContain('<p>Only the selected words</p>');
+    const box = await panel.boundingBox();
+    if (!box) throw new Error('Dashboard panel is not visible');
+    return box;
   } catch (error) {
     const state = await report.locator('body').evaluate(() => ({
       ready: document.readyState,
@@ -165,9 +169,15 @@ describe('HTML preview context actions', () => {
             : content;
       const page = await preview(browser, html);
       try {
-        const frame =
-          kind === 'dashboard' ? await dashboardPanel(page) : page.frameLocator('iframe');
-        await frame.locator('p').dblclick({ position: { x: 12, y: 6 } });
+        if (kind === 'dashboard') {
+          const panel = await dashboardPanel(page);
+          await page.mouse.dblclick(panel.x + 12, panel.y + 12);
+        } else {
+          await page
+            .frameLocator('iframe')
+            .locator('p')
+            .dblclick({ position: { x: 12, y: 6 } });
+        }
         const item = page
           .locator('output[data-kind="selection"]')
           .filter({ hasText: 'Only' })
@@ -213,17 +223,17 @@ describe('HTML preview context actions', () => {
     const page = await preview(browser, report(content));
     try {
       const panel = await dashboardPanel(page);
-      const mark = panel.locator('rect');
-      await mark.hover();
-      const box = await mark.boundingBox();
-      await mark.click({ button: 'right' });
+      const x = panel.x + 140 / 2;
+      const y = panel.y + 24 + 24 + 90 / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.click(x, y, { button: 'right' });
       await expect
         .poll(() => menus(page))
         .toMatchObject([{ gesture, text: 'Test group\nScore 12' }]);
       const { menu } = (await menus(page))[0];
       const outer = await page.locator('iframe').boundingBox();
-      expect(Math.abs(menu.x - (box!.x - outer!.x + box!.width / 2))).toBeLessThan(4);
-      expect(Math.abs(menu.y - (box!.y - outer!.y + box!.height / 2))).toBeLessThan(4);
+      expect(Math.abs(menu.x - (x - outer!.x))).toBeLessThan(4);
+      expect(Math.abs(menu.y - (y - outer!.y))).toBeLessThan(4);
     } finally {
       await page.close();
     }
