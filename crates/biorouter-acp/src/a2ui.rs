@@ -44,18 +44,21 @@ fn metadata(groups: Vec<Vec<Value>>) -> Option<Meta> {
 // User-only errors, injected context and native decision records can quote
 // other messages. They never supply display instructions.
 pub(crate) fn assistant_prose(message: &Message) -> bool {
-    message.role == Role::Assistant
-        && message.is_user_visible()
-        && message.is_agent_visible()
+    message.is_agent_visible() && tool_role(message) == Some(&Role::Assistant)
+}
+
+fn tool_role(message: &Message) -> Option<&Role> {
+    (message.is_user_visible()
         && message.metadata.provenance.is_none()
         && message.metadata.decision_id.is_none()
-        && message.metadata.decision_summary.is_none()
+        && message.metadata.decision_summary.is_none())
+    .then_some(&message.role)
 }
 
 /// A single prompt or history load owns its parser and tool request IDs.
 /// A subsequent connection reprojects the original stored content.
 pub(crate) struct Output {
-    pub requests: HashMap<String, ToolRequest>,
+    requests: HashMap<String, ToolRequest>,
     pub structured: bool,
     text: TextProjector,
     message_id: Option<String>,
@@ -73,6 +76,23 @@ impl Output {
             },
             message_id: None,
         }
+    }
+
+    pub fn register_request(&mut self, message: &Message, request: &ToolRequest) -> bool {
+        if tool_role(message) != Some(&Role::Assistant) || request.id.trim().is_empty() {
+            self.requests.remove(&request.id);
+            return false;
+        }
+        self.requests.insert(request.id.clone(), request.clone());
+        true
+    }
+
+    pub fn take_request(&mut self, message: &Message, id: &str) -> Option<ToolRequest> {
+        // MCP responses occupy user rows. An invalid response still consumes
+        // the ID, so it cannot authorize another resource later.
+        self.requests
+            .remove(id)
+            .filter(|_| tool_role(message) == Some(&Role::User))
     }
 
     pub fn begin_message(&mut self, id: &Option<String>) -> Option<SessionUpdate> {
@@ -239,6 +259,40 @@ mod tests {
                 Some(summary.clone())
             );
         }
+    }
+
+    #[test]
+    fn tool_pairing_requires_a_visible_assistant_request_and_one_user_result() {
+        use biorouter::conversation::message::MessageContent;
+
+        let assistant = Message::assistant().with_tool_request(
+            "call",
+            Ok(
+                serde_json::from_value(json!({"name":"a2ui__present_surface","arguments":{}}))
+                    .unwrap(),
+            ),
+        );
+        let MessageContent::ToolRequest(request) = &assistant.content[0] else {
+            unreachable!()
+        };
+        let user = Message::user();
+        let mut output = Output::new(true);
+        assert!(!output.register_request(&user, request));
+        assert!(output.take_request(&user, "call").is_none());
+        assert!(output.register_request(&assistant, request));
+        assert!(output.take_request(&assistant, "call").is_none());
+        assert!(output.take_request(&user, "call").is_none());
+        assert!(output.register_request(&assistant, request));
+        assert!(!output.register_request(&user, request));
+        assert!(output.take_request(&user, "call").is_none());
+
+        let hidden = assistant.clone().with_visibility(false, true);
+        assert!(!output.register_request(&hidden, request));
+        let compacted = assistant.clone().with_visibility(true, false);
+        assert!(output.register_request(&compacted, request));
+        assert!(output.take_request(&user, "other").is_none());
+        assert_eq!(output.take_request(&user, "call").as_ref(), Some(request));
+        assert!(output.take_request(&user, "call").is_none());
     }
 
     #[test]

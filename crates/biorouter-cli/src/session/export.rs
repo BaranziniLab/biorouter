@@ -406,6 +406,7 @@ pub(crate) fn transcript_markdown(
     views: &mut super::a2ui::ToolCalls,
 ) -> String {
     let mut md = String::new();
+    let role = super::a2ui::tool_role(message);
     for content in super::a2ui::content(message) {
         match content.as_ref() {
             MessageContent::ActionRequired(action) => match &action.data {
@@ -461,15 +462,16 @@ pub(crate) fn transcript_markdown(
                 md.push_str("\n\n");
             }
             MessageContent::ToolRequest(req) => {
-                views.request(req);
-                md.push_str(&tool_request_to_markdown(req, export_all_content));
-                md.push('\n');
+                if views.request(role, req) != super::a2ui::RequestDisplay::Ignore {
+                    md.push_str(&tool_request_to_markdown(req, export_all_content));
+                    md.push('\n');
+                }
             }
             MessageContent::ToolResponse(resp) => {
                 md.push_str(&response_markdown(
                     resp,
                     export_all_content,
-                    views.take(resp),
+                    views.take(role, resp),
                 ));
                 md.push('\n');
             }

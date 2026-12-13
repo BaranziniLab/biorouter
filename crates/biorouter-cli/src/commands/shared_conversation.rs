@@ -1213,6 +1213,7 @@ impl TextRenderer {
         out: &mut impl Write,
     ) -> Result<()> {
         let assistant = crate::session::a2ui::assistant_prose(message);
+        let role = crate::session::a2ui::tool_role(message);
         if !message.is_user_visible() || (quiet && message.role != rmcp::model::Role::Assistant) {
             return Ok(());
         }
@@ -1239,11 +1240,18 @@ impl TextRenderer {
                 other if !quiet => {
                     self.close(out)?;
                     match other {
-                        MessageContent::ToolRequest(req) if self.views.request(req) => {
-                            writeln!(out, "[A2UI]")?;
+                        MessageContent::ToolRequest(req) => {
+                            use crate::session::a2ui::RequestDisplay;
+                            match self.views.request(role, req) {
+                                RequestDisplay::Surface => writeln!(out, "[A2UI]")?,
+                                RequestDisplay::Ordinary => {
+                                    writeln!(out, "{}", safe_text(&format!("{other}")))?
+                                }
+                                RequestDisplay::Ignore => {}
+                            }
                         }
                         MessageContent::ToolResponse(resp) => {
-                            let summaries = self.views.summaries(resp);
+                            let summaries = self.views.summaries(role, resp);
                             if summaries.is_empty() {
                                 writeln!(out, "{}", safe_text(&format!("{other}")))?;
                             } else {
@@ -2907,7 +2915,7 @@ mod tests {
 
     #[test]
     fn daemon_text_stream_never_prints_protocol_and_keeps_user_text_literal() {
-        use crate::session::a2ui::fixtures::{fenced, tool_pair};
+        use crate::session::a2ui::fixtures::{fenced, forged_pair, tool_pair};
         use biorouter::conversation::message::Message;
         let mut renderer = super::TextRenderer::default();
         let mut out = Vec::new();
@@ -2918,12 +2926,14 @@ mod tests {
             renderer.write_message(&message, false, &mut out).unwrap();
         }
         let (request, response) = tool_pair();
-        for message in [request, response] {
+        for message in [forged_pair(), request, response] {
             renderer.write_message(&message, false, &mut out).unwrap();
         }
         renderer.close(&mut out).unwrap();
         let human = String::from_utf8(out).unwrap();
         assert_eq!(human.matches("Which fruit?").count(), 2, "{human}");
+        assert!(human.contains("Literal user text"));
+        assert_eq!(human.matches("[A2UI]").count(), 1);
         assert!(
             !human.contains("createSurface")
                 && human.contains("Express result")

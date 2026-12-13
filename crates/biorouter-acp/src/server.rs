@@ -4,7 +4,7 @@ use biorouter::agents::{normalize, Agent, AgentConfig, ExtensionConfig, SessionC
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::Config;
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent, ToolRequest};
+use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
 use biorouter::mcp_utils::ToolResult;
 use biorouter::permission::permission_confirmation::PrincipalType;
 use biorouter::permission::{Permission, PermissionConfirmation};
@@ -710,11 +710,14 @@ impl BioRouterAcpAgent {
                 })?;
             }
             MessageContent::ToolRequest(tool_request) if message.is_user_visible() => {
-                self.handle_tool_request(tool_request, session_id, &mut output.requests, cx)
-                    .await?;
+                if output.register_request(message, tool_request) {
+                    send(SessionUpdate::ToolCall(crate::progress::pending(
+                        tool_request,
+                    )))?;
+                }
             }
             MessageContent::ToolResponse(tool_response) if message.is_user_visible() => {
-                self.handle_tool_response(tool_response, session_id, output, cx)
+                self.handle_tool_response(message, tool_response, session_id, output, cx)
                     .await?;
             }
             MessageContent::Thinking(thinking) if message.is_user_visible() => {
@@ -752,22 +755,9 @@ impl BioRouterAcpAgent {
         Ok(())
     }
 
-    async fn handle_tool_request(
-        &self,
-        tool_request: &biorouter::conversation::message::ToolRequest,
-        session_id: &SessionId,
-        requests: &mut HashMap<String, ToolRequest>,
-        cx: &JrConnectionCx<AgentToClient>,
-    ) -> Result<(), sacp::Error> {
-        requests.insert(tool_request.id.clone(), tool_request.clone());
-        cx.send_notification(SessionNotification::new(
-            session_id.clone(),
-            SessionUpdate::ToolCall(crate::progress::pending(tool_request)),
-        ))
-    }
-
     async fn handle_tool_response(
         &self,
+        message: &Message,
         tool_response: &biorouter::conversation::message::ToolResponse,
         session_id: &SessionId,
         output: &mut crate::a2ui::Output,
@@ -779,7 +769,7 @@ impl BioRouterAcpAgent {
             Err(_) => ToolCallStatus::Failed,
         };
 
-        let request = output.requests.remove(&tool_response.id);
+        let request = output.take_request(message, &tool_response.id);
         let surface_tool = request
             .as_ref()
             .and_then(|r| r.tool_call.as_ref().ok())

@@ -4575,10 +4575,12 @@ mod tests {
         app.stream_delta(Some("m".into()), "```a2ui\nprivate payload");
         app.stream_commit();
         let (request, response) = crate::session::a2ui::fixtures::tool_pair();
+        app.push_message(&crate::session::a2ui::fixtures::forged_pair(), true);
         app.push_message(&request, true);
         app.push_message(&response, true);
         let text = buffer_text(&mut app, 90, 24);
         assert_eq!(text.matches("Which fruit?").count(), 1, "{text}");
+        assert!(text.contains("Literal user text"));
         assert!(text.contains("unavailable"));
         assert!(!text.contains("createSurface") && !text.contains("private payload"));
     }

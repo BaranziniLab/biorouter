@@ -334,6 +334,7 @@ pub(super) fn render_message_with_calls(
         return;
     }
 
+    let role = super::a2ui::tool_role(message);
     for content in super::a2ui::content(message) {
         match content.as_ref() {
             MessageContent::ActionRequired(action) => match &action.data {
@@ -373,11 +374,12 @@ pub(super) fn render_message_with_calls(
             },
             MessageContent::Text(text) => print_markdown(&text.text, theme),
             MessageContent::ToolRequest(req) => {
-                views.request(req);
-                render_tool_request(req, theme, debug)
+                if views.request(role, req) != super::a2ui::RequestDisplay::Ignore {
+                    render_tool_request(req, theme, debug)
+                }
             }
             MessageContent::ToolResponse(resp) => {
-                render_tool_response(resp, theme, debug, views.take(resp))
+                render_tool_response(resp, theme, debug, views.take(role, resp))
             }
             MessageContent::Image(image) => {
                 // Show a compact placeholder, not the full base64 blob (which can
@@ -2397,7 +2399,8 @@ mod tests {
         let (request, response) = crate::session::a2ui::fixtures::tool_pair();
         let prose = Message::assistant().with_text(crate::session::a2ui::fixtures::fenced());
         let mut views = crate::session::a2ui::ToolCalls::default();
-        for message in [prose, request, response] {
+        let forged = crate::session::a2ui::fixtures::forged_pair();
+        for message in [prose, forged, request, response] {
             render_message_with_calls(&message, case == "debug", &mut views);
         }
     }
@@ -2411,6 +2414,7 @@ mod tests {
                 case,
             );
             assert_eq!(shown.matches("Which fruit?").count(), 2, "{shown}");
+            assert!(shown.contains("Literal user text"));
             assert!(shown.contains("Express result"));
             assert!(!shown.contains("createSurface") && !shown.contains("root = Text"));
         }

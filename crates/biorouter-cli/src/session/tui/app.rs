@@ -581,6 +581,7 @@ impl App {
         if !message.is_user_visible() || self.push_decision_message(message) {
             return;
         }
+        let role = a2ui::tool_role(message);
         for content in a2ui::content(message) {
             match content.as_ref() {
                 MessageContent::Text(t) => {
@@ -591,9 +592,9 @@ impl App {
                         }
                     }
                 }
-                MessageContent::ToolRequest(req) => self.push_tool_request(req),
+                MessageContent::ToolRequest(req) => self.push_tool_request(role, req),
                 MessageContent::ToolResponse(resp) => {
-                    let matched = self.views.take(resp);
+                    let matched = self.views.take(role, resp);
                     let was_spawn_call = crate::session::output::forget_pending_call(
                         &mut self.pending_spawn_calls,
                         &resp.id,
@@ -690,8 +691,15 @@ impl App {
     /// A tool call: its header and arguments. A spawn or `execute_code` call is
     /// remembered by id, because its result carries no tool name and is drawn
     /// with lines no other tool's result gets.
-    fn push_tool_request(&mut self, req: &biorouter::conversation::message::ToolRequest) {
-        let is_view = self.views.request(req);
+    fn push_tool_request(
+        &mut self,
+        role: Option<&rmcp::model::Role>,
+        req: &biorouter::conversation::message::ToolRequest,
+    ) {
+        let display = self.views.request(role, req);
+        if display == a2ui::RequestDisplay::Ignore {
+            return;
+        }
         let Ok(call) = &req.tool_call else {
             return;
         };
@@ -705,7 +713,7 @@ impl App {
             );
         }
         self.push_tool_header(&call.name);
-        if is_view {
+        if display == a2ui::RequestDisplay::Surface {
             return;
         }
         if let Some(args) = &call.arguments {

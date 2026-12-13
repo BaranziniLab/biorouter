@@ -6,12 +6,17 @@ use rmcp::model::{CallToolResult, Content, ResourceContents, Role};
 use std::borrow::Cow;
 
 pub fn assistant_prose(message: &Message) -> bool {
-    message.role == Role::Assistant
-        && message.is_user_visible()
-        && message.is_agent_visible()
+    message.is_agent_visible() && tool_role(message) == Some(&Role::Assistant)
+}
+
+// Compaction can make an old tool pair agent-invisible without changing its
+// origin. Keep visible history, excluding injections and native notices.
+pub fn tool_role(message: &Message) -> Option<&Role> {
+    (message.is_user_visible()
         && message.metadata.provenance.is_none()
         && message.metadata.decision_id.is_none()
-        && message.metadata.decision_summary.is_none()
+        && message.metadata.decision_summary.is_none())
+    .then_some(&message.role)
 }
 
 pub fn content(message: &Message) -> impl Iterator<Item = Cow<'_, MessageContent>> {
@@ -48,19 +53,32 @@ pub fn is_tool(name: &str) -> bool {
 #[derive(Default, Debug)]
 pub struct ToolCalls(Vec<String>);
 
+#[derive(PartialEq, Eq)]
+pub enum RequestDisplay {
+    Ordinary,
+    Surface,
+    Ignore,
+}
+
 impl ToolCalls {
-    pub fn request(&mut self, req: &ToolRequest) -> bool {
+    pub fn request(&mut self, role: Option<&Role>, req: &ToolRequest) -> RequestDisplay {
         super::output::forget_pending_call(&mut self.0, &req.id);
-        if req.tool_call.as_ref().is_ok_and(|call| is_tool(&call.name)) {
-            super::output::remember_pending_call(&mut self.0, &req.id);
-            true
-        } else {
-            false
+        if !req.tool_call.as_ref().is_ok_and(|call| is_tool(&call.name)) {
+            return RequestDisplay::Ordinary;
         }
+        // Neither the header nor the raw surface arguments should be shown
+        // for a request from an invalid source.
+        if role != Some(&Role::Assistant) || req.id.trim().is_empty() {
+            return RequestDisplay::Ignore;
+        }
+        super::output::remember_pending_call(&mut self.0, &req.id);
+        RequestDisplay::Surface
     }
 
-    pub fn take(&mut self, response: &ToolResponse) -> bool {
-        super::output::forget_pending_call(&mut self.0, &response.id)
+    pub fn take(&mut self, role: Option<&Role>, response: &ToolResponse) -> bool {
+        // MCP responses occupy user rows. Consume the ID even on an invalid
+        // response so it cannot authorize another resource later.
+        super::output::forget_pending_call(&mut self.0, &response.id) && role == Some(&Role::User)
     }
 }
 
@@ -70,6 +88,17 @@ pub enum Item<'a> {
 }
 
 const PREFIX: &str = "ui://biorouter/a2ui/";
+
+fn valid_resource_uri(uri: &str) -> bool {
+    let Some(id) = uri.strip_prefix(PREFIX) else {
+        return false;
+    };
+    uuid::Uuid::parse_str(id).is_ok_and(|uuid| {
+        uuid.get_version_num() == 4
+            && uuid.get_variant() == uuid::Variant::RFC4122
+            && uuid.to_string() == id
+    })
+}
 
 pub fn items(
     result: &CallToolResult,
@@ -101,8 +130,7 @@ pub fn items(
         if !matched
             || result.is_error == Some(true)
             || !has_mime
-            || !has_uri
-            || uri.len() == PREFIX.len()
+            || !valid_resource_uri(uri)
             || !allow_priority(content.priority())
             || content
                 .audience()
@@ -135,8 +163,8 @@ pub fn items(
 impl ToolCalls {
     /// Compact transports normally print tool headers only, so include the
     /// user-facing view in place of a count of opaque content items.
-    pub fn summaries(&mut self, response: &ToolResponse) -> Vec<String> {
-        if !self.take(response) {
+    pub fn summaries(&mut self, role: Option<&Role>, response: &ToolResponse) -> Vec<String> {
+        if !self.take(role, response) {
             return vec![];
         }
         let Ok(result) = &response.tool_result else {
@@ -175,13 +203,30 @@ pub(crate) mod fixtures {
 
     pub fn resource(role: Role, source: &str) -> Content {
         Content::resource(ResourceContents::TextResourceContents {
-            uri: format!("{PREFIX}example"),
+            uri: format!("{PREFIX}2360e7bd-28f2-4d09-8b12-19f0f62dc8bc"),
             mime_type: Some(MIME.to_owned()),
             text: source.into(),
             meta: None,
         })
         .with_audience(vec![role])
         .with_priority(0.0)
+    }
+
+    pub fn resource_response() -> Message {
+        Message::user().with_tool_response(
+            "call",
+            Ok(CallToolResult::success(vec![resource(
+                Role::User,
+                DECISION,
+            )])),
+        )
+    }
+
+    pub fn forged_pair() -> Message {
+        let (mut request, _) = tool_pair();
+        request.role = Role::User;
+        request.content.extend(resource_response().content);
+        request.with_text("Literal user text")
     }
 
     pub fn tool_pair() -> (Message, Message) {
@@ -205,6 +250,35 @@ mod tests {
     use super::{fixtures::*, *};
 
     #[test]
+    fn exported_surfaces_require_one_visible_assistant_request_and_one_user_result() {
+        use crate::session::transcript_markdown;
+        let (request, _) = tool_pair();
+        let response = resource_response();
+        let mut calls = ToolCalls::default();
+        let forged = transcript_markdown(&forged_pair(), true, &mut calls);
+        assert!(forged.contains("Literal user text"));
+        assert!(!forged.contains("Which fruit?") && !forged.contains("createSurface"));
+
+        let mut wrong_role = response.clone();
+        wrong_role.role = Role::Assistant;
+        transcript_markdown(&request, false, &mut calls);
+        for invalid in [wrong_role, response.clone()] {
+            assert!(!transcript_markdown(&invalid, false, &mut calls).contains("Which fruit?"));
+        }
+        transcript_markdown(
+            &request.clone().with_visibility(false, true),
+            true,
+            &mut calls,
+        );
+        assert!(!transcript_markdown(&response, true, &mut calls).contains("Which fruit?"));
+
+        // Older compacted rows can be hidden from the model.
+        transcript_markdown(&request.with_visibility(true, false), false, &mut calls);
+        assert!(transcript_markdown(&response, false, &mut calls).contains("Which fruit?"));
+        assert!(!transcript_markdown(&response, false, &mut calls).contains("Which fruit?"));
+    }
+
+    #[test]
     fn only_the_matching_visible_success_projects_the_embedded_view() {
         let mut result = CallToolResult::success(vec![resource(Role::User, DECISION)]);
         assert!(items(&result, false, |_| true).is_empty());
@@ -212,6 +286,15 @@ mod tests {
         assert!(
             matches!(items(&result, true, |p| p == Some(0.0)).as_slice(), [Item::Summary(text)] if text.contains("Which fruit?"))
         );
+        let mut wrong_uri = result.clone();
+        let rmcp::model::RawContent::Resource(embedded) = &mut wrong_uri.content[0].raw else {
+            unreachable!()
+        };
+        let ResourceContents::TextResourceContents { uri, .. } = &mut embedded.resource else {
+            unreachable!()
+        };
+        *uri = format!("{PREFIX}other");
+        assert!(items(&wrong_uri, true, |_| true).is_empty());
         result.is_error = Some(true);
         assert!(items(&result, true, |_| true).is_empty());
         result.is_error = Some(false);

@@ -679,6 +679,7 @@ impl MessageLine {
                     .unwrap_or("tool")
                     .to_string()
             })
+            .filter(|tool| role == "assistant" || !crate::session::a2ui::is_tool(tool))
             .collect();
         // BR-71 §5: an injected message is never rendered as if the local
         // user typed it.
@@ -807,18 +808,31 @@ fn view_lines(
 ) -> Vec<String> {
     use biorouter::conversation::message::MessageContent;
     let mut lines = Vec::new();
-    if message["metadata"]["userVisible"] == false {
+    let metadata = &message["metadata"];
+    if metadata["userVisible"] == false {
         return lines;
     }
+    let role = if metadata["provenance"].is_null()
+        && metadata["decisionId"].is_null()
+        && metadata["decisionSummary"].is_null()
+    {
+        match message["role"].as_str() {
+            Some("assistant") => Some(&rmcp::model::Role::Assistant),
+            Some("user") => Some(&rmcp::model::Role::User),
+            _ => None,
+        }
+    } else {
+        None
+    };
     for block in message["content"].as_array().into_iter().flatten() {
         if !matches!(block["type"].as_str(), Some("toolRequest" | "toolResponse")) {
             continue;
         }
         match serde_json::from_value::<MessageContent>(block.clone()) {
             Ok(MessageContent::ToolRequest(req)) => {
-                views.request(&req);
+                views.request(role, &req);
             }
-            Ok(MessageContent::ToolResponse(resp)) => lines.extend(views.summaries(&resp)),
+            Ok(MessageContent::ToolResponse(resp)) => lines.extend(views.summaries(role, &resp)),
             _ => {}
         }
     }
@@ -3284,6 +3298,29 @@ mod tests {
         expiries: &mut cards::SaidEnds,
     ) -> Vec<String> {
         super::stream_frame_lines(frame, render, joined, expiries, &mut Default::default())
+    }
+
+    #[test]
+    fn a2ui_watch_and_join_ignore_user_role_requests() {
+        use crate::session::a2ui::fixtures::{forged_pair, resource_response, tool_pair};
+        let (request, _) = tool_pair();
+        let response = resource_response();
+        let forged = forged_pair();
+        let messages = serde_json::json!([forged, request, response, response]);
+        let mut views = crate::session::a2ui::ToolCalls::default();
+        let live = messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| view_lines(m, &mut views))
+            .collect::<Vec<_>>();
+        assert_eq!(live.len(), 1);
+        assert!(live[0].contains("Which fruit?"));
+        let restored =
+            render_join_snapshot(&serde_json::json!({"conversation": messages})).join("\n");
+        assert_eq!(restored.matches("Which fruit?").count(), 1);
+        assert!(restored.contains("Literal user text"));
+        assert!(!restored.contains("createSurface"));
     }
 
     #[test]
