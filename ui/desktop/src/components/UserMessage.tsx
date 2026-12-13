@@ -2,9 +2,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import ImagePreview from './ImagePreview';
 import { InlineImage } from './InlineImage';
 import { extractImagePaths, removeImagePathsFromText } from '../utils/imageUtils';
-import { getTextContent } from '../types/message';
 import { Message } from '../api';
 import MessageCopyLink from './MessageCopyLink';
+import { UserMessageProse, visibleUserText, type UserQuoteTarget } from './UserMessageProse';
 import { MessageActions, MessageMetaAction } from './MessageMeta';
 import { ProvenanceChip } from './ProvenanceChip';
 import { formatMessageTimestamp } from '../utils/timeUtils';
@@ -71,6 +71,7 @@ const openSettingsByRoute = (): void => {
 };
 
 interface UserMessageProps {
+  quoteTarget?: UserQuoteTarget;
   message: Message;
   /**
    * Save an edit. Returning `false` refuses it before anything changed — a chat held for its Crew
@@ -100,6 +101,7 @@ interface UserMessageProps {
 }
 
 export default function UserMessage({
+  quoteTarget,
   message,
   onMessageUpdate,
   onSendAgain,
@@ -159,7 +161,7 @@ export default function UserMessage({
   const clampExtentId = useId();
 
   // Extract text content from the message
-  const textContent = getTextContent(message);
+  const textContent = visibleUserText(message);
 
   // Extract image paths from the message
   const imagePaths = extractImagePaths(textContent);
@@ -170,12 +172,8 @@ export default function UserMessage({
     [message.content]
   );
 
-  // Remove image paths and injected context blocks from display text
   const displayText = useMemo(
-    () =>
-      removeImagePathsFromText(textContent, imagePaths)
-        .replace(/<info-msg>[\s\S]*?<\/info-msg>(\s*\\?")?/gi, '')
-        .trim(),
+    () => removeImagePathsFromText(textContent, imagePaths).trim(),
     [textContent, imagePaths]
   );
 
@@ -826,12 +824,16 @@ export default function UserMessage({
                       back as XML. Anything the parser refuses stays visible as
                       the text it is, which is honest: the backend ignored it
                       too. */}
-                  <div
-                    ref={contentRef}
+                  <UserMessageProse
+                    message={message}
+                    text={displayText}
+                    target={quoteTarget}
+                    contentRef={contentRef}
+                    clamped={isClamped}
                     className="min-w-0 text-body leading-[calc(var(--text-body)+8px)] text-text-default whitespace-pre-wrap break-words"
                   >
                     <ResourceRefText text={displayText} />
-                  </div>
+                  </UserMessageProse>
                 </div>
 
                 {shouldClamp && (

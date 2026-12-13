@@ -1,17 +1,23 @@
 import { useRef } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { QuotedTextSelection, useTextSelection } from './QuotedTextSelection';
+import {
+  QuotedTextSelection,
+  useTextSelection,
+  type SelectionSnapshot,
+} from './QuotedTextSelection';
 import { onQuotedText } from '../utils/quotedText';
 
 function Fixture({
   text,
   sourceKey = 'response',
   readOnly = false,
+  onAsk,
 }: {
   text: string;
   sourceKey?: string;
   readOnly?: boolean;
+  onAsk?: (selection: SelectionSnapshot) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const selection = useTextSelection(ref, sourceKey);
@@ -20,6 +26,7 @@ function Fixture({
       source={{ sessionId: 'selection-test', title: sourceKey }}
       selection={selection}
       readOnly={readOnly}
+      onAsk={onAsk}
     >
       <section>
         {text ? (
@@ -61,6 +68,21 @@ describe('response selection menu', () => {
       text: 'Exact "text"\nsecond line',
     });
     off();
+  });
+  it('delegates a frozen selection to the originating picker without a second attachment', async () => {
+    const receive = vi.fn();
+    const onAsk = vi.fn();
+    const off = onQuotedText('selection-test', receive);
+    try {
+      render(<Fixture text="File excerpt" onAsk={onAsk} />);
+      act(selectText);
+      fireEvent.contextMenu(screen.getByTestId('source'));
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+      expect(onAsk).toHaveBeenCalledExactlyOnceWith({ text: 'File excerpt', sort: undefined });
+      expect(receive).not.toHaveBeenCalled();
+    } finally {
+      off();
+    }
   });
   it('retains Copy alone on a read-only transcript', async () => {
     const copySelectedText = vi.fn(async () => {});

@@ -11,6 +11,7 @@ import { ResourceRefChip } from '../ResourceRefChip';
 import { splitComposerText } from '../../utils/composerRefs';
 import ToolCallWithResponse from '../ToolCallWithResponse';
 import ImagePreview from '../ImagePreview';
+import { UserMessageProse, visibleUserText } from '../UserMessageProse';
 import { ProvenanceChip } from '../ProvenanceChip';
 import { getTextContent, getToolRequests, getToolResponsePairs } from '../../types/message';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
@@ -90,7 +91,8 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
           messages
             .map((message, index) => {
               if (message.metadata.userVisible === false) return null;
-              const textContent = getTextContent(message);
+              const isUser = message.role === 'user';
+              const textContent = isUser ? visibleUserText(message) : getTextContent(message);
               // Extract image paths from the message
               const answer = assistantAnswer(message, textContent);
               const imagePaths = extractImagePaths(answer?.prose ?? textContent);
@@ -134,7 +136,14 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                 return null;
               }
 
-              const isUser = message.role === 'user';
+              const prose = proseText && (
+                <MarkdownContent
+                  content={proseText}
+                  onOpenArtifact={onOpenArtifact}
+                  workingDir={workingDir}
+                  knownFilePaths={knownFilePaths}
+                />
+              );
 
               return (
                 /* A message is a row of the document, not a card (principle 4):
@@ -178,15 +187,12 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                           />
                         )}
                       />
+                    ) : isUser && prose ? (
+                      <UserMessageProse message={message} text={proseText}>
+                        {prose}
+                      </UserMessageProse>
                     ) : (
-                      proseText && (
-                        <MarkdownContent
-                          content={proseText}
-                          onOpenArtifact={onOpenArtifact}
-                          workingDir={workingDir}
-                          knownFilePaths={knownFilePaths}
-                        />
-                      )
+                      prose
                     )}
 
                     {messageRefs.length > 0 && (

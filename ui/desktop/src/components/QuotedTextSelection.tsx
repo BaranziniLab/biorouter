@@ -14,7 +14,7 @@ import { sendQuotedText, type QuoteSource } from '../utils/quotedText';
 import { toastError } from '../toasts';
 import { selectionSort, sourceWithSort } from './tableSortSelection';
 
-type SelectionSnapshot = { text: SelectedText; sort?: string };
+export type SelectionSnapshot = { text: SelectedText; sort?: string };
 
 export function textSelectedInside(root: HTMLElement | null): string {
   const selection = root?.ownerDocument.getSelection();
@@ -41,7 +41,8 @@ export function textSelectedInside(root: HTMLElement | null): string {
 
 export function useTextSelection(
   root: RefObject<HTMLElement | null>,
-  sourceKey: string
+  sourceKey: string,
+  readProse?: (root: HTMLElement | null) => string
 ): SelectionSnapshot {
   const [selection, setSelection] = useState<SelectionSnapshot & { key: string }>({
     key: sourceKey,
@@ -50,7 +51,7 @@ export function useTextSelection(
   useEffect(() => {
     const ownerDocument = root.current?.ownerDocument ?? document;
     const update = () => {
-      const text = textSelectedInside(root.current);
+      const text = (readProse ?? textSelectedInside)(root.current);
       const sort = text ? selectionSort(root.current) : undefined;
       setSelection((previous) =>
         previous.key === sourceKey && previous.text === text && previous.sort === sort
@@ -67,12 +68,12 @@ export function useTextSelection(
       previous.key === sourceKey ? previous : { key: sourceKey, text: '' }
     );
     ownerDocument.addEventListener('selectionchange', update);
-    ownerDocument.defaultView?.addEventListener('message', receive);
+    if (!readProse) ownerDocument.defaultView?.addEventListener('message', receive);
     return () => {
       ownerDocument.removeEventListener('selectionchange', update);
-      ownerDocument.defaultView?.removeEventListener('message', receive);
+      if (!readProse) ownerDocument.defaultView?.removeEventListener('message', receive);
     };
-  }, [root, sourceKey]);
+  }, [root, sourceKey, readProse]);
   return selection.key === sourceKey ? selection : { text: '' };
 }
 
@@ -80,16 +81,18 @@ export function attachSelectedText(
   source: QuoteSource,
   { text, sort }: SelectionSnapshot,
   origin?: HTMLElement
-) {
+): boolean {
   try {
     if (origin && !origin.isConnected) throw new Error('Select text in the current chat.');
     if (typeof text !== 'string') throw new Error(text.error);
     sendQuotedText({ source: sourceWithSort(source, sort), text }, origin);
+    return true;
   } catch (error) {
     toastError({
       title: 'Could not attach selected text',
       msg: error instanceof Error ? error.message : 'Please select the text again.',
     });
+    return false;
   }
 }
 
@@ -108,12 +111,15 @@ export function QuotedTextSelection({
   children,
   sourceKey,
   readOnly = false,
+  onAsk,
 }: {
   source: QuoteSource;
   selection: SelectionSnapshot;
   children: ReactElement;
   sourceKey?: string;
   readOnly?: boolean;
+  /** A portalled file picker must route through its originating composer. */
+  onAsk?: (selection: SelectionSnapshot) => void;
 }) {
   const trigger = useRef<HTMLSpanElement>(null);
   const [snapshot, setSnapshot] = useState<{
@@ -149,7 +155,13 @@ export function QuotedTextSelection({
           <ContextMenuItem
             disabled={!current}
             onSelect={() => {
-              if (current) attachSelectedText(current.source, current.selection, current.origin);
+              if (!current) return;
+              if (onAsk) {
+                const { text, sort } = current.selection;
+                onAsk({ text, sort });
+              } else {
+                attachSelectedText(current.source, current.selection, current.origin);
+              }
             }}
           >
             Ask about it

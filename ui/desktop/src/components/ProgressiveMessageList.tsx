@@ -480,6 +480,11 @@ export default function ProgressiveMessageList({
             {isUser ? (
               !isToolResponseOnly(message) && (
                 <UserMessage
+                  quoteTarget={
+                    liveChat && onA2UIPrompt
+                      ? { sessionId: chat.sessionId, scope: quoteScope }
+                      : undefined
+                  }
                   sessionIncarnation={sessionIncarnation}
                   message={message}
                   onMessageUpdate={recoveryIds.has(message.id) ? undefined : onMessageUpdate}

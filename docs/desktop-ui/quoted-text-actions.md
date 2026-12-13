@@ -1,13 +1,17 @@
 # Quote selected text into a conversation
 
-> **What this is.** How a reader turns a selection in an agent response — or in a
-> document, code or HTML preview — into a removable, source-labelled quotation on
+> **What this is.** How a reader turns selected text in a chat message or a
+> document, code or HTML preview into a removable, source-labelled quotation on
 > that conversation's composer, and what the feature deliberately does not do.
 > **Status:** Current.
 > **Audience:** Anyone working on the composer, the preview panel or the quote
 > wire format.
 
-Select text in a reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
+Select text in your own message or an agent reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
+
+For a message you wrote, select the visible words between attachments or reference chips. Choose **Show more** to select text below the fold. You can ask while a reply is streaming. Read-only transcripts offer **Copy** alone.
+
+In a new or existing chat, choose **+ → Quote from a file…** to preview a UTF-8 `.txt`, `.md`, `.log`, `.csv` or `.tsv` file up to 1 MiB on this device. Select a passage, choose **Ask about it**, and review the removable quotation in the composer. The file stays local. Only the selected text and its source label join your message when you send it.
 
 In Markdown tables and CSV or TSV previews, select text within a single sorted table. **Ask about it** adds the sort column and direction to the quotation’s source label. **Copy** still copies only the selected text.
 
