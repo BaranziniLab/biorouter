@@ -6,6 +6,7 @@ import {
   hasSelectedText,
 } from '../utils/previewTextSelection';
 import { useEffect, useRef, useState, type RefObject, type ReactElement } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -66,7 +67,12 @@ export function useTextSelection(
     const receive = (event: MessageEvent) => {
       if (!root.current) return;
       const report = previewSelectionReport(root.current, event);
-      if (report) setSelection({ key: sourceKey, ...report });
+      if (!report) return;
+      const updateSelection = () => setSelection({ key: sourceKey, ...report });
+      // Chromium can clear the iframe selection in the same render batch.
+      // Let the menu capture the verified point before processing that reset.
+      if (report.menu) flushSync(updateSelection);
+      else updateSelection();
     };
     setSelection((previous) =>
       previous.key === sourceKey ? previous : { key: sourceKey, text: '' }

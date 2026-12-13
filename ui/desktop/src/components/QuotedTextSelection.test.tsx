@@ -198,6 +198,42 @@ function reportSelection(
 }
 
 describe('legacy HTML preview host menu', () => {
+  it.each(['a host selectionchange', 'an empty frame report'])(
+    'preserves the first preview menu when %s clears selection in the same batch',
+    async (reset) => {
+      const receive = vi.fn();
+      const off = onQuotedText(reportSource.sessionId, receive);
+      const copySelectedText = vi.fn();
+      vi.stubGlobal('electron', { copySelectedText });
+      try {
+        render(<Report />);
+        const frame = await focusReport();
+        const text = 'South · Day 3 · 21 seats';
+        const toolbarAsk = screen.getByRole('button', { name: 'Ask from toolbar' });
+        expect(toolbarAsk).toBeDisabled();
+        act(() => {
+          reportSelection(frame, text, { x: 40, y: 16 });
+          if (reset === 'host selectionchange')
+            document.dispatchEvent(new Event('selectionchange'));
+          else reportSelection(frame, '');
+        });
+
+        const menu = screen.getByRole('menu');
+        expect(menu.querySelector('blockquote')?.textContent).toBe(text);
+        expect(receive).not.toHaveBeenCalled();
+        expect(copySelectedText).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Copy' }));
+        expect(copySelectedText).toHaveBeenCalledExactlyOnceWith(text);
+        expect(receive).not.toHaveBeenCalled();
+        expect(toolbarAsk).toBeDisabled();
+        expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+      } finally {
+        off();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
   it('invalidates the ordinary preview selection before toolbar Ask while replacement srcdoc loads', async () => {
     const receive = vi.fn();
     const off = onQuotedText(reportSource.sessionId, receive);
