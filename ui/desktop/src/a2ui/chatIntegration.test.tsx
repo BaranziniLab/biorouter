@@ -236,6 +236,45 @@ describe('tool provenance across transcript renderers', () => {
     }
   );
 
+  it('consumes a hidden result without displaying it or binding a replacement to its id', () => {
+    const hidden: Message = {
+      ...reply,
+      metadata: { ...reply.metadata, userVisible: false },
+      content: [
+        {
+          ...result,
+          toolResult: {
+            status: 'success',
+            value: { content: [{ type: 'text', text: 'Hidden details' }, chart] },
+          },
+        },
+      ],
+    };
+    const legacy = { ...assistant, metadata: undefined } as unknown as Message;
+    for (const start of [assistant, legacy]) {
+      for (const rows of [
+        [start, hidden],
+        [start, hidden, { ...reply, id: 'replacement' }],
+      ]) {
+        const pair = getToolResponsePairs(rows, 0, [request]);
+        expect(pair.responses.size).toBe(0);
+        expect(pair.surfaceRequests.size).toBe(0);
+      }
+    }
+    const { container } = render(
+      <SessionMessages
+        messages={[legacy, hidden, { ...reply, id: 'replacement' }]}
+        sessionId="saved"
+        isLoading={false}
+        error={null}
+        onRetry={vi.fn()}
+        onOpenArtifact={vi.fn()}
+      />
+    );
+    expect(container.textContent).not.toContain('Hidden details');
+    expect(container.querySelector('.br-a2ui, .br-artifact-card')).toBeNull();
+  });
+
   it('rejects replay origins, duplicate IDs and mixed responses, preserving compacted history', () => {
     const allowed = (start: Message, end: Message) =>
       getToolResponsePairs([start, end], 0, [request]).surfaceRequests.has(request);

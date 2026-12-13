@@ -152,7 +152,8 @@ export function getToolResponsePairs(
   const responses = new Map<string, ToolResponseMessageContent>();
   const surfaceRequests = new Set<ToolRequestMessageContent>();
   const row = messages[messageIndex];
-  if (!toolRequests.length || row?.role !== 'assistant') return { responses, surfaceRequests };
+  if (!toolRequests.length || row?.role !== 'assistant' || row.metadata?.userVisible === false)
+    return { responses, surfaceRequests };
 
   const pending = new Map(toolRequests.map((request) => [request.id, request]));
   const nativeRequest = isNativeAssistantOutput(row) && pending.size === toolRequests.length;
@@ -174,6 +175,7 @@ export function getToolResponsePairs(
       // A reused id or the first result (even an invalid one) consumes the
       // request. A later row cannot replace a refusal with a fresh surface.
       pending.delete(content.id);
+      if (reply.metadata?.userVisible === false) continue;
       responses.set(content.id, content);
       if (
         nativeResponse &&
