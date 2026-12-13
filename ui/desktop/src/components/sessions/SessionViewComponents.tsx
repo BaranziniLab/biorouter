@@ -90,7 +90,7 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
         ) : messages?.length > 0 ? (
           messages
             .map((message, index) => {
-              if (message.metadata.userVisible === false) return null;
+              if (message.metadata?.userVisible === false) return null;
               const isUser = message.role === 'user';
               const textContent = isUser ? visibleUserText(message) : getTextContent(message);
               // Extract image paths from the message
