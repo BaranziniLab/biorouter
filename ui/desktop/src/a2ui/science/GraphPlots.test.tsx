@@ -151,6 +151,102 @@ describe('Heatmap', () => {
     });
   });
 
+  it('reveals the last cell at 150% and pans back past sticky headers without moving the transcript', () => {
+    const ask = vi.fn();
+    const component = {
+      ...matrix,
+      rows: ['North', 'South'],
+      columns: ['Morning', 'Noon', 'Evening'],
+      values: [
+        [12, 18, null],
+        [14, 20, 15],
+      ],
+    };
+    const { container } = render(<Heatmap component={component} readOnly={false} ask={ask} />);
+    const viewport = screen.getByRole('region', { name: 'Plot viewport' });
+    const table = screen.getByRole('table') as HTMLTableElement;
+    const stage = table.parentElement!;
+    container.scrollTop = 320;
+    // jsdom has no layout. Model the zoomed stage inside a scaled transcript,
+    // with a sticky 60 × 30 corner in the viewport's local coordinates.
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 400 },
+      offsetWidth: { value: 400 },
+      clientHeight: { value: 180 },
+      offsetHeight: { value: 180 },
+      scrollWidth: { get: () => 4 * parseFloat(stage.style.width) },
+      scrollHeight: { get: () => 1.8 * parseFloat(stage.style.width) },
+    });
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(75, 30, 600, 270));
+    vi.spyOn(table.tHead!.rows[0].cells[0], 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(75, 30, 90, 45)
+    );
+    const cells = [...table.querySelectorAll('td button')];
+    cells.forEach((cell, i) => {
+      vi.spyOn(cell, 'getBoundingClientRect').mockImplementation(
+        () =>
+          new DOMRect(
+            75 + (63 + (i % 3) * 180 - viewport.scrollLeft) * 1.5,
+            30 + (33 + Math.floor(i / 3) * 120 - viewport.scrollTop) * 1.5,
+            174 * 1.5,
+            114 * 1.5
+          )
+      );
+    });
+    fireEvent.click(controls('Zoom in'));
+    fireEvent.keyDown(viewport, { key: '=' });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([100, 45]);
+    const last = controls('South · Evening · 15');
+    const focus = vi.spyOn(last, 'focus');
+    fireEvent.keyDown(cells[0], { key: 'End', ctrlKey: true });
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(last).toHaveFocus();
+    expect(last).toHaveAttribute('aria-pressed', 'false');
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([200, 90]);
+    fireEvent.scroll(viewport);
+    expect(interaction.view).toHaveBeenCalledWith({ Zoom: '150%', Pan: '100% across, 100% down' });
+    fireEvent.click(last);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(controls('Ask about selection'));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
+      row: 'South',
+      column: 'Evening',
+      value: 15,
+    });
+    fireEvent.keyDown(last, { key: 'ArrowLeft' });
+    fireEvent.keyDown(cells[4], { key: 'ArrowLeft' });
+    expect(viewport.scrollLeft).toBe(0);
+    fireEvent.keyDown(cells[3], { key: 'ArrowUp' });
+    expect(cells[0]).toHaveFocus();
+    expect(viewport.scrollTop).toBe(0);
+    fireEvent.keyDown(cells[0], { key: 'ArrowRight' });
+    fireEvent.keyDown(cells[1], { key: 'ArrowRight' });
+    fireEvent.keyDown(cells[2], { key: 'ArrowDown' });
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([200, 90]);
+    expect(container.scrollTop).toBe(320);
+  });
+
+  it('centers the value in the unobstructed area when a cell is larger than that area', () => {
+    render(<Heatmap component={matrix} readOnly ask={vi.fn()} />);
+    const viewport = screen.getByRole('region', { name: 'Plot viewport' });
+    const corner = screen.getByRole('columnheader', { name: 'Row labels' });
+    const last = controls('Inland · Tue · 4');
+    Object.defineProperties(viewport, {
+      clientWidth: { value: 160 },
+      offsetWidth: { value: 160 },
+      clientHeight: { value: 100 },
+      offsetHeight: { value: 100 },
+      scrollWidth: { value: 440 },
+      scrollHeight: { value: 230 },
+    });
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 160, 100));
+    vi.spyOn(corner, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 80, 42));
+    vi.spyOn(last, 'getBoundingClientRect').mockReturnValue(new DOMRect(160, 100, 240, 120));
+    fireEvent.keyDown(controls('Coast · Mon · -1.2345678'), { key: 'End', ctrlKey: true });
+    expect(last).toHaveFocus();
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([160, 89]);
+  });
+
   it('keeps one tab stop in a bounded matrix and crosses both page boundaries by keyboard', () => {
     const rows = Array.from({ length: 80 }, (_, i) => 'R' + i);
     const columns = Array.from({ length: 30 }, (_, i) => 'C' + i);

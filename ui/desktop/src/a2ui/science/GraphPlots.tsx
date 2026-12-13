@@ -193,6 +193,35 @@ export function Heatmap(props: ScientificProps) {
   );
 }
 
+// The stage uses CSS zoom. Measure the painted cell and sticky corner in
+// screen coordinates, then move only the plot in its own scroll units.
+function revealMatrixCell(cell: HTMLButtonElement) {
+  const viewport = cell.closest<HTMLElement>('.br-plot-viewport');
+  const corner = cell.closest('table')?.tHead?.rows[0]?.cells[0]?.getBoundingClientRect();
+  if (!viewport || !corner || !viewport.clientWidth || !viewport.clientHeight) return;
+  const frame = viewport.getBoundingClientRect();
+  if (!frame.width || !frame.height) return;
+  const rect = cell.getBoundingClientRect();
+  const scaleX = frame.width / viewport.offsetWidth;
+  const scaleY = frame.height / viewport.offsetHeight;
+  const right = frame.left + (viewport.clientLeft + viewport.clientWidth) * scaleX;
+  const bottom = frame.top + (viewport.clientTop + viewport.clientHeight) * scaleY;
+
+  function shift(start: number, end: number, near: number, far: number, scale: number) {
+    if (far <= near) return 0;
+    const space = far - near - (end - start);
+    // At high zoom the value can fit even when the whole button cannot.
+    if (space < 0) return (start + end - near - far) / (2 * scale);
+    const gap = Math.min(space / 2, 3 * scale);
+    if (start < near + gap) return (start - near - gap) / scale;
+    if (end > far - gap) return (end - far + gap) / scale;
+    return 0;
+  }
+
+  viewport.scrollLeft += shift(rect.left, rect.right, corner.right, right, scaleX);
+  viewport.scrollTop += shift(rect.top, rect.bottom, corner.bottom, bottom, scaleY);
+}
+
 function MatrixView({
   data,
   ask,
@@ -218,10 +247,13 @@ function MatrixView({
     ...(missing ? { Missing: missing } : {}),
   });
   useLayoutEffect(() => {
-    if (moveFocus.current) {
-      table.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
-      moveFocus.current = false;
+    if (!moveFocus.current) return;
+    const cell = table.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
+    if (cell) {
+      cell.focus({ preventScroll: true });
+      revealMatrixCell(cell);
     }
+    moveFocus.current = false;
   }, [cursor]);
 
   function navigate(event: KeyboardEvent<HTMLButtonElement>, x: number, y: number) {
@@ -256,6 +288,7 @@ function MatrixView({
         return;
     }
     event.preventDefault();
+    event.stopPropagation();
     moveFocus.current = true;
     setCursor({
       x: Math.max(0, Math.min(x, columns.length - 1)),
@@ -323,7 +356,20 @@ function MatrixView({
         />
       </div>
       <PlotZoom>
-        <table ref={table} aria-label="Heatmap" className="br-a2ui-graph-matrix">
+        <table
+          ref={table}
+          aria-label="Heatmap"
+          className="br-a2ui-graph-matrix"
+          onFocus={({ target }) => {
+            if (
+              !moveFocus.current &&
+              target instanceof HTMLButtonElement &&
+              target.matches(':focus-visible')
+            ) {
+              revealMatrixCell(target);
+            }
+          }}
+        >
           <thead>
             <tr>
               <th aria-label="Row labels" />
