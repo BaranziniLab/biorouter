@@ -12,7 +12,7 @@ import { splitComposerText } from '../../utils/composerRefs';
 import ToolCallWithResponse from '../ToolCallWithResponse';
 import ImagePreview from '../ImagePreview';
 import { ProvenanceChip } from '../ProvenanceChip';
-import { getTextContent, getToolRequests, getToolResponsesMap } from '../../types/message';
+import { getTextContent, getToolRequests, getToolResponsePairs } from '../../types/message';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
 import { extractImagePaths, removeImagePathsFromText } from '../../utils/imageUtils';
 import { Message } from '../../api';
@@ -29,7 +29,7 @@ import {
   YOU,
 } from './copy';
 
-export { getToolResponsesMap };
+export { getToolResponsesMap } from '../../types/message';
 
 interface SessionMessagesProps {
   messages: Message[];
@@ -119,8 +119,11 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
 
               const toolRequests = message.role === 'assistant' ? getToolRequests(message) : [];
 
-              // Get tool responses map using the helper function
-              const toolResponsesMap = getToolResponsesMap(messages, index, toolRequests);
+              const { responses: toolResponsesMap, surfaceRequests } = getToolResponsePairs(
+                messages,
+                index,
+                toolRequests
+              );
 
               // Skip pure tool response messages for cleaner display
               const isOnlyToolResponse =
@@ -220,6 +223,7 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                             isCancelledMessage={toolResponsesMap.get(toolRequest.id) == undefined}
                             key={JSON.stringify([sessionId, message.id, index, toolRequest.id])}
                             toolRequest={toolRequest}
+                            allowA2UI={surfaceRequests.has(toolRequest)}
                             toolResponse={toolResponsesMap.get(toolRequest.id)}
                             onOpenArtifact={onOpenArtifact}
                             workingDir={workingDir}

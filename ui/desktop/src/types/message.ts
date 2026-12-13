@@ -115,25 +115,81 @@ export function getToolResponses(message: Message): (ToolResponse & { type: 'too
   );
 }
 
-/** A provider can reuse a call id later. Once it does, subsequent replies
- * belong to that request, even if the original request was never answered. */
-export function getToolResponsesMap(
+// Compaction may hide native history from the agent while keeping it on screen.
+function nativeVisibleRow(message: Message) {
+  const metadata = message.metadata;
+  return (
+    metadata?.userVisible === true &&
+    metadata.provenance == null &&
+    metadata.decisionId == null &&
+    metadata.decisionSummary == null
+  );
+}
+
+export function isNativeAssistantOutput(message: Message) {
+  return (
+    message.role === 'assistant' &&
+    nativeVisibleRow(message) &&
+    message.content.every(
+      ({ type }) =>
+        type === 'toolRequest' ||
+        type === 'text' ||
+        type === 'thinking' ||
+        type === 'redactedThinking' ||
+        type === 'image'
+    )
+  );
+}
+
+/** Keep the enclosing roles until the pair is checked. A raw toolResponse has
+ * no role of its own, and imported transcripts can also contain ordinary tools
+ * whose older result rows are still useful for the textual record. */
+export function getToolResponsePairs(
   messages: Message[],
   messageIndex: number,
   toolRequests: ToolRequestMessageContent[]
 ) {
   const responses = new Map<string, ToolResponseMessageContent>();
-  if (messageIndex < 0 || !toolRequests.length) return responses;
-  const ids = new Set(toolRequests.map((request) => request.id));
-  for (let i = messageIndex + 1; i < messages.length && ids.size; i++) {
-    for (const content of messages[i].content) {
-      if (content.type === 'toolRequest') ids.delete(content.id);
-      if (content.type === 'toolResponse' && ids.has(content.id))
-        responses.set(content.id, content);
+  const surfaceRequests = new Set<ToolRequestMessageContent>();
+  const row = messages[messageIndex];
+  if (!toolRequests.length || row?.role !== 'assistant') return { responses, surfaceRequests };
+
+  const pending = new Map(toolRequests.map((request) => [request.id, request]));
+  const nativeRequest = isNativeAssistantOutput(row) && pending.size === toolRequests.length;
+
+  for (let i = messageIndex + 1; i < messages.length && pending.size; i++) {
+    const reply = messages[i];
+    const nativeResponse =
+      nativeRequest &&
+      reply.role === 'user' &&
+      nativeVisibleRow(reply) &&
+      reply.content.every((part) => part.type === 'toolResponse');
+    for (const content of reply.content) {
+      if (content.type === 'toolRequest' || content.type === 'frontendToolRequest') {
+        pending.delete(content.id);
+      }
+      if (content.type !== 'toolResponse') continue;
+      const request = pending.get(content.id);
+      if (!request) continue;
+      // A reused id or the first result (even an invalid one) consumes the
+      // request. A later row cannot replace a refusal with a fresh surface.
+      pending.delete(content.id);
+      responses.set(content.id, content);
+      if (
+        nativeResponse &&
+        typeof request.id === 'string' &&
+        request.id.trim() &&
+        row.content.includes(request)
+      ) {
+        surfaceRequests.add(request);
+      }
     }
   }
-  return responses;
+  return { responses, surfaceRequests };
 }
+
+export const getToolResponsesMap = (...args: Parameters<typeof getToolResponsePairs>) =>
+  getToolResponsePairs(...args).responses;
 
 export function getToolConfirmationContent(
   message: Message

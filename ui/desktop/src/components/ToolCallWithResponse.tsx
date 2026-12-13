@@ -144,6 +144,8 @@ type ToolResultWithMeta = {
 };
 
 interface ToolCallWithResponseProps {
+  /** Only a verified transcript pair may supply an A2UI resource. */
+  allowA2UI?: boolean;
   onA2UIPrompt?: Prompt;
   sessionId?: string;
   isCancelledMessage: boolean;
@@ -598,6 +600,7 @@ export function exploreStepOf(
 }
 
 function ToolCallWithResponseContent({
+  allowA2UI = false,
   sessionId,
   onA2UIPrompt,
   isCancelledMessage,
@@ -618,8 +621,11 @@ function ToolCallWithResponseContent({
   const resources = getToolResultContent(toolResponse?.toolResult).filter(isEmbeddedResource);
   const providerExecution = providerExecutionOf(toolRequest, toolResponse);
   const surface =
+    allowA2UI &&
     toolResponse &&
-    !!toolRequest.id &&
+    typeof toolRequest.id === 'string' &&
+    toolRequest.id.trim() &&
+    typeof toolCall.name === 'string' &&
     toolRequest.id === toolResponse.id &&
     [toolRequest.toolCall, toolResponse.toolResult].every((part) => {
       const value = recordOf(part);

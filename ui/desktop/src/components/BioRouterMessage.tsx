@@ -12,7 +12,7 @@ import ToolCallWithResponse from './ToolCallWithResponse';
 import { ToolCallRows } from './ToolCallRows';
 import {
   getToolRequests,
-  getToolResponsesMap,
+  getToolResponsePairs,
   getToolConfirmationContent,
   getElicitationContent,
   getSecretRequestContent,
@@ -130,7 +130,7 @@ export default function BioRouterMessage({
   // reads, so the two can never disagree about whether a message starts with
   // prose.
   const { visibleText, cotText } = splitAssistantText(message);
-  const toolRequests = getToolRequests(message);
+  const toolRequests = message.role === 'assistant' ? getToolRequests(message) : [];
   const toolConfirmationContent = getToolConfirmationContent(message);
   const elicitationContent = getElicitationContent(message);
   const secretRequestContent = getSecretRequestContent(message);
@@ -249,8 +249,8 @@ export default function BioRouterMessage({
     return 'waiting';
   }, [elicitationId, messageIndex, messages]);
 
-  const toolResponsesMap = useMemo(
-    () => getToolResponsesMap(messages, messageIndex, toolRequests),
+  const { responses: toolResponsesMap, surfaceRequests } = useMemo(
+    () => getToolResponsePairs(messages, messageIndex, toolRequests),
     [messages, messageIndex, toolRequests]
   );
 
@@ -455,6 +455,7 @@ export default function BioRouterMessage({
                   sessionId={sessionId}
                   isCancelledMessage={false}
                   toolRequest={toolRequest}
+                  allowA2UI={surfaceRequests.has(toolRequest)}
                   toolResponse={toolResponsesMap.get(toolRequest.id)}
                   notifications={toolCallNotifications.get(toolRequest.id)}
                   isStreamingMessage={isStreaming}
