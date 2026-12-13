@@ -8,6 +8,12 @@ import { knowledgeCopy } from '../copy';
 
 const mocks = vi.hoisted(() => ({
   config: { getProviders: vi.fn(), getProviderModels: vi.fn() },
+  codingAgentCatalog: vi.fn(),
+}));
+
+vi.mock('../../../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api')>()),
+  codingAgentCatalog: mocks.codingAgentCatalog,
 }));
 
 // One stable object: `useConfig()` handing back a fresh one on every call would
@@ -70,6 +76,23 @@ beforeEach(() => {
 });
 
 describe('IngestModelPicker offers every configured provider (#109)', () => {
+  it('reads the current Codex catalog each time the menu opens', async () => {
+    mocks.config.getProviders.mockResolvedValue([
+      { ...CODEX, metadata: { ...CODEX.metadata, live_model_catalogue: true } },
+    ]);
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce({ data: { models: [{ id: 'account-first' }] } })
+      .mockResolvedValueOnce({ data: { models: [{ id: 'account-second' }] } });
+    renderPicker();
+    const first = await openPicker();
+    await waitFor(() => expect(first).toHaveTextContent('account-first'));
+    fireEvent.click(screen.getByTestId('knowledge-model-picker-trigger'));
+    const next = await openPicker();
+    await waitFor(() => expect(next).toHaveTextContent('account-second'));
+    expect(next).not.toHaveTextContent('account-first');
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it('lists the coding-agent providers alongside the rest', async () => {
     mocks.config.getProviders.mockResolvedValue([OPENAI, CLAUDE_CODE, CODEX, OLLAMA]);
     renderPicker();

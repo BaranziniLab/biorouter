@@ -9,7 +9,12 @@ import { agentCopy } from './copy';
 import { CrewModelPicker, ModelTierMarks } from './CrewModelPicker';
 import type { ModelChoice } from './useConfiguredModels';
 
-const mocks = vi.hoisted(() => ({ getProviderModels: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getProviderModels: vi.fn(), codingAgentCatalog: vi.fn() }));
+
+vi.mock('../../../api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../api')>()),
+  codingAgentCatalog: mocks.codingAgentCatalog,
+}));
 
 vi.mock('../../ConfigContext', () => ({
   useConfig: () => ({ getProviderModels: mocks.getProviderModels }),
@@ -80,6 +85,24 @@ afterEach(() => {
 });
 
 describe('CrewModelPicker', () => {
+  it('checks the Codex catalog again when a task menu reopens', async () => {
+    const user = userEvent.setup();
+    const codex = {
+      ...openRouter,
+      name: 'codex',
+      metadata: { ...openRouter.metadata, display_name: 'Codex', live_model_catalogue: true },
+    };
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce({ data: { models: [{ id: 'account-first' }] } })
+      .mockResolvedValueOnce({ data: { models: [{ id: 'account-second' }] } });
+    render(<Picker providers={[codex]} />);
+    await user.click(trigger());
+    await user.click(await screen.findByRole('option', { name: /^account-first/ }));
+    await user.click(trigger());
+    expect(await screen.findByRole('option', { name: /^account-second/ })).toBeVisible();
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it('reads as a field named Model, with "Choose a model" until one is chosen', () => {
     render(<Picker />);
     expect(trigger()).toHaveAccessibleName(`Model ${agentCopy.modelEmpty}`);

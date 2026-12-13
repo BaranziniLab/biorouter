@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderDetails } from '../../../../api';
 import { SwitchModelModal } from './SwitchModelModal';
@@ -72,7 +72,7 @@ function versaProvider(models = MODELS): ProviderDetails {
 }
 
 function openPicker(provider = 'versa_bedrock') {
-  render(
+  return render(
     <SwitchModelModal
       sessionId={null}
       initialProvider={provider}
@@ -119,6 +119,150 @@ function catalog(
 }
 
 describe('SwitchModelModal provider defaults', () => {
+  it('updates an open Codex list when discovery finishes and keeps the saved choice', async () => {
+    mocks.currentProvider = 'codex';
+    mocks.currentModel = 'gpt-6-sol';
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce(catalog([{ id: 'gpt-6-sol' }], { source: 'cached', refreshing: true }))
+      .mockResolvedValue(
+        catalog([
+          { id: 'gpt-6.2-sol' },
+          { id: 'gpt-6.3-astra', cliDefault: true },
+          { id: 'gpt-6-sol' },
+        ])
+      );
+    openPicker('codex');
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Refresh models' })).toHaveAttribute(
+        'aria-busy',
+        'true'
+      )
+    );
+    expect(screen.getByText('GPT-6 Sol')).toBeInTheDocument();
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'ArrowDown' });
+    const astra = await screen.findByRole('option', { name: /GPT-6\.3 Astra/ });
+    expect(astra).toHaveTextContent("Codex's default");
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'Escape' });
+    expect(screen.getByText('GPT-6 Sol')).toBeInTheDocument();
+    expect(mocks.changeModel).not.toHaveBeenCalled();
+  });
+
+  it('forces only the requested profile refresh, then follows the result without forcing', async () => {
+    const profile = { ...codexProvider(), name: 'codex@work' };
+    mocks.getProviders.mockResolvedValue([profile]);
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce(catalog([{ id: 'gpt-6-sol' }]))
+      .mockResolvedValueOnce(
+        catalog([{ id: 'gpt-6-sol' }], {
+          source: 'previous',
+          reason: 'refreshing',
+          refreshing: true,
+        })
+      )
+      .mockResolvedValue(catalog([{ id: 'gpt-6-sol' }, { id: 'next-account-only-model' }]));
+    openPicker(profile.name);
+    await screen.findByText('GPT-6 Sol');
+    const refresh = screen.getByRole('button', { name: 'Refresh models' });
+    fireEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    await screen.findByTestId('switch-model-catalog-note');
+    await waitFor(() => expect(refresh).toBeEnabled());
+    expect(screen.queryByTestId('switch-model-catalog-note')).not.toBeInTheDocument();
+    expect(
+      mocks.codingAgentCatalog.mock.calls.map(([options]) => [
+        options.path.provider,
+        options.query?.refresh,
+      ])
+    ).toEqual([
+      ['codex@work', undefined],
+      ['codex@work', true],
+      ['codex@work', undefined],
+    ]);
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: /next-account-only-model/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Select model' }));
+    await waitFor(() =>
+      expect(mocks.changeModel).toHaveBeenCalledWith(
+        null,
+        expect.objectContaining({ provider: profile.name, name: 'next-account-only-model' }),
+        expect.any(Object)
+      )
+    );
+  });
+
+  it('keeps the last usable account list on a failed manual refresh', async () => {
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce(catalog([{ id: 'account-model' }]))
+      .mockRejectedValueOnce(new Error('Unavailable'));
+    openPicker('codex');
+    await screen.findByText('account-model');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh models' }));
+    expect(await screen.findByTestId('switch-model-catalog-note')).toHaveTextContent(
+      'Couldn’t refresh'
+    );
+    fireEvent.keyDown(screen.getAllByRole('combobox')[1], { key: 'ArrowDown' });
+    expect(await screen.findByRole('option', { name: 'account-model' })).toBeInTheDocument();
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels pending catalog reads on close', async () => {
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog.mockResolvedValue(
+      catalog([{ id: 'gpt-6-sol' }], { source: 'bundled', reason: 'refreshing', refreshing: true })
+    );
+    const { unmount } = openPicker('codex');
+    await screen.findByTestId('switch-model-catalog-note');
+    const { signal } = mocks.codingAgentCatalog.mock.calls[0][0];
+    expect(signal.aborted).toBe(false);
+    unmount();
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('stops following a stuck catalog and leaves the list usable for retry', async () => {
+    mocks.getProviders.mockResolvedValue([codexProvider()]);
+    mocks.codingAgentCatalog.mockResolvedValue(
+      catalog([{ id: 'account-model' }], { source: 'cached', refreshing: true })
+    );
+    vi.useFakeTimers();
+    try {
+      openPicker('codex');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(7);
+      expect(screen.getByRole('button', { name: 'Refresh models' })).toBeEnabled();
+      expect(screen.getByTestId('switch-model-catalog-note')).toHaveTextContent('Couldn’t refresh');
+      expect(screen.getByText('account-model')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('waits for the new default when returning to a previously visited account', async () => {
+    mocks.getProviders.mockResolvedValue([codexProvider(), versaProvider()]);
+    mocks.codingAgentCatalog
+      .mockResolvedValueOnce(catalog([{ id: 'account-first' }]))
+      .mockResolvedValueOnce(catalog([{ id: 'account-second' }]));
+    openPicker('codex');
+    await screen.findByText('account-first');
+    const chooseProvider = async (name: RegExp) => {
+      fireEvent.keyDown(screen.getAllByRole('combobox')[0], { key: 'ArrowDown' });
+      fireEvent.click(await screen.findByRole('option', { name }));
+    };
+    await chooseProvider(/Versa API Bedrock/);
+    await screen.findByText('Claude Opus 5.5');
+    await chooseProvider(/Codex/);
+    expect(await screen.findByText('account-second')).toBeInTheDocument();
+    expect(mocks.codingAgentCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it('uses the Codex account default instead of the bundled default', async () => {
     mocks.getProviders.mockResolvedValue([codexProvider()]);
     mocks.codingAgentCatalog.mockResolvedValue(catalog([{ id: 'gpt-6-sol', cliDefault: true }]));
@@ -189,6 +333,7 @@ describe('SwitchModelModal provider defaults', () => {
     openPicker();
 
     await screen.findByText('Claude Opus 5.5');
+    expect(screen.queryByRole('button', { name: 'Refresh models' })).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getAllByRole('combobox')[1], {
       key: 'ArrowDown',
       code: 'ArrowDown',

@@ -122,6 +122,8 @@ static MODEL_CONTEXT_WINDOWS: Lazy<HashMap<&'static str, usize>> = Lazy::new(|| 
         ("gpt-6.2-astra-2026-11-17", 1_050_000),
         ("gpt-6.2-sol", 1_050_000),
         ("gpt-6.2-sol-2026-11-17", 1_050_000),
+        // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+        ("gpt-6.3-astra", 1_050_000),
         ("o3", 200_000),
         ("o3-2025-04-16", 200_000),
         ("openai/gpt-5.6-terra", 1_050_000),

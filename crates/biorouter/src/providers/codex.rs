@@ -506,7 +506,15 @@ fn with_codex_window(mut model: ModelConfig) -> ModelConfig {
     model
 }
 
-/// Every ordinary rung plus `ultra`, as six of the bundled models list them.
+const ASTRA_63_EFFORTS: &[&str] = &[
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+];
 const SIX_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
 /// The ladder of the two Luna models, which stop at `max`.
 const FIVE_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
@@ -516,11 +524,11 @@ const FIVE_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 ///
 /// Served only when the CLI has never answered for this binary and profile
 /// (`catalog`): the account's own `model/list` is the authority. Read from
-/// codex-cli **0.174.0** on 2026-12-05, `model/list` with `includeHidden:
+/// codex-cli **0.177.4** on 2026-12-13, `model/list` with `includeHidden:
 /// false` from an isolated `CODEX_HOME` holding only `auth.json`, exactly what
 /// a turn does; the rows and their order are that answer, and
-/// `tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json` is the
-/// same answer with paths and identity fields removed (a test holds the two
+/// `tests/fixtures/coding_agent/codex/model-list-0.177.4-signed-in.json` is the
+/// same answer without paths, identity or access programs (a test holds the two
 /// together). Every row takes text and images.
 ///
 /// Hidden on that account and therefore absent: `gpt-reserve` (the metered
@@ -530,7 +538,14 @@ const FIVE_RUNGS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 /// [`CODEX_LEGACY_MODELS`]. Refresh this table from a new release with the
 /// steps in `docs/providers/coding-agents/how-it-works.md`.
 const BUNDLED_MODELS: &[(&str, &str, bool, &str, &[&str])] = &[
-    ("gpt-6.2-sol", "GPT-6.2-Sol", true, "low", SIX_RUNGS),
+    (
+        "gpt-6.3-astra",
+        "GPT-6.3-Astra",
+        true,
+        "medium",
+        ASTRA_63_EFFORTS,
+    ),
+    ("gpt-6.2-sol", "GPT-6.2-Sol", false, "low", SIX_RUNGS),
     ("gpt-6.2-astra", "GPT-6.2-Astra", false, "low", SIX_RUNGS),
     ("gpt-6.1-terra", "GPT-6.1 Terra", false, "low", SIX_RUNGS),
     ("gpt-6.1-sol", "GPT-6.1-Sol", false, "low", SIX_RUNGS),
@@ -567,9 +582,10 @@ pub fn bundled_catalog() -> Vec<CatalogModel> {
 /// OpenAI's published API figure, which the OpenAI API provider keeps:
 /// `model/list` carries no window.
 fn known_models() -> Vec<ModelInfo> {
-    BUNDLED_MODELS
-        .iter()
-        .map(|(id, ..)| ModelInfo::new(*id, CODEX_CONTEXT_WINDOW).with_vision())
+    let (models, _) = catalog::ordered(&bundled_catalog(), Some(CODEX_DEFAULT_MODEL));
+    models
+        .into_iter()
+        .map(|row| ModelInfo::new(row.id, CODEX_CONTEXT_WINDOW).with_vision())
         .collect()
 }
 
@@ -3344,6 +3360,8 @@ for line in sys.stdin:
     fn the_rows_effort_reaches_the_turn() {
         let bundled = bundled_catalog();
         for (effort, model, expected) in [
+            (None, "gpt-6.3-astra", Some("medium")),
+            (Some(ReasoningEffort::Deep), "gpt-6.3-astra", Some("max")),
             (Some(ReasoningEffort::Quick), "gpt-6.2-sol", Some("low")),
             (None, "gpt-6.2-sol", Some("low")),
             (Some(ReasoningEffort::Normal), "gpt-6-astra", Some("medium")),
@@ -3364,15 +3382,15 @@ for line in sys.stdin:
         }
     }
 
-    /// Deep never buys `ultra`, which six of the eight bundled rows list.
+    /// Delegating and persistent modes require separate opt-in.
     #[test]
-    fn deep_never_reaches_ultra_on_any_bundled_row() {
+    fn deep_uses_only_ordinary_efforts_on_bundled_rows() {
         for row in bundled_catalog() {
             let config = ModelConfig::new_or_fail(&row.id)
                 .with_reasoning_effort(Some(ReasoningEffort::Deep));
-            assert_ne!(
+            assert_eq!(
                 runtime_effort(&config, None, None).as_deref(),
-                Some("ultra"),
+                Some("max"),
                 "{}",
                 row.id
             );
@@ -3901,6 +3919,7 @@ for line in sys.stdin:
         assert_eq!(CODEX_CONTEXT_WINDOW, 258_400, "95% of 272,000");
 
         for id in [
+            "gpt-6.3-astra",
             "gpt-6-astra",
             "gpt-6-sol",
             "gpt-6-luna",
@@ -3968,17 +3987,17 @@ for line in sys.stdin:
             m.known_models
                 .iter()
                 .all(|model| model.supports_vision == Some(true)),
-            "every advertised Codex model reports inputModalities [text, image] \
-             in `model/list` on codex-cli 0.157.0"
+            "every advertised Codex model accepts text and image inputs \
+             in `model/list` on codex-cli 0.177.4"
         );
 
-        // The exact list, in `model/list` order, because what this guards
-        // against is an id outliving its model.
+        // The picker promotes the owner's preference ahead of the CLI default.
         let advertised: Vec<&str> = m.known_models.iter().map(|i| i.name.as_str()).collect();
         assert_eq!(
             advertised,
             [
                 "gpt-6.2-sol",
+                "gpt-6.3-astra",
                 "gpt-6.2-astra",
                 "gpt-6.1-terra",
                 "gpt-6.1-sol",
@@ -3987,7 +4006,7 @@ for line in sys.stdin:
                 "gpt-6-luna",
                 "gpt-5.6-luna",
             ],
-            "`model/list` on codex-cli 0.174.0, signed in, 2026-12-05"
+            "picker order for codex-cli 0.177.4, signed in, 2026-12-13"
         );
         for model in &m.known_models {
             assert_eq!(
@@ -4024,19 +4043,19 @@ for line in sys.stdin:
         );
         assert_eq!(
             m.default_model, "gpt-6.2-sol",
-            "the owner's default from 2026-12-05, and Codex's own default on 0.174.0"
+            "Biorouter keeps its preferred model when the CLI changes its default"
         );
         assert_eq!(advertised.first(), Some(&CODEX_DEFAULT_MODEL));
     }
 
-    /// The bundled table is the signed-in 0.174.0 answer: its ids, order,
+    /// The bundled table is the signed-in 0.177.4 answer. Its ids, order,
     /// default flag, default effort and ladder equal the fixture's visible rows.
     /// Refreshing both from a new release is a release-checklist step
     /// (`docs/providers/coding-agents/how-it-works.md`).
     #[test]
     fn the_bundled_list_is_the_fixtures_visible_rows() {
         let fixture: Value = serde_json::from_str(include_str!(
-            "../../tests/fixtures/coding_agent/codex/model-list-0.174.0-signed-in.json"
+            "../../tests/fixtures/coding_agent/codex/model-list-0.177.4-signed-in.json"
         ))
         .unwrap();
         let rows: Vec<CatalogModel> = fixture["data"]
@@ -4046,6 +4065,13 @@ for line in sys.stdin:
             .filter_map(catalog_row)
             .collect();
         assert_eq!(rows, bundled_catalog());
+        assert_eq!(rows[0].id, "gpt-6.3-astra");
+        assert!(rows[0].cli_default);
+        assert!(fixture["data"].as_array().unwrap().iter().all(|row| {
+            row["inputModalities"]
+                .as_array()
+                .is_some_and(|inputs| inputs.iter().any(|input| input == "image"))
+        }));
     }
 
     /// The signed-out 0.174.0 answer lists more than the account does: four
@@ -4094,8 +4120,7 @@ for line in sys.stdin:
         }
     }
 
-    /// Every bundled model gets `max` for `/effort deep`: all eight list it
-    /// on 0.174.0, and none reaches `ultra`.
+    /// All nine signed-in models on 0.177.4 list `max`.
     #[test]
     fn every_bundled_model_reaches_its_top_ordinary_rung() {
         for row in bundled_catalog() {

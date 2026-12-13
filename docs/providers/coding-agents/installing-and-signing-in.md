@@ -83,19 +83,20 @@ the agent's row under "AI agents · your subscription" offers **Use Claude Code*
 then asks for a model. There is no key to enter. The only setting either provider has is the name or
 path of its executable, which defaults to `claude` and `codex` respectively.
 
-> **Note: which models you can pick depends on your CLI version.** The newest models in each
-> catalogue have a vendor-set version floor. Each picker is the CLI's own list, so an older CLI
-> simply does not offer a model it cannot run. Codex lists the signed-in account's models, GPT-6.2
-> Sol first when the account has it; Claude Code lists the models it offers, Opus 5.5 first. An
-> explicit saved choice stays selected. The table gives the floors measured so far:
+> **Which models you can pick depends on your CLI version.** Codex lists the signed-in account's
+> models. Biorouter puts GPT-6.2 Sol first when the account offers it and uses the CLI's own
+> default otherwise. Codex 0.177.4 reported GPT-6.3 Astra as its default in the 2026-12-13
+> listing. Claude Code lists the models it offers, with Opus 5.5 first when available. An
+> explicit saved choice stays selected.
 >
-> | Model | Needs at least |
+> | Model | Minimum CLI or observed version |
 > | --- | --- |
 > | `claude-opus-5-5` (the Claude Code default) | `claude` **2.1.280** |
 > | `claude-fable-5-2` | `claude` **2.1.321** |
 > | `claude-sonnet-5-5` | `claude` **2.1.284** |
 > | `claude-haiku-5-5` | `claude` **2.1.293** |
-> | `gpt-6.2-sol` (the Codex default), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | not measured; all four listed by `codex-cli` 0.174.0 |
+> | `gpt-6.3-astra` | Minimum unverified. Listed by `codex-cli` 0.177.4. |
+> | `gpt-6.2-sol` (Biorouter's preferred Codex model), `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6.1-sol` | Minimum unverified. All four listed by `codex-cli` 0.174.0. |
 > | `gpt-6-astra` | `codex-cli` **0.153.4** |
 > | `gpt-6-sol`, `gpt-6-luna` | `codex-cli` **0.156.1** |
 >
@@ -105,10 +106,9 @@ path of its executable, which defaults to `claude` and `codex` respectively.
 > its own remedy: for Claude Code, `claude update` (or updating the Claude desktop app); for Codex,
 > `codex update`, or re-running step 1's `npm install -g @openai/codex@latest`. The **Update**
 > button on the agent's row runs the same command for you ([updating the CLI](#updating-the-cli)). Check what you have
-> with `claude --version` or `codex --version`. The models not in the table (the three `gpt-5.6`
-> models) have no floor that any CLI measured here falls below. Fable 5.1, Sonnet 5 and Haiku 4.5
-> left the Claude Code picker when the CLI stopped listing them, and still run in a chat that
-> already uses one or when you type the id.
+> with `claude --version` or `codex --version`. All three GPT-5.6 models ran on Codex 0.153.4
+> in the earlier checks. Fable 5.1, Sonnet 5 and Haiku 4.5 left the Claude Code picker when the CLI
+> stopped listing them, and still run in a chat that already uses one or when you type the id.
 > Details, including the exact messages, are on
 > [which models you can pick depends on the CLI version](how-it-works.md#which-models-you-can-pick-depends-on-the-cli-version).
 

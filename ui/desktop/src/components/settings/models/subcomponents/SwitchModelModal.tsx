@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback, useId, useMemo, useRef } from 'react';
-import { ExternalLink, Lock } from '../../../icons/app-icons';
+import { ExternalLink, Lock, RefreshCw } from '../../../icons/app-icons';
 import { ENTITY_ICONS } from '../../../icons/entity-icons';
 
 import { ModalShell } from '../../../ModalShell';
@@ -10,6 +10,8 @@ import { InfoTip } from '../../../ui/info-tip';
 import { Note } from '../../../ui/note';
 import { QUICKSTART_GUIDE_URL } from '../../providers/modal/constants';
 import { Input } from '../../../ui/input';
+import { Spinner } from '../../../ui/spinner';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/Tooltip';
 import { Select } from '../../../ui/Select';
 import { errorMessage } from '../../../../utils/conversionUtils';
 import { useConfig } from '../../../ConfigContext';
@@ -23,7 +25,8 @@ import {
 } from '../../../onboarding/codingAgentControls';
 import Model, {
   codingAgentCatalogNote,
-  fetchModelsForProviders,
+  providerModelUpdates,
+  usesCodingAgentCatalog,
   getProviderMetadata,
 } from '../modelInterface';
 import { agentCopy } from '../../../onboarding/copy';
@@ -552,6 +555,8 @@ export const SwitchModelModal = ({
   const [selectedPredefinedModel, setSelectedPredefinedModel] = useState<Model | null>(null);
   const [predefinedModels, setPredefinedModels] = useState<Model[]>([]);
   const [loadingModels, setLoadingModels] = useState<boolean>(false);
+  const [refreshingModels, setRefreshingModels] = useState(false);
+  const modelRequest = useRef<AbortController | null>(null);
   const [userClearedModel, setUserClearedModel] = useState(false);
   const [providerInputValue, setProviderInputValue] = useState('');
   const [modelInputValue, setModelInputValue] = useState('');
@@ -1117,92 +1122,128 @@ export const SwitchModelModal = ({
     read,
   ]);
 
-  useEffect(() => {
-    if (usePredefinedModels || !provider || modelOptionsByProvider[provider]) return;
+  const selectedProvider = activeProviders.find((p) => p.name === provider);
+  const canRefresh = selectedProvider && usesCodingAgentCatalog(selectedProvider);
+  const hasStaticOptions = !!(provider && !canRefresh && modelOptionsByProvider[provider]);
+  const loadModels = useCallback(
+    async (refresh = false) => {
+      if (!selectedProvider) return;
+      modelRequest.current?.abort();
+      const request = new AbortController();
+      modelRequest.current = request;
+      const { signal } = request;
+      setLoadingModels(!refresh);
+      setRefreshingModels(refresh);
+      let pending = false;
 
-    const selectedProvider = activeProviders.find((p) => p.name === provider);
-    if (!selectedProvider) return;
-
-    let cancelled = false;
-    setLoadingModels(true);
-
-    (async () => {
       try {
-        const [result] = await fetchModelsForProviders([selectedProvider], getProviderModels);
-        if (cancelled || !result) return;
-
-        const modelList = result.error
-          ? selectedProvider.metadata.known_models?.map(({ name }) => name) || []
-          : result.models || [];
-
-        if (result.error) {
-          console.error('Provider model fetch errors:', [result.error]);
-        }
-
-        let llamaCatalog = new Map<string, LlamaCppModel>();
-        let llamaSystem: LlamaCppSystemInfo | null = null;
-        if (selectedProvider.name === 'llamacpp') {
-          try {
-            const status = await llamacppStatus({ throwOnError: true });
-            llamaCatalog = new Map(
-              (status.data?.catalog || []).map((entry) => [entry.name, entry])
-            );
-            llamaSystem = status.data?.system ?? null;
-          } catch (error) {
-            console.error('Failed to query Llama Server catalog:', error);
+        for await (const [result] of providerModelUpdates(
+          [selectedProvider],
+          getProviderModels,
+          signal,
+          refresh
+        )) {
+          if (signal.aborted) return;
+          if (refresh && !result.catalog) {
+            setCatalogNoteByProvider((current) => ({
+              ...current,
+              [selectedProvider.name]: switchModelCopy.refreshFailed,
+            }));
+            return;
           }
+          const modelList = result.error
+            ? selectedProvider.metadata.known_models?.map(({ name }) => name) || []
+            : result.models || [];
+
+          if (result.error) {
+            console.error('Provider model fetch errors:', [result.error]);
+          }
+
+          let llamaCatalog = new Map<string, LlamaCppModel>();
+          let llamaSystem: LlamaCppSystemInfo | null = null;
+          if (selectedProvider.name === 'llamacpp') {
+            try {
+              const status = await llamacppStatus({ throwOnError: true });
+              llamaCatalog = new Map(
+                (status.data?.catalog || []).map((entry) => [entry.name, entry])
+              );
+              llamaSystem = status.data?.system ?? null;
+            } catch (error) {
+              console.error('Failed to query Llama Server catalog:', error);
+            }
+          }
+
+          if (signal.aborted) return;
+          const agentName = selectedProvider.metadata.display_name || selectedProvider.name;
+          const options: ModelOption[] = modelList.map((m, index) =>
+            selectedProvider.name === 'llamacpp'
+              ? llamaModelOption(m, llamaCatalog, llamaSystem, selectedProvider)
+              : isDecisionProvider(selectedProvider.name)
+                ? {
+                    value: m,
+                    label: m,
+                    provider: selectedProvider.name,
+                    providerType: selectedProvider.provider_type,
+                    detail: switchModelCopy.decisionModel,
+                  }
+                : chatModelOption(
+                    m,
+                    selectedProvider,
+                    catalogRowDetail(result.catalog, m, index, agentName)
+                  )
+          );
+          const catalogNote = result.catalog
+            ? codingAgentCatalogNote(agentName, result.catalog, modelDisplayName)
+            : null;
+          setCatalogNoteByProvider((current) => ({
+            ...current,
+            [selectedProvider.name]: catalogNote,
+          }));
+
+          if (selectedProvider.metadata.allows_unlisted_models) {
+            options.push({
+              value: 'custom',
+              label: 'Enter a model not listed…',
+              provider: selectedProvider.name,
+              providerType: selectedProvider.provider_type,
+            });
+          }
+
+          setModelOptionsByProvider((current) => ({
+            ...current,
+            [selectedProvider.name]: options,
+          }));
+          setLoadingModels(false);
+          pending = !!result.catalog?.refreshing;
+          setRefreshingModels(pending);
         }
-
-        const agentName = selectedProvider.metadata.display_name || selectedProvider.name;
-        const options: ModelOption[] = modelList.map((m, index) =>
-          selectedProvider.name === 'llamacpp'
-            ? llamaModelOption(m, llamaCatalog, llamaSystem, selectedProvider)
-            : isDecisionProvider(selectedProvider.name)
-              ? {
-                  value: m,
-                  label: m,
-                  provider: selectedProvider.name,
-                  providerType: selectedProvider.provider_type,
-                  detail: switchModelCopy.decisionModel,
-                }
-              : chatModelOption(
-                  m,
-                  selectedProvider,
-                  catalogRowDetail(result.catalog, m, index, agentName)
-                )
-        );
-        const catalogNote = result.catalog
-          ? codingAgentCatalogNote(agentName, result.catalog, modelDisplayName)
-          : null;
-        setCatalogNoteByProvider((current) => ({
-          ...current,
-          [selectedProvider.name]: catalogNote,
-        }));
-
-        if (selectedProvider.metadata.allows_unlisted_models) {
-          options.push({
-            value: 'custom',
-            label: 'Enter a model not listed…',
-            provider: selectedProvider.name,
-            providerType: selectedProvider.provider_type,
-          });
+        if (pending && !signal.aborted) {
+          setCatalogNoteByProvider((current) => ({
+            ...current,
+            [selectedProvider.name]: switchModelCopy.refreshFailed,
+          }));
         }
-
-        setModelOptionsByProvider((current) => ({
-          ...current,
-          [selectedProvider.name]: options,
-        }));
       } catch (error) {
-        console.error('Failed to query provider models:', error);
+        if (!signal.aborted) console.error('Failed to query provider models:', error);
       } finally {
-        if (!cancelled) setLoadingModels(false);
+        if (!signal.aborted) {
+          setLoadingModels(false);
+          setRefreshingModels(false);
+        }
       }
-    })();
+    },
+    [selectedProvider, getProviderModels]
+  );
 
-    return () => {
-      cancelled = true;
-    };
-  }, [activeProviders, getProviderModels, modelOptionsByProvider, provider, usePredefinedModels]);
+  useEffect(() => {
+    if (usePredefinedModels || !selectedProvider || hasStaticOptions) {
+      setLoadingModels(false);
+      setRefreshingModels(false);
+      return;
+    }
+    void loadModels();
+    return () => modelRequest.current?.abort();
+  }, [loadModels, selectedProvider, hasStaticOptions, usePredefinedModels]);
 
   // Memoize so passing the same selection through to react-select doesn't
   // create a new array reference on every render — fresh references make
@@ -1269,7 +1310,15 @@ export const SwitchModelModal = ({
 
   useEffect(() => {
     // Don't auto-select if user explicitly cleared the model
-    if (!provider || loadingModels || model || isCustomModel || userClearedModel) return;
+    if (
+      !provider ||
+      loadingModels ||
+      refreshingModels ||
+      model ||
+      isCustomModel ||
+      userClearedModel
+    )
+      return;
 
     const providerModels = modelOptionsByProvider[provider] ?? [];
 
@@ -1279,7 +1328,15 @@ export const SwitchModelModal = ({
         setModel(firstModel);
       }
     }
-  }, [provider, modelOptionsByProvider, loadingModels, model, isCustomModel, userClearedModel]);
+  }, [
+    provider,
+    modelOptionsByProvider,
+    loadingModels,
+    refreshingModels,
+    model,
+    isCustomModel,
+    userClearedModel,
+  ]);
 
   // Handle model selection change
   const handleModelChange = (newValue: unknown) => {
@@ -1494,6 +1551,8 @@ export const SwitchModelModal = ({
                     );
                     onClose(); // Close the current modal
                   } else {
+                    // Do not auto-select a previous visit's first row before the new read starts.
+                    if (option?.value !== provider) setLoadingModels(!!option);
                     setProvider(option?.value || null);
                     setModel('');
                     setIsCustomModel(false);
@@ -1581,9 +1640,30 @@ export const SwitchModelModal = ({
               <>
                 {!isCustomModel ? (
                   <div className="br-model-field">
-                    <label htmlFor={modelInputId} className="text-label text-text-default">
-                      {switchModelCopy.model}
-                    </label>
+                    <div className={canRefresh ? 'br-model-form-head' : undefined}>
+                      <label htmlFor={modelInputId} className="text-label text-text-default">
+                        {switchModelCopy.model}
+                      </label>
+                      {canRefresh && !hostManaged && !crewFixed && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="ml-auto"
+                              aria-label={switchModelCopy.refreshModels}
+                              aria-busy={refreshingModels}
+                              disabled={loadingModels || refreshingModels || switching}
+                              onClick={() => void loadModels(true)}
+                            >
+                              {refreshingModels ? <Spinner /> : <RefreshCw />}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>{switchModelCopy.refreshModels}</TooltipContent>
+                        </Tooltip>
+                      )}
+                    </div>
                     <Select
                       inputId={modelInputId}
                       options={loadingModels ? [] : filteredModelOptions}

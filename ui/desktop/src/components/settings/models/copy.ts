@@ -390,6 +390,8 @@ export const switchModelCopy = {
   model: 'Model',
   modelPlaceholder: 'Select a model, type to search',
   loadingModels: 'Loading models…',
+  refreshModels: 'Refresh models',
+  refreshFailed: 'Couldn’t refresh models. Try again.',
   customModelName: 'Custom model name',
   customPlaceholder: 'Type model name here',
   backToList: 'Back to model list',

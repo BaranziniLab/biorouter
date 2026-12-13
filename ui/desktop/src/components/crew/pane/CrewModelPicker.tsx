@@ -18,7 +18,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui/popover';
 import { PrivacyBadge } from '../../ui/PrivacyBadge';
 import { cn } from '../../../utils';
-import { listModelsForProvider } from '../../settings/models/modelInterface';
+import { providerModelUpdates } from '../../settings/models/modelInterface';
 import { agentCopy } from './copy';
 import { modelDisplay } from './presentation';
 import { modelDisplayName } from '../../bottom_menu/modelLabel';
@@ -83,22 +83,6 @@ export function ModelTierMarks({
   );
 }
 
-/**
- * The models a provider offers, exactly as the model menu lists them
- * (`listModelsForProvider`): a coding agent's live list, a curated list, or what
- * the daemon reports. A provider whose list cannot be read still takes a model
- * typed by name.
- */
-async function modelsOf(
-  provider: ProviderDetails,
-  getProviderModels: (name: string) => Promise<string[]>
-): Promise<string[]> {
-  const result = await listModelsForProvider(provider, getProviderModels);
-  return (result.models ?? []).filter(
-    (name): name is string => typeof name === 'string' && name !== ''
-  );
-}
-
 export interface CrewModelPickerProps {
   /** The configured providers to choose from; `null` while they load. */
   providers: readonly ProviderDetails[] | null;
@@ -125,9 +109,8 @@ export interface CrewModelPickerProps {
 }
 
 /**
- * Each configured provider's models (`modelsOf`), keyed by provider name, or `null` while they are
- * being read. Read once per list of providers, by whoever mounts it: the pane's picker as the pane
- * opens, the Settings row only once its menu is open.
+ * Each configured provider's models, keyed by provider name, or `null` while they are
+ * being read. Opening the menu rechecks the daemon's catalog for each provider.
  */
 export function useProviderModels(
   providersProp: readonly ProviderDetails[] | null
@@ -137,16 +120,26 @@ export function useProviderModels(
   const providers = useMemo(() => providersProp ?? [], [providersProp]);
   const providerKey = providers.map((item) => item.name).join('\n');
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setModels(null);
-    void Promise.all(
-      providers.map(async (item) => [item.name, await modelsOf(item, getProviderModels)] as const)
-    ).then((entries) => {
-      if (active) setModels(Object.fromEntries(entries));
-    });
-    return () => {
-      active = false;
-    };
+    void (async () => {
+      for await (const results of providerModelUpdates(
+        providers,
+        getProviderModels,
+        controller.signal
+      )) {
+        if (controller.signal.aborted) return;
+        setModels(
+          Object.fromEntries(
+            results.map(({ provider, models }) => [
+              provider.name,
+              (models ?? []).filter((name) => typeof name === 'string' && name !== ''),
+            ])
+          )
+        );
+      }
+    })();
+    return () => controller.abort();
     // `providerKey` stands for the list: a new array with the same providers is the same list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [providerKey, getProviderModels]);
@@ -382,7 +375,7 @@ export const CrewModelPicker = forwardRef<HTMLButtonElement, CrewModelPickerProp
       onOpenChange?.(next);
     };
     const [query, setQuery] = useState('');
-    const models = useProviderModels(providersProp);
+    const models = useProviderModels(open ? providersProp : null);
     const ownLabelId = useId();
     const valueId = useId();
 

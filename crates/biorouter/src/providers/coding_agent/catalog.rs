@@ -27,7 +27,7 @@
 //!
 //! | the read finds | result |
 //! |---|---|
-//! | an entry for this key and version line, under [`FRESH_FOR`] old | `cached`, at once |
+//! | an entry for this key and version line, under [`FRESH_FOR`] old | `cached` at once, with `refreshing` during a manual refresh and `did_not_answer` after a failed check |
 //! | the same, older | `cached` at once, `refreshing`, one refresh behind it |
 //! | no entry for this key or line | joins or starts the refresh and waits up to the caller's bound (3 s for pickers, 15 s otherwise); in time `live`, else `previous` or `bundled` with reason `refreshing` |
 //! | the refresh failed or came back empty | `previous`, else `bundled`, reason `did_not_answer` |
@@ -778,21 +778,29 @@ where
     let line = version_flight(&path, &key).await;
 
     let forced = forced_refresh();
-    let (entry, invalidated, remembered) = {
+    let (entry, invalidated, remembered, refreshing) = {
         let mut slots = lock(slots());
         let slot = slots.entry(path.clone()).or_default();
+        // A manual refresh can outlast the picker's wait even with a fresh
+        // cache hit. Follow-up reads must keep reporting that work in progress.
+        let refreshing = slot
+            .refresh
+            .as_ref()
+            .is_some_and(|(flying, _)| flying == &key);
         let remembered = slot
             .not_listed
             .clone()
             .filter(|remembered| !forced && remembered.answers_for(&key, line.as_deref()));
-        (slot.entry.clone(), slot.invalidated, remembered)
+        (slot.entry.clone(), slot.invalidated, remembered, refreshing)
     };
 
     // A refresh for this key and line found the account signed out or
     // refused, moments ago: say so again rather than ask again.
     if let Some(remembered) = &remembered {
         if remembered.outcome != NotListed::Failed {
-            return not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
+            let mut read = not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
+            read.refreshing = refreshing;
+            return read;
         }
     }
 
@@ -813,7 +821,13 @@ where
             .or_else(|| Some(entry.version_line.clone()).filter(|line| !line.is_empty()));
         // A stale entry whose last refresh failed is served as it is until
         // the failure is [`NOT_LISTED_FOR`] old; then it is asked again.
-        if !is_fresh(entry) && remembered.is_none() {
+        if refreshing {
+            read.refreshing = true;
+        } else if remembered.is_some() {
+            // Keep the usable list, but let a picker following a slow manual
+            // refresh distinguish failure from a successful unchanged list.
+            read.reason = Some(CatalogReason::DidNotAnswer);
+        } else if !is_fresh(entry) {
             // Driven by its own task: nothing here waits for it.
             let _behind = refresh_flight(&path, &key, line, reader);
             read.refreshing = true;
@@ -824,7 +838,9 @@ where
     // The CLI failed for this key and line moments ago: no new child, and no
     // wait for one.
     if let Some(remembered) = &remembered {
-        return not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
+        let mut read = not_listed_read(query, entry.as_deref(), &remembered.outcome, line);
+        read.refreshing = refreshing;
+        return read;
     }
 
     let flight = refresh_flight(&path, &key, line.clone(), reader);
@@ -1516,6 +1532,60 @@ mod tests {
             assert_eq!(count.load(Ordering::SeqCst), 2);
             let _ =
                 std::fs::remove_file(disk_path(CodingAgentKind::ClaudeCode, Some(&fake.profile)));
+        }
+
+        #[tokio::test]
+        async fn a_picker_can_follow_a_slow_manual_refresh_even_with_a_fresh_cache() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let query = fake.query();
+            read(&query, || async {
+                ReaderOutcome::Listed(vec![model("sol", true)])
+            })
+            .await;
+            let (release, pending) = tokio::sync::oneshot::channel::<()>();
+            let first = with_wait(
+                Duration::from_millis(10),
+                with_forced_refresh(read(&query, || async move {
+                    pending.await.unwrap();
+                    ReaderOutcome::Listed(vec![model("sol", false), model("nova", true)])
+                })),
+            )
+            .await;
+            assert!(first.refreshing);
+            let follow_up = read(&query, || async { panic!("already refreshing") }).await;
+            assert!(follow_up.refreshing);
+            assert_eq!(ids(&follow_up.models), ["sol"]);
+            release.send(()).unwrap();
+            let path = disk_path(query.kind, query.profile_home.as_deref());
+            let flight = lock(slots()).get(&path).unwrap().refresh.clone();
+            if let Some((_, flight)) = flight {
+                flight.await;
+            }
+            let updated = read(&query, || async { panic!("already listed") }).await;
+            assert!(!updated.refreshing);
+            assert_eq!(ids(&updated.models), ["sol", "nova"]);
+            let _ = std::fs::remove_file(path);
+        }
+
+        #[tokio::test]
+        async fn a_failed_manual_refresh_keeps_the_list_and_reports_the_failure() {
+            let fake = Fake::new("codex-cli 1.0.0\n");
+            let query = fake.query();
+            read(&query, || async {
+                ReaderOutcome::Listed(vec![model("sol", true)])
+            })
+            .await;
+            let failed = with_forced_refresh(read(&query, || async {
+                ReaderOutcome::Failed("no response".into())
+            }))
+            .await;
+            assert_eq!(failed.reason, Some(CatalogReason::DidNotAnswer));
+            let next = read(&query, || async { panic!("failure is remembered") }).await;
+            assert_eq!(next.source, CatalogSource::Cached);
+            assert_eq!(next.reason, Some(CatalogReason::DidNotAnswer));
+            assert!(!next.refreshing);
+            assert_eq!(ids(&next.models), ["sol"]);
+            let _ = std::fs::remove_file(disk_path(query.kind, query.profile_home.as_deref()));
         }
 
         /// What the status route asks before it starts a refresh: only an
