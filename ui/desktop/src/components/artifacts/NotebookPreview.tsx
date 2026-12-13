@@ -1,27 +1,17 @@
 import { useMemo } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useThemeFamily, type ThemeFamily } from '../../contexts/ThemeContext';
+import { useFontSize } from '../../hooks/useFontSize';
 import { CODE_FONT_FAMILY, codeThemesByFamily } from '../../styles/codeTheme';
 import MarkdownContent from '../MarkdownContent';
 import { InfoTip } from '../ui/info-tip';
 import type { ArtifactFilePreview } from './artifactTypes';
 import { normalizeCodeLanguage, sandboxedSurface } from './artifactUtils';
 import { PREVIEW_COPY } from './copy';
+import { sandboxFontBody, sandboxFontStyles } from './previewFonts';
 import { PreviewBarMeta } from './PreviewBar';
 
 type NotebookFile = Extract<ArtifactFilePreview, { kind: 'text' | 'html' }>;
-
-/**
- * The renderer's `::selection` tint (main.css: `--selection-hue` at
- * `--selection-alpha`), restated for the sandboxed output document, which
- * cannot load the stylesheet. #cf6d47 / #e8895f at 24% in both modes.
- * Family-invariant on purpose: Alma Mater re-points the coral scale to teal,
- * and selection is Biorouter orange in every family.
- */
-const SELECTION_TINT = {
-  light: 'rgba(207,109,71,0.24)',
-  dark: 'rgba(232,137,95,0.24)',
-} as const;
 
 type NotebookOutput = {
   output_type?: string;
@@ -55,45 +45,47 @@ function joined(value: unknown) {
   return '';
 }
 
-/**
- * Wrap a notebook's `text/html` output in a locked-down document.
- *
- * The CSP is deliberately the strictest thing that can still show a rendered
- * table: no scripts, no network, inline styles only, and images restricted to
- * `data:`/`blob:`. That is also why the colours are literal hexes rather than
- * `var(--text-default)` — under `default-src 'none'` this document cannot reach
- * the app stylesheet, so a custom property would resolve to nothing. They come
- * from the ACTIVE FAMILY (see `sandboxedSurface`), not a fixed light/dark pair.
- */
-function safeNotebookHtml(html: string, resolvedTheme: 'light' | 'dark', themeFamily: ThemeFamily) {
-  const { background, foreground, border, muted } = sandboxedSurface(themeFamily, resolvedTheme);
-  // `--background-fill` is not in the generated surface either, so the table's
-  // ground is mixed the way the token is made: a 4% wash of the ink over the
-  // page, which lands within one level of the token in every family and mode
-  // (`NotebookPreview.test.tsx` measures it against main.css).
-  const fill = `color-mix(in srgb, ${foreground} 4%, ${background})`;
-  // Paper, restated for a separate document: the page font stack (--font-body)
-  // and the app's ONE table (`.br-md-table`, Crew's recipe; spec section 0) as
-  // the app draws it under R-27 (fills before lines): the subtle fill with no
-  // outline, top rules only BETWEEN rows, a 12px muted header on the same fill,
-  // 8px 12px cells, tabular numbers, no bold index. The 1px border stays but
-  // transparent, so nothing moves and forced colours still draw an edge, and the
-  // fill is clipped to the padding box so it never rings the border. pandas emits
-  // `<table border="1">`, whose attribute alone drew a full grid: the table's
-  // own `border` replaces it, and `border:0` on every cell clears the grid
-  // before the top rule is drawn. `::selection` is restated because the
-  // renderer-wide selection in main.css cannot reach this document.
-  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:"><style>html,body{margin:0;color:${foreground};background:${background};font:13px/18px Arial,"Helvetica Neue",Helvetica,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{padding:8px 0}img,svg{max-width:100%;height:auto}table{border:1px solid transparent;background:${fill};background-clip:padding-box;border-collapse:separate;border-spacing:0;border-radius:8px;overflow:hidden;font-variant-numeric:tabular-nums}td,th{border:0;border-top:1px solid ${border};padding:8px 12px;text-align:right;font-weight:400}thead tr:first-child>*,table>tbody:first-child>tr:first-child>*{border-top:0}thead th{color:${muted};font-size:12px;line-height:16px;font-weight:600}tbody th{color:${muted}}@media (forced-colors:active){table{border-color:CanvasText}}::selection{background:${SELECTION_TINT[resolvedTheme]}}</style></head><body>${html}</body></html>`;
+// Each output is a separate document with no access to the app stylesheet. Both
+// the palette and font data come from the application, independent of the notebook.
+function safeNotebookHtml(
+  html: string,
+  resolvedTheme: 'light' | 'dark',
+  themeFamily: ThemeFamily,
+  fontScale: number
+) {
+  const { background, foreground, border, muted, fill, selection } = sandboxedSurface(
+    themeFamily,
+    resolvedTheme
+  );
+  // pandas can emit a grid via <table border="1">. Reset those edges before
+  // drawing the shared table's row rules and forced-colors outline.
+  return `<!doctype html><html><head><meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">
+    <style>
+      ${sandboxFontStyles(themeFamily, html)}
+      html,body{margin:0;color:${foreground};background:${background};font:calc(14px * ${fontScale})/calc(20px * ${fontScale}) ${sandboxFontBody(themeFamily)}}
+      body{padding:8px 0}
+      img,svg{max-width:100%;height:auto}
+      table{border:1px solid transparent;background:${fill};background-clip:padding-box;border-collapse:separate;border-spacing:0;border-radius:0;overflow:hidden;font-variant-numeric:tabular-nums}
+      td,th{border:0;border-top:1px solid ${border};padding:8px 12px;text-align:right;font-weight:400}
+      thead tr:first-child>*,table>tbody:first-child>tr:first-child>*{border-top:0}
+      thead th{color:${muted};font-size:calc(12px * ${fontScale});line-height:calc(16px * ${fontScale});font-weight:600}
+      tbody th{color:${muted}}
+      @media (forced-colors:active){table{border-color:CanvasText}}
+      ::selection{background:${selection}}
+    </style></head><body>${html}</body></html>`;
 }
 
 function NotebookOutputView({
   output,
   resolvedTheme,
   themeFamily,
+  fontScale,
 }: {
   output: NotebookOutput;
   resolvedTheme: 'light' | 'dark';
   themeFamily: ThemeFamily;
+  fontScale: number;
 }) {
   if (output.output_type === 'error') {
     const traceback =
@@ -146,7 +138,7 @@ function NotebookOutputView({
     return (
       <iframe
         title="HTML notebook output"
-        srcDoc={safeNotebookHtml(html, resolvedTheme, themeFamily)}
+        srcDoc={safeNotebookHtml(html, resolvedTheme, themeFamily, fontScale)}
         sandbox=""
         // The frame's own document paints the family ground; this only covers
         // the moment before it loads, so it must agree — `bg-white` flashed
@@ -195,6 +187,7 @@ export default function NotebookPreview({
   resolvedTheme: 'light' | 'dark';
 }) {
   const themeFamily = useThemeFamily();
+  const { fontScale } = useFontSize();
   const parsed = useMemo(() => {
     try {
       const value = JSON.parse(file.text) as Partial<Notebook>;
@@ -292,6 +285,7 @@ export default function NotebookPreview({
                             output={output}
                             resolvedTheme={resolvedTheme}
                             themeFamily={themeFamily}
+                            fontScale={fontScale}
                           />
                         </div>
                       ))}

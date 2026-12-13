@@ -96,7 +96,7 @@ describe('the Home usage card is a fill, not an outline', () => {
   it('gives the Settings report’s tables the filled panel and no frame', () => {
     const frame = rule('.br-usage-table-frame');
     expect(frame['background-color']).toBe('var(--background-fill)');
-    expect(frame['border-radius']).toBe('var(--radius-element)');
+    expect(frame['border-radius']).toBe('var(--shape-block)');
     expect(frame.border).toBeUndefined();
   });
 });

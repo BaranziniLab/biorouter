@@ -26,7 +26,7 @@
 
 /* An inline box inside an open row: a progress line, a terminal. */
 .br-first-run-box {
-  border-radius: var(--radius-element);
+  border-radius: var(--radius-container);
 }
 
 /* A standalone card: the host-managed panel on a browser surface (`privacy/HostManagedModelPanel`). */
@@ -34,10 +34,8 @@
   border-radius: var(--radius-container);
 }
 
-/* The wordmark leading the first-run band: the logo (R-29), at the sidebar's scale (20px tall,
-   `.br-sidebar-wordmark`), 16px before the title (8px here plus the band's 8px gap). Drawn at
-   rest: no entrance animation on a page that appears because of a launch (FR-S-15). */
-.br-first-run-wordmark {
+/* The band adds its own 8px gap, for 16px between mark and title. */
+.br-first-run-mark {
   flex: none;
   width: auto;
   height: calc(20px * var(--app-font-scale, 1));

@@ -47,12 +47,7 @@ export type TerminalPalette = {
 };
 
 export type ThemeModeData = {
-  /**
-   * The BR monogram's two inks for this family and mode, read by BioRouterMark.
-   * The boot splash no longer paints the monogram: it draws the wordmark, which
-   * is fixed to the brand colours, so every family's splash takes the BASE
-   * family's inks and this family's own mark never reaches it.
-   */
+  /** The BR monogram and the pre-React splash share these inks. */
   mark: { navy: string; coral: string };
   syntax: SyntaxPalette;
   /** The surface the syntax palette is measured against (--background-code). */
@@ -62,6 +57,7 @@ export type ThemeModeData = {
    * held to AA here too, and on --background-default, by the generator.
    */
   wellGround: string;
+  appGround: string;
   /**
    * Resolved literal values for the semantic tokens a CSP-sandboxed surface
    * has to inline.
@@ -76,6 +72,8 @@ export type ThemeModeData = {
   surface: {
     /** --background-default — the document ground. */
     background: string;
+    fill: string;
+    selection: string;
     /** --text-default — body ink, held to 4.5:1 against `background`. */
     foreground: string;
     /** --text-muted — secondary ink. */
@@ -134,8 +132,10 @@ export const GENERATED_THEMES = {
       },
       codeGround: '#f5f5f3',
       wellGround: '#f5f5f3',
+      appGround: '#ffffff',
       surface: {
         background: '#ffffff',
+        fill: '#f4f4f2',
         foreground: '#2a2520',
         muted: '#635c54',
         card: '#ffffff',
@@ -143,6 +143,7 @@ export const GENERATED_THEMES = {
         accent: '#b85a32',
         onAccent: '#ffffff',
         shadow: '0px 1px 3px 0px rgba(31, 30, 28, 0.07), 0px 0px 1px 0px rgba(31, 30, 28, 0.13)',
+        selection: 'rgba(207,109,71,0.24)',
       },
       terminalGround: '--background-muted',
       terminal: {
@@ -170,7 +171,7 @@ export const GENERATED_THEMES = {
       },
     },
     dark: {
-      mark: { navy: '#18a3ac', coral: '#b85a32' },
+      mark: { navy: '#7697c9', coral: '#d47a54' },
       syntax: {
         plain: '#e8e1d2',
         comment: '#958a6c',
@@ -185,8 +186,10 @@ export const GENERATED_THEMES = {
       },
       codeGround: '#1b1b19',
       wellGround: '#232320',
+      appGround: '#131312',
       surface: {
         background: '#1b1b19',
+        fill: '#232320',
         foreground: '#f4f0e6',
         muted: '#b0a892',
         card: '#1b1b19',
@@ -194,6 +197,7 @@ export const GENERATED_THEMES = {
         accent: '#e8895f',
         onAccent: '#16120c',
         shadow: '0px 1px 3px 0px rgba(0, 0, 0, 0.25), 0px 0px 1px 0px rgba(0, 0, 0, 0.35)',
+        selection: 'rgba(232,137,95,0.24)',
       },
       terminalGround: '--background-muted',
       terminal: {
@@ -224,9 +228,9 @@ export const GENERATED_THEMES = {
   'alma-mater': {
     id: 'alma-mater',
     label: 'Alma Mater',
-    swatch: '#14828c',
+    swatch: '#006be9',
     light: {
-      mark: { navy: '#052049', coral: '#16a0ac' },
+      mark: { navy: '#052049', coral: '#b85a32' },
       syntax: {
         plain: '#052049',
         comment: '#586780',
@@ -239,22 +243,25 @@ export const GENERATED_THEMES = {
         deleted: '#c40d3e',
         inserted: '#007242',
       },
-      codeGround: '#f5f5f3',
-      wellGround: '#f5f5f3',
+      codeGround: '#f2f3f4',
+      wellGround: '#f2f3f4',
+      appGround: '#f2f3f4',
       surface: {
         background: '#ffffff',
+        fill: '#f2f3f4',
         foreground: '#052049',
         muted: '#506380',
         card: '#ffffff',
-        border: '#e4e4e0',
-        accent: '#14828c',
+        border: '#d9dade',
+        accent: '#006be9',
         onAccent: '#ffffff',
-        shadow: '0px 1px 3px 0px rgba(31, 30, 28, 0.07), 0px 0px 1px 0px rgba(31, 30, 28, 0.13)',
+        shadow: '0px 1px 3px 0px rgba(5, 32, 73, 0.07), 0px 0px 1px 0px rgba(5, 32, 73, 0.13)',
+        selection: 'rgba(22,160,172,0.18)',
       },
       terminalGround: '--background-muted',
       terminal: {
-        background: '#f4f4f2',
-        cursorAccent: '#f4f4f2',
+        background: '#f2f3f4',
+        cursorAccent: '#f2f3f4',
         foreground: '#052049',
         cursor: '#0e5258',
         selectionBackground: '#d8d9da',
@@ -277,7 +284,7 @@ export const GENERATED_THEMES = {
       },
     },
     dark: {
-      mark: { navy: '#18a3ac', coral: '#16a0ac' },
+      mark: { navy: '#18a3ac', coral: '#d47a54' },
       syntax: {
         plain: '#e1e3e5',
         comment: '#8a93a6',
@@ -290,22 +297,25 @@ export const GENERATED_THEMES = {
         deleted: '#f5768a',
         inserted: '#5fbf74',
       },
-      codeGround: '#1b1b19',
-      wellGround: '#232320',
+      codeGround: '#052049',
+      wellGround: '#0d2954',
+      appGround: '#0a1327',
       surface: {
-        background: '#1b1b19',
+        background: '#052049',
+        fill: '#0d2954',
         foreground: '#f2f3f4',
         muted: '#b4b9bf',
-        card: '#1b1b19',
-        border: '#302f2c',
-        accent: '#60d0da',
+        card: '#052049',
+        border: '#1f3760',
+        accent: '#5dafdb',
         onAccent: '#052049',
-        shadow: '0px 1px 3px 0px rgba(0, 0, 0, 0.25), 0px 0px 1px 0px rgba(0, 0, 0, 0.35)',
+        shadow: '0px 1px 3px 0px rgba(2, 8, 20, 0.25), 0px 0px 1px 0px rgba(2, 8, 20, 0.35)',
+        selection: 'rgba(93,191,197,0.18)',
       },
       terminalGround: '--background-muted',
       terminal: {
-        background: '#232320',
-        cursorAccent: '#232320',
+        background: '#0d2954',
+        cursorAccent: '#0d2954',
         foreground: '#e1e3e5',
         cursor: '#8ae0e8',
         selectionBackground: '#163864',
@@ -333,7 +343,7 @@ export const GENERATED_THEMES = {
     label: 'Roche Limit',
     swatch: '#ee6c1a',
     light: {
-      mark: { navy: '#1f1e1c', coral: '#ee6c1a' },
+      mark: { navy: '#052049', coral: '#b85a32' },
       syntax: {
         plain: '#1f1e1c',
         comment: '#3f6e6e',
@@ -344,12 +354,14 @@ export const GENERATED_THEMES = {
         type: '#0f6e38',
         operator: '#7024b0',
         deleted: '#c4232b',
-        inserted: '#12805c',
+        inserted: '#127f5c',
       },
       codeGround: '#f5f5f3',
       wellGround: '#f5f5f3',
+      appGround: '#ffffff',
       surface: {
         background: '#ffffff',
+        fill: '#f4f4f2',
         foreground: '#1f1e1c',
         muted: '#5c5a55',
         card: '#ffffff',
@@ -357,6 +369,7 @@ export const GENERATED_THEMES = {
         accent: '#ee6c1a',
         onAccent: '#1f1e1c',
         shadow: '0px 1px 3px 0px rgba(31, 30, 28, 0.07), 0px 0px 1px 0px rgba(31, 30, 28, 0.13)',
+        selection: 'rgba(207,109,71,0.24)',
       },
       terminalGround: '--background-muted',
       terminal: {
@@ -384,7 +397,7 @@ export const GENERATED_THEMES = {
       },
     },
     dark: {
-      mark: { navy: '#ededea', coral: '#ee6c1a' },
+      mark: { navy: '#7697c9', coral: '#d47a54' },
       syntax: {
         plain: '#ededea',
         comment: '#7fa3a3',
@@ -399,8 +412,10 @@ export const GENERATED_THEMES = {
       },
       codeGround: '#1b1b19',
       wellGround: '#232320',
+      appGround: '#131312',
       surface: {
         background: '#1b1b19',
+        fill: '#232320',
         foreground: '#ededea',
         muted: '#a5a39d',
         card: '#1b1b19',
@@ -408,6 +423,7 @@ export const GENERATED_THEMES = {
         accent: '#ee6c1a',
         onAccent: '#131312',
         shadow: '0px 1px 3px 0px rgba(0, 0, 0, 0.25), 0px 0px 1px 0px rgba(0, 0, 0, 0.35)',
+        selection: 'rgba(232,137,95,0.24)',
       },
       terminalGround: '--background-muted',
       terminal: {
@@ -496,29 +512,7 @@ export type GraphPalette = {
   ground: string;
 };
 
-/**
- * The knowledge-graph node palette — 28 curated type fills, 7 credibility ring
- * hues, the shape map, and the DR-11 fallback parameters.
- *
- * ONE PAIR SERVES ALL THREE FAMILIES. That is not a simplification: the
- * generator resolves `--background-muted` in all six (family × mode) scopes
- * and refuses to emit unless the three light values are identical and the three
- * dark values are identical. If a family ever diverges, this constant moves
- * per-family — the generator will say so rather than letting the palette go
- * quietly wrong.
- *
- * These are NOT theme tokens and no CSS consumes them. A 2D canvas is the same
- * category of consumer as xterm and react-syntax-highlighter: it cannot read a
- * custom property, so the value has to arrive as a string. Adding them to
- * SEMANTIC_TOKENS would force every family to author 28 values it does not
- * need, and this design deliberately adds ZERO theme tokens.
- *
- * Every hex is a solved contrast ratio against `ground`, so the ladder
- * INVERTS between modes by construction: in light a higher rung is a darker
- * colour, in dark a lighter one. Same rung index, same relative position within
- * the family, opposite direction — which is what keeps a family readable in
- * both modes without a second authored table.
- */
+// The base palette owns the shared type ladders and ring shapes.
 export const GRAPH_PALETTE: { light: GraphPalette; dark: GraphPalette } = {
   light: {
     types: {
@@ -669,5 +663,44 @@ export const GRAPH_PALETTE: { light: GraphPalette; dark: GraphPalette } = {
     fallbackChroma: 0.055,
     fallbackLightness: [0.6175, 0.6725, 0.7275, 0.7825],
     ground: '#232320',
+  },
+};
+
+export const GRAPH_PALETTES: Record<ThemeFamilyId, typeof GRAPH_PALETTE> = {
+  parchment: {
+    light: GRAPH_PALETTE.light,
+    dark: GRAPH_PALETTE.dark,
+  },
+  'alma-mater': {
+    light: {
+      ...GRAPH_PALETTE.light,
+      ground: '#f2f3f4',
+      credibility: {
+        peer_reviewed: '#1b619f',
+        book: '#406e9d',
+        preprint: '#5c7a9a',
+        gray_lit: '#75818f',
+        web: '#a16226',
+        personal: '#9e5b82',
+        retracted: '#bf4341',
+      },
+    },
+    dark: {
+      ...GRAPH_PALETTE.dark,
+      ground: '#0d2954',
+      credibility: {
+        peer_reviewed: '#67a9ed',
+        book: '#6999ca',
+        preprint: '#6b8aaa',
+        gray_lit: '#737f8d',
+        web: '#c27f46',
+        personal: '#be79a0',
+        retracted: '#e96a64',
+      },
+    },
+  },
+  'roche-limit': {
+    light: GRAPH_PALETTE.light,
+    dark: GRAPH_PALETTE.dark,
   },
 };

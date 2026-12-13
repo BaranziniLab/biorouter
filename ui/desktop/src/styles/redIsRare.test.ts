@@ -123,7 +123,23 @@ describe('the one red left is the invalid edge', () => {
     expect(users.filter((rel) => !INVALID_EDGE_FILES.has(rel))).toEqual([]);
   });
 
-  it('only Button `critical`, the danger zone button, wears the critical red', () => {
+  it('reserves the solid critical answer for the two reset reviews', () => {
+    expect(
+      FILES.filter(({ text }) => /variant=["']criticalFinal["']/.test(text))
+        .map(({ rel }) => rel)
+        .sort()
+    ).toEqual([
+      'components/settings/app/ResetPanel.tsx',
+      'components/settings/reset_provider/ResetProviderSection.tsx',
+    ]);
+    const button = FILES.find(({ rel }) => rel === 'components/ui/button.tsx')!.text;
+    expect(button).toContain('bg-background-critical text-[color:var(--background-default)]');
+    expect(button).toContain(
+      'enabled:hover:bg-[color-mix(in_srgb,var(--background-critical),var(--text-default)_12%)]'
+    );
+  });
+
+  it('only the Button primitive wears the critical red', () => {
     const users = FILES.filter(({ text }) => /background-critical|text-critical/.test(text)).map(
       ({ rel }) => rel
     );

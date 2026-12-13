@@ -1,24 +1,5 @@
 // @vitest-environment node
-/**
- * The wordmark in forced colours, measured in a real engine (vision round 2, V4-R2-7).
- *
- * jsdom computes no colour and never evaluates `@media (forced-colors: active)`, so
- * `BrandMarks.test.tsx` can only pin the inks as source text. What this checks is what the
- * person sees: the real `BioRouterWordmark` (bundled with esbuild, measured by the browser the way
- * it is in the app, so the bar's two halves exist) is drawn with `styles/main.css`'s
- * `wordmark forced colours` block.
- *
- *   - Outside forced colours the inks are the brand's own, untouched: navy "Bio" and bar half on a
- *     light ground, teal on a dark one, coral "Router" and bar half on both.
- *   - Under `forced-colors: active` Chromium keeps an SVG `fill` it was given as a colour (measured
- *     before the fix: navy at about 1.3:1 on a black canvas), so every drawn part takes
- *     `CanvasText`, the colour the person's palette guarantees against their canvas, and none of
- *     them equals the canvas.
- *   - Painting both halves of the bar one colour must not show the join: the pixels along the bar
- *     are one value end to end (the navy half runs a hair under the coral one).
- *
- * Set `WS_ICONS_SHOT_DIR` to also write a screenshot of each state.
- */
+// Measure all four B1 parts and the underline seam in Chromium's forced colours mode.
 import { readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,15 +20,18 @@ function wsBlock(name: string): string {
   return match[1];
 }
 
+const ALMA_CSS = readFileSync(resolve(here, '../../styles/alma-mater.css'), 'utf8');
+const RAIL_INKS = MAIN_CSS.match(/--rail-mark-[br]:[^;]+;/g)?.join(' ');
+
 const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
-import { BioRouterWordmark } from './BioRouterWordmark';
+import { BioRouterMark } from './BioRouterMark';
 
 createRoot(document.getElementById('root')!).render(
   <div>
-    <BioRouterWordmark data-testid="light" dark={false} className="wm" />
-    <BioRouterWordmark data-testid="dark" dark className="wm" />
+    <BioRouterMark data-testid="light" className="wm" />
+    <nav className="shell-rail"><BioRouterMark data-testid="dark" className="wm" /></nav>
   </div>
 );
 `;
@@ -64,16 +48,16 @@ const launchChromium = async (): Promise<Browser | null> => {
 };
 
 interface Ink {
-  /** Computed fill of each drawn part: the two words, then the two halves of the bar. */
+  /** Computed fill of each drawn part: the two outlines, then the two halves of the bar. */
   parts: string[];
-  /** Number of `.br-wordmark-ink` nodes inside the svg, so a part losing the class is caught. */
+  /** Number of `.br-mark-ink` nodes inside the svg, so a part losing the class is caught. */
   inked: number;
   canvas: string;
   canvasText: string;
   opacity: string;
 }
 
-describe('the wordmark in forced colours (V4-R2-7)', () => {
+describe('the mark in forced colours (V4-R2-7)', () => {
   let browser: Browser | null = null;
   let script = '';
   let css = '';
@@ -82,7 +66,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
     browser = await launchChromium();
     if (!browser) {
       console.warn(
-        'No Chromium found (Playwright’s or Google Chrome): skipping the wordmark forced colours test.'
+        'No Chromium found (Playwright’s or Google Chrome): skipping the mark forced colours test.'
       );
       return;
     }
@@ -94,17 +78,18 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
       jsx: 'automatic',
       platform: 'browser',
       define: { 'process.env.NODE_ENV': '"production"' },
+      loader: { '.css': 'empty' },
       logLevel: 'silent',
     });
     script = bundle.outputFiles[0].text;
-    css = wsBlock('wordmark forced colours');
+    css = wsBlock('mark forced colours');
   }, 120_000);
 
   afterAll(async () => {
     await browser?.close();
   }, 120_000);
 
-  /** Both wordmarks on a page, measured and ready to read. */
+  /** Both marks on a page, measured and ready to read. */
   async function open(
     forcedColors: 'none' | 'active',
     colorScheme: 'light' | 'dark',
@@ -118,9 +103,12 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
     });
     const page = await ctx.newPage();
     await page.setContent(
-      `<!doctype html><html><head><style>
+      `<!doctype html><html data-theme="alma-mater"><head><style>
         body { margin: 0; padding: 16px; font: 14px Arial, sans-serif; }
-        .wm { display: block; height: 72px; width: auto; margin-bottom: 16px; }
+        .wm { display: block; margin-bottom: 16px; }
+        /* Alma Mater's navy rail overrides the inks without changing the page theme. */
+        :root { ${RAIL_INKS} }
+        ${ALMA_CSS}
         ${css}
       </style></head><body>
         <div id="root"></div>
@@ -129,10 +117,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
       </body></html>`
     );
     await page.addScriptTag({ content: script });
-    // The wordmark stays at opacity 0 until the browser has measured the text.
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll('svg.wm')].every((s) => s.getAttribute('opacity') === '1')
-    );
+    await page.waitForSelector('svg.wm[data-testid="dark"] rect');
     return { ctx, page };
   }
 
@@ -152,15 +137,15 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
         const read = (testid: string): Ink => {
           const svg = document.querySelector(`svg[data-testid="${testid}"]`)!;
           const parts = [
-            ...svg.querySelectorAll('text > tspan'),
+            ...svg.querySelectorAll(':scope > path'),
             ...svg.querySelectorAll(':scope > rect'),
           ];
           return {
             parts: parts.map((p) => getComputedStyle(p).fill),
-            inked: svg.querySelectorAll('.br-wordmark-ink').length,
+            inked: svg.querySelectorAll('.br-mark-ink').length,
             canvas,
             canvasText,
-            opacity: svg.getAttribute('opacity') ?? '',
+            opacity: getComputedStyle(svg).opacity,
           };
         };
         return { light: read('light'), dark: read('dark') };
@@ -171,7 +156,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
   }
 
   /**
-   * The grey value of every device pixel along the middle of the first wordmark's bar, read back
+   * The grey value of every device pixel along the middle of the first mark's bar, read back
    * from a real screenshot (decoded in the page, because the test has no PNG decoder).
    */
   async function barRow(
@@ -217,7 +202,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
     }
   }
 
-  it('draws four inked parts: two words and both halves of the bar', async (ctx) => {
+  it('draws four inked parts: two outlines and both halves of the bar', async (ctx) => {
     if (!browser) return ctx.skip();
     const { light, dark } = await ink('none', 'light');
     expect(light.parts).toHaveLength(4);
@@ -229,8 +214,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
   it('keeps the brand inks outside forced colours: navy on light, teal on dark, coral on both', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const scheme of ['light', 'dark'] as const) {
-      const { light, dark } = await ink('none', scheme, `wordmark-normal-${scheme}.png`);
-      // [Bio, Router, bar navy half, bar coral half]
+      const { light, dark } = await ink('none', scheme, `mark-normal-${scheme}.png`);
       expect(light.parts, `${scheme}: light treatment`).toEqual([
         'rgb(5, 32, 73)',
         'rgb(184, 90, 50)',
@@ -239,22 +223,41 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
       ]);
       expect(dark.parts, `${scheme}: dark treatment`).toEqual([
         'rgb(24, 163, 172)',
-        'rgb(184, 90, 50)',
+        'rgb(212, 122, 84)',
         'rgb(24, 163, 172)',
-        'rgb(184, 90, 50)',
+        'rgb(212, 122, 84)',
       ]);
+    }
+  });
+
+  it('changes only the rail inks when switching Alma Mater rail grounds', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const { ctx: context, page } = await open('none', 'light');
+    try {
+      for (const rail of ['card', 'light', 'navy']) {
+        const fills = await page.evaluate((rail) => {
+          document.documentElement.dataset.ucsfRail = rail;
+          return [...document.querySelectorAll('svg.wm path:first-child')].map(
+            (path) => getComputedStyle(path).fill
+          );
+        }, rail);
+        expect(fills).toEqual([
+          'rgb(5, 32, 73)',
+          rail === 'light' ? 'rgb(5, 32, 73)' : 'rgb(24, 163, 172)',
+        ]);
+      }
+    } finally {
+      await context.close();
     }
   });
 
   it('takes every part to CanvasText under forced colours, never the canvas itself', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const scheme of ['light', 'dark'] as const) {
-      const result = await ink('active', scheme, `wordmark-forced-${scheme}.png`);
+      const result = await ink('active', scheme, `mark-forced-${scheme}.png`);
       for (const treatment of ['light', 'dark'] as const) {
         const { parts, canvas, canvasText } = result[treatment];
         expect(canvasText, `${scheme}: the probe resolves CanvasText`).not.toBe(canvas);
-        // The navy "Bio" and its bar half are the parts that vanished; the coral ones go with
-        // them so the lockup is one ink the person's own palette guarantees.
         expect(parts, `${scheme} ${treatment}: every part is CanvasText`).toEqual([
           canvasText,
           canvasText,
@@ -270,7 +273,7 @@ describe('the wordmark in forced colours (V4-R2-7)', () => {
     if (!browser) return ctx.skip();
     for (const scale of [1, 2]) {
       const row = await barRow('active', 'light', scale);
-      expect(row.length, `${scale}x: the bar is wider than a few pixels`).toBeGreaterThan(20);
+      expect(row.length).toBe(22 * scale - 2);
       // Black ink on a white canvas: every pixel along the middle of the bar is solid.
       expect(Math.max(...row), `${scale}x: brightest pixel in the bar ${JSON.stringify(row)}`).toBe(
         Math.min(...row)

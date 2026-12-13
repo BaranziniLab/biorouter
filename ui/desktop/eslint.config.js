@@ -36,7 +36,7 @@ const noWindowLocationHref = {
 };
 
 // Custom rule to detect strokeWidth passed to an icon from the app-icons registry.
-// app-icons' light() wrapper pins stroke 1.5 *after* the prop spread, so the prop is
+// app-icons' light() wrapper pins stroke 1.25 *after* the prop spread, so the prop is
 // silently discarded. Only identifiers imported from that module are flagged --
 // inline <svg> and non-registry components use strokeWidth legitimately.
 const APP_ICONS_MODULE = /(^|\/)app-icons(\.[jt]sx?)?$/;
@@ -90,7 +90,7 @@ const noStrokeWidthOnAppIcons = {
           if (attribute.type === 'JSXAttribute' && attribute.name.name === 'strokeWidth') {
             context.report({
               node: attribute,
-              message: 'Do not pass strokeWidth to an app-icons icon. light() pins stroke 1.5 after the spread, so the prop is dead code -- remove it'
+              message: 'Do not pass strokeWidth to an app-icons icon. light() pins stroke 1.25 after the spread, so the prop is dead code -- remove it'
             });
           }
         }

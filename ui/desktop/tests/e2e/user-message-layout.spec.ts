@@ -193,16 +193,24 @@ for (const viewport of [
       1
     );
     expect(short.bubble.width).toBeLessThan(short.meta.width);
-    expect(short.padding).toBe(28);
+    expect(short.padding).toBe(30);
+    const bubble = page.locator('[data-case="short"]').getByTestId('user-message-bubble');
+    await expect(bubble).toHaveCSS('padding-block-start', '11px');
+    await expect(bubble).toHaveCSS('border-radius', '6px');
+    await expect(bubble.locator(':scope > div').first()).toHaveCSS('line-height', '22px');
 
     const medium = await geometry(page, 'medium');
     expect(Math.abs(medium.bubble.right - medium.meta.right)).toBeLessThanOrEqual(1);
     expect(medium.bubble.width).toBeGreaterThan(short.bubble.width);
-    expect(medium.bubble.width).toBeLessThanOrEqual(medium.message.width * 0.85 + 1);
+    expect(medium.bubble.width).toBeLessThanOrEqual(medium.message.width * 0.78 + 1);
 
     const token = await geometry(page, 'token');
     expect(Math.abs(token.bubble.right - token.meta.right)).toBeLessThanOrEqual(1);
-    expect(token.bubble.width).toBeLessThanOrEqual(token.message.width * 0.85 + 1);
+    expect(Math.abs(token.bubble.width - token.message.width * 0.78)).toBeLessThanOrEqual(1);
+    if (viewport.name === 'desktop') {
+      expect(token.message.width).toBe(760);
+      expect(Math.abs(token.bubble.width - 592.8)).toBeLessThanOrEqual(1);
+    }
     expect(token.scrollWidth).toBeLessThanOrEqual(token.clientWidth);
     expect(
       await page.evaluate(
@@ -222,7 +230,16 @@ test('clamp, resource, attachment, and intentionally wide edit states remain int
   await page.goto(fixtureUrl);
 
   const clamped = page.locator('[data-case="clamped"]');
-  await expect(clamped.getByRole('button', { name: 'Show more' })).toBeVisible();
+  const fold = clamped.getByRole('button', { name: 'Show more' });
+  await expect(fold).toBeVisible();
+  await fold.hover();
+  await expect(page.getByRole('tooltip')).toHaveText(/^220 lines · [\d.]+ KB$/);
+  await fold.click();
+  await expect(clamped.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+    'aria-expanded',
+    'true'
+  );
+  await clamped.getByRole('button', { name: 'Show less' }).click();
   await expect(clamped.getByTestId('user-message-bubble')).toHaveCSS('overflow', 'hidden');
 
   const resource = page.locator('[data-case="resource"]');

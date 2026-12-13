@@ -125,7 +125,7 @@ export function PreviewBar({
   const scope = useContext(PreviewBarScopeContext);
   return (
     <div data-testid="artifact-status-strip" className={cn('br-preview-bar', className)}>
-      <span className="br-preview-bar__name" title={path && path !== name ? path : undefined}>
+      <span className="br-preview-bar__name text-preview" title={path && path !== name ? path : undefined}>
         {name}
       </span>
       <span ref={scope?.setMetaSlot} className="br-preview-bar__meta" />

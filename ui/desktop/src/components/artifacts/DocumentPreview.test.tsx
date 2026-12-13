@@ -435,11 +435,19 @@ describe('workbook sheet theming', () => {
   // single hardcoded light/dark pair, which pinned every family to Parchment.
   it.each(THEME_FAMILY_IDS)('paints the %s ground, ink and table fill', async (family) => {
     for (const mode of ['light', 'dark'] as const) {
-      const { background, foreground, card } = GENERATED_THEMES[family][mode].surface;
+      const { background, foreground, card, fill, selection } =
+        GENERATED_THEMES[family][mode].surface;
       const srcdoc = await srcdocFor(family, mode);
       expect(srcdoc).toContain(`color: ${foreground}`);
       expect(srcdoc).toContain(`background: ${background}`);
       expect(srcdoc).toContain(`table { background: ${card}; }`);
+      expect(srcdoc).toContain(`background: ${fill};`);
+      expect(srcdoc).toContain(`::selection { background: ${selection}; }`);
+      expect(srcdoc).toContain(
+        family === 'alma-mater'
+          ? 'font-family: "Helvetica Neue", Helvetica, Arial, Arimo, "Liberation Sans", sans-serif'
+          : 'font-family: "Schibsted Grotesk", "Helvetica Neue", Arial, sans-serif'
+      );
     }
   });
 
@@ -453,7 +461,9 @@ describe('workbook sheet theming', () => {
         const srcdoc = await srcdocFor(family, mode);
         expect(srcdoc).toContain(`td { border-color: ${border}; }`);
         expect(srcdoc).toMatch(
-          new RegExp(`td\\.order \\{[^}]*color: ${muted};[^}]*font-size: 12px;`)
+          new RegExp(
+            `td\\.order \\{[^}]*color: ${muted};[^}]*font-size: calc\\(12px \\* 1\\.07\\);`
+          )
         );
       }
     }
@@ -471,6 +481,7 @@ describe('workbook sheet theming', () => {
   it('keeps the strict CSP and script stripping', async () => {
     const srcdoc = await srcdocFor('alma-mater', 'dark');
     expect(srcdoc).toContain("default-src 'none'");
+    expect(srcdoc).toContain('font-src data:');
     expect(srcdoc).not.toContain('<script');
   });
 });

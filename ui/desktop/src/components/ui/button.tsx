@@ -23,7 +23,7 @@ const buttonVariants = cva(
   // The duration/easing annotations are gone: `--default-transition-duration` and
   // `--default-transition-timing-function` are already `--dur-fast` / `--ease-out`
   // in main.css, so any `transition-*` utility picks them up unannotated.
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap text-label transition-[color,background-color,border-color,transform,scale,opacity,--tint-ink] active:scale-[0.98] cursor-pointer disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap text-label transition-[color,background-color,border-color,transform,scale,opacity,--tint-ink] cursor-pointer disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-4 shrink-0 [&_svg]:shrink-0",
   {
     variants: {
       // One state stack (§3.1). `destructive` and `ghost` take hover and press
@@ -42,7 +42,7 @@ const buttonVariants = cva(
         // "not yet" and a person reads colour as "this will do something". A button that is
         // WORKING says so with `aria-busy` and keeps its colour (the composer's Send).
         default:
-          'br-button-inert bg-background-accent text-text-on-accent hover:bg-background-accent-hover biorouter-focus-surface-accent',
+          'br-button-inert active:scale-[0.98] bg-background-accent text-text-on-accent hover:bg-background-accent-hover biorouter-focus-surface-accent',
         // Not a solid red block (§3.1). A translucent danger wash with the deep
         // danger ink on top reads as consequence without shouting, and — because
         // the fill is now translucent rather than opaque — the tint composites
@@ -56,7 +56,10 @@ const buttonVariants = cva(
         // action uses `destructive`, which is calm ink since red became rare
         // (design.md 9.14). The same translucent pink the danger button wore before.
         critical:
-          'br-button-inert bg-background-critical/22 text-text-critical tint-interactive biorouter-focus-surface',
+          'br-button-inert active:scale-[0.98] bg-background-critical/[var(--critical-alpha,22%)] text-text-critical tint-interactive biorouter-focus-surface',
+        // Only the final, irreversible answer after a reset review.
+        criticalFinal:
+          'br-button-inert active:scale-[0.98] bg-background-critical text-[color:var(--background-default)] enabled:hover:bg-[color-mix(in_srgb,var(--background-critical),var(--text-default)_12%)] biorouter-focus-surface',
         // FILLS BEFORE LINES (owner message 13, R-27, design.md 9.11): the
         // secondary action is a subtle solid fill with no outline. It rests on
         // the control ground (`.br-fill-rest`: `--background-fill`, or the page
@@ -77,24 +80,15 @@ const buttonVariants = cva(
           'br-fill-rest br-fill-hover border border-transparent text-text-default biorouter-focus-surface',
         secondary: 'br-fill-rest br-fill-hover text-text-default biorouter-focus-surface',
         ghost: 'bg-transparent text-text-default tint-interactive biorouter-focus-surface',
-        link: 'text-text-accent underline-offset-4 hover:underline',
+        link: 'br-button-link text-text-accent underline-offset-4 hover:underline',
       },
-      // The control ladder (§2.3): sm 28 / md 32 / lg 36, with `default` = md,
-      // plus the sanctioned 24px compact tier as `xs`. Font size does NOT change
-      // with height — every rung is `text-label` — so only the box moves. This
-      // retires the old 24/32/36/40 ladder and, with it, the off-scale 28px that
-      // row actions were hand-rolling because no rung offered it.
       size: {
-        // The compact rung draws its glyph at 14px (spec 2.6, the chip and inline-help icon size),
-        // authored as `.br-button-xs` in main.css because a new arbitrary variant can fail to
-        // generate under BIOROUTER_NO_HMR.
-        xs: 'br-button-xs h-control-compact gap-1',
+        xs: 'br-button-xs h-control-sm gap-1',
         default: 'h-control-md',
         sm: 'h-control-sm gap-1.5',
         lg: 'h-control-lg',
       },
-      // 'pill' is a misnomer — it maps to rounded-element (8px), not a full pill.
-      // 'round' is a square icon button (w==h via compound variants), also rounded-element.
+      // Both legacy names draw the same corner. Round is the icon-only API.
       shape: {
         pill: 'rounded-element',
         round: '',
@@ -127,12 +121,10 @@ const buttonVariants = cva(
         size: 'lg',
         className: 'px-3',
       },
-      // Icon buttons are square on the same ladder: 32×32 with a 16px icon is the
-      // one row-action size, and 24×24 is the compact tier (code-block chrome).
       {
         shape: 'round',
         size: 'xs',
-        className: 'w-control-compact h-control-compact p-0 rounded-element',
+        className: 'w-control-sm h-control-sm p-0 rounded-element',
       },
       {
         shape: 'round',

@@ -1,12 +1,11 @@
 /**
  * App icon library — Lucide React (ISC, lucide.dev)
- * All icons render at strokeWidth=1.5 for a consistent light/outline appearance.
+ * app-icons.css keeps the strokes at 1.25px across icon sizes.
  */
 
 import React, { useId } from 'react';
 import {
   Activity as _Activity,
-  AlertCircle as _AlertCircle,
   AlertTriangle as _AlertTriangle,
   AppWindow as _AppWindow,
   AppWindowMac as _AppWindowMac,
@@ -27,17 +26,11 @@ import {
   Camera as _Camera,
   ChartColumn as _ChartColumn,
   Check as _Check,
-  CheckCircle as _CheckCircle,
-  CheckCircle2 as _CheckCircle2,
   ChevronDown as _ChevronDown,
   ChevronLeft as _ChevronLeft,
   ChevronRight as _ChevronRight,
   ChevronUp as _ChevronUp,
   ChevronsDownUp as _ChevronsDownUp,
-  Circle as _Circle,
-  CircleDotDashed as _CircleDotDashed,
-  CircleHelp as _CircleHelp,
-  CircleX as _CircleX,
   Clipboard as _Clipboard,
   ClipboardList as _ClipboardList,
   Clock as _Clock,
@@ -77,11 +70,11 @@ import {
   Home as _Home,
   Image as _Image,
   Inbox as _Inbox,
-  Info as _Info,
   KeyRound as _KeyRound,
   Landmark as _Landmark,
   Laptop as _Laptop,
   Layers as _Layers,
+  LayoutGrid as _LayoutGrid,
   Link as _Link,
   ListTodo as _ListTodo,
   Loader2 as _Loader2,
@@ -104,7 +97,6 @@ import {
   PanelRight as _PanelRight,
   Paperclip as _Paperclip,
   Pause as _Pause,
-  PauseCircle as _PauseCircle,
   Pencil as _Pencil,
   PictureInPicture2 as _PictureInPicture2,
   Pill as _Pill,
@@ -128,9 +120,12 @@ import {
   SlidersHorizontal as _SlidersHorizontal,
   Sparkles as _Sparkles,
   Square as _Square,
+  SquareCheck as _SquareCheck,
+  SquarePause as _SquarePause,
   SquarePen as _SquarePen,
   SquareSlash as _SquareSlash,
-  StopCircle as _StopCircle,
+  SquareStop as _SquareStop,
+  SquareX as _SquareX,
   Sun as _Sun,
   Target as _Target,
   Terminal as _Terminal,
@@ -148,17 +143,16 @@ import {
   type LucideProps,
 } from 'lucide-react';
 
-// ---------------------------------------------------------------------------
-// Light wrapper — enforces the canonical icon contract (design.md §3.9):
-// every icon renders at strokeWidth=1.5 and is monochrome via `currentColor`.
-// Both are pinned *after* the prop spread so a caller can never reintroduce a
-// second stroke weight (DR-53) or a hardcoded fill. `currentColor` still lets
-// callers tint an icon through CSS `color` (className/style) — it only blocks a
-// hex being injected via the `color` prop.
-// ---------------------------------------------------------------------------
+const LINE_PROPS = {
+  'data-br-icon': '',
+  stroke: 'currentColor',
+  strokeWidth: 1.25,
+} as const;
+
+// Scaling belongs to CSS because the rendered size can differ from the size prop.
 const light = (Icon: LucideIcon): React.FC<LucideProps> => {
   const Wrapped: React.FC<LucideProps> = (props) => (
-    <Icon {...props} strokeWidth={1.5} color="currentColor" />
+    <Icon size={16} {...props} color="currentColor" absoluteStrokeWidth={false} {...LINE_PROPS} />
   );
   // Name the wrapper so React DevTools (and react/display-name) can identify it.
   Wrapped.displayName = `light(${Icon.displayName ?? Icon.name ?? 'Icon'})`;
@@ -170,8 +164,6 @@ const light = (Icon: LucideIcon): React.FC<LucideProps> => {
 // ---------------------------------------------------------------------------
 
 export const Activity = light(_Activity);
-export const AlertCircle = light(_AlertCircle);
-export const Info = light(_Info);
 export const AlertTriangle = light(_AlertTriangle);
 // The session-review mark the cohesion spec draws (three descending rules).
 export const AppWindow = light(_AppWindow);
@@ -203,8 +195,8 @@ export const Camera = light(_Camera);
 export const ChartColumn = light(_ChartColumn);
 export const Check = light(_Check);
 export const CheckIcon = Check;
-export const CheckCircle = light(_CheckCircle);
-export const CheckCircle2 = light(_CheckCircle2);
+export const CheckCircle = light(_SquareCheck);
+export const CheckCircle2 = CheckCircle;
 export const ChevronUp = light(_ChevronUp);
 export const ChevronDown = light(_ChevronDown);
 export const ChevronDownIcon = ChevronDown;
@@ -212,13 +204,9 @@ export const ChevronRight = light(_ChevronRight);
 export const ChevronRightIcon = ChevronRight;
 export const ChevronLeft = light(_ChevronLeft);
 export const ChevronsDownUp = light(_ChevronsDownUp);
-export const CircleIcon = light(_Circle);
-export const CircleDotDashed = light(_CircleDotDashed);
-/** The privacy axes' "unstated" mark — see `Landmark` below for the trio. */
-export const CircleHelp = light(_CircleHelp);
-export const CircleHelpIcon = CircleHelp;
-/** A failed transcript line's glyph (`FAILED_GLYPH`): "this failed", said by shape, not by red. */
-export const CircleX = light(_CircleX);
+export const CircleIcon = light(_Square);
+/** A failed transcript line's glyph (`FAILED_GLYPH`). */
+export const CircleX = light(_SquareX);
 export const Clipboard = light(_Clipboard);
 export const ClipboardList = light(_ClipboardList);
 export const Clock = light(_Clock);
@@ -277,17 +265,6 @@ export const Image = light(_Image);
 /** A device key a person holds (Crew's Keys dialog). Deliberately not `Lock`,
  * which is the privacy tier and nothing else. */
 export const KeyRound = light(_KeyRound);
-// The three affiliation marks (`AffiliationBadge`); the tier mark is `Lock`,
-// below. They live here for the reason every other glyph does —
-// `light()` pins strokeWidth 1.5 and `currentColor` (§3.8b) — and they were the
-// exception that proved why the wrapper exists: both badges imported these four
-// straight from `lucide-react`, so they shipped at lucide's default
-// strokeWidth 2 and read as a heavier, denser icon language than the 115 files
-// drawing from this module. In the composer toolbar the affiliation glyph sat
-// at 2px beside `Plus`, `Brain` and `Send` at 1.5px, on a *smaller* box, which
-// nearly doubled its stroke-to-size ratio and made it look filled next to
-// outlines.
-//
 // ⚠ **The glyph-to-meaning mapping is argued in `AffiliationBadge` and must not
 // be re-decided here.** A laptop says where the work happens; a landmark is an
 // institution; and `local` must never take a landmark, because that would file
@@ -298,6 +275,7 @@ export const LandmarkIcon = Landmark;
 export const Laptop = light(_Laptop);
 export const LaptopIcon = Laptop;
 export const Layers = light(_Layers);
+export const LayoutGrid = light(_LayoutGrid);
 export const Link = light(_Link);
 /** A plan or to-do list (`todo__*` tool rows). */
 export const ListTodo = light(_ListTodo);
@@ -341,7 +319,7 @@ export const PanelRight = light(_PanelRight);
 /** Attach a file to a message (Crew's composer Attach menu). */
 export const Paperclip = light(_Paperclip);
 export const Pause = light(_Pause);
-export const PauseCircle = light(_PauseCircle);
+export const PauseCircle = light(_SquarePause);
 export const Pencil = light(_Pencil);
 export const Pill = light(_Pill);
 export const Play = light(_Play);
@@ -388,11 +366,10 @@ export const Sparkles = light(_Sparkles);
  * neighbour. PictureInPicture2 is the one glyph in the set that depicts the
  * actual outcome, and its two unequal shapes stay legible at 16px. */
 export const NewWindow = light(_PictureInPicture2);
-// The original 'Square' icon was visually a circle-with-square (stop button),
-// which corresponds to lucide's StopCircle. Keep both names pointing to it.
-export const Square = light(_StopCircle);
+// The framed stop control and the plain stop outline retain their distinct meanings.
+export const Square = light(_SquareStop);
 export const StopCircle = Square;
-export const StopSquare = light(_Square);
+export const StopSquare = CircleIcon;
 /** A slash command (the mention popover's built-in commands, a workflow's
  * command). Not `Terminal`, which means a shell. */
 export const SquareSlash = light(_SquareSlash);
@@ -424,7 +401,7 @@ export const XIcon = X;
 //
 // Every one keeps the contract `light()` enforces for the Lucide set
 // (design.md §3.9, DR-53): a 24 x 24 grid, `fill="none"`, stroke
-// `currentColor` at 1.5, round caps and joins, all pinned AFTER the prop
+// `currentColor` at 1.25, round caps and joins, all pinned AFTER the prop
 // spread so no caller can add a second stroke weight or inject a hex. `size`
 // is honoured the way Lucide honours it, and a glyph with no accessible name
 // is `aria-hidden`, as Lucide's are. Each stamps `br-icon br-icon-<name>` as
@@ -440,7 +417,7 @@ function isDecorative(props: object): boolean {
 /** Drops the Lucide-only props an `<svg>` must not receive. */
 function svgProps(props: LucideProps) {
   const {
-    size = 24,
+    size = 16,
     absoluteStrokeWidth: _absolute,
     strokeWidth: _stroke,
     color: _color,
@@ -451,8 +428,7 @@ function svgProps(props: LucideProps) {
 
 const PINNED = {
   fill: 'none',
-  stroke: 'currentColor',
-  strokeWidth: 1.5,
+  ...LINE_PROPS,
   strokeLinecap: 'round',
   strokeLinejoin: 'round',
   color: 'currentColor',
@@ -483,6 +459,59 @@ function glyph(name: string, body: React.ReactNode): React.FC<LucideProps> {
   Glyph.displayName = `glyph(${name})`;
   return Glyph;
 }
+
+// Keep the original status names at call sites and Lucide's inner symbols.
+const STATUS_FRAME = <rect x="3" y="3" width="18" height="18" rx="2" />;
+
+export const Info = glyph(
+  'info',
+  <>
+    {STATUS_FRAME}
+    <path d="M12 16v-4" />
+    <path d="M12 8h.01" />
+  </>
+);
+
+export const AlertCircle = glyph(
+  'alert',
+  <>
+    {STATUS_FRAME}
+    <line x1="12" x2="12" y1="8" y2="12" />
+    <line x1="12" x2="12.01" y1="16" y2="16" />
+  </>
+);
+
+/** The privacy axes' "unstated" mark. */
+export const CircleHelp = glyph(
+  'help',
+  <>
+    {STATUS_FRAME}
+    <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+    <path d="M12 17h.01" />
+  </>
+);
+export const CircleHelpIcon = CircleHelp;
+
+const DASHED_FRAME = (
+  <>
+    <path d="M3 7V3h4" />
+    <path d="M17 3h4v4" />
+    <path d="M21 17v4h-4" />
+    <path d="M7 21H3v-4" />
+    <path d="M10.5 3h3" />
+    <path d="M21 10.5v3" />
+    <path d="M13.5 21h-3" />
+    <path d="M3 13.5v-3" />
+  </>
+);
+export const CircleDashed = glyph('dashed', DASHED_FRAME);
+export const CircleDotDashed = glyph(
+  'dot-dashed',
+  <>
+    {DASHED_FRAME}
+    <rect x="11" y="11" width="2" height="2" rx="0.5" />
+  </>
+);
 
 /** The speech bubble every plain chat draws. Rounder than Lucide's
  * MessageSquare (corner radius 3.5, not 2), with the tail folded into the left
@@ -607,9 +636,6 @@ const LOCK_BADGE = (
  *
  * ⚠ The mask id comes from `useId`, sanitised: two glyphs on one page must
  * never share an id, or the second would be masked by the first one's mask.
- *
- * ⚠ The outer `<svg>` carries the pinned `stroke-width="1.5"`, which the tab
- * strip and artifact viewer suites read on every glyph.
  */
 export function withPrivateBadge(
   Base: React.FC<LucideProps> | LucideIcon,
@@ -631,7 +657,16 @@ export function withPrivateBadge(
         {...PINNED}
       >
         <defs>
-          <mask id={maskId} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+          {/* The cutout keeps its original 1.5 grid units of stroke as the outer icon scales. */}
+          <mask
+            id={maskId}
+            maskUnits="userSpaceOnUse"
+            x="0"
+            y="0"
+            width="24"
+            height="24"
+            strokeWidth={1.5}
+          >
             <rect width="24" height="24" fill="white" />
             <rect x="12.75" y="9.5" width="11.25" height="13.25" rx="2.75" fill="black" />
           </mask>

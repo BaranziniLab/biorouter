@@ -1,3 +1,4 @@
+import { TAB_CLOSE_CLASS } from '../chatGroups/tabClasses';
 import { hasSelectedText } from '../../utils/previewTextSelection';
 import { QuotedTextSelection, useTextSelection, attachSelectedText } from '../QuotedTextSelection';
 import { usePreviewMotion } from './usePreviewMotion';
@@ -18,12 +19,7 @@ import {
 } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useTheme, useThemeFamily } from '../../contexts/ThemeContext';
-import {
-  CODE_FONT_FAMILY,
-  codeThemesByFamily,
-  GUTTER_INK_MIX,
-  withFadedGutter,
-} from '../../styles/codeTheme';
+import { artifactCodeTheme, CODE_FONT_FAMILY } from '../../styles/codeTheme';
 import { cn } from '../../utils';
 import { injectArtifactBrowserCsp } from '../../utils/artifactSecurity';
 import { withPreviewActivityTracking } from '../../utils/previewActivity';
@@ -1116,12 +1112,7 @@ export default function ArtifactViewer({
     const tabRect = tab.getBoundingClientRect();
     // Unlaid-out (a hidden group, jsdom): nothing to reveal against.
     if (listRect.width === 0 || tabRect.width === 0) return;
-    // The tab as LAID OUT, not as painted: a tab that has just become active plays a
-    // 0.97 to 1 settle (`br-tab-select`, a `scale` about its centre), and this runs in
-    // that first frame, when its rect is 3% short. Measured from the rect, the reveal
-    // lands the settled tab 2px inside the fade. The centre does not move under a
-    // centred scale, and `offsetWidth` is the layout width, so the two give the settled
-    // box. (A strip that has no layout width, as in jsdom, falls back to the rect.)
+    // Prefer layout width while a new tab is animating into place.
     const tabWidth = tab.offsetWidth || tabRect.width;
     const tabCentre = tabRect.left + tabRect.width / 2;
     const left = tabRevealScrollLeft({
@@ -1838,7 +1829,9 @@ export default function ArtifactViewer({
         key={key}
         className="br-preview-layer"
         data-preview-layer={role}
-        data-preview-file-kind={layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined}
+        data-preview-file-kind={
+          layerPreview.kind === 'file' ? layerPreview.preview.kind : undefined
+        }
         data-enter={role === 'current' && animate ? '' : undefined}
         aria-hidden={role === 'outgoing' ? true : undefined}
         // `inert` keeps a fading layer out of the tab order and the pointer's way.
@@ -1894,10 +1887,7 @@ export default function ArtifactViewer({
           className
         )}
       >
-        {/* The tab strip is `br-tabstrip` (shared, styles/main.css): its ground is the
-          sidebar colour, so the window's whole 44px top edge is one continuous
-          surface. `h-chrome` (44px): the third of the three bands that drop
-          together, so this strip stays level with the chat header beside it. */}
+        {/* Keep the strip level with the chat header beside it. */}
         <div
           className="br-tabstrip no-drag relative z-50 h-chrome flex-shrink-0"
           // A folded sheet is only its strip, so the strip's bare ground is the
@@ -1909,10 +1899,7 @@ export default function ArtifactViewer({
             if (target === event.currentTarget || target === tabListRef.current) onUnfold?.();
           }}
         >
-          {/* The tablist nests inside the strip for a11y, so it repeats the strip's
-            own 3px gap. The tabs are fills now (R-27) and carry no divider between
-            them: the gap is what spaces one fill from the next, and where the drop
-            hairline (`.br-tab[data-dropbefore]::after`, at -2px) lands. */}
+          {/* The tablist leaves a 4px gap for the drop indicator. */}
           <div
             ref={tabListRef}
             role="tablist"
@@ -1923,7 +1910,7 @@ export default function ArtifactViewer({
             // past it fades (preview-panel.css), so a cut-off tab reads as more.
             data-scrolled-start={tabListScrolled.start ? '' : undefined}
             data-scrolled-end={tabListScrolled.end ? '' : undefined}
-            className="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-[3px] overflow-x-auto"
+            className="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
           >
             {tabState.tabs.map((tab) => {
               const TabIcon = iconForArtifact(tab.artifact, loadedKindOf(tab.artifact));
@@ -1956,7 +1943,7 @@ export default function ArtifactViewer({
                     title={artifactHoverTitle(tab.artifact)}
                     className="flex h-full min-w-0 flex-1 cursor-grab items-center gap-1.5 text-left active:cursor-grabbing"
                   >
-                    <TabIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <TabIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="br-tab__label min-w-0 flex-1 truncate">{tabLabel(tab)}</span>
                   </button>
                   <button
@@ -1964,16 +1951,9 @@ export default function ArtifactViewer({
                     onClick={() => closeTab(tab.id)}
                     aria-label={PREVIEW_COPY.closeTab(tabLabel(tab))}
                     title={PREVIEW_COPY.closeTab(tabLabel(tab))}
-                    className={cn(
-                      // A 14px glyph in a 20px hit area: the close yields to the
-                      // label rather than matching the kind icon's weight.
-                      'inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-inner text-text-subtle transition-[background-color,color,opacity] hover:bg-overlay-hover hover:text-text-default',
-                      isActive
-                        ? 'opacity-100'
-                        : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-                    )}
+                    className={TAB_CLOSE_CLASS}
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    <X className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
               );
@@ -2864,7 +2844,7 @@ function DirectoryTreePreview({
                   )
                 ) : (
                   <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-                    {status && <span className={cn('h-1.5 w-1.5 rounded-full', status.dotClass)} />}
+                    {status && <span className={cn('h-1.5 w-1.5', status.dotClass)} />}
                   </span>
                 )}
                 {entry.isDirectory ? (
@@ -3080,12 +3060,11 @@ function CodeBlock({
   sourceLine?: number;
 }) {
   const lineCount = countLines(text);
-  const theme = codeThemesByFamily[useThemeFamily()][resolvedTheme];
-  // The gutter is quiet by fading its INK, not the element: an `opacity` would
-  // fade the sticky gutter's opaque paper ground too, and a long line scrolled
-  // under it showed through the numbers. How far it fades is GUTTER_INK_MIX,
-  // held to 3:1 on the paper in every family by codeTheme.test.ts.
-  const codeStyle = useMemo(() => withFadedGutter(theme, GUTTER_INK_MIX), [theme]);
+  const family = useThemeFamily();
+  const codeStyle = useMemo(
+    () => artifactCodeTheme(family, resolvedTheme),
+    [family, resolvedTheme]
+  );
   const codeRef = useRef<HTMLDivElement>(null);
   const numbered = lineCount > 1 && lineCount <= MAX_LINE_NUMBERED_LINES;
   const selectedLine =
@@ -3148,9 +3127,6 @@ function CodeBlock({
           paddingLeft: 'var(--paper-lead)',
           paddingRight: '1.35em',
           textAlign: 'right',
-          // Ink, slant and weight come from the `react-syntax-highlighter-line-
-          // number` entry in codeTheme.ts (comment ink, upright, 400), faded to a
-          // gutter in `codeStyle` above — never with `opacity` (see there).
           userSelect: 'none',
           // A gutter is the one place where digit alignment is the whole job.
           fontVariantNumeric: 'tabular-nums',

@@ -80,6 +80,14 @@ describe('resolveComputed', () => {
  * value the canvas cannot parse never reaches it.
  */
 describe('resolveGraphTheme', () => {
+  it('resolves the family’s own fallback ground before layout', () => {
+    expect(resolveGraphTheme(null, {}, 'light', 'alma-mater')).toMatchObject({
+      family: 'alma-mater',
+      ground: '#f2f3f4',
+    });
+    expect(resolveGraphTheme(null, {}, 'dark', 'alma-mater').ground).toBe('#0d2954');
+  });
+
   it('reads the ink off the container rather than naming one', () => {
     // A light ink — i.e. what a dark theme resolves to. The old literal could
     // only ever return the dark one.

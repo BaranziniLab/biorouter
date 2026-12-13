@@ -15,6 +15,7 @@ import {
   PREVIEW_DEFAULT_WIDTH_RATIO,
   READABLE_CHAT_WIDTH,
   SIDEBAR_COMPACT_WIDTH,
+  SIDEBAR_RAIL_MIN_WIDTH,
   CHAT_COLUMN_CHROME,
   CHAT_MIN_WIDTH,
   WINDOW_MIN_WIDTH,
@@ -28,6 +29,7 @@ import type { GroupLayout } from '../components/chatGroups/chatGroupsTypes';
 // between this assertion and the number it asserts is gone.
 import {
   SIDEBAR_DEFAULT_WIDTH,
+  sidebarWidthLimit,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
 } from '../components/ui/sidebarWidth';
@@ -100,6 +102,32 @@ const MAIN = readFileSync(join(__dirname, '../main.ts'), 'utf8');
  * default a new view gets when it says nothing — which is exactly why the
  * source rule below has to name every view rather than trusting the default.
  */
+const LIBRARY_ROUTES = [
+  'workflows/WorkflowsView.tsx',
+  'extensions/ExtensionsView.tsx',
+  'skills/SkillsView.tsx',
+];
+
+describe('Library routes use the common two-column measure', () => {
+  it.each(LIBRARY_ROUTES)('%s mounts LibraryPage', (rel) => {
+    const source = readFileSync(join(__dirname, '../components', rel), 'utf8');
+    const code = codeWithoutComments(source);
+    expect(code).toMatch(/<LibraryPage\b/);
+    expect(code).not.toMatch(/<ReadableContent\b/);
+  });
+
+  it('reserves both 24px margins and caps the shared page at 960', () => {
+    const components = join(__dirname, '../components/library');
+    expect(
+      codeWithoutComments(readFileSync(join(components, 'LibraryPage.tsx'), 'utf8'))
+    ).toContain('br-library-measure');
+    const css = readFileSync(join(components, 'library.css'), 'utf8');
+    expect(css).toMatch(
+      /\.br-library-measure\s*\{[^}]*width:\s*min\(var\(--measure-library, 960px\), 100% - 48px\)/
+    );
+  });
+});
+
 const CHAT_MEASURE_VIEWS = [
   'settings/SettingsView.tsx',
   'sessions/SessionListView.tsx',
@@ -107,9 +135,6 @@ const CHAT_MEASURE_VIEWS = [
   'sessions/SharedSessionView.tsx',
   'schedule/SchedulesView.tsx',
   'schedule/ScheduleDetailView.tsx',
-  'workflows/WorkflowsView.tsx',
-  'extensions/ExtensionsView.tsx',
-  'skills/SkillsView.tsx',
   'applications/ApplicationsView.tsx',
   // The Dictionary page (DD-67, PR-20), built on the Skills page's template.
   'dictionary/DictionaryView.tsx',
@@ -142,9 +167,7 @@ const PAGE_HEADER_VIEWS = [
   'sessions/SharedSessionView.tsx',
   'schedule/SchedulesView.tsx',
   'schedule/ScheduleDetailView.tsx',
-  'workflows/WorkflowsView.tsx',
-  'extensions/ExtensionsView.tsx',
-  'skills/SkillsView.tsx',
+  'library/LibraryPage.tsx',
   'applications/ApplicationsView.tsx',
   'dictionary/DictionaryView.tsx',
   'NotFoundView.tsx',
@@ -343,20 +366,14 @@ describe('the minimum window width is the ladder’s floor', () => {
     expect(WINDOW_MIN_WIDTH - 2 * 24).toBeGreaterThan(CHAT_MIN_WIDTH - CHAT_COLUMN_CHROME);
   });
 
-  /**
-   * The wide end of the range, which the floor above deliberately says nothing
-   * about: the widest the user can drag the sidebar, plus the chat measure, is
-   * exactly rung 1 of the yield ladder, below which the sidebar auto-collapses
-   * to an overlay and takes nothing from the chat at all.
-   *
-   * Asserted here rather than left as a comment because raising
-   * SIDEBAR_MAX_WIDTH without moving the ladder would let a dragged-open
-   * sidebar eat into the measure at every width the ladder still gives it a
-   * column at. That must fail loudly rather than be rediscovered by measuring
-   * the running app.
-   */
-  it('leaves the reading column whole even at the widest sidebar', () => {
-    expect(SIDEBAR_MAX_WIDTH + px(declaration('measure-chat'))).toBe(SIDEBAR_COMPACT_WIDTH);
+  it('keeps the full reading measure and both pane floors as the column and rail yield', () => {
+    const frame = 64 + 3 * 10;
+    const column = px(declaration('measure-chat')) + CHAT_COLUMN_CHROME;
+    expect(SIDEBAR_RAIL_MIN_WIDTH).toBe(WINDOW_MIN_WIDTH + frame);
+    expect(SIDEBAR_COMPACT_WIDTH).toBe(frame + SIDEBAR_DEFAULT_WIDTH + column);
+    for (let width = SIDEBAR_COMPACT_WIDTH; width <= 1280; width++) {
+      expect(width - frame - sidebarWidthLimit(width)).toBeGreaterThanOrEqual(column);
+    }
   });
 
   /** The default has to sit inside the bounds the two tests above reason about. */

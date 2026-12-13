@@ -1,7 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, type CSSProperties } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useConfig } from './ConfigContext';
-import { BioRouterWordmark } from './icons/BioRouterWordmark';
+import { BioRouterMark } from './icons/BioRouterMark';
 import { toastService } from '../toasts';
 import ProviderCatalog from './settings/providers/ProviderCatalog';
 import { persistDetectedProviderSetup } from './onboarding/CommercialSetupCard';
@@ -240,15 +240,7 @@ export default function ProviderGuard({ didSelectProvider, children }: ProviderG
   if (passesThrough) return <>{children}</>;
 
   if (isChecking) {
-    /**
-     * The loader draws nothing, on the page ground everything after it stands on (vision FR-R1-7,
-     * R-29: the wordmark is the logo). It is up for a frame or two while the provider is read, so
-     * it is a hand-off, not a screen: it used to repeat the boot splash's 84px BR monogram on the
-     * recessed grey, then the first-run page (or the app shell) replaced both the mark and the
-     * ground, a second logo and a second ground in one launch. On the page ground with nothing on
-     * it, the splash fades straight to the ground the page then draws on, and the first logo a
-     * person reads is the wordmark: in the first-run band, or at the head of the sidebar.
-     */
+    // Leave the page ground clear as the launch mark fades during the provider read.
     return (
       <div
         className="h-screen w-full bg-background-canvas"
@@ -273,14 +265,8 @@ export default function ProviderGuard({ didSelectProvider, children }: ProviderG
     const keyStorage = isBrowserSurface() ? HOST_KEY_STORAGE_NOTICE : KEY_STORAGE_NOTICE;
 
     /**
-     * The first-run page is the redesigned app's page (R-34, vision FR-R1-2): one 44px band, then
-     * the reading column on the page ground, as Settings and the `#/welcome` page are. It used to
-     * be a 235px hero (a 36px wordmark, a 24px title, a two-line paragraph and two arrow links)
-     * that never scrolled, on the recessed grey ground the boot splash uses.
-     *
      * The band is the shared page band (`.biorouter-page-header[data-band]`, `PageHeader`'s
-     * markup), written out here only because it leads with the wordmark, which is the logo
-     * (R-29) and which `PageHeader` has no slot for: the 14px title with its InfoTip, the
+     * markup), with the compact mark before the 14px title and its InfoTip, the
      * catalog's three tabs drawn into its slot (`ProviderCatalog.tabsHost`), and the two ways out
      * as ghost buttons at its trailing edge. The page is outside the app shell like the provider
      * page, so it carries `.br-provider-page` for the same two rules (`providers.css`): the band's
@@ -306,7 +292,11 @@ export default function ProviderGuard({ didSelectProvider, children }: ProviderG
           <div className="biorouter-page-header-bar">
             {/* At rest on every mount: the page appears because of a launch or a return from
                 Crew, and principle 9 has such a surface appear still (FR-S-15). */}
-            <BioRouterWordmark className="br-first-run-wordmark" data-testid="first-run-wordmark" />
+            <BioRouterMark
+              variant="compact"
+              className="br-first-run-mark"
+              data-testid="first-run-mark"
+            />
             <div className="biorouter-page-header-title">
               <h1 className="min-w-0 truncate text-label text-text-default">{title}</h1>
               {hostManaged ? null : (

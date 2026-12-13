@@ -200,8 +200,7 @@ export function useSummaryRail({
 }: UseSummaryRailOptions): SummaryRailController {
   const [preference, setPreference] = useSummaryRailPreference();
   const [paneWidth, setPaneWidth] = useState(0);
-  // The previous committed answer, for the hysteresis. Null until this mount has
-  // committed one: the first sample uses the base threshold.
+  // Keep the last measured answer while a pane is temporarily unmeasurable.
   const [lastFit, setLastFit] = useState<SummaryRailFit | null>(null);
   const fit = summaryRailFit({ paneWidth, previewMode, previewWidth, previous: lastFit });
   const shown = summaryRailVisible({ fit, preference, active, isMobile });
@@ -303,8 +302,7 @@ export function useSummaryRail({
     []
   );
 
-  // Keep the hysteresis input current. Idempotent: re-deriving with the answer
-  // as its own previous answer gives the same answer.
+  // A temporarily hidden split can report zero before its next real measurement.
   useLayoutEffect(() => {
     if (!sameFit(lastFit, fit)) setLastFit(fit);
   }, [fit, lastFit]);

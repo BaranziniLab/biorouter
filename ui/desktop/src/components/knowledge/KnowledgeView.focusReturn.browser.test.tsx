@@ -35,9 +35,10 @@ const requireFromDesktop = createRequire(resolve(here, '../../../package.json'))
 const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
+import { MemoryRouter } from 'react-router-dom';
 import KnowledgeView from './KnowledgeView';
 
-createRoot(document.getElementById('root')!).render(<KnowledgeView />);
+createRoot(document.getElementById('root')!).render(<MemoryRouter><KnowledgeView /></MemoryRouter>);
 `;
 
 /** What the view reads from the app: two bases, and clients that are never reached. */
@@ -47,6 +48,7 @@ const BASES = `[
 ]`;
 
 const STUBS: Record<string, string> = {
+  ConfigContext: `export const useConfig = () => ({ extensionsList: [] });`,
   KnowledgeContext: `
     const bases = ${BASES};
     const value = {

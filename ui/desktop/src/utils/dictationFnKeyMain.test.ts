@@ -303,7 +303,7 @@ describe('the theme the indicator and the review card wear (DD-99)', () => {
 
   it('follows the system while the person chose System, and reaches the card while it is open', () => {
     expect(source).toContain("nativeTheme.on('updated', announceThemeAppearance);");
-    expect(announce).toContain('card.setBackgroundColor(WINDOW_CANVAS[view.mode]);');
+    expect(announce).toContain('card.setBackgroundColor(windowCanvas(view));');
     expect(announce).toContain("card.webContents.send('theme:appearance:changed', view);");
     const get = slice(
       "ipcMain.handle('theme:appearance:get'",
@@ -315,9 +315,7 @@ describe('the theme the indicator and the review card wear (DD-99)', () => {
     // The card's window paints main's canvas before its page does.
     expect(
       slice('async function createAnywhereWindow(', 'async function insertIntoAnywherePreview(')
-    ).toContain(
-      '...(hidden ? {} : { backgroundColor: WINDOW_CANVAS[themeAppearanceNow().mode] }),'
-    );
+    ).toContain('...(hidden ? {} : { backgroundColor: windowCanvas(themeAppearanceNow()) }),');
   });
 });
 

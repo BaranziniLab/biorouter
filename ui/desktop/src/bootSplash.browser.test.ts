@@ -1,31 +1,5 @@
 // @vitest-environment node
-/**
- * The boot splash, measured in Chromium with the real `index.html` and the real `main.css`
- * (first run vision round 3, FR-R1-7; R-29, R-34).
- *
- * `boot-splash.test.ts` runs the splash's own markup and script in jsdom, which can say what the
- * source contains and nothing about how it looks. This file loads the shipped `index.html` (its
- * inline style, its inline script, its theme-init script) in a real engine, with the compiled
- * stylesheet in place of the `<link>` and the React entry removed, and measures what a person on a
- * slow launch sees:
- *
- * - the splash is the Biorouter wordmark the app draws, not a look-alike: on every platform the
- *   component, given the splash's numbers, rasterises to the same pixels (same face, weight, inks
- *   and bars); on macOS, where the static numbers were read, they also match what
- *   `<BioRouterWordmark/>` measures and the two draw the same pixels unpinned (a platform gate,
- *   `SPLASH_MEASURED_ON`, says why Linux measures the text differently);
- * - its ground is the page's own canvas in every family and mode, so a launch that crosses the
- *   threshold fades onto the page with no grey flash;
- * - it appears at rest, whole in the first frame, with the brand face already loaded;
- * - its ink sits at the window's centre, with the sweep a fixed distance below;
- * - under forced colours and reduced motion it still reads and stays still;
- * - when the app mounts (the real `ThemeProvider`, then the dismissal `renderer.tsx` runs after
- *   it) the splash fades out over its 260 ms in light as well as in dark, because the page's mode
- *   is stamped before React so a mount is never a theme change (FR-R4-1).
- *
- * It needs a Chromium; with none installed it warns and passes, like the other `.browser.test`
- * files.
- */
+// Exercise the real launch controller and inline B1 SVG with the compiled app stylesheet.
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -35,6 +9,7 @@ import postcss from 'postcss';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { GENERATED_THEMES } from './styles/themes.generated';
 import { fontScale } from '../vite-plugins/fontScale.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -53,14 +28,11 @@ const launchChromium = async (): Promise<Browser | null> => {
   return null;
 };
 
-/** The in-app wordmark at the size the splash draws it (160 by 49), light or dark. */
-const WORDMARK_ENTRY = `
-import * as React from 'react';
+const MARK_ENTRY = `
 import { createRoot } from 'react-dom/client';
-import { BioRouterWordmark } from './BioRouterWordmark';
-const dark = new URLSearchParams(location.search).get('dark') === '1';
+import { BioRouterMark } from './BioRouterMark';
 createRoot(document.getElementById('root')!).render(
-  <BioRouterWordmark dark={dark} style={{ width: 160, height: 49, display: 'block' }} />
+  <BioRouterMark variant="compact" style={{ width: 44, height: 40, display: 'block' }} />
 );
 `;
 
@@ -98,19 +70,12 @@ const noCss: Plugin = {
 
 const FAMILIES = ['parchment', 'alma-mater', 'roche-limit'] as const;
 
-/**
- * The platform the splash's static viewBox and rects were read on (FR-R1-7, Chrome on macOS). The
- * case that holds them to the component's own measurement runs only here; the comment on that case
- * says what Linux measured instead.
- */
-const SPLASH_MEASURED_ON = 'darwin';
-
 type Ink = { left: number; right: number; top: number; bottom: number };
 
-describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7)', () => {
+describe('The boot splash draws the mark at rest on the page ground (FR-R1-7)', () => {
   let browser: Browser | null = null;
   let css = '';
-  let wordmarkScript = '';
+  let markScript = '';
   let mountScript = '';
   let indexHtml = '';
 
@@ -122,7 +87,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     }
     const bundle = await build({
       stdin: {
-        contents: WORDMARK_ENTRY,
+        contents: MARK_ENTRY,
         loader: 'tsx',
         resolveDir: resolve(here, 'components', 'icons'),
         sourcefile: 'entry.tsx',
@@ -136,7 +101,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
       plugins: [noCss],
       logLevel: 'silent',
     });
-    wordmarkScript = bundle.outputFiles[0].text;
+    markScript = bundle.outputFiles[0].text;
     const mount = await build({
       stdin: {
         contents: MOUNT_ENTRY,
@@ -161,7 +126,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
       onDependency() {},
     });
     const tailwind = compiler.build(
-      new Scanner({}).scanFiles([{ content: wordmarkScript, extension: 'js' }])
+      new Scanner({}).scanFiles([{ content: markScript, extension: 'js' }])
     );
     css = (await postcss([fontScale()]).process(tailwind, { from: undefined })).css;
 
@@ -230,6 +195,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     await tab.route('http://splash.test/', (route) =>
       route.fulfill({ body: indexHtml, contentType: 'text/html' })
     );
+    await tab.route('http://splash.test/fonts/**', (route) => route.abort());
     await tab.goto('http://splash.test/');
     return tab;
   }
@@ -239,7 +205,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     tab.evaluate(
       () =>
         new Promise<{
-          interLoaded: boolean;
+          outlineCount: number;
           animations: string[];
           partOpacities: string[];
           partFilters: string[];
@@ -248,9 +214,9 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
           const tick = () => {
             const splash = window.__brBootSplash;
             if (splash && splash.isShown()) {
-              const parts = [...document.querySelectorAll('#br-boot .br-wordmark > *')];
+              const parts = [...document.querySelectorAll('#br-boot .br-mark > *')];
               res({
-                interLoaded: document.fonts.check('600 100px Inter'),
+                outlineCount: parts.filter((part) => part.matches('path')).length,
                 animations: document
                   .getAnimations()
                   .map(
@@ -258,9 +224,8 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
                   ),
                 partOpacities: parts.map((p) => getComputedStyle(p).opacity),
                 partFilters: parts.map((p) => getComputedStyle(p).filter),
-                bioLeft: document
-                  .querySelector('#br-boot .br-wordmark tspan')!
-                  .getBoundingClientRect().left,
+                bioLeft: document.querySelector('#br-boot .br-mark path')!.getBoundingClientRect()
+                  .left,
               });
               return;
             }
@@ -317,77 +282,12 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     }
   }
 
-  type Drawn = {
-    viewBox: number[];
-    rects: { x: number; y: number; w: number; h: number }[];
-    fontSize: string | null;
-    weight: string;
-    family: string;
-  };
-
-  /** The real component, in the real engine, at the size the splash draws it, with what it measured. */
-  async function drawApp(): Promise<{ app: Page; live: Drawn }> {
-    const app = await browser!.newPage({ viewport: { width: 400, height: 200 } });
-    await app.setContent(
-      `<!doctype html><html><head><style>${css}</style></head>` +
-        `<body style="margin:0;background:#fff"><div id="root"></div></body></html>`
-    );
-    await app.addScriptTag({ content: wordmarkScript });
-    await app.waitForSelector('#root svg rect');
-    await app.evaluate(() => document.fonts.ready);
-    await app.waitForTimeout(300);
-    const live = await app.evaluate(() => {
-      const svg = document.querySelector('#root svg')!;
-      const rects = [...svg.querySelectorAll('rect')].map((r) => ({
-        x: Number(r.getAttribute('x')),
-        y: Number(r.getAttribute('y')),
-        w: Number(r.getAttribute('width')),
-        h: Number(r.getAttribute('height')),
-      }));
-      const text = svg.querySelector('text')!;
-      return {
-        viewBox: svg.getAttribute('viewBox')!.split(' ').map(Number),
-        rects,
-        fontSize: text.getAttribute('font-size'),
-        weight: getComputedStyle(text).fontWeight,
-        family: getComputedStyle(text).fontFamily,
-      };
-    });
-    return { app, live };
-  }
-
-  /** The splash page, shown, light, with its static numbers and the box it is drawn in. */
-  async function drawSplash(): Promise<{ tab: Page; splash: Drawn & { size: number[] } }> {
-    const tab = await openSplash();
-    await firstFrame(tab);
-    const splash = await tab.evaluate(() => {
-      const svg = document.querySelector('#br-boot .br-wordmark')!;
-      const rects = [...svg.querySelectorAll('rect')].map((r) => ({
-        x: Number(r.getAttribute('x')),
-        y: Number(r.getAttribute('y')),
-        w: Number(r.getAttribute('width')),
-        h: Number(r.getAttribute('height')),
-      }));
-      const text = svg.querySelector('text')!;
-      const box = svg.getBoundingClientRect();
-      return {
-        viewBox: svg.getAttribute('viewBox')!.split(/\s+/).map(Number),
-        rects,
-        fontSize: text.getAttribute('font-size'),
-        weight: getComputedStyle(text).fontWeight,
-        family: getComputedStyle(text).fontFamily,
-        size: [box.width, box.height],
-      };
-    });
-    return { tab, splash };
-  }
-
-  /** How many pixels of the splash's box differ visibly from the component's 160 by 49. */
+  /** How many pixels of the splash's box differ visibly from the component's 44 by 40. */
   async function differingPixels(app: Page, tab: Page) {
-    const clip = { x: 0, y: 0, width: 160, height: 49 };
+    const clip = { x: 0, y: 0, width: 44, height: 40 };
     const appPng = await app.screenshot({ clip });
     const box = await tab.evaluate(() => {
-      const r = document.querySelector('#br-boot .br-wordmark')!.getBoundingClientRect();
+      const r = document.querySelector('#br-boot .br-mark')!.getBoundingClientRect();
       return { x: r.left, y: r.top, width: r.width, height: r.height };
     });
     // The splash sits on the page ground, the component on white: both are white in light mode.
@@ -425,112 +325,30 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     }
   }
 
-  it('is the wordmark the app draws: the same face, inks and bars, the same pixels at the same numbers', async () => {
+  it('matches the React B1 artwork pixel for pixel with font loading blocked', async () => {
     if (!browser) return;
-    const { app, live } = await drawApp();
-    const { tab, splash } = await drawSplash();
-
-    expect(splash.rects).toHaveLength(2);
-    expect(live.rects).toHaveLength(2);
-    expect(splash.fontSize).toBe(live.fontSize);
-    expect(splash.weight).toBe(live.weight);
-    expect(splash.family).toBe(live.family);
-    expect(splash.size).toEqual([160, 49]);
-
-    // Everything but the measurement: the component is given the splash's numbers (its viewBox
-    // and its two rects; React has settled, so nothing re-measures over them) and the two must
-    // then rasterise to the same pixels. Its own text, face, weight and inks stay its own, so a
-    // letter-spacing change (1109 pixels) or a swapped ink (769) in the splash still fails here on
-    // every platform, as a wrong weight fails the line above. A bar moved or resized in the markup
-    // does not, because its numbers are the ones pinned: whether the numbers are the ones the
-    // component measures is the next case, which can only hold on the platform they were read on.
-    const pinned = await app.evaluate(
-      ([viewBox, rects]) => {
-        const svg = document.querySelector('#root svg')!;
-        svg.setAttribute('viewBox', viewBox.join(' '));
-        [...svg.querySelectorAll('rect')].forEach((r, i) => {
-          r.setAttribute('x', String(rects[i].x));
-          r.setAttribute('y', String(rects[i].y));
-          r.setAttribute('width', String(rects[i].w));
-          r.setAttribute('height', String(rects[i].h));
-        });
-        return new Promise<string>((res) =>
-          requestAnimationFrame(() =>
-            requestAnimationFrame(() => res(svg.getAttribute('viewBox')!))
-          )
-        );
-      },
-      [splash.viewBox, splash.rects] as const
-    );
-    expect(pinned.split(' ').map(Number)).toEqual(splash.viewBox);
-
-    // Same engine, same face, same numbers: the two rasterise to the same pixels.
-    const differing = await differingPixels(app, tab);
-    await app.close();
-    await tab.context().close();
-    expect(
-      differing.n,
-      `${differing.n} of ${differing.total} pixels differ from the app wordmark at the splash's numbers`
-    ).toBeLessThan(40);
-  }, 60_000);
-
-  /*
-   * PLATFORM GATE: macOS only, where the static numbers in index.html were read (FR-R1-7).
-   *
-   * The splash's viewBox and rects are what <BioRouterWordmark/> measured (getBBox and the
-   * character positions) in Chrome on macOS, which measures text through CoreText. Chrome on
-   * Linux measures it through FreeType and Skia, and the same bundled Inter does not come out the
-   * same: on CI's ubuntu runner with Google Chrome stable (Frontend run 38204107261, job
-   * 114663666236, at a7d069304) the component's viewBox x was 0.12 user units from the markup's
-   * -7.21 (about 0.04 CSS px at the 160 px drawn width; the residue of the reported difference,
-   * 0.1200000000000001, places it at the first of the four numbers, which the component derives
-   * from the text's measured height). Windows' DirectWrite is a third text stack and has not been
-   * measured. The measured drawing cannot match the static one there either: on macOS, moving the
-   * splash's x by +0.12 or -0.12 alone made 167 and 48 pixels differ (the bound is 40), measured
-   * 2026-10-12. So neither the two-decimal geometry nor the unpinned pixel comparison is a
-   * property of the splash off macOS; the case above holds everything else on every platform.
-   * Regenerate the numbers (index.html says how) on macOS, or move SPLASH_MEASURED_ON to the
-   * platform they were read on.
-   */
-  it.runIf(process.platform === SPLASH_MEASURED_ON)(
-    'carries the numbers the app measures, on the platform they were read on: the same geometry and the same pixels unpinned',
-    async () => {
-      if (!browser) return;
-      const { app, live } = await drawApp();
-      const { tab, splash } = await drawSplash();
-
-      // The markup keeps two decimals; the component measures more. Half a hundredth is the rounding.
-      const close = (a: number[], b: number[]) =>
-        a.forEach((v, i) => expect(Math.abs(v - b[i])).toBeLessThanOrEqual(0.006));
-      close(splash.viewBox, live.viewBox);
-      expect(splash.rects).toHaveLength(2);
-      splash.rects.forEach((r, i) =>
-        close(
-          [r.x, r.y, r.w, r.h],
-          [live.rects[i].x, live.rects[i].y, live.rects[i].w, live.rects[i].h]
-        )
+    const app = await browser.newPage({ viewport: { width: 400, height: 200 } });
+    const tab = await openSplash();
+    try {
+      await app.setContent(
+        `<!doctype html><style>${css}</style><body style="margin:0;background:#fff"><div id="root"></div></body>`
       );
-
-      // The component as it measured itself, not pinned: the two rasterise to the same pixels. A
-      // sub-pixel of slack covers the two-decimal rounding of the box; anything visible (a weight,
-      // a face, a bar position, an ink) moves far more than that.
-      const differing = await differingPixels(app, tab);
+      await app.addScriptTag({ content: markScript });
+      await app.waitForSelector('#root svg rect');
+      await firstFrame(tab);
+      expect(await differingPixels(app, tab)).toEqual({ n: 0, total: 44 * 40 });
+    } finally {
       await app.close();
       await tab.context().close();
-      expect(
-        differing.n,
-        `${differing.n} of ${differing.total} pixels differ from the app wordmark`
-      ).toBeLessThan(40);
-    },
-    60_000
-  );
+    }
+  }, 60_000);
 
   it("paints the page's own canvas in every family and mode, and the window ground under it", async () => {
     if (!browser) return;
     const tab = await openSplash();
     await firstFrame(tab);
     const grounds = await tab.evaluate(
-      (families) => {
+      ({ families, themes }) => {
         const root = document.documentElement;
         const splash = document.getElementById('br-boot')!;
         const probe = document.createElement('i');
@@ -539,13 +357,21 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
           probe.style.background = `var(${token})`;
           return getComputedStyle(probe).backgroundColor;
         };
-        const out: { scope: string; splash: string; canvas: string; app: string; muted: string }[] =
-          [];
+        const out: {
+          scope: string;
+          splash: string;
+          canvas: string;
+          app: string;
+          windowGround: string;
+          muted: string;
+        }[] = [];
         for (const family of families) {
           for (const dark of [false, true]) {
             root.setAttribute('data-theme', family);
             root.classList.toggle('dark', dark);
+            probe.style.background = themes[family][dark ? 'dark' : 'light'].appGround;
             out.push({
+              windowGround: getComputedStyle(probe).backgroundColor,
               scope: `${family} ${dark ? 'dark' : 'light'}`,
               splash: getComputedStyle(splash).backgroundColor,
               canvas: read('--background-canvas'),
@@ -556,26 +382,24 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
         }
         return out;
       },
-      [...FAMILIES]
+      { families: [...FAMILIES], themes: GENERATED_THEMES }
     );
     expect(grounds).toHaveLength(6);
     for (const g of grounds) {
       expect(g.splash, `${g.scope}: the splash ground is the page canvas`).toBe(g.canvas);
-      expect(g.splash, `${g.scope}: and the window ground behind it`).toBe(g.app);
+      expect(g.app, `${g.scope}: the native window ground`).toBe(g.windowGround);
       expect(g.splash, `${g.scope}: never the muted grey it used to be`).not.toBe(g.muted);
     }
     await tab.context().close();
   }, 60_000);
 
-  it('appears whole in its first frame: the brand face loaded, nothing fading, sliding or blurred', async () => {
+  it('appears whole in its first frame: both outlines drawn, nothing fading, sliding or blurred', async () => {
     if (!browser) return;
     for (const dark of [false, true]) {
       const tab = await openSplash({ dark });
       const first = await firstFrame(tab);
-      expect(
-        first.interLoaded,
-        `${dark ? 'dark' : 'light'}: Inter is loaded when the splash shows`
-      ).toBe(true);
+      expect(first.outlineCount).toBe(2);
+      expect(first.partOpacities).toHaveLength(4);
       // The only animation on the screen is the sweep.
       expect(first.animations).toEqual(['br-boot-sweep']);
       expect(new Set(first.partOpacities)).toEqual(new Set(['1']));
@@ -587,7 +411,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
             const lefts: number[] = [];
             const tick = () => {
               lefts.push(
-                document.querySelector('#br-boot .br-wordmark tspan')!.getBoundingClientRect().left
+                document.querySelector('#br-boot .br-mark path')!.getBoundingClientRect().left
               );
               if (lefts.length < 20) requestAnimationFrame(tick);
               else res(lefts);
@@ -603,7 +427,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     }
   }, 60_000);
 
-  it("sits the wordmark's ink at the window's centre, with the sweep a fixed distance below", async () => {
+  it("sits the mark's ink at the window's centre, with the sweep a fixed distance below", async () => {
     if (!browser) return;
     // 1440 x 900 is the usual window; 1048 x 700 a small one (it was the smallest until the
     // window's floor moved to 721 on 2026-11-19).
@@ -644,7 +468,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     }
   }, 90_000);
 
-  it('keeps the wordmark in the brand inks in every family, with navy lifting to teal in the dark', async () => {
+  it('keeps the mark in the brand inks in every family, with teal on dark Alma Mater', async () => {
     if (!browser) return;
     const inks: Record<string, string[]> = {};
     for (const family of FAMILIES) {
@@ -652,17 +476,23 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
         const tab = await openSplash({ family, dark });
         await firstFrame(tab);
         inks[`${family} ${dark ? 'dark' : 'light'}`] = await tab.evaluate(() => [
-          getComputedStyle(document.querySelector('#br-boot .br-wordmark tspan.br-navy')!).fill,
-          getComputedStyle(document.querySelector('#br-boot .br-wordmark tspan.br-coral')!).fill,
-          getComputedStyle(document.querySelector('#br-boot .br-wordmark rect.br-navy')!).fill,
+          getComputedStyle(document.querySelector('#br-boot .br-mark path.br-navy')!).fill,
+          getComputedStyle(document.querySelector('#br-boot .br-mark path.br-coral')!).fill,
+          getComputedStyle(document.querySelector('#br-boot .br-mark rect.br-navy')!).fill,
+          getComputedStyle(document.querySelector('#br-boot .br-mark rect.br-coral')!).fill,
         ]);
         await tab.context().close();
       }
     }
-    const light = ['rgb(5, 32, 73)', 'rgb(184, 90, 50)', 'rgb(5, 32, 73)'];
-    const dark = ['rgb(24, 163, 172)', 'rgb(184, 90, 50)', 'rgb(24, 163, 172)'];
     for (const [scope, got] of Object.entries(inks)) {
-      expect(got, scope).toEqual(scope.endsWith('dark') ? dark : light);
+      const dark = scope.endsWith('dark');
+      const navy = !dark
+        ? 'rgb(5, 32, 73)'
+        : scope.startsWith('alma-mater')
+          ? 'rgb(24, 163, 172)'
+          : 'rgb(118, 151, 201)';
+      const coral = dark ? 'rgb(212, 122, 84)' : 'rgb(184, 90, 50)';
+      expect(got, scope).toEqual([navy, coral, navy, coral]);
     }
   }, 120_000);
 
@@ -677,8 +507,8 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
       const canvasText = getComputedStyle(probe).color;
       return {
         canvasText,
-        bio: getComputedStyle(document.querySelector('#br-boot tspan.br-navy')!).fill,
-        router: getComputedStyle(document.querySelector('#br-boot tspan.br-coral')!).fill,
+        bio: getComputedStyle(document.querySelector('#br-boot path.br-navy')!).fill,
+        router: getComputedStyle(document.querySelector('#br-boot path.br-coral')!).fill,
         bar: getComputedStyle(document.querySelector('#br-boot rect.br-navy')!).fill,
         barRight: getComputedStyle(document.querySelector('#br-boot rect.br-coral')!).fill,
       };
@@ -696,7 +526,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     const first = await firstFrame(calm);
     expect(first.animations, 'nothing animates under reduced motion').toEqual([]);
     const calmBox = await calm.evaluate(() => {
-      const r = document.querySelector('#br-boot .br-wordmark')!.getBoundingClientRect();
+      const r = document.querySelector('#br-boot .br-mark')!.getBoundingClientRect();
       return [r.left, r.top, r.width, r.height];
     });
     await calm.context().close();
@@ -704,7 +534,7 @@ describe('The boot splash draws the wordmark at rest on the page ground (FR-R1-7
     const moving = await openSplash();
     await firstFrame(moving);
     const movingBox = await moving.evaluate(() => {
-      const r = document.querySelector('#br-boot .br-wordmark')!.getBoundingClientRect();
+      const r = document.querySelector('#br-boot .br-mark')!.getBoundingClientRect();
       return [r.left, r.top, r.width, r.height];
     });
     await moving.context().close();

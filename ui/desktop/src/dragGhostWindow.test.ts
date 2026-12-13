@@ -763,7 +763,8 @@ describe('the ghost fallback matches the app', () => {
       { ...DEFAULT_GHOST_SPEC, title: 'Cohort query' },
       { transparent: true }
     );
-    expect(html).toContain('stroke-width="1.5"');
+    expect(html).toContain('stroke-width="1.25"');
+    expect(html).toContain('<path vector-effect="non-scaling-stroke"');
     expect(html).toContain('M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5');
   });
 });

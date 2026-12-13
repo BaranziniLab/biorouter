@@ -42,12 +42,11 @@ const CustomRadio = ({
       className={`flex min-h-8 justify-between items-center py-2 cursor-pointer ${disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
     >
       <div className="flex items-center">
-        {/* Spec 2.6: a 16px ring inside a 24px hit target, a 6px dot that scales from 0.6 to
-            1 over `--dur-fast`, and an 8px gap to the label; the same box as the Checkbox, so
-            the two share an optical axis. Size and motion are authored in main.css
+        {/* The whole label is clickable. Its 24px slot holds a 16px mark
+            and a 6px dot. Size and motion are authored in main.css
             (`.br-radio-ring`, `.br-radio-dot`). Input, ring and dot share this box so both
             siblings react to the input's state. */}
-        <span className="relative mr-2 inline-flex h-6 w-6 shrink-0 items-center justify-center">
+        <span className="relative mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center">
           <input
             type="radio"
             id={id}
@@ -78,13 +77,9 @@ const CustomRadio = ({
           <span
             data-radio-ring=""
             aria-hidden="true"
-            className="br-radio-ring pointer-events-none absolute rounded-full border-[1.5px]"
+            className="br-radio-ring pointer-events-none absolute border-[1.5px]"
           />
-          <span
-            data-radio-dot=""
-            aria-hidden="true"
-            className="br-radio-dot pointer-events-none rounded-full"
-          />
+          <span data-radio-dot="" aria-hidden="true" className="br-radio-dot pointer-events-none" />
         </span>
 
         {(label || secondaryLabel) && (

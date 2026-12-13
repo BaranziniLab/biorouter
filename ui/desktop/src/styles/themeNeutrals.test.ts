@@ -6,31 +6,7 @@ import almaMater from '../../themes/alma-mater.theme.mjs';
 import parchment from '../../themes/parchment.theme.mjs';
 import rocheLimit from '../../themes/roche-limit.theme.mjs';
 
-/**
- * The three families share ONE set of neutrals and differ only in ink and
- * accent. This is the guard for that, and it exists because **nothing else
- * checks it**.
- *
- * `check-contrast.mjs` audits each family independently — it asks whether a
- * family's own ink is legible on that family's own ground. A family that
- * quietly re-tuned its greys would pass all 330 of those assertions, because
- * each one would still be internally consistent. The property that actually
- * matters here is a property BETWEEN families, and nothing was measuring it.
- *
- * That is not a hypothetical: three hand-tuned neutral sets is where this
- * started. Alma Mater's greys were cool blue, Roche Limit's warm, Parchment's
- * cream, and of the background/border/sidebar keys in the light block Alma and
- * Roche agreed on only four. Every new surface had to be checked three times
- * and still drifted. The fix was to make neutrals shared infrastructure; this
- * test is what keeps them that way.
- *
- * ⚠ **An allowlist, not a blocklist, and that direction is the point.** A new
- * token defaults to "must be identical across all three". If it genuinely
- * belongs to a family, it has to be added below — a deliberate act with a
- * reason attached, rather than a divergence nobody noticed. Getting a failure
- * here is the system working; the fix is usually to make the token match, not
- * to add it to the list.
- */
+import { buildScopes, resolveHex, resolveRaw } from '../../scripts/lib/theme-tokens.mjs';
 
 /** Tokens a family legitimately owns. Everything else is shared infrastructure. */
 const PER_FAMILY = new Set([
@@ -79,67 +55,56 @@ const PER_FAMILY = new Set([
   'heat-4',
 ]);
 
-const FAMILIES = { parchment, 'alma-mater': almaMater, 'roche-limit': rocheLimit } as const;
+const SHARED = { parchment, 'roche-limit': rocheLimit } as const;
+const FAMILIES = { ...SHARED, 'alma-mater': almaMater } as const;
 const REFERENCE = 'roche-limit' as const;
 
-describe.each(['light', 'dark'] as const)('%s: the neutral scaffolding is shared', (mode) => {
-  const reference = FAMILIES[REFERENCE][mode].tokens as Record<string, string>;
-  const sharedKeys = Object.keys(reference).filter((key) => !PER_FAMILY.has(key));
+describe.each(['light', 'dark'] as const)(
+  '%s: Parchment and Roche Limit share neutrals',
+  (mode) => {
+    const reference = FAMILIES[REFERENCE][mode].tokens as Record<string, string>;
+    const sharedKeys = Object.keys(reference).filter((key) => !PER_FAMILY.has(key));
 
-  it.each((Object.keys(FAMILIES) as (keyof typeof FAMILIES)[]).filter((id) => id !== REFERENCE))(
-    `%s matches ${REFERENCE} on every shared token`,
-    (id) => {
-      const tokens = FAMILIES[id][mode].tokens as Record<string, string>;
-      const drifted = sharedKeys
-        .filter((key) => tokens[key] !== reference[key])
-        .map((key) => `${key}: ${tokens[key]} !== ${reference[key]}`);
+    it.each((Object.keys(SHARED) as (keyof typeof SHARED)[]).filter((id) => id !== REFERENCE))(
+      `%s matches ${REFERENCE} on every shared token`,
+      (id) => {
+        const tokens = FAMILIES[id][mode].tokens as Record<string, string>;
+        const drifted = sharedKeys
+          .filter((key) => tokens[key] !== reference[key])
+          .map((key) => `${key}: ${tokens[key]} !== ${reference[key]}`);
 
-      // Reported as a list rather than one key at a time: a real divergence is
-      // usually a whole ramp, and seeing it whole is what tells you whether
-      // someone re-tuned a family or fat-fingered a single value.
-      expect(drifted).toEqual([]);
-    }
-  );
+        // Reported as a list rather than one key at a time: a real divergence is
+        // usually a whole ramp, and seeing it whole is what tells you whether
+        // someone re-tuned a family or fat-fingered a single value.
+        expect(drifted).toEqual([]);
+      }
+    );
 
-  /**
-   * Guards the guard. If a rename or a refactor emptied `sharedKeys`, every
-   * assertion above would pass vacuously and the whole file would become
-   * decorative.
-   */
-  it('is actually checking a substantial number of tokens', () => {
-    expect(sharedKeys.length).toBeGreaterThan(20);
-  });
+    /**
+     * Guards the guard. If a rename or a refactor emptied `sharedKeys`, every
+     * assertion above would pass vacuously and the whole file would become
+     * decorative.
+     */
+    it('is actually checking a substantial number of tokens', () => {
+      expect(sharedKeys.length).toBeGreaterThan(20);
+    });
 
-  /**
-   * The allowlist must not outlive its entries. A token removed from the theme
-   * files but left here would silently widen what is permitted to vary.
-   */
-  it('has no stale entries in the per-family allowlist', () => {
-    const known = new Set(Object.keys(reference));
-    // `text-inverse` and `text-on-status` are dark-only; absent in light is
-    // expected rather than stale.
-    const darkOnly = new Set(['text-inverse', 'text-on-status']);
-    const stale = [...PER_FAMILY].filter((key) => !known.has(key) && !darkOnly.has(key));
-    expect(stale).toEqual([]);
-  });
-});
+    /**
+     * The allowlist must not outlive its entries. A token removed from the theme
+     * files but left here would silently widen what is permitted to vary.
+     */
+    it('has no stale entries in the per-family allowlist', () => {
+      const known = new Set(Object.keys(reference));
+      // `text-inverse` and `text-on-status` are dark-only; absent in light is
+      // expected rather than stale.
+      const darkOnly = new Set(['text-inverse', 'text-on-status']);
+      const stale = [...PER_FAMILY].filter((key) => !known.has(key) && !darkOnly.has(key));
+      expect(stale).toEqual([]);
+    });
+  }
+);
 
-/**
- * The control edge and the switch's off track are NEUTRALS (redesign spec 2.3),
- * and so are the two fills of R-27 (owner message 13, "fills before lines"), so
- * each is declared exactly twice, in the hand-authored base `:root` and `.dark`
- * blocks, and never in a family block or in the generated region.
- *
- * Two reasons this is asserted rather than assumed. A family that restated
- * `--border-control` would pass every per-family contrast assertion (it would
- * still clear 3:1 on its own ground) while quietly giving that family a control
- * edge the others do not have, which is the exact drift this file exists to
- * stop. And `check-contrast.mjs` resolves these two as hex literals, so a
- * `color-mix(...)` rewrite would turn an assertion into UNRESOLVED rather than
- * into a quiet pass: the guard here keeps the declaration where the checker
- * reads it.
- */
-describe('the control edge, the off track and the fills are shared neutrals', () => {
+describe('the neutral overrides are complete and confined to Alma Mater', () => {
   const raw = readFileSync(join(__dirname, 'main.css'), 'utf8');
   // Comments are blanked to spaces of the same length, so a prose mention of a
   // token cannot count as a declaration and every offset still matches `raw`.
@@ -147,8 +112,37 @@ describe('the control edge, the off track and the fills are shared neutrals', ()
   const generatedStart = raw.indexOf('THEMES:GENERATED:FAMILIES:START');
   const generatedEnd = raw.indexOf('THEMES:GENERATED:FAMILIES:END');
 
-  // The dark popover's re-pointing of the strong fill and the off track is the only declaration
-  // of these tokens outside the two base blocks; it is held by its own test below.
+  const scopes = buildScopes(raw);
+  it.each(['light', 'dark'] as const)('%s: emits the exact family palette and surfaces', (mode) => {
+    const scope = scopes[`alma-mater:${mode}`];
+    const light = mode === 'light';
+    const tokens = almaMater[mode].tokens;
+    expect(tokens).toMatchObject({
+      'text-default': light ? '#052049' : '#f2f3f4',
+      'background-accent': light ? '#006be9' : '#5dafdb',
+      'background-app': light ? '#f2f3f4' : '#0a1327',
+      'background-default': light ? '#ffffff' : '#052049',
+      'background-fill': light ? '#f2f3f4' : '#0d2954',
+      'background-fill-strong': light ? '#e6e9ed' : '#16325e',
+      'control-track-off': light ? '#e1e3e5' : '#16325e',
+      'border-control': light ? '#6e7787' : '#8a93a6',
+      'selection-alpha': '18%',
+      'badge-accent-alpha': '16%',
+      'critical-alpha': '14%',
+    });
+    expect(tokens['text-default']).toBe(tokens['accent-bar']);
+    expect(tokens['text-subtle']).toBe(tokens['text-muted']);
+    expect(resolveHex('--color-neutral-900', scope)).toBe('#052049');
+    for (const [key, value] of Object.entries(tokens)) {
+      expect(resolveRaw(`--${key}`, scope), key).toBe(value);
+    }
+    for (const family of Object.keys(SHARED)) {
+      const shared = scopes[`${family}:${mode}`];
+      expect(resolveHex('--color-neutral-900', shared)).toBe('#1b1b19');
+      expect(resolveRaw('--selection-alpha', shared)).toBe('24%');
+    }
+  });
+
   const popoverFill = (() => {
     const from = raw.indexOf('@ws WS-TOKENS begin: popover fill');
     const to = raw.indexOf('@ws WS-TOKENS end: popover fill');
@@ -156,18 +150,20 @@ describe('the control edge, the off track and the fills are shared neutrals', ()
   })();
 
   it.each(['border-control', 'control-track-off', 'background-fill', 'background-fill-strong'])(
-    '--%s is declared as a hex once for light and once for dark, outside the family blocks',
+    '--%s has exactly two base hexes and two matching Alma Mater declarations',
     (token) => {
       const declarations = [
         ...css.matchAll(new RegExp(`(^|[\\s;{])--${token}:\\s*([^;]+);`, 'g')),
       ].filter((d) => (d.index ?? 0) < popoverFill[0] || (d.index ?? 0) > popoverFill[1]);
-      expect(declarations.map((d) => d[2].trim())).toHaveLength(2);
-      for (const declaration of declarations) {
-        expect(declaration[2].trim()).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(declarations).toHaveLength(4);
+      for (const [i, declaration] of declarations.entries()) {
+        const value = declaration[2].trim();
+        expect(value).toMatch(/^#[0-9a-f]{6}$/i);
         const at = declaration.index ?? 0;
-        expect(at < generatedStart || at > generatedEnd, `--${token} sits inside a family`).toBe(
-          true
-        );
+        expect(at > generatedStart && at < generatedEnd).toBe(i >= 2);
+        const mode = i % 2 === 0 ? 'light' : 'dark';
+        if (i >= 2) expect(value).toBe(almaMater[mode].tokens[token]);
+        else expect(resolveHex(`--${token}`, scopes[`roche-limit:${mode}`])).toBe(value);
       }
     }
   );

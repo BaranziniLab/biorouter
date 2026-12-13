@@ -145,17 +145,31 @@ describe('NotebookPreview HTML output theming', () => {
     ],
   });
 
-  function srcdocFor(family: string, resolvedTheme: 'light' | 'dark') {
+  function srcdocFor(family: string, resolvedTheme: 'light' | 'dark', text = htmlOutputNotebook) {
     localStorage.setItem('theme_family', family);
     const view = render(
       <ThemeProvider>
-        <NotebookPreview file={notebookFile(htmlOutputNotebook)} resolvedTheme={resolvedTheme} />
+        <NotebookPreview file={notebookFile(text)} resolvedTheme={resolvedTheme} />
       </ThemeProvider>
     );
     const srcdoc = screen.getByTitle('HTML notebook output').getAttribute('srcdoc') ?? '';
     view.unmount();
     return srcdoc;
   }
+
+  it('embeds only the local faces needed by each output and follows text size', () => {
+    const code = htmlOutputNotebook.replace('<table></table>', '<pre>n = 3</pre>');
+    const payloads = (doc: string) =>
+      [...doc.matchAll(/data:font\/woff2;base64,([\w+/=]+)/g)].map((match) => match[1]);
+    const font = (name: string) =>
+      readFileSync(`public/fonts/files/${name}-latin-wght-normal.woff2`, 'base64');
+    expect(payloads(srcdocFor('parchment', 'light'))).toEqual([font('schibsted-grotesk')]);
+    expect(payloads(srcdocFor('alma-mater', 'light', code))).toEqual([font('jetbrains-mono')]);
+    localStorage.setItem('biorouter:text-size', 'large');
+    const alma = srcdocFor('alma-mater', 'dark');
+    expect(payloads(alma)).toEqual([]);
+    expect(alma).toContain('font:calc(14px * 1.15)/calc(20px * 1.15) "Helvetica Neue"');
+  });
 
   // A notebook's `text/html` output is sandboxed under `default-src 'none'`, so
   // it cannot read the app stylesheet and has to be handed literal hexes. Those
@@ -171,27 +185,14 @@ describe('NotebookPreview HTML output theming', () => {
     }
   });
 
-  // The regression guard with teeth: the three families must not agree. If a
-  // future edit re-hardcodes a colour, every family renders identically and the
-  // per-family assertions above would still pass for whichever family that
-  // hardcode happened to match.
-  //
-  // It used to be asserted on the GROUND. That no longer works and shouldn't:
-  // neutrals are shared infrastructure, so all three dark previews paint the
-  // same #1b1b19 on purpose. The probe is the INK instead — the axis a family
-  // still owns — plus the whole rendered srcdoc, which differs only because of
-  // it. A re-hardcoded preview fails both.
-  it('gives each family a distinct dark ink, on the one shared ground', () => {
-    const inks = THEME_FAMILY_IDS.map((family) => GENERATED_THEMES[family].dark.surface.foreground);
-    expect(new Set(inks).size).toBe(THEME_FAMILY_IDS.length);
-
-    const grounds = THEME_FAMILY_IDS.map(
-      (family) => GENERATED_THEMES[family].dark.surface.background
-    );
-    expect(new Set(grounds).size, 'neutrals are shared; a per-family ground is the bug').toBe(1);
-
+  it('renders a distinct dark notebook for every family', () => {
     const rendered = THEME_FAMILY_IDS.map((family) => srcdocFor(family, 'dark'));
     expect(new Set(rendered).size).toBe(THEME_FAMILY_IDS.length);
+  });
+
+  it.each(['light', 'dark'] as const)('uses Alma Mater’s teal selection in %s mode', (mode) => {
+    const tint = mode === 'light' ? 'rgba(22,160,172,0.18)' : 'rgba(93,191,197,0.18)';
+    expect(srcdocFor('alma-mater', mode)).toContain(`::selection{background:${tint}}`);
   });
 
   it('keeps the strict sandbox and CSP while theming', () => {
@@ -209,6 +210,7 @@ describe('NotebookPreview HTML output theming', () => {
     const srcdoc = frame.getAttribute('srcdoc') ?? '';
     expect(srcdoc).toContain("default-src 'none'");
     expect(srcdoc).toContain("style-src 'unsafe-inline'");
+    expect(srcdoc).toContain('font-src data:');
     expect(srcdoc).not.toContain('script-src');
     // A separate document: the renderer's orange selection and the app's one
     // table (spec section 0, filled under R-27: a subtle fill with a transparent
@@ -222,49 +224,20 @@ describe('NotebookPreview HTML output theming', () => {
     expect(srcdoc).toContain('font-weight:400');
   });
 
-  // R-27 (fills before lines): the DataFrame is a filled box, not a framed one,
-  // exactly as `.br-md-table` is in the app. The sandbox cannot read the token,
-  // so the fill is a 4% wash of the ink over the page; this measures that wash
-  // against the real `--background-fill` in main.css for every family and mode,
-  // so the two cannot drift apart.
-  it.each(THEME_FAMILY_IDS)('draws the table on the fill step, not a frame, in %s', (family) => {
-    const css = readFileSync('src/styles/main.css', 'utf-8');
-    const token = (scope: ':root' | '.dark') => {
-      const block = new RegExp(`(?:^|\\n)${scope.replace('.', '\\.')} \\{[\\s\\S]*?\\n\\}`).exec(
-        css
-      );
-      const hex = /--background-fill:\s*(#[0-9a-f]{6})/i.exec(block?.[0] ?? '');
-      expect(hex, `--background-fill under ${scope}`).not.toBeNull();
-      return hex![1];
-    };
-    const channels = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-    const luminance = (hex: string) => {
-      const [r, g, b] = channels(hex)
-        .map((v) => v / 255)
-        .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
-      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    };
-    for (const mode of ['light', 'dark'] as const) {
-      const { background, foreground } = GENERATED_THEMES[family][mode].surface;
-      const srcdoc = srcdocFor(family, mode);
-      expect(srcdoc).toContain(
-        `background:color-mix(in srgb, ${foreground} 4%, ${background});background-clip:padding-box`
-      );
-      // Measured: the wash lands within 3% (contrast) of the fill token.
-      const [f, g] = [channels(foreground), channels(background)];
-      const wash = `#${f
-        .map((v, i) => Math.round(v * 0.04 + g[i] * 0.96))
-        .map((v) => v.toString(16).padStart(2, '0'))
-        .join('')}`;
-      const fill = token(mode === 'light' ? ':root' : '.dark');
-      const [a, b] = [luminance(wash), luminance(fill)];
-      expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), `${family}.${mode}`).toBeLessThan(
-        1.03
-      );
-      // No second ground on the header, and the edge survives forced colours.
-      expect(srcdoc).toContain('thead th{color:');
-      expect(srcdoc).not.toMatch(/thead th\{background/);
-      expect(srcdoc).toContain('@media (forced-colors:active){table{border-color:CanvasText}}');
+  it.each(THEME_FAMILY_IDS)(
+    'uses the exact %s table fill and selection in both modes',
+    (family) => {
+      for (const mode of ['light', 'dark'] as const) {
+        const { fill, selection } = GENERATED_THEMES[family][mode].surface;
+        const srcdoc = srcdocFor(family, mode);
+        expect(srcdoc).toContain(
+          `table{border:1px solid transparent;background:${fill};background-clip:padding-box`
+        );
+        expect(srcdoc).toContain(`::selection{background:${selection}}`);
+        expect(srcdoc).toContain('thead th{color:');
+        expect(srcdoc).not.toMatch(/thead th\{background/);
+        expect(srcdoc).toContain('@media (forced-colors:active){table{border-color:CanvasText}}');
+      }
     }
-  });
+  );
 });

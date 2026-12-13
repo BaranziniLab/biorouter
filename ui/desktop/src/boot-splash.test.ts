@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from './styles/themes.generated';
+import { buildScopes, resolveHex } from '../scripts/lib/theme-tokens.mjs';
 import { BOOT_SPLASH_GONE_EVENT } from './components/privacy/firstRunNoticeHandoff';
 
 /**
@@ -52,9 +53,6 @@ function extractThemeScript(html: string): string {
 }
 
 const THRESHOLD_MS = 400;
-/** The longest the first frame waits for the brand face (the script's FONT_WAIT_MS). */
-const FONT_WAIT_MS = 250;
-
 /** Installs the splash exactly as the browser would, with timers already faked. */
 function mountSplash(): void {
   const html = readIndexHtml();
@@ -116,25 +114,6 @@ describe('boot splash', () => {
   }
 
   /**
-   * jsdom has no FontFaceSet. This stands one up whose `load` the test settles by hand, so the
-   * wait for the brand face can be walked through (and a face that never arrives can be timed).
-   */
-  function stubFonts() {
-    const calls: { font: string; text: string | undefined }[] = [];
-    let settle: () => void = () => undefined;
-    const pending = new Promise<unknown[]>((resolve) => {
-      settle = () => resolve([]);
-    });
-    (document as unknown as { fonts: unknown }).fonts = {
-      load: (font: string, text?: string) => {
-        calls.push({ font, text });
-        return pending;
-      },
-    };
-    return { calls, arrive: settle };
-  }
-
-  /**
    * The splash paints before React, so it cannot import THEME_FAMILIES — it has
    * to restate every family in plain CSS, and the theme-init script has to
    * restate them again in plain JS. That is three lists that can drift.
@@ -151,11 +130,8 @@ describe('boot splash', () => {
    * one in index.html, blamed `@theme inline` for compiling the tokens away.
    * That is false: they are ordinary custom properties, verified by probe.)
    *
-   * Most of those literals are now GENERATED: each family's own
-   * --background-canvas (the ground the page paints) and the base family's mark
-   * inks (the splash draws the wordmark, which does not follow the family), so
-   * only the base family's light values are hand-written, and those are pinned
-   * to parchment.theme.mjs and to the wordmark's own constants by tests below.
+   * The generator supplies each family's canvas and mark. Only Parchment's light
+   * rule is handwritten.
    */
   describe('theme coverage', () => {
     /**
@@ -194,32 +170,25 @@ describe('boot splash', () => {
       expect(missing, `boot splash has no rule for: ${missing.join(', ')}`).toEqual([]);
     });
 
-    it('gives every family the ONE shared ground per mode, and never the wrong mode', () => {
-      // This assertion used to demand that every family+mode ground be DISTINCT,
-      // on the reasoning that a duplicate meant one family was wearing another's
-      // background. That reasoning no longer holds: neutrals are now shared
-      // infrastructure, so all three families paint the same
-      // `--background-canvas` by design and duplicates are the CORRECT outcome.
-      //
-      // The regression it actually protected against survives, though, and is
-      // asserted here instead: a family+mode whose rule is missing or malformed
-      // falls back to the OTHER mode's ground — which is how a cream splash once
-      // flashed on a dark ground. So: exactly one distinct ground per mode, and
-      // the two modes must differ. That is strictly stronger than distinctness
-      // was, because it also catches a single family drifting off the shared set.
-      const html = readIndexHtml();
-      const rules = [...html.matchAll(/([^\n{}]*)#br-boot\s*\{[^}]*?--br-bg:\s*([^;]+);/g)].map(
-        (m) => ({ dark: m[1].includes('.dark'), bg: m[2].trim() })
+    it('matches each boot ground to its own theme and mode before hydration', () => {
+      const css = readFileSync(resolveFromPackage('src/styles/main.css'), 'utf8');
+      const scopes = buildScopes(css);
+      const rules = [
+        ...readIndexHtml().matchAll(/([^\n{}]*)#br-boot\s*\{[^}]*?--br-bg:\s*([^;]+);/g),
+      ];
+      const seen = new Set<string>();
+      for (const [, selector, bg] of rules) {
+        const family = /\[data-theme='([^']+)'\]/.exec(selector)?.[1] ?? 'parchment';
+        const mode = selector.includes('.dark') ? 'dark' : 'light';
+        const key = `${family}:${mode}`;
+        expect(seen.has(key), key).toBe(false);
+        seen.add(key);
+        expect(bg.trim(), key).toBe(resolveHex('--background-canvas', scopes[key]));
+        expect(bg.trim(), key).not.toBe(resolveHex('--background-muted', scopes[key]));
+      }
+      expect(seen).toEqual(
+        new Set(THEME_FAMILY_IDS.flatMap((id) => [`${id}:light`, `${id}:dark`]))
       );
-
-      expect(rules.length, 'no #br-boot rules found — did the markers move?').toBeGreaterThan(1);
-
-      const light = new Set(rules.filter((r) => !r.dark).map((r) => r.bg));
-      const dark = new Set(rules.filter((r) => r.dark).map((r) => r.bg));
-
-      expect([...light], 'every family must share ONE light splash ground').toHaveLength(1);
-      expect([...dark], 'every family must share ONE dark splash ground').toHaveLength(1);
-      expect([...light][0], 'the dark ground must not equal the light one').not.toBe([...dark][0]);
     });
 
     /** The canvas hexes in parchment.theme.mjs, light then dark (file order). */
@@ -263,51 +232,17 @@ describe('boot splash', () => {
       expect(read('bg'), '--br-bg must NOT be the muted grey').not.toBe(canvas.mutedLight);
     });
 
-    it("paints each mode's page canvas in every family, never the muted grey", () => {
-      const html = readIndexHtml();
-      const canvas = parchmentCanvas();
-      const rules = [...html.matchAll(/([^\n{}]*)#br-boot\s*\{[^}]*?--br-bg:\s*([^;]+);/g)].map(
-        (m) => ({ dark: m[1].includes('.dark'), bg: m[2].trim() })
-      );
-      expect(rules.length).toBeGreaterThan(1);
-      for (const r of rules) {
-        expect(r.bg, r.dark ? 'dark ground' : 'light ground').toBe(
-          r.dark ? canvas.dark : canvas.light
-        );
-      }
-    });
-
-    it("gives every family the wordmark's inks, because the wordmark does not follow the family", () => {
-      // The splash draws icons/BioRouterWordmark.tsx's lockup, and that component
-      // is DELIBERATELY fixed to the brand colours in every family (navy, lifting
-      // to teal on a dark ground, over coral). A splash that took Alma Mater's
-      // teal or Roche Limit's orange from the family's own `mark` would hand off
-      // to a differently coloured logo one frame later. The constants are read
-      // from the component's source, so the two cannot drift.
-      const word = readFileSync(
-        resolveFromPackage(join('src', 'components', 'icons', 'BioRouterWordmark.tsx')),
-        'utf-8'
-      );
-      const ink = (name: string) =>
-        word.match(new RegExp(`const ${name} = '(#[0-9a-fA-F]{6})'`))?.[1];
-      const navy = ink('NAVY');
-      const coral = ink('CORAL');
-      const teal = ink('TEAL');
-      expect([navy, coral, teal], 'the wordmark constants were not found').not.toContain(undefined);
-
-      const html = readIndexHtml();
-      const rules = [
-        ...html.matchAll(
-          /([^\n{}]*)#br-boot\s*\{[^}]*?--br-navy:\s*([^;]+);[^}]*?--br-coral:\s*([^;]+);/g
-        ),
-      ].map((m) => ({ dark: m[1].includes('.dark'), navy: m[2].trim(), coral: m[3].trim() }));
-      // the hand-written base rule plus the five generated ones
-      expect(rules).toHaveLength(themeFamilies().length * 2);
-      for (const r of rules) {
-        expect(r.navy, r.dark ? 'dark navy lifts to teal' : 'light navy').toBe(
-          r.dark ? teal : navy
-        );
-        expect(r.coral, 'coral is the same in both modes').toBe(coral);
+    it('uses the React mark inks for each theme and mode', () => {
+      const css = splashStyle();
+      for (const family of THEME_FAMILY_IDS) {
+        for (const mode of ['light', 'dark'] as const) {
+          const attr = family === 'parchment' ? '' : `[data-theme='${family}']`;
+          const scope = mode === 'dark' ? `html.dark${attr} ` : attr ? `html${attr} ` : '';
+          const rule = ruleBody(css, `${scope}#br-boot`);
+          const mark = GENERATED_THEMES[family][mode].mark;
+          expect(rule).toContain(`--br-navy: ${mark.navy};`);
+          expect(rule).toContain(`--br-coral: ${mark.coral};`);
+        }
       }
     });
 
@@ -371,7 +306,7 @@ describe('boot splash', () => {
    * leaves on <html>, and a change stills every transition on the page for two frames. A light
    * page used to carry NO class, so every light mount read as a change from nothing, and the
    * boot splash's own 260 ms fade-out was one of the transitions it stilled (vision FR-R4-1:
-   * the wordmark vanished in a frame and the empty loader showed before the band painted).
+   * the mark vanished in a frame and the empty loader showed before the band painted).
    * So the script says which mode it chose, in all three of its branches.
    */
   describe('the pre-React theme script stamps the mode (FR-R4-1)', () => {
@@ -462,56 +397,28 @@ describe('boot splash', () => {
   });
 
   describe('markup', () => {
-    it('draws the wordmark, not the BR monogram (R-29: the text logo is the logo)', () => {
+    it('draws the B1 outlines and split bar in the compact ink box', () => {
       mountSplash();
-      const svg = document.querySelector('#br-boot svg.br-wordmark');
-      expect(svg, 'the wordmark lockup is missing').not.toBeNull();
-      // "Bio" and "Router" in two inks, over a two-tone bar drawn as two rects.
-      const words = [...svg!.querySelectorAll('text tspan')];
-      expect(words.map((w) => w.textContent)).toEqual(['Bio', 'Router']);
-      expect(words.map((w) => w.getAttribute('class'))).toEqual(['br-navy', 'br-coral']);
+      const svg = document.querySelector('#br-boot svg.br-mark')!;
+      expect(svg.getAttribute('viewBox')).toBe('5 6 22 20');
+      expect(svg.querySelector('text')).toBeNull();
+      expect(svg.querySelectorAll('path')).toHaveLength(2);
       expect(
-        [...svg!.querySelectorAll('rect')].map((r) => r.getAttribute('class')),
-        'the bar is the navy rect with the coral one drawn over its right half'
-      ).toEqual(['br-navy', 'br-coral']);
-      // The monogram and its four animatable parts are gone from the launch frame.
-      expect(document.querySelector('#br-boot .br-mark')).toBeNull();
-      expect(document.querySelector('#br-boot .br-part')).toBeNull();
-    });
-
-    it("keeps the lockup's box and its two bar halves consistent with the size the CSS gives it", () => {
-      // The numbers were read off a rendered <BioRouterWordmark/> (viewBox, the two rects, the
-      // text's size). bootSplash.browser.test.ts renders the component in Chromium and compares
-      // against them; this case keeps the shape (a viewBox in the CSS box's ratio, bar halves that
-      // end together) honest in jsdom.
-      mountSplash();
-      const svg = document.querySelector('#br-boot svg.br-wordmark')!;
-      const [x, y, w, h] = svg.getAttribute('viewBox')!.split(/\s+/).map(Number);
-      expect(w / h, 'the box keeps the ratio the CSS sizes it by (160 x 49)').toBeCloseTo(
-        160 / 49,
-        1
-      );
-      expect(x).toBeLessThan(0);
-      expect(y).toBeLessThan(0);
-      const [navy, coral] = [...svg.querySelectorAll('rect')].map((r) => ({
-        x: Number(r.getAttribute('x')),
-        w: Number(r.getAttribute('width')),
-      }));
-      expect(coral.x + coral.w, 'both halves end at the same right edge').toBeCloseTo(
-        navy.x + navy.w,
-        2
-      );
-      expect(svg.querySelector('text')!.getAttribute('font-size')).toBe('100');
+        [...svg.querySelectorAll('rect')].map((rect) =>
+          ['x', 'y', 'width', 'height', 'shape-rendering'].map((key) => rect.getAttribute(key))
+        )
+      ).toEqual([
+        ['5', '23', '12', '3', 'crispEdges'],
+        ['17', '23', '10', '3', 'crispEdges'],
+      ]);
     });
 
     it('names the app once, in the brand spelling, and hides the lockup from assistive tech', () => {
       mountSplash();
       const live = document.querySelector('#br-boot .br-sr');
       expect(live?.getAttribute('role')).toBe('status');
-      // "Biorouter", lowercase r (src/test/uiCopySpelling.test.ts). The lockup is the logo, and
-      // its capital R is the logo's, so it is not announced a second time.
       expect(live?.textContent).toBe('Loading Biorouter…');
-      const svg = document.querySelector('#br-boot svg.br-wordmark')!;
+      const svg = document.querySelector('#br-boot svg.br-mark')!;
       expect(svg.getAttribute('aria-hidden')).toBe('true');
       expect(svg.hasAttribute('aria-label')).toBe(false);
       expect(svg.hasAttribute('role')).toBe(false);
@@ -525,16 +432,16 @@ describe('boot splash', () => {
 
   /**
    * jsdom has NO layout engine — `getBoundingClientRect()` is all zeroes here —
-   * so these cannot assert the wordmark's measured position. They pin the two CSS
+   * so these cannot assert the mark's measured position. They pin the two CSS
    * facts that PRODUCE the position instead, which is where the bug actually
    * lived. Both were measured in a real Electron window before and after:
    * the old BR monogram's ink centre sat at y=447.59 on the splash but y=461.49
    * on the loader it hands off to (923px-tall viewport), so the logo visibly
-   * jumped. bootSplash.browser.test.ts measures the wordmark's centre in
+   * jumped. bootSplash.browser.test.ts measures the mark's centre in
    * Chromium.
    */
-  describe('wordmark placement (must not move when handing off to the app)', () => {
-    it('centres the container on the WORDMARK, so no gap can offset it', () => {
+  describe('mark placement (must not move when handing off to the app)', () => {
+    it('centres the container on the MARK, so no gap can offset it', () => {
       const body = ruleBody(splashStyle(), '#br-boot');
       // A `gap` only has an effect if something else shares the flow, and any
       // such sibling shifts the logo by half the extra height. This is the
@@ -543,7 +450,7 @@ describe('boot splash', () => {
       expect(body).not.toMatch(/(^|[\s;])gap\s*:/);
     });
 
-    it('keeps the sweep out of the flex flow, so it cannot displace the wordmark', () => {
+    it('keeps the sweep out of the flex flow, so it cannot displace the mark', () => {
       const body = ruleBody(splashStyle(), '#br-boot .br-sweep');
       expect(body).toMatch(/position:\s*absolute/);
     });
@@ -551,7 +458,7 @@ describe('boot splash', () => {
     it('hands off to a loader that draws no logo of its own, so nothing can resize or jump', () => {
       // ProviderGuard's `isChecking` branch is the screen the splash uncovers. It used to draw the
       // same BR monogram (first at Tailwind's h-20 against the splash's 84px, so the logo resized
-      // mid-boot), which made the monogram a second logo before the wordmark (vision FR-R1-7,
+      // mid-boot), which made the monogram a second logo before the mark (vision FR-R1-7,
       // R-29). It now draws nothing on the page ground, so whatever the splash shows fades out
       // over an empty ground and no mark underneath it can sit at another size or centre.
       const guard = readFileSync(
@@ -618,7 +525,7 @@ describe('boot splash', () => {
     });
 
     // FR-R5-1: the app asks the splash "are you off the screen?" before it opens a dialog, because
-    // a dialog opened mid-fade had the wordmark drawn across its text. `isGone` is the answer and
+    // a dialog opened mid-fade had the mark drawn across its text. `isGone` is the answer and
     // the event is the moment it changes; gone means removed, not merely transparent.
     describe('says when it has left the screen (FR-R5-1)', () => {
       let announced: number;
@@ -657,7 +564,7 @@ describe('boot splash', () => {
         vi.advanceTimersByTime(THRESHOLD_MS);
         window.__brBootSplash?.dismiss();
 
-        // Mid-fade the wordmark is still drawn: a dialog opened now would sit under it.
+        // Mid-fade the mark is still drawn: a dialog opened now would sit under it.
         expect(splashEl()?.classList.contains('br-out')).toBe(true);
         vi.advanceTimersByTime(200);
         expect(window.__brBootSplash?.isGone()).toBe(false);
@@ -706,7 +613,7 @@ describe('boot splash', () => {
 
   /**
    * The splash is a launch surface, and a launch surface appears at REST (spec principle 9,
-   * vision FR-R1-7): the wordmark is whole in the first frame, with no stagger, no blur and no
+   * vision FR-R1-7): the mark is whole in the first frame, with no stagger, no blur and no
    * entrance. It used to cascade four parts in over 700 ms, which made the BR monogram the
    * first thing a new person saw for most of a second. The cascade, its keyframes and the
    * blur-in-user-units arithmetic are gone; what is left to pin is that nothing came back.
@@ -734,14 +641,9 @@ describe('boot splash', () => {
       ).toEqual([]);
     });
 
-    it('gives the wordmark no entrance in CSS either: no opacity ramp, filter, animation or transition', () => {
+    it('gives the mark no entrance in CSS either: no opacity ramp, filter, animation or transition', () => {
       const css = splashStyle();
-      for (const selector of [
-        '#br-boot .br-wordmark',
-        '#br-boot .br-wordmark text',
-        '#br-boot .br-navy',
-        '#br-boot .br-coral',
-      ]) {
+      for (const selector of ['#br-boot .br-mark', '#br-boot .br-navy', '#br-boot .br-coral']) {
         expect(ruleBody(css, selector), selector).not.toMatch(
           /(^|[\s;])(opacity|filter|animation|transition|transform)\s*:/
         );
@@ -773,12 +675,12 @@ describe('boot splash', () => {
       expect(reduced, 'no reduced-motion rule').toBeDefined();
       expect(reduced).toMatch(/#br-boot \.br-sweep i\s*\{\s*animation:\s*none/);
       // Nothing else changes under reduced motion: the logo has no motion to remove.
-      expect(reduced).not.toMatch(/\.br-wordmark|\.br-navy|\.br-coral|opacity/);
+      expect(reduced).not.toMatch(/\.br-mark|\.br-navy|\.br-coral|opacity/);
     });
 
     it('takes the whole lockup to the one ink forced colours guarantees', () => {
       // Chromium does not force an SVG fill authored as a colour, so without this the navy half
-      // keeps its ink on a canvas the person chose (the in-app wordmark measured about 1.3:1).
+      // keeps its ink on a canvas the person chose (the in-app mark measured about 1.3:1).
       const forced = splashStyle().match(
         /@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*?\})\s*\}/
       )?.[1];
@@ -789,76 +691,15 @@ describe('boot splash', () => {
     });
   });
 
-  /**
-   * Inter is `font-display: block` and is requested only when something paints with it, so a
-   * splash shown at once drew the bars of the lockup first and its letters later (measured in
-   * Chromium: `unloaded` when shown, `loaded` 10 to 20 ms after). The splash therefore loads the
-   * face before it shows, and gives up after FONT_WAIT_MS so a slow or missing face never holds
-   * the launch frame back.
-   */
-  describe('the first frame is the whole logo', () => {
-    it('loads the brand face at the wordmark weight before it shows', () => {
-      const fonts = stubFonts();
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS);
-
-      expect(fonts.calls).toEqual([{ font: '600 100px Inter', text: 'BioRouter' }]);
-      // Still hidden: the face has not arrived, so there is no first frame to show yet.
-      expect(splashEl()?.hidden).toBe(true);
-      expect(window.__brBootSplash?.isShown()).toBe(false);
-    });
-
-    it('shows the instant the face arrives', async () => {
-      const fonts = stubFonts();
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS);
-
-      fonts.arrive();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(splashEl()?.hidden).toBe(false);
-      expect(window.__brBootSplash?.isShown()).toBe(true);
-    });
-
-    it('never holds the splash past FONT_WAIT_MS for a face that does not arrive', () => {
-      stubFonts();
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS + FONT_WAIT_MS - 1);
-      expect(splashEl()?.hidden).toBe(true);
-
-      vi.advanceTimersByTime(1);
-      expect(splashEl()?.hidden).toBe(false);
-    });
-
-    it('shows at once when the document has no font loading API at all', () => {
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS);
-      expect(splashEl()?.hidden).toBe(false);
-    });
-
-    it('shows nothing, and does not throw, when the app mounts while the face is still loading', async () => {
-      const fonts = stubFonts();
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS);
-      expect(splashEl()?.hidden).toBe(true);
-
-      // The boot finished inside the wait: drop the splash without a flash.
-      window.__brBootSplash?.dismiss();
-      expect(splashEl()).toBeNull();
-
-      fonts.arrive();
-      await vi.advanceTimersByTimeAsync(FONT_WAIT_MS + 50);
-      expect(splashEl()).toBeNull();
-      expect(window.__brBootSplash?.isShown()).toBe(false);
-    });
-
-    it('treats a rejected load like an arrival rather than waiting out the clock', async () => {
-      (document as unknown as { fonts: unknown }).fonts = {
-        load: () => Promise.reject(new Error('no such face')),
-      };
-      mountSplash();
-      vi.advanceTimersByTime(THRESHOLD_MS);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(splashEl()?.hidden).toBe(false);
-    });
+  it('shows both outlines at the threshold even when fonts never load', () => {
+    const load = vi.fn(() => new Promise(() => undefined));
+    Object.defineProperty(document, 'fonts', { value: { load }, configurable: true });
+    mountSplash();
+    vi.advanceTimersByTime(THRESHOLD_MS - 1);
+    expect(splashEl()?.hidden).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(splashEl()?.hidden).toBe(false);
+    expect(splashEl()?.querySelectorAll('path')).toHaveLength(2);
+    expect(load).not.toHaveBeenCalled();
   });
 });

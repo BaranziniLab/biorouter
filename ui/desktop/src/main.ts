@@ -181,7 +181,8 @@ import {
   saveSettings,
   updateEnvironmentVariables,
 } from './utils/settings';
-import { initialWindowCanvas, isWindowCanvasMode, WINDOW_CANVAS } from './utils/windowCanvas';
+import { followWindowButtons, windowButtonPosition } from './utils/windowButtons';
+import { isWindowCanvasMode, windowCanvas } from './utils/windowCanvas';
 import * as crypto from 'crypto';
 // import electron from "electron";
 import * as yaml from 'yaml';
@@ -217,6 +218,9 @@ import {
 } from './utils/dependencyChecker';
 import {
   acceptUnpinnedExtensionUpdate,
+  applyExtensionUpdates,
+  checkExtensionUpdates,
+  extensionUpdateInventory,
   runExtensionUpdateCheck,
   setExtensionUpdateHost,
   type PackageUpdateHost,
@@ -1635,8 +1639,10 @@ function runExtensionAndSkillUpdateCheck(): void {
 // The initiating window selects the owner of both the inventory and every byte written.
 setExtensionUpdateHost(() => {
   const target = selectUpdateOwner();
-  if (!target) return undefined;
-  const { client, id, proof } = target;
+  return target && packageUpdateHost(target.client, target.id, target.proof);
+});
+
+function packageUpdateHost(client: Client, id: string, proof: string): PackageUpdateHost {
   return {
     id,
     notify(event) {
@@ -1651,7 +1657,10 @@ setExtensionUpdateHost(() => {
         { 200: { installed: Awaited<ReturnType<PackageUpdateHost['inventory']>> } },
         unknown,
         true
-      >({ url: '/headless/brxt/installed', throwOnError: true, signal });
+      >({ url: '/headless/brxt/installed', throwOnError: true, signal }).catch(() => {
+        signal?.throwIfAborted();
+        throw new Error('Could not read installed extensions from this window’s daemon.');
+      });
       return data.installed;
     },
     async update(bytes, input) {
@@ -1664,7 +1673,28 @@ setExtensionUpdateHost(() => {
       return { dependenciesUnpinned: result.dependenciesUnpinned === true };
     },
   };
-});
+}
+
+function extensionUpdateSender(event: Electron.IpcMainInvokeEvent): PackageUpdateHost {
+  const owner = appFrameOwner(event);
+  const client = owner && biorouterdClients.get(owner.id);
+  const daemon = owner && windowDaemons.get(owner.id);
+  const id = client?.getConfig().baseUrl;
+  if (!client || !id || !daemon?.userActionKey || daemon.baseUrl.replace(/\/$/, '') !== id) {
+    throw new Error('The extension service is not available in this window.');
+  }
+  return packageUpdateHost(client, id, daemon.userActionKey);
+}
+
+ipcMain.handle('extension-update:inventory', (event) =>
+  extensionUpdateInventory(extensionUpdateSender(event))
+);
+ipcMain.handle('extension-update:check', (event) =>
+  checkExtensionUpdates(extensionUpdateSender(event))
+);
+ipcMain.handle('extension-update:apply', (event, keys: unknown) =>
+  applyExtensionUpdates(extensionUpdateSender(event), keys)
+);
 
 // A background extension update check must not hold network requests open while the app exits,
 // and none starts once it is quitting. Stopped at `will-quit`, because a `before-quit` can still be
@@ -1673,9 +1703,13 @@ stopExtensionUpdatesAtQuit(app);
 
 // OP-P0-11: the person's answer to a held update notice. The updater keeps what it held; the
 // renderer names it and nothing else.
-ipcMain.handle('extension-update:accept-unpinned', async (_event, heldId: unknown) => {
+ipcMain.handle('extension-update:accept-unpinned', async (event, heldId: unknown) => {
   if (typeof heldId !== 'string') return { error: 'No held update was named.' };
-  return acceptUnpinnedExtensionUpdate(heldId);
+  try {
+    return acceptUnpinnedExtensionUpdate(heldId, extensionUpdateSender(event));
+  } catch {
+    return { error: 'The extension service is not available in this window.' };
+  }
 });
 
 /**
@@ -2110,10 +2144,12 @@ const createChat = async (
     defaultHeight: 1000,
   });
   const initialBounds = windowOptions?.initialBounds;
+  const initialWidth = initialBounds?.width ?? mainWindowState.width;
 
   const mainWindow = new BrowserWindow({
     titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
-    trafficLightPosition: process.platform === 'darwin' ? { x: 20, y: 16 } : undefined,
+    trafficLightPosition:
+      process.platform === 'darwin' ? windowButtonPosition(initialWidth) : undefined,
     // NO `vibrancy`, and an OPAQUE background that is the app's own canvas.
     //
     // The window's native background is what shows wherever the renderer's last
@@ -2133,16 +2169,13 @@ const createChat = async (
     // not restore it for "the sidebar vibrancy". `backgroundColor` without
     // `transparent` keeps the standard window: rounded corners, traffic lights
     // and drag regions are untouched. The renderer keeps the colour in step with
-    // the theme over `set-window-canvas` (utils/windowCanvas.ts), and
+    // the theme over `theme:appearance` (utils/windowCanvas.ts), and
     // utils/windowCanvas.test.ts guards all of it.
-    backgroundColor: initialWindowCanvas(
-      loadSettings().windowCanvasMode,
-      nativeTheme.shouldUseDarkColors
-    ),
+    backgroundColor: windowCanvas(themeAppearanceNow()),
     frame: process.platform !== 'darwin',
     x: initialBounds?.x ?? mainWindowState.x,
     y: initialBounds?.y ?? mainWindowState.y,
-    width: initialBounds?.width ?? mainWindowState.width,
+    width: initialWidth,
     height: initialBounds?.height ?? mainWindowState.height,
     // DERIVED, not chosen: `WINDOW_MIN_WIDTH` in components/Layout/yieldLadder.ts,
     // the narrowest window that still holds a two-pane split with each pane at
@@ -2223,6 +2256,7 @@ const createChat = async (
     },
   });
 
+  if (process.platform === 'darwin') followWindowButtons(mainWindow, initialWidth);
   copilotPermissionSettings.bindWindow(mainWindow, Boolean(settings.externalBiorouterd?.enabled));
   {
     const sheetWindowId = mainWindow.id;
@@ -4306,7 +4340,7 @@ async function createAnywhereWindow(
     skipTaskbar: hidden,
     // The card's canvas before its page paints, in main's appearance (DD-99), so it never shows
     // a white frame in dark mode; `announceThemeAppearance` keeps it current while it is open.
-    ...(hidden ? {} : { backgroundColor: WINDOW_CANVAS[themeAppearanceNow().mode] }),
+    ...(hidden ? {} : { backgroundColor: windowCanvas(themeAppearanceNow()) }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       nodeIntegration: false,
@@ -4402,7 +4436,7 @@ function anywhereDelivery(current: () => boolean): AnywhereDelivery {
       await showAnywhereRecovery(message, text ? heldLastDictation(text, Date.now()) : null, current);
     },
     pasteKey: anywherePasteKey(),
-    oldBackendMessage: `The Biorouter service on ${host} is a version without local dictation. Update it to ${app.getVersion()} or later, or turn off Use external server in Settings > App.`,
+    oldBackendMessage: `The Biorouter service on ${host} is a version without local dictation. Update it to ${app.getVersion()} or later, or turn off Use external server in the desktop app under Settings > Advanced.`,
     log: dictationSeams.insertLog === null ? undefined : appendInsertLog,
   };
 }
@@ -4667,7 +4701,7 @@ async function startAnywhere(
     return false;
   if (source === 'tray' && !tray) {
     await showAnywhereReview(
-      "Biorouter's menu bar icon is off, so Dictate to clipboard is not in its menu. Choose a shortcut below, or turn on Show in menu bar in Settings > App."
+      "Biorouter's menu bar icon is off, so Dictate to clipboard is not in its menu. Choose a shortcut below, or turn on Show in menu bar in Settings > On this Mac."
     );
     return false;
   }
@@ -5906,7 +5940,7 @@ function announceThemeAppearance(): void {
   dictationIndicator?.setPalette(indicatorPalette(view.family, view.mode));
   const card = anywhereReviewWindow;
   if (card && !card.isDestroyed()) {
-    card.setBackgroundColor(WINDOW_CANVAS[view.mode]);
+    card.setBackgroundColor(windowCanvas(view));
     card.webContents.send('theme:appearance:changed', view);
   }
 }
@@ -5919,14 +5953,18 @@ ipcMain.on('theme:appearance', (event, raw: unknown) => {
   if (!isDictationSender(event)) return;
   const report = parseThemeAppearance(raw);
   if (!report) return;
+  // Even an unchanged shared appearance can be a newly mounted window's first report.
+  BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(windowCanvas(report));
   themeAppearanceReport = report;
   const settings = loadSettings();
   if (
     settings.themeFamily !== report.family ||
-    settings.themeFollowsSystem !== report.followsSystem
+    settings.themeFollowsSystem !== report.followsSystem ||
+    settings.windowCanvasMode !== report.mode
   ) {
     settings.themeFamily = report.family;
     settings.themeFollowsSystem = report.followsSystem;
+    settings.windowCanvasMode = report.mode;
     saveSettings(settings);
   }
   announceThemeAppearance();
@@ -7452,7 +7490,7 @@ ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
 const nativeSaveFileGrants = new NativeSaveFileGrants<Electron.WebContents>();
 const nativeSaveOwners = new WeakSet<Electron.WebContents>();
 
-function nativeSaveOwner(event: Electron.IpcMainInvokeEvent): BrowserWindow | undefined {
+function appFrameOwner(event: Electron.IpcMainInvokeEvent): BrowserWindow | undefined {
   const owner = BrowserWindow.fromWebContents(event.sender);
   const frame = event.senderFrame;
   if (
@@ -7484,7 +7522,7 @@ ipcMain.handle('write-file', async (event, filePath: unknown, content: unknown) 
     if (typeof filePath !== 'string') return false;
     const expandedPath = expandBiorouterPath(filePath);
     if (
-      nativeSaveOwner(event) &&
+      appFrameOwner(event) &&
       (await nativeSaveFileGrants.write(event.sender, expandedPath, content))
     ) {
       return true;
@@ -7586,7 +7624,7 @@ ipcMain.handle('show-message-box', async (_event, options) => {
 });
 
 ipcMain.handle('show-save-dialog', async (event, options) => {
-  const owner = nativeSaveOwner(event);
+  const owner = appFrameOwner(event);
   if (!owner) return { canceled: true };
   trackNativeSaveOwner(event.sender);
   const token = nativeSaveFileGrants.begin(event.sender);
@@ -7595,7 +7633,7 @@ ipcMain.handle('show-save-dialog', async (event, options) => {
     const result = parent
       ? await dialog.showSaveDialog(parent, options)
       : await dialog.showSaveDialog(options);
-    if (nativeSaveOwner(event) !== owner) {
+    if (appFrameOwner(event) !== owner) {
       nativeSaveFileGrants.revoke(event.sender);
       return { canceled: true };
     }
@@ -7648,30 +7686,6 @@ ipcMain.handle(
 
 ipcMain.handle('get-allowed-extensions', async () => {
   return await getAllowList();
-});
-
-/**
- * The installed SF Mono, for every code surface (owner, 2026-11-12: code should read
- * like the text around it, the way Codex's does). Codex names it first in its code
- * stack (`ui-monospace, SFMono-Regular, "SF Mono", …`), but Chromium resolves none of
- * those names on macOS, so code fell back to Menlo, a wider face that looked unlike
- * the text. The renderer registers these bytes under the family "SF Mono" with the
- * FontFace API (`utils/systemMonoFont.ts`). macOS only, two fixed read-only paths, no
- * argument; `null` elsewhere or when the file is absent, and the stack falls through.
- */
-const SYSTEM_MONO_FONT_FILES = {
-  regular: '/System/Library/Fonts/SFNSMono.ttf',
-  italic: '/System/Library/Fonts/SFNSMonoItalic.ttf',
-} as const;
-
-ipcMain.handle('get-system-mono-font', async () => {
-  if (process.platform !== 'darwin') return null;
-  const read = (path: string) => fs.readFile(path).catch(() => null);
-  const [regular, italic] = await Promise.all([
-    read(SYSTEM_MONO_FONT_FILES.regular),
-    read(SYSTEM_MONO_FONT_FILES.italic),
-  ]);
-  return regular ? { regular, italic } : null;
 });
 
 function parseFrontmatterFromSkillMd(
@@ -10245,22 +10259,13 @@ async function appMain() {
     });
   });
 
-  // The renderer's resolved theme, so the window's native background is the
-  // canvas the page paints (utils/windowCanvas.ts). Sent by ThemeProvider on
-  // mount and on every change, including one that follows the OS.
-  //
-  // ONLY CHAT WINDOWS. The launcher loads the same renderer and preload, and it
-  // is a transparent window on purpose: an opaque background from its own
-  // ThemeProvider would turn its floating chip into a rectangle. `windowMap` is
-  // exactly the set `createChat` builds, the same membership test the window
-  // gesture channels use. The payload is a mode, never a colour, so a renderer
-  // cannot paint the window anything the app does not.
+  // Older bridges only report a mode. Keep the saved family and the same main-frame
+  // restriction as theme:appearance so a transparent launcher stays transparent.
   ipcMain.on('set-window-canvas', (event, mode: unknown) => {
-    if (!isWindowCanvasMode(mode)) return;
-    const win = BrowserWindow.fromWebContents(event.sender);
-    if (!win || win.isDestroyed() || !windowMap.has(win.id)) return;
-    win.setBackgroundColor(WINDOW_CANVAS[mode]);
+    if (!isDictationSender(event) || !isWindowCanvasMode(mode)) return;
     const settings = loadSettings();
+    const { family } = resolveAppearance(null, settings, nativeTheme.shouldUseDarkColors);
+    BrowserWindow.fromWebContents(event.sender)?.setBackgroundColor(windowCanvas({ family, mode }));
     if (settings.windowCanvasMode !== mode) {
       settings.windowCanvasMode = mode;
       saveSettings(settings);

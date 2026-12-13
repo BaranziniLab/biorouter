@@ -202,6 +202,76 @@ describe('a theme change lands in one frame', () => {
         )
     );
 
+  it('isolates the Alma Mater rail from the panel, portal and other families', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const familyCss = MAIN_CSS.split('/* THEMES:GENERATED:FAMILIES:START */')[1].split(
+      '/* THEMES:GENERATED:FAMILIES:END */'
+    )[0];
+    const almaCss = readFileSync(resolve(here, 'alma-mater.css'), 'utf8');
+    await page.setContent(`<!doctype html>
+      <html data-theme="alma-mater"><head><style>
+        :root { --shell-card: var(--background-default); }
+        ${familyCss}
+        ${almaCss}
+        nav, main { background: var(--shell-card); }
+        nav { color: var(--sidebar-icon); }
+        aside { background: var(--sidebar); }
+        .shell-tip { background: var(--background-inverse); color: var(--text-inverse); }
+      </style></head><body>
+        <nav class="shell-rail"></nav>
+        <aside data-slot="sidebar-container"></aside>
+        <main></main><div class="shell-tip"></div>
+      </body></html>`);
+    const colors = (rail: string, mode = 'light', family = 'alma-mater') =>
+      page.evaluate(
+        ({ rail, mode, family }) => {
+          const root = document.documentElement;
+          root.dataset.theme = family;
+          root.className = mode;
+          if (rail) root.dataset.ucsfRail = rail;
+          else delete root.dataset.ucsfRail;
+          const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+          return {
+            rail: style('nav').backgroundColor,
+            icon: style('nav').color,
+            column: style('aside').backgroundColor,
+            panel: style('main').backgroundColor,
+            tip: style('.shell-tip').backgroundColor,
+            tipInk: style('.shell-tip').color,
+          };
+        },
+        { rail, mode, family }
+      );
+    const navy = 'rgb(5, 32, 73)';
+    const mist = 'rgb(242, 243, 244)';
+    const white = 'rgb(255, 255, 255)';
+    const card = await colors('');
+    expect(card).toEqual({
+      rail: navy,
+      icon: 'rgb(180, 185, 191)',
+      column: mist,
+      panel: white,
+      tip: navy,
+      tipInk: white,
+    });
+    expect(await colors('card')).toEqual(card);
+    expect(await colors('light')).toEqual({ ...card, rail: white, icon: 'rgb(80, 99, 128)' });
+    expect(await colors('navy')).toEqual({ ...card, column: navy, tip: mist, tipInk: navy });
+    for (const variant of ['card', 'light', 'navy']) {
+      expect(await colors(variant, 'dark')).toEqual({
+        ...card,
+        column: 'rgb(10, 19, 39)',
+        panel: navy,
+        tip: mist,
+        tipInk: navy,
+      });
+    }
+    expect(await colors('navy', 'light', 'roche-limit')).toEqual(
+      await colors('', 'light', 'roche-limit')
+    );
+    expect(await colors('')).toEqual(card);
+  });
+
   it('control: without the helper the colours walk from the old theme', async () => {
     if (!browser) return;
     const first = await flip({ useHelper: false, mode: 'dark' });

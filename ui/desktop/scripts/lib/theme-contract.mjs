@@ -53,13 +53,8 @@ export const SEMANTIC_TOKENS = [
   // surfaces
   //
   // `background-app` is the WINDOW ground (what `body` paints, behind
-  // everything). `background-canvas` is the MAIN PANEL ground — the page the
-  // conversation, the hub and every top-level view are drawn on, and the
-  // surface the sidebar deliberately steps away from. They are separate
-  // because the families disagree about whether the page is pure white:
-  // Parchment's canvas carries the warm tint while its window ground is white,
-  // and Parchment dark inverts the ladder entirely (canvas lighter than cards).
-  // Collapsing the two would force one family's ladder onto the others.
+  // everything). The boot surface uses `background-canvas`. In Alma Mater
+  // light, the native window sits one cool gray step below the white canvas.
   'background-app',
   'background-canvas',
   'background-default',
@@ -70,15 +65,14 @@ export const SEMANTIC_TOKENS = [
   // in the artifact panel's paper, a notebook cell's source. It is not
   // `background-code`: that one is a panel a hair off the page in light and the
   // card ground itself in dark, and a well that equals the page it sits on is
-  // no well. Shared, and every syntax palette is measured on it.
+  // no well. Measure each syntax palette on its own well.
   'background-well',
   'background-medium',
   'background-strong',
   'background-inverse',
   // status fills + their ink
   'background-danger',
-  // The family's red, kept for the danger-zone button alone (design.md 9.14,
-  // red is rare): the danger tone itself is drawn in ink.
+  // Reserve the family red for reset actions. Ordinary danger text uses ink.
   'background-critical',
   'background-success',
   'background-info',
@@ -274,15 +268,8 @@ export const TERMINAL_DIM_SLOTS = {
   black: TERMINAL_FLOORS.black.why,
 };
 
-/**
- * The BR monogram's inks, plus the splash progress track. Named `mark`, not
- * `splash`: `navy` and `coral` drive the in-app <BioRouterMark>, and `track` the
- * boot splash's progress line. The boot splash draws the WORDMARK now, and the
- * <BioRouterWordmark> deliberately does NOT follow the family (see the note in
- * that component), so every family's splash takes the BASE family's `navy` and
- * `coral`; only `track` is read per family. The splash ground is
- * --background-canvas, derived by the generator and authored nowhere.
- */
+/** The BR monogram and boot splash share the same two inks on the family canvas.
+ * The progress track belongs to the splash alone. */
 export const MARK_STOPS = ['navy', 'coral', 'track'];
 
 /** @deprecated alias kept so an out-of-tree import does not break silently. */
@@ -304,17 +291,6 @@ export const STRUCTURAL_TOKENS = [
   'ease-spring',
   'row-height',
   'row-height-nav',
-  // The control edge and the Switch's off track (redesign spec 2.3) are neutrals,
-  // shared by all three families and declared once per mode in the base blocks.
-  // `check-contrast.mjs` resolves them as hex there, and `themeNeutrals.test.ts`
-  // fails if a family block restates either.
-  'border-control',
-  'control-track-off',
-  // The fills of R-27 (owner message 13, "fills before lines"): the rest fill of
-  // a card, button, chip, tab, track or field and its hover/press step. Shared
-  // neutrals declared once per mode in the base blocks, like the two above.
-  'background-fill',
-  'background-fill-strong',
   'z-base',
   'z-sticky',
   'z-dropdown',
@@ -335,6 +311,21 @@ export const STRUCTURAL_TOKENS = [
   'knowledge-pane-three-col',
 ];
 
+// A family with its own neutral ramp must also define the fields, controls,
+// selection and elevation that sit on it. The other families inherit the base.
+export const SURFACE_OVERRIDES = [
+  'border-control',
+  'control-track-off',
+  'background-fill',
+  'background-fill-strong',
+  'selection-hue',
+  'selection-alpha',
+  'shadow-raised',
+  'shell-card-ring',
+  'badge-accent-alpha',
+  'critical-alpha',
+];
+
 /** Validate one mode of a theme definition. Returns an array of problems. */
 export function validateMode(id, mode, def) {
   const problems = [];
@@ -342,6 +333,14 @@ export function validateMode(id, mode, def) {
 
   for (const t of SEMANTIC_TOKENS) {
     if (!has(def.tokens, t)) problems.push(`${id}.${mode}: missing token --${t}`);
+  }
+  const ownSurfaces = SURFACE_OVERRIDES.some((key) => has(def.tokens, key));
+  for (const key of SURFACE_OVERRIDES) {
+    if (ownSurfaces && !has(def.tokens, key))
+      problems.push(`${id}.${mode}: missing token --${key}`);
+    if (key.endsWith('-alpha') && ownSurfaces && !/^[1-9]\d?%$/.test(def.tokens?.[key])) {
+      problems.push(`${id}.${mode}: --${key} must be a percentage between 1% and 99%`);
+    }
   }
   for (const s of SYNTAX_STOPS) {
     if (!has(def.syntax, s)) problems.push(`${id}.${mode}: missing syntax stop "${s}"`);
@@ -378,6 +377,11 @@ export function validateTheme(theme) {
     const ground = theme.terminalGround?.[mode];
     if (ground && !SEMANTIC_TOKENS.includes(ground.replace(/^--/, ''))) {
       problems.push(`${theme.id}.${mode}: terminalGround "${ground}" is not a known token`);
+    }
+  }
+  for (const key of SURFACE_OVERRIDES) {
+    if (Boolean(theme.light?.tokens?.[key]) !== Boolean(theme.dark?.tokens?.[key])) {
+      problems.push(`${theme.id}: --${key} must be defined in both modes`);
     }
   }
   // Parchment is the base family: it supplies the bare :root/.dark defaults and

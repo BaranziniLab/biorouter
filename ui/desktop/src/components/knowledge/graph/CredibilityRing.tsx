@@ -1,5 +1,6 @@
 // ui/desktop/src/components/knowledge/graph/CredibilityRing.tsx
-import { GRAPH_PALETTE } from '../../../styles/graphPalette';
+import { useThemeFamily } from '../../../contexts/ThemeContext';
+import { paletteFor } from '../../../styles/graphPalette';
 import type { GraphCredibilityKey, GraphMode } from '../../../styles/graphPalette';
 
 /**
@@ -42,7 +43,7 @@ export function CredibilityRing({
   size?: number;
   className?: string;
 }) {
-  const palette = GRAPH_PALETTE[mode];
+  const palette = paletteFor(mode, useThemeFamily());
   const colour = palette.credibility[tier];
   const treatment = palette.ringArcs[tier];
   const r = 4;
