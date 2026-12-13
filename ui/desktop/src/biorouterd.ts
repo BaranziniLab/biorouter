@@ -661,12 +661,6 @@ async function startOrAttachBiorouterd(
     // builds keep the normal OS credential-store behavior.
     BIOROUTER_DISABLE_KEYRING:
       process.env.BIOROUTER_DISABLE_KEYRING ?? (!app.isPackaged ? 'true' : undefined),
-    // Default Auto Visualiser to CDN-referenced assets so each figure's persisted
-    // HTML blob is a few KB instead of megabytes of inlined D3/Chart.js/Leaflet/
-    // Mermaid — keeps figure-heavy sessions light in the renderer heap and SQLite.
-    // Respects an explicit user override; set BIOROUTER_AUTOVIS_CDN=0 for fully
-    // offline/self-contained figures (no network needed at render time).
-    BIOROUTER_AUTOVIS_CDN: process.env.BIOROUTER_AUTOVIS_CDN ?? '1',
     // BB-16: this daemon serves a desktop app, which hosts the Biorouter Browser, so the agent's
     // browser tools are offered. `biorouter serve` and the CLI never set it, and the daemon
     // withholds the tools there: no Electron main process exists to host a page.

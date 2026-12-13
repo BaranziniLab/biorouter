@@ -9,6 +9,23 @@ import {
 } from './artifactFileProvenance';
 
 describe('file-link reliability: provenance boundaries', () => {
+  it('indexes only prose outside assistant view components', () => {
+    const item: Message = {
+      role: 'assistant',
+      created: 1,
+      metadata: { userVisible: true, agentVisible: true },
+      content: [
+        {
+          type: 'text',
+          text: 'See /work/visible.md.\n<a2ui>\nroot = Text("See /work/hidden.md here")\n</a2ui>',
+        },
+      ],
+    };
+    const lookup = filePathLookupBeforeMessage([item], 1, 'local', '/work');
+    expect(lookup('visible.md')).toEqual(['/work/visible.md']);
+    expect(lookup('hidden.md')).toEqual([]);
+  });
+
   it('keeps the indexed basename lookup scoped to earlier messages', () => {
     const messages: Message[] = ['/prior/report.md', '/future/report.md'].map((path, index) => ({
       id: String(index),

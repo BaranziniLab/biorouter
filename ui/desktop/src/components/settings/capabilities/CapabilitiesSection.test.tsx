@@ -47,7 +47,7 @@ describe('CapabilitiesSection', () => {
     render(<CapabilitiesSection />);
 
     expect(screen.getAllByRole('switch')).toHaveLength(11);
-    expect(screen.getByRole('switch', { name: 'Auto Visualiser' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'A2UI' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Code Execution' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Biorouter Copilot' })).toBeChecked();
     expect(screen.queryByRole('switch', { name: 'Application Drafter' })).toBeNull();
@@ -55,6 +55,25 @@ describe('CapabilitiesSection', () => {
     expect(screen.queryByRole('switch', { name: 'Crew' })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'Decisions' })).toBeNull();
     expect(screen.getByRole('switch', { name: 'Settings' })).toBeChecked();
+  });
+
+  it('shows a legacy disabled choice and writes only the original restricted entry', async () => {
+    const entry = {
+      type: 'builtin',
+      name: 'autovisualiser',
+      enabled: false,
+      available_tools: ['describe_figure'],
+    };
+    mocks.extensionsList = [entry];
+    render(<CapabilitiesSection />);
+    const control = screen.getByRole('switch', { name: 'A2UI' });
+    expect(control).not.toBeChecked();
+    fireEvent.click(control);
+    await waitFor(() =>
+      expect(mocks.toggleExtensionDefault).toHaveBeenCalledWith(
+        expect.objectContaining({ toggle: 'toggleOn', extensionConfig: entry })
+      )
+    );
   });
 
   it('gives every default one home, leaving dictionary to its policy-gated row', () => {
@@ -66,7 +85,7 @@ describe('CapabilitiesSection', () => {
       'computercontroller',
       'browser',
       'webdocuments',
-      'autovisualiser',
+      'a2ui',
       'code_execution',
       'todo',
       'memory',
@@ -118,6 +137,7 @@ describe('CapabilitiesSection', () => {
         args: ['server.js'],
         enabled: true,
       },
+      { type: 'builtin', name: 'a2ui', description: '', bundled: true, enabled: true },
       // Settings keeps its own entry, so only Model setup's row is given up.
       { type: 'platform', name: 'settings', description: '', bundled: true, enabled: true },
     ];

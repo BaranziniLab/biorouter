@@ -158,7 +158,7 @@ import {
   attentionNotificationAllowed,
   parseAttentionRequest,
 } from './components/crew/attention/attentionMain';
-import { createCachingCdnFetcher, inlineArtifactCdnAssets } from './utils/artifactCdnAssets';
+import { prepareArtifactHtml } from './utils/offlineArtifact';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
 import {
@@ -10424,19 +10424,6 @@ async function appMain() {
     }
   });
 
-  // Standalone previews are offline. Inline the small, fixed set of libraries
-  // emitted by Auto Visualiser before applying its network-denying CSP. The
-  // asset list, the tag patterns, the substitution and the download cache live
-  // in `utils/artifactCdnAssets.ts` so they can be tested and the Rust side can
-  // assert against them. The cache keeps a library once it has arrived and
-  // forgets a failed or timed-out download, so the next open retries it.
-  const fetchArtifactCdnAsset = createCachingCdnFetcher((url, init) => fetch(url, init));
-
-  const inlineKnownArtifactCdnAssets = (rawHtml: string): Promise<string> =>
-    inlineArtifactCdnAssets(rawHtml, fetchArtifactCdnAsset, (url, error) => {
-      console.warn(`Could not inline artifact CDN asset ${url}:`, error);
-    });
-
   type OpenArtifactPayload = {
     html: string;
     title?: string;
@@ -10464,10 +10451,6 @@ async function appMain() {
       height: finiteDimension(value.height),
       theme: value.theme === 'dark' ? 'dark' : value.theme === 'light' ? 'light' : undefined,
     };
-  };
-
-  const prepareArtifactHtml = async (rawHtml: string): Promise<string> => {
-    return inlineKnownArtifactCdnAssets(rawHtml);
   };
 
   ipcMain.handle('prepare-artifact-html', async (_event, payload: unknown) => {

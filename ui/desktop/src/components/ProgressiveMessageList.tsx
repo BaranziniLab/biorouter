@@ -1,3 +1,4 @@
+import type { Prompt } from '../a2ui/protocol';
 import { withSteerRecoveries, type SteerRecovery } from '../utils/steerRecovery';
 /**
  * ProgressiveMessageList Component
@@ -96,6 +97,8 @@ interface ProgressiveMessageListProps {
     elicitationId: string,
     userData: Record<string, unknown> | null
   ) => Promise<void>;
+  onA2UIPrompt?: Prompt;
+  quoteScope?: string;
   onOpenArtifact: (artifact: ArtifactSource) => void;
   workingDir?: string;
   /**
@@ -140,6 +143,8 @@ export default function ProgressiveMessageList({
   onMessageUpdate,
   onRenderingComplete,
   submitElicitationResponse,
+  onA2UIPrompt,
+  quoteScope,
   onOpenArtifact,
   onRunInTerminal,
   workingDir,
@@ -502,6 +507,8 @@ export default function ProgressiveMessageList({
                 workingDir={workingDir}
                 live={live}
                 liveChat={liveChat}
+                onA2UIPrompt={liveChat ? onA2UIPrompt : undefined}
+                quoteScope={quoteScope}
               />
             )}
           </div>
@@ -520,6 +527,8 @@ export default function ProgressiveMessageList({
     isStreamingMessage,
     onMessageUpdate,
     submitElicitationResponse,
+    onA2UIPrompt,
+    quoteScope,
     onOpenArtifact,
     onRunInTerminal,
     workingDir,

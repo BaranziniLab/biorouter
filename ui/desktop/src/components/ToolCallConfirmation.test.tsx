@@ -175,6 +175,8 @@ describe('ToolCallConfirmation (BR-63)', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
     const allowForSession = screen.getByRole('button', { name: 'Allow for this session' });
     expect(allowForSession).toBeEnabled();
+    expect(allowForSession).toHaveAttribute('data-a2ui-component', 'Button');
+    expect(screen.getByRole('group', { name: 'Tool approval' })).toContainElement(allowForSession);
     expect(screen.queryByRole('button', { name: 'Always allow' })).not.toBeInTheDocument();
     fireEvent.click(allowForSession);
     await waitFor(() =>

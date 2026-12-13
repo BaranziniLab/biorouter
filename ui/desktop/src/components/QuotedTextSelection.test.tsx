@@ -4,13 +4,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { QuotedTextSelection, useTextSelection } from './QuotedTextSelection';
 import { onQuotedText } from '../utils/quotedText';
 
-function Fixture({ text, sourceKey = 'response' }: { text: string; sourceKey?: string }) {
+function Fixture({
+  text,
+  sourceKey = 'response',
+  readOnly = false,
+}: {
+  text: string;
+  sourceKey?: string;
+  readOnly?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const selection = useTextSelection(ref, sourceKey);
   return (
     <QuotedTextSelection
       source={{ sessionId: 'selection-test', title: sourceKey }}
       selection={selection}
+      readOnly={readOnly}
     >
       <section>
         {text ? (
@@ -41,12 +50,40 @@ describe('response selection menu', () => {
     act(selectText);
     fireEvent.contextMenu(screen.getByTestId('source'));
     expect(await screen.findByRole('menuitem', { name: 'Copy' })).toBeInTheDocument();
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Ask about it',
+      'Copy',
+    ]);
+    rerender(<Fixture text="A later streamed token" />);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Ask about it' }));
     expect(receive).toHaveBeenCalledWith({
       source: { sessionId: 'selection-test', title: 'response' },
       text: 'Exact "text"\nsecond line',
     });
     off();
+  });
+  it('retains Copy alone on a read-only transcript', async () => {
+    const copySelectedText = vi.fn(async () => {});
+    vi.stubGlobal('electron', { copySelectedText });
+    try {
+      render(<Fixture text="Visible text" readOnly />);
+      act(selectText);
+      fireEvent.contextMenu(screen.getByTestId('source'));
+      const copy = await screen.findByRole('menuitem', { name: 'Copy' });
+      expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+      fireEvent.click(copy);
+      expect(copySelectedText).toHaveBeenCalledWith('Visible text');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+  it('disables a frozen selection after changing source with the menu open', async () => {
+    const { rerender } = render(<Fixture text="Old" />);
+    act(selectText);
+    fireEvent.contextMenu(screen.getByTestId('source'));
+    const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
+    rerender(<Fixture text="New" sourceKey="next" />);
+    expect(ask).toHaveAttribute('aria-disabled', 'true');
   });
   it('clears the selection when the source changes', () => {
     const { rerender } = render(<Fixture text="Old text" />);

@@ -1,3 +1,4 @@
+import { proseOnly } from '../../a2ui/answerText';
 import type { Message } from '../../api';
 import { getTextContent } from '../../types/message';
 import { fileArtifactPathsFromSuccessfulToolCall, looksLikePreviewableFile } from './artifactUtils';
@@ -88,7 +89,7 @@ function buildIndex(
     // `getTextContent` reads the same field without a guard of its own.
     const contents = message.content ?? [];
     if (message.role === 'assistant' && message.metadata?.userVisible) {
-      const text = contents.length ? getTextContent(message) : '';
+      const text = contents.length ? proseOnly(getTextContent(message)) : '';
       for (const path of referencedFilePaths(text, workingDir)) add(path, index);
       for (const content of contents) {
         if (content.type !== 'toolRequest') continue;

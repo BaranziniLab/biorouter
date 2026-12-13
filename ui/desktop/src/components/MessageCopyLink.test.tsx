@@ -95,6 +95,32 @@ describe('MessageCopyLink', () => {
     expect(mocks.toastError).not.toHaveBeenCalled();
   });
 
+  it('copies rendered answer text without protocol data or local form values', async () => {
+    const user = userEvent.setup();
+    stubClipboard(() => Promise.resolve());
+    const contentRef = { current: document.createElement('div') };
+    const view = document.createElement('div');
+    view.className = 'br-a2ui';
+    const label = document.createElement('p');
+    label.textContent = 'Three observations.';
+    const preview = document.createElement('dl');
+    preview.className = 'br-a2ui-context';
+    preview.textContent = 'Personal notes';
+    const control = document.createElement('textarea');
+    control.textContent = 'Unsent entry';
+    const editor = document.createElement('div');
+    editor.dataset.a2uiEditor = '';
+    editor.textContent = 'Review your question';
+    editor.append(control);
+    view.append(label, preview, editor);
+    contentRef.current.append(view);
+    render(<MessageCopyLink text="Hidden protocol" renderedAnswer contentRef={contentRef} />);
+    await user.click(screen.getByRole('button', { name: transcriptCopy.message.copyMessage }));
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith('Three observations.')
+    );
+  });
+
   it('still counts a successful fallback as a copy', async () => {
     // The rich write is what fails here — jsdom has no `ClipboardItem`, which is
     // the same shape of failure as a browser refusing the `text/html` flavour —

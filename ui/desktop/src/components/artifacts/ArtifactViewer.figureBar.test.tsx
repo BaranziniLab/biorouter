@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
@@ -96,6 +96,51 @@ describe('a figure in the panel', () => {
     expect(meta).toHaveTextContent(new RegExp(`^${word}$`));
     // The bar still names the artifact once, as the tab does.
     expect(within(bar()).getByText('Donut Chart')).toBeInTheDocument();
+  });
+
+  it('zooms the existing sandboxed document and resets both axes without reloading', async () => {
+    const user = userEvent.setup();
+    mount(figure('ui://autovisualiser/donut'));
+    const viewport = await screen.findByRole('region', { name: PREVIEW_COPY.zoomViewport });
+    const frame = viewport.querySelector('iframe')!;
+    const paint = frame.parentElement!;
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-downloads');
+    const controls = within(bar()).getByRole('group', { name: PREVIEW_COPY.zoomControls });
+    const zoomIn = within(controls).getByRole('button', { name: PREVIEW_COPY.zoomIn });
+    zoomIn.focus();
+    await user.keyboard('{Enter}');
+    expect(paint.style.transform).toBe('scale(1.25)');
+    expect(viewport).toHaveClass('overflow-auto');
+    expect(viewport.tabIndex).toBe(0);
+    viewport.scrollLeft = 70;
+    viewport.scrollTop = 30;
+    await user.click(within(controls).getByRole('button', { name: PREVIEW_COPY.resetZoom }));
+    expect(paint.style.transform).toBe('');
+    expect([viewport.scrollLeft, viewport.scrollTop]).toEqual([0, 0]);
+    await user.click(within(controls).getByRole('button', { name: PREVIEW_COPY.zoomOut }));
+    expect(paint.style.transform).toBe('scale(0.75)');
+    expect(viewport.querySelector('iframe')).toBe(frame);
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-downloads');
+  });
+
+  it('keeps the annotation crop in screen coordinates when the figure is enlarged', async () => {
+    mount(figure('ui://autovisualiser/donut'));
+    fireEvent.click(await screen.findByRole('button', { name: PREVIEW_COPY.zoomIn }));
+    const viewport = screen.getByRole('region', { name: PREVIEW_COPY.zoomViewport });
+    viewport.scrollLeft = 50;
+    viewport.scrollTop = 35;
+    fireEvent.click(screen.getByTestId('artifact-annotate'));
+    const overlay = screen.getByTestId('annotation-overlay');
+    expect(viewport).not.toContainElement(overlay);
+    Object.defineProperty(overlay, 'setPointerCapture', { value: vi.fn() });
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 20, clientY: 30, pointerId: 1 });
+    fireEvent.pointerMove(overlay, { clientX: 220, clientY: 150, pointerId: 1 });
+    fireEvent.pointerUp(overlay, { pointerId: 1 });
+    await waitFor(() =>
+      expect(window.electron.captureRegion).toHaveBeenCalledWith(
+        expect.objectContaining({ x: 20, y: 30, width: 200, height: 120, label: 'annotation' })
+      )
+    );
   });
 
   it('puts Send a region in the header as an icon, with no menu of one', async () => {

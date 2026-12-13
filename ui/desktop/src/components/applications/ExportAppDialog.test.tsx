@@ -44,7 +44,7 @@ const app = {
       'knowledge-bases',
       'Knowledge-Bases',
     ],
-    extensions: ['developer', 'spokeagent', 'autovisualiser'],
+    extensions: ['developer', 'spokeagent', 'a2ui', 'autovisualiser', 'autovisualizer'],
     capabilities: {
       data: { sources: [{ name: 'trials', kind: 'knowledge', ids: ['trials-kb'] }] },
       memory: { kb: 'app-memory', shared_kb: 'lab-memory' },
@@ -118,7 +118,7 @@ describe('ExportAppDialog', () => {
     const extensions = screen.getByRole('group', { name: copy.extensions });
     expect(within(extensions).getByRole('checkbox', { name: 'spokeagent' })).toBeChecked();
     expect(screen.queryByRole('checkbox', { name: 'developer' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'autovisualiser' })).toBeNull();
+    expect(within(extensions).getAllByRole('checkbox')).toHaveLength(1);
     expect(screen.getByRole('checkbox', { name: copy.includeBiorouter })).not.toBeChecked();
   });
 

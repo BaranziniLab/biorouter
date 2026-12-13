@@ -137,6 +137,33 @@ describe('a Crew step card in a chat', () => {
     expectNoInput(view.container);
   });
 
+  it('keeps Crew setup tied to the live card and ignores supplied decision fields', () => {
+    withSignInWindow();
+    const message = streamed({
+      ...signIn,
+      component: 'Decision',
+      question: 'Untrusted question',
+      choices: [{ label: 'Untrusted action', value: 'signIn' }],
+    });
+    const view = render(standalone(message));
+    const group = screen.getByRole('group', { name: 'Crew setup' });
+    expect(group).toContainElement(screen.getByTestId('crew-step-card'));
+    const signInLabel = crewSignInStepCopy.signInLabel(signIn.login, signIn.server);
+    expect(screen.getByRole('button', { name: signInLabel })).toHaveAttribute(
+      'data-a2ui-component',
+      'Button'
+    );
+    expect(group).not.toHaveTextContent('Untrusted');
+    expectNoInput(group);
+    expect(screen.queryByTestId('sign-in-window')).toBeNull();
+    expect(mocks.dismissCrewStep).not.toHaveBeenCalled();
+
+    view.rerender(standalone(message, false));
+    expect(screen.queryByRole('group', { name: 'Crew setup' })).toBeNull();
+    expectOnlyTheFixedLine(view.container);
+    expect(mocks.dismissCrewStep).not.toHaveBeenCalled();
+  });
+
   it('draws each step in fixed words with the daemon’s values sanitized', () => {
     const sneaky = render(
       standalone(streamed({ ...signIn, login: 'you\u202E@hpc.example.edu\u200B' }))

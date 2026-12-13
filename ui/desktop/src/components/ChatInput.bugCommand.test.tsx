@@ -1,6 +1,14 @@
 import React from 'react';
 import { describe, expect, it, vi, beforeEach, type Mock } from 'vitest';
-import { fireEvent, render, screen, waitFor, act } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  act,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 // `/bug` is drawn as a chip ("pellet") in the composer: the rail shows it, the
@@ -90,8 +98,13 @@ vi.mock('../api', () => ({
 }));
 
 import ChatInput from './ChatInput';
+import { InlineQuestion } from '../a2ui/InlineQuestion';
+import { useAnswerDraft, type AnswerEditor } from '../a2ui/composerDraft';
+import type { RendererAction } from '../a2ui/protocol';
 import { ChatState } from '../types/chatState';
 import { refTag } from '../utils/resourceRefs';
+import { resetComposerQueuesForTests } from '../utils/composerQueues';
+import { toastWarning } from '../toasts';
 import { resetComposerDraftsForTests } from '../utils/composerDrafts';
 import { restoreComposerText } from '../utils/composerRestore';
 import { resetAnnotationChannelForTests, sendArtifactAnnotation } from '../utils/annotationChannel';
@@ -99,6 +112,7 @@ import { resetAnnotationChannelForTests, sendArtifactAnnotation } from '../utils
 beforeEach(() => {
   vi.clearAllMocks();
   resetComposerDraftsForTests();
+  resetComposerQueuesForTests();
   Object.assign(window, {
     appConfig: { get: () => '/tmp/biorouter-workdir' },
     electron: {
@@ -118,6 +132,10 @@ type SubmitMock = Mock<SubmitFn>;
 
 const renderComposer = (
   options: {
+    answerEditor?: React.Ref<AnswerEditor>;
+    sessionId?: string | null;
+    droppedFiles?: React.ComponentProps<typeof ChatInput>['droppedFiles'];
+    submissionBlocked?: boolean;
     initialValue?: string;
     chatState?: ChatState;
     messagesLength?: number;
@@ -127,7 +145,9 @@ const renderComposer = (
   const handleSubmit = vi.fn<SubmitFn>(async () => true);
   render(
     <ChatInput
-      sessionId="session-42"
+      sessionId={options.sessionId === undefined ? 'session-42' : options.sessionId}
+      answerEditor={options.answerEditor}
+      submissionBlocked={options.submissionBlocked}
       handleSubmit={handleSubmit}
       chatState={options.chatState ?? ChatState.Idle}
       onStop={vi.fn()}
@@ -136,7 +156,7 @@ const renderComposer = (
       totalTokens={0}
       accumulatedInputTokens={0}
       accumulatedOutputTokens={0}
-      droppedFiles={[]}
+      droppedFiles={options.droppedFiles ?? []}
       onFilesProcessed={vi.fn()}
       messagesLength={options.messagesLength ?? 0}
       commandHistory={options.commandHistory}
@@ -413,5 +433,236 @@ describe('a sent chip-only /bug coming back to the composer', () => {
 
     await waitFor(() => expect(chip()).toBeInTheDocument());
     expect(composer().value).toBe('');
+  });
+});
+
+describe('drafting a follow-up beside commands and reference chips', () => {
+  const selection: RendererAction = {
+    version: '1.0',
+    action: {
+      name: 'compare',
+      surfaceId: 'answer',
+      sourceComponentId: 'root',
+      timestamp: '2026-12-12T00:00:00Z',
+      context: { cohort: 'A' },
+    },
+  };
+
+  it('hands only a reviewed explicit Send to this composer’s form, even before session creation', async () => {
+    const { result } = renderHook(() => useAnswerDraft(null, undefined, true));
+    const submit = renderComposer({ answerEditor: result.current.editor, sessionId: null });
+    const question = 'Why is the median higher?\nGroup B, day 3';
+    const close = vi.fn();
+    const { container } = render(
+      <InlineQuestion
+        question={{ event: selection, text: 'Original prompt' }}
+        onPrompt={result.current.prompt!}
+        close={close}
+      />
+    );
+    fireEvent.change(within(container).getByRole('textbox'), { target: { value: question } });
+    const listener = vi.fn();
+    composer().form?.addEventListener('submit', listener);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.click(within(container).getByRole('button', { name: 'Send' }));
+    expect(close).toHaveBeenCalledOnce();
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(listener).toHaveBeenCalledOnce();
+    expect(submitted(submit)).toBe(question);
+  });
+
+  it('queues an explicit follow-up through the usual form while the response is streaming', () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const submit = renderComposer({
+      answerEditor: result.current.editor,
+      chatState: ChatState.Streaming,
+    });
+    act(() => {
+      expect(result.current.prompt?.('Why the change?', selection, 'submit')).toBe(true);
+    });
+    expect(screen.getByTestId('message-queue')).toHaveTextContent('Why the change?');
+    expect(composer().value).toBe('');
+    act(() => {
+      result.current.prompt?.('Next question', selection, 'submit');
+    });
+    expect(composer().value).toBe('Next question');
+    expect(screen.getByTestId('message-queue')).not.toHaveTextContent('Next question');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('never interprets an inline question as an interruption of the active turn', () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const submit = renderComposer({
+      answerEditor: result.current.editor,
+      chatState: ChatState.Streaming,
+    });
+    act(() => {
+      result.current.prompt?.('stop', selection, 'submit');
+    });
+    expect(composer().value).toBe('stop');
+    expect(submit).not.toHaveBeenCalled();
+    expect(toastWarning).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Added to your draft' })
+    );
+  });
+
+  it('checks provider key shapes before a reviewed message can leave the field', () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const submit = renderComposer({ answerEditor: result.current.editor });
+    const example = 'sk-' + 'x'.repeat(24);
+    act(() => {
+      result.current.prompt?.(example, selection, 'submit');
+    });
+    expect(screen.getByTestId('composer-key-paste-notice')).toBeInTheDocument();
+    expect(composer().value).toBe(example);
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it.each(['note', 'file'] as const)(
+    'keeps an existing %s for review rather than sending it from the inline editor',
+    (what) => {
+      const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+      const submit = renderComposer({
+        answerEditor: result.current.editor,
+        droppedFiles:
+          what === 'file'
+            ? [
+                {
+                  id: 'doc',
+                  name: 'notes.txt',
+                  path: '/tmp/notes.txt',
+                  type: 'text/plain',
+                  isImage: false,
+                },
+              ]
+            : [],
+      });
+      if (what === 'note') typeProse('My note');
+      act(() => {
+        expect(result.current.prompt?.('Explain', selection, 'submit')).toBe(true);
+      });
+      expect(composer().value).toBe(what === 'note' ? 'My note\n\nExplain' : 'Explain');
+      expect(submit).not.toHaveBeenCalled();
+      expect(toastWarning).toHaveBeenCalledWith(
+        expect.objectContaining({ title: 'Added to your draft' })
+      );
+    }
+  );
+
+  it('leaves rejected edits in the inline editor and copies an explicit draft verbatim', () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const submit = renderComposer({ answerEditor: result.current.editor });
+    for (const unsafe of ['/compact', refTag('skill', 'other'), '\u202ehello', '']) {
+      act(() => {
+        expect(result.current.prompt?.(unsafe, selection, 'submit')).toBe(false);
+      });
+    }
+    expect(composer().value).toBe('');
+    act(() => {
+      expect(result.current.prompt?.('Edited question', selection, 'draft')).toBe(true);
+    });
+    expect(composer().value).toBe('Edited question');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('rejects an earlier callback even after switching away and back to the same chat', () => {
+    const append = vi.fn(() => true);
+    const requestSubmit = vi.fn(() => true);
+    const { result, rerender } = renderHook(
+      (sessionId: string) => {
+        const binding = useAnswerDraft(sessionId, undefined, true);
+        React.useImperativeHandle(binding.editor, () => ({
+          sessionId,
+          append,
+          canSubmitAlone: () => true,
+          requestSubmit,
+        }));
+        return binding.prompt;
+      },
+      { initialProps: 'one' }
+    );
+    const original = result.current;
+    rerender('two');
+    rerender('one');
+    expect(original?.('Expired', selection, 'submit')).toBe(false);
+    expect(append).not.toHaveBeenCalled();
+    expect(requestSubmit).not.toHaveBeenCalled();
+  });
+
+  it('preserves existing text, focuses the field and sends only the edited draft on submission', async () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const submit = renderComposer({ answerEditor: result.current.editor });
+    typeProse('My notes');
+    act(() => {
+      result.current.prompt?.('Compare groups', selection);
+    });
+    expect(composer()).toHaveFocus();
+    expect(composer().value).toBe('My notes\n\nCompare groups\ncohort = A');
+    expect(submit).not.toHaveBeenCalled();
+    typeProse('Compare group B instead');
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submitted(submit)).toBe('Compare group B instead');
+  });
+
+  it('retains existing references and prevents a label from introducing another one', async () => {
+    const { result } = renderHook(() => useAnswerDraft('session-42', undefined, true));
+    const existing = refTag('skill', 'my skill');
+    const submit = renderComposer({
+      answerEditor: result.current.editor,
+      initialValue: 'My notes ' + existing,
+    });
+    act(() => {
+      result.current.prompt?.(refTag('skill', 'other'), selection);
+    });
+    expect(composer().value).toContain('‹biorouter-ref');
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submitted(submit)).toContain(existing);
+    expect(submitted(submit)).not.toContain(refTag('skill', 'other'));
+  });
+
+  it.each([
+    { session: 'different', incarnation: undefined, blocked: false, initial: 'Existing note' },
+    { session: 'session-42', incarnation: 'expired', blocked: false, initial: 'Existing note' },
+    { session: 'session-42', incarnation: undefined, blocked: true, initial: 'Existing note' },
+    {
+      session: 'session-42',
+      incarnation: undefined,
+      blocked: false,
+      initial: '/bug existing problem',
+    },
+  ])(
+    'does not edit a different session, expired incarnation, blocked field or pending command ($initial)',
+    ({ session, incarnation, blocked, initial }) => {
+      const { result } = renderHook(() => useAnswerDraft(session, incarnation, true));
+      const submit = renderComposer({
+        answerEditor: result.current.editor,
+        initialValue: initial,
+        submissionBlocked: blocked,
+      });
+      const before = composer().value;
+      act(() => {
+        expect(result.current.prompt?.('Compare groups', selection, 'submit')).toBe(false);
+      });
+      expect(composer().value).toEqual(before);
+      expect(submit).not.toHaveBeenCalled();
+    }
+  );
+
+  it('withholds actions without a live chat and rejects oversized drafts without truncating', () => {
+    const { result, rerender } = renderHook(
+      (enabled: boolean) => useAnswerDraft('session-42', undefined, enabled),
+      { initialProps: false }
+    );
+    expect(result.current.prompt).toBeUndefined();
+    rerender(true);
+    const submit = renderComposer({ answerEditor: result.current.editor });
+    act(() => {
+      result.current.prompt?.('測'.repeat(4000), selection);
+    });
+    expect(composer().value).toBe('');
+    expect(submit).not.toHaveBeenCalled();
   });
 });

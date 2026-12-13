@@ -9,12 +9,17 @@ import { copyToClipboard } from '../utils/clipboard';
 interface MessageCopyLinkProps {
   text: string;
   contentRef: React.RefObject<HTMLDivElement | null>;
+  renderedAnswer?: boolean;
 }
 
 /** What the clipboard write is asked to put on the clipboard. */
 type CopyOutcome = 'copied' | 'failed';
 
-export default function MessageCopyLink({ text, contentRef }: MessageCopyLinkProps) {
+export default function MessageCopyLink({
+  text,
+  contentRef,
+  renderedAnswer = false,
+}: MessageCopyLinkProps) {
   // One transient state with two values rather than two booleans that could
   // both be true: the button says exactly one thing at a time.
   const [outcome, markOutcome] = useTransientValue<CopyOutcome>(2000);
@@ -26,6 +31,7 @@ export default function MessageCopyLink({ text, contentRef }: MessageCopyLinkPro
     const host =
       event.currentTarget.closest<HTMLElement>('.br-message-actions-scope') ??
       event.currentTarget.parentElement;
+    let plainText = text;
     try {
       if (contentRef?.current) {
         // Clone the DOM node to avoid innerHTML re-serialization
@@ -35,15 +41,33 @@ export default function MessageCopyLink({ text, contentRef }: MessageCopyLinkPro
         const copyButtons = container.querySelectorAll('button');
         copyButtons.forEach((button) => button.remove());
 
+        // A view's source can contain unshown data. Copy what the answer
+        // says, leaving out the editable controls and local draft previews.
+        if (renderedAnswer) {
+          for (const view of container.querySelectorAll('.br-a2ui')) {
+            view
+              .querySelectorAll(
+                '[data-a2ui-editor],input,textarea,select,.br-a2ui-guide,.br-a2ui-context,.br-a2ui-field,.br-a2ui-check,[aria-hidden="true"],[hidden]'
+              )
+              .forEach((node) => node.remove());
+          }
+          const plain = container.cloneNode(true) as HTMLDivElement;
+          plain
+            .querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,tr,figcaption,div,br')
+            .forEach((block) => block.after('\n'));
+          plain.querySelectorAll('td,th').forEach((cell) => cell.after('\t'));
+          plainText = plain.textContent?.replace(/\n{3,}/g, '\n\n').trim() || text;
+        }
+
         // Create the clipboard data
         const clipboardData = new ClipboardItem({
-          'text/plain': new Blob([text], { type: 'text/plain' }),
+          'text/plain': new Blob([plainText], { type: 'text/plain' }),
           'text/html': new Blob([container.innerHTML], { type: 'text/html' }),
         });
 
         await navigator.clipboard.write([clipboardData]);
       } else {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(plainText);
       }
 
       markOutcome('copied');
@@ -55,7 +79,7 @@ export default function MessageCopyLink({ text, contentRef }: MessageCopyLinkPro
     // Fallback to plain text if the rich copy failed, through the shared path
     // (utils/clipboard.ts): retried after focusing the window, then copied
     // through the document's own selection, which no permission handler gates.
-    if (await copyToClipboard(text, host)) {
+    if (await copyToClipboard(plainText, host)) {
       markOutcome('copied');
       return;
     }

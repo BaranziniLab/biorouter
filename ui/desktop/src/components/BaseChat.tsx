@@ -1,3 +1,5 @@
+import { useAnswerDraft } from '../a2ui/composerDraft';
+import { proseOnly } from '../a2ui/answerText';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useOpenChatForSettings } from '../settings/windowOwners';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -475,7 +477,10 @@ function getToolResultContent(toolResult: Record<string, unknown>): Content[] {
     response.content
       .filter((item) => {
         const annotations = (item as { annotations?: { audience?: string[] } }).annotations;
-        return !annotations?.audience || annotations.audience.includes('user');
+        return (
+          annotations?.audience == null ||
+          (Array.isArray(annotations.audience) && annotations.audience.includes('user'))
+        );
       })
       // The artifact collector below reads resources and tool arguments rather
       // than text blocks, so nothing here shows the frame today. It is stripped
@@ -727,7 +732,7 @@ export function collectArtifactsFromMessages(
   for (const [messageIndex, message] of messages.entries()) {
     if (message.role !== 'assistant' || message.metadata?.userVisible === false) continue;
     if (messageIndex !== streamingTextMessageIndex) {
-      for (const artifact of collectTextArtifacts(getTextContent(message), workingDir)) {
+      for (const artifact of collectTextArtifacts(proseOnly(getTextContent(message)), workingDir)) {
         addArtifact(artifact);
       }
     }
@@ -1882,6 +1887,10 @@ function BaseChatContent({
   // everywhere else (F1, `crewResendHold.test.tsx`).
   const heldMessageUpdate = subagentTabReadOnly ? undefined : heldMessageUpdateAlways;
 
+  const submissionBlocked =
+    pendingContinuation?.ownership === 'foreign' ||
+    pendingContinuation?.ownership === 'settling' ||
+    crewAccess.blocksComposer;
   const canDivergeSession = useMemo(
     () => messages.some((message) => message.role === 'assistant'),
     [messages]
@@ -2707,6 +2716,16 @@ function BaseChatContent({
   // workflow nor Monitors. The same predicate the composer hides `+` with.
   const decisionChat = isDecisionProvider(effectiveModel?.provider ?? session?.provider_name);
 
+  const quoteScope = sessionIncarnation ?? terminalKey;
+  const { editor: answerEditor, prompt: onA2UIPrompt } = useAnswerDraft(
+    sessionId,
+    sessionIncarnation,
+    !subagentTabReadOnly &&
+      !decisionChat &&
+      !submissionBlocked &&
+      (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
+  );
+
   // A figure the chat does not know yet is an empty value, never a stand-in the
   // load then replaces (`summaryFigures`: V2-R5-5, V2-R5-6, and a new chat's
   // first send, V2-R8-2). The to-do list counts as still loading too, so its
@@ -2851,6 +2870,8 @@ function BaseChatContent({
     () => (
       <FolderRequesterContext.Provider value={folderRequester}>
         <ProgressiveMessageList
+          onA2UIPrompt={onA2UIPrompt}
+          quoteScope={quoteScope}
           sessionIncarnation={sessionIncarnation}
           messages={transcriptMessages}
           chat={{ sessionId }}
@@ -2884,6 +2905,8 @@ function BaseChatContent({
     ),
     [
       transcriptMessages,
+      onA2UIPrompt,
+      quoteScope,
       sessionId,
       sessionIncarnation,
       toolCallNotifications,
@@ -3004,6 +3027,8 @@ function BaseChatContent({
         )}
         <PendingChatModelContext.Provider value={pendingChatModelScope}>
           <ChatInput
+            answerEditor={onA2UIPrompt ? answerEditor : undefined}
+            quoteScope={quoteScope}
             sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
             // The chat stream's own copy of the row, which the reply stream keeps
@@ -3021,11 +3046,7 @@ function BaseChatContent({
             setChatState={setChatState}
             onStop={stopStreaming}
             onAbandonContinuation={abandonContinuation}
-            submissionBlocked={
-              pendingContinuation?.ownership === 'foreign' ||
-              pendingContinuation?.ownership === 'settling' ||
-              crewAccess.blocksComposer
-            }
+            submissionBlocked={submissionBlocked}
             onSteer={heldSteer}
             commandHistory={commandHistory}
             initialValue={initialPrompt}
@@ -3515,6 +3536,8 @@ function BaseChatContent({
           {presentedArtifact && artifactPanelEnabled && (
             <ArtifactViewer
               {...artifactPanel.viewerProps}
+              quoteScope={quoteScope}
+              readOnly={!onA2UIPrompt}
               // Chat-only, and the reason the panel's repair listener exists at
               // all: a read-only transcript passes nothing here, so
               // ArtifactViewer never installs the postMessage listener.

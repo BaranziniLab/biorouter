@@ -1,7 +1,11 @@
 import React from 'react';
 import { sendQuotedText, findQuotes } from '../utils/quotedText';
 import { act, cleanup } from '@testing-library/react';
-import { existingChatComposerDraftKey, resetComposerDraftsForTests } from '../utils/composerDrafts';
+import {
+  composerDraftKeyForTab,
+  existingChatComposerDraftKey,
+  resetComposerDraftsForTests,
+} from '../utils/composerDrafts';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -83,7 +87,8 @@ const renderComposer = (
   initialValue: string,
   handleSubmit = vi.fn(),
   draftKey?: string,
-  sessionId = 'session-1'
+  sessionId: string | null = 'session-1',
+  options: { quoteScope?: string; chatState?: ChatState; submissionBlocked?: boolean } = {}
 ) => {
   render(
     <ChatInput
@@ -91,6 +96,7 @@ const renderComposer = (
       draftKey={draftKey}
       handleSubmit={handleSubmit}
       chatState={ChatState.Idle}
+      {...options}
       onStop={vi.fn()}
       initialValue={initialValue}
       setView={vi.fn()}
@@ -281,6 +287,55 @@ describe('the composer degrades a tag it cannot read', () => {
 });
 
 describe('selected quotation in a composer', () => {
+  it('attaches to a fresh tab without a session and preserves source through the first send', async () => {
+    const source = {
+      sessionId: '',
+      scope: 'fresh-tab',
+      title: 'Notes',
+      locator: '/tmp/notes.txt',
+      revision: 'r7',
+    };
+    const submit = renderComposer('Question', vi.fn(), composerDraftKeyForTab('fresh-tab'), null, {
+      quoteScope: source.scope,
+    });
+    await waitFor(() => expect(composer().value).toBe('Question'));
+    act(() => sendQuotedText({ source, text: 'Exact passage' }));
+    expect(screen.getByTestId('quoted-text-chip')).toHaveTextContent('Exact passage');
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalled());
+    expect(findQuotes(submittedText(submit))[0]).toMatchObject({
+      value: 'Exact passage',
+      sourceLocator: source.locator,
+      sourceRevision: source.revision,
+    });
+    expect(submittedText(submit)).not.toContain(source.scope);
+  });
+  it('keeps the selected text in the streaming tab draft until the user sends', async () => {
+    const key = existingChatComposerDraftKey('tab', 'session-1');
+    const source = { sessionId: 'session-1', scope: 'incarnation', title: 'Response' };
+    const submit = renderComposer('Draft', vi.fn(), key, source.sessionId, {
+      quoteScope: source.scope,
+      chatState: ChatState.Streaming,
+    });
+    await waitFor(() => expect(composer().value).toBe('Draft'));
+    act(() => sendQuotedText({ source, text: 'Selected passage' }));
+    expect(submit).not.toHaveBeenCalled();
+    cleanup();
+    renderComposer('', vi.fn(), key, source.sessionId, { quoteScope: source.scope });
+    expect(composer().value).toBe('Draft');
+    expect(screen.getByTestId('quoted-text-chip')).toHaveTextContent('Selected passage');
+  });
+  it('leaves a blocked composer untouched', () => {
+    const submit = renderComposer('Keep', vi.fn(), undefined, 'session-1', {
+      submissionBlocked: true,
+    });
+    expect(() =>
+      sendQuotedText({ source: { sessionId: 'session-1', title: 'Answer' }, text: 'private' })
+    ).toThrow('composer is ready');
+    expect(screen.queryByTestId('quoted-text-chip')).toBeNull();
+    expect(submit).not.toHaveBeenCalled();
+  });
   it('preserves the draft and references and never autosends', async () => {
     const submit = renderComposer(`Question ${refTag('skill', 'research')}`);
     await waitFor(() => expect(composer().value).toBe('Question'));

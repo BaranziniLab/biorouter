@@ -38,7 +38,11 @@ export function previewSelectionFromMessage(
     !event.source ||
     !Array.from(
       root.querySelectorAll<HTMLIFrameElement>('iframe[name="biorouter-artifact-preview"]')
-    ).some((frame) => frame.contentWindow === event.source)
+    ).some(
+      (frame) =>
+        frame.contentWindow === event.source &&
+        !frame.closest('[inert],[data-preview-layer="outgoing"],[data-preview-open="false"]')
+    )
   )
     return null;
   const data = event.data;

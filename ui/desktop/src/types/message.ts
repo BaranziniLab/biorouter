@@ -115,6 +115,26 @@ export function getToolResponses(message: Message): (ToolResponse & { type: 'too
   );
 }
 
+/** A provider can reuse a call id later. Once it does, subsequent replies
+ * belong to that request, even if the original request was never answered. */
+export function getToolResponsesMap(
+  messages: Message[],
+  messageIndex: number,
+  toolRequests: ToolRequestMessageContent[]
+) {
+  const responses = new Map<string, ToolResponseMessageContent>();
+  if (messageIndex < 0 || !toolRequests.length) return responses;
+  const ids = new Set(toolRequests.map((request) => request.id));
+  for (let i = messageIndex + 1; i < messages.length && ids.size; i++) {
+    for (const content of messages[i].content) {
+      if (content.type === 'toolRequest') ids.delete(content.id);
+      if (content.type === 'toolResponse' && ids.has(content.id))
+        responses.set(content.id, content);
+    }
+  }
+  return responses;
+}
+
 export function getToolConfirmationContent(
   message: Message
 ): (ActionRequired & { type: 'actionRequired' }) | undefined {

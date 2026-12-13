@@ -33,10 +33,10 @@
     "bundled": true
   },
   {
-    "id": "autovisualiser",
-    "name": "autovisualiser",
-    "display_name": "Auto Visualiser",
-    "description": "Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.",
+    "id": "a2ui",
+    "name": "a2ui",
+    "display_name": "A2UI",
+    "description": "Show interactive answers, scientific charts, and figures in chat.",
     "enabled": true,
     "type": "builtin",
     "env_keys": [],
