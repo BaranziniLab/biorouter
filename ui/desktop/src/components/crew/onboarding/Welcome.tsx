@@ -11,25 +11,34 @@ export function Welcome() {
   return (
     <SetupScreen>
       <EmptyState
+        compact
+        className="crew-onboard-welcome"
         icon={Users}
         title={welcomeCopy.title}
         description={welcomeCopy.body}
         actions={
-          <div className="flex flex-col items-center gap-2">
-            <Button type="button" onClick={() => openDialog({ kind: 'join' })}>
-              {welcomeCopy.join}
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => openDialog({ kind: 'host' })}>
-              {welcomeCopy.host}
-            </Button>
+          <>
+            <div className="crew-onboard-workspace-choices">
+              <Button type="button" onClick={() => openDialog({ kind: 'join' })}>
+                {welcomeCopy.join}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => openDialog({ kind: 'host' })}
+              >
+                {welcomeCopy.host}
+              </Button>
+            </div>
             <Button
               type="button"
               variant="link"
+              className="crew-onboard-open-server"
               onClick={() => openDialog({ kind: 'open-workspace' })}
             >
               {welcomeCopy.open}
             </Button>
-          </div>
+          </>
         }
       />
     </SetupScreen>

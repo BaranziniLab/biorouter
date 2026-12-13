@@ -36,6 +36,68 @@
   font-weight: var(--text-subheading--font-weight);
 }
 
+.crew-onboard-screen:has(> .crew-onboard-welcome) {
+  justify-content: safe center;
+}
+
+.crew-onboard-welcome {
+  flex: none;
+}
+
+.crew-onboard-welcome > :first-child {
+  margin-bottom: 16px;
+}
+
+.crew-onboard-welcome > :first-child > [aria-hidden='true'] {
+  width: var(--shape-icon-lg, 20px);
+  height: var(--shape-icon-lg, 20px);
+}
+
+.crew-onboard-welcome > :nth-child(2) {
+  font-variant-numeric: lining-nums;
+}
+
+/* The server link keeps its own line. The two workspace choices wrap only
+   when their labels no longer fit together at the viewer's text size. */
+.crew-onboard-welcome > :last-child {
+  width: 100%;
+}
+
+.crew-onboard-workspace-choices {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crew-onboard-welcome [data-slot='button'] {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-md);
+  padding-block: calc((var(--control-md) - var(--text-label--line-height)) / 2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.crew-onboard-welcome .crew-onboard-open-server {
+  padding-inline: 4px;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+
+@media (forced-colors: none) {
+  .crew-onboard-screen .crew-onboard-welcome .crew-onboard-open-server[data-slot='button'] {
+    color: var(--text-default);
+    text-decoration-color: color-mix(in oklab, var(--text-default) 35%, transparent);
+  }
+
+  .crew-onboard-welcome .crew-onboard-open-server[data-slot='button']:is(:hover, :focus-visible) {
+    text-decoration-color: currentColor;
+  }
+}
+
 /* A card that grows while it is read (the join states: "Having trouble
    joining?" opens under the code) sits at the top of the column, so it
    grows downward and the code stays under the pointer (Q3-48). Centred, it
