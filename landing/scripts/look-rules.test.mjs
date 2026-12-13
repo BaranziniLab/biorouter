@@ -27,7 +27,7 @@ const read = (f) => readFileSync(join(landing, f), 'utf8');
 
 /** Every rule as { selector, body }, with comments removed and @media flattened. */
 function rules(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const out = [];
   for (const m of bare.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     out.push({ selector: m[1].trim().replace(/\s+/g, ' '), body: m[2] });
@@ -130,7 +130,7 @@ const ratio = (a, b) => { const [hi, lo] = [luminance(a), luminance(b)].sort((x,
 
 /** The colour scheme violations of site.css: a missing dark block, a token it forgets, a pair below AA. */
 export function schemeViolations(css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   const found = [];
   const lightBody = bare.match(/:root\s*\{([^{}]*)\}/);
   const darkBody = bare.match(DARK_BLOCK);
@@ -212,7 +212,7 @@ export const paintsLiteral = (value) => {
 
 /** The literal colour violations of one stylesheet. */
 export function literalColourViolations(file, css) {
-  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const bare = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@import\s+[^;]+;/g, '');
   // Where each dark block starts and ends, by counting braces from its opening one.
   const dark = [];
   for (const m of bare.matchAll(DARK_MEDIA)) {
@@ -337,6 +337,9 @@ export function violations(files) {
           found.push(`${at}: art text is 12, 13 or 14px`);
         }
         if (prop === 'font-weight' && !['400', '700'].includes(value)) {
+          if (file === 'site.css' && value === '500' && selector.endsWith(') h3') &&
+              all.some(([p, v]) => p === 'font-family' && v === 'var(--heading)') &&
+              all.some(([p, v]) => p === 'font-size' && v === 'var(--fs-card)')) continue;
           // Inter 600 sets the wordmark and nothing else.
           if (!(value === '600' && /--brand-font/.test(body))) found.push(`${at}: weights are 400, and 700 for strong`);
         }
@@ -373,11 +376,27 @@ test('the site stylesheets keep the look rules', () => {
   assert.deepEqual(violations(real()), []);
 });
 
+test('Field declares only local, licensed, variable text faces', () => {
+  const records = rules(read('assets/fonts/Field.css'));
+  const names = new Set();
+  for (const { selector, body } of records) {
+    assert.equal(selector, '@font-face');
+    const face = Object.fromEntries(decls(body));
+    const family = face['font-family'];
+    names.add(family);
+    assert.equal(face['font-display'], 'swap');
+    assert.equal(face['font-weight'], family === "'JetBrains Mono'" ? '400 600' : '400 700');
+    assert.match(face.src, /^url\(\.\/files\/[a-z0-9-]+\.woff2\) format\('woff2'\)$/);
+    assert.match(face['unicode-range'], /^U\+/);
+  }
+  assert.deepEqual(names, new Set(["'Schibsted Grotesk'", "'Source Serif 4'", "'JetBrains Mono'"]));
+});
+
 // Mutants: each edit must produce at least one violation.
 const mutants = {
   'a page text size off the scale': ['home.css', (s) => s + '\n.x { font-size: 15px; }'],
   'a page text size in em': ['docs.css', (s) => s + '\n.x { font-size: 0.86em; }'],
-  'a weight Arial cannot draw': ['about.css', (s) => s + '\n.x { font-weight: 500; }'],
+  'a non-heading in medium weight': ['about.css', (s) => s + '\n.x { font-weight: 500; }'],
   'a heading in 600 outside the wordmark': ['site.css', (s) => s + '\n.x { font-weight: 600; }'],
   'tracking written by hand': ['site.css', (s) => s + '\n.x { letter-spacing: -0.05em; }'],
   'a caps label': ['baam.css', (s) => s + '\n.x { text-transform: uppercase; }'],

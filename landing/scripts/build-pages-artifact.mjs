@@ -60,7 +60,23 @@ const VIDEOS = [
   'biorouter-release-v1.86.0', 'biorouter-release-v1.86.1', 'biorouter-release-v1.87.0',
 ];
 
+const FIELD_FONTS = [
+  'assets/fonts/Field.css',
+  ...['schibsted-grotesk', 'source-serif-4', 'jetbrains-mono'].flatMap((family) => {
+    const axis = family === 'source-serif-4' ? 'standard' : 'wght';
+    const subsets = ['latin', 'latin-ext'];
+    if (family !== 'schibsted-grotesk') subsets.push('cyrillic', 'cyrillic-ext', 'greek', 'vietnamese');
+    return [
+      `assets/fonts/licenses/${family}/LICENSE`,
+      `assets/fonts/licenses/${family}/OFL.txt`,
+      ...subsets.flatMap((subset) => ['normal', 'italic'].map((style) =>
+        `assets/fonts/files/${family}-${subset}-${axis}-${style}.woff2`)),
+    ];
+  }),
+];
+
 export const KEEP = [
+  ...FIELD_FONTS,
   ...PAGE_FILES,
   // Stylesheets and scripts the pages load.
   'site.css', 'home.css', 'download.css', 'about.css', 'docs.css', 'baam.css', 'guides.css',
@@ -95,6 +111,7 @@ export const WHEN_PRESENT = ['provider-catalogs/baseten.json'];
 
 // Files a deploy must never go without. A list that loses one fails.
 export const REQUIRED = [
+  ...FIELD_FONTS,
   ...PAGE_FILES,
   'robots.txt', 'llms.txt', 'sitemap.xml', 'registry.json', 'credits.json', 'CNAME',
   'assets/og/biorouter-card.png',
