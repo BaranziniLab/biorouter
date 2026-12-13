@@ -686,7 +686,7 @@ mod tests {
         let model_config_json =
             r#"{"model_name":"gpt-5.5-2026-04-24","toolshim":false,"context_limit":1050000}"#;
         sm.storage()
-            .bind_provider_if_allowed(&session.id, "versa_azure", model_config_json, true)
+            .bind_provider_if_allowed(&session.id, "versa_azure", model_config_json, true, None)
             .await
             .unwrap();
         sm.update(&session.id)
@@ -746,6 +746,7 @@ mod tests {
                 "versa_azure",
                 r#"{"model_name":"gpt-5.5-2026-04-24","toolshim":false}"#,
                 true,
+                None,
             )
             .await
             .unwrap();
@@ -767,6 +768,7 @@ mod tests {
                 "versa_azure",
                 r#"{"model_name":"gpt-5.2-2025-12-11","toolshim":false}"#,
                 true,
+                None,
             )
             .await
             .unwrap();

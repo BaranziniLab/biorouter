@@ -2826,6 +2826,7 @@ async fn create_subagent_session_under(
                 &provider_name,
                 &model_config_json,
                 provider.tier().is_private(),
+                None,
             )
             .await
             .map_err(|e| internal(&e))?;

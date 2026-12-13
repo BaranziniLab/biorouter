@@ -394,6 +394,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fixed_provider_resume_rejects_a_new_key_under_the_same_profile() {
+        use crate::agents::{Agent, AgentConfig};
+        use crate::config::{permission::PermissionManager, BioRouterMode};
+        use crate::providers::api_client::{ApiClient, AuthMethod};
+        use crate::providers::openai::OpenAiProvider;
+        use crate::session::{session_manager::FixedProviderHost, SessionManager, SessionType};
+        let profile = ProviderProfile {
+            provider: "openai".into(),
+            alias: "lab".into(),
+            id: Uuid::new_v4(),
+            settings: BTreeMap::new(),
+            configured_secrets: BTreeSet::new(),
+        };
+        let build = |key: &str| {
+            let client = ApiClient::new(
+                "http://127.0.0.1:1".into(),
+                AuthMethod::BearerToken(key.into()),
+            )
+            .unwrap();
+            let inner = Arc::new(OpenAiProvider::new(
+                client,
+                ModelConfig::new_or_fail("gpt-4.1"),
+            ));
+            FixedProviderHost::new(Arc::new(ProfiledProvider::new(inner, &profile, "OpenAI")))
+        };
+        let original = build("first-key");
+        let replacement = build("other-key");
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(SessionManager::new(dir.path().into()));
+        let agent = Agent::with_config(AgentConfig::new(
+            manager.clone(),
+            Arc::new(PermissionManager::new(dir.path().into())),
+            None,
+            BioRouterMode::Auto,
+        ));
+        let chat = manager
+            .create_session(dir.path().into(), "fixed".into(), SessionType::User)
+            .await
+            .unwrap();
+        let incarnation = manager
+            .session_incarnation(&chat.id)
+            .await
+            .unwrap()
+            .unwrap();
+        agent
+            .bind_fixed_provider(&original, &chat, incarnation)
+            .await
+            .unwrap();
+        let saved = manager
+            .session_for_fixed_provider(&chat.id, incarnation, false, &original)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved
+            .matches_provider(replacement.instance.as_ref())
+            .unwrap());
+        assert!(manager
+            .session_for_fixed_provider(&chat.id, incarnation, false, &replacement)
+            .await
+            .unwrap()
+            .is_none());
+    }
+
+    #[tokio::test]
     async fn profiled_errors_name_the_account() {
         let profile = ProviderProfile {
             provider: "claude_code".to_string(),

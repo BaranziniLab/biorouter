@@ -2,15 +2,19 @@ biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
 use biorouter::config::BioRouterMode;
 use biorouter::model::ModelConfig;
+use biorouter::privacy::SessionClassification;
 use biorouter::providers::api_client::{ApiClient, AuthMethod};
 use biorouter::providers::openai::OpenAiProvider;
+use biorouter::session::{SessionManager, SessionType};
 use biorouter_acp::server::{serve, serve_ws, BioRouterAcpAgent, BioRouterAcpConfig};
+use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{
     AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf,
 };
+use tokio_tungstenite::tungstenite::Message;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 struct Client {
@@ -23,12 +27,22 @@ struct Client {
 impl Client {
     async fn agent(trusted: bool) -> (tempfile::TempDir, Arc<BioRouterAcpAgent>) {
         let dir = tempfile::tempdir().unwrap();
-        let api = ApiClient::new(
-            "http://127.0.0.1:1".to_owned(),
-            AuthMethod::BearerToken("unused".into()),
-        )
-        .unwrap();
-        let agent = BioRouterAcpAgent::with_config(BioRouterAcpConfig {
+        let agent = Self::configured_agent(&dir, "http://127.0.0.1:1", "unused").await;
+        let agent = if trusted {
+            agent
+        } else {
+            agent.deny_stdio_mcp()
+        };
+        (dir, Arc::new(agent))
+    }
+
+    async fn configured_agent(
+        dir: &tempfile::TempDir,
+        endpoint: &str,
+        key: &str,
+    ) -> BioRouterAcpAgent {
+        let api = ApiClient::new(endpoint.to_owned(), AuthMethod::BearerToken(key.into())).unwrap();
+        BioRouterAcpAgent::with_config(BioRouterAcpConfig {
             provider: Arc::new(OpenAiProvider::new(
                 api,
                 ModelConfig::new("gpt-5-nano").unwrap(),
@@ -41,17 +55,15 @@ impl Client {
             extensions: vec![],
         })
         .await
-        .unwrap();
-        let agent = if trusted {
-            agent
-        } else {
-            agent.deny_stdio_mcp()
-        };
-        (dir, Arc::new(agent))
+        .unwrap()
     }
 
     async fn connect(trusted: bool) -> Self {
         let (dir, agent) = Self::agent(trusted).await;
+        Self::connect_to(dir, agent)
+    }
+
+    fn connect_to(dir: tempfile::TempDir, agent: Arc<BioRouterAcpAgent>) -> Self {
         let (client, server) = tokio::io::duplex(65536);
         let (read, write) = tokio::io::split(server);
         let server = tokio::spawn(serve(agent, read.compat(), write.compat_write()));
@@ -298,11 +310,12 @@ async fn stdin_eof_drains_pipelined_replies_including_a_spawned_request() {
     client.wait_for_exit().await;
 }
 
-#[tokio::test]
-async fn websocket_close_releases_the_handler() {
-    use futures::StreamExt;
-    use tokio_tungstenite::tungstenite::Message;
-    let (_dir, agent) = Client::agent(false).await;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn websocket(
+    agent: Arc<BioRouterAcpAgent>,
+) -> (Socket, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -310,10 +323,256 @@ async fn websocket_close_releases_the_handler() {
         let ws = tokio_tungstenite::accept_async(stream).await.unwrap();
         serve_ws(agent, ws).await
     });
-    tokio::time::timeout(Duration::from_secs(5), async {
-        let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+    let (socket, _) = tokio_tungstenite::connect_async(format!("ws://{addr}"))
+        .await
+        .unwrap();
+    (socket, server)
+}
+
+async fn ws_request(socket: &mut Socket, id: usize, method: &str, params: Value) -> Value {
+    let request = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
+    socket
+        .send(Message::text(request.to_string()))
+        .await
+        .unwrap();
+    let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
+        .await
+        .expect("WebSocket reply timed out")
+        .unwrap()
+        .unwrap();
+    let reply: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+    assert_eq!(
+        reply["id"], id,
+        "unexpected session update or reply: {reply}"
+    );
+    reply
+}
+
+#[tokio::test]
+async fn websocket_cannot_claim_an_unbound_history() {
+    let (dir, agent) = Client::agent(true).await;
+    let manager = SessionManager::new(dir.path().into());
+    let chat = manager
+        .create_session(dir.path().into(), "Imported".into(), SessionType::User)
+        .await
+        .unwrap();
+    manager
+        .add_message(
+            &chat.id,
+            &biorouter::conversation::message::Message::user().with_text("saved history"),
+        )
+        .await
+        .unwrap();
+    let (mut socket, _server) = websocket(agent).await;
+    let init = ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+    assert_eq!(init["result"]["protocolVersion"], 1);
+    let reply = ws_request(
+        &mut socket,
+        2,
+        "session/load",
+        json!({"sessionId":chat.id, "cwd":dir.path(), "mcpServers":[]}),
+    )
+    .await;
+    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert!(!reply.to_string().contains("saved history"));
+    let saved = manager.get_session(&chat.id, true).await.unwrap();
+    assert!(saved.provider_name.is_none() && saved.model_config.is_none());
+    assert_eq!(saved.message_count, 1);
+    socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn websocket_load_preserves_the_saved_provider() {
+    let (dir, agent) = Client::agent(true).await;
+    let manager = SessionManager::new(dir.path().into());
+    let create = || manager.create_session(dir.path().into(), "Chat".into(), SessionType::User);
+    let (mut socket, _server) = websocket(agent).await;
+    let init = ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+    assert_eq!(init["result"]["protocolVersion"], 1);
+    let load = |id: &str| json!({"sessionId":id, "cwd":dir.path(), "mcpServers":[]});
+    let default = ModelConfig::new("gpt-5-nano").unwrap();
+    let mut different_settings = default.clone();
+    different_settings.request_params = Some([("account".into(), json!("other-account"))].into());
+    for (name, model) in [
+        ("openai", Some(ModelConfig::new("gpt-4.1").unwrap())),
+        ("other-provider", Some(default.clone())),
+        ("openai", Some(different_settings)),
+        ("openai", None),
+    ] {
+        let chat = create().await.unwrap();
+        if model.is_some() {
+            let first = ws_request(&mut socket, 6, "session/load", load(&chat.id)).await;
+            assert!(first["result"].is_object(), "{first}");
+        }
+        let mut update = manager.update(&chat.id).provider_name(name);
+        if let Some(config) = model.clone() {
+            update = update.model_config(config);
+        }
+        update.apply().await.unwrap();
+        manager
+            .add_message(
+                &chat.id,
+                &biorouter::conversation::message::Message::user().with_text("history"),
+            )
             .await
             .unwrap();
+        let denied = ws_request(&mut socket, 2, "session/load", load(&chat.id)).await;
+        let saved = manager.get_session(&chat.id, false).await.unwrap();
+        assert_eq!(saved.provider_name.as_deref(), Some(name));
+        assert_eq!(json!(saved.model_config), json!(model));
+        assert_eq!(denied["error"]["code"], -32602, "{denied}");
+        assert!(!denied.to_string().contains("other-account"));
+        assert!(!denied.to_string().contains(name));
+    }
+
+    let chat = create().await.unwrap();
+    for id in [3, 4] {
+        let opened = ws_request(&mut socket, id, "session/load", load(&chat.id)).await;
+        assert!(opened["result"].is_object(), "{opened}");
+        assert!(opened["result"].get("configOptions").is_none());
+        let saved = manager.get_session(&chat.id, false).await.unwrap();
+        assert_eq!(saved.provider_name.as_deref(), Some("openai"));
+        assert_eq!(json!(saved.model_config), json!(default));
+    }
+    manager
+        .update(&chat.id)
+        .raise_privacy(SessionClassification::Private, "test")
+        .apply()
+        .await
+        .unwrap();
+    let private = ws_request(&mut socket, 5, "session/load", load(&chat.id)).await;
+    assert!(private["error"].is_object(), "{private}");
+    socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn websocket_registry_resumes_require_the_original_server() {
+    let (dir, agent) = Client::agent(true).await;
+    let (mut first, _server) = websocket(agent.clone()).await;
+    ws_request(&mut first, 1, "initialize", json!({"protocolVersion":1})).await;
+    let chat = ws_request(
+        &mut first,
+        2,
+        "session/new",
+        json!({"cwd":dir.path(),"mcpServers":[]}),
+    )
+    .await;
+    let id = chat["result"]["sessionId"].as_str().unwrap();
+    first.close(None).await.unwrap();
+
+    let params = json!({"sessionId":id, "cwd":dir.path(), "mcpServers":[]});
+    for (endpoint, key) in [
+        ("http://127.0.0.1:2", "unused"),
+        ("http://127.0.0.1:1", "changed-key"),
+        ("http://127.0.0.1:1", "unused"),
+    ] {
+        let other = Client::configured_agent(&dir, endpoint, key).await;
+        let (mut socket, _server) = websocket(Arc::new(other)).await;
+        ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+        let denied = ws_request(&mut socket, 2, "session/load", params.clone()).await;
+        assert_eq!(denied["error"]["code"], -32602, "{denied}");
+        assert!(!denied.to_string().contains(key));
+        assert!(!denied.to_string().contains(endpoint));
+        socket.close(None).await.unwrap();
+    }
+    let (mut socket, _server) = websocket(agent).await;
+    ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+    let resumed = ws_request(&mut socket, 2, "session/load", params).await;
+    assert!(resumed["result"].is_object(), "{resumed}");
+    socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn websocket_loses_access_after_stdio_rebinds_the_same_model_to_another_key() {
+    let (dir, agent) = Client::agent(true).await;
+    let (mut socket, _server) = websocket(agent).await;
+    ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+    let chat = ws_request(
+        &mut socket,
+        2,
+        "session/new",
+        json!({"cwd":dir.path(),"mcpServers":[]}),
+    )
+    .await;
+    let id = chat["result"]["sessionId"].as_str().unwrap();
+    let params = json!({"sessionId":id, "cwd":dir.path(), "mcpServers":[]});
+    let replacement = Client::configured_agent(&dir, "http://127.0.0.1:1", "replacement-key").await;
+    let mut stdio = Client::connect_to(dir, Arc::new(replacement));
+    stdio
+        .request(json!(1), "initialize", json!({"protocolVersion":1}))
+        .await;
+    let rebound = stdio
+        .request(json!(2), "session/load", params.clone())
+        .await;
+    assert_eq!(
+        rebound["result"]["configOptions"][0]["currentValue"],
+        "gpt-5-nano"
+    );
+
+    let denied = ws_request(&mut socket, 3, "session/load", params).await;
+    assert_eq!(denied["error"]["code"], -32602, "{denied}");
+    let denied = ws_request(
+        &mut socket,
+        4,
+        "session/prompt",
+        json!({
+            "sessionId":id, "prompt":[{"type":"text", "text":"hello"}]
+        }),
+    )
+    .await;
+    assert!(denied["error"].is_object(), "{denied}");
+    socket.close(None).await.unwrap();
+    stdio.close().await;
+}
+
+#[tokio::test]
+async fn websocket_refuses_a_turn_after_a_saved_binding_changes() {
+    let (dir, agent) = Client::agent(true).await;
+    let manager = SessionManager::new(dir.path().into());
+    let (mut socket, _server) = websocket(agent).await;
+    ws_request(&mut socket, 1, "initialize", json!({"protocolVersion":1})).await;
+    let chat = ws_request(
+        &mut socket,
+        2,
+        "session/new",
+        json!({"cwd":dir.path(),"mcpServers":[]}),
+    )
+    .await;
+    let id = chat["result"]["sessionId"].as_str().unwrap();
+    let mut changed = ModelConfig::new("gpt-5-nano").unwrap();
+    changed.request_params = Some([("account".into(), json!("other-account"))].into());
+    manager
+        .update(id)
+        .model_config(changed.clone())
+        .apply()
+        .await
+        .unwrap();
+
+    let denied = ws_request(
+        &mut socket,
+        3,
+        "session/prompt",
+        json!({
+            "sessionId":id, "prompt":[{"type":"text", "text":"hello"}]
+        }),
+    )
+    .await;
+    assert!(denied["error"]["data"]
+        .as_str()
+        .unwrap()
+        .contains("provider configuration changed"));
+    assert!(!denied.to_string().contains("other-account"));
+    let saved = manager.get_session(id, false).await.unwrap();
+    assert_eq!(json!(saved.model_config), json!(changed));
+    assert_eq!(saved.message_count, 0);
+    socket.close(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn websocket_close_releases_the_handler() {
+    let (_dir, agent) = Client::agent(false).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut socket, server) = websocket(agent).await;
         socket.close(None).await.unwrap();
         assert!(matches!(socket.next().await, Some(Ok(Message::Close(_)))));
         server.await.unwrap().unwrap();
