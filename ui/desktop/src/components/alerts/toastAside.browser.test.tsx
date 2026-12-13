@@ -20,7 +20,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
+import postcss from 'postcss';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { fontScale } from '../../../vite-plugins/fontScale.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../../styles');
@@ -43,7 +45,12 @@ import { recordExtensionLoadResults } from '../../utils/extensionLoadFailures';
 import { TOAST_SURFACE_CLASS_NAME } from './NotificationSurface';
 import { watchToastClearance } from './toastClearance';
 
-recordExtensionLoadResults([{ name: 'bioroffice', success: false, error: ${JSON.stringify(ERROR)} }]);
+const long = document.documentElement.hasAttribute('data-long-name');
+recordExtensionLoadResults([{
+  name: long ? 'clinical_research_data_warehouse_'.repeat(6) + 'connector' : 'bioroffice',
+  success: false,
+  error: ${JSON.stringify(ERROR)}.repeat(long ? 3 : 1),
+}]);
 
 function Harness() {
   React.useEffect(() => watchToastClearance(), []);
@@ -164,16 +171,18 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
       readFileSync(resolve(here, '../library/library.css'), 'utf8') +
       '\n' +
       readFileSync(resolve(here, '../extensions/extension-notice.css'), 'utf8');
+    css = (await postcss([fontScale()]).process(css, { from: undefined })).css;
   }, 180_000);
 
   afterAll(async () => {
     await browser?.close();
   }, 120_000);
 
-  async function open(width: number): Promise<Page> {
+  async function open(width: number, largeLongName = false): Promise<Page> {
     const page = await browser!.newPage({ viewport: { width, height: 900 } });
+    const appearance = largeLongName ? ' data-long-name style="--app-font-scale: 1.15"' : '';
     await page.setContent(
-      `<!doctype html><html class="light"><head><style>${css}</style></head>` +
+      `<!doctype html><html class="light"${appearance}><head><style>${css}</style></head>` +
         `<body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
     );
     await page.addScriptTag({ content: script });
@@ -389,6 +398,65 @@ describe('a toast in the corner leaves the actions of the page under it reachabl
       await settle(page, 300);
       expect(await box(page, NOTICE)).toEqual(before);
       expect(await box(page, '#first-row')).toEqual(row);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('keeps recovery actions above Show more with a wrapping name and Large text at 721px', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await open(721, true);
+    try {
+      await settle(page);
+      const before = await box(page, NOTICE);
+      const title = page.locator(`${NOTICE} .br-ext-notice-name`);
+      expect(await title.evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBeCloseTo(
+        14 * 1.15,
+        1
+      );
+      await call(page, '__toast');
+      await page.waitForSelector(TOAST);
+      await settle(page, 300);
+      const clamp = page.locator(`${NOTICE} .biorouter-note-clamp`);
+      const buttons = page.locator(`${NOTICE} [data-toast-aside] button`);
+      const more = page.getByRole('button', { name: 'Show more', exact: true });
+      const toast = await box(page, TOAST);
+      const folded = await box(page, NOTICE);
+      const preview = await clamp.evaluate((el) => {
+        const { top, bottom } = el.getBoundingClientRect();
+        const fade = parseFloat(getComputedStyle(el, '::after').height);
+        return { top, fadeTop: bottom - fade };
+      });
+      const all = await actions(page);
+      const recovery = all.filter((a) => a.trailing);
+      expect(recovery.map((a) => a.name)).toEqual(['Ask Biorouter', 'Copy error', 'Dismiss']);
+      // Exercise a title tall enough to have hidden the controls under the old fixed clamp.
+      expect(recovery[0].bottom - preview.top).toBeGreaterThan(132);
+      expect(await more.getAttribute('aria-expanded')).toBe('false');
+      for (const action of all) {
+        expect(action.reachable, `${action.name} hit ${action.hit}`).toBe(true);
+        expect(overlaps(action, toast), action.name).toBe(false);
+        if (action.trailing) expect(action.bottom).toBeLessThanOrEqual(preview.fadeTop);
+      }
+      for (let i = 0; i < recovery.length; i++) {
+        await page.keyboard.press('Tab');
+        expect(await buttons.nth(i).evaluate((el) => el === document.activeElement)).toBe(true);
+        expect(await more.getAttribute('aria-expanded')).toBe('false');
+      }
+      await page.keyboard.press('Tab');
+      expect(await more.evaluate((el) => el === document.activeElement)).toBe(true);
+
+      await page.setViewportSize({ width: 940, height: 900 });
+      await settle(page);
+      expect((await box(page, NOTICE)).bottom).toBeLessThan(folded.bottom);
+      await page.setViewportSize({ width: 721, height: 900 });
+      await settle(page);
+      expect(await box(page, NOTICE)).toEqual(folded);
+      expect(await actions(page)).toEqual(all);
+      await call(page, '__dismiss');
+      await page.waitForSelector(TOAST, { state: 'detached' });
+      await settle(page, 300);
+      expect(await box(page, NOTICE)).toEqual(before);
     } finally {
       await page.close();
     }

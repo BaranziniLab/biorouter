@@ -33,6 +33,8 @@
    both sides, so the row stays 20px and the notice stays as tall as its text. */
 .br-ext-notice-actions {
   grid-area: 1 / 2;
+  /* Keep the buttons on the first line even when a long title folds. */
+  align-self: start;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -80,9 +82,4 @@
 
 .br-ext-notice-body[data-toast-stacked] .br-ext-notice-error {
   grid-area: 3 / 1;
-}
-
-/* Keep up to two wrapped button rows clear of the Note's bottom fade. */
-[role='alert']:has(.br-ext-notice-body[data-toast-stacked]) {
-  --note-max-height: 132px;
 }

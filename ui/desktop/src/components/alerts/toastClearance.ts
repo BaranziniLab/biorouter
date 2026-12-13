@@ -206,6 +206,26 @@ export function toastAside(
   return Math.max(0, Math.min(clear, room));
 }
 
+// A Note measures its numeric ceiling even while expanded. Keep its normal error
+// preview below all wrapped controls. Read the inherited budget above the override
+// so resizing the title cannot feed the previous height back into the next frame.
+function fitNoteActions(group: HTMLElement, stacked: boolean) {
+  const grid = group.parentElement;
+  const content = grid?.parentElement;
+  if (!grid?.classList.contains('br-ext-notice-body') || !content?.parentElement) return;
+  const property = '--note-max-height';
+  if (!stacked) {
+    content.style.removeProperty(property);
+    return;
+  }
+  const budget = parseFloat(getComputedStyle(content.parentElement).getPropertyValue(property));
+  if (!Number.isFinite(budget)) return;
+  const rows = group.getBoundingClientRect().bottom - grid.getBoundingClientRect().top;
+  const limit = `${Math.ceil(rows + budget)}px`;
+  if (content.style.getPropertyValue(property) !== limit)
+    content.style.setProperty(property, limit);
+}
+
 /**
  * Keep the toast container clear of the corner's surfaces for as long as it exists. Returns the
  * cleanup. App.tsx calls it once, beside the `ToastContainer`.
@@ -258,8 +278,10 @@ export function watchToastClearance(doc: Document = document): () => void {
       const next = stacked ? 0 : toastAside(at, rest, before);
       const previousRoom = grid?.style.getPropertyValue(ASIDE_AVAILABLE) ?? '';
       const wasStacked = grid?.hasAttribute(ASIDE_STACKED) ?? false;
-      if (Math.abs(next - now) < 0.5 && previousRoom === available && stacked === wasStacked)
+      if (Math.abs(next - now) < 0.5 && previousRoom === available && stacked === wasStacked) {
+        if (stacked) fitNoteActions(group, true);
         continue;
+      }
       if (!stacked && (next < now || wasStacked) && group.matches(':hover')) {
         if (!held.has(group)) {
           held.add(group);
@@ -278,6 +300,7 @@ export function watchToastClearance(doc: Document = document): () => void {
       if (stacked !== wasStacked) grid?.toggleAttribute(ASIDE_STACKED, stacked);
       if (next > 0) group.style.setProperty(TOAST_ASIDE, `${next}px`);
       else group.style.removeProperty(TOAST_ASIDE);
+      if (stacked || wasStacked) fitNoteActions(group, stacked);
     }
   };
 
@@ -350,6 +373,8 @@ export function watchToastClearance(doc: Document = document): () => void {
     if (page) return;
     page = new MutationObserver(schedule);
     page.observe(doc.body, { subtree: true, childList: true, attributes: true });
+    // Text size is set on html, outside the observed body.
+    page.observe(doc.documentElement, { attributes: true, attributeFilter: ['style'] });
     win.addEventListener('resize', schedule);
     doc.addEventListener('animationend', schedule, true);
     doc.addEventListener('transitionend', schedule, true);
@@ -397,6 +422,7 @@ export function watchToastClearance(doc: Document = document): () => void {
     for (const group of doc.querySelectorAll<HTMLElement>(`[${TOAST_ASIDE_ATTRIBUTE}]`)) {
       group.style.removeProperty(TOAST_ASIDE);
       group.parentElement?.style.removeProperty(ASIDE_AVAILABLE);
+      if (group.parentElement?.hasAttribute(ASIDE_STACKED)) fitNoteActions(group, false);
       group.parentElement?.removeAttribute(ASIDE_STACKED);
     }
   };
