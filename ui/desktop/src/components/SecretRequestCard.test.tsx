@@ -261,7 +261,7 @@ describe('SecretRequestCard shape (spec 3.6 cards)', () => {
         actionRequiredContent={card([{ key: 'PASSCODE', label: 'PASSCODE', required: true }])}
       />
     );
-    const root = container.querySelector('.biorouter-message-content')!;
+    const root = container.querySelector<HTMLElement>('.biorouter-message-content')!;
     expect(root).toHaveClass('br-action-card');
     expect(screen.getByRole('group', { name: 'Private setup' })).toContainElement(root);
     expect(screen.getByRole('button', { name: 'Save and continue' })).toHaveAttribute(

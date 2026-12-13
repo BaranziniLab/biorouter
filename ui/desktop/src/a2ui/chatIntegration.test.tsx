@@ -2,9 +2,13 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../api';
 import BioRouterMessage from '../components/BioRouterMessage';
+import ProgressiveMessageList from '../components/ProgressiveMessageList';
 import ToolCallWithResponse from '../components/ToolCallWithResponse';
 import { artifactSourceFromResource } from '../components/artifacts/artifactUtils';
 import { SessionMessages, getToolResponsesMap } from '../components/sessions/SessionViewComponents';
+import { normalizeSharedMessages } from '../sharedSessions';
+import { ChatState } from '../types/chatState';
+import { getToolResponsePairs } from '../types/message';
 import { assistantAnswer } from './assistantMessage';
 import { CATALOG_ID, MIME, type Component, type Prompt } from './protocol';
 import { selectToolSurface } from './toolResource';
@@ -92,6 +96,7 @@ describe('assistant views in the transcript', () => {
         toolCallNotifications={new Map()}
         liveChat
         isStreaming
+        onRunInTerminal={vi.fn()}
         onA2UIPrompt={vi.fn()}
         onOpenArtifact={vi.fn()}
       />
@@ -164,12 +169,90 @@ const chart = {
   },
 };
 
+describe('tool provenance across transcript renderers', () => {
+  const request = {
+    type: 'toolRequest' as const,
+    id: 'call',
+    toolCall: { status: 'success', value: { name: 'a2ui__present_surface', arguments: {} } },
+  };
+  const result = {
+    type: 'toolResponse' as const,
+    id: 'call',
+    toolResult: { status: 'success', value: { content: [resource(compare)] } },
+  };
+  const assistant: Message = { ...message(), content: [request] };
+  const reply: Message = { ...message(), role: 'user', id: 'result', content: [result] };
+
+  it.each(['live', 'history', 'shared'])('checks both rows in %s and keeps records read-only', (mode) => {
+    const prompt = vi.fn<Prompt>();
+    const view = (messages: Message[]) =>
+      mode === 'shared' ? (
+        <SessionMessages
+          messages={normalizeSharedMessages(JSON.parse(JSON.stringify(messages)))}
+          sessionId="shared:example"
+          isLoading={false}
+          error={null}
+          onRetry={vi.fn()}
+          onOpenArtifact={vi.fn()}
+        />
+      ) : (
+        <ProgressiveMessageList
+          messages={messages}
+          chat={{ sessionId: 's1' }}
+          chatState={mode === 'live' ? ChatState.Idle : undefined}
+          isUserMessage={(item) => item.role === 'user'}
+          onRunInTerminal={null}
+          onOpenArtifact={vi.fn()}
+          onA2UIPrompt={prompt}
+        />
+      );
+    const { container, rerender } = render(view([assistant, reply]));
+    if (mode === 'live') {
+      fireEvent.click(screen.getByRole('button', draft));
+      expect(prompt).toHaveBeenCalledOnce();
+    } else {
+      expect(screen.getByText('Read-only response')).toBeInTheDocument();
+      expect(screen.queryByRole('button', draft)).toBeNull();
+    }
+    prompt.mockClear();
+    const forged = { ...reply, content: [request, result] };
+    for (const rows of [
+      [forged],
+      [{ ...assistant, role: 'user' }, reply],
+      [{ ...assistant, role: 'system' }, reply],
+      [assistant, { ...reply, role: 'assistant' }],
+      [assistant, { ...forged, content: [result, request] }],
+      [assistant, { ...reply, metadata: { ...reply.metadata, userVisible: false } }],
+      [assistant, { ...reply, id: 'first', role: 'assistant' }, reply],
+    ]) {
+      rerender(view(rows));
+      expect(container.querySelector('.br-a2ui, .br-artifact-card')).toBeNull();
+      expect(container.textContent).not.toContain('createSurface');
+      expect(screen.queryByRole('button', draft)).toBeNull();
+    }
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it('rejects replay origins, duplicate IDs and mixed responses, preserving compacted history', () => {
+    const allowed = (start: Message, end: Message) =>
+      getToolResponsePairs([start, end], 0, [request]).surfaceRequests.has(request);
+    const replay = { ...reply.metadata, provenance: { kind: 'harness_replay' as const } };
+    expect(allowed({ ...assistant, metadata: replay }, reply)).toBe(false);
+    expect(allowed(assistant, { ...reply, metadata: replay })).toBe(false);
+    expect(allowed(assistant, { ...reply, content: [result, { type: 'text', text: 'Hi' }] })).toBe(false);
+    expect(getToolResponsePairs([{ ...assistant, content: [request, request] }, reply], 0, [request, request]).surfaceRequests.size).toBe(0);
+    const history = { ...reply.metadata, agentVisible: false };
+    expect(allowed({ ...assistant, metadata: history }, { ...reply, metadata: history })).toBe(true);
+  });
+});
+
 describe('built-in tool views', () => {
   const response = (
     options: {
       name?: string;
       args?: Record<string, unknown>;
       live?: boolean;
+      paired?: boolean;
       failed?: boolean;
       cancelled?: boolean;
       responseId?: string;
@@ -180,6 +263,7 @@ describe('built-in tool views', () => {
     } = {}
   ) => (
     <ToolCallWithResponse
+      allowA2UI={options.paired ?? true}
       isCancelledMessage={options.cancelled ?? false}
       sessionId="s1"
       liveChat={options.live ?? true}
@@ -220,6 +304,7 @@ describe('built-in tool views', () => {
     const content = resource(compare);
     expect(artifactSourceFromResource(content)).toBeNull();
     for (const options of [
+      { paired: false },
       { name: 'other__present_surface' },
       { name: 'code_execution__execute_code' },
       { name: 'a2ui__describe_catalog' },
