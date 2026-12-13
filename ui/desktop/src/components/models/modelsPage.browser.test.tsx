@@ -392,6 +392,20 @@ describe('the Models page parts in a real layout engine', () => {
           (n) => n.getBoundingClientRect().height
         );
         expect(band).toBe(BAND);
+        const trigger = await tab.$eval('[data-testid="models-check-all"]', (button) => {
+          const sample = document.createElement('span');
+          sample.style.cssText =
+            'position:absolute;height:var(--control-sm);background:var(--br-control-ground,var(--background-fill))';
+          button.appendChild(sample);
+          const appearance = (element: Element) => {
+            const style = getComputedStyle(element);
+            return [style.height, style.backgroundColor];
+          };
+          const result = { button: appearance(button), neutral: appearance(sample) };
+          sample.remove();
+          return result;
+        });
+        expect(trigger.button).toEqual(trigger.neutral);
         await tab.click('[data-testid="models-check-all"]');
         await tab.waitForSelector('[data-testid="models-check-all-popover"]');
         // Radix renders the surface off screen for one frame, then places it: wait for the place.
