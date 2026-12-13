@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import { useTableSort } from '../TableSort';
+import { useTableSort, type QuotedColumn } from '../TableSort';
 import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
 
 /**
@@ -25,7 +25,15 @@ import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
  * All of it is authored CSS in main.css ("Delimited table"), keyed on the
  * classes and data attributes below.
  */
-export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; maxRows: number }) {
+export default function DelimitedTable({
+  rows,
+  maxRows,
+  quotedColumn,
+}: {
+  rows: string[][];
+  maxRows: number;
+  quotedColumn?: QuotedColumn;
+}) {
   const { header, shown, columns } = useMemo(() => {
     const [head = [], ...body] = rows;
     const visible = body.slice(0, maxRows);
@@ -37,7 +45,7 @@ export default function DelimitedTable({ rows, maxRows }: { rows: string[][]; ma
       columns: analyzeDelimitedColumns(head, visible),
     };
   }, [rows, maxRows]);
-  const { order, headings } = useTableSort(header, shown);
+  const { order, headings } = useTableSort(header, shown, quotedColumn);
 
   // The frame's left edge is the column edge, the edge the bar's name and the
   // prose share (checklist 11). It yields from it only when yielding is what

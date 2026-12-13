@@ -19,7 +19,13 @@ function sortValue(raw: string) {
   return text.endsWith('%') ? number / 100 : number;
 }
 
-export function useTableSort(columns: string[], rows: string[][]) {
+export type QuotedColumn = 'name' | 'number';
+
+export function useTableSort(
+  columns: string[],
+  rows: string[][],
+  quotedColumn: QuotedColumn = 'name'
+) {
   const [sort, setSort] = useState<Sort>();
   // The preview can switch files without remounting the viewer.
   const current = sort?.source === rows ? sort : undefined;
@@ -45,13 +51,16 @@ export function useTableSort(columns: string[], rows: string[][]) {
         : counts.get(label) === 1
           ? label
           : `${label} (column ${index + 1})`;
+      // A local file's header may itself be private. Keep it on the visible
+      // control but never register it as metadata for a selected passage.
+      const quoteLabel = quotedColumn === 'number' ? `Column ${index + 1}` : name;
       const action = next ? `Sort by ${name} ${next}` : 'Restore original row order';
       return {
         props: { 'aria-label': name, 'aria-sort': direction },
         control: (
           <button
             type="button"
-            ref={direction ? sortedColumnRef(name, index + 1, direction) : undefined}
+            ref={direction ? sortedColumnRef(quoteLabel, index + 1, direction) : undefined}
             className="br-table-sort"
             aria-label={action}
             title={action}
@@ -64,7 +73,7 @@ export function useTableSort(columns: string[], rows: string[][]) {
         ),
       };
     });
-  }, [columns, rows, current]);
+  }, [columns, rows, current, quotedColumn]);
 
   return { order, headings };
 }

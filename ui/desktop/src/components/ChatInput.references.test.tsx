@@ -456,11 +456,37 @@ describe('Quote from a file', () => {
     fireEvent.contextMenu(cell);
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
     const chip = await screen.findByTestId('quoted-text-chip');
-    expect(chip).toHaveTextContent('data.tsv · Sorted by Score (ascending)');
+    expect(chip).toHaveTextContent('data.tsv · Sorted by Column 2 (ascending)');
+    expect(chip).not.toHaveTextContent('Score');
     expect(chip).toHaveTextContent('River');
     expect(chip).not.toHaveTextContent('Private row');
     expect(composer()).toHaveValue('Keep this');
     expect(submit).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unselected local sort header out of the quotation and submitted message', async () => {
+    const submit = renderComposer('Question', vi.fn(), undefined, null, { quoteScope: 'fresh' });
+    await waitFor(() => expect(composer()).toHaveValue('Question'));
+    const privateHeader = 'Internal cost center 742';
+    choose(new File([`Site,${privateHeader}\nHill,9188\nLake,9077`], 'sample.csv'));
+    const sort = await screen.findByRole('button', { name: `Sort by ${privateHeader} ascending` });
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    select(screen.getByRole('cell', { name: 'Lake' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about it' }));
+    const chip = await screen.findByTestId('quoted-text-chip');
+    const label = 'sample.csv · Sorted by Column 2 (descending)';
+    expect(chip).toHaveTextContent(label);
+    expect(chip.outerHTML).not.toContain(privateHeader);
+    expect(submit).not.toHaveBeenCalled();
+    fireEvent.submit(composer().closest('form')!);
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    const message = submittedText(submit);
+    expect(findQuotes(message)).toMatchObject([
+      { label, value: 'Lake', sourceLocator: undefined, sourceRevision: undefined },
+    ]);
+    expect(message).not.toContain(privateHeader);
+    expect(message).not.toMatch(/Hill|9188|9077/);
   });
 
   it('allows cancellation, resets the selection between views, and can reopen the same CSV', async () => {

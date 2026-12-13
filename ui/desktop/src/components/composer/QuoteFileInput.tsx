@@ -247,7 +247,7 @@ function QuoteFileDialog({
           ) : 'error' in preview ? (
             <p role="alert">{preview.error}</p>
           ) : rows && !raw ? (
-            <DelimitedTable rows={rows} maxRows={MAX_ROWS} />
+            <DelimitedTable rows={rows} maxRows={MAX_ROWS} quotedColumn="number" />
           ) : (
             <pre>{preview.text}</pre>
           )}

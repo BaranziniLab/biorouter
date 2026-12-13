@@ -11,7 +11,7 @@ Select text in your own message or an agent reply and right-click. **Ask about i
 
 For a message you wrote, select the visible words between attachments or reference chips. Choose **Show more** to select text below the fold. You can ask while a reply is streaming. Read-only transcripts offer **Copy** alone.
 
-In a new or existing chat, choose **+ → Quote from a file…** to preview a UTF-8 `.txt`, `.md`, `.log`, `.csv` or `.tsv` file up to 1 MiB on this device. Select a passage, choose **Ask about it**, and review the removable quotation in the composer. The file stays local. Only the selected text and its source label join your message when you send it.
+In a new or existing chat, choose **+ → Quote from a file…** to preview a UTF-8 `.txt`, `.md`, `.log`, `.csv` or `.tsv` file up to 1 MiB on this device. Select a passage, choose **Ask about it**, and review the removable quotation in the composer. The file stays local. Only the selected text and its source label join your message when you send it. For a sorted local table, the label identifies the sort by column number and direction so unselected column names stay private.
 
 In Markdown tables and CSV or TSV previews, select text within a single sorted table. **Ask about it** adds the sort column and direction to the quotation’s source label. **Copy** still copies only the selected text.
 
