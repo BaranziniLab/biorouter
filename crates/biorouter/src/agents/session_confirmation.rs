@@ -170,10 +170,11 @@ pub(super) fn may_hold_session_approvals(session: &Session) -> bool {
 }
 
 struct Prompt {
-    request_id: String,
+    card_id: String,
     session: SessionKey,
     search: SkillSearch,
     cancellation: CancellationToken,
+    approved: bool,
 }
 
 #[derive(Default)]
@@ -224,7 +225,7 @@ impl Agent {
         &self,
         session: &Session,
         expected_incarnation: Option<i64>,
-        request_id: &str,
+        card_id: &str,
         token: Uuid,
         search: SkillSearch,
         cancellation: Option<&CancellationToken>,
@@ -260,20 +261,23 @@ impl Agent {
         state.pending.insert(
             token,
             Prompt {
-                request_id: request_id.to_owned(),
+                card_id: card_id.to_owned(),
                 session,
                 search,
                 cancellation: cancellation.clone(),
+                approved: false,
             },
         );
         SessionApproval::Offer(token)
     }
 
-    pub(super) fn forget_session_approval_prompt(&self, request_id: &str) {
+    pub(super) fn finish_session_approval_prompt(&self, token: Uuid, received: bool) {
         if let Ok(mut state) = self.session_confirmations.lock() {
-            state
-                .pending
-                .retain(|_, prompt| prompt.request_id != request_id);
+            if let Some(prompt) = state.pending.remove(&token) {
+                if received && prompt.approved && !prompt.cancellation.is_cancelled() {
+                    state.grant(prompt.session, prompt.search);
+                }
+            }
         }
     }
 
@@ -351,7 +355,7 @@ impl Agent {
         let Ok(mut state) = self.session_confirmations.lock() else {
             return ConfirmationOutcome::Unknown;
         };
-        let Some(prompt) = state.pending.get(&token) else {
+        let Some(prompt) = state.pending.get_mut(&token) else {
             drop(state);
             // Not a search prompt: perhaps an install card offering retries of
             // one pinned archive. It is held to the same proof and incarnation.
@@ -369,37 +373,20 @@ impl Agent {
         if prompt.session != session || prompt.cancellation.is_cancelled() {
             return ConfirmationOutcome::Unproven;
         }
-        let Some(sender) = self
-            .pending_confirmations
-            .lock()
-            .ok()
-            .and_then(|mut pending| {
-                if pending.get(&prompt.request_id)?.token != token {
-                    return None;
-                }
-                pending
-                    .remove(&prompt.request_id)
-                    .map(|pending| pending.sender)
-            })
-        else {
-            return ConfirmationOutcome::Unknown;
-        };
-        let Some(prompt) = state.pending.remove(&token) else {
-            return ConfirmationOutcome::Unknown;
-        };
-        // The current request consumes only a one-call decision. A reusable
-        // grant is kept in memory and never passed to the persistent store.
-        if sender
-            .send(PermissionConfirmation {
+        // A successful send can still be discarded by a dropped stream. Keep
+        // the grant provisional until this exact wait receives the decision.
+        let outcome = self.deliver_registered_confirmation(
+            &prompt.card_id,
+            token,
+            PermissionConfirmation {
                 principal_type: principal,
                 permission: Permission::AllowOnce,
-            })
-            .is_err()
-        {
-            return ConfirmationOutcome::Unknown;
+            },
+        );
+        if outcome == ConfirmationOutcome::Delivered {
+            prompt.approved = true;
         }
-        state.grant(prompt.session, prompt.search);
-        ConfirmationOutcome::Delivered
+        outcome
     }
 }
 
@@ -484,14 +471,16 @@ mod tests {
         let search = SkillSearch::exact(SKILL_SEARCH_TOOL, &object!({"query": "example"})).unwrap();
 
         let park = |request_id: &str| {
-            let (decision, token) = agent.register_confirmation_channel(request_id);
+            let (decision, token) =
+                agent.register_confirmation_channel(request_id, request_id, None);
             agent.session_confirmations.lock().unwrap().pending.insert(
                 token,
                 Prompt {
-                    request_id: request_id.into(),
+                    card_id: request_id.into(),
                     session: root_key.clone(),
                     search: search.clone(),
                     cancellation: CancellationToken::new(),
+                    approved: false,
                 },
             );
             (decision, token.to_string())
@@ -520,10 +509,19 @@ mod tests {
             approve(&root.id, &token, proven).await,
             ConfirmationOutcome::Delivered
         );
+        assert!(
+            !agent
+                .session_confirmations
+                .lock()
+                .unwrap()
+                .has_grant(&root_key, &search),
+            "an unread answer cannot grant reuse"
+        );
         assert_eq!(
             decision.try_recv().unwrap().permission,
             Permission::AllowOnce
         );
+        agent.finish_session_approval_prompt(Uuid::parse_str(&token).unwrap(), true);
         assert_eq!(
             approve(&root.id, &token, proven).await,
             ConfirmationOutcome::Unknown
@@ -540,12 +538,20 @@ mod tests {
             .get_user_permission(SKILL_SEARCH_TOOL)
             .is_none());
         let (_superseded, old_token) = park("reused-request");
-        let (mut current, _current_token) = park("reused-request");
+        let (mut current, current_token) = park("reused-request");
         assert_eq!(
             approve(&root.id, &old_token, proven).await,
             ConfirmationOutcome::Unknown
         );
         assert!(matches!(current.try_recv(), Err(TryRecvError::Empty)));
+
+        agent.finish_session_approval_prompt(Uuid::parse_str(&old_token).unwrap(), false);
+        assert!(agent
+            .session_confirmations
+            .lock()
+            .unwrap()
+            .pending
+            .contains_key(&Uuid::parse_str(&current_token).unwrap()));
 
         let (mut pending_at_stop, stopped_token) = park("stopped");
         let manager = AgentManager::new(
@@ -1266,7 +1272,7 @@ mod tests {
         ));
         assert!(opens(
             delegation,
-            "let delegation = crate::agents::approval_relay::begin_delegated_approval(self, request, session, inspection_results"
+            "let delegation = crate::agents::approval_relay::begin_delegated_approval_for_prompt(self, request, session, inspection_results, &card_id, Some(confirmation_token)"
         ));
         assert!(
             requires_a_human < decision && security_message < decision && delegation < decision
@@ -1342,3 +1348,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "approval_retirement_tests.rs"]
+mod approval_retirement_tests;

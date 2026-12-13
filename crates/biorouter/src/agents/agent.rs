@@ -5479,8 +5479,28 @@ const SPAWN_WAITS_FOR_NEXT_TURN: &str =
      not retry in this turn; finish without it, or tell the person.";
 
 pub(super) struct PendingConfirmation {
+    tool_request_id: String,
     pub(super) token: uuid::Uuid,
-    pub(super) sender: oneshot::Sender<PermissionConfirmation>,
+    sender: oneshot::Sender<PermissionConfirmation>,
+    cancellation: Option<CancellationToken>,
+}
+
+impl PendingConfirmation {
+    pub(super) fn is_waiting(&self) -> bool {
+        !self.sender.is_closed()
+            && !self
+                .cancellation
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+    }
+
+    fn deliver(self, confirmation: PermissionConfirmation) -> ConfirmationOutcome {
+        if self.is_waiting() && self.sender.send(confirmation).is_ok() {
+            ConfirmationOutcome::Delivered
+        } else {
+            ConfirmationOutcome::Unknown
+        }
+    }
 }
 
 struct FixedProvider {
@@ -5556,8 +5576,8 @@ pub struct Agent {
     pub(super) frontend_tools: Mutex<HashMap<String, FrontendTool>>,
     pub(super) frontend_instructions: Mutex<Option<String>>,
     pub(super) prompt_manager: Mutex<PromptManager>,
-    /// BR-62: tool-permission prompts still awaiting a decision, keyed by tool
-    /// **request id**. One `oneshot` per prompt, registered *before* the
+    /// BR-62: tool-permission prompts still awaiting a decision, keyed by the
+    /// approval card ID. One `oneshot` per prompt, registered *before* the
     /// confirmation message is yielded (so a fast client cannot answer into a
     /// void), replaces the single per-agent mpsc: a stale or duplicate
     /// `/action-required` POST can no longer resolve a *different* pending
@@ -13211,34 +13231,78 @@ impl Agent {
     /// that answers instantly still finds a live sender (BR-62).
     #[cfg(test)]
     fn register_confirmation(&self, request_id: &str) -> oneshot::Receiver<PermissionConfirmation> {
-        self.register_confirmation_channel(request_id).0
+        self.register_confirmation_channel(request_id, request_id, None)
+            .0
     }
 
     pub(super) fn register_confirmation_channel(
         &self,
-        request_id: &str,
+        card_id: &str,
+        tool_request_id: &str,
+        cancellation: Option<CancellationToken>,
     ) -> (oneshot::Receiver<PermissionConfirmation>, uuid::Uuid) {
         let (sender, receiver) = oneshot::channel();
         let token = uuid::Uuid::new_v4();
         if let Ok(mut pending) = self.pending_confirmations.lock() {
             pending.insert(
-                request_id.to_string(),
-                PendingConfirmation { token, sender },
+                card_id.to_string(),
+                PendingConfirmation {
+                    tool_request_id: tool_request_id.to_owned(),
+                    token,
+                    sender,
+                    cancellation,
+                },
             );
         }
         (receiver, token)
     }
 
-    /// Drop a pending prompt without a decision (it expired, the turn was
-    /// cancelled, or it was already answered). Idempotent.
+    /// Correlate a live approval with its provider call for ACP progress.
+    /// Only the card ID can answer the prompt. Providers can reuse call IDs.
+    pub fn confirmation_tool_request_id(&self, card_id: &str) -> Option<String> {
+        let pending = self.pending_confirmations.lock().ok()?;
+        Some(pending.get(card_id)?.tool_request_id.clone())
+    }
+
+    /// A relay's lookup can precede an async agent lookup. Never fall through
+    /// to a different registration or a bridged call on a stale generation.
+    pub(super) fn deliver_registered_confirmation(
+        &self,
+        card_id: &str,
+        token: uuid::Uuid,
+        confirmation: PermissionConfirmation,
+    ) -> ConfirmationOutcome {
+        let Some(pending) = self.take_registered_confirmation(card_id, token) else {
+            return ConfirmationOutcome::Unknown;
+        };
+        pending.deliver(confirmation)
+    }
+
+    pub(super) fn take_registered_confirmation(
+        &self,
+        card_id: &str,
+        token: uuid::Uuid,
+    ) -> Option<PendingConfirmation> {
+        let mut pending = self.pending_confirmations.lock().ok()?;
+        if pending.get(card_id)?.token != token {
+            return None;
+        }
+        pending.remove(card_id)
+    }
+
+    #[cfg(test)]
     pub(super) fn forget_confirmation(&self, request_id: &str) {
-        self.forget_session_approval_prompt(request_id);
-        if let Ok(mut pending) = self.pending_confirmations.lock() {
-            pending.remove(request_id);
+        let pending = self
+            .pending_confirmations
+            .lock()
+            .ok()
+            .and_then(|mut map| map.remove(request_id));
+        if let Some(pending) = pending {
+            self.finish_session_approval_prompt(pending.token, false);
         }
     }
 
-    /// Whether a tool-permission prompt with this request id is still awaiting a
+    /// Whether a tool-permission prompt with this card id is still awaiting a
     /// decision. Lets a route answer a duplicate/late POST idempotently instead
     /// of pretending it resolved something.
     pub fn has_pending_confirmation(&self, request_id: &str) -> bool {
@@ -13255,7 +13319,7 @@ impl Agent {
 
     /// Handle a confirmation response for a tool request.
     ///
-    /// BR-62: routed by request id to that prompt's own channel. A decision for
+    /// BR-62: routed by approval card id to that prompt's own channel. A decision for
     /// an id nobody is waiting on (double-click, a prompt that already expired or
     /// was cancelled, a stale client replaying an old card) is **dropped** and
     /// reported as [`ConfirmationOutcome::Unknown`] — it must never be applied to
@@ -13307,19 +13371,7 @@ impl Agent {
             .and_then(|mut pending| pending.remove(&request_id));
 
         match sender {
-            Some(pending) => {
-                if pending.sender.send(confirmation).is_ok() {
-                    ConfirmationOutcome::Delivered
-                } else {
-                    // The waiter went away between our lookup and the send (turn
-                    // ended/cancelled). Nothing to do, and nothing to blame.
-                    debug!(
-                        "Confirmation for request {} arrived after the waiter went away",
-                        request_id
-                    );
-                    ConfirmationOutcome::Unknown
-                }
-            }
+            Some(pending) => pending.deliver(confirmation),
             None => {
                 // #107: a bridged coding-agent call parks on
                 // `pending_user_action`, not on this map — it runs on an axum

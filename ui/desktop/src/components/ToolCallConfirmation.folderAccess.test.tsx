@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ToolConfirmation from './ToolCallConfirmation';
+import { noteCardEnded, resetStreamedCrewStepsForTests } from './crew/chat/streamedCrewSteps';
 import type { ActionRequired } from '../api';
 
 const mocks = vi.hoisted(() => ({ confirm: vi.fn(), browser: true }));
@@ -12,12 +13,12 @@ vi.mock('../utils/userAction', () => ({
 vi.mock('./settings/permission/PermissionModal', () => ({ default: () => null }));
 let sequence = 0;
 
-function show(folder = true) {
+function show(folder = true, id = `folder-browser-${sequence++}`) {
   const action = {
     type: 'actionRequired',
     data: {
       actionType: 'toolConfirmation',
-      id: `folder-browser-${sequence++}`,
+      id,
       toolName: folder ? 'filesystem__folder_access' : 'skills__removeSkillPackage',
       arguments: {},
       prompt: 'External folder access',
@@ -45,11 +46,27 @@ function show(folder = true) {
 }
 
 beforeEach(() => {
+  resetStreamedCrewStepsForTests();
   mocks.browser = true;
   mocks.confirm.mockReset().mockResolvedValue({ data: { status: 'delivered' } });
 });
 
 describe('folder-scoped browser approval', () => {
+  it('drops the pending key and folder details when another client answers', () => {
+    show(true, 'observed-folder');
+    fireEvent.change(screen.getByLabelText('Folder approval key'), {
+      target: { value: 'unused-folder-key' },
+    });
+    act(() => noteCardEnded('synthetic-chat', 'observed-folder', 'answered'));
+    expect(screen.getByText(/already answered/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Folder approval key')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(document.body.textContent).not.toMatch(
+      /unused-folder-key|synthetic\/results|completed\.csv/
+    );
+    expect(mocks.confirm).not.toHaveBeenCalled();
+  });
+
   it('uses a transient scoped key and sends a session decision once', async () => {
     show();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));

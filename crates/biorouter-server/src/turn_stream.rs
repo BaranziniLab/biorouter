@@ -666,9 +666,11 @@ impl TurnStream {
         }
     }
 
-    /// Whether this turn has logged the end of the card `id` (WI-17).
+    /// The waiter's announcement can beat the pump logging its frame. Check the
+    /// short-lived global record in that gap, and the log for the rest of this turn.
     fn card_has_ended(&self, id: &str) -> bool {
-        self.lock().ended_cards.contains(id)
+        let logged = self.lock().ended_cards.contains(id);
+        logged || biorouter::pending_user_action::PendingUserActions::global().has_ended(id)
     }
 
     /// Cancel the turn once it has been observerless for `timeout`.
@@ -1712,6 +1714,58 @@ mod tests {
         let (drawn, ends) = cards_seen(stream.attach_for(0, false)).await;
         assert_eq!(drawn, ["still-waiting"]);
         assert!(ends.is_empty(), "{ends:?}");
+    }
+
+    #[tokio::test]
+    async fn a_prompt_cannot_replay_between_withdrawal_and_logging_its_end() {
+        use biorouter::pending_user_action::{
+            PendingUserActions, ToolApprovalRequest, UserActionRequest,
+        };
+        let session_id = format!("end-gap-{}", uuid::Uuid::new_v4());
+        let stream = TurnStream::new(&session_id, "turn-end-gap");
+        let registry = PendingUserActions::global();
+        let pending = registry.park(
+            Some(&session_id),
+            None,
+            UserActionRequest::ToolApproval(ToolApprovalRequest {
+                tool_name: "example__tool".into(),
+                arguments: serde_json::Map::new(),
+                prompt: None,
+                risk: None,
+                preview: None,
+                requires_user_proof: true,
+            }),
+        );
+        let id = pending.id().to_owned();
+        let message = registry
+            .pending_cards_for_session(&session_id)
+            .pop()
+            .unwrap();
+        stream.publish(&MessageEvent::Message {
+            message,
+            token_state: TokenState::default(),
+        });
+        let mut legacy = stream.attach_for(0, false);
+        drop(pending);
+        let mut current = stream.attach_for(0, true);
+
+        // Both readers advance to the next sequence number even before the pump
+        // receives the end on its independent subscription.
+        stream.publish(&text_frame("continues"));
+        for reader in [&mut legacy, &mut current] {
+            let ReaderEvent::Frame(frame, _) = reader.recv().await else {
+                panic!("expected the next text frame");
+            };
+            assert_eq!(frame.seq, 1, "do not replay the obsolete approval");
+        }
+        stream.publish(&MessageEvent::ActionRequiredEnded {
+            id: id.clone(),
+            ending: crate::routes::reply::ActionRequiredEnding::Withdrawn,
+        });
+        stream.publish(&finish());
+        stream.close();
+        assert_eq!(cards_seen(legacy).await, (vec![], vec![]));
+        assert_eq!(cards_seen(current).await, (vec![], vec![id]));
     }
 
     /// (d): a reader that holds a card is told, live, the moment it ends; a card that ends

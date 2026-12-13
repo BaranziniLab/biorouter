@@ -919,6 +919,8 @@ struct Progress {
     /// `Render::JoinThenLines` has expanded its join snapshot — see
     /// `stream_frame_lines`.
     joined: bool,
+    /// Only a direct observer connection to an old daemon may use tool-call IDs.
+    legacy_approval_ids: bool,
     /// The first `turn_id` any frame carried. Every frame of a `/reply` turn log
     /// carries one; its opening `TurnStarted` is frame 0.
     turn_id: Option<String>,
@@ -1166,6 +1168,14 @@ async fn read_response<S: tokio::io::AsyncRead + Unpin>(
                     ..Streamed::status_only(code)
                 });
             }
+            // The loopback daemon, never a frame or an ID's spelling, determines
+            // the protocol for this connection. Even an unknown marker disables
+            // the compatibility path. Inspect it before processing any body bytes.
+            seen.legacy_approval_ids = cards.is_some()
+                && !head.lines().any(|line| {
+                    line.split_once(':')
+                        .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("X-Approval-Ids"))
+                });
             headers_done = true;
             buffer.clear();
             pending.clear();
@@ -1362,10 +1372,13 @@ fn print_frames(
         if let Some(sink) = cards {
             // `attach` prints what a card asks below the line that names it, so that line
             // ends first.
-            if !cards::card_events(frame).is_empty() {
+            let events = cards::observer_events(frame, seen.legacy_approval_ids);
+            if !events.is_empty() {
                 write_out(&seen.fold.close());
             }
-            cards::forward(frame, sink);
+            for event in events {
+                let _ = sink.send(event);
+            }
         }
         if seen.turn_id.is_none() {
             seen.turn_id = frame
@@ -4172,6 +4185,55 @@ mod tests {
             approval.details,
             vec!["It is public to the workspace.".to_string()]
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_legacy_observer_uses_tool_results_to_close_prompts() {
+        use biorouter::conversation::message::Message;
+        use cards::{Answering, CardEvent, LineUse, Waiting};
+
+        // The same UUID could be a provider call ID on an older daemon.
+        let id = "34187b1c-c521-439a-876f-7d0c5a826c50";
+        let card = Message::assistant().with_action_required(
+            id.to_string(),
+            "example__work".into(),
+            serde_json::Map::new(),
+            None,
+        );
+        let response = Message::user()
+            .with_tool_response(id, Ok(rmcp::model::CallToolResult::success(vec![])));
+        for header in [
+            "",
+            "x-aPProVaL-iDs: opaque\r\n",
+            "X-Approval-Ids: future\r\n",
+        ] {
+            let script = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{header}\r\n\
+                 data: {}\n\ndata: {}\n\ndata: {}\n\n",
+                serde_json::json!({ "type": "Message", "message": card }),
+                serde_json::json!({ "type": "Message", "message": response }),
+                serde_json::json!({ "type": "ActionRequiredEnded", "id": id, "ending": "answered" }),
+            );
+            let mut bytes = script.as_bytes();
+            let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+            read_response(&mut bytes, Until::Closed, Render::Silent, None, Some(&sink))
+                .await
+                .unwrap();
+            let mut waiting = Waiting::new("s", Answering::Here);
+            waiting.on_event(events.try_recv().unwrap());
+            assert!(matches!(waiting.on_line("chat"), LineUse::Unanswered(_)));
+            if header.is_empty() {
+                let event = events.try_recv().unwrap();
+                assert_eq!(event, CardEvent::Responded(id.into()));
+                assert_eq!(waiting.on_event(event).len(), 1);
+                assert_eq!(waiting.on_line("chat"), LineUse::Message);
+            }
+            let event = events.try_recv().unwrap();
+            assert!(matches!(event, CardEvent::Ended { .. }));
+            assert_eq!(waiting.on_event(event).is_empty(), header.is_empty());
+            assert_eq!(waiting.on_line("chat"), LineUse::Message);
+            assert!(events.try_recv().is_err());
+        }
     }
 
     /// An empty refusal is an empty refusal however the daemon framed it, and
