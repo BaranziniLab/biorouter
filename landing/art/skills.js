@@ -12,7 +12,7 @@
    complete", ToolCallWithResponse's summarizeTodoCall), 13px muted text, the
    running line breathing as the app's does. One liberty: where the app draws
    the tool's glyph, each line carries the To Do list's status icon (dashed
-   circle while it runs, a check once complete), so the stages visibly tick
+   square while it runs, a check once complete), so the stages visibly tick
    off. One thing moves at a time. Reduced motion shows the answered turn. */
 (function () {
   'use strict';
@@ -24,10 +24,13 @@
     skill: '<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12.75 7 9 12.5h6L11.25 17"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
-    down: '<path d="m6 9 6 6 6-6"/>',
+    mic: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
-    chev: '<path d="m9 18 6-6-6-6"/>',
-    dashed: '<path d="M10.1 2.18a9.93 9.93 0 0 1 3.8 0"/><path d="M17.6 3.71a9.95 9.95 0 0 1 2.69 2.7"/><path d="M21.82 10.1a9.93 9.93 0 0 1 0 3.8"/><path d="M20.29 17.6a9.95 9.95 0 0 1-2.7 2.69"/><path d="M13.9 21.82a9.94 9.94 0 0 1-3.8 0"/><path d="M6.4 20.29a9.95 9.95 0 0 1-2.69-2.7"/><path d="M2.18 13.9a9.93 9.93 0 0 1 0-3.8"/><path d="M3.71 6.4a9.95 9.95 0 0 1 2.7-2.69"/><circle cx="12" cy="12" r="1"/>',
+    dashed:
+      '<path d="M3 7V3h4"/><path d="M17 3h4v4"/><path d="M21 17v4h-4"/><path d="M7 21H3v-4"/>' +
+      '<path d="M10.5 3h3"/><path d="M21 10.5v3"/><path d="M13.5 21h-3"/><path d="M3 13.5v-3"/>' +
+      '<rect x="11" y="11" width="2" height="2" rx="0.5"/>',
     check: '<path class="sk-tick" d="M20 6 9 17l-5-5" pathLength="1"/>'
   };
   function svg(name, cls, sw) {
@@ -54,8 +57,8 @@
   var STEPS = ['Scope', 'Literature review', 'Verification'];
 
   function chip(removable) {
-    return '<span class="sk-chip">' + svg('skill', 'sk-chip-ic', 1.75) + '<span class="sk-chip-name">' + SKILL + '</span>' +
-      (removable ? svg('x', 'sk-chip-x', 2) : '') + '</span>';
+    return '<span class="sk-chip">' + svg('skill', 'sk-chip-ic', 2) + '<span class="sk-chip-name">' + SKILL + '</span>' +
+      (removable ? svg('x', 'sk-chip-x', 2.4) : '') + '</span>';
   }
 
   BR.art('skills', function (root, opts) {
@@ -76,8 +79,8 @@
       return '<div class="sk-call" data-i="' + i + '" data-state="hidden">' +
         '<span class="sk-call-ic">' + svg('dashed', 'sk-i-active') + svg('check', 'sk-i-done', 1.75) + '</span>' +
         '<span class="sk-call-text">' +
-          '<span class="sk-run"><span class="sk-t">Starting “' + s + '”</span>' + svg('chev', 'sk-chev') + '</span>' +
-          '<span class="sk-done"><span class="sk-t">Marking “' + s + '” complete</span>' + svg('chev', 'sk-chev') + '</span>' +
+          '<span class="sk-run"><span class="sk-t">Starting “' + s + '”</span></span>' +
+          '<span class="sk-done"><span class="sk-t">Marking “' + s + '” complete</span></span>' +
         '</span></div>';
     }).join('');
 
@@ -94,16 +97,15 @@
           '<div class="sk-list"><span class="sk-sel"></span>' + rowsHtml + '</div></div>' +
         '<div class="sk-refs"><div class="sk-refs-in">' + chip(true) + '</div></div>' +
         '<div class="sk-line">' +
-          '<span class="sk-input"><span class="sk-ph">Ask Biorouter anything…</span><span class="sk-typed"></span><span class="sk-caret"></span></span>' +
-        '</div>' +
-        // The controls row inside the card, as the app draws it: the + menu
-        // and the Tools chip at the left, the model chip and Send at the right.
-        '<div class="sk-bar">' +
           '<span class="sk-plus">' + svg('plus', 'sk-bar-ic') + '</span>' +
-          '<span class="sk-tools">Tools 5' + svg('down', 'sk-dd') + '</span>' +
-          '<span class="sk-model">' + MODEL + svg('down', 'sk-dd') + '</span>' +
-          '<span class="sk-send">' + svg('up', 'sk-send-ic', 2) + '</span>' +
+          '<span class="sk-input"><span class="sk-ph">Ask Biorouter anything…</span><span class="sk-typed"></span><span class="sk-caret"></span></span>' +
+          '<span class="sk-mic">' + svg('mic', 'sk-bar-ic') + '</span>' +
+          '<span class="sk-send">' + svg('up', 'sk-send-ic', 2.25) + '</span>' +
         '</div>' +
+      '</div>' +
+      '<div class="sk-foot">' +
+        '<span class="sk-folder">' + svg('folder', 'sk-folder-ic') + '<span class="sk-folder-name">Desktop</span></span>' +
+        '<span class="sk-model">' + MODEL + '</span>' +
       '</div>';
     root.appendChild(stage);
 
@@ -135,9 +137,9 @@
       sel.style.transform = 'translateY(' + r.offsetTop + 'px)';
     }
     var selected = 0;
-    if ('ResizeObserver' in window) {
-      new ResizeObserver(function () { fitDescs(); placeSel(selected); }).observe(stage);
-    }
+    function fitPicker() { fitDescs(); placeSel(selected); }
+    if ('ResizeObserver' in window) new ResizeObserver(fitPicker).observe(stage);
+    if (document.fonts) document.fonts.ready.then(fitPicker);
 
     // The placeholder follows composer/copy.ts: the open question in an empty
     // chat, "Ask a follow-up" once the chat has a message.
@@ -158,6 +160,7 @@
       setTyped('');
       select(0);
       for (var i = 0; i < calls.length; i++) call(i, 'hidden');
+      if (reduced) return;
       void stage.offsetWidth;
       requestAnimationFrame(function () { requestAnimationFrame(function () { stage.classList.remove('sk-instant'); }); });
     }

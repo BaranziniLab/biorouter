@@ -56,7 +56,7 @@
 [data-art="access-cli"] .acli-ln.is-cont { padding-left: 2ch; }
 /* The shell's own $ stays quiet; coral marks Biorouter's prompt (the terminal
    chat tile), not the person's shell. */
-[data-art="access-cli"] .acli-p { color: var(--subtle); }
+[data-art="access-cli"] .acli-p { color: var(--muted); }
 /* A printed answer and the next prompt arrive whole, softened by one quick fade. */
 [data-art="access-cli"] .acli-row.is-new { animation: access-cli-in var(--dur-fast) var(--ease) backwards; }
 @keyframes access-cli-in { from { opacity: 0; } }

@@ -107,7 +107,7 @@ export const PAGES = [
       'How to install and use Biorouter: models and providers, private and public chats, extensions and skills, workflows, knowledge bases, Crew and the command line.',
     breadcrumb: 'Docs',
     sitemap: true,
-    lastmodFrom: ['../docs/website/shell.html', '../docs/website/pages/', 'docs.css'],
+    lastmodFrom: ['../docs/website/shell.html', '../docs/website/pages/', 'docs.css', 'docs.js'],
   },
   {
     file: 'baam.html',

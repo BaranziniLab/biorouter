@@ -49,7 +49,7 @@
 }
 .docs-nav-item:hover { background: var(--fill); color: var(--ink); text-decoration: none; }
 .docs-nav-item.active { color: var(--ink); background: var(--fill-strong); }
-.docs-nav-item.active::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 2px; background: var(--coral-bar); }
+.docs-nav-item.active::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; border-radius: 0; background: var(--coral-bar); }
 .docs-menu-btn { display: none; }
 html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 @media (max-width: 880px) {
@@ -88,7 +88,7 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 .doc-lede { font-size: var(--fs-h3); line-height: 1.6; color: var(--muted); margin: 0 0 40px; }
 .doc-page h2 { position: relative; font-size: var(--fs-h2); font-weight: 400; letter-spacing: var(--tr-h); line-height: var(--lh-h2); margin: 48px 0 16px; padding-top: 20px; border-top: 1px solid var(--line); }
 .doc-page h2::before { content: ''; position: absolute; left: 0; top: -1px; width: 32px; height: 2px; background: var(--coral-bar); }
-.doc-page h3 { font-size: var(--fs-h3); font-weight: 400; letter-spacing: var(--tr-h); line-height: var(--lh-h3); margin: 32px 0 8px; color: var(--ink); }
+.doc-page h3 { margin: 32px 0 8px; color: var(--ink); }
 .doc-page h4 { font-size: var(--fs-body); font-weight: 400; margin: 24px 0 8px; color: var(--ink); }
 .doc-page p, .doc-page li { font-size: var(--fs-body); line-height: 1.75; color: var(--ink-2); }
 .doc-page p { margin: 0 0 16px; }
@@ -96,18 +96,18 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 .doc-page li { margin: 0 0 6px; }
 .doc-page li::marker { color: var(--subtle); }
 .doc-page strong { font-weight: 700; color: var(--ink); }
-.doc-page a:not(.btn) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--coral-bar); text-underline-offset: 4px; }
-.doc-page a:not(.btn):hover { color: var(--coral); }
+.doc-page a:not(.btn, .tl-link) { color: var(--ink); text-decoration: underline; text-decoration-color: var(--coral-bar); text-underline-offset: 4px; }
+.doc-page a:not(.btn, .tl-link):hover { color: var(--coral); }
 .doc-page pre { background: var(--wash); border-radius: var(--r-container); padding: 16px 18px; margin: 0 0 20px; overflow-x: auto; font-size: var(--fs-sm); line-height: 1.7; color: var(--ink); }
 .doc-page pre code { background: none; padding: 0; font-size: inherit; }
-.doc-page kbd { font-size: var(--fs-xs); border: 0; border-radius: var(--r-inner); padding: 1px 6px; background: var(--fill-strong); }
+.doc-page kbd { font-size: var(--fs-xs); border: 0; border-radius: var(--shape-inner); padding: 1px 6px; background: var(--fill-strong); }
 
-/* Tables: hairlines, quiet header, scroll on small screens */
+/* Base table layout also serves the scripts-off view. */
 .doc-table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 0 24px; }
 .doc-page table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); line-height: 1.55; }
 .doc-page th { text-align: left; font-weight: 400; font-size: var(--fs-xs); color: var(--subtle); padding: 0 16px 9px 0; border-bottom: 1px solid var(--line-2); vertical-align: bottom; }
 .doc-page td { padding: 11px 16px 11px 0; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
-.doc-page tr > :last-child { padding-right: 0; }
+.doc-page table:not(.tl-table) tr > :last-child { padding-right: 0; }
 /* Code in a table's first column is a name: keep it whole. */
 .doc-page td:first-child code { white-space: nowrap; }
 .doc-page code.code-token { white-space: nowrap; }
@@ -123,13 +123,220 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
   background-size: 36px 100%, 36px 100%, 12px 100%, 12px 100%;
   background-attachment: local, local, scroll, scroll;
 }
-@media (max-width: 640px) { .doc-page td { padding-right: 12px; } }
+/* Keep the reading edge fixed while hover extends into the gutter. */
+.doc-page .doc-table-scroll.tl-bleed {
+  margin: 0 -12px 28px;
+}
+.doc-page .doc-table-scroll + .doc-table-scroll {
+  margin-top: 32px;
+}
+
+.doc-page .doc-table-scroll + .doc-table-scroll.tl-captioned {
+  margin-top: 48px;
+}
+.doc-page .tl-table > caption.tl-caption {
+  caption-side: top; text-align: left;
+  padding: 0 var(--tl-edge) 12px;
+  font-family: var(--font); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600;
+  color: var(--ink);
+}
+
+@media (min-width: 641px) {
+  .doc-page .tl-table > thead th.tl-head-shown > .sr-only {
+    position: static; width: auto; height: auto; margin: 0; padding: 0;
+    overflow: visible; clip: auto; clip-path: none; white-space: nowrap;
+  }
+}
+
+.doc-page .tl-table > tbody > tr > th[scope="row"] {
+  font-family: var(--font); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600;
+  color: var(--ink); text-align: left; vertical-align: top;
+  padding: 12px 20px 12px 12px; border-bottom: 1px solid var(--tl-rule-row);
+}
+
+@media (min-width: 641px) {
+  .doc-page .tl-table:not(.tl-stack):not(.doc-options) > tbody > tr > th[scope="row"] {
+    min-width: 164px;
+  }
+
+  .doc-page .tl-table.tl-stack > tbody > tr > th[scope="row"] {
+    min-width: 96px;
+  }
+}
+
+.doc-page .tl-table .tl-cell { display: inline; }
+
+.doc-page .tl-table > tbody > tr > :is(th, td) code {
+  background: none; padding: 0; margin: 0; border: 0; border-radius: 0;
+  font-size: var(--fs-sm);
+  color: var(--ink); white-space: nowrap;
+}
+.doc-page .tl-table > tbody > tr > :is(th, td) code.tl-code-long {
+  white-space: normal; overflow-wrap: anywhere;
+}
+
+.doc-page .tl-table > tbody > tr > th[scope="row"] code {
+  font-weight: 500;
+}
+
+.doc-page a.tl-offsite .tl-arrow {
+  display: inline-block;
+  margin-left: 2px; color: var(--coral); text-decoration: none;
+  font-family: var(--font); font-weight: 400;
+}
+.doc-page a.tl-offsite:hover .tl-arrow { color: var(--coral-ink); }
+
+/* Platform and install steps */
+.doc-page .tl-install {
+  list-style: none; padding: 0; margin: 0 0 24px; border-top: 1px solid var(--tl-rule-row);
+}
+.doc-page .tl-install > li {
+  display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 0 24px; align-items: baseline;
+  padding: 12px 0; margin: 0; border-bottom: 1px solid var(--tl-rule-row);
+}
+.doc-page .tl-install > li::marker { content: none; }
+.doc-page .tl-install > li > strong {
+  font-family: var(--font); font-size: var(--fs-md); line-height: var(--lh-md); font-weight: 600; color: var(--ink);
+}
+.doc-page .tl-install-body {
+  min-width: 0; font-size: var(--fs-md); line-height: var(--lh-md); color: var(--ink-2);
+}
+
+.doc-page .tl-install-get {
+  --tl-get-pad: calc((var(--tl-link-h) - var(--lh-md, 22px)) / 2);
+  margin: calc(-1 * var(--tl-get-pad)) 0 max(0px, calc(6px - var(--tl-get-pad)));
+}
+
+.doc-page .tl-install-body > code,
+.doc-page .tl-install-body :not(pre) > code {
+  background: none; padding: 0; border: 0; border-radius: 0; text-decoration: none;
+  font-family: var(--mono); font-size: var(--fs-sm); font-weight: 400; color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Allow long continuation lines below Copy when the top lines leave room. */
+.doc-page .tl-cmd.tl-cmd--block {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  width: 100%; margin: 0 0 20px;
+  padding: 8px 8px 8px 14px;
+}
+.doc-page .tl-install .tl-cmd.tl-cmd--block {
+  margin: 8px 0 0;
+}
+.doc-page .tl-cmd--block > pre {
+  flex: 1 1 auto; min-width: 0; margin: 0; padding: 0; background: none; border-radius: 0;
+  font-size: var(--fs-sm); line-height: 1.7; color: var(--ink); overflow-x: auto;
+}
+
+.doc-page .tl-cmd--block > .copy-btn { margin-top: -1px; }
+
+@media (min-width: 641px) {
+  /* The same command can be a few pixels wider with a different font rasterizer.
+     Give Copy its own line before making an otherwise fitting command scroll. */
+  .doc-page .tl-cmd.tl-cmd--block {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .doc-page .tl-cmd--block > pre { flex-basis: max-content; max-width: 100%; }
+  .doc-page .tl-cmd--block > .copy-btn { margin-left: auto; }
+  .doc-page .tl-cmd.tl-cmd--block.tl-cmd--corner {
+    position: relative; display: block;
+  }
+  .doc-page .tl-cmd--block.tl-cmd--corner > .copy-btn {
+    position: absolute; top: 7px; right: 8px; margin: 0;
+  }
+}
+
 @media (max-width: 640px) {
-  .doc-page .doc-options colgroup, .doc-page .doc-options thead { display: none; }
-  .doc-page .doc-options tbody, .doc-page .doc-options tr { display: block; }
-  .doc-page .doc-options tr { padding: 12px 0; border-bottom: 1px solid var(--line); }
-  .doc-page .doc-options td { display: block; padding: 0; border: 0; }
-  .doc-page .doc-options td + td { margin-top: 7px; }
+
+  .doc-page .doc-table-scroll.tl-bleed {
+    margin-left: 0; margin-right: 0; --tl-edge: 0px;
+  }
+  .doc-page .tl-table > caption.tl-caption { display: block; }
+  .doc-page .tl-table > tbody > tr > :is(th, td) { overflow-wrap: anywhere; }
+
+  .doc-page .tl-pair,
+  .doc-page .tl-pair > tbody,
+  .doc-page .tl-pair > tbody > tr {
+    display: block; width: 100%;
+  }
+  .doc-page .tl-pair > tbody { border-top: 1px solid var(--tl-rule-head); }
+  .doc-page .tl-pair > thead {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+  .doc-page .tl-pair > tbody > tr {
+    box-sizing: border-box; padding: 12px 0; border-bottom: 1px solid var(--tl-rule-row);
+  }
+  .doc-page .tl-pair > tbody > tr > th[scope="row"],
+  .doc-page .tl-pair > tbody > tr > td {
+    display: block; min-width: 0; padding: 0; border: 0;
+  }
+  .doc-page .tl-pair > tbody > tr > td { margin-top: 4px; }
+
+  .doc-page .tl-install > li {
+    grid-template-columns: minmax(0, 1fr); gap: 2px 0;
+  }
+
+  .doc-page .tl-cmd.tl-cmd--block {
+    flex-wrap: nowrap; gap: 8px; padding: 4px 4px 4px 12px;
+  }
+  .doc-page .tl-cmd--block > pre {
+    flex: 1 1 auto; min-width: 0; padding: 12px 0; font-size: var(--fs-xs); line-height: 20px;
+  }
+  .doc-page .tl-cmd--block > .copy-btn { margin: 0; }
+
+  .doc-page .tl-cmd.tl-cmd--block.tl-cmd--corner {
+    position: relative; display: block;
+  }
+  .doc-page .tl-cmd--block.tl-cmd--corner > pre { padding-right: 8px; }
+  .doc-page .tl-cmd--block.tl-cmd--corner > .copy-btn {
+    position: absolute; top: 4px; right: 4px; margin: 0;
+  }
+
+  .doc-page .tl-cmd--block.tl-cmd--one > pre {
+    white-space: pre-wrap; padding-left: 2ch; text-indent: -2ch;
+  }
+  .doc-page .tl-cmd--one .tl-word { white-space: nowrap; }
+
+  .doc-page .tl-stack,
+  .doc-page .tl-stack > tbody,
+  .doc-page .tl-stack > tbody > tr {
+    display: block; width: 100%;
+  }
+  .doc-page .tl-stack > tbody { border-top: 1px solid var(--tl-rule-head); }
+  .doc-page .tl-stack > thead {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+  .doc-page .tl-stack > tbody > tr {
+    box-sizing: border-box; padding: 12px 0; border-bottom: 1px solid var(--tl-rule-row);
+  }
+  .doc-page .tl-stack > tbody > tr > th[scope="row"],
+  .doc-page .tl-stack > tbody > tr > td {
+    display: grid; grid-template-columns: 116px minmax(0, 1fr); gap: 0 12px; align-items: baseline;
+    min-width: 0; padding: 4px 0; border: 0;
+  }
+  .doc-page .tl-stack > tbody > tr > th[scope="row"] { padding: 0 0 4px; }
+  .doc-page .tl-stack > tbody > tr > :is(th[scope="row"], td)::before {
+    content: attr(data-label) / "";
+    font-family: var(--font); font-size: var(--fs-xs); line-height: var(--lh-sm); font-weight: 600; color: var(--muted);
+  }
+  .doc-page .tl-stack > tbody > tr > :is(th, td) > .tl-cell { display: block; min-width: 0; overflow-wrap: anywhere; }
+
+  .doc-page .tl-stack > tbody > tr > :is(th, td)[data-label=""] { display: block; }
+  .doc-page .tl-stack > tbody > tr > :is(th, td)[data-label=""]::before { content: none; }
+
+  .doc-page .doc-options > colgroup, .doc-page .doc-options:not(.tl-table) > thead { display: none; }
+  .doc-page .doc-options > tbody { display: block; }
+  .doc-page .doc-options > tbody > tr {
+    display: block; padding: 12px 0; border-bottom: 1px solid var(--tl-rule-row);
+  }
+  .doc-page .doc-options > tbody > tr > th[scope="row"],
+  .doc-page .doc-options > tbody > tr > td {
+    display: block; padding: 0; border: 0;
+  }
+  .doc-page .doc-options > tbody > tr > td:not(:first-child) { margin-top: 7px; }
 }
 
 /* A note is the subtle fill with no outline; a warning is a wash of the danger
@@ -145,7 +352,7 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 /* Numbered steps */
 .steps { list-style: none; counter-reset: step; padding: 0 !important; margin: 0 0 24px; }
 .steps > li { counter-increment: step; position: relative; padding: 0 0 18px 40px; margin: 0; }
-.steps > li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--coral-wash); color: var(--coral-ink); font-size: var(--fs-xs); line-height: 24px; text-align: center; font-variant-numeric: tabular-nums; }
+.steps > li::before { content: counter(step); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: var(--shape-control); background: var(--coral-wash); color: var(--coral-ink); font-size: var(--fs-xs); line-height: 24px; text-align: center; font-variant-numeric: lining-nums tabular-nums; }
 .steps > li > strong:first-child { display: block; font-weight: 400; color: var(--ink); font-size: var(--fs-body); margin-bottom: 2px; }
 
 /* Page footer: previous and next */
@@ -168,7 +375,7 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
    wash, ground a step deeper, quiet and refused quieter ink. */
 .node {
   display: flex; flex-direction: column; justify-content: center; gap: 3px;
-  padding: 12px 14px; border: 1px solid transparent; border-radius: var(--r-element);
+  padding: 12px 14px; border: 1px solid transparent; border-radius: var(--shape-control);
   background: var(--fill); font-size: var(--fs-md); line-height: 1.35; color: var(--ink);
 }
 .node b { font-weight: 400; color: var(--ink); }
@@ -184,9 +391,10 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 .node.refused { color: var(--subtle); }
 .node.refused b { color: var(--subtle); text-decoration: line-through; text-decoration-color: var(--danger); }
 .arrow { position: relative; flex: 0 0 34px; align-self: center; height: 12px; font-style: normal; }
-.arrow::before { content: ''; position: absolute; left: 4px; right: 6px; top: 50%; height: 1px; background: var(--coral-bar); }
-.arrow::after { content: ''; position: absolute; right: 5px; top: 50%; width: 6px; height: 6px; border-top: 1px solid var(--coral-bar); border-right: 1px solid var(--coral-bar); transform: translateY(-50%) rotate(45deg); }
-.arrow.back::after { right: auto; left: 5px; transform: translateY(-50%) rotate(-135deg); }
+.arrow::before { content: ''; position: absolute; left: 4px; right: 6px; top: 50%; height: 1px; background: var(--coral-bar); transform: scaleY(1.25); }
+/* Scaling the 6px head around its centre moves the tip by 0.25 × 3√2px. */
+.arrow::after { content: ''; position: absolute; right: 5px; top: 50%; width: 6px; height: 6px; border-top: 1px solid var(--coral-bar); border-right: 1px solid var(--coral-bar); transform: translate(-1.061px, -50%) rotate(45deg) scale(1.25); }
+.arrow.back::after { right: auto; left: 5px; transform: translate(1.061px, -50%) rotate(-135deg) scale(1.25); }
 .arrow.blocked::before { background: repeating-linear-gradient(90deg, var(--danger) 0 3px, transparent 3px 6px); height: 1px; }
 .arrow.blocked::after { border-color: var(--danger); }
 /* A labelled arrow: <i class="arrow labeled"><span class="arrow-label">calls</span></i> */
@@ -200,8 +408,8 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 /* Stacked layers with a direction note: <div class="layers"><div class="node">..</div><i class="arrow down"></i>..</div> */
 .layers { display: flex; flex-direction: column; align-items: stretch; }
 .layers > .arrow, .flow.col > .arrow { flex-basis: 26px; height: 26px; width: 12px; align-self: center; }
-.layers > .arrow::before, .flow.col > .arrow::before { left: 50%; right: auto; top: 3px; bottom: 6px; width: 1px; height: auto; }
-.layers > .arrow::after, .flow.col > .arrow::after { left: 50%; right: auto; top: auto; bottom: 5px; transform: translateX(-50%) rotate(135deg); }
+.layers > .arrow::before, .flow.col > .arrow::before { left: 50%; right: auto; top: 3px; bottom: 6px; width: 1px; height: auto; transform: scaleX(1.25); }
+.layers > .arrow::after, .flow.col > .arrow::after { left: 50%; right: auto; top: auto; bottom: 5px; transform: translate(-50%, -1.061px) rotate(135deg) scale(1.25); }
 .flow.col { flex-direction: column; }
 .flow.col > .node { flex: none; }
 
@@ -209,12 +417,12 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
   .flow { flex-direction: column; }
   .flow > .node, .flow > .stack { flex: none; }
   .flow > .arrow { flex-basis: 26px; height: 26px; width: 12px; align-self: center; }
-  .flow > .arrow::before { left: 50%; right: auto; top: 3px; bottom: 6px; width: 1px; height: auto; }
-  .flow > .arrow::after { left: 50%; right: auto; top: auto; bottom: 5px; transform: translateX(-50%) rotate(135deg); }
-  .flow > .arrow.back::after { top: 5px; bottom: auto; transform: translateX(-50%) rotate(-45deg); }
+  .flow > .arrow::before { left: 50%; right: auto; top: 3px; bottom: 6px; width: 1px; height: auto; transform: scaleX(1.25); }
+  .flow > .arrow::after { left: 50%; right: auto; top: auto; bottom: 5px; transform: translate(-50%, -1.061px) rotate(135deg) scale(1.25); }
+  .flow > .arrow.back::after { top: 5px; bottom: auto; transform: translate(-50%, 1.061px) rotate(-45deg) scale(1.25); }
   .flow > .arrow.labeled { width: auto; height: 34px; flex-basis: 34px; align-self: stretch; }
   .flow > .arrow.labeled::before { left: 50%; top: 3px; bottom: 6px; }
-  .flow > .arrow.labeled::after { left: 50%; top: auto; bottom: 5px; }
+  .flow > .arrow.blocked::before { background-image: repeating-linear-gradient(180deg, var(--danger) 0 3px, transparent 3px 6px); }
   .flow > .arrow.labeled .arrow-label { left: calc(50% + 14px); right: auto; top: 10px; text-align: left; }
 }
 

@@ -27,6 +27,7 @@
   /* ─────────────────────────────────────────────────────────────
      Tabs / shelves
      ───────────────────────────────────────────────────────────── */
+  const baamTables = window.BR?.tables;
   const SHELVES = ['extensions', 'skills', 'workflows'];
   let activeShelf = 'extensions';
   const PLACEHOLDER = {
@@ -67,14 +68,18 @@
     const el = document.getElementById('baam-moved-note');
     if (!el) return;
     const k = squash(q);
+    const moved = document.getElementById('baam-moved');
     let hit = null;
-    if (k.length >= 4) {
-      document.querySelectorAll('#baam-moved li[data-moved-id]').forEach(li => {
-        if (hit) return;
-        const name = li.dataset.movedName || '';
-        if (squash(li.dataset.movedId) === k || squash(name) === k) hit = li;
-      });
-    }
+    let shown = 0;
+    moved.querySelectorAll('li[data-moved-id]').forEach(li => {
+      const exact = k.length >= 4 && (squash(li.dataset.movedId) === k || squash(li.dataset.movedName) === k);
+      if (exact && !hit) hit = li;
+      li.hidden = !exact && li.dataset.movedKind + 's' !== activeShelf;
+      if (!li.hidden) shown++;
+    });
+    moved.hidden = !shown;
+    moved.querySelector('.moved-label').textContent = 'Moved and retired ' + activeShelf;
+    moved.querySelector('.n').textContent = String(shown);
     if (!hit) { el.hidden = true; el.textContent = ''; return; }
     const name = hit.dataset.movedName || hit.dataset.movedId;
     const toName = hit.dataset.movedToName || '';
@@ -351,17 +356,14 @@
     const paths = (d && GLYPHS[d.domain]) || GLYPH_DEFAULT;
     return `<svg class="glyph" viewBox="0 0 16 16" aria-hidden="true">${paths}</svg>`;
   }
-  const GH_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.49.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.71.11 2.51.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10.01 10.01 0 0 0 22 12c0-5.52-4.48-10-10-10z"/></svg>';
-  const DL_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>';
-  const CHEV_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>';
-
   function toggleButton(name) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'row-toggle';
     b.setAttribute('aria-expanded', 'false');
     b.setAttribute('aria-label', 'Details for ' + name);
-    b.innerHTML = CHEV_SVG;
+    if (baamTables) baamTables.more(b, 'Details');
+    else b.textContent = 'Details';
     return b;
   }
 
@@ -423,14 +425,13 @@
       <div class="ext-card-header">
         <div class="icon-tile" aria-hidden="true">${glyphFor(extension.id)}</div>
         <div class="ext-meta"><h3>${name}</h3><div class="ext-org">${org}</div></div>
-        <a href="${github}" target="_blank" rel="noopener" class="ext-gh-link" title="${name} on GitHub" aria-label="${name} on GitHub">${GH_SVG}</a>
+        <a href="${github}" target="_blank" rel="noopener" class="ext-gh-link" title="${name} on GitHub" aria-label="${name} on GitHub"></a>
       </div>
       <p class="ext-desc">${description}</p>
       <div class="ext-footer">
         <div class="ext-tags">${tags}</div>
-        <a href="${download}" class="brxt-chip" title="Download ${filename}" aria-label="Download ${filename}">${DL_SVG}<span>.brxt</span></a>
+        <a href="${download}" class="brxt-chip" title="Download ${filename}" aria-label="Download ${filename}">.brxt</a>
       </div>
-      <button class="row-toggle" type="button" aria-expanded="false" aria-label="Details for ${name}">${CHEV_SVG}</button>
     </div>`;
   }
 
@@ -483,6 +484,10 @@
     // The static cards' credit lines, read before the static grid is emptied:
     // the line a rendered card shows when credits.json has none for it.
     harvestCredits();
+    // A visitor may be reading a static panel while the two feeds load.
+    const expanded = new Set([...document.querySelectorAll('#extensions-grid .ext-card.open')].map(extIdOf));
+    const focused = document.activeElement.closest('#extensions-grid .ext-card');
+    const focusId = focused && extIdOf(focused);
     const featured = [], primary = [], adapters = [];
     extensions.forEach(e => {
       if (featIndex(e.id) !== -1) featured.push(e);
@@ -509,6 +514,20 @@
 
     buildExtChips(extensions);
     updateCounts();
+    if (adapters.length) {
+      adaptersManualOpen = adapters.length <= 6 || adapters.some(e => expanded.has(e.id) || e.id === focusId);
+      const names = adapters.map(e => e.name);
+      const caption = el('p', 'adapter-names', new Intl.ListFormat('en-GB').format(names) + '.');
+      document.getElementById('ext-adapters-toggle').before(caption);
+      applyAdapterVisibility(false);
+    }
+    const shelf = document.getElementById('extensions-section');
+    initRows(shelf);
+    shelf.querySelectorAll('.ext-card').forEach(card => {
+      const id = extIdOf(card);
+      if (expanded.has(id)) setOpen(card, true);
+      if (id === focusId) card.querySelector('.row-toggle').focus({ preventScroll: true });
+    });
     trimTagRows();
   }
 
@@ -658,9 +677,67 @@
   /* ─────────────────────────────────────────────────────────────
      Skills: static HTML, filtered and progressively disclosed
      ───────────────────────────────────────────────────────────── */
+  const featuredRows = new WeakMap();
+  const SKILL_PREVIEW = 8;
+
+  function initFeaturedSkills() {
+    const featured = document.getElementById('skills-featured');
+    const rows = new Map();
+    document.querySelectorAll('#skills-section .skill-grid .skill-card').forEach(card => {
+      rows.set(card.querySelector('.skill-dl-btn').href, card);
+    });
+    const cards = featured.querySelectorAll('.skill-card');
+    let matches = 0;
+    cards.forEach(card => {
+      const file = card.querySelector('.skill-dl-btn');
+      const row = rows.get(file.href);
+      if (!row) return;
+      matches++;
+      featuredRows.set(card, row);
+      file.hidden = true;
+      const grid = row.closest('.skill-grid');
+      const group = grid.previousElementSibling.querySelector('h2').textContent.trim();
+      const label = 'Find it in ' + group;
+      const jump = el('a', 'tl-feat-jump', label);
+      jump.href = '#skills';
+      jump.setAttribute('aria-label', label + ', ' + nameOf(card));
+      baamTables?.link(jump, { action: true });
+      file.after(jump);
+    });
+    if (matches === cards.length) {
+      featured.querySelector('.group-head p').append('. Each is also listed in its group below.');
+    } else if (matches) {
+      featured.querySelector('.group-head p').append('. Follow a group link to find its download.');
+    }
+  }
+
+  function jumpToSkill(row) {
+    const grid = row.closest('.skill-grid');
+    if (grid.classList.contains('collapsed') && !row.getClientRects().length) {
+      document.querySelector('.show-all-btn[data-target="' + grid.id + '"]').click();
+    }
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    row.scrollIntoView({ block: 'center', behavior: reduce ? 'instant' : 'smooth' });
+    row.querySelector('.skill-dl-btn').focus({ preventScroll: true });
+    if (!reduce) {
+      row.classList.remove('tl-flash');
+      void row.offsetWidth;
+      row.classList.add('tl-flash');
+      row.addEventListener('animationend', () => row.classList.remove('tl-flash'), { once: true });
+    }
+  }
+
   function initSkills() {
+    initFeaturedSkills();
     document.querySelectorAll('#skills-section .skill-card').forEach(card => {
-      const tt = (card.querySelector('.skill-type') ? card.querySelector('.skill-type').textContent : '').toLowerCase();
+      const type = card.querySelector('.skill-type');
+      const tt = type.textContent.toLowerCase();
+      const pack = /^(\d+)\s+skills?\b/.exec(tt);
+      if (pack && Number(pack[1]) > 1) {
+        card.dataset.packSize = pack[1];
+        const rest = type.textContent.slice(pack[0].length);
+        type.replaceChildren(el('span', 'pack-size', '1 zip · ' + pack[1] + ' skills inside'), rest);
+      }
       card._type = tt.indexOf('auto-applied') !== -1 ? 'auto' : 'user';
       let cat = card.dataset.cat;
       if (!cat) { const g = card.closest('[data-cat]'); cat = g ? g.dataset.cat : ''; }
@@ -674,12 +751,14 @@
       if (ver && meta && !meta.querySelector('.skill-ver')) {
         const chip = document.createElement('span');
         chip.className = 'skill-ver';
-        chip.textContent = 'v' + ver;
+        if (window.BR?.setNumber) window.BR.setNumber(chip, 'v' + ver);
+        else chip.textContent = 'v' + ver;
         meta.appendChild(chip);
       }
     });
     document.querySelectorAll('#skills-section .show-all-btn').forEach(btn => {
       btn.setAttribute('aria-expanded', 'false');
+      btn.setAttribute('aria-controls', btn.dataset.target);
       btn.addEventListener('click', () => {
         const grid = document.getElementById(btn.dataset.target);
         if (!grid) return;
@@ -704,8 +783,13 @@
 
     const cards = document.querySelectorAll('#skills-section .skill-card');
     const hits = searchMatches(q, cards, window.MarketplaceSearch.SKILL_NOISE);
-    let visible = 0;
+    let total = 0, visible = 0;
     cards.forEach(c => {
+      if (featuredRows.has(c)) {
+        c.style.display = filtering ? 'none' : '';
+        return;
+      }
+      total++;
       let show = (!q || hits.has(c));
       if (show) {
         for (let i = 0; i < facets.length; i++) {
@@ -737,7 +821,8 @@
       title.style.display = anyVisible ? '' : 'none';
       grid.style.display = anyVisible ? '' : 'none';
       if (btn) btn.style.display = anyVisible ? '' : 'none';
-      if (filtering) {
+      const size = grid.querySelectorAll('.skill-card').length;
+      if (filtering || size <= SKILL_PREVIEW) {
         grid.classList.remove('collapsed');
         if (btn) btn.hidden = true;
       } else if (btn) {
@@ -745,23 +830,15 @@
         btn.classList.remove('open');
         btn.setAttribute('aria-expanded', 'false');
         grid.classList.add('collapsed');
-        btn.querySelector('.lbl').textContent = 'Show all ' + grid.querySelectorAll('.skill-card').length;
+        btn.querySelector('.lbl').textContent = 'Show all ' + size;
       }
     });
 
-    // The featured strip repeats three grid rows. While a filter is on, the
-    // grids already show every match, so the strip steps aside and each skill
-    // appears once, matching the count.
-    const fw = document.getElementById('skills-featured');
-    if (fw) {
-      const anyF = Array.prototype.some.call(fw.querySelectorAll('.skill-card'), c => c.style.display !== 'none');
-      fw.hidden = filtering || !anyF;
-    }
+    // An unmatched Featured card keeps its own actions and counts as a listed skill.
+    document.getElementById('skills-featured').hidden = !anyShown('#skills-featured .skill-card');
     const nr = document.getElementById('skills-no-results');
-    if (nr) nr.style.display = (visible === 0) ? '' : 'none';
-    const total = document.querySelectorAll('#skills-section .skill-grid .skill-card').length;
-    const shownInGrids = Array.prototype.filter.call(document.querySelectorAll('#skills-section .skill-grid .skill-card'), c => c.style.display !== 'none').length;
-    setCount('skills-total-count', filtering ? (shownInGrids + ' of ' + total + ' skills') : '');
+    if (nr) nr.style.display = visible ? 'none' : '';
+    setCount('skills-total-count', filtering ? (visible + ' of ' + total + ' skills') : '');
   }
 
   /* ── Workflows: static HTML ─────────────────────────────────── */
@@ -840,25 +917,22 @@
     if (d && d.needs) rows.push(row('Requirements', `<p>${escapeHtml(d.needs)}</p>`));
     if (d && d.sources && d.sources.length) rows.push(row('Data sources', list(d.sources, 'src')));
     rows.push(row('Install', `<ul class="how">
-      <li><span class="k">In the app</span><span>Open Extensions, choose Add, then Browse marketplace, then Add beside ${name}.</span></li>
-      <li><span class="k">From a file</span><span>Download <a href="${escapeHtml(href)}">${file}</a>. In Extensions, choose Add, then Install from file (.brxt), and drop the file in.</span></li>
-      <li><span class="k">At a terminal</span><span><code>biorouter extension install ./${file}</code></span></li>
+      <li><span class="k">In the app</span><span>In Extensions, open ${name} under Marketplace and choose Install. If there’s no Marketplace section, choose Add → Browse marketplace, then Add beside the extension. Review the details and choose Install extension.</span></li>
+      <li><span class="k">From a file</span><span>Download <a href="${escapeHtml(href)}">${file}</a>. In Extensions, open Add or Add extension, choose Install from file (.brxt) and drop in the file.</span></li>
+      <li><span class="k">At a terminal</span><div class="install-command"><code>biorouter extension install ./${file}</code></div></li>
     </ul>${needsSecret(d) ? SECRET_NOTE : ''}`, 'install'));
     const links = [];
-    if (gh) links.push(`<a class="text-link" href="${escapeHtml(gh.getAttribute('href'))}" target="_blank" rel="noopener">Source on GitHub <span aria-hidden="true">↗</span></a>`);
-    ((d && d.links) || []).forEach(l => links.push(`<a class="text-link" href="${escapeHtml(l.href)}" target="_blank" rel="noopener">${escapeHtml(l.label)} <span aria-hidden="true">↗</span></a>`));
+    if (gh) links.push(`<a class="text-link" href="${escapeHtml(gh.getAttribute('href'))}" target="_blank" rel="noopener">Source on GitHub</a>`);
+    ((d && d.links) || []).forEach(l => links.push(`<a class="text-link" href="${escapeHtml(l.href)}" target="_blank" rel="noopener">${escapeHtml(l.label)}</a>`));
     return `<dl class="detail-list">${rows.join('')}</dl>` + (links.length ? `<p class="detail-links">${links.join('')}</p>` : '');
   }
 
-  // What the row's type line means, in plain words. The line is registry
-  // data ("User-invocable · /r-scripting", "14 skills · auto-applied"), so it
-  // is read here, never rewritten.
+  // The pack size comes from the original type line, before the download label is added.
   function skillTypeHtml(card) {
     const line = card.querySelector('.skill-type');
     const parts = String(line ? line.textContent : '').split('·').map(t => t.trim());
     const slug = parts.find(t => t.charAt(0) === '/');
-    const pack = /^(\d+)\s+skills?$/i.exec(parts[0] || '');
-    if (pack && +pack[1] > 1) return `<p>A package of ${escapeHtml(pack[1])} skills. The agent loads each one on its own when a task needs it.</p>`;
+    if (card.dataset.packSize) return `<p>A package of ${escapeHtml(card.dataset.packSize)} skills. The agent loads each one on its own when a task needs it.</p>`;
     if (/^user-invocable$/i.test(parts[0] || '') && slug) {
       return `<p>User-invocable: you start it by name. Type <code>${escapeHtml(slug)}</code> in the chat box and pick it from the list. The agent can also load it when a task needs it.</p>`;
     }
@@ -873,8 +947,8 @@
     const file = escapeHtml(fileOf(href));
     const type = skillTypeHtml(card);
     return `<dl class="detail-list">${type ? row('How it runs', type) : ''}${row('Install', `<ul class="how">
-      <li><span class="k">In the app</span><span>Open Skills, choose Add, then Browse marketplace, select ${name} and choose Install.</span></li>
-      <li><span class="k">From a file</span><span>Download <a href="${escapeHtml(href)}">${file}</a>. In Skills, choose Add, then From a repository or .zip…, and drop the file in.</span></li>
+      <li><span class="k">In the app</span><span>In Skills, open ${name} under Marketplace and choose Install. If there’s no Marketplace section, choose Add → Browse marketplace, tick the item and choose the install button showing the skill count.</span></li>
+      <li><span class="k">From a file</span><span>Download <a href="${escapeHtml(href)}">${file}</a>. In Skills, open Add or Add skill, choose From a repository or .zip… and drop in the file.</span></li>
     </ul>`, 'install')}</dl>`;
   }
 
@@ -888,6 +962,15 @@
       panel.innerHTML = card.classList.contains('skill-card') ? skillDetailHtml(card) : extDetailHtml(card);
       insertCreditsRow(card, panel);
       card.appendChild(panel);
+      panel.querySelectorAll('.detail-links .text-link').forEach(a => baamTables?.link(a));
+      panel.querySelectorAll('.how a').forEach(a => baamTables?.fileLink(a));
+      const command = panel.querySelector('.install-command');
+      if (command) baamTables?.well(command, {
+        self: true,
+        copy: command.textContent,
+        ariaLabel: 'Copy the install command for ' + fileOf(card.querySelector('.brxt-chip').href),
+      });
+      baamTables?.links(panel);
     }
     if (panel) {
       panel.hidden = !open;
@@ -898,24 +981,42 @@
     if (!open) card.querySelectorAll(':scope > .ext-desc, :scope > .skill-desc, :scope > .wf-desc').forEach(clampDesc);
   }
 
-  function ensureToggles(scope) {
-    (scope || document).querySelectorAll(ROW).forEach(card => {
-      if (card.querySelector(':scope > .row-toggle')) return;
-      card.appendChild(toggleButton(nameOf(card)));
+  function initRows(scope) {
+    scope.querySelectorAll(ROW).forEach(card => {
+      if (featuredRows.has(card)) return;
+      const name = nameOf(card);
+      card.appendChild(toggleButton(name));
+      const box = card.querySelector('.brxt-chip, .skill-dl-btn');
+      const file = box.download || fileOf(box.href);
+      const ext = baamTables ? baamTables.extOf(file) : file.slice(file.lastIndexOf('.'));
+      const label = ('Download ' + ext).trim();
+      box.setAttribute('aria-label', [label, file, name].join(', '));
+      baamTables?.download(box, { label });
+      const repo = card.querySelector('.ext-gh-link');
+      if (repo) {
+        repo.setAttribute('aria-label', name + ' on GitHub');
+        baamTables?.link(repo, { label: 'GitHub', action: true });
+      }
     });
+    baamTables?.links(scope);
   }
 
   function onRowClick(e) {
     const card = e.target.closest(ROW);
     if (!card || !card.closest('#main')) return;
-    const toggle = e.target.closest('.row-toggle');
-    if (!toggle) {
+    const jump = e.target.closest('.tl-feat-jump');
+    if (jump) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+    } else if (!e.target.closest('.row-toggle')) {
       // Links, buttons, the open panel and a text selection keep their own meaning.
       if (e.target.closest('a, button, input, .row-detail')) return;
       const sel = window.getSelection && window.getSelection();
       if (sel && String(sel).trim() && card.contains(sel.anchorNode)) return;
     }
-    setOpen(card, !card.classList.contains('open'));
+    const twin = featuredRows.get(card);
+    if (twin) jumpToSkill(twin);
+    else setOpen(card, !card.classList.contains('open'));
   }
 
   /* ── Two lines of description on a closed row ────────────────
@@ -1016,7 +1117,7 @@
   const trimEnd = x => textOf(x).replace(/[\s.]+$/, '');
   // Only a link the browser will treat as a web page: never javascript:,
   // data: or anything else a record could name.
-  const webUrl = x => (typeof x === 'string' && /^https?:\/\//i.test(x) ? x : null);
+  const webUrl = x => (typeof x === 'string' && /^https?:\/\//i.test(x) && URL.canParse(x) ? x : null);
 
   function loadCredits() {
     let request;
@@ -1086,7 +1187,8 @@
   function nameNode(name, url) {
     const href = webUrl(url);
     if (!href) return document.createTextNode(name);
-    const a = el('a', 'credit-src', name);
+    const a = el('a', 'credit-src');
+    a.appendChild(el('span', 'credit-name', name));
     a.setAttribute('href', href);
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener');
@@ -1151,8 +1253,40 @@
     return el('li', null, text + '.');
   }
 
+  // Count destinations before folding so one page shared across the two parts
+  // stays a single link. Keep the original source names in their own sentences.
+  function creditDestinations(items) {
+    const destinations = new Map();
+    for (const li of items) {
+      const link = li.querySelector('a.credit-src');
+      if (!link) continue;
+      const href = link.getAttribute('href');
+      if (!destinations.has(href)) destinations.set(href, []);
+      destinations.get(href).push(link);
+    }
+    const shared = [];
+    for (const [href, links] of destinations) {
+      if (links.length === 1) {
+        const arrow = el('span', 'tl-arrow', baamTables?.arrowFor(links[0]) || '↗');
+        arrow.setAttribute('aria-hidden', 'true');
+        links[0].appendChild(arrow);
+        continue;
+      }
+      const url = new URL(href);
+      const label = (url.hostname.replace(/^www\./, '') + url.pathname).replace(/\/$/, '');
+      const page = webLink(label, href);
+      page.classList.add('credit-shared-link');
+      const p = el('p', 'fine credit-shared', 'One page covers all ' + links.length + '. ');
+      p.appendChild(page);
+      shared.push(p);
+      for (const link of links) link.replaceWith(link.firstElementChild);
+    }
+    return shared;
+  }
+
   // A list that shows its first few items and folds the rest into "Show all N".
   function foldedList(items, noun) {
+    const shared = creditDestinations(items);
     const frag = document.createDocumentFragment();
     const ul = el('ul', 'credit-list');
     items.slice(0, CREDITS_SHOWN).forEach(li => ul.appendChild(li));
@@ -1165,6 +1299,7 @@
       more.appendChild(rest);
       frag.appendChild(more);
     }
+    frag.append(...shared);
     return frag;
   }
 
@@ -1173,21 +1308,28 @@
     more.appendChild(el('summary', null, label + ' (' + items.length + ')'));
     const ul = el('ul', 'credit-list');
     items.forEach(li => ul.appendChild(li));
-    more.appendChild(ul);
+    more.append(ul, ...creditDestinations(items));
     return more;
   }
 
   function webLink(label, url) {
     const href = webUrl(url);
     if (!href) return null;
-    const a = el('a', 'text-link', label + ' ');
+    const a = el('a', 'text-link', label);
     a.setAttribute('href', href);
     a.setAttribute('target', '_blank');
     a.setAttribute('rel', 'noopener');
-    const arrow = el('span', null, '↗');
-    arrow.setAttribute('aria-hidden', 'true');
-    a.appendChild(arrow);
+    baamTables?.link(a);
     return a;
+  }
+
+  function licenceLink(value) {
+    const href = webUrl(value);
+    if (!href) return null;
+    const url = new URL(href);
+    const file = url.pathname.split('/').pop();
+    const kind = /^NOTICE/i.test(file) ? 'Licence notice' : /^LICEN[CS]E/i.test(file) ? 'Licence text' : 'Licence';
+    return webLink(/(^|\.)github\.com$/.test(url.hostname) ? kind + ' on GitHub' : kind, href);
   }
 
   function curatorText() {
@@ -1228,7 +1370,7 @@
     if (people.length) dd.appendChild(el('p', 'fine credit-people', closed('', 'People: ' + people.join('; '))));
     const curator = curatorText();
     if (curator) dd.appendChild(el('p', 'fine credit-curator', curator));
-    const links = [webLink('Licence files', entry.licence_files), webLink('Full record', entry.record)].filter(Boolean);
+    const links = [licenceLink(entry.licence_files), webLink('Full record', entry.record)].filter(Boolean);
     if (links.length) {
       const p = el('p', 'credit-links');
       links.forEach(a => p.appendChild(a));
@@ -1256,6 +1398,7 @@
     rowNode.setAttribute('data-row', 'credits');
     rowNode.appendChild(el('dt', null, CREDITS_LABEL));
     rowNode.appendChild(dd);
+    baamTables?.links(rowNode);
     return rowNode;
   }
 
@@ -1296,15 +1439,17 @@
       || document.querySelectorAll('#extensions-grid .ext-card').length;
     const core = document.querySelectorAll('#core-skill-grid .skill-card').length;
     const dev = document.querySelectorAll('#dev-skill-grid .skill-card').length;
-    const bio = document.querySelectorAll('#bio-skill-grid .skill-card').length;
-    const skillTotal = core + dev + bio;
+    const bio = document.querySelectorAll('#bio-skill-grid .skill-card');
+    const inside = [...bio].reduce((count, card) => count + Number(card.dataset.packSize || 1), 0);
+    const skillTotal = [...document.querySelectorAll('#skills-section .skill-card')].filter(c => !featuredRows.has(c)).length;
     const wfTotal = document.querySelectorAll('#workflows-section .wf-card').length;
     setText('tab-count-extensions', extTotal);
     setText('tab-count-skills', skillTotal);
     setText('tab-count-workflows', wfTotal);
     setText('count-core', core + ' skills');
     setText('count-dev', dev + ' skills');
-    setText('count-bio', bio + ' categories');
+    setText('count-bio', bio.length + (bio.length === 1 ? ' download, ' : ' downloads, ') + inside + (inside === 1 ? ' skill inside' : ' skills inside'));
+    document.querySelector('#count-bio + .sub-note').hidden = true;
   }
 
   /* ── Init ──────────────────────────────────────────────────── */
@@ -1312,8 +1457,14 @@
     // Started first, so it is in flight beside registry.json.
     creditsReady = loadCredits();
     initSkills();
-    ensureToggles();
+    document.querySelectorAll('.show-more-btn, .show-all-btn').forEach(btn => baamTables?.more(btn));
+    document.querySelectorAll('.sub-link, .no-results a, .wf-card .detail-links a').forEach(a => baamTables?.link(a));
+    initRows(document.getElementById('main'));
     document.addEventListener('click', onRowClick);
+    document.querySelector('.contrib a[href="#extensions-section"]').addEventListener('click', e => {
+      // Reveal the target before the browser tries to scroll to its fragment.
+      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) setShelf('extensions', false);
+    });
     document.querySelectorAll('.baam-tab').forEach(t => t.addEventListener('click', () => setShelf(t.dataset.shelf, true)));
     // Arrow keys move between the shelf tabs, as a tablist should.
     const tablist = document.querySelector('.baam-tabs');
@@ -1342,5 +1493,10 @@
     });
     updateCounts();
     setShelf(shelfFromHash() || 'extensions', false);
+    document.fonts?.ready.then(() => {
+      document.querySelectorAll(CLAMP_SEL).forEach(p => { delete p._clampKey; });
+      trimTagRows();
+      clampAll();
+    });
     loadRegistryExtensions();
   })();

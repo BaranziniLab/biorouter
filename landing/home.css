@@ -48,7 +48,7 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
   padding: 0 0 96px;
 }
 .pillar:last-child { padding-bottom: 0; }
-.pillar-n { font-size: var(--fs-sm); color: var(--coral); margin: 0 0 16px; font-variant-numeric: tabular-nums; }
+.pillar-n { font-size: var(--fs-sm); color: var(--coral); margin: 0 0 16px; font-variant-numeric: lining-nums tabular-nums; }
 .pillar-text .body-muted { margin: 0 0 24px; }
 .pillar-art .art { aspect-ratio: 7 / 5; }
 @media (max-width: 900px) {

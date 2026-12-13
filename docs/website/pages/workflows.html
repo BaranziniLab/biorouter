@@ -84,7 +84,7 @@ biorouter workflow install review.yaml     # add it to the library
 biorouter workflow list</code></pre>
 
 <h3>Share a workflow</h3>
-<p>Send the file, or send a link. In <strong>Workflows</strong>, a workflow's <strong>⋯</strong> menu has <strong>Copy link</strong>, <strong>Copy YAML</strong> and <strong>Export to file…</strong>. The person who receives a file adds it with <strong>Import workflow</strong>, or runs it with the <code>biorouter run</code> command above. From a terminal, make a link that fills in parameters for them:</p>
+<p>Send the file, or send a link. In <strong>Workflows</strong>, a workflow's <strong>⋯</strong> menu has <strong>Copy link</strong>, <strong>Copy YAML</strong> and <strong>Export to file…</strong>. To open a file someone sent you, use the <strong>Import workflow</strong> icon beside <strong>New workflow</strong>, or choose <strong>Add workflow → Import workflow…</strong> if you have that menu. You can also run the file with the <code>biorouter run</code> command above. From a terminal, make a link that fills in parameters for them:</p>
 <pre><code>biorouter workflow deeplink review.yaml --param study=MS-2107</code></pre>
 <p>Opening the link opens Biorouter with the workflow loaded. A link encodes the workflow into a <code>biorouter://workflow</code> address, plus any parameter values you gave it. It does not carry files that sit next to the workflow, so send those with the file.</p>
 

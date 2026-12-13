@@ -56,11 +56,15 @@
 .baam-tab.active { color: var(--ink); }
 .baam-tab.active::after {
   content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
-  border-radius: 2px 2px 0 0; background: var(--coral-bar);
+  border-radius: 0; background: var(--coral-bar);
 }
 .baam-tab:focus-visible { outline-offset: 4px; }
 .tab-count { font-size: var(--fs-sm); color: var(--subtle); font-variant-numeric: tabular-nums; }
 @media (max-width: 480px) { .baam-tabs { gap: 24px; } }
+@media (max-width: 375px) {
+  .baam-tabs { gap: 8px; justify-content: space-between; }
+  .baam-tab { gap: 4px; font-size: var(--fs-sm); }
+}
 
 /* ── Facets ─────────────────────────────────────────────── */
 .shelf { position: relative; }
@@ -131,10 +135,9 @@
 .group-head h2, .subsection-title h2 { font-size: var(--fs-md); font-weight: 400; line-height: 1.4; margin: 0; }
 .group-head p { margin: 0 0 0 auto; font-size: var(--fs-sm); color: var(--subtle); }
 .group-head .n, .subsection-title .sub-count { font-size: var(--fs-sm); color: var(--subtle); font-variant-numeric: tabular-nums; }
-.subsection-title .sub-note { font-size: var(--fs-sm); color: var(--subtle); }
+#count-bio { color: var(--muted); font-variant-numeric: normal; }
 .subsection-title .sub-link { margin-left: auto; }
-.group-head .sub-link, .subsection-title .sub-link { font-size: var(--fs-sm); color: var(--muted); border-bottom: 1px solid var(--coral-bar); }
-.group-head .sub-link:hover, .subsection-title .sub-link:hover { color: var(--ink); text-decoration: none; }
+.sub-link.tl-link { margin-block: calc((1.4em - var(--tl-link-h)) / 2); }
 @media (max-width: 640px) {
   .group-head, .subsection-title { padding-top: 32px; }
   .group-head p { margin-left: 0; flex-basis: 100%; }
@@ -146,12 +149,19 @@
 .ext-card, .skill-card, .wf-card {
   position: relative;
   display: grid;
-  grid-template-columns: 50px minmax(0, 1fr) auto auto auto;
+  grid-template-columns: 50px minmax(0, 1fr) 96px 152px 100px;
+  isolation: isolate;
   align-items: start;
   padding: 22px 0;
   background: var(--paper);
   min-width: 0;
 }
+:is(.ext-card, .skill-card, .wf-card)::after {
+  content: ''; position: absolute; z-index: -1; inset: 0 -12px; pointer-events: none;
+  border-radius: var(--r-element); background: var(--tl-wash); opacity: 0;
+  transition: opacity var(--tl-dur) var(--tl-ease);
+}
+.js :is(.ext-card, .skill-card, .wf-card):not(.open):hover::after { opacity: 1; }
 /* Only baam.js opens a row, so only a page running it shows the pointer. */
 .js .ext-card, .js .skill-card, .js .wf-card { cursor: pointer; }
 .ext-card-header, .ext-footer, .skill-card-header, .skill-footer, .wf-card-header { display: contents; }
@@ -160,7 +170,7 @@
 /* The open row wears the app's active rail. */
 .ext-card.open::before, .skill-card.open::before, .wf-card.open::before {
   content: ''; position: absolute; left: -14px; top: 26px; width: 2px; height: 16px;
-  border-radius: 2px; background: var(--coral-bar);
+  border-radius: 0; background: var(--coral-bar);
 }
 .skill-card.open::before { top: 22px; }
 
@@ -171,8 +181,7 @@
   display: grid; place-items: center;
   border-radius: var(--r-element); background: var(--muted-ground); color: var(--muted);
 }
-.icon-tile svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.icon-tile svg.glyph { stroke-width: 1.4; }
+.icon-tile svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: var(--shape-icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
 .ext-card[data-privacy="private"] .icon-tile { background: var(--navy-wash); color: var(--navy); }
 .ext-card .icon-tile { grid-row: 1 / span 4; }
 
@@ -182,17 +191,16 @@
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px;
 }
 .ext-card h3, .skill-card h3, .wf-card h3 {
-  font-size: var(--fs-h3); font-weight: 400; letter-spacing: var(--tr-h); line-height: 1.4;
   color: var(--ink); overflow-wrap: anywhere;
 }
-.ext-org, .skill-type, .wf-org { font-size: var(--fs-sm); line-height: 1.4; color: var(--subtle); }
+.ext-org, .skill-type, .wf-org { font-size: var(--fs-sm); line-height: 1.4; color: var(--subtle); overflow-wrap: anywhere; }
 
 /* Two lines of description on a closed row. clampDesc() in baam.js splits
    the text at the end of the second line into .d-lead and .d-rest, so the
    paragraph still holds the whole description (the search reads it) and an
    open row shows all of it. Without JS every row shows its full text. */
 .ext-desc, .skill-desc, .wf-desc {
-  grid-column: 2; grid-row: 2; max-width: 760px; margin: 6px 0 0;
+  grid-column: 2; grid-row: 2; max-width: 760px; margin: 6px 0 0; overflow-wrap: anywhere;
   font-size: var(--fs-md); line-height: 1.6; color: var(--muted);
 }
 :not(.open) > .clamped > .d-rest { display: none; }
@@ -213,66 +221,66 @@
    trimTagRows() in baam.js hides from the end whatever does not fit. */
 .ext-tags, .skill-tags, .wf-tags {
   grid-column: 2; grid-row: 3; min-width: 0; margin-top: 12px;
-  display: flex; flex-wrap: wrap; gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 0 8px;
 }
 /* Under the credit line on the rows that carry one. */
 .ext-tags, .skill-tags { grid-row: 4; }
 .ext-tags { max-height: 20px; overflow: hidden; }
 .tag {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 20px; padding: 0 7px; border-radius: var(--r-inner);
-  border: 1px solid transparent; background: var(--fill);
+  display: inline-flex; align-items: center; height: 20px;
   font-size: var(--fs-xs); line-height: 1; color: var(--muted); white-space: nowrap;
 }
-/* Privacy badges follow the app: Private is the padlock on the muted ground,
-   Public is the quiet word. They never animate. */
-.tag.private { border-color: transparent; background: var(--muted-ground); color: var(--ink); }
+.tag.private {
+  gap: 5px; padding: 0 7px; border-radius: var(--r-inner); border: 1px solid transparent;
+  background: var(--muted-ground); color: var(--ink);
+}
+/* The row wash and the resting Private fill are nearly identical. */
+.js .ext-card:not(.open):hover .tag.private { background: var(--paper); }
 .tag.private::before {
   content: ''; width: 10px; height: 10px; flex: none; background: currentColor;
   -webkit-mask: var(--lock) center / contain no-repeat; mask: var(--lock) center / contain no-repeat;
 }
-.tag.public { border-color: transparent; background: var(--wash); color: var(--muted); }
-.tag.affiliation { border-color: transparent; background: var(--navy-wash); color: var(--navy); }
+.tag.affiliation::after {
+  content: ''; order: -1; flex: none;
+  width: 6px; height: 6px; margin-right: 6px; background: var(--navy);
+}
+.tag:not(.private) + .tag:not(.private)::before {
+  content: "\00B7"; content: "\00B7" / ""; order: -2;
+  margin-right: 8px; color: var(--subtle);
+}
 
-/* Actions, at the right of the row. They sit on the name's line, level with
-   the glyph (32px, -4px: centred on the 17px name's 24px line), not centred on
-   the row: opening a row unclamps its description and makes it taller, and
-   controls centred on it slid down from under the pointer, so the chevron
-   just pressed was not where a second press would land. */
+/* Align controls to the first line. Centring them on the row would move
+   the disclosure target as soon as the expanded description grows. */
 .ext-gh-link {
-  grid-column: 3; grid-row: 1 / span 4; align-self: start; margin: -4px 0 0 24px;
-  width: var(--h-control); height: var(--h-control); display: grid; place-items: center;
-  border-radius: var(--r-element); color: var(--muted);
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  grid-column: 3; grid-row: 1 / span 4; justify-self: end; align-self: start;
+  height: var(--tl-link-h); margin: -4px 12px 0 0; padding: 0 4px;
+  border-radius: var(--r-element); line-height: 1;
 }
-.ext-gh-link svg { width: 16px; height: 16px; fill: currentColor; stroke: none; }
-.ext-gh-link:hover { background: var(--fill-strong); color: var(--ink); text-decoration: none; }
-.brxt-chip, .skill-dl-btn {
-  grid-column: 4; grid-row: 1 / span 3; align-self: start; margin: -4px 0 0 8px;
-  display: inline-flex; align-items: center; gap: 7px;
-  height: var(--h-control); padding: 0 12px; border-radius: var(--r-element);
-  border: 1px solid transparent; background: var(--fill); color: var(--ink);
-  font-size: var(--fs-sm); line-height: 1; white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+a.brxt-chip, a.skill-dl-btn {
+  grid-column: 4; grid-row: 1 / span 3; align-self: start; justify-self: start;
+  width: 152px; margin: -4px 0 0;
 }
-.brxt-chip svg, .skill-dl-btn svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.brxt-chip:hover, .skill-dl-btn:hover { background: var(--fill-strong); text-decoration: none; }
-.brxt-chip:active, .skill-dl-btn:active { transform: scale(0.98); }
-.brxt-chip { grid-row: 1 / span 4; }
-.row-toggle {
-  grid-column: 5; grid-row: 1 / span 3; align-self: start; margin: -4px 0 0 6px; padding: 0;
-  width: var(--h-control); height: var(--h-control); display: grid; place-items: center;
-  border: 0; border-radius: var(--r-element); background: none; color: var(--faint); cursor: pointer;
-  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+a.brxt-chip { grid-row: 1 / span 4; }
+.ext-gh-link:not(.tl-link) { display: inline-flex; align-items: center; gap: 4px; }
+.ext-gh-link:not(.tl-link)::after { content: 'GitHub ↗'; font-size: var(--fs-sm); }
+.ext-gh-link svg { display: none; }
+:is(.brxt-chip, .skill-dl-btn):not(.tl-dl) {
+  display: inline-flex; align-items: center; gap: 8px; height: var(--tl-dl-h);
+  padding: 0 12px; border-radius: var(--r-element); border: 1px solid var(--tl-dl-edge);
+  font-size: var(--fs-sm); color: var(--ink); background: var(--paper);
 }
-.row-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--dur-med) var(--ease); }
+:is(.brxt-chip, .skill-dl-btn) svg {
+  width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+:is(.brxt-chip, .skill-dl-btn):not(.tl-dl)::before { content: 'Download'; }
+:is(.brxt-chip, .skill-dl-btn):not(.tl-dl) svg { order: -1; }
+.row-toggle { grid-column: 5; grid-row: 1 / span 3; justify-self: end; margin: -4px 0 0; }
 .ext-card > .row-toggle { grid-row: 1 / span 4; }
-.ext-card:hover > .row-toggle, .skill-card:hover > .row-toggle, .wf-card:hover > .row-toggle, .row-toggle:focus-visible { color: var(--ink); background: var(--fill-strong); }
-.open > .row-toggle { color: var(--ink); }
-.open > .row-toggle svg { transform: rotate(180deg); }
+:is(.ext-card, .skill-card, .wf-card):is(:hover, .open) > .row-toggle { color: var(--ink); }
 
 /* Skills are denser: the name, one line, and the tags only when open */
-.skill-card { grid-template-columns: 50px minmax(0, 1fr) auto auto; padding: 18px 0; }
+.skill-card { grid-template-columns: 50px minmax(0, 1fr) 152px 100px; padding: 18px 0; }
 .skill-card .icon-tile { grid-row: 1 / span 3; }
 .skill-desc { margin-top: 3px; max-width: 720px; }
 .skill-card > .item-credit { max-width: 720px; margin-top: 2px; }
@@ -280,11 +288,20 @@
 .skill-card.open .skill-tags { display: flex; }
 /* A licence chip can name five licences, longer than a phone's card: it wraps
    inside the card rather than running out of it. One-line chips keep 20px. */
-.skill-tags .tag { max-width: 100%; height: auto; min-height: 20px; padding-block: 2px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
+.skill-tags .tag { max-width: 100%; height: auto; min-height: 20px; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
 .skill-card .skill-dl-btn { grid-column: 3; grid-row: 1 / span 2; }
 .skill-card > .row-toggle { grid-column: 4; grid-row: 1 / span 2; }
 .skill-card .skill-meta { gap: 2px 10px; }
 .skill-ver { font-size: var(--fs-xs); line-height: 1.4; color: var(--subtle); font-variant-numeric: tabular-nums; }
+
+.pack-size { color: var(--ink-2); }
+.tl-feat-jump { grid-column: 3 / -1; grid-row: 1 / span 2; justify-self: end; }
+a.tl-feat-jump { white-space: normal; overflow-wrap: anywhere; }
+.skill-card.tl-flash::after { animation: baam-flash 1.6s var(--tl-ease); }
+@keyframes baam-flash {
+  0%, 50% { background: var(--fill-strong); opacity: 1; }
+  100% { background: var(--tl-wash); opacity: 0; }
+}
 
 /* The collapsed skill groups show their first eight rows */
 .skill-grid.collapsed > .skill-card:nth-child(n+9) { display: none; }
@@ -311,13 +328,19 @@
 .detail-row .src li::before { content: ''; position: absolute; left: 0; top: 0.8em; width: 5px; height: 1px; background: var(--ghost); }
 .detail-row code, .detail-row .tools code { font-size: var(--fs-xs); line-height: 1.5; }
 .detail-row pre code { padding: 0; background: none; border-radius: 0; font-size: inherit; line-height: inherit; }
-.detail-row .tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.detail-row .tools code { overflow-wrap: anywhere; }
+.detail-row .tools { display: flex; flex-wrap: wrap; gap: 2px 0; }
+.detail-row :is(.tools code, .tools ~ .fine code) { overflow-wrap: anywhere; background: none; padding: 0; color: var(--ink-2); }
+.detail-row .tools code:not(:last-child)::after {
+  content: "\00B7"; content: "\00B7" / ""; margin: 0 8px; color: var(--subtle);
+}
 .detail-row .fine { font-size: var(--fs-sm); color: var(--muted); }
 .detail-row .how li { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 2px 14px; }
 .detail-row .how .k { color: var(--subtle); font-size: var(--fs-sm); padding-top: 1px; }
-.detail-row .how a { border-bottom: 1px solid var(--coral-bar); }
-.detail-row .how a:hover { text-decoration: none; color: var(--coral); }
+.detail-row .how .tl-cmd { margin-top: -4px; min-width: 0; justify-self: start; align-self: start; }
+.detail-row .how .tl-cmd > code { overflow-wrap: anywhere; }
+.detail-row .how li > span { min-width: 0; }
+@media (max-width: 380px) { .detail-row .how li { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
+:is(.credit-links, .detail-links) a.text-link { padding: 0; width: auto; border: 0; white-space: normal; }
 .detail-links { display: flex; flex-wrap: wrap; gap: 14px 36px; margin: 26px 0 4px 178px; }
 
 /* The "Provenance and credits" row, built by baam.js from credits.json. */
@@ -326,13 +349,13 @@
 .detail-row .credit-k + .credit-list { margin-top: 4px; }
 .detail-row .credit-list li { padding-left: 14px; position: relative; }
 .detail-row .credit-list li::before { content: ''; position: absolute; left: 0; top: 0.8em; width: 5px; height: 1px; background: var(--ghost); }
-.detail-row .credit-src { color: var(--ink); border-bottom: 1px solid var(--coral-bar); }
-.detail-row .credit-src:hover { text-decoration: none; color: var(--coral); }
-.detail-row .credit-more > summary {
-  cursor: pointer; width: fit-content;
-  font-size: var(--fs-sm); line-height: 1.6; color: var(--ink-2);
-}
-.detail-row .credit-more > summary:hover { color: var(--ink); }
+.detail-row .credit-name { color: var(--ink); }
+.detail-row .credit-src .credit-name { text-decoration: underline 1px var(--coral-bar); text-underline-offset: 3px; }
+.detail-row .credit-src:hover { text-decoration: none; }
+.detail-row .credit-src:hover .credit-name { color: var(--coral-ink); text-decoration-thickness: 2px; }
+.detail-row .credit-src > .tl-arrow { display: inline-block; margin-left: 3px; color: var(--coral); }
+.detail-row .credit-shared > a { min-height: 0; max-width: 100%; white-space: normal; font-size: inherit; padding: 0; }
+.detail-row .credit-more > summary { font-size: var(--fs-sm); line-height: 1.6; }
 .detail-row .credit-more > .credit-list { margin-top: 6px; }
 .detail-row .credit-links { display: flex; flex-wrap: wrap; gap: 8px 28px; font-size: var(--fs-sm); }
 
@@ -356,21 +379,15 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .row-detail { animation: none; }
-  .row-toggle svg { transition: none; }
 }
 
 /* ── Show more and nothing found ────────────────────────── */
-.show-all-btn, .show-more-btn {
-  display: flex; align-items: center; gap: 8px; width: 100%;
-  margin: 0; padding: 17px 0; border: 0; background: none;
-  font-size: var(--fs-md); color: var(--ink); cursor: pointer; text-align: left;
-}
-.show-all-btn .chev, .show-more-btn .chev { width: 14px; height: 14px; color: var(--coral); transition: transform var(--dur-med) var(--ease); }
-.show-all-btn.open .chev, .show-more-btn.open .chev { transform: rotate(180deg); }
-.show-all-btn:hover .lbl, .show-more-btn:hover .lbl { color: var(--coral); }
+.show-all-btn, .show-more-btn { margin: 12px 0 12px -8px; }
+.adapter-names { margin: 12px 0 0; max-width: 760px; font-size: var(--fs-sm); line-height: 1.6; color: var(--muted); }
+#ext-adapters:not([hidden]) ~ .adapter-names { display: none; }
 .no-results { margin-top: 24px; padding: 28px 24px; background: var(--fill); border-radius: var(--r-container); color: var(--muted); font-size: var(--fs-md); }
-.no-results a { color: var(--ink); border-bottom: 1px solid var(--coral-bar); white-space: nowrap; }
-.no-results a:hover { color: var(--coral); text-decoration: none; }
+.no-results a.tl-link { display: inline; min-height: 0; font-size: inherit; white-space: normal; }
+.no-results .tl-arrow { margin-left: 4px; }
 .noscript-note { margin: 16px 0 0; font-size: var(--fs-md); color: var(--muted); }
 .noscript-note a { color: var(--ink); border-bottom: 1px solid var(--coral-bar); }
 
@@ -386,38 +403,36 @@
    it opens with its coral lead. */
 .contribute .group-head { padding-top: 0; }
 .contrib a {
-  display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) 20px; gap: 6px 28px; align-items: baseline;
-  padding: 20px 0; color: var(--ink);
+  display: block; margin-inline: -12px; padding: 20px 12px;
+  border-radius: var(--r-element); color: var(--ink);
+  transition: background-color var(--tl-dur) var(--tl-ease);
 }
-.contrib a:hover { text-decoration: none; }
-.contrib a:hover .k { text-decoration: underline; text-decoration-color: var(--coral-bar); text-underline-offset: 5px; text-decoration-thickness: 1px; }
+.contrib a:hover { text-decoration: none; background-color: var(--tl-wash); }
 .contrib .k { font-size: var(--fs-h3); letter-spacing: var(--tr-h); }
 .contrib .k small { display: block; margin-top: 4px; font-size: var(--fs-md); color: var(--muted); letter-spacing: 0; }
-.contrib code { color: var(--muted); background: none; padding: 0; overflow-wrap: anywhere; }
-.contrib .arrow { grid-column: 3; color: var(--coral); text-align: right; }
+.contrib-title { text-decoration: underline 1px var(--coral-bar); text-underline-offset: 4px; overflow-wrap: anywhere; }
+.contrib a:hover .contrib-title { color: var(--coral-ink); text-decoration-thickness: 2px; }
+.contrib-repo { color: var(--ink-2); font-size: var(--fs-md); letter-spacing: 0; }
+.contrib-repo code { color: inherit; background: none; padding: 0; overflow-wrap: anywhere; }
+.contrib .tl-arrow { margin-left: 4px; color: var(--coral); }
 .contribute { padding-bottom: 96px; }
-@media (max-width: 680px) {
-  .contrib a { grid-template-columns: minmax(0, 1fr) 20px; }
-  .contrib code { grid-column: 1; grid-row: 2; }
-  .contrib .arrow { grid-column: 2; grid-row: 1; }
-  .contribute { padding-bottom: 64px; }
-}
+@media (max-width: 680px) { .contribute { padding-bottom: 64px; } }
 
 /* ── Tablets: the text takes the whole width ─────────────── */
 /* Below 860px three controls beside the text would squeeze it into a narrow
    column. The chevron moves up beside the name, and the GitHub link and the
    download move to the end of the tag row. */
 @media (max-width: 860px) {
-  .ext-card, .wf-card { padding: 20px 0; }
+  .ext-card, .wf-card { grid-template-columns: 50px minmax(0, 1fr) 96px 52px 100px; padding: 20px 0; }
   .ext-meta, .wf-meta { grid-column: 2 / 5; grid-row: 1; }
-  .ext-card > .row-toggle, .wf-card > .row-toggle { grid-column: 5; grid-row: 1; align-self: start; margin: -6px -6px 0 8px; }
+  .ext-card > .row-toggle, .wf-card > .row-toggle { grid-column: 5; grid-row: 1; align-self: start; margin: -6px 0 0 8px; }
   .ext-desc, .wf-desc { grid-column: 2 / -1; grid-row: 2; }
   .ext-card > .item-credit { grid-column: 2 / -1; grid-row: 3; }
   .ext-tags, .wf-tags { grid-column: 2; grid-row: 3; align-self: center; }
   .ext-tags { grid-row: 4; }
-  .ext-gh-link { grid-column: 3; grid-row: 4; align-self: center; margin: 12px 0 0 16px; }
-  .brxt-chip, .wf-card .skill-dl-btn { grid-column: 4 / 6; grid-row: 3; align-self: center; justify-self: end; margin: 12px 0 0 8px; }
-  .brxt-chip { grid-row: 4; }
+  .ext-gh-link { grid-column: 3; grid-row: 4; align-self: center; margin: 12px 12px 0 0; }
+  a.brxt-chip, .wf-card .skill-dl-btn { grid-column: 4 / 6; grid-row: 3; align-self: center; justify-self: end; margin: 12px 0 0; }
+  a.brxt-chip { grid-row: 4; }
   .ext-card > .row-detail, .wf-card > .row-detail { grid-column: 2 / -1; grid-row: 4; }
   .ext-card > .row-detail { grid-row: 5; }
   .ext-card.open::before, .wf-card.open::before { top: 24px; }
@@ -429,17 +444,14 @@
   .ext-card, .wf-card { grid-template-columns: 0 auto auto minmax(0, 1fr) auto; }
   .ext-card .icon-tile, .wf-card .icon-tile, .skill-card .icon-tile { display: none; }
   .ext-tags, .wf-tags { grid-column: 2 / -1; align-self: start; }
-  .brxt-chip, .wf-card .skill-dl-btn { grid-column: 2; grid-row: 4; align-self: start; justify-self: start; margin: 16px 0 0; }
-  .brxt-chip { grid-row: 5; }
-  .ext-gh-link { grid-column: 3; grid-row: 5; align-self: start; margin: 16px 0 0 6px; }
-  .ext-card > .row-detail, .wf-card > .row-detail { grid-row: 5; }
-  .ext-card > .row-detail { grid-row: 6; }
+  a.brxt-chip, .wf-card .skill-dl-btn { grid-column: 2 / -1; grid-row: 4; align-self: start; justify-self: stretch; width: 100%; margin: 16px 0 0; }
+  a.brxt-chip { grid-row: 5; }
+  .ext-gh-link { grid-column: 2 / -1; grid-row: 6; align-self: start; justify-self: start; margin: 4px 0 0; padding: 0; }
+  .wf-card > .row-detail { grid-row: 5; }
+  .ext-card > .row-detail { grid-row: 7; }
+  .ext-card > .row-toggle, .wf-card > .row-toggle { margin: -10px -8px -10px 8px; }
 
-  /* The name shares its line with the .zip and the chevron; the type line
-     under it takes the whole width, so a long /slug never breaks. The version
-     chip baam.js adds to the name block gets the next row, so it stays with the
-     name and never falls into the first free row (under the credit line, or
-     under an open row's panel). */
+  /* Keep the version with the name, and give the download a full line below the credit. */
   .skill-card { grid-template-columns: minmax(0, 1fr) auto auto; padding: 16px 0; }
   .skill-card .skill-meta { display: contents; }
   .skill-card h3 { grid-column: 1; grid-row: 1; }
@@ -447,10 +459,11 @@
   .skill-card .skill-ver { grid-column: 1 / -1; grid-row: 3; margin-top: 2px; }
   .skill-desc { grid-column: 1 / -1; grid-row: 4; }
   .skill-card > .item-credit { grid-column: 1 / -1; grid-row: 5; }
-  .skill-tags { grid-column: 1 / -1; grid-row: 6; }
-  .skill-card .skill-dl-btn { grid-column: 2; grid-row: 1; align-self: start; margin: -4px 0 0 12px; padding: 0 11px; }
-  .skill-card > .row-toggle { grid-column: 3; grid-row: 1; align-self: start; margin: -5px -6px 0 4px; }
-  .skill-card > .row-detail { grid-column: 1 / -1; grid-row: 7; }
+  .skill-card .skill-dl-btn { grid-column: 1 / -1; grid-row: 6; justify-self: stretch; width: 100%; margin: 12px 0 0; }
+  .tl-feat-jump { grid-column: 1 / -1; grid-row: 6; justify-self: start; margin-top: 8px; }
+  .skill-card > .row-toggle { grid-column: 3; grid-row: 1; margin: -10px -8px -10px 4px; }
+  .skill-tags { grid-column: 1 / -1; grid-row: 7; }
+  .skill-card > .row-detail { grid-column: 1 / -1; grid-row: 8; }
 
   .ext-card.open::before, .skill-card.open::before, .wf-card.open::before { left: -12px; }
 }
@@ -459,9 +472,42 @@
    note a search for an old name shows above them. */
 .moved-note { margin: 16px 0 0; padding: 12px 16px; border-radius: var(--r-container); background: var(--fill); color: var(--ink); font-size: var(--fs-md); line-height: 1.6; }
 .baam-moved { margin-top: 48px; color: var(--muted); font-size: var(--fs-md); line-height: 1.6; }
-.baam-moved > summary { cursor: pointer; color: var(--ink); font-size: var(--fs-h3); letter-spacing: var(--tr-h); }
-.baam-moved > summary .n { margin-left: 8px; color: var(--subtle); font-size: var(--fs-sm); }
+:is(.baam-moved, .credit-more) > summary {
+  list-style: none; cursor: pointer; width: fit-content; margin-left: -8px; padding: 2px 8px;
+  border-radius: var(--r-element); color: var(--ink-2); font-size: var(--fs-sm);
+  transition: background-color var(--tl-dur) var(--tl-ease), color var(--tl-dur) var(--tl-ease);
+}
+:is(.baam-moved, .credit-more) > summary::-webkit-details-marker { display: none; }
+:is(.baam-moved, .credit-more) > summary:hover { color: var(--ink); background: var(--fill-strong); }
+:is(.baam-moved, .credit-more) > summary:focus-visible, .contrib a:focus-visible { outline: 2px solid var(--tl-focus); outline-offset: 2px; }
+:is(.baam-moved, .credit-more) > summary::after {
+  content: ''; display: inline-block; flex: none; width: 14px; height: 14px; margin-left: 6px;
+  vertical-align: -2px; background: currentColor;
+  -webkit-mask: var(--tl-g-chev) center / contain no-repeat; mask: var(--tl-g-chev) center / contain no-repeat;
+  transition: transform var(--tl-dur) var(--tl-ease);
+}
+:is(.baam-moved, .credit-more)[open] > summary::after { transform: rotate(180deg); }
+.baam-moved > summary { display: flex; align-items: center; min-height: var(--tl-link-h); }
+.baam-moved > summary .n { margin-left: 6px; color: var(--subtle); }
+@media (max-width: 640px) {
+  /* With no icon column, the credit text starts at the card edge. */
+  .credit-more > summary { margin-left: 0; padding-block: 12px; }
+}
 .baam-moved > p { margin: 12px 0 0; max-width: 760px; }
 .baam-moved ul { margin: 12px 0 0; padding-left: 20px; max-width: 760px; }
 .baam-moved li { margin: 4px 0; }
 .baam-moved li strong { font-weight: 400; color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.ext-card, .skill-card, .wf-card)::after,
+  :is(.baam-moved, .credit-more) > summary,
+  :is(.baam-moved, .credit-more) > summary::after,
+  .contrib a { transition: none; }
+  .skill-card.tl-flash::after { animation: none; }
+}
+@media (forced-colors: active) {
+  :is(.baam-moved, .credit-more) > summary::after,
+  .tag.private::before, .tag.affiliation::after, .fchip[data-match="private"]::before {
+    forced-color-adjust: none; background-color: CanvasText;
+  }
+}

@@ -35,7 +35,7 @@
     gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
     chev: '<path d="m9 18 6-6-6-6"/>',
     // The InfoTip's glyph (components/ui/info-tip.tsx).
-    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
+    info: '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 16v-4"/><path d="M12 8h.01"/>'
   };
   function svg(name, cls, sw) {
     return '<svg class="' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 1.5) +
@@ -188,6 +188,7 @@
       });
     }
     if ('ResizeObserver' in window) new ResizeObserver(fit).observe(stage);
+    if (document.fonts) document.fonts.ready.then(fit);
 
     function set(cls, on) { stage.classList.toggle(cls, !!on); }
     function state(s) { row.setAttribute('data-state', s); }

@@ -51,6 +51,11 @@
   --coral-ink: var(--coral-hover);
   --navy: #052049;         /* UCSF navy, the B in the mark */
   --navy-wash: rgba(5, 32, 73, 0.07);
+  --mark-b: #052049;
+  --mark-r: #b85a32;
+  --mark-plate: #faf8f3;
+  --mark-plate-b: #052049;
+  --mark-plate-r: #b85a32;
 
   /* Provider tabs: Local, Institutional, Public (the ProviderCatalog dots) */
   --local: #1f7a3d;
@@ -74,14 +79,14 @@
 
   --font: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
   --heading: 'Source Serif 4', Georgia, 'Times New Roman', serif;
-  --brand-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
 
   --fs-xs: 12px;     /* chips, tags, table heads, footer headings, legal */
   --fs-sm: 13px;     /* meta lines, counts, all code */
   --fs-md: 14px;     /* nav, buttons, table cells, captions */
+  --fs-platform: 15px; /* Download platform and group names */
   --fs-body: 16px;   /* page prose */
-  --fs-h3: 17px;     /* feature and row titles, the wordmark */
+  --fs-h3: 17px;     /* introductory text, search, mobile navigation */
   --fs-card: 18px;
   --fs-h2: 26px;     /* section titles */
   --fs-title: clamp(28px, 3.2vw, 40px);
@@ -179,6 +184,12 @@
        over a card. */
     --navy: #3db7bf;
     --navy-wash: rgba(24, 163, 172, 0.14);
+    --mark-b: #7697c9;
+    --mark-r: #d47a54;
+    /* A plated icon keeps its light ground in both schemes. */
+    --mark-plate: #faf8f3;
+    --mark-plate-b: #052049;
+    --mark-plate-r: #b85a32;
 
     /* Provider tabs and status: the app's dark status hues. */
     --local: #7ac87c;        /* --text-success */
@@ -201,14 +212,7 @@
     --shadow-window: 0 0 0 1px rgba(255, 255, 255, .07), 0 1px 3px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .45);
   }
 
-  /* The BR mark's navy B would vanish on this ground. The app inks it UCSF teal
-     in dark and keeps the coral R; icon-transparent-dark.svg is that mark. Every
-     place the transparent mark is drawn (the header, the footer, the hub and
-     the federate animations) keeps the light file in its markup, pushed out of
-     its own box, and paints the dark one behind it. So no page needs a second
-     image tag, and a browser without the media query still shows the mark.
-     The plated icon.svg is the app icon, a light plate in both schemes, and
-     stays as it is. */
+  /* The transparent app icon has a separate dark asset. The navigation marks adapt in SVG. */
   img[src$="icon-transparent.svg"] { object-position: -9999px 0; background: url("icon-transparent-dark.svg") center / contain no-repeat; }
 }
 
@@ -251,10 +255,8 @@ code, kbd, pre, samp { font-family: var(--mono); }
 }
 .site-header.scrolled { border-bottom-color: var(--line); }
 .site-header .wrap { height: 64px; display: flex; align-items: center; gap: 28px; }
-.brand { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); }
-.brand:hover { text-decoration: none; }
-.brand img { width: 30px; height: 30px; }
-.brand .word { font-family: var(--brand-font); font-weight: 600; font-size: var(--fs-h3); letter-spacing: var(--tr-h); }
+.brand { display: inline-flex; width: max-content; flex: none; }
+.site-header .brand img { position: relative; top: 2px; }
 .nav { display: flex; align-items: center; gap: clamp(14px, 1.9vw, 28px); margin-left: auto; font-size: var(--fs-md); white-space: nowrap; }
 .nav a { color: var(--muted); padding: 6px 0; position: relative; transition: color var(--dur-fast) var(--ease); }
 .nav a:hover { color: var(--ink); text-decoration: none; }
@@ -336,11 +338,11 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .num { font-variant-numeric: lining-nums tabular-nums; }
 .num .punctuation { font-variant-numeric: lining-nums proportional-nums; }
 
-:is(.display, .title, .subtitle, .community h2, .doc-page h1, .doc-page h2) {
+:is(.display, .title, .subtitle, .community h2, .doc-page h1, .doc-page h2, .guide h2) {
   font-family: var(--heading);
   font-synthesis-weight: none;
 }
-:root :is(.feature, figcaption, .dl-steps, .dl-req, .person, .group, .news-body, .ext-card, .skill-card, .wf-card, .doc-page) h3 {
+:root :is(.feature, figcaption, .dl-steps, .dl-req, .person, .group, .news-body, .ext-card, .skill-card, .wf-card, .doc-page, .guide) h3 {
   font-family: var(--heading);
   font-size: var(--fs-card);
   font-weight: 500;
@@ -466,7 +468,7 @@ table.plain tr > :last-child { padding-right: 0; }
 .feature { margin: 0; display: flex; flex-direction: column; }
 .art-tile { aspect-ratio: 4 / 3; }
 .feature figcaption { flex: 1 1 auto; display: flex; flex-direction: column; padding-top: 16px; }
-.feature h3 { font-size: var(--fs-h3); line-height: var(--lh-h3); font-weight: 400; letter-spacing: var(--tr-h); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.feature h3 { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .feature p { color: var(--muted); font-size: var(--fs-md); line-height: 1.6; margin: 8px 0 0; max-width: 340px; }
 /* A caption may end with where to get it. The links of one row share a line,
    however many lines the sentences above them take. */
@@ -491,8 +493,6 @@ table.plain tr > :last-child { padding-right: 0; }
 .site-footer { border-top: 1px solid var(--line); }
 .site-footer .wrap { display: grid; grid-template-columns: 1.6fr repeat(4, 1fr); gap: 32px; padding-top: 48px; padding-bottom: 36px; font-size: var(--fs-md); }
 .site-footer .foot-brand { display: flex; flex-direction: column; gap: 14px; color: var(--muted); max-width: 300px; line-height: 1.6; }
-.site-footer .foot-brand .brand img { width: 26px; height: 26px; }
-.site-footer .foot-brand .brand .word { font-size: var(--fs-md); }
 .site-footer h3 { font-size: var(--fs-xs); font-weight: 400; color: var(--subtle); margin: 3px 0 14px; }
 .site-footer ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
 .site-footer a { color: var(--ink-2); }
@@ -516,6 +516,7 @@ table.plain tr > :last-child { padding-right: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
+  [data-art] *, [data-art] *::before, [data-art] *::after { transition: none !important; animation: none !important; }
   .reveals .reveal { opacity: 1; transform: none; transition: none; }
 }
 

@@ -20,6 +20,9 @@
 }
 .art-wall .wall-stage p { margin: 0; }
 .art-wall .wall-i { width: 14px; height: 14px; flex: none; }
+.art-wall .wall-i > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
+.art-wall .wall-handle .wall-chev > *,
+.art-wall .wall-aff .wall-i > * { stroke-width: 0.75; }
 
 /* ── Layers and chats ───────────────────────────────────── */
 .art-wall .wall-layer {
@@ -29,7 +32,6 @@
   --wall-head: 48px;   /* header band height */
   --wall-top: 16px;    /* space under the header */
   --wall-gap: 11px;    /* between messages */
-  --wall-bar: 28px;    /* the controls row inside the composer card */
   --wall-pb: 12px;     /* under the card */
   --wall-row: 28px;    /* a picker row */
   position: absolute; inset: 0; background: var(--paper);
@@ -114,55 +116,58 @@
 .art-wall .wall-drop2 .wall-m-bot, .art-wall .wall-drop2 .wall-m-tool,
 .art-wall .wall-drop3 .wall-msgs > * { display: none; }
 
-/* Composer: one card holding the prose line and, under it, the controls row
-   the app draws: [+] [Tools N]  ·  [model] (Send). The + glyph hangs back onto
-   the card's text edge. wall.js drops the row's parts, in order, from a chat
-   too narrow to hold them (the wall-bs steps below). The card is the page
-   ground with the app's resting hairline (owner message 17, R-32); the idle
-   Send in it rests on the subtle fill. */
 .art-wall .wall-comp { flex: none; margin-top: auto; }
 .art-wall .wall-card {
-  padding: 9px 6px 6px 12px;
+  display: flex; align-items: center; gap: 4px; min-width: 0;
+  padding: 8px;
   background: var(--paper); border: 1px solid var(--line-composer); border-radius: var(--r-container);
 }
+.art-wall :is(.wall-plus, .wall-mic, .wall-send) {
+  display: grid; place-items: center; flex: none;
+  width: 32px; height: 32px; margin: 0;
+  border-radius: var(--r-element);
+  background: transparent; color: var(--muted);
+}
+.art-wall :is(.wall-plus, .wall-mic, .wall-send) .wall-i { width: 16px; height: 16px; }
 .art-wall .wall-ph {
-  display: block; font-size: 13px; line-height: 20px; color: var(--muted);
+  display: block; flex: 1 1 auto; min-width: 0; padding-left: 4px;
+  font-size: 14px; line-height: 20px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.art-wall .wall-bar { display: flex; align-items: center; gap: 2px; height: var(--wall-bar); margin: 2px 0 0 -6px; }
-.art-wall .wall-plus { display: grid; place-items: center; flex: none; width: var(--wall-bar); height: var(--wall-bar); color: var(--muted); }
-.art-wall .wall-plus .wall-i { width: 16px; height: 16px; }
-.art-wall .wall-tools, .art-wall .wall-chip {
+
+.art-wall .wall-ph :is(.wall-phs, .wall-pht),
+.art-wall .wall-ps1 .wall-ph :is(.wall-phl, .wall-pht),
+.art-wall .wall-ps2 .wall-ph :is(.wall-phl, .wall-phs) { display: none; }
+.art-wall .wall-ps1 .wall-ph .wall-phs,
+.art-wall .wall-ps2 .wall-ph .wall-pht { display: inline; }
+
+.art-wall .wall-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  height: 24px; padding: 0 3px 0 11px;
+  font-size: 12px; line-height: 16px; color: var(--muted);
+}
+.art-wall .wall-fold,
+.art-wall .wall-chip {
   display: inline-flex; align-items: center; gap: 4px; flex: none;
-  height: var(--wall-bar); padding: 0 7px; border-radius: var(--r-element);
+  height: 24px; padding: 0 6px; margin: 0;
+  border-radius: var(--r-element);
   font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap;
-  transition: background var(--dur-fast) var(--ease);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.art-wall .wall-chip { margin-left: auto; color: var(--ink-2); }
+.art-wall .wall-fold .wall-i { width: 14px; height: 14px; }
+.art-wall .wall-chip { margin-left: auto; }
 .art-wall .wall-chip .wall-chiplock { width: 12px; height: 12px; color: var(--ink); }
-.art-wall .wall-chip.is-open { background: var(--fill-strong); }
-.art-wall .wall-dd { width: 12px; height: 12px; margin-left: -1px; opacity: 0.6; }
-.art-wall .wall-send {
-  flex: none; margin-left: 2px;
-  width: var(--wall-bar); height: var(--wall-bar); border-radius: var(--r-element);
-  display: grid; place-items: center;
-  background: var(--fill); color: var(--muted);
-}
-/* The model's name is the chip's whole point, so it is never hidden while it
-   can show part of itself: the app truncates it inside the chip (max width,
-   ellipsis) rather than leaving a lone padlock. */
+.art-wall .wall-chip.is-open { background: var(--fill-strong); color: var(--ink); }
 .art-wall .wall-cn { overflow: hidden; text-overflow: ellipsis; }
-/* Steps wall.js takes, in order, until the row fits: the chevrons, the Tools
-   chip, then the + button, after which the chip gives way and its name
-   ellipsizes. Only when not even the first few letters fit does the name go
-   (its padlock stays; a chip with no padlock goes with it). */
-.art-wall .wall-bs1 .wall-dd,
-.art-wall .wall-bs2 .wall-dd, .art-wall .wall-bs2 .wall-tools,
-.art-wall .wall-bs3 .wall-dd, .art-wall .wall-bs3 .wall-tools, .art-wall .wall-bs3 .wall-plus,
-.art-wall .wall-bs4 .wall-dd, .art-wall .wall-bs4 .wall-tools, .art-wall .wall-bs4 .wall-plus, .art-wall .wall-bs4 .wall-cn { display: none; }
+
+.art-wall .wall-priv .wall-evt { right: calc(var(--wall-pw) + 3px); }
+
+.art-wall :is(.wall-bs1, .wall-bs2, .wall-bs3) .wall-fn,
+.art-wall :is(.wall-bs2, .wall-bs3) .wall-mic,
+.art-wall .wall-bs3 :is(.wall-plus, .wall-fold) { display: none; }
+.art-wall .wall-bs3 .wall-foot { padding-left: 3px; }
 .art-wall .wall-bs3 .wall-chip { flex: 0 1 auto; min-width: 0; }
 .art-wall .wall-bs3 .wall-cn { min-width: 2.5em; }
-.art-wall .wall-bs4 .wall-chip:not(:has(.wall-chiplock)) { display: none; }
 
 /* ── Events: wall.js sets their top, clear of the messages and the composer ── */
 .art-wall .wall-evt {
@@ -205,7 +210,7 @@
 .art-wall .wall-opt .wall-end { margin-left: auto; }
 .art-wall .wall-opt .wall-gap { width: 12px; flex: none; }
 .art-wall .wall-navy { color: var(--navy); }
-.art-wall .wall-barred .wall-opt { color: var(--faint); }
+.art-wall .wall-barred .wall-opt { color: var(--muted); }
 .art-wall .wall-quiet { font-size: 12px; }
 /* The reason opens under the barred row once the selection lands on it: the
    picker grows upward by its height and the words fade in. */
@@ -235,21 +240,22 @@
 .art-wall .wall-req.is-run .wall-reqrow { animation: wall-breathe calc(var(--dur-slow) * 4) var(--ease) infinite; }
 /* The lane runs from the wall to the end of the request row. */
 .art-wall .wall-lane {
-  position: absolute; left: calc(-1 * var(--wall-pw)); right: 0; bottom: 1px; height: 10px;
+  position: absolute; left: calc(-1 * var(--wall-pw) - 1px); right: 0; bottom: 0; height: 12px;
   overflow: hidden;
 }
 .art-wall .wall-ray {
-  position: absolute; inset: 0;
+  position: absolute; inset: 0 0 0 1px;
   transform: translateX(calc(100% + 6px));
 }
 .art-wall .wall-ray::before {
-  content: ''; position: absolute; left: 1px; right: 0; top: 4px; height: 2px;
+  content: ''; position: absolute; left: 1px; right: 0; top: 5px; height: 2px; scale: 1 1.125;
   background: var(--coral-bar);
 }
 .art-wall .wall-tip {
-  position: absolute; left: 0; top: 0; width: 6px; height: 10px;
-  fill: none; stroke: var(--coral-bar); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  position: absolute; left: 0; top: 1px; width: 6px; height: 10px; overflow: visible;
+  fill: none; stroke: var(--coral-bar); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round;
 }
+.art-wall .wall-tip path { vector-effect: non-scaling-stroke; transform-origin: 1px 5px; scale: 1.125; }
 /* Linear, like the app's travelling segment, so it stops dead at the wall. */
 .art-wall .wall-req.is-go .wall-ray { transform: none; transition: transform 1100ms linear; }
 .art-wall .wall-note {
@@ -266,14 +272,14 @@
 
 /* ── The wall and its handle ─────────────────────────────── */
 .art-wall .wall-line {
-  position: absolute; top: 0; bottom: 0; left: calc(var(--split) - 2px); width: 2px;
+  position: absolute; top: 0; bottom: 0; left: calc(var(--split) - 2px); width: 2px; scale: 1.125 1;
   background: var(--navy); pointer-events: none;
 }
 .art-wall .wall-handle {
   position: absolute; top: 50%; left: calc(var(--split) - 1px);
   width: 38px; height: 38px; transform: translate(-50%, -50%);
   display: flex; align-items: center; justify-content: center;
-  background: var(--paper); border: 1px solid transparent; border-radius: 50%;
+  background: var(--paper); border: 1px solid transparent; border-radius: var(--r-container);
   box-shadow: var(--shadow-popover);
   pointer-events: none;
 }
@@ -310,12 +316,11 @@
     --wall-t-tool: 12px; --wall-t-opt: 12px; --wall-t-note: 12px; --wall-l-note: 16px;
   }
   .art-wall .wall-head { gap: 8px; }
-  .art-wall .wall-card { padding-left: 10px; }
-  .art-wall .wall-ph { font-size: 12px; }
   .art-wall .wall-pop { padding: 3px; }
   .art-wall .wall-hl { left: 3px; right: 3px; top: 3px; }
   .art-wall .wall-opt { gap: 5px; padding: 0 7px; }
   .art-wall .wall-opt .wall-i { width: 11px; height: 11px; }
+  .art-wall .wall-opt .wall-i > * { stroke-width: 0.75; }
   .art-wall .wall-opt .wall-gap { width: 11px; }
   .art-wall .wall-quiet { font-size: 12px; }
   .art-wall .wall-why > p { padding: 0 7px 5px 23px; }
@@ -333,15 +338,13 @@
 }
 /* Short frames: a tighter rhythm. */
 @container wallframe (max-height: 420px) {
-  .art-wall .wall-layer { --wall-top: 12px; --wall-gap: 8px; --wall-bar: 26px; --wall-pb: 10px; --wall-row: 26px; }
-  .art-wall .wall-card { padding-top: 7px; }
-  .art-wall .wall-bar { margin-top: 0; }
+  .art-wall .wall-layer { --wall-top: 12px; --wall-gap: 8px; --wall-pb: 10px; --wall-row: 26px; }
 }
 /* Large frames (the stacked tablet layout): larger type, the long words. */
 @container wallframe (min-width: 640px) and (min-height: 460px) {
   .art-wall .wall-d { display: none; }
   .art-wall .wall-g { display: inline; }
-  .art-wall .wall-layer { --wall-po: 22px; --wall-pw: 30px; --wall-hw: 16px; --wall-head: 54px; --wall-top: 20px; --wall-gap: 13px; --wall-bar: 30px; --wall-pb: 14px; --wall-row: 30px; }
+  .art-wall .wall-layer { --wall-po: 22px; --wall-pw: 30px; --wall-hw: 16px; --wall-head: 54px; --wall-top: 20px; --wall-gap: 13px; --wall-pb: 14px; --wall-row: 30px; }
   .art-wall .wall-head, .art-wall .wall-body {
     --wall-t-title: 14px; --wall-l-title: 18px;
     --wall-t-msg: 14px; --wall-l-user: 20px; --wall-l-bot: 20px; --wall-bub: 8px 13px;
@@ -350,8 +353,6 @@
     --wall-t-note: 13px; --wall-l-note: 18px;
   }
   .art-wall .wall-aff { font-size: 12px; height: 22px; }
-  .art-wall .wall-ph { font-size: 13px; }
-  .art-wall .wall-tools, .art-wall .wall-chip { font-size: 13px; }
   .art-wall .wall-pop { width: min(100%, 300px); }
 }
 
@@ -379,8 +380,6 @@
 }
 @container wallpane (max-width: 200px) {
   .art-wall .wall-opt .wall-check { display: none; }
-}
-@container wallpane (max-width: 190px) {
 }
 @container wallpane (max-width: 100px) {
   .art-wall .wall-comp { display: none; }

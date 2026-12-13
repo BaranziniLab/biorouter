@@ -73,6 +73,7 @@
         '</div></div></div>' +
       '</div>' +
       '<div class="crew-compose"><div class="crew-card">' +
+        '<span class="crew-add"><svg ' + SVG + '><path d="M5 12h14M12 5v14"/></svg></span>' +
         '<span class="crew-field"><span class="crew-ph">Message #methods</span></span>' +
         '<span class="crew-ask">' + BOT + '<span class="crew-ask-label">Ask my agent</span></span>' +
         '<span class="crew-send">' + UP + '</span>' +

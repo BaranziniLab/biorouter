@@ -154,6 +154,7 @@
       if (pad !== P) wrap.style.setProperty('--sch-pad-y', pad + 'px');
     }
     if ('ResizeObserver' in window) new ResizeObserver(fit).observe(root);
+    if (document.fonts) document.fonts.ready.then(fit);
 
     if (reduced) {
       // One still: Monday's run is done and its chat heads Recent runs.

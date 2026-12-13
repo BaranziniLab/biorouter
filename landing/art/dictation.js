@@ -31,6 +31,8 @@
     // The one busy glyph (ui/spinner.tsx: Loader2).
     spin: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>'
   };
   function svg(name, cls, sw) {
@@ -103,12 +105,18 @@
           '<span class="dx-mic">' +
             '<span class="dx-mic-ic">' + svg('mic', 'dx-row-ic') + '</span>' +
             '<span class="dx-pill">' +
-              '<span class="dx-meter"><span class="dx-bars">' + barsHtml + '</span>' + svg('spin', 'dx-spin') + '</span>' +
+              '<span class="dx-meter"><span class="dx-bars">' + barsHtml + '</span>' + svg('spin', 'dx-spin', 1.7143) + '</span>' +
               '<span class="dx-timer">0:00</span>' +
             '</span>' +
           '</span>' +
-          '<span class="dx-send">' + svg('up', 'dx-send-ic', 2) + '</span>' +
+          '<span class="dx-send">' + svg('up', 'dx-send-ic', 2.25) + '</span>' +
         '</div>' +
+      '</div>' +
+      '<div class="dx-foot">' +
+        '<span class="dx-foot-item dx-foot-folder">' + svg('folder', 'dx-foot-ic') +
+          '<span class="dx-foot-name">Desktop</span></span>' +
+        '<span class="dx-foot-item dx-foot-model"><span class="dx-foot-name">Llama Server</span>' +
+          svg('lock', 'dx-foot-lock', 2) + '</span>' +
       '</div>';
     root.appendChild(stage);
 
@@ -145,6 +153,7 @@
       partial.innerHTML = '';
       ph.textContent = PH_EMPTY;
       setClock(0);
+      if (reduced) return;
       void stage.offsetWidth;
       requestAnimationFrame(function () { requestAnimationFrame(function () { stage.classList.remove('dx-instant'); }); });
     }

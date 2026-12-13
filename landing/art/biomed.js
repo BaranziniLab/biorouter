@@ -39,7 +39,7 @@
       result: '96-well plate: 8 rows by 12 columns.' }
   ];
 
-  var FALLBACK = { extensions: 28, skills: 132 };
+  var FALLBACK = { extensions: 28, skills: 187 };
 
   var FIRST_HOLD = 1400; // the opening frame is already a finished result
   var FADE = 150;        // the old result leaves before the highlight moves
@@ -288,6 +288,7 @@
 
     show(order[0], 'done');
     measure();
+    if (document.fonts) document.fonts.ready.then(measure);
 
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(measure).observe(root);

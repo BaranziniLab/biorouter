@@ -2,15 +2,7 @@
    that its sidebar is collapsed: the chat header band with the titlebar
    controls and the chat's tab, the conversation, the one-line composer card,
    and the artifact side panel that opens on the figure the agent made.
-   Vocabulary from ui/desktop/src: the band on the sidebar ground with its
-   hairline (BaseChat.tsx), the selected tab on the strong fill (.br-tab), the
-   user bubble (UserMessage.tsx: medium fill, 12px radius), the tool row
-   (transcript-row.css: 16px glyph, muted label, chevron at 60%, the running
-   label breathing), the artifact card (tool-call.css: fill, 12px radius, a
-   kind tile on the page ground), and the composer card (R-32: the page ground
-   with its hairline, an accent edge while typing). Coral marks the typing
-   edge, the armed Send and the chart's bars. Everything is scoped under
-   [data-art="access-gui"]. */
+   The chat and panel headers stay aligned as the panel opens. */
 
 [data-art="access-gui"] .acc-gui {
   position: absolute; inset: 0;
@@ -45,6 +37,13 @@
   --acc-gui-tx: 6px;
   --acc-gui-pbx: 4px;
   --acc-gui-pw: 44%;
+  --acc-gui-ghost: 16px;
+  --acc-gui-fm: 2px;
+  --acc-gui-foot: 20px;
+  --acc-gui-fic: 14px;
+  --acc-gui-fgap: 6px;
+  --acc-gui-figap: 3px;
+  --acc-gui-fb: calc(var(--acc-gui-pad) - 4px);
 }
 @container (min-width: 300px) {
   [data-art="access-gui"] .acc-gui-in {
@@ -63,6 +62,11 @@
     --acc-gui-bgap: 8px;
     --acc-gui-tx: 8px;
     --acc-gui-pbx: 6px;
+    --acc-gui-ghost: 20px;
+    --acc-gui-fm: 4px;
+    --acc-gui-fic: 16px;
+    --acc-gui-fgap: 8px;
+    --acc-gui-figap: 4px;
   }
 }
 @container (min-width: 400px) {
@@ -76,6 +80,8 @@
     --acc-gui-gap: 12px;
     --acc-gui-card: 8px;
     --acc-gui-row: 26px;
+    --acc-gui-ghost: 24px;
+    --acc-gui-foot: 22px;
   }
 }
 @container (min-width: 480px) {
@@ -87,6 +93,8 @@
     --acc-gui-ctl: 32px;
     --acc-gui-tile: 32px;
     --acc-gui-gap: 14px;
+    --acc-gui-ghost: 28px;
+    --acc-gui-foot: 24px;
   }
 }
 
@@ -144,7 +152,7 @@
   position: absolute;
   left: var(--acc-gui-pad); right: var(--acc-gui-pad);
   top: calc(var(--acc-gui-band) + var(--acc-gui-top));
-  bottom: calc(var(--acc-gui-pad) + var(--acc-gui-ctl) + 2 * var(--acc-gui-cp) + 2px + var(--acc-gui-gap));
+  bottom: calc(var(--acc-gui-fb) + var(--acc-gui-foot) + var(--acc-gui-ctl) + 2 * var(--acc-gui-cp) + 2px + var(--acc-gui-gap));
   display: flex; flex-direction: column; justify-content: flex-end;
   overflow: hidden;
   /* A short tile scrolls its first lines away under a soft top edge. */
@@ -171,18 +179,17 @@
 [data-art="access-gui"] .acc-gui-slot[data-k="card"] > .acc-gui-slot-in { padding-top: 4px; }
 [data-art="access-gui"] .acc-gui-slot[data-k="ans"] > .acc-gui-slot-in { padding-top: var(--acc-gui-gap); }
 
-/* The person's message: right-aligned, on the medium fill. */
 [data-art="access-gui"] .acc-gui-user { display: flex; justify-content: flex-end; }
 [data-art="access-gui"] .acc-gui-bubble {
   display: inline-block;
   padding: calc((var(--acc-gui-ctl) - var(--acc-gui-lh)) / 2) 11px;
   border-radius: var(--r-container);
-  background: var(--medium);
+  background: var(--fill);
   font-size: var(--acc-gui-t); line-height: var(--acc-gui-lh);
   white-space: nowrap;
 }
 
-/* The tool row: one line that ends in an ellipsis, the chevron after it. */
+/* Reserve the chevron slot even while its glyph is hidden. */
 [data-art="access-gui"] .acc-gui-row {
   display: flex; align-items: center; gap: 8px;
   height: var(--acc-gui-row);
@@ -202,7 +209,7 @@
    are never read on top of each other. */
 [data-art="access-gui"] .acc-gui-row.is-done .acc-gui-r0 { opacity: 0; transition-duration: var(--dur-fast); }
 [data-art="access-gui"] .acc-gui-row.is-done .acc-gui-r1 { opacity: 1; transition: opacity var(--dur-menu) var(--ease) calc(var(--dur-fast) / 2); }
-[data-art="access-gui"] .acc-gui-chev { width: 14px; height: 14px; margin-left: -2px; opacity: 0.6; }
+[data-art="access-gui"] .acc-gui-chev { width: 14px; height: 14px; margin-left: -2px; opacity: 0; }
 /* The running label breathes 1, 0.7, 1, the app's running pulse, only while
    the tile is on screen. */
 [data-art="access-gui"] .acc-gui.is-live .acc-gui-row.is-run .acc-gui-r0 { animation: acc-gui-breathe calc(var(--dur-slow) * 4) var(--ease) infinite; }
@@ -247,7 +254,7 @@
 /* ── The composer: one line in the card ─────────────────── */
 [data-art="access-gui"] .acc-gui-comp {
   position: absolute;
-  left: var(--acc-gui-pad); right: var(--acc-gui-pad); bottom: var(--acc-gui-pad);
+  left: var(--acc-gui-pad); right: var(--acc-gui-pad); bottom: calc(var(--acc-gui-fb) + var(--acc-gui-foot));
   display: flex; align-items: center; gap: 2px;
   padding: var(--acc-gui-cp);
   background: var(--paper);
@@ -257,15 +264,15 @@
 }
 /* The focus edge: the same 1px border turns the accent while typing. */
 [data-art="access-gui"] .acc-gui.is-focus .acc-gui-comp { border-color: var(--coral); }
-[data-art="access-gui"] .acc-gui-plus {
+[data-art="access-gui"] :is(.acc-gui-plus, .acc-gui-mic) {
   display: grid; place-items: center; flex: none;
-  width: var(--acc-gui-ctl); height: var(--acc-gui-ctl);
+  width: var(--acc-gui-ghost); height: var(--acc-gui-ctl); border-radius: var(--r-element);
   color: var(--muted);
 }
-[data-art="access-gui"] .acc-gui-plus-ic { width: 16px; height: 16px; }
+[data-art="access-gui"] :is(.acc-gui-plus-ic, .acc-gui-mic-ic) { width: 16px; height: 16px; }
 [data-art="access-gui"] .acc-gui-field {
   position: relative; flex: 1 1 auto; min-width: 0;
-  height: var(--acc-gui-lh);
+  margin-left: var(--acc-gui-fm); height: var(--acc-gui-lh);
   padding-left: 3px;
   font-size: var(--acc-gui-t); line-height: var(--acc-gui-lh);
   white-space: nowrap; overflow: hidden;
@@ -295,13 +302,37 @@
   display: grid; place-items: center; flex: none;
   width: var(--acc-gui-ctl); height: var(--acc-gui-ctl);
   border-radius: var(--r-element);
-  background: var(--fill); color: var(--subtle);
+  background: transparent; color: var(--muted);
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 [data-art="access-gui"] .acc-gui-send-ic { width: 16px; height: 16px; }
 [data-art="access-gui"] .acc-gui.has-text .acc-gui-send { background: var(--coral); color: var(--on-coral); }
 [data-art="access-gui"] .acc-gui.is-press .acc-gui-send { transform: scale(0.98); background: var(--coral-hover); }
 
+[data-art="access-gui"] .acc-gui-foot {
+  position: absolute;
+  left: var(--acc-gui-pad); right: var(--acc-gui-pad); bottom: var(--acc-gui-fb);
+  height: var(--acc-gui-foot);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--acc-gui-fgap, 8px);
+  padding: 0 calc(1px + var(--acc-gui-cp)) 0 calc(1px + var(--acc-gui-cp) + (var(--acc-gui-ghost) - 16px) / 2);
+  font-size: 12px; line-height: 16px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+[data-art="access-gui"] .acc-gui-foot-item {
+  display: inline-flex; align-items: center; gap: var(--acc-gui-figap, 4px);
+  min-width: 0;
+}
+
+[data-art="access-gui"] .acc-gui-foot-folder { flex: 0 1 auto; }
+[data-art="access-gui"] .acc-gui-foot-model { flex: none; }
+[data-art="access-gui"] .acc-gui-foot-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+[data-art="access-gui"] .acc-gui-foot-ic { width: var(--acc-gui-fic, 16px); height: var(--acc-gui-fic, 16px); }
+[data-art="access-gui"] .acc-gui-foot-lock { width: 12px; height: 12px; }
+
+[data-art="access-gui"] svg > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
 /* ── The figure in the panel ────────────────────────────── */
 [data-art="access-gui"] .acc-gui-panel > * { transition: opacity var(--dur-med) var(--ease); }
 [data-art="access-gui"] .acc-gui.is-clearing .acc-gui-panel > * { opacity: 0; }
@@ -314,11 +345,18 @@
 [data-art="access-gui"] .acc-gui-plot {
   position: relative; flex: 1 1 auto; min-height: 0;
   margin-top: var(--acc-gui-gap);
-  border-bottom: 1px solid var(--line-2);
+  border-bottom: 1px solid transparent;
+}
+[data-art="access-gui"] .acc-gui-plot::after {
+  content: '';
+  position: absolute; left: 0; right: 0; top: 100%;
+  height: 1px; scale: 1 1.25;
+  background: var(--line-2);
+  transform-origin: 50% 0;
 }
 [data-art="access-gui"] .acc-gui-grid {
   position: absolute; left: 0; right: 0; top: var(--y);
-  height: 1px; background: var(--line);
+  height: 1px; scale: 1 1.25; background: var(--line);
 }
 /* Bars: a pale body under a 2px cap, as the Applications tile draws a series.
    They grow in turn, left to right. */
@@ -336,3 +374,13 @@
 /* Instant state changes (reset, reduced motion). Kept last. */
 [data-art="access-gui"] .acc-gui.acc-gui-still,
 [data-art="access-gui"] .acc-gui.acc-gui-still * { transition: none; }
+
+@media (forced-colors: active) {
+  [data-art="access-gui"] .acc-gui-plot::after {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  [data-art="access-gui"] .acc-gui.has-text .acc-gui-send {
+    border: 1px solid CanvasText;
+  }
+}

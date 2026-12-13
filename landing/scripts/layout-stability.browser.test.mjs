@@ -109,15 +109,19 @@ if (!existsSync(PLAYWRIGHT)) {
 
   /* ── 1. The wall's model chip keeps its name ─────────────────────────── */
 
-  /** What each composer's bar and chip show, and what the public tool row says. */
+  /** What each composer's card, footer and chip show, and what the public tool row says. */
   const wall = (page) =>
     page.evaluate(() => {
       const shown = (e) => !!e && getComputedStyle(e).display !== 'none';
       const side = (name) => {
         const pane = document.querySelector(`.art-wall .wall-${name} .wall-pane`);
-        const bar = pane.querySelector('.wall-bar');
+        const card = pane.querySelector('.wall-card');
+        const foot = pane.querySelector('.wall-foot');
+        const folder = pane.querySelector('.wall-fold');
         const chip = pane.querySelector('.wall-chip');
         const cn = pane.querySelector('.wall-cn');
+        const nameRange = document.createRange();
+        nameRange.selectNodeContents(cn);
         const send = pane.querySelector('.wall-send');
         const tool = pane.querySelector('.wall-m-tool');
         // The clipped title span (an older tree has the words straight in .wall-tt: measure that).
@@ -154,14 +158,21 @@ if (!existsSync(PLAYWRIGHT)) {
           };
         }
         return {
-          barOverflows: bar.scrollWidth > bar.clientWidth + 1,
+          cardOverflows: card.scrollWidth > card.clientWidth + 1,
+          footOverflows: foot.scrollWidth > foot.clientWidth + 1,
+          footHeight: foot.getBoundingClientRect().height,
           chipShown: shown(chip),
           nameShown: shown(cn),
           name: cn.textContent,
           nameWidth: shown(cn) ? cn.getBoundingClientRect().width : 0,
           nameCut: shown(cn) && cn.scrollWidth > cn.clientWidth + 1,
+          nameNeedsCut: nameRange.getBoundingClientRect().width > cn.getBoundingClientRect().width + 1,
           ellipsis: getComputedStyle(cn).textOverflow,
-          chipInsideBar: shown(chip) && chip.getBoundingClientRect().right <= send.getBoundingClientRect().left + 1,
+          chipInsideFoot: chip.getBoundingClientRect().left >= foot.getBoundingClientRect().left - 1 &&
+            chip.getBoundingClientRect().right <= foot.getBoundingClientRect().right + 1,
+          clearsSend: chip.getBoundingClientRect().top >= send.getBoundingClientRect().bottom,
+          clearsFolder: !shown(folder) || chip.getBoundingClientRect().left >= folder.getBoundingClientRect().right,
+          nameClipped: getComputedStyle(cn).overflow === 'hidden',
           toolText,
           toolRow,
         };
@@ -177,15 +188,19 @@ if (!existsSync(PLAYWRIGHT)) {
       const w = await wall(page);
       for (const [side, want] of [['priv', 'Versa API Azure'], ['pub', 'Claude']]) {
         const s = w[side];
-        assert.ok(!s.barOverflows, `${side}: the controls row overflows its card`);
+        assert.ok(!s.cardOverflows, `${side}: the controls row overflows its card`);
         assert.ok(s.chipShown && s.nameShown, `${side}: the chip lost its name (a lone padlock reads as a lock button)`);
         assert.equal(s.name, want);
         assert.ok(s.nameWidth >= 24, `${side}: the name is ${s.nameWidth}px wide, too little to read`);
-        assert.ok(s.chipInsideBar, `${side}: the chip runs under Send`);
+        assert.equal(s.footHeight, 24);
+        assert.ok(!s.footOverflows && s.chipInsideFoot, side + ': chip must fit the footer');
+        assert.ok(s.clearsSend && s.clearsFolder, side + ': chip must clear Send and the folder');
+        assert.ok(s.nameClipped, side + ': the name clips within the chip');
+        assert.equal(s.nameCut, s.nameNeedsCut, side + ': ellipsize the model only when its text is too wide');
         assert.equal(s.ellipsis, 'ellipsis', `${side}: a name that does not fit must end in an ellipsis, like the app's chip`);
       }
-      // The private chat's name does not fit here, so it is cut, not hidden.
-      assert.ok(w.priv.nameCut, 'the private chat should ellipsize its longer name at this width');
+      // The separate footer can now show the whole model on larger phones.
+      if (width === 320) assert.ok(w.priv.nameCut, 'the long private model name must ellipsize on a small phone');
       await close();
     });
   }
@@ -256,7 +271,7 @@ if (!existsSync(PLAYWRIGHT)) {
   /* ── 2. A BAAM row's controls stay put when it opens ─────────────────── */
 
   const SHELVES = ['extensions', 'skills', 'workflows'];
-  const ROWS = (shelf) => `#${shelf}-section .ext-card, #${shelf}-section .skill-card, #${shelf}-section .wf-card`;
+  const ROWS = (shelf) => `#${shelf}-section .ext-card, #${shelf}-section .skill-grid .skill-card, #${shelf}-section .wf-card`;
   const PARTS = '.ext-gh-link, .brxt-chip, .skill-dl-btn, .row-toggle';
 
   /** Each control's top, relative to its row, and the name's vertical centre. */
@@ -268,8 +283,10 @@ if (!existsSync(PLAYWRIGHT)) {
         if (el.closest('.row-detail') || getComputedStyle(el).display === 'none') continue;
         tops[el.className.split(' ')[0]] = el.getBoundingClientRect().top - cr.top;
       }
-      const h = card.querySelector(':scope h3').getBoundingClientRect();
-      return { tops, nameMid: h.top + h.height / 2 - cr.top, height: cr.height };
+      const title = card.querySelector(':scope h3');
+      // The action and glyph align to the first line even if a long title wraps.
+      const line = parseFloat(getComputedStyle(title).lineHeight);
+      return { tops, nameMid: title.getBoundingClientRect().top + line / 2 - cr.top, height: cr.height };
     }, PARTS);
 
   for (const width of [1440, 1024, 880]) {
@@ -327,6 +344,92 @@ if (!existsSync(PLAYWRIGHT)) {
       await close();
     });
   }
+
+  for (const width of [1280, 390]) {
+    test(`Featured skills lead to the matching download, including folded rows, at ${width}px`, async () => {
+      const { page, close } = await open('baam.html#skills', width);
+      const items = page.locator('#skills-featured .skill-card');
+      assert.equal(await items.count(), 3);
+      assert.equal(await items.locator('.row-toggle, .skill-dl-btn:visible').count(), 0);
+      for (const card of await items.all()) {
+        const url = await card.locator('.skill-dl-btn').getAttribute('href');
+        const target = page.locator(`.skill-grid .skill-dl-btn[href="${url}"]`);
+        assert.equal(await target.count(), 1);
+        const [grid, heading] = await target.evaluate(a => {
+          const parent = a.closest('.skill-grid');
+          return [parent.id, parent.previousElementSibling.querySelector('h2').textContent];
+        });
+        const jump = card.getByRole('link', { name: 'Find it in ' + heading });
+        assert.equal(await jump.getAttribute('href'), '#skills');
+        // Put a real matching row beyond the fold without changing any file or label.
+        await target.evaluate(a => {
+          const row = a.closest('.skill-card');
+          row.parentElement.appendChild(row);
+        });
+        assert.equal(await target.isVisible(), false);
+        await jump.press('Enter');
+        assert.equal(await target.isVisible(), true);
+        assert.ok(await target.evaluate(a => a === document.activeElement));
+        assert.equal(await card.locator('.row-detail').count(), 0);
+        assert.equal(await page.locator('.skill-card.tl-flash').count(), 0, 'reduced motion suppresses the flash');
+        await page.locator(`.show-all-btn[data-target="${grid}"]`).click();
+      }
+      const pack = page.locator('#bio-skill-grid .skill-card').first();
+      const size = await pack.getAttribute('data-pack-size');
+      assert.ok(Number(size) > 1);
+      assert.ok((await pack.locator('.skill-type').textContent()).startsWith(`1 zip · ${size} skills inside · `));
+      await pack.locator('.row-toggle').click();
+      assert.ok((await pack.locator('.row-detail').textContent()).includes(`A package of ${size} skills`));
+      const steps = await pack.locator('.how li').allTextContents();
+      assert.match(steps[0], /under Marketplace and choose Install.*Add → Browse marketplace.*skill count/);
+      assert.match(steps[1], /Add or Add skill.*From a repository or \.zip…/);
+      const counts = await page.locator('#bio-skill-grid .skill-card').evaluateAll(cards =>
+        [cards.length, cards.reduce((n, card) => n + Number(card.dataset.packSize || 1), 0)]);
+      assert.equal(await page.locator('#count-bio').textContent(), `${counts[0]} downloads, ${counts[1]} skills inside`);
+      await close();
+    });
+  }
+
+  test('BAAM preserves file destinations, command text and old-name lookups across shelves', async () => {
+    const { page, close } = await open('baam.html', 800);
+    const ext = page.locator('#ext-featured .ext-card').first();
+    await ext.locator('.row-toggle').click();
+    const file = ext.locator('.brxt-chip.tl-dl');
+    const href = await file.getAttribute('href');
+    const filename = href.split('/').pop();
+    assert.equal(await ext.locator('.how .tl-file-link').getAttribute('href'), href);
+    const steps = await ext.locator('.how li').allTextContents();
+    assert.match(steps[0], /under Marketplace and choose Install.*Add → Browse marketplace.*Add beside.*Install extension/);
+    assert.match(steps[1], /Add or Add extension.*Install from file \(\.brxt\)/);
+    assert.equal(await file.innerText(), 'Download .brxt');
+    assert.ok((await file.getAttribute('aria-label')).includes(filename));
+    const cmd = `biorouter extension install ./${filename}`;
+    assert.equal(await ext.locator('.tl-cmd code').textContent(), cmd);
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async text => { window.copied = text; } }
+    }));
+    await ext.getByRole('button', { name: 'Copy the install command for ' + filename }).click();
+    assert.equal(await page.evaluate(() => window.copied), cmd);
+    const moved = page.locator('#baam-moved');
+    const oldName = await moved.locator('[data-moved-kind="extension"]').first().getAttribute('data-moved-id');
+    await page.click('#tab-workflows');
+    const workflow = page.locator('.wf-card .tl-dl');
+    assert.equal(await workflow.getAttribute('href'), 'assets/ehr-diabetes-recipe.yaml');
+    assert.equal(await workflow.getAttribute('download'), 'ehr-diabetes-dashboard.yaml');
+    assert.match(await workflow.getAttribute('aria-label'), /^Download \.yaml, ehr-diabetes-dashboard\.yaml, /);
+    await page.locator('.wf-card .row-toggle').click();
+    const workflowSteps = await page.locator('#workflow-detail .how li').allTextContents();
+    assert.match(workflowSteps[0], /If Workflows has a Marketplace section.*Add to my workflows/);
+    assert.match(workflowSteps[1], /Import workflow icon beside New workflow.*Add workflow → Import workflow…/);
+    assert.equal(await moved.isVisible(), false);
+    await page.fill('#baam-search', oldName.toUpperCase());
+    assert.equal(await moved.locator('li:not([hidden])').count(), 1);
+    assert.equal(await moved.locator('summary .n').textContent(), '1');
+    assert.ok(await page.locator('#baam-moved-note').isVisible());
+    await page.fill('#baam-search', '');
+    assert.equal(await moved.isVisible(), false);
+    await close();
+  });
 
   /* ── 3. The ways-to-use tiles: the grid, the captions, no cut text ─── */
 
@@ -448,6 +551,7 @@ if (!existsSync(PLAYWRIGHT)) {
         };
         if (chev) {
           const c = chev.getBoundingClientRect();
+          out.chevronReserved = c.width > 0 && getComputedStyle(chev).opacity === '0';
           out.chevronAfter = c.left >= tr.right - 0.5;
           out.chevronOnLine = Math.abs(c.top + c.height / 2 - (tr.top + tr.height / 2)) <= 3;
           out.chevronInTile = c.right <= row.closest('.art').getBoundingClientRect().right + 0.5;
@@ -474,6 +578,7 @@ if (!existsSync(PLAYWRIGHT)) {
         assert.equal(row.lines, 1, `${name}: the tool title's words sit on ${row.lines} lines`);
         assert.ok(row.nowrap && row.ellipsis, `${name}: the tool title may not wrap and ends in an ellipsis where it is cut`);
       }
+      assert.ok(rows.gui.chevronReserved, "the desktop app keeps the chevron space while idle");
       assert.ok(rows.gui.chevronAfter && rows.gui.chevronOnLine && rows.gui.chevronInTile, "the desktop app's chevron follows its tool title on the line");
       await close();
     });
@@ -506,6 +611,11 @@ if (!existsSync(PLAYWRIGHT)) {
     });
     await page.addInitScript(() => {
       window.__shifts = [];
+      new PerformanceObserver((list) => {
+        if (list.getEntriesByName('first-contentful-paint').length) {
+          window.__firstDownload = document.querySelector('#hero-download span')?.textContent;
+        }
+      }).observe({ type: 'paint', buffered: true });
       const name = (n) => (n && n.nodeType === 1 ? n.tagName.toLowerCase() + (n.id ? '#' + n.id : '') + (n.classList.length ? '.' + [...n.classList].join('.') : '') : '#text');
       new PerformanceObserver((list) => {
         for (const e of list.getEntries()) {
@@ -517,6 +627,8 @@ if (!existsSync(PLAYWRIGHT)) {
     await page.waitForTimeout(1200);
     const out = await page.evaluate(() => ({
       shifts: window.__shifts,
+      firstDownload: window.__firstDownload,
+      download: document.querySelector('#hero-download span')?.textContent,
       firstPaint: performance.getEntriesByName('first-paint')[0]?.startTime ?? Infinity,
       siteJs: performance.getEntriesByType('resource').find((r) => /\/site\.js$/.test(r.name))?.responseEnd ?? 0,
       shownDocs: [...document.querySelectorAll('.doc-page')].filter((p) => getComputedStyle(p).display !== 'none').map((p) => p.id),
@@ -557,6 +669,10 @@ if (!existsSync(PLAYWRIGHT)) {
         const cls = r.shifts.reduce((sum, s) => sum + s.value, 0);
         const moved = r.shifts.map((s) => `${s.value.toFixed(3)} ${s.nodes.join(', ')}`).join('; ');
         assert.ok(cls < LOAD_SHIFT, `layout shift ${cls.toFixed(3)} while loading: ${moved}`);
+        if (path === 'index.html') {
+          assert.match(r.download, /^Download for (macOS|Windows|Linux)$/);
+          assert.equal(r.firstDownload, r.download, 'the desktop download label is ready at first paint');
+        }
         if (docPage) assert.deepEqual(r.shownDocs, [docPage], 'the docs show one page, the one the address names');
         assert.ok(r.js, 'site.js ran, so the page keeps its js class after the load event');
       });
@@ -607,6 +723,101 @@ if (!existsSync(PLAYWRIGHT)) {
     assert.equal(header.navOpacity, '1', 'the menu is drawn at once, not faded in');
     assert.ok(header.links >= 6, `the menu's links are written out (${header.links} shown)`);
     await ctx.close();
+  });
+
+  test('the release refresh updates each real file, its recommendation, size and copied command', async (t) => {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    t.after(() => ctx.close());
+    const page = await ctx.newPage();
+    await page.route(/^https?:\/\/(?!127\.0\.0\.1[:/])/, route => route.abort());
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (X11; Linux x86_64)' });
+      Object.defineProperty(navigator, 'userAgentData', { value: {
+        platform: 'Linux', mobile: false, getHighEntropyValues: async () => ({ architecture: 'x86' })
+      } });
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async value => { window.copyResult = value; } } });
+    });
+    await page.goto(BASE + '/download.html');
+    await page.waitForSelector('#get.ready');
+    assert.equal(await page.locator('.dl-table .dl-link.tl-dl').count(), 8);
+    assert.equal(await page.locator('.dl-table .file-name').count(), 8);
+    assert.equal(await page.locator('.dl-link .file-name, .dl-table .tl-dl-size:not(:empty)').count(), 0);
+    assert.deepEqual(await page.locator('.dl-table thead th').allTextContents(), ['Platform', 'Download', 'How to install']);
+    const row = page.locator('tr[data-row="linux-deb"]');
+    assert.equal(await row.locator('.tl-here').isVisible(), true);
+    assert.equal(await page.locator('.dl-table .tl-dl--solid').count(), 1);
+    const update = (file, size) => page.evaluate(({ file, size }) => {
+      const asset = { name: file, size, browser_download_url: 'https://github.com/BaranziniLab/biorouter/releases/download/v9.9.9/' + file };
+      document.dispatchEvent(new CustomEvent('br:version', { detail: { release: { assets: [asset] } } }));
+    }, { file, size });
+    const file = 'biorouter_9.9.9_amd64.deb';
+    await update(file, 143 * 1048576);
+    for (const a of [row.locator('.dl-link'), page.locator('#get-primary')]) {
+      assert.ok((await a.getAttribute('href')).endsWith('/' + file));
+      assert.ok((await a.getAttribute('aria-label')).includes(file));
+      assert.equal(await a.locator('.tl-dl-size').textContent(), '143\u00a0MB');
+    }
+    assert.match(await row.locator('.dl-link').getAttribute('aria-label'), /for this computer/);
+    assert.equal(await page.locator('tr[data-row="windows-setup"]').isVisible(), false);
+    const copy = row.locator('[data-copy]');
+    await copy.click();
+    await page.waitForFunction(() => !!window.copyResult);
+    assert.equal(await page.evaluate(() => window.copyResult), 'sudo apt install ./' + file);
+    assert.equal(await copy.textContent(), 'Copied');
+    assert.equal(await copy.getAttribute('data-tl-copied'), '');
+    await page.waitForSelector('[data-copy="#cmd-linux-deb"]:not([data-tl-copied])');
+    assert.equal(await copy.textContent(), 'Copy');
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+    await copy.click();
+    assert.equal(await copy.getAttribute('data-tl-copied'), null);
+    await update('biorouter_9.9.10_amd64.deb', 0);
+    assert.equal(await row.locator('.tl-dl-size').textContent(), '');
+    assert.equal(await page.locator('#get-primary .tl-dl-size').textContent(), '');
+    assert.equal(await page.locator('.dl-table .tl-here:visible').count(), 1);
+  });
+
+  test('phone docs retain row headers, labelled values and keyboard access to long commands', async (t) => {
+    const { page, close } = await open('docs.html#getstarted', 390);
+    t.after(close);
+    const links = page.locator('.tl-install a[href="download.html#platforms"]');
+    assert.equal(await links.count(), 5);
+    assert.equal(await page.locator('.tl-install .tl-dl').count(), 0);
+    const tableErrors = await page.locator('.doc-page table').evaluateAll(tables => tables.filter(table =>
+      table.getAttribute('role') !== 'table' || [...table.tBodies].some(body =>
+        [...body.rows].some(row => !row.cells[0].matches('th[scope="row"][role="rowheader"]') ||
+          (row.cells.length > 2 && [...row.cells].some(cell => !cell.hasAttribute('data-label'))))
+      )
+    ).map(table => table.closest('.doc-page').id));
+    assert.deepEqual(tableErrors, []);
+    assert.equal(await page.locator('#doc-privacy td .tl-status[data-state="ok"]').count(), 2);
+    assert.equal(await page.locator('#doc-privacy td .tl-status[data-state="no"]').count(), 2);
+    const command = page.locator('#doc-getstarted .tl-cmd pre').last();
+    await page.waitForSelector('#doc-getstarted pre[role="region"][data-tl-scroll="end"]');
+    assert.equal(await command.getAttribute('tabindex'), '0');
+    assert.match(await command.getAttribute('aria-label'), /scrolls sideways/);
+    await command.focus();
+    await command.press('ArrowRight');
+    await page.waitForFunction(() => document.activeElement.dataset.tlScroll?.includes('start'));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForFunction(() => !document.querySelector('#doc-getstarted [data-tl-scroll]'));
+    assert.equal(await command.getAttribute('tabindex'), null);
+    assert.equal(await command.getAttribute('role'), null);
+
+    // The longest line is within one pixel of the available space on macOS.
+    // A slightly wider monospace advance must still leave the whole command visible.
+    await page.addStyleTag({ content: '#doc-getstarted .tl-cmd pre code { letter-spacing: .5px; }' });
+    const fit = await command.evaluate(async pre => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const button = pre.parentElement.querySelector('.copy-btn').getBoundingClientRect();
+      const area = pre.getBoundingClientRect();
+      return {
+        overflow: Math.max(0, pre.scrollWidth - pre.clientWidth),
+        overlap: button.top < area.bottom && button.left < area.right,
+        reachable: pre.hasAttribute('tabindex'),
+      };
+    });
+    assert.deepEqual(fit, { overflow: 0, overlap: false, reachable: false });
   });
 
   // download.html hides the installer offer until download.js has picked one. download.js has

@@ -1,25 +1,11 @@
-/* Agents tile. Every rule is scoped to the artifact. Values follow the app:
-   the transcript's tool-call line (muted 13px text, a 16px icon, the chevron
-   at 60%; not a card), and the Chat summary's Agents section on the subtle
-   fill with no outline: a 12px muted heading with its count at the right
-   (chatSummary.css, SummarySectionHeading), then one row per agent
-   (summaryAgents.css): a 14px mark in a 14px column, the role in 13px ink with
-   the run time in 12px muted tabular figures at the right, and a 12px muted
-   line under it, cut with an ellipsis. Marks follow summaryAgentGrid.css: the
-   muted ink while waiting to start, the info ink while running (its core
-   pulses), and a calm sage once done, the success ink greyed with the muted
-   ink and set at 70% over the card's fill. Never red.
-   The rows sit 3px from each other where the app gives 5px, so three of them
-   fit the 216px tile. */
-
 [data-art="agents"] .art-agents {
   position: absolute; inset: 0;
   container-type: size;
   --pad: clamp(12px, 4.8cqw, 18px);
   /* The finished column: the 22px line, a 10px gap and the card with its
-     heading and three 40px rows. The column is centred on it, so nothing above
+     heading and three 42px rows. The column is centred on it, so nothing above
      a row moves as the rows open. */
-  --ag-h: 186px;
+  --ag-h: 192px;
   /* The running ink is the app's --text-info, which site.css declares as --info
      in both schemes. */
   --ag-info: var(--info);
@@ -43,7 +29,7 @@
 [data-art="agents"] .ag-line {
   grid-area: 1 / 1;
   display: flex; align-items: center; gap: 8px; min-width: 0;
-  height: 22px; font-size: 13px; line-height: 22px; color: var(--muted); white-space: nowrap;
+  height: 22px; font-size: 14px; line-height: 22px; color: var(--muted); white-space: nowrap;
   opacity: 0;
   transition: opacity var(--dur-fast) var(--ease);
 }
@@ -53,7 +39,7 @@
 [data-art="agents"] .ag-line-ic { width: 16px; height: 16px; }
 [data-art="agents"] .ag-line-text { display: inline-flex; align-items: center; min-width: 0; }
 [data-art="agents"] .ag-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-[data-art="agents"] .ag-chev { width: 16px; height: 16px; margin-left: 6px; opacity: 0.6; }
+[data-art="agents"] .ag-chev { display: none; }
 /* The agent's answer is prose: the default ink, no icon. */
 [data-art="agents"] .ag-answer { color: var(--ink); }
 
@@ -95,13 +81,13 @@
 [data-art="agents"] .ag-row-in { min-height: 0; overflow: hidden; }
 [data-art="agents"] .ag-row-box {
   display: flex; align-items: flex-start; gap: 8px;
-  box-sizing: border-box; height: 40px; padding: 3px 0;
+  box-sizing: border-box; height: 42px; padding: 3px 0;
 }
 
 /* The mark (AgentMark): ring, core and solid square share one box. */
-[data-art="agents"] .ag-glyph { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 18px; flex: none; }
+[data-art="agents"] .ag-glyph { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 20px; flex: none; }
 [data-art="agents"] .ag-mark { width: 14px; height: 14px; overflow: visible; color: var(--muted); transition: color var(--dur-menu) var(--ease); }
-[data-art="agents"] .ag-ring { fill: none; stroke: currentColor; stroke-width: 1.5; transition: opacity var(--dur-menu) var(--ease); }
+[data-art="agents"] .ag-ring { fill: none; stroke: currentColor; stroke-width: 2; vector-effect: non-scaling-stroke; transition: opacity var(--dur-menu) var(--ease); }
 [data-art="agents"] .ag-core,
 [data-art="agents"] .ag-solid { fill: currentColor; opacity: 0; transition: opacity var(--dur-menu) var(--ease); }
 [data-art="agents"] .ag-row[data-state="running"] .ag-mark { color: var(--ag-info); }
@@ -119,7 +105,7 @@
 [data-art="agents"] .ag-name-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 [data-art="agents"] .ag-name {
   flex: 1 1 auto; min-width: 0;
-  font-size: 13px; line-height: 18px; color: var(--ink);
+  font-size: 14px; line-height: 20px; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 [data-art="agents"] .ag-time { flex: none; font-size: 12px; line-height: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -140,10 +126,17 @@
   transition: opacity var(--dur-menu) var(--ease) calc(var(--dur-fast) / 2);
 }
 
-/* Narrow tiles (the 289 wide tile at 1024): the line keeps its whole label
-   and drops the chevron. */
+@supports (width: round(1.5px, 1px)) {
+  [data-art="agents"] .art-agents {
+    --pad: round(clamp(12px, 4.8cqw, 18px), 1px);
+  }
+  [data-art="agents"] .ag-col {
+    top: round(max(var(--pad), calc((100cqh - var(--ag-h)) / 2)), 1px);
+  }
+}
+
 @container (max-width: 299px) {
-  [data-art="agents"] .ag-chev { display: none; }
+  [data-art="agents"] .ag-col { --pad: 12px; }
 }
 
 /* Resets between loops happen with no transition at all. Kept last. */

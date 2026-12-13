@@ -79,10 +79,11 @@ export const KEEP = [
   ...FIELD_FONTS,
   ...PAGE_FILES,
   // Stylesheets and scripts the pages load.
-  'site.css', 'home.css', 'download.css', 'about.css', 'docs.css', 'baam.css', 'guides.css',
-  'site.js', 'home.js', 'download.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
+  'site.css', 'site-tables.css', 'home.css', 'download.css', 'about.css', 'docs.css', 'baam.css', 'guides.css',
+  'site.js', 'site-tables.js', 'home.js', 'download.js', 'docs.js', 'baam.js', 'baam-details.js', 'marketplace-search.js',
   ...ART.flatMap((name) => [`art/${name}.css`, `art/${name}.js`]),
   // The BR mark. icon.png is also the Organization logo in the home page's JSON-LD.
+  'brand-header.svg', 'brand-footer.svg',
   'icon.svg', 'icon.png', 'icon-transparent.svg', 'icon-transparent.png', 'icon-transparent-dark.svg',
   // The social card, and the BAAM workflow download.
   'assets/og/biorouter-card.png',

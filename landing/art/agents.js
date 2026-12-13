@@ -107,7 +107,7 @@
         '<div class="ag-slot">' + linesHtml + '</div>' +
         '<div class="ag-card">' +
           '<div class="ag-head">' +
-            '<span class="ag-head-chev">' + svg('down', 'ag-head-ic') + '</span>' +
+            '<span class="ag-head-chev">' + svg('down', 'ag-head-ic', 2) + '</span>' +
             '<span class="ag-label">Agents</span>' +
             '<span class="ag-count"></span>' +
           '</div>' +

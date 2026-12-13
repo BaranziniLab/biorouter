@@ -251,13 +251,11 @@ for (const tag of ollamaRecommended) {
   includes(localModels, `ollama pull ${tag}`, `local-models.html should tell readers to pull the supported Ollama model ${tag}`);
 }
 
-// Derive the rail from the app rather than keeping a third copy of the list.
-// The hardcoded copy asserted 'Chat', 'History' and 'Apps', three rows the app
-// has never had under those names (they are 'New chat', reached from Recents,
-// and 'Applications'), so it was checking the mockup against a list that matched
-// neither the app nor the site, and no edit to the site could turn it green.
+// The website can land ahead of the desktop rail. The earlier sidebar reaches
+// history via View all, and the new rail has a dedicated entry for that route.
 const appSidebar = source('ui/desktop/src/components/BioRouterSidebar/AppSidebar.tsx');
-const sidebarLabels = [...appSidebar.matchAll(/label: '([^']+)'/g)].map((match) => match[1]);
+const labels = (text) => [...text.matchAll(/label: '([^']+)'/g)].map((match) => match[1]);
+const sidebarLabels = labels(appSidebar);
 check(
   sidebarLabels.length >= 8,
   `expected the app sidebar to declare its rows as "label: '…'" (found ${sidebarLabels.length}); ` +
@@ -266,6 +264,21 @@ check(
 for (const label of sidebarLabels) {
   includes(mockups, `label: '${label}'`, `mockup sidebar should include ${label}`);
 }
+
+const primary = capture(appSidebar, /const primaryItems: NavigationItem\[\] = \[([\s\S]*?)\n\];/, 'primaryItems');
+const components = capture(appSidebar, /const componentItems: NavigationItem\[\] = \[([\s\S]*?)\n\];/, 'componentItems');
+const settings = capture(appSidebar, /const settingsItem: NavigationItem = \{([\s\S]*?)\n\};/, 'settingsItem');
+const expected = labels(primary);
+if (expected.includes('History')) {
+  check(/path: '\/sessions',\s+label: 'History'/.test(primary), 'History should still lead to /sessions');
+} else {
+  includes(appSidebar, "onViewAll={() => navigateToRoute(navigate, '/sessions')}", 'legacy sidebar should reach History via View all');
+  includes(source('ui/desktop/src/components/BioRouterSidebar/copy.ts'), "header: 'Chats'", 'legacy sidebar should still have its Chats header');
+  expected.push('History');
+}
+expected.push(...labels(components), ...labels(settings));
+const navLabels = labels(capture(mockups, /var NAV = \[([\s\S]*?)\n  \];/, 'mockup NAV'));
+check(JSON.stringify(navLabels) === JSON.stringify(expected), 'mockup should follow desktop rail order: ' + expected.join(', '));
 
 const bundled = JSON.parse(source('ui/desktop/src/components/settings/extensions/bundled-extensions.json'));
 // docs.html holds several tables and two of them carry a `Knowledge` row, so
@@ -440,9 +453,11 @@ const tuiSource = source('crates/biorouter-cli/src/session/tui/mod.rs');
   const port = capture(serve, /pub const DEFAULT_PORT: u16 = (\d+);/, 'DEFAULT_PORT in serve.rs');
   includes(tile, `127.0.0.1:${port}`, `art/access-serve.js should show serve's default port ${port}`);
   for (const nav of ['Home', 'New chat', 'Skills']) {
+    includes(tile, ", '" + nav + "');", "art/access-serve.js should depict " + nav);
     check(sidebarLabels.includes(nav), `art/access-serve.js draws the sidebar row "${nav}", which AppSidebar.tsx no longer declares`);
   }
-  includes(source('ui/desktop/src/components/BioRouterSidebar/copy.ts'), "header: 'Chats'", "art/access-serve.js draws the sidebar's Chats header");
+  const today = jsString(tile, 'BUCKET', 'art/access-serve.js');
+  includes(source('ui/desktop/src/utils/chatDateBuckets.ts'), "today: '" + today + "'", 'the browser tile should use the desktop date bucket');
 }
 
 // Desktop app and the browser's composer: the placeholders, the chat's tab and
