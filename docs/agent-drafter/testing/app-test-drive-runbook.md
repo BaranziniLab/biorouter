@@ -202,7 +202,7 @@ extension enabled**. Three channels, pick one (recommended first):
 **Channel A — programmatic session over REST (best for scripting 100 apps).**
 
 - `POST /agent/start` with `StartAgentRequest { extension_overrides, working_dir, … }` — use
-  `extension_overrides` to **enable `agent_drafter`** (also enable `autovisualiser`, `knowledge`,
+  `extension_overrides` to **enable `agent_drafter`** (also enable `a2ui`, `knowledge`,
   `developer` when a spec needs figures / KB / shell). `agent_drafter` is a builtin MCP server
   (`builtin!(agent_drafter, AgentDrafterServer)`); it must be turned on for the session or the tools
   won't exist.
@@ -571,7 +571,7 @@ export BIOROUTER_SERVER__SECRET_KEY=test BIOROUTER_PORT=8899 \
 until curl -sf -o /dev/null http://localhost:8899/status; do sleep 1; done
 
 # per spec N (id = spec-NNN-slug)
-#  1. POST /agent/start (enable agent_drafter+autovisualiser+knowledge+developer) → session_id
+#  1. POST /agent/start (enable agent_drafter+a2ui+knowledge+developer) → session_id
 #  2. POST /reply  user_message = "<build order> + <full ### N. spec block>"   (parse SSE for tool calls)
 #  3. read store: manifest.json / index.html / src/main.ts    → note gaps vs spec
 #  4. lint_app (or appcheck) → feed errors back via POST /reply

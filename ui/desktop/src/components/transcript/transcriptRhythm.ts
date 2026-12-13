@@ -43,14 +43,18 @@ const THINK = /<think>([\s\S]*?)<\/think>/i;
  * An assistant message's text as the transcript shows it: the injected
  * context blocks (model-only) removed, and the chain of thought split off.
  */
-export function splitAssistantText(message: Message): {
+export function splitAssistantText(
+  message: Message,
+  preserveIndent = false
+): {
   visibleText: string;
   cotText: string | null;
 } {
-  const text = getTextContent(message).replace(INFO_MSG, '').trim();
+  const trim = (value: string) => (preserveIndent ? value : value.trim());
+  const text = trim(getTextContent(message).replace(INFO_MSG, ''));
   const match = text.match(THINK);
   if (!match) return { visibleText: text, cotText: null };
-  return { visibleText: text.replace(THINK, '').trim(), cotText: match[1].trim() || null };
+  return { visibleText: trim(text.replace(THINK, '')), cotText: match[1].trim() || null };
 }
 
 /**

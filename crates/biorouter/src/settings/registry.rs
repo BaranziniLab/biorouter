@@ -1120,6 +1120,10 @@ impl Entry {
 
 impl Registry {
     pub fn entry(&self, id: &str) -> Option<&Entry> {
+        let id = match id {
+            "capabilities.autovisualiser" | "capabilities.autovisualizer" => "capabilities.a2ui",
+            _ => id,
+        };
         self.settings.iter().find(|entry| entry.id == id)
     }
 

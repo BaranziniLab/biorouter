@@ -22,7 +22,7 @@ These capabilities ship with Biorouter. Some are backed by bundled MCP servers a
 | **Biorouter Copilot** | Native desktop observation and control after task approval | Enabled |
 | **Web & Documents** | URL fetching, document utilities, file caching | Enabled |
 | **Memory** | Remembers user preferences across sessions | Enabled |
-| **Auto Visualiser** | Automatically generates data visualizations in conversations | Enabled |
+| **[A2UI](built-in/auto-visualiser.md)** | Shows interactive answers, scientific charts and figures in chat | Enabled |
 | **Knowledge** | Personal, LLM-maintained knowledge bases backed by markdown and git history | Enabled |
 | **Application Drafter** | Builds interactive applications and exports them as standalone projects | Enabled |
 
@@ -243,7 +243,7 @@ Biorouter supports connecting to any remote MCP server as an agent. MCP servers 
 - **Web** — Fetch, Brave Search, Browserbase (headless browser), Firecrawl
 - **Files** — Google Drive, PDF reading
 - **Communication** — Slack, GitHub, Asana
-- **Visualization** — Auto Visualiser, Blender
+- **Visualization** — A2UI, Blender
 - **Memory** — Knowledge Graph Memory, Chat Recall
 - **Data / science** — custom science-domain MCP servers
 

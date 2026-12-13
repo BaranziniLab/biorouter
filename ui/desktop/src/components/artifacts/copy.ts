@@ -14,7 +14,12 @@ export const PREVIEW_COPY = {
   openExternally: 'Open externally',
   closePanel: 'Close preview panel',
   moreActions: 'More actions',
-  quoteSelection: 'Quote selection',
+  quoteSelection: 'Ask about it',
+  zoomControls: 'Preview zoom',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  resetZoom: 'Reset zoom',
+  zoomViewport: 'Preview viewport',
   // The accessible name the CI preview job clicks (`scripts/preview-panel-e2e.mjs`).
   annotate: 'Send a region to the chat',
   cancelAnnotate: 'Cancel region selection',

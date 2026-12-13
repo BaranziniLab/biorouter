@@ -14,7 +14,7 @@ const expectedDefaults = {
   computercontroller: true,
   browser: true,
   webdocuments: true,
-  autovisualiser: true,
+  a2ui: true,
   code_execution: true,
   extensionmanager: true,
   skills: true,
@@ -53,6 +53,18 @@ describe('capabilities', () => {
     ]) {
       expect(isCapabilityExtension({ name }), name).toBe(true);
     }
+  });
+
+  it('recognizes legacy renderer names only for a built-in or a bare reference', () => {
+    const meta = CAPABILITIES.find((item) => item.key === 'a2ui')!;
+    for (const name of ['Auto Visualiser', 'autovisualizer', 'a2ui']) {
+      expect(isCapabilityExtension({ name, type: 'builtin' })).toBe(true);
+      const custom = { name, type: 'stdio' };
+      expect(isCapabilityExtension(custom)).toBe(false);
+      expect(isCapabilityDefaultEnabled(custom)).toBe(false);
+    }
+    expect(yieldsToPersonsOwn(meta, [{ name: 'a2ui', type: 'stdio' }])).toBe(true);
+    expect(yieldsToPersonsOwn(meta, [{ name: 'autovisualiser', type: 'builtin' }])).toBe(false);
   });
 
   it('is every platform extension the daemon registers', () => {
@@ -136,7 +148,7 @@ describe('capabilities', () => {
     // The rest keep the rule they had: their key is theirs whatever the entry is. Settings
     // tells the two apart the way Model setup does (its own test above).
     for (const capability of CAPABILITIES.filter(
-      ({ key }) => key !== 'models' && key !== 'settings'
+      ({ key }) => key !== 'models' && key !== 'settings' && key !== 'a2ui'
     )) {
       const entry = { type: 'stdio', name: capability.key };
       expect(isCapabilityExtension(entry), capability.key).toBe(true);

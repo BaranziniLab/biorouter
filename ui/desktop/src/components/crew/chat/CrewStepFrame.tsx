@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { RuntimePrompt } from '../../../a2ui/RuntimePrompt';
 import { dismissCrewStep } from '../../../api';
 import { userActionHeaders } from '../../../utils/userAction';
 import { Lock } from '../../icons/app-icons';
@@ -51,23 +52,25 @@ export function CrewStepFrame({
   children?: ReactNode;
 }) {
   return (
-    <div
-      className="biorouter-message-content br-action-card br-fill-surface br-enter text-body"
-      data-testid="crew-step-card"
-      data-crew-step={kind}
-    >
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="text-label text-text-default">
-          <span>{title}</span>
-          <HelpAfter help={titleHelp} />
+    <RuntimePrompt title="Crew setup">
+      <div
+        className="biorouter-message-content br-action-card br-fill-surface br-enter text-body"
+        data-testid="crew-step-card"
+        data-crew-step={kind}
+      >
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="text-label text-text-default">
+            <span>{title}</span>
+            <HelpAfter help={titleHelp} />
+          </div>
+          <div className="flex items-center gap-1.5 text-supporting text-text-muted">
+            <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{crewStepCopy.actsAsYou}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 text-supporting text-text-muted">
-          <Lock aria-hidden="true" className="size-3.5 shrink-0" />
-          <span>{crewStepCopy.actsAsYou}</span>
-        </div>
+        {children}
       </div>
-      {children}
-    </div>
+    </RuntimePrompt>
   );
 }
 

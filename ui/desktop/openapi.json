@@ -13,6 +13,39 @@
     "version": "1.95.0"
   },
   "paths": {
+    "/a2ui": {
+      "get": {
+        "tags": [
+          "super::routes::a2ui"
+        ],
+        "summary": "Discover this daemon's A2UI agent capabilities and local component catalog.",
+        "description": "This describes the wire format, not the active chat's tools or permissions.\nThe daemon accepts neither uploaded catalogs nor renderer actions here.",
+        "operationId": "get_a2ui",
+        "responses": {
+          "200": {
+            "description": "Supported A2UI protocol and built-in catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/A2uiDiscovery"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized"
+          },
+          "500": {
+            "description": "Invalid built-in catalog"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/action-required/crew-step": {
       "post": {
         "tags": [
@@ -11404,6 +11437,9 @@
           "202": {
             "description": "A proven user reply was retained as steering for a delegated child that is still initializing"
           },
+          "400": {
+            "description": "A new turn supplied privileged content or attempted to rewrite stored history"
+          },
           "403": {
             "description": "Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with"
           },
@@ -15509,6 +15545,28 @@
   },
   "components": {
     "schemas": {
+      "A2uiDiscovery": {
+        "type": "object",
+        "required": [
+          "a2uiAgentCapabilities",
+          "catalog",
+          "mimeType"
+        ],
+        "properties": {
+          "a2uiAgentCapabilities": {
+            "type": "object",
+            "description": "A2UI agent_capabilities.json, keyed by protocol version."
+          },
+          "catalog": {
+            "type": "object",
+            "description": "Built-in catalog_definition.json. Its ID is an identifier, not a URL to fetch."
+          },
+          "mimeType": {
+            "type": "string",
+            "description": "Media type of an embedded A2UI resource in a tool response."
+          }
+        }
+      },
       "AbandonContinuationLeaseRequest": {
         "type": "object",
         "required": [
@@ -17546,7 +17604,7 @@
             "items": {
               "$ref": "#/components/schemas/Message"
             },
-            "description": "The client's own copy of the session's history, which REPLACES what the\nserver has stored.\n\nDEPRECATED as an authoritative overwrite (#51 W5). It is now conditional:\nthe copy must already contain every message the server holds, and the\nrequest is refused with 409 if it does not. See\n[`apply_client_writeback`]. The desktop app has never sent this field.\n\nOn a chat whose Crew access has ended the copy is refused with 403, and nothing is\nwritten: the turn it would seed is refused anyway.",
+            "description": "Deprecated history write-back. Supply an exact copy of stored messages\nin order, optionally followed by ordinary user input. Missing stored IDs\nreturn 409. Modified history and new non-user rows return 400.\nWith a continuation lease, omit the field or send an exact copy\nwithout additions. The desktop app does not send this field.\n\nOn a chat whose Crew access has ended the copy is refused with 403, and nothing is\nwritten: the turn it would seed is refused anyway.",
             "nullable": true
           },
           "from_seq": {

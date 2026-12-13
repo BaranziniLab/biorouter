@@ -133,7 +133,7 @@ does not know how to close.
 
 `schedule-artifact.spec.ts` is the one spec covering the Scheduler and the artifact panel
 together, and the only one with a packaged variant. It creates a schedule from a workflow
-that asks the Auto Visualiser for one bar chart, triggers it with "Run now", opens the
+that asks A2UI for one bar chart, triggers it with "Run now", opens the
 run's read-only transcript, and asserts the figure is a click-to-open card that opens the
 artifact side panel — asserting the panel is **absent** before the click, which is the
 contract in [Where a generated artifact is displayed](artifact-display-surfaces.md).

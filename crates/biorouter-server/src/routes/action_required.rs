@@ -1610,6 +1610,21 @@ mod tests {
                     serde_json::json!({ "cohort": "discovery", "admin": true }),
                     "'admin' is not a field this request asked for.",
                 ),
+                // A renderer event is follow-up text. Even the person's proof does not
+                // make its context a set of answers to this ordinary form.
+                (
+                    serde_json::json!({
+                        "cohort": "discovery",
+                        "action": {
+                            "name": "answer",
+                            "surfaceId": id,
+                            "sourceComponentId": "root",
+                            "timestamp": "2026-01-01T00:00:00Z",
+                            "context": {"samples": 3}
+                        }
+                    }),
+                    "'action' is not a field this request asked for.",
+                ),
                 (
                     serde_json::json!({ "cohort": "discovery", "samples": "many" }),
                     "'samples' must be a whole number.",

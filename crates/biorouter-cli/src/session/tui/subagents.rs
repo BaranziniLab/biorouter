@@ -2076,6 +2076,7 @@ impl ChildView {
         let t = &mut self.transcript;
         t.scrollback.clear();
         t.stream_text.clear();
+        t.views = Default::default();
         t.stream_id = None;
         t.stream_start = None;
         t.stream_dirty = false;
@@ -2261,7 +2262,7 @@ fn push_spawn_context(t: &mut App, text: &str, debug: bool) {
 /// Render one stored or live message of a child's chat: the spawn-context
 /// record folded, the parent's instructions as a user turn, everything else
 /// through `App::push_message`.
-fn render_message(t: &mut App, message: &Message, debug: bool) {
+pub(super) fn render_message(t: &mut App, message: &Message, debug: bool) {
     if !message.is_user_visible() {
         return;
     }

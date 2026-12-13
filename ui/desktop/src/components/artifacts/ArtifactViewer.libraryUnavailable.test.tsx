@@ -8,16 +8,9 @@ import { inlineArtifactCdnAssets } from '../../utils/artifactCdnAssets';
 import ArtifactViewer, { LIBRARY_UNAVAILABLE_REASON } from './ArtifactViewer';
 
 /**
- * A CDN-mode figure whose library the desktop app could not download (rq2-138).
- *
- * The figure used to say "d3 is not defined" in a red card, and the panel
- * forwarded that to the agent as a render error to fix: one paid turn that no
- * edit to the figure could satisfy, because the fault was the network. Now the
- * rewriter records the library it could not fetch, the figure's shared runtime
- * says so in one plain line and tags the error, and the panel does not start a
- * repair for it.
+ * A missing bundled library should produce a readable, local error without
+ * asking the agent to spend another turn repairing a valid figure.
  */
-
 const here = dirname(fileURLToPath(import.meta.url));
 const COMMON_JS = readFileSync(
   resolve(here, '../../../../../crates/biorouter-mcp/src/autovisualiser/templates/_common.js'),
@@ -25,7 +18,7 @@ const COMMON_JS = readFileSync(
 );
 const D3 = 'https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js';
 const PLAIN_LINE =
-  'This figure needs a chart library that could not be downloaded. Check the connection, then open the figure again.';
+  'A local chart library is unavailable. Reopen the figure in an updated Biorouter app.';
 
 type RenderErrorMessage = {
   type: 'biorouter-viz-render-error';
@@ -34,17 +27,17 @@ type RenderErrorMessage = {
 
 /**
  * Run a figure through the real rewriter and the real shared runtime: its
- * library tag goes through `inlineArtifactCdnAssets` with the network down,
+ * library tag goes through `inlineArtifactCdnAssets` with a missing bundle,
  * then each script runs, in order, in a frame of its own (jsdom has no
  * `srcdoc`, so they are appended one by one). Returns the frame's document and
  * whatever the figure posted to the panel.
  */
-async function runFigure(draw: string, fetchFails: boolean) {
+async function runFigure(draw: string, loadFails: boolean) {
   const figure =
     `<head><script src="${D3}"></script><script>${COMMON_JS}</script></head>` +
     `<body><script>${draw}</script></body>`;
   const html = await inlineArtifactCdnAssets(figure, async () => {
-    if (fetchFails) throw new TypeError('fetch failed');
+    if (loadFails) throw new TypeError('missing bundle');
     return 'window.d3 = { select: function () { return null; } };';
   });
 
@@ -150,7 +143,7 @@ afterEach(() => {
   document.querySelectorAll('body > iframe').forEach((frame) => frame.remove());
 });
 
-describe('a figure whose library could not be downloaded', () => {
+describe('a figure whose library could not be loaded', () => {
   it('the_figure_names_a_missing_library_plainly', async () => {
     const { doc, renderErrors } = await runFigure(
       "BioRouterViz.guard(function () { d3.select('.viz-root'); });",

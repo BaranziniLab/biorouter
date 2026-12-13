@@ -314,15 +314,17 @@ The detailed manual steps and the reasoning behind each invariant follow.
 | `biorouter` | — | Core agent library: main agent loop, LLM providers, MCP extension manager, session/conversation state, workflow execution, scheduling |
 | `biorouter-server` | `biorouterd` | Axum REST API + WebSocket server; routes in `src/routes/`; OpenAPI spec generated via utoipa |
 | `biorouter-cli` | `biorouter` | Interactive CLI; subcommands in `src/commands/` |
-| `biorouter-mcp` | — | Built-in MCP servers (Developer, Biorouter Copilot, Web & Documents, Memory, Auto Visualiser, Knowledge, Application Drafter, DataSQL, Files, Compute). Also hosts `active_work.rs`, which is *not* a server but the process-global registry of long-running work (background shell jobs + running subagents) that `GET /active_work` reads |
+| `biorouter-mcp` | — | Built-in MCP servers (Developer, Biorouter Copilot, Web & Documents, Memory, A2UI, Knowledge, Application Drafter, DataSQL, Files, Compute). Also hosts `active_work.rs`, which is *not* a server but the process-global registry of long-running work (background shell jobs + running subagents) that `GET /active_work` reads |
 | `biorouter-sandbox` | — | Capability-scoped sandboxed execution (`docker.rs`, `seatbelt.rs`, `local.rs`, `environment.rs`, `shell_sandbox/`); a leaf crate with no engine deps |
 | `biorouter-acp` | — | Agent Communication Protocol for multi-agent orchestration |
 | `biorouter-bench` | — | Benchmarking harness |
 | `biorouter-test` | — | Integration tests |
 
 Only five of `biorouter-mcp`'s servers are spawnable as **subprocesses** via
-`biorouter mcp <name>` — `autovisualiser`, `computercontroller`, `webdocuments`,
+`biorouter mcp <name>` — `a2ui`, `computercontroller`, `webdocuments`,
 `developer`, `memory` (the `McpCommand` enum in `mcp_server_runner.rs`).
+Use `biorouter mcp a2ui` for interactive answers and figures. The old
+`autovisualiser` and `autovisualizer` spellings select that same server.
 ⚠ `computercontroller` is the **Biorouter Copilot** server: the extension key kept its
 legacy spelling so existing `config.yaml` entries and per-chat tool overrides keep
 working, and only the display name changed. The web, document and cache tools that
@@ -1286,10 +1288,10 @@ answers. Design and what PRs 1, 2 and 4 built: [`docs/providers/model-setup.md`]
 
 ### Artifact side panel (desktop)
 
-The right-hand panel previews **anything the agent creates**, not just
-visualizations, and it is the **only** surface any of it is ever displayed on. In
-a transcript an artifact is a click-to-open card and nothing else — there is no
-inline frame and no second "expand" destination. In a live chat the panel opens
+The right-hand panel is the **only** viewer for generated HTML artifacts,
+files and application previews. A2UI components render in the answer itself.
+A figure can include a click-to-open card for its separate HTML artifact.
+Keep HTML out of the transcript. In a live chat the panel opens
 automatically on the newest artifact; a saved or shared transcript opens nothing
 until the reader clicks. Full rule, and the record of the inline renderer that
 was removed to make it true:
@@ -1311,7 +1313,7 @@ was removed to make it true:
   chat-only — a read-only surface passes no `onRenderError`, so the panel never
   installs the repair listener.
 - **What reaches the panel:**
-  1. `ui://` embedded resources from tool responses — Auto Visualiser figures and
+  1. `ui://` HTML artifacts from tool responses — A2UI figures and
      reports, and application preview cards (`create_app`, `configure_app`,
      `update_app`, `build_app`, `launch_app`, `preview_app` all return one).
   2. Files a tool call created, read off the call's **arguments** —
@@ -1347,7 +1349,7 @@ was removed to make it true:
   **Every text preview sits on paper** (`.br-paper`, `--background-default`)
   with a 760px column (`.br-preview-measure`, `max-width: var(--measure-chat)`
   inside the scroller with responsive gutters) and one left edge for prose,
-  code and tables. Auto Visualiser documents resolve their own paper. Preserve
+  code and tables. A2UI HTML figures and reports resolve their own paper. Preserve
   chart choices, uploaded figures and exports. Fenced blocks, inline code and
   notebook source sit in `--background-well`. Resolve `--selection-hue` and
   `--selection-alpha` by family and mode, including in sandboxed notebooks.
@@ -1902,49 +1904,93 @@ and keep interactive controls out of draggable regions.
   higher-z control no matter what the z-index says (issue #74). A toast's × and
   "View details" would look present and be dead. `styles/toastLayer.test.ts`.
 
-### Auto Visualiser feature
+### A2UI interactive answers and offline figures
 
-The Auto Visualiser (`autovisualiser`) built-in MCP server turns structured data
-into self-contained interactive HTML figures, returned as `ui://…` resources.
-A figure is shown as a click-to-open card in the transcript and rendered in the
-**artifact side panel** (a sandboxed `srcdoc` iframe the panel builds itself) —
-never inline. The `/mcp-ui-proxy` route that served the old inline iframe is
-gone, along with its exemption from the secret-key middleware; see
-[`docs/desktop-ui/artifact-display-surfaces.md`](docs/desktop-ui/artifact-display-surfaces.md).
+**A2UI** (`a2ui`, MCP server `biorouter-a2ui`) replaces Auto Visualiser. Use the
+canonical name in new configs, workflows and tool calls. Preserve old chat IDs,
+tool names in stored transcripts, disabled choices, tool allowlists, timeouts,
+permissions and per-chat overrides. Migrate legacy settings without broadening
+access. Conflicting grants take the more restrictive result. Keep client-only
+sessions limited to their client’s tools. The built-in is on by default in a fresh
+profile. Existing history can be read without enabling it for new calls.
 
-- **Module:** `crates/biorouter-mcp/src/autovisualiser/` — `mod.rs` (router +
-  the 8 original tools), `common.rs` (shared infra), `tools_extra.rs` (Mermaid
-  wrappers), `tools_charts.rs` (Chart.js), `tools_d3.rs` (D3), `tools_geo.rs`
-  (Leaflet), `tools_dashboard.rs` (the composite report), `tests.rs` +
-  `tests_extra.rs` + `tests_dashboard.rs`. The `tools_*.rs` files are
-  `include!`d into `mod.rs`; each defines a `#[tool_router(router = …)]` impl
-  block, combined in `new()` via `ToolRouter` `+`.
+- **Authoring.** Lead with the finding and usable labels, units and a text
+  alternative. For an interactive answer prefer A2UI Express in assistant prose.
+  Put `<a2ui>` and `</a2ui>` on separate lines around a complete view such as
+  `root = DataFrameViewer(title="Desks", columns=["Floor","Count"], rows=[["North",4]])`.
+  Omit Markdown fences around Express. Avoid repeating a view already returned
+  by a tool. Keep the prompt short and conditional on the effective roster.
+  [Worked examples and all 32 figure kinds](docs/extensions/built-in/auto-visualiser.md).
+- **Local protocol.** `crates/biorouter-mcp/src/a2ui/` owns `catalog.json`,
+  `express.rs`, validation, summaries and MCP transport. Keep the Rust and
+  `ui/desktop/src/a2ui/` compilers and validators aligned. Compile locally to
+  A2UI `1.0`, catalog `biorouter:science:v1`. Keep legacy fenced `a2ui`
+  JSON Lines, object and array support. Each tag pair or fence is independent.
+  Start from `root`, initialize `$/path` bindings locally and keep create,
+  update and delete operations in that block. Scope state to chat, message
+  and block. Never replay actions on history load or mutate stored messages.
+  Enforce the shared size, depth, graph and row limits before rendering.
+- **Trust.** Parse assistant prose and validated built-in display resources.
+  Keep user content, examples inside code, quotes, errors and arbitrary tool
+  output inert. Reject remote catalogs, links, HTML, scripts, function calls,
+  credentials and automatic data sharing. Show a readable local fallback
+  without logging or reflecting rejected content. An explicit gesture in a
+  completed live view can prepare an editable follow-up in that chat. Preserve
+  the existing draft and attachments, proof, privacy, disclosure, queue and
+  send checks. Never auto-submit. Runtime permissions and elicitation use
+  private host descriptors and existing handlers. An authored event or
+  decision cannot authorize work. Keep streaming and read-only views inert.
+- **Clients.** Desktop and served chat render local components. Human CLI and
+  TUI output uses text summaries. Preserve machine-readable output. ACP projects
+  text on live and history paths and supplies structured groups only after
+  compatible `org.biorouter/a2ui` negotiation.
+- **Five advertised tools.** `a2ui__describe_catalog` lists components or
+  returns one exact schema. `a2ui__present_surface` accepts either unwrapped
+  `express` source or a `messages` array, never both. It returns a text summary
+  and a `ui://biorouter/a2ui/<id>` resource of type `application/vnd.a2ui+json`.
+  Use Express or a direct tool call for interactive views. Inside
+  `code_execution__execute_code`, nested `present_surface` yields a summary.
+  Nested figure tools retain the HTML artifact handoff. A script cannot vouch
+  for a structured display’s origin.
+- **Full figures.** `a2ui__describe_figure` lists kinds and supplies schemas.
+  `a2ui__render_figure` takes `kind` and `data`. `a2ui__render_dashboard`
+  combines figures. Direct results include a Figure description and the
+  separate sandboxed HTML resource. Only the host can pair that artifact
+  with its card. Keep the `srcdoc` sandbox, guest and wrapper CSPs, and
+  secret-key middleware. The removed `/mcp-ui-proxy` route and its middleware
+  exemption must stay gone. See [artifact display](docs/desktop-ui/artifact-display-surfaces.md).
+- **Figure implementation.** `crates/biorouter-mcp/src/autovisualiser/` remains
+  the internal module. `mod.rs` assembles the `A2uiRouter` and its original
+  eight figure implementations. `AutoVisualiserRouter` is a compatibility
+  alias. `common.rs` holds shared infrastructure, `tools_extra.rs` Mermaid
+  wrappers, `tools_charts.rs` Chart.js, `tools_d3.rs` D3, `tools_geo.rs`
+  Leaflet and `tools_dashboard.rs` the composite report. The `tools_*.rs`
+  files are `include!`d into `mod.rs`. Keep the dispatch and metadata routers
+  separate. Figure tests live in `tests.rs`, `tests_extra.rs` and `tests_dashboard.rs`.
 - **Shared pipeline (`common.rs`):** validate → JSON-encode safely (`js_data`
   neutralises `</script>` breakout) → `assemble` template with `{{ASSETS}}` +
   `{{COMMON}}` (the shared `templates/_common.js`: theme, palette, auto-resize,
   global error card) → base64 `ui://` blob (`finish`). Every tool also enforces
   size limits + semantic checks and returns a friendly `INVALID_PARAMS` message
   instead of producing a broken figure.
-- **Tools: 3 advertised, 32 metadata-only.** ⚠ This line read "Tools (33)" until
-  2026-09-01 and listed the 32 figure tools as individually callable. They are **not**:
-  they live in a non-dispatchable `figure_router` behind `render_figure` (a `kind` plus
-  that kind's arguments) and `describe_figure`, with `render_dashboard` the third
-  advertised tool. `exactly_three_tools_are_advertised` in `tests_dashboard.rs:1249` pins
-  it. The 32 names below are the **kinds**, not callable tool names — an error message
-  that hands one of them to a model is naming a call it cannot make (#150).
-  Kinds: charts (`show_chart`, `render_histogram`, `render_boxplot`,
-  `render_bubble`, `render_area`, `render_radar`, `render_donut`, `render_gauge`);
-  scientific (`render_volcano`, `render_manhattan`, `render_kaplan_meier`,
-  `render_forest`); relationships/hierarchies (`render_network`, `render_sankey`,
-  `render_chord`, `render_heatmap`, `render_treemap`, `render_sunburst`,
-  `render_dendrogram`, `render_wordcloud`, `render_calendar_heatmap`); diagrams
-  (`render_mermaid` + typed wrappers `render_flowchart`/`gantt`/`sequence`/
-  `mindmap`/`timeline`/`er_diagram`/`state_diagram`/`class_diagram`); geo
-  (`render_map`, `render_choropleth`); composite (`render_dashboard`).
+- **32 figure kinds.** The internal `figure_router` provides metadata only.
+  Keep individual implementations such as `show_chart` and `render_histogram`
+  off the advertised list and out of suggested calls in errors (#150).
+  `FigureKind::ALL` and `figure_kinds!` pair each slug with its implementation.
+  Guard both registration and actual dispatch with
+  `exactly_five_a2ui_tools_are_advertised`, `every_kind_resolves_to_a_real_figure_tool`
+  and `every_kind_reports_bad_arguments_against_render_figure` in `tests_dashboard.rs`.
+  The canonical slugs cover charts (`chart`, `histogram`, `boxplot`, `bubble`,
+  `area`, `radar`, `donut`, `gauge`), scientific plots (`volcano`, `manhattan`,
+  `kaplan_meier`, `forest`), relationships and hierarchies (`network`, `sankey`,
+  `chord`, `heatmap`, `treemap`, `sunburst`, `dendrogram`, `wordcloud`,
+  `calendar_heatmap`), diagrams (`mermaid`, `flowchart`, `gantt`, `sequence`,
+  `mindmap`, `timeline`, `er_diagram`, `state_diagram`, `class_diagram`) and
+  geography (`map`, `choropleth`). A dashboard is a separate composite.
 - **`render_dashboard` (combining figures):** takes `title`, `subtitle`,
   `summary`, `footer` and either `panels` or grouped `sections`, where each panel
-  names any other Auto Visualiser tool plus that tool's exact arguments, with a
-  `title`/`caption`/`notes` and `width: full|half`. It renders one scrollable
+  carries `figure.tool: render_figure` and `figure.params` with the exact
+  `kind` and `data`, plus `title`/`caption`/`notes` and `width: full|half`. It renders one scrollable
   report artifact — masthead, contents, section prose, numbered figure captions,
   collapsible notes — instead of N separate artifacts the user must open one at a
   time. The server instructions tell the model to reach for it whenever an answer
@@ -1965,45 +2011,43 @@ gone, along with its exemption from the secret-key middleware; see
     internally instead of adding thousands of pixels to the chat transcript.
   - An embed stylesheet strips each figure's standalone chrome (its own card,
     background and title banner) so panels sit flush in the report's cards.
-  - **A report always inlines its libraries, ignoring `BIOROUTER_AUTOVIS_CDN`.**
-    The desktop app sets that flag to `1` by default (`ui/desktop/src/biorouterd.ts`),
-    so CDN mode is the normal GUI path. A *standalone* figure survives it only
-    because the Electron main process rewrites the figure's `<script src=…>` back
-    into an inline script before display — the renderer's CSP is
-    `script-src 'self' 'unsafe-inline'`, so a remote script never loads. A report
-    keeps its library tags inside base64 asset/panel blobs, where that rewriter
-    cannot reach them, so a CDN report rendered blank figures ("Chart is not
-    defined"). Dedup already caps the cost at one copy per library.
-    Guarded by `crates/biorouter-mcp/tests/autovis_dashboard_cdn.rs`.
-  - Models generalise from the other 32 tools, which all take a single `data`
+  - **Always inline report libraries.** A panel’s tags live inside base64
+    asset/panel blobs beyond the reach of a top-level rewriter. A remote
+    reference once left those figures blank ("Chart is not defined"). Dedup
+    caps the cost at one copy per library. Keep
+    `crates/biorouter-mcp/tests/autovis_dashboard_cdn.rs` passing.
+  - Models generalise from the figure payloads, which use a single `data`
     argument, and wrap the whole report in one (`{"data": {"title": …}}`) — GPT-5.5
     does, then retries identically after a rejection. `normalize_dashboard_args`
     unwraps a `data`/`dashboard`/`report` envelope and parses stringified
     `sections`/`panels`, in the same spirit as `common::de_flexible`.
-- **Assets:** libraries (D3, Chart.js, Leaflet, Mermaid) are inlined by default
-  for offline use. `BIOROUTER_AUTOVIS_CDN=1` switches to pinned CDN tags, which
-  shrinks the persisted/reloaded blob from megabytes to a few KB (recommended if
-  large Mermaid diagrams fail to re-render on chat reopen), **and is the desktop
-  default** (`ui/desktop/src/biorouterd.ts`).
-  `BIOROUTER_AUTOVIS_DEBUG=1` (or debug builds) dumps generated HTML to the app
-  cache dir (`<cache>/autovisualiser/<name>-<pid>.html`).
-  - ⚠ **CDN mode does not mean the figure fetches anything.** Every artifact is
-    displayed under `default-src 'none'`, so a remote reference is dead on
-    arrival; what makes CDN mode work is the Electron main process pre-fetching
-    each URL and splicing the source in as an inline `<script>` before the CSP
-    applies (`ui/desktop/src/utils/artifactCdnAssets.ts`). Two invariants follow,
-    and Mermaid shipped violating **both** — its URL was absent from the desktop
-    list, and it was emitted as `<script type="module">import … '/+esm'</script>`,
-    a shape the `<script src=…>` rewriter can never match: (1) every URL the tools
-    emit in CDN mode is in `ARTIFACT_CDN_ASSETS`; (2) each is emitted as a
-    `src=`/`href=` tag referencing a **classic** (non-ESM) build, because the
-    replacement produces a classic script. Both are asserted from Rust, against
-    the real desktop source, in
-    `crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs` — the only place
-    that can see both halves. Full write-up:
-    [`docs/desktop-ui/artifact-cdn-assets.md`](docs/desktop-ui/artifact-cdn-assets.md).
-- **Tests:** `cargo test -p biorouter-mcp --lib autovisualiser` (happy paths,
-  edge cases, escaping, lenient enum parsing).
+- **Offline assets.** Always embed vendored D3, Chart.js, Leaflet, Mermaid,
+  styles, fonts and map data locally. Keep license notices and use the packaged
+  basemap without remote tiles. `BIOROUTER_AUTOVIS_CDN` is retired and ignored,
+  including when set to `1`. Never prefetch or import a stored URL. The
+  `default-src 'none'` policy stays in force. HTML dumps require an explicit
+  `BIOROUTER_AUTOVIS_DEBUG=1` or `true`, even in debug builds. Use synthetic
+  fixtures only. Dumps at `<cache>/autovisualiser/<name>-<pid>.html` can
+  contain all supplied data.
+- **Historical figures.** The Electron and served clients use
+  `ui/desktop/src/utils/offlineArtifact.ts` and `artifactCdnAssets.ts`.
+  The CLI uses Rust’s `inline_pinned_cdn_assets`. Recognize only supported
+  historical package paths, allowing their old version pins. Substitute
+  vendored bytes locally before display. Keep `ARTIFACT_CDN_ASSETS` and the
+  Rust legacy pins aligned. Preserve classic script and stylesheet substitution,
+  the old Mermaid `/+esm` compatibility case and the local map restoration.
+  Never loosen CSP for a missing library. Keep
+  `crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs` and the
+  `offlineArtifact`, `artifactCdnAssets` and artifact browser tests aligned.
+  [Offline display and diagnostics](docs/desktop-ui/artifact-cdn-assets.md).
+- **Checks.** Retain `cargo test -p biorouter-mcp --lib autovisualiser`
+  (happy paths, edge cases, escaping, lenient enum parsing), the `a2ui`
+  library tests and the `a2ui_catalog` and `a2ui_authoring` integration tests.
+  Exercise the shared Express corpus on both compilers. Check streaming,
+  history, keyboard access, narrow layouts, text alternatives and offline
+  display with an empty cache. The self-test workflow’s isolated
+  `test_phases=a2ui` fixture checks a table tool call and a separate Express
+  chart. Use `extensions` and `previews` for migration, trust and HTML handoff.
 
 ### Application Drafter (Biorouter applications) — agent-driven UI + export
 

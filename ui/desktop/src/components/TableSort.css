@@ -1,0 +1,31 @@
+.br-md-table thead .br-table-sort {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  width: 24px;
+  height: 24px;
+  margin-inline-start: 2px;
+  margin-block: -4px;
+  border: none;
+  border-radius: var(--radius-element);
+  padding: 0;
+  color: var(--text-muted);
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.br-md-table thead th[aria-sort] .br-table-sort {
+  color: var(--text-default);
+  background-color: var(--overlay-pressed);
+}
+
+.br-md-table thead .br-table-sort:hover {
+  color: var(--text-default);
+  background-color: var(--overlay-hover);
+}
+
+.br-md-table thead .br-table-sort:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}

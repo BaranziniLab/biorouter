@@ -1,3 +1,4 @@
+import { reservedResource } from '../../a2ui/toolResource';
 import type { EmbeddedResource, RawResource, ResourceContents } from '../../api';
 import type { ThemeFamily } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES } from '../../styles/themes.generated';
@@ -1521,6 +1522,7 @@ export function artifactSourceFromResource(
     text?: string;
     _meta?: Record<string, unknown>;
   };
+  if (!resource || reservedResource(resource)) return null;
   if (resource.uri && resource.uri.length > MAX_BROWSER_URL_BYTES) return null;
   if (resource.uri && /^file:/i.test(resource.uri)) {
     const path = parseLocalFileResourceUri(resource.uri);

@@ -53,7 +53,12 @@ afterAll(() => vi.unstubAllGlobals());
 async function knowledgeListFor(sessionId: string | null) {
   const user = userEvent.setup();
   const view = render(
-    <ComposerPlusMenu sessionId={sessionId} onAttachFiles={vi.fn()} onInsertTrigger={vi.fn()} />
+    <ComposerPlusMenu
+      sessionId={sessionId}
+      onAttachFiles={vi.fn()}
+      onQuoteFile={vi.fn()}
+      onInsertTrigger={vi.fn()}
+    />
   );
   await user.click(screen.getByTestId('composer-plus'));
   await user.click(screen.getByRole('radio', { name: TOOLS_COPY.segments.knowledge }));

@@ -186,6 +186,45 @@ pub fn unframe_tool_output(text: &str) -> Cow<'_, str> {
     Cow::Owned(current)
 }
 
+/// Match a visible A2UI text sibling for display only. The resource keeps
+/// the human text, while a local model may have received neutralized tokens.
+/// Only guard warnings above the frame can accompany the exact body. Return
+/// their original bytes for callers that display the resource in its place.
+pub fn a2ui_summary_sibling<'a>(
+    result: &'a rmcp::model::CallToolResult,
+    summary: &str,
+) -> Option<(usize, &'a str)> {
+    use super::special_tokens::{neutralize_special_tokens, SpecialTokenPolicy};
+    let summary = summary.trim();
+    let local = neutralize_special_tokens(summary, SpecialTokenPolicy::NeutralizeForLocalModel);
+    result
+        .content
+        .iter()
+        .enumerate()
+        .find_map(|(index, content)| {
+            if content
+                .audience()
+                .is_some_and(|roles| !roles.contains(&rmcp::model::Role::User))
+            {
+                return None;
+            }
+            let text = content.as_text()?.text.as_str();
+            let (prefix, framed) = text.split_at(text.find(TOOL_OUTPUT_FRAME_OPEN).unwrap_or(0));
+            if !prefix.is_empty()
+                && (!prefix.ends_with('\n')
+                    || !prefix.lines().all(|line| {
+                        (line.starts_with("[BIOROUTER GUARDRAIL] Tool output flagged: ")
+                            || line.starts_with("[BIOROUTER GUARDRAIL] Secret guard: "))
+                            && !line.chars().any(char::is_control)
+                    }))
+            {
+                return None;
+            }
+            let body = unframe_tool_output(framed);
+            (body.trim() == summary || body.trim() == local.as_ref()).then_some((index, prefix))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tool_output::{apply_from, ToolOutputGuardrailMode, ToolOutputVerdict};

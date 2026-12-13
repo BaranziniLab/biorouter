@@ -66,7 +66,7 @@ export const BUILTIN_EXTENSIONS: readonly string[] = [
   'developer',
   'computercontroller',
   'webdocuments',
-  'autovisualiser',
+  'a2ui',
   'memory',
   'agent_drafter',
   'knowledge',
@@ -146,7 +146,11 @@ export function exportableExtensions(app: AppManifest): string[] {
   return [
     ...new Set(
       (references(app).extensions ?? []).filter(
-        (name) => typeof name === 'string' && !BUILTIN_EXTENSIONS.includes(name)
+        (name) =>
+          typeof name === 'string' &&
+          name !== 'autovisualiser' &&
+          name !== 'autovisualizer' &&
+          !BUILTIN_EXTENSIONS.includes(name)
       )
     ),
   ];

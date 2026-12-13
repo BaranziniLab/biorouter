@@ -17,12 +17,30 @@ describe('syncBundledExtensions', () => {
       developer: true,
       computercontroller: true,
       webdocuments: true,
-      autovisualiser: true,
+      a2ui: true,
       memory: true,
       knowledge: true,
       agent_drafter: true,
     });
   });
+
+  it.each(['autovisualiser', 'Auto Visualizer', 'a2ui'])(
+    'does not inject a fresh default over %s',
+    async (name) => {
+      const add = vi.fn(async () => undefined);
+      const entry = {
+        type: 'builtin' as const,
+        name,
+        enabled: false,
+        description: 'Saved',
+        available_tools: ['describe_figure'],
+      };
+      await syncBundledExtensions([entry], add);
+      expect(add).not.toHaveBeenCalledWith('a2ui', expect.anything(), expect.anything());
+      expect(entry.enabled).toBe(false);
+      expect(entry.available_tools).toEqual(['describe_figure']);
+    }
+  );
 
   it('preserves an existing disabled builtin and its restricted tool list', async () => {
     const configured = {

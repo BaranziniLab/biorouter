@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { ActionRequired, ProviderCardLine, SecretKeyRequest } from '../api';
 import { submitSecrets } from '../api';
-import { Button } from './ui/button';
+import { RuntimeButton, RuntimePrompt } from '../a2ui/RuntimePrompt';
 import { Input } from './ui/input';
 import { SecretInput } from './ui/secret-input';
 import { InfoTip } from './ui/info-tip';
@@ -301,76 +301,98 @@ export default function SecretRequestCard({ isCancelledMessage, actionRequiredCo
   // Asking: the one card recipe. Required fields first, then the optional ones,
   // each marked "(optional)" rather than filed under a second caps heading.
   return (
-    <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="text-label text-text-default">{prompt || SECRET_COPY.fallbackPrompt}</div>
-        {providerLine && (
-          <ProviderLine
-            line={providerLine}
-            address={addressField ? (values[addressField.key] ?? '') : undefined}
-            defaultAddress={addressField?.hint?.defaultValue}
-          />
-        )}
-        {/* The decision point, so the reassurance stays visible in one short
-            line; the full sentence is in the InfoTip. */}
-        <div className="flex items-center gap-1.5 text-supporting text-text-muted">
-          <Lock aria-hidden="true" className="size-3.5 shrink-0" />
-          <span>{SECRET_COPY.reassurance}</span>
-          <InfoTip label={SECRET_COPY.reassuranceName} help={SECRET_COPY.reassuranceHelp} />
-        </div>
-      </div>
-
-      {required.map(field)}
-      {optional.map(field)}
-
-      {status.kind === 'editing' && status.error && (
-        <p role="alert" className="text-supporting text-text-danger">
-          {status.error}
-        </p>
-      )}
-      {missing.length > 0 && (
-        <p className="text-supporting text-text-danger">{SECRET_COPY.stillNeeded(missing)}</p>
-      )}
-      {rejected && (
-        // A quiet note in ink: the provider refused the key and nothing was saved. Its own
-        // words are for the person only, in the InfoTip, and never stored.
-        <div role="status" className="flex items-center gap-1.5 text-supporting text-text-default">
-          <span>{rejected.sentence}</span>
-          {rejected.detail && (
-            <InfoTip label={PROVIDER_CARD_COPY.detailName} help={rejected.detail} />
+    <RuntimePrompt key={id} title="Private setup">
+      <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
+        <div className="flex min-w-0 flex-col gap-1">
+          <div className="text-label text-text-default">{prompt || SECRET_COPY.fallbackPrompt}</div>
+          {providerLine && (
+            <ProviderLine
+              line={providerLine}
+              address={addressField ? (values[addressField.key] ?? '') : undefined}
+              defaultAddress={addressField?.hint?.defaultValue}
+            />
           )}
+          {/* The decision point, so the reassurance stays visible in one short
+            line; the full sentence is in the InfoTip. */}
+          <div className="flex items-center gap-1.5 text-supporting text-text-muted">
+            <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+            <span>{SECRET_COPY.reassurance}</span>
+            <InfoTip label={SECRET_COPY.reassuranceName} help={SECRET_COPY.reassuranceHelp} />
+          </div>
         </div>
-      )}
-      {unreachable && (
-        <p role="status" className="text-supporting text-text-default">
-          {unreachable.sentence}
-        </p>
-      )}
 
-      <div className="flex items-center justify-end gap-2">
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => post({ cancelled: true })}>
-          {SECRET_COPY.cancel}
-        </Button>
-        {unreachable ? (
-          <>
-            <Button
-              variant="ghost"
+        {required.map(field)}
+        {optional.map(field)}
+
+        {status.kind === 'editing' && status.error && (
+          <p role="alert" className="text-supporting text-text-danger">
+            {status.error}
+          </p>
+        )}
+        {missing.length > 0 && (
+          <p className="text-supporting text-text-danger">{SECRET_COPY.stillNeeded(missing)}</p>
+        )}
+        {rejected && (
+          // A quiet note in ink: the provider refused the key and nothing was saved. Its own
+          // words are for the person only, in the InfoTip, and never stored.
+          <div
+            role="status"
+            className="flex items-center gap-1.5 text-supporting text-text-default"
+          >
+            <span>{rejected.sentence}</span>
+            {rejected.detail && (
+              <InfoTip label={PROVIDER_CARD_COPY.detailName} help={rejected.detail} />
+            )}
+          </div>
+        )}
+        {unreachable && (
+          <p role="status" className="text-supporting text-text-default">
+            {unreachable.sentence}
+          </p>
+        )}
+
+        <div className="flex items-center justify-end gap-2">
+          <RuntimeButton
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            action="cancel"
+            onPress={() => post({ cancelled: true })}
+          >
+            {SECRET_COPY.cancel}
+          </RuntimeButton>
+          {unreachable ? (
+            <>
+              <RuntimeButton
+                variant="ghost"
+                size="sm"
+                disabled={busy || missingRequired}
+                action="saveAnyway"
+                onPress={() => post({ values, saveAnyway: true })}
+              >
+                {PROVIDER_CARD_COPY.saveAnyway}
+              </RuntimeButton>
+              <RuntimeButton
+                size="sm"
+                disabled={busy || missingRequired}
+                action="retry"
+                onPress={() => post({ values })}
+              >
+                {busy ? SECRET_COPY.saving : PROVIDER_CARD_COPY.tryAgain}
+              </RuntimeButton>
+            </>
+          ) : (
+            <RuntimeButton
               size="sm"
               disabled={busy || missingRequired}
-              onClick={() => post({ values, saveAnyway: true })}
+              action="save"
+              onPress={() => post({ values })}
             >
-              {PROVIDER_CARD_COPY.saveAnyway}
-            </Button>
-            <Button size="sm" disabled={busy || missingRequired} onClick={() => post({ values })}>
-              {busy ? SECRET_COPY.saving : PROVIDER_CARD_COPY.tryAgain}
-            </Button>
-          </>
-        ) : (
-          <Button size="sm" disabled={busy || missingRequired} onClick={() => post({ values })}>
-            {busy ? SECRET_COPY.saving : SECRET_COPY.save}
-          </Button>
-        )}
+              {busy ? SECRET_COPY.saving : SECRET_COPY.save}
+            </RuntimeButton>
+          )}
+        </div>
       </div>
-    </div>
+    </RuntimePrompt>
   );
 }

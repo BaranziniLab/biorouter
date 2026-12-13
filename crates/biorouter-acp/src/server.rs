@@ -4,7 +4,7 @@ use biorouter::agents::{normalize, Agent, AgentConfig, ExtensionConfig, SessionC
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::Config;
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent, ToolRequest};
+use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
 use biorouter::mcp_utils::ToolResult;
 use biorouter::permission::permission_confirmation::PrincipalType;
 use biorouter::permission::{Permission, PermissionConfirmation};
@@ -675,40 +675,60 @@ impl BioRouterAcpAgent {
 
     async fn handle_message_content(
         &self,
-        agent: &Arc<Agent>,
+        live_agent: Option<&Arc<Agent>>,
+        message: &Message,
         content_item: &MessageContent,
         session_id: &SessionId,
-        requests: &mut HashMap<String, ToolRequest>,
+        output: &mut crate::a2ui::Output,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
+        let send =
+            |update| cx.send_notification(SessionNotification::new(session_id.clone(), update));
+        if let MessageContent::Text(text) = content_item {
+            if crate::a2ui::assistant_prose(message) {
+                if let Some(update) = output.begin_message(&message.id) {
+                    send(update)?;
+                }
+                if let Some(update) = output.push(&text.text) {
+                    send(update)?;
+                }
+                return Ok(());
+            }
+        }
+
+        // A thought, tool, notice, or user message cannot continue a fence.
+        if let Some(update) = output.finish() {
+            send(update)?;
+        }
         match content_item {
-            MessageContent::Text(text) => {
-                // Stream text to the client
-                cx.send_notification(SessionNotification::new(
-                    session_id.clone(),
-                    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
-                        TextContent::new(text.text.clone()),
-                    ))),
-                ))?;
+            MessageContent::Text(text) if message.is_user_visible() => {
+                let chunk =
+                    ContentChunk::new(ContentBlock::Text(TextContent::new(text.text.clone())));
+                send(match message.role {
+                    Role::User => SessionUpdate::UserMessageChunk(chunk),
+                    Role::Assistant => SessionUpdate::AgentMessageChunk(chunk),
+                })?;
             }
-            MessageContent::ToolRequest(tool_request) => {
-                self.handle_tool_request(tool_request, session_id, requests, cx)
+            MessageContent::ToolRequest(tool_request) if message.is_user_visible() => {
+                if output.register_request(message, tool_request) {
+                    send(SessionUpdate::ToolCall(crate::progress::pending(
+                        tool_request,
+                    )))?;
+                }
+            }
+            MessageContent::ToolResponse(tool_response) if message.is_user_visible() => {
+                self.handle_tool_response(message, tool_response, session_id, output, cx)
                     .await?;
             }
-            MessageContent::ToolResponse(tool_response) => {
-                self.handle_tool_response(tool_response, session_id, requests, cx)
-                    .await?;
-            }
-            MessageContent::Thinking(thinking) => {
-                // Stream thinking/reasoning content as thought chunks
-                cx.send_notification(SessionNotification::new(
-                    session_id.clone(),
-                    SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
-                        TextContent::new(thinking.thinking.clone()),
-                    ))),
-                ))?;
+            MessageContent::Thinking(thinking) if message.is_user_visible() => {
+                send(SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+                    ContentBlock::Text(TextContent::new(thinking.thinking.clone())),
+                )))?;
             }
             MessageContent::ActionRequired(action_required) => {
+                let Some(agent) = live_agent else {
+                    return Ok(());
+                };
                 if let ActionRequiredData::ToolConfirmation {
                     id,
                     tool_name,
@@ -735,25 +755,12 @@ impl BioRouterAcpAgent {
         Ok(())
     }
 
-    async fn handle_tool_request(
-        &self,
-        tool_request: &biorouter::conversation::message::ToolRequest,
-        session_id: &SessionId,
-        requests: &mut HashMap<String, ToolRequest>,
-        cx: &JrConnectionCx<AgentToClient>,
-    ) -> Result<(), sacp::Error> {
-        requests.insert(tool_request.id.clone(), tool_request.clone());
-        cx.send_notification(SessionNotification::new(
-            session_id.clone(),
-            SessionUpdate::ToolCall(crate::progress::pending(tool_request)),
-        ))
-    }
-
     async fn handle_tool_response(
         &self,
+        message: &Message,
         tool_response: &biorouter::conversation::message::ToolResponse,
         session_id: &SessionId,
-        requests: &mut HashMap<String, ToolRequest>,
+        output: &mut crate::a2ui::Output,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
         let status = match &tool_response.tool_result {
@@ -762,10 +769,16 @@ impl BioRouterAcpAgent {
             Err(_) => ToolCallStatus::Failed,
         };
 
-        let content = build_tool_call_content(&tool_response.tool_result);
+        let request = output.take_request(message, &tool_response.id);
+        let surface_tool = request
+            .as_ref()
+            .and_then(|r| r.tool_call.as_ref().ok())
+            .is_some_and(|call| crate::a2ui::is_surface_tool(&call.name));
+        let (content, meta) =
+            build_tool_call_content(&tool_response.tool_result, surface_tool, output.structured);
 
         // Extract locations from the tool request and response
-        let locations = if let Some(tool_request) = requests.remove(&tool_response.id) {
+        let locations = if let Some(tool_request) = request {
             extract_tool_locations(&tool_request, tool_response)
         } else {
             Vec::new()
@@ -778,10 +791,9 @@ impl BioRouterAcpAgent {
         }
         cx.send_notification(SessionNotification::new(
             session_id.clone(),
-            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
-                ToolCallId::new(tool_response.id.clone()),
-                fields,
-            )),
+            SessionUpdate::ToolCallUpdate(
+                ToolCallUpdate::new(ToolCallId::new(tool_response.id.clone()), fields).meta(meta),
+            ),
         ))?;
 
         Ok(())
@@ -907,58 +919,85 @@ fn outcome_to_confirmation(outcome: &RequestPermissionOutcome) -> PermissionConf
 /// the model, and the model in this session already read the framed copy on its
 /// own path. A `[BIOROUTER GUARDRAIL]` warning line above a frame is left in
 /// place, because that one is addressed to the person.
-fn build_tool_call_content(tool_result: &ToolResult<CallToolResult>) -> Vec<ToolCallContent> {
-    match tool_result {
-        Ok(result) => result
-            .content
-            .iter()
-            .filter_map(|content| match &content.raw {
-                RawContent::Text(val) => Some(ToolCallContent::Content(Content::new(
-                    ContentBlock::Text(TextContent::new(
-                        biorouter::guardrails::tool_output_display::unframe_tool_output(&val.text)
-                            .into_owned(),
-                    )),
-                ))),
-                RawContent::Image(val) => Some(ToolCallContent::Content(Content::new(
-                    ContentBlock::Image(ImageContent::new(val.data.clone(), val.mime_type.clone())),
-                ))),
-                RawContent::Resource(val) => {
-                    let resource = match &val.resource {
-                        ResourceContents::TextResourceContents {
-                            mime_type,
-                            text,
-                            uri,
-                            ..
-                        } => EmbeddedResourceResource::TextResourceContents(
-                            TextResourceContents::new(text.clone(), uri.clone())
-                                .mime_type(mime_type.clone()),
-                        ),
-                        ResourceContents::BlobResourceContents {
-                            mime_type,
-                            blob,
-                            uri,
-                            ..
-                        } => EmbeddedResourceResource::BlobResourceContents(
-                            BlobResourceContents::new(blob.clone(), uri.clone())
-                                .mime_type(mime_type.clone()),
-                        ),
-                    };
-                    Some(ToolCallContent::Content(Content::new(
-                        ContentBlock::Resource(EmbeddedResource::new(resource)),
-                    )))
+fn build_tool_call_content(
+    tool_result: &ToolResult<CallToolResult>,
+    surface_tool: bool,
+    structured: bool,
+) -> (Vec<ToolCallContent>, Option<sacp::schema::Meta>) {
+    let Ok(result) = tool_result else {
+        return (Vec::new(), None);
+    };
+    let mut surfaces = crate::a2ui::ToolSurfaces::default();
+    let content = result
+        .content
+        .iter()
+        .filter(|item| {
+            !surface_tool
+                || item
+                    .audience()
+                    .is_none_or(|roles| roles.contains(&Role::User))
+        })
+        .filter_map(|content| match &content.raw {
+            RawContent::Text(val) => Some(ToolCallContent::Content(Content::new(
+                ContentBlock::Text(TextContent::new(
+                    biorouter::guardrails::tool_output_display::unframe_tool_output(&val.text)
+                        .into_owned(),
+                )),
+            ))),
+            RawContent::Image(val) => Some(ToolCallContent::Content(Content::new(
+                ContentBlock::Image(ImageContent::new(val.data.clone(), val.mime_type.clone())),
+            ))),
+            RawContent::Resource(val) => {
+                if crate::a2ui::reserved(&val.resource) {
+                    if content
+                        .audience()
+                        .is_some_and(|roles| !roles.contains(&Role::User))
+                    {
+                        return None;
+                    }
+                    return surfaces
+                        .project(&val.resource, result, surface_tool, structured)
+                        .map(|text| {
+                            ToolCallContent::Content(Content::new(ContentBlock::Text(
+                                TextContent::new(text),
+                            )))
+                        });
                 }
-                RawContent::Audio(_) => {
-                    // Audio content is not supported in ACP ContentBlock, skip it
-                    None
-                }
-                RawContent::ResourceLink(_) => {
-                    // ResourceLink content is not supported in ACP ContentBlock, skip it
-                    None
-                }
-            })
-            .collect(),
-        Err(_) => Vec::new(),
-    }
+                let resource = match &val.resource {
+                    ResourceContents::TextResourceContents {
+                        mime_type,
+                        text,
+                        uri,
+                        ..
+                    } => EmbeddedResourceResource::TextResourceContents(
+                        TextResourceContents::new(text.clone(), uri.clone())
+                            .mime_type(mime_type.clone()),
+                    ),
+                    ResourceContents::BlobResourceContents {
+                        mime_type,
+                        blob,
+                        uri,
+                        ..
+                    } => EmbeddedResourceResource::BlobResourceContents(
+                        BlobResourceContents::new(blob.clone(), uri.clone())
+                            .mime_type(mime_type.clone()),
+                    ),
+                };
+                Some(ToolCallContent::Content(Content::new(
+                    ContentBlock::Resource(EmbeddedResource::new(resource)),
+                )))
+            }
+            RawContent::Audio(_) => {
+                // Audio content is not supported in ACP ContentBlock, skip it
+                None
+            }
+            RawContent::ResourceLink(_) => {
+                // ResourceLink content is not supported in ACP ContentBlock, skip it
+                None
+            }
+        })
+        .collect();
+    (content, surfaces.into_meta())
 }
 
 impl BioRouterAcpAgent {
@@ -1139,6 +1178,7 @@ impl BioRouterAcpAgent {
         args: LoadSessionRequest,
         _turn: OwnedMutexGuard<()>,
         cx: &JrConnectionCx<AgentToClient>,
+        a2ui: bool,
     ) -> Result<LoadSessionResponse, sacp::Error> {
         let session_id = args.session_id.to_string();
         let manager = &self.factory.config.session_manager;
@@ -1172,55 +1212,17 @@ impl BioRouterAcpAgent {
             sacp::Error::internal_error().data("Session has no conversation data")
         })?;
         Self::open_loaded_session(manager, &session_id, &args.cwd).await?;
-        let mut requests = HashMap::new();
-
-        // Replay conversation history to client
+        let mut output = crate::a2ui::Output::new(a2ui);
         for message in conversation.messages() {
-            // Only replay user-visible messages
             if !message.metadata.user_visible {
                 continue;
             }
-
-            for content_item in &message.content {
-                match content_item {
-                    MessageContent::Text(text) => {
-                        let chunk = ContentChunk::new(ContentBlock::Text(TextContent::new(
-                            text.text.clone(),
-                        )));
-                        let update = match message.role {
-                            Role::User => SessionUpdate::UserMessageChunk(chunk),
-                            Role::Assistant => SessionUpdate::AgentMessageChunk(chunk),
-                        };
-                        cx.send_notification(SessionNotification::new(
-                            args.session_id.clone(),
-                            update,
-                        ))?;
-                    }
-                    MessageContent::ToolRequest(tool_request) => {
-                        self.handle_tool_request(tool_request, &args.session_id, &mut requests, cx)
-                            .await?;
-                    }
-                    MessageContent::ToolResponse(tool_response) => {
-                        self.handle_tool_response(
-                            tool_response,
-                            &args.session_id,
-                            &mut requests,
-                            cx,
-                        )
-                        .await?;
-                    }
-                    MessageContent::Thinking(thinking) => {
-                        cx.send_notification(SessionNotification::new(
-                            args.session_id.clone(),
-                            SessionUpdate::AgentThoughtChunk(ContentChunk::new(
-                                ContentBlock::Text(TextContent::new(thinking.thinking.clone())),
-                            )),
-                        ))?;
-                    }
-                    _ => {
-                        // Ignore other content types
-                    }
-                }
+            for item in &message.content {
+                self.handle_message_content(None, message, item, &args.session_id, &mut output, cx)
+                    .await?;
+            }
+            if let Some(update) = output.finish() {
+                cx.send_notification(SessionNotification::new(args.session_id.clone(), update))?;
             }
         }
 
@@ -1300,6 +1302,7 @@ impl BioRouterAcpAgent {
         cx: &JrConnectionCx<AgentToClient>,
         auto_title_updates: bool,
         turn: PromptTurn,
+        a2ui: bool,
     ) -> Result<PromptResponse, sacp::Error> {
         let session_id = args.session_id.to_string();
         if let Some(response) = self.answer_dictation_in_prompt(&args, cx)? {
@@ -1348,7 +1351,7 @@ impl BioRouterAcpAgent {
         use futures::StreamExt;
 
         let progress = crate::progress::Progress::new(args.session_id.clone(), cx.clone());
-        let mut requests = HashMap::new();
+        let mut output = crate::a2ui::Output::new(a2ui);
         while let Some(event) = progress.scope(stream.next()).await {
             // Nothing that arrives after a cancel reaches the client.
             if cancel_token.is_cancelled() {
@@ -1360,10 +1363,11 @@ impl BioRouterAcpAgent {
                     for content_item in &message.content {
                         progress.observe(content_item);
                         self.handle_message_content(
-                            agent,
+                            Some(agent),
+                            &message,
                             content_item,
                             &args.session_id,
-                            &mut requests,
+                            &mut output,
                             cx,
                         )
                         .await?;
@@ -1399,6 +1403,8 @@ impl BioRouterAcpAgent {
             // the model reads, which the next prompt would otherwise be sent
             // behind.
             agent.record_turn_stopped(&session_id).await;
+        } else if let Some(update) = output.finish() {
+            cx.send_notification(SessionNotification::new(args.session_id.clone(), update))?;
         }
 
         // ACP: a prompt the client cancelled answers `cancelled`.
@@ -1424,6 +1430,7 @@ pub struct BioRouterAcpHandler {
     pub agent: Arc<BioRouterAcpAgent>,
     client_name: Option<String>,
     auto_title_updates: bool,
+    a2ui: bool,
 }
 
 impl JrMessageHandler for BioRouterAcpHandler {
@@ -1452,6 +1459,7 @@ where
         agent,
         client_name: None,
         auto_title_updates: false,
+        a2ui: false,
     };
     transport::serve(handler, read, write).await
 }
@@ -1519,6 +1527,7 @@ pub async fn serve_ws(
         agent: Arc::new(connection),
         client_name: None,
         auto_title_updates: false,
+        a2ui: false,
     };
     transport::serve_ws(handler, ws).await
 }
@@ -1786,6 +1795,60 @@ mod tests {
         );
     }
 
+    #[test]
+    fn reserved_resources_require_a_successful_matched_display_tool_and_user_audience() {
+        use biorouter::a2ui::MIME;
+        use rmcp::model::Content as McpContent;
+
+        const SOURCE: &str = r#"{"version":"1.0","createSurface":{"surfaceId":"demo","catalogId":"biorouter:science:v1","components":[{"component":"Text","id":"root","text":"Two groups"}]}}"#;
+        const URI: &str = "ui://biorouter/a2ui/2360e7bd-28f2-4d09-8b12-19f0f62dc8bc";
+        let resource = |uri: &str, mime: &str, text: &str| {
+            McpContent::resource(ResourceContents::TextResourceContents {
+                uri: uri.into(),
+                mime_type: Some(mime.into()),
+                text: text.into(),
+                meta: None,
+            })
+        };
+        let valid = resource(URI, MIME, SOURCE);
+        for (matched, result) in [
+            (false, CallToolResult::success(vec![valid.clone()])),
+            (true, CallToolResult::error(vec![valid.clone()])),
+            (
+                true,
+                CallToolResult::success(vec![resource(URI, MIME, "PRIVATE")]),
+            ),
+            (
+                true,
+                CallToolResult::success(vec![resource(URI, "text/plain", SOURCE)]),
+            ),
+            (
+                true,
+                CallToolResult::success(vec![resource("ui://other/view", MIME, SOURCE)]),
+            ),
+        ] {
+            let (items, meta) = build_tool_call_content(&Ok(result), matched, true);
+            assert!(meta.is_none());
+            let wire = serde_json::to_value(items).unwrap();
+            assert_eq!(wire[0]["content"]["text"], crate::a2ui::UNAVAILABLE);
+        }
+
+        let result = Ok(CallToolResult::success(vec![
+            valid.clone().with_audience(vec![Role::Assistant]),
+            McpContent::text("[BIOROUTER GUARDRAIL] Warning"),
+            valid,
+            resource("ui://other/view", "text/plain", "Ordinary resource"),
+        ]));
+        let (items, meta) = build_tool_call_content(&result, true, true);
+        let meta = meta.unwrap();
+        let groups = &meta["org.biorouter/a2ui"]["groups"];
+        assert_eq!(groups.as_array().unwrap().len(), 1);
+        let wire = serde_json::to_value(items).unwrap();
+        assert_eq!(wire[0]["content"]["text"], "[BIOROUTER GUARDRAIL] Warning");
+        assert_eq!(wire[1]["content"]["text"], "Two groups");
+        assert_eq!(wire[2]["content"]["resource"]["text"], "Ordinary resource");
+    }
+
     /// The ACP client draws this in a human's editor, so the guardrail's
     /// untrusted-data frame must not reach it. The fixture is built with the
     /// **real framer**, so this fails if the two ever disagree about the wire
@@ -1816,7 +1879,8 @@ mod tests {
             "fixture precondition: the scan must have fired: {raw}"
         );
 
-        let shown = match build_tool_call_content(&guarded)
+        let shown = match build_tool_call_content(&guarded, false, false)
+            .0
             .into_iter()
             .next()
             .expect("one content block")

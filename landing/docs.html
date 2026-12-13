@@ -213,7 +213,7 @@
 <h3 id="app-panel">The side panel</h3>
 <p>Each item you open is a tab in the panel. Drag the panel's edge to resize it. A bar above the preview names the item and has <strong>Copy</strong>, plus a view switch where one applies: <strong>Preview</strong> or <strong>Raw</strong> for Markdown, <strong>Table</strong> or <strong>Raw</strong> for CSV and TSV files.</p>
 <p>The panel shows web pages, images, PDF files, Word documents, workbooks (with a <strong>Sheet</strong> menu), presentations, notebooks, Markdown, tables, source code with syntax colors, and folders with a <strong>Filter files…</strong> box. A table shows its first 500 rows; switch to <strong>Raw</strong> for the rest. <strong>Open externally</strong> opens a file or page outside Biorouter.</p>
-<p>Select text in a preview and choose <strong>Quote selection</strong> to put it in the composer. <strong>Send a region to the chat</strong> lets you drag over part of the preview, and a picture of it joins your message. For a file it sits in the <strong>⋯</strong> menu, beside <strong>Reveal in Finder</strong> (<strong>Show in folder</strong> on Windows and Linux). On a figure, report, app or web page it is the camera button in the panel's header. A <code>biorouter serve</code> browser cannot send a region.</p>
+<p>Select text in a preview and choose <strong>Ask about it</strong> to add it to the composer. This also works before the first message in that tab. <strong>Send a region to the chat</strong> lets you drag over part of the preview, and a picture of it joins your message. For a file it sits in the <strong>⋯</strong> menu, beside <strong>Reveal in Finder</strong> (<strong>Show in folder</strong> on Windows and Linux). On a figure, report, app or web page it is the camera button in the panel's header. A <code>biorouter serve</code> browser cannot send a region.</p>
 <p>A file path in a reply is a link when the panel can open the file; choose it to open the file in the panel. In the desktop app, a path the panel cannot open, because the file is gone or out of reach, shows as plain text. The panel reaches your home folder, the temporary folders and the folder the window was opened on, and in Autonomous mode every other folder too. Folders that hold credentials or the system, such as <code>~/.ssh</code>, <code>~/.aws</code>, browser profiles and <code>/etc</code>, stay closed in every mode, even when a chat works in one.</p>
 
 <h2 id="app-sidebar">The sidebar</h2>
@@ -274,7 +274,8 @@
   <li><strong>Copy</strong> is on every message.</li>
   <li><strong>Edit</strong> on your own message opens it in an editor. <strong>Save</strong> changes the message and continues the chat from there. <strong>Save as new chat</strong> starts a new chat from the edited message and leaves this one as it was.</li>
   <li><strong>Diverge</strong> on a reply opens a new window holding a new chat with the full history up to that point. The original stays as it was.</li>
-  <li>Select text in a reply, right click, and choose <strong>Ask about it</strong> or <strong>Quote it</strong> to put the passage in the composer as a quotation.</li>
+  <li>Right-click selected text in a reply. Choose <strong>Ask about it</strong> to quote the passage in the composer or <strong>Copy</strong> to copy it.</li>
+  <li>In an interactive answer, sort a table or zoom in on a figure. Right-click or press and hold a point, cell or caption. Choose <strong>Ask about it</strong> to edit a question with the selected value and view details. Choose <strong>Add to draft</strong> or <strong>Send</strong> when ready. Exploring a view on its own stays local.</li>
   <li>A message of yours longer than 10 lines or 600 characters is folded. <strong>Show more</strong> opens it, and the count beside it says how long it is.</li>
 </ul>
 <h3 id="app-bug-report">Reporting a bug</h3>
@@ -857,7 +858,7 @@ biorouter serve url --port 9000</code></pre>
     <tr><td><code>project</code></td><td>Continue in your last project folder. <code>projects</code> lists recent ones to pick from.</td></tr>
     <tr><td><code>apps</code></td><td>Open an application the agent built in your browser: <code>apps list</code>, then <code>apps open ID</code> or <code>apps serve ID</code>. See <a href="#apps">Applications</a>.</td></tr>
     <tr><td><code>crew</code></td><td>Crew workspaces from a terminal. See <a href="#crew">Crew</a>.</td></tr>
-    <tr><td><code>mcp</code></td><td>A bundled MCP server over standard input and output, for a host to start: <code>autovisualiser</code>, <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>. Started this way, <code>memory</code> refuses global memory, because nothing in front of it can ask you to approve; memory for one project works as usual.</td></tr>
+    <tr><td><code>mcp</code></td><td>Starts a bundled MCP server over standard input and output. Choose <code>a2ui</code> (formerly <code>autovisualiser</code>), <code>computercontroller</code>, <code>webdocuments</code>, <code>developer</code> or <code>memory</code>. Started this way, <code>memory</code> refuses global memory, because nothing in front of it can ask you to approve; memory for one project works as usual.</td></tr>
     <tr><td><code>acp</code></td><td>An Agent Client Protocol server for editors such as Zed. <code class="code-token">--ws</code> serves a WebSocket on <code>127.0.0.1:11577</code>.</td></tr>
     <tr><td><code>completion</code></td><td>A completion script for bash, zsh, fish, powershell or elvish.</td></tr>
     <tr><td><code>bench</code></td><td>Benchmark a model setup on a set of tasks.</td></tr>
@@ -1398,7 +1399,7 @@ biorouter run --provider versa_azure -t "Summarize ./notes.md"</code></pre>
     <tr><td><strong>Biorouter Copilot</strong></td><td>On</td><td>Looks at and operates the apps on your desktop, including drag and drop. It asks you first for each request, to look and control or only to look, and Stop ends it. Web pages go to the Biorouter Browser instead. See <a href="#extensions-copilot">Biorouter Copilot</a>.</td></tr>
     <tr><td><strong>Biorouter Browser</strong></td><td>On</td><td>Lets the agent open, read and use web pages in the browser in the chat's side panel, once you allow it. Desktop app only. See <a href="#extensions-browser">Biorouter Browser</a>.</td></tr>
     <tr><td><strong>Web &amp; Documents</strong></td><td>On</td><td>Reads web pages and works with spreadsheets, Word documents and PDFs.</td></tr>
-    <tr><td><strong>Auto Visualiser</strong></td><td>On</td><td>Draws interactive figures from data: 32 kinds of chart, scientific plot, network, diagram and map, including volcano, Manhattan, Kaplan-Meier and forest plots. Several figures can form one report. Each opens in the side panel.</td></tr>
+    <tr><td><strong>A2UI</strong></td><td>On</td><td>Shows interactive plots, tables, forms and code inside the answer. Select a value or a caption to draft a follow-up, then review it before sending. Biorouter reads A2UI Express locally and bundles its display components. Text clients get a summary. A2UI also supports the 32 figure types and reports from Auto Visualiser in earlier releases.</td></tr>
     <tr><td><strong>Code Execution</strong></td><td>On</td><td>Lets the model write one short JavaScript program that makes many tool calls at once, so the steps in between do not fill the conversation.</td></tr>
     <tr><td><strong>Extension Manager</strong></td><td>On</td><td>Lets the agent attach or detach an extension during a chat, search BAAM, and install or delete an extension package once you approve.</td></tr>
     <tr><td><strong>Skills</strong></td><td>On</td><td>Finds and loads the skill a task needs. It can install skills too, and each install waits for your approval in the app.</td></tr>
@@ -1909,7 +1910,7 @@ biorouter knowledge lint</code></pre>
     <tr><td><code>ui_describe</code></td><td>Lists the page's regions, panels, declared actions and signals, and state. The agent calls it first.</td></tr>
     <tr><td><code>ui_panel</code>, <code>ui_render</code></td><td>Open a panel, or render widgets (cards, tables, stats, forms, Markdown) into a target.</td></tr>
     <tr><td><code>ui_patch</code></td><td>Change rendered widgets in place by id, keeping scroll position and typed input.</td></tr>
-    <tr><td><code>ui_chart</code>, <code>ui_graph</code>, <code>ui_figure</code></td><td>Draw a chart, a network graph, or an Auto Visualiser figure such as a volcano plot or a survival curve.</td></tr>
+    <tr><td><code>ui_chart</code>, <code>ui_graph</code>, <code>ui_figure</code></td><td>Draw a chart, a network graph, or a scientific figure such as a volcano plot or a survival curve.</td></tr>
     <tr><td><code>ui_html</code></td><td>Render HTML that Biorouter has cleaned of scripts and forms. Off unless the application allows it.</td></tr>
     <tr><td><code>ui_highlight</code>, <code>ui_notify</code>, <code>ui_suggest</code></td><td>Point at a region, show a short message, or offer up to five next steps the user can choose or ignore.</td></tr>
     <tr><td><code>ui_theme</code>, <code>ui_layout</code></td><td>Switch the theme pack, accent, light or dark mode and density, or rearrange the layout.</td></tr>
@@ -2946,7 +2947,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><strong>Agent library</strong></td><td><code>biorouter</code> holds the loop, model providers, chats, privacy, workflows and schedules, decision models and usage limits, and capabilities such as Code Execution, Skills, Todo, Chat Recall, Workspace, Decisions and Dictionary.</td></tr>
     <tr><td><strong>Background service</strong></td><td><code>biorouter-server</code> builds <code>biorouterd</code> and its HTTP and WebSocket API.</td></tr>
     <tr><td><strong>Command line</strong></td><td><code>biorouter-cli</code> builds <code>biorouter</code>.</td></tr>
-    <tr><td><strong>Bundled extensions</strong></td><td><code>biorouter-mcp</code> holds Developer, Biorouter Copilot, Web &amp; Documents, Memory, Auto Visualiser, Knowledge and Application Drafter, plus the data, files and compute servers that applications use.</td></tr>
+    <tr><td><strong>Bundled extensions</strong></td><td><code>biorouter-mcp</code> holds Developer, Biorouter Copilot, Web &amp; Documents, Memory, A2UI, Knowledge and Application Drafter, plus the data, files and compute servers that applications use.</td></tr>
     <tr><td><strong>Shell sandbox</strong></td><td><code>biorouter-sandbox</code>. See <a href="#vaulting-sandbox">Shell sandbox</a>.</td></tr>
     <tr><td><strong>Crew broker</strong></td><td><code>biorouter-crew</code> builds the <code>biorouter-crew</code> program for Linux.</td></tr>
     <tr><td><strong>Editor support</strong></td><td><code>biorouter-acp</code> adds Agent Client Protocol support, so programs such as code editors can drive Biorouter through <code>biorouter acp</code>.</td></tr>

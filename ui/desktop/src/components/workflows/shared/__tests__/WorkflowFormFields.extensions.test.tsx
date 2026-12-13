@@ -41,8 +41,8 @@ describe('the workflow editor’s Extensions picker', () => {
           { type: 'platform', name: 'code_execution', description: 'Run code', enabled: true },
           {
             type: 'builtin',
-            name: 'autovisualiser',
-            display_name: 'Auto Visualiser',
+            name: 'a2ui',
+            display_name: 'A2UI',
             description: 'Charts',
             enabled: true,
           },
@@ -84,7 +84,7 @@ describe('the workflow editor’s Extensions picker', () => {
 
     for (const name of [
       'Application Drafter',
-      'Auto Visualiser',
+      'A2UI',
       'Biorouter Copilot',
       'Chat Recall',
       'Code Execution',

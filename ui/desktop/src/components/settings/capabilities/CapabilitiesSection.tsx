@@ -10,9 +10,13 @@ import {
   useCopilotSetup,
 } from '../../copilot/CopilotSetup';
 import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
-import { nameToKey } from '../extensions/utils';
 import { toggleExtensionDefault } from '../extensions';
-import { CAPABILITIES, CapabilityMeta, yieldsToPersonsOwn } from './capabilities';
+import {
+  CAPABILITIES,
+  capabilityEntries,
+  CapabilityMeta,
+  yieldsToPersonsOwn,
+} from './capabilities';
 import { SETTINGS_REGISTRY, settingIdForCapability } from '../../../settings/registry.generated';
 
 /** The extension key Biorouter Copilot kept for config compatibility. */
@@ -117,13 +121,7 @@ function CopilotCapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
 function useCapabilityDefaults() {
   const { extensionsList, addExtension, getExtensions } = useConfig();
 
-  const entriesByKey = useMemo(() => {
-    const map = new Map<string, FixedExtensionEntry>();
-    for (const ext of extensionsList) {
-      map.set(nameToKey(ext.name), ext);
-    }
-    return map;
-  }, [extensionsList]);
+  const entriesByKey = useMemo(() => capabilityEntries(extensionsList), [extensionsList]);
 
   const handleToggle = useCallback(
     async (entry: FixedExtensionEntry) => {

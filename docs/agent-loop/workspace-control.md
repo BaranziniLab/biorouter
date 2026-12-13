@@ -157,7 +157,7 @@ A change that cannot be made never reaches you as a card: the request is checked
 
 Three refusals you may see and should not try to work around:
 
-- A built-in capability — Auto Visualiser, Developer, Memory, Workspace Control itself — is part of Biorouter, not an installed extension, and cannot be removed from a conversation this way.
+- A built-in capability — A2UI, Developer, Memory, Workspace Control itself — is part of Biorouter, not an installed extension, and cannot be removed from a conversation this way.
 - An extension an operator wrote `enabled: false` for cannot be enabled here. The refusal names the operator's decision and tells the agent to ask you rather than route around it.
 - A subagent session can never be granted workspace control, so a child cannot spawn grandchildren or steer its parent.
 

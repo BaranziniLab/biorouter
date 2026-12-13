@@ -26,7 +26,13 @@ export type QuoteReference = {
   start: number;
   end: number;
 };
-export type QuoteSource = { sessionId: string; title: string; locator?: string; revision?: string };
+export type QuoteSource = {
+  sessionId: string;
+  scope?: string;
+  title: string;
+  locator?: string;
+  revision?: string;
+};
 export type QuotedText = { source: QuoteSource; text: string };
 
 export function quoteReference({ source, text }: QuotedText): QuoteReference {
@@ -96,29 +102,39 @@ export function findQuotes(text: string): QuoteReference[] {
 
 type QuoteListener = { receive: (quote: QuotedText) => void; element: () => HTMLElement | null };
 const listeners = new Map<string, Set<QuoteListener>>();
+// Routing is local to this mounted tab. The scope is never part of a saved quote.
+function quoteRoute(sessionId?: string | null, scope?: string) {
+  return sessionId || scope ? JSON.stringify([sessionId || null, scope || null]) : null;
+}
+
 export function onQuotedText(
   sessionId: string | null | undefined,
   receive: (quote: QuotedText) => void,
-  element: () => HTMLElement | null = () => null
+  element: () => HTMLElement | null = () => null,
+  scope?: string
 ) {
-  if (!sessionId) return () => {};
-  const group = listeners.get(sessionId) ?? new Set();
+  const route = quoteRoute(sessionId, scope);
+  if (!route) return () => {};
+  const group = listeners.get(route) ?? new Set();
   const listener = { receive, element };
   group.add(listener);
-  listeners.set(sessionId, group);
+  listeners.set(route, group);
   return () => {
     group.delete(listener);
-    if (group.size === 0) listeners.delete(sessionId);
+    if (group.size === 0) listeners.delete(route);
   };
 }
 
 export function sendQuotedText(quote: QuotedText, origin?: HTMLElement): void {
   quoteReference(quote);
-  const candidates = [...(listeners.get(quote.source.sessionId) ?? [])];
+  const route = quoteRoute(quote.source.sessionId, quote.source.scope);
+  const inactive = '[data-active-group="false"],[inert],[hidden]';
+  const candidates = route && !origin?.closest(inactive) ? [...(listeners.get(route) ?? [])] : [];
   const pane = origin?.closest('[data-chat-group-id]');
-  const scoped = pane
-    ? candidates.filter((candidate) => pane.contains(candidate.element()))
-    : candidates;
+  const scoped = candidates.filter((candidate) => {
+    const field = candidate.element();
+    return (!pane || pane.contains(field)) && !field?.closest(inactive);
+  });
   if (scoped.length !== 1) {
     throw new Error(
       scoped.length === 0

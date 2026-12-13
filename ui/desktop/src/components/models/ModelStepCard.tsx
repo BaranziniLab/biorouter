@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { RuntimeButton, RuntimePrompt } from '../../a2ui/RuntimePrompt';
 import { dismissModelStep, type ActionRequired, type ModelStepRequest } from '../../api';
 import { userActionHeaders } from '../../utils/userAction';
 import {
@@ -7,7 +8,6 @@ import {
   useOnRequestInstall,
 } from '../../utils/onRequestInstall';
 import { openInBrowser } from '../../utils/openInBrowser';
-import { Button } from '../ui/button';
 import { InfoTip } from '../ui/info-tip';
 import { CommandBlock, CodingAgentBody, useCodingAgents } from '../onboarding/codingAgentControls';
 import { AccountSignIn, cliName } from '../onboarding/AccountSignIn';
@@ -59,22 +59,24 @@ function Frame({
   children?: ReactNode;
 }) {
   return (
-    <div
-      className="biorouter-message-content br-action-card br-fill-surface br-enter text-body"
-      data-testid="model-step-card"
-      data-model-step={kind}
-    >
-      <div className="text-label text-text-default">
-        <span>{title}</span>
-        {helpLabel && help ? (
-          <>
-            {' '}
-            <InfoTip label={helpLabel} help={help} />
-          </>
-        ) : null}
+    <RuntimePrompt title="Model setup">
+      <div
+        className="biorouter-message-content br-action-card br-fill-surface br-enter text-body"
+        data-testid="model-step-card"
+        data-model-step={kind}
+      >
+        <div className="text-label text-text-default">
+          <span>{title}</span>
+          {helpLabel && help ? (
+            <>
+              {' '}
+              <InfoTip label={helpLabel} help={help} />
+            </>
+          ) : null}
+        </div>
+        {children}
       </div>
-      {children}
-    </div>
+    </RuntimePrompt>
   );
 }
 
@@ -115,9 +117,16 @@ function useDismiss(sessionId: string, id: string) {
 
 function NotNow({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <Button type="button" variant="secondary" size="sm" disabled={disabled} onClick={onClick}>
+    <RuntimeButton
+      action="dismiss"
+      type="button"
+      variant="secondary"
+      size="sm"
+      disabled={disabled}
+      onPress={() => onClick()}
+    >
       {modelStepCopy.notNow}
-    </Button>
+    </RuntimeButton>
   );
 }
 
@@ -173,31 +182,38 @@ function InstallStep({ sessionId, id, step }: { sessionId: string; id: string; s
       {acting && read && run.state !== 'done' ? (
         <div className="flex flex-wrap items-center gap-2">
           {runnable ? (
-            <Button
+            <RuntimeButton
+              action="install"
               type="button"
               size="sm"
               disabled={busy}
-              onClick={() => void start()}
+              onPress={() => void start()}
               data-testid="model-step-install"
             >
               {run.state === 'running' ? modelStepCopy.installing : modelStepCopy.install}
-            </Button>
+            </RuntimeButton>
           ) : null}
           {!runnable && command && sudo && own ? (
-            <Button
+            <RuntimeButton
+              action="toggleTerminal"
               type="button"
               variant="secondary"
               size="sm"
               aria-expanded={terminal}
-              onClick={() => setTerminal((open) => !open)}
+              onPress={() => setTerminal((open) => !open)}
             >
               {terminal ? modelStepCopy.hideTerminal : modelStepCopy.openTerminal}
-            </Button>
+            </RuntimeButton>
           ) : null}
           {!command && downloadUrl ? (
-            <Button type="button" size="sm" onClick={() => void openInBrowser(downloadUrl)}>
+            <RuntimeButton
+              action="openDownloadPage"
+              type="button"
+              size="sm"
+              onPress={() => void openInBrowser(downloadUrl)}
+            >
               {modelStepCopy.openDownloadPage}
-            </Button>
+            </RuntimeButton>
           ) : null}
           <NotNow disabled={busy} onClick={() => void dismiss()} />
         </div>

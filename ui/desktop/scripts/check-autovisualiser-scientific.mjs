@@ -106,7 +106,10 @@ check('choropleth: names and legend titles do not enter HTML', () => {
   );
 });
 check('KM preserves explicit group colors and step-after curves', () => {
-  assert.match(sources.get('kaplan_meier'), /grp\.color \|\| BioRouterViz\.palette/);
+  assert.match(
+    sources.get('kaplan_meier'),
+    /d3\.color\(grp\.color\) \? grp\.color : BioRouterViz\.palette/
+  );
   assert.match(sources.get('kaplan_meier'), /curveStepAfter/);
   assert.match(sources.get('kaplan_meier'), /p\.censored/);
 });
@@ -432,7 +435,7 @@ const fixtures = {
   },
   choropleth: {
     token: 'CHOROPLETH_DATA',
-    assets: ['leaflet.min.css', 'leaflet.min.js'],
+    assets: ['leaflet.min.css', 'leaflet.min.js', '_map.js'],
     rows: 4,
     data: {
       title: 'Synthetic regional rates',
@@ -462,6 +465,14 @@ if (process.argv.includes('--browser')) {
       ])
     )
   );
+
+  const land = await readFile(new URL('assets/ne_110m_land.geojson', templates), 'utf8');
+  const mapScript = await readFile(new URL('_map.js', templates), 'utf8');
+  assets['_map.js'] = 'const offlineLand = ' + land + ';\n' + mapScript;
+  assets['leaflet.min.css'] = assets['leaflet.min.css'].replace(
+    /url\(images\/(?:layers(?:-2x)?|marker-icon)\.png\)/g,
+    'none'
+  );
   const only = process.argv.find((argument) => argument.startsWith('--only='))?.slice(7);
   assert.ok(!only || names.includes(only), `Unknown renderer ${only}`);
   const browser = await chromium.launch({ headless: true });
@@ -481,20 +492,8 @@ if (process.argv.includes('--browser')) {
           await dialog.dismiss();
         });
         await page.route('**/*', async (route) => {
-          if (/https:\/\/[^/]*tile\.openstreetmap\.org\//.test(route.request().url())) {
-            await route.fulfill({
-              contentType: 'image/png',
-              body: Buffer.from(
-                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
-                'base64'
-              ),
-            });
-          } else {
-            errors.push(
-              `Blocked synthetic external request: ${new URL(route.request().url()).hostname}`
-            );
-            await route.abort();
-          }
+          errors.push('Unexpected request for ' + route.request().resourceType());
+          await route.abort();
         });
         try {
           const instrumentation =
@@ -519,6 +518,10 @@ if (process.argv.includes('--browser')) {
               JSON.stringify(fixture.data).replaceAll('<', '\\u003c')
             );
           await page.setContent(html, { waitUntil: 'load' });
+          if (name === 'choropleth') {
+            assert.equal(await page.locator('img.leaflet-tile').count(), 0);
+            assert.ok((await page.locator('.leaflet-coast-pane path').count()) > 0);
+          }
           await page.waitForTimeout(name === 'network' ? 600 : 200);
           await page.locator('.figure-data > summary').click();
           for (const width of [320, 1200, 480]) {
@@ -580,11 +583,77 @@ if (process.argv.includes('--browser')) {
                   );
               }
             });
+            if (name === 'network' || name === 'kaplan_meier') {
+              const region = page.getByRole('region', { name: 'Scientific figure', exact: true });
+              const overview = await region.evaluate((node) => {
+                const frame = node.getBoundingClientRect();
+                const marks = [...node.querySelectorAll('circle, .survival-curve, .censor')];
+                return {
+                  fits: node.scrollLeft === 0 && node.scrollWidth <= node.clientWidth,
+                  visible: marks.every((mark) => {
+                    const box = mark.getBoundingClientRect();
+                    return (
+                      box.left >= frame.left &&
+                      box.right <= frame.right &&
+                      box.top >= frame.top &&
+                      box.bottom <= frame.bottom
+                    );
+                  }),
+                  circles: [...node.querySelectorAll('circle')].map((circle) => {
+                    const box = circle.getBoundingClientRect();
+                    return (
+                      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) ===
+                      circle
+                    );
+                  }),
+                  drops: [...node.querySelectorAll('.survival-curve')].map(
+                    (curve) => curve.getBBox().height
+                  ),
+                  censors: node.querySelectorAll('.censor').length,
+                  button: document.querySelector('.figure-size').hidden,
+                };
+              });
+              check(`${name}/${theme}/${width}: overview fits all data before scrolling`, () => {
+                assert.ok(overview.fits && overview.visible);
+                assert.equal(overview.button, width === 1200);
+                if (name === 'network') {
+                  assert.equal(overview.circles.length, 4);
+                  assert.ok(overview.circles.every(Boolean), 'Each node is hit at its center');
+                } else {
+                  assert.equal(overview.drops.length, 2);
+                  assert.ok(overview.drops.every((drop) => drop > 0));
+                  assert.equal(overview.censors, 2);
+                  assert.ok(metrics.labels.some((label) => label.text === '12'));
+                }
+              });
+            }
             if (process.env.AUTOVIS_SCREENSHOT_DIR)
               await page.screenshot({
                 path: `${process.env.AUTOVIS_SCREENSHOT_DIR}/scientific-${name}-${theme}-${width}.png`,
                 fullPage: true,
               });
+            if ((name === 'network' || name === 'kaplan_meier') && width === 320) {
+              await page
+                .getByRole('button', { name: 'Actual size' })
+                .press('Enter', { timeout: 3000 });
+              await page.keyboard.press('Tab');
+              await page.keyboard.press('ArrowRight');
+              await page.waitForFunction(
+                () => document.querySelector('.figure-scroll').scrollLeft > 0,
+                null,
+                { timeout: 3000 }
+              );
+              const actual = await page.locator('.figure-scroll').evaluate((node) => ({
+                width: node.querySelector('svg').clientWidth,
+                focused: node === document.activeElement,
+                hint: !node.previousElementSibling.hidden,
+              }));
+              check(`${name}/${theme}: actual size supports horizontal keyboard scrolling`, () => {
+                assert.equal(actual.width, name === 'network' ? 720 : 800);
+                assert.ok(actual.focused && actual.hint);
+              });
+              // Leave actual size active. The next resize must reset the view and its scroll offset.
+            }
           }
           const data = await page.evaluate((kind) => {
             const attrs = (node, fields) =>
@@ -663,7 +732,7 @@ if (process.argv.includes('--browser')) {
             if (kind === 'choropleth') {
               const regions = [];
               window.__scientificMap.eachLayer((layer) => {
-                if (layer.feature)
+                if (layer.feature && layer.options.pane !== 'coast')
                   regions.push({
                     id: layer.feature.properties.id,
                     fill: layer.options.fillColor,
@@ -952,6 +1021,7 @@ if (process.argv.includes('--browser')) {
             throw error;
           });
         } finally {
+          check(name + '/' + theme + ' completes offline', () => assert.deepEqual(errors, []));
           await page.close();
         }
       }

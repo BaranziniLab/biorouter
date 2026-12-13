@@ -76,6 +76,28 @@ Keep reading while a prompt is pending. Route `session/update` by session and me
 
 Malformed parameters on a recognized request return `-32602` with the request ID. Use `error.data.field` when present to locate a bad field, correct it and retry on the same connection. Unknown methods return `-32601`.
 
+## Optional A2UI displays
+
+Plain clients receive readable text for assistant A2UI blocks and built-in display tools. Biorouter compiles standalone `<a2ui>` and `</a2ui>` Express blocks locally and accepts fenced `a2ui` JSON Lines for compatibility. The same projection applies during a live prompt and `session/load`. The stored chat retains its source. Replayed user text and thought chunks stay literal.
+
+To render the local Biorouter science catalog, include this offer in `initialize` on each connection. It can share `_meta` with the independent title option.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"_meta":{"org.biorouter/a2ui":{"a2uiRendererCapabilities":{"1.0":{"supportedCatalogIds":["biorouter:science:v1"]}}}}}}
+```
+
+Check `result._meta["org.biorouter/a2ui"].a2uiAgentCapabilities["1.0"]`. Biorouter acknowledges a compatible offer with `supportedCatalogIds` containing `biorouter:science:v1` and `acceptsInlineCatalogs` set to `false`. Omit inline catalogs. An absent or incompatible offer keeps text mode.
+
+After negotiation, `agent_message_chunk` and completed `tool_call_update` notifications may carry this value in `params.update._meta["org.biorouter/a2ui"]` alongside ordinary ACP content.
+
+```json
+{"mimeType":"application/vnd.a2ui+json","groups":[[{"version":"1.0","createSurface":{"surfaceId":"demo","catalogId":"biorouter:science:v1","components":[{"id":"root","component":"Text","text":"Three groups"}]}}]]}
+```
+
+Each group contains the ordered A2UI 1.0 messages for one complete block or tool resource. Scope each group to its session, turn, containing update and group index. Two groups can reuse a surface ID. Keep surrounding prose and warnings visible. Use the supplied text if rendering fails.
+
+Treat all display content as untrusted. Use only local components, keep data in the chat and never follow resource addresses or execute proposed actions. A control can offer an editable draft for the user to send through the normal prompt flow. This option enables no tools, RPC methods or permissions. Keep approval and elicitation prompts separate.
+
 ## Compatibility and migration
 
 The proposed policy is pending maintainer approval. For planned breaking changes to this documented ACP v1 stdio interface, Biorouter would give **at least 90 days’ notice** in both [GitHub Releases](https://github.com/BaranziniLab/biorouter/releases) and this guide. Each notice identifies the affected clients and deprecated behavior, gives a migration example and names the earliest removal date. Count from the later publication. Urgent security, privacy or data-loss fixes may require shorter notice. Document the reason, affected versions, effective date and mitigation in both places as soon as safe.

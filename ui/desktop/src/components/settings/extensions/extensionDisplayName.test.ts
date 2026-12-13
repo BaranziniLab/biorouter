@@ -20,7 +20,10 @@ describe('extensionDisplayName', () => {
   it('names a bundled capability from its own catalogue, not by its key', () => {
     expect(extensionDisplayName('computercontroller')).toBe('Biorouter Copilot');
     expect(extensionDisplayName('webdocuments')).toBe('Web & Documents');
-    expect(extensionDisplayName('autovisualiser')).toBe('Auto Visualiser');
+    expect(extensionDisplayName('a2ui')).toBe('A2UI');
+    expect(extensionDisplayName('autovisualiser')).toBe('A2UI');
+    expect(extensionDisplayName({ name: 'autovisualizer', type: 'builtin' })).toBe('A2UI');
+    expect(extensionDisplayName({ name: 'autovisualiser', type: 'stdio' })).toBe('Autovisualiser');
     // The underscore and the space spell one key.
     expect(extensionDisplayName('agent_drafter')).toBe('Application Drafter');
     expect(extensionDisplayName('Application Drafter')).toBe('Application Drafter');

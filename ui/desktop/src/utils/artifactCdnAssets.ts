@@ -1,27 +1,10 @@
 /**
- * The CDN→inline rewriter for Auto Visualiser artifacts.
+ * Historical figures can contain pinned library URLs instead of source.
+ * Both the served web app and Electron supply vendored library text through
+ * offlineArtifact.ts. The guest keeps its normal network-denying CSP.
  *
- * Every artifact is displayed under `ARTIFACT_BROWSER_CSP`
- * (`default-src 'none'`), so the document itself can never reach the network:
- * a remote `<script src=…>` is blocked and the figure comes up blank or with
- * "… library failed to load". CDN mode still exists because it is the *stored*
- * blob that matters — `BIOROUTER_AUTOVIS_CDN=1` (the desktop default, set in
- * `biorouterd.ts`) shrinks a persisted figure from megabytes to a few KB, which
- * is what makes a large diagram survive a session reload. The main process
- * closes the gap by pre-fetching each URL below and splicing its source into
- * the document as an inline `<script>`, *before* the CSP is applied.
- *
- * Two invariants follow, and both are asserted from the Rust side in
- * `crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs`:
- *
- * 1. Every URL the Auto Visualiser can emit in CDN mode appears in
- *    `ARTIFACT_CDN_ASSETS`. A library that is missing here is simply never
- *    inlined, and the figure fails every time in the packaged app while passing
- *    every Rust test — which is exactly how Mermaid shipped broken.
- * 2. Each is emitted as `<script src="URL" …></script>` (or a `<link>` for CSS),
- *    because that is the only shape the patterns below match. In particular a
- *    `<script type="module">import x from '…/+esm'</script>` never matches, so
- *    an ESM entrypoint cannot be used here however valid the URL is.
+ * Keep the URL list and tag expressions in sync with the legacy templates.
+ * crates/biorouter-mcp/tests/autovis_cdn_desktop_contract.rs reads both.
  *
  * ## Why the match is version-tolerant
  *
@@ -45,9 +28,6 @@ export const ARTIFACT_CDN_ASSETS = [
   'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js',
   'https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css',
   'https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js',
-  // The classic (IIFE) bundle, which ends in `globalThis["mermaid"] = …`. Not
-  // the `/+esm` transform: the replacement below produces a *classic* script,
-  // so module source spliced into it would be a syntax error.
   'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js',
 ];
 
@@ -67,27 +47,28 @@ const JSDELIVR_NPM_URL =
  * left free so a tag stored under an older pin is still recognised.
  *
  * Everything but the version stays literal: the origin, the `npm/` prefix, the
- * package name and the whole path. The version itself cannot contain a slash, a
- * quote, an angle bracket or whitespace, so it can neither reach into the next
- * path segment nor escape the attribute it sits in. A URL that is not a
- * jsdelivr npm package URL is matched exactly, as before.
+ * package name and the whole path. Accept the same bounded release segment
+ * as Rust's historical_tags() and only the emitted classic script and CSS
+ * shapes. Metadata, JSON and arbitrary modules must stay inert.
  */
-export const artifactCdnUrlPattern = (url: string): string => {
+const urlPattern = (url: string): string => {
   const parsed = JSDELIVR_NPM_URL.exec(url);
   if (!parsed) return escapeRegExp(url);
   const [, packageName, , path] = parsed;
-  return `${escapeRegExp(JSDELIVR_NPM + packageName)}@[^/"'<>\\s]+/${escapeRegExp(path)}`;
+  return `${escapeRegExp(JSDELIVR_NPM + packageName)}@[a-zA-Z0-9_.-]{1,48}/${escapeRegExp(path)}`;
 };
+
+export { urlPattern as artifactCdnUrlPattern };
 
 /** The `<script src="…"></script>` shape the rewriter can replace. */
 export const artifactCdnScriptPattern = (url: string): RegExp =>
-  new RegExp(`<script\\b[^>]*src=["']${artifactCdnUrlPattern(url)}["'][^>]*>\\s*</script>`, 'g');
+  new RegExp(`<script src="${urlPattern(url)}"(?: crossorigin="anonymous")?>\\s*</script>`, 'g');
 
 /** The `<link href="…">` shape the rewriter can replace. */
 export const artifactCdnStylePattern = (url: string): RegExp =>
-  new RegExp(`<link\\b[^>]*href=["']${artifactCdnUrlPattern(url)}["'][^>]*>`, 'g');
+  new RegExp(`<link rel="stylesheet" href="${urlPattern(url)}"\\s*/?>`, 'g');
 
-export type ArtifactCdnAssetFetcher = (url: string) => Promise<string>;
+export type ArtifactLibraryLoader = (url: string) => Promise<string>;
 
 /**
  * The global a figure reads to learn which of its libraries never arrived.
@@ -101,9 +82,9 @@ export const UNAVAILABLE_LIBRARIES_GLOBAL = '__biorouterUnavailableLibraries';
 const libraryName = (url: string): string => JSDELIVR_NPM_URL.exec(url)?.[1] ?? url;
 
 /**
- * The inline script that takes the place of a library tag the main process
+ * The inline script that takes the place of a library tag the host
  * could not fill. It records the library for the figure's error card, which then
- * says the library could not be downloaded instead of "d3 is not defined", and
+ * says the library was unavailable instead of "d3 is not defined", and
  * tags its render error so the panel does not ask the agent to repair a figure
  * that is not broken. The name comes from `ARTIFACT_CDN_ASSETS`, never from the
  * document, and `<` is escaped so it can never close the script.
@@ -117,15 +98,16 @@ const unavailableLibraryMarker = (url: string): string => {
 /**
  * Replace every known CDN reference in `rawHtml` with the library's source,
  * inlined. Unknown references are left untouched. A known one that cannot be
- * fetched is replaced with a marker naming the library (the artifact CSP would
+ * loaded is replaced with a marker naming the library (the artifact CSP would
  * block the remote tag anyway), so the figure fails visibly and says why rather
  * than silently rendering half a chart.
  */
 export const inlineArtifactCdnAssets = async (
   rawHtml: string,
-  fetchAsset: ArtifactCdnAssetFetcher,
+  loadAsset: ArtifactLibraryLoader,
   onError: (url: string, error: unknown) => void = () => {}
 ): Promise<string> => {
+  if (!rawHtml.includes(JSDELIVR_NPM)) return rawHtml;
   let html = rawHtml;
   for (const url of ARTIFACT_CDN_ASSETS) {
     const isStylesheet = url.endsWith('.css');
@@ -135,78 +117,24 @@ export const inlineArtifactCdnAssets = async (
     // document.
     if (!new RegExp(pattern.source).test(html)) continue;
     try {
-      const asset = await fetchAsset(url);
+      const asset = await loadAsset(url);
       // Replacement must be a function: minified bundles contain `$&`, `$'`,
       // `$1`, `$$` sequences, which String.replace would expand as match
       // references and corrupt the inlined script.
-      if (isStylesheet) {
-        html = html.replace(pattern, () => `<style>${asset}</style>`);
-      } else {
-        html = html.replace(pattern, () => `<script>${asset}</script>`);
-      }
+      const replacement = isStylesheet
+        ? '<style>' + asset + '</style>'
+        : '<script>' + asset + '</script>';
+      // A repeated tag must not multiply a multi-megabyte bundle without bound.
+      let inserted = false;
+      html = html.replace(pattern, () => {
+        if (inserted) return '';
+        inserted = true;
+        return replacement;
+      });
     } catch (error) {
       html = html.replace(pattern, () => unavailableLibraryMarker(url));
       onError(url, error);
     }
   }
   return html;
-};
-
-/** How long one library download may take, body included, before the open gives up. */
-export const ARTIFACT_CDN_FETCH_TIMEOUT_MS = 20_000;
-
-/** The part of `fetch` the CDN fetcher uses, so a test can stand in for it. */
-export type CdnFetch = (
-  url: string,
-  init: { signal: AbortSignal }
-) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
-
-/**
- * An `ArtifactCdnAssetFetcher` that downloads each library once per app session.
- *
- * What it keeps is a library that arrived. A download that fails (offline, an
- * HTTP error, a proxy that resets) is dropped from the cache as it settles, so
- * the next figure that needs the library tries again. It used to keep the
- * rejected promise, and one open while offline then broke every later figure
- * that needed that library until the app was restarted. Figures opened while a
- * download is in flight share it.
- *
- * A download that has not finished within `timeoutMs` is aborted and fails, so
- * an open never waits forever on a silent network. The timeout also settles the
- * open when `fetchImpl` ignores its signal.
- */
-export const createCachingCdnFetcher = (
-  fetchImpl: CdnFetch,
-  { timeoutMs = ARTIFACT_CDN_FETCH_TIMEOUT_MS }: { timeoutMs?: number } = {}
-): ArtifactCdnAssetFetcher => {
-  const cache = new Map<string, Promise<string>>();
-
-  const download = (url: string): Promise<string> => {
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        const error = new Error(`timed out after ${timeoutMs} ms`);
-        controller.abort(error);
-        reject(error);
-      }, timeoutMs);
-    });
-    const fetched = (async () => {
-      const response = await fetchImpl(url, { signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    })();
-    return Promise.race([fetched, timedOut]).finally(() => clearTimeout(timer));
-  };
-
-  return (url) => {
-    const cached = cache.get(url);
-    if (cached) return cached;
-    const pending = download(url);
-    cache.set(url, pending);
-    pending.catch(() => {
-      if (cache.get(url) === pending) cache.delete(url);
-    });
-    return pending;
-  };
 };

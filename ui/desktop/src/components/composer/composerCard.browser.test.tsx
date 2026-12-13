@@ -187,7 +187,7 @@ function Card({
         >
           {!decision && (
             <span className="br-composer-row__slot">
-              <ComposerPlusMenu sessionId={id} onAttachFiles={() => {}} onInsertTrigger={() => {}} />
+              <ComposerPlusMenu sessionId={id} onAttachFiles={() => {}} onQuoteFile={() => {}} onInsertTrigger={() => {}} />
             </span>
           )}
           <form className="br-composer-row__field">

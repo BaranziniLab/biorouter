@@ -44,6 +44,7 @@ export const COMPOSER_COPY = {
     /** The popover's segmented control. */
     segmentsLabel: 'Add or switch tools',
     attachFile: 'Attach files…',
+    quoteFile: 'Quote from a file…',
     mention: 'Mention',
     mentionHint: '@',
     commands: 'Commands',

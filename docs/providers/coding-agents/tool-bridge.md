@@ -624,8 +624,8 @@ lands, read `exec` and `apply_patch` cards on a Codex turn as child-executed.
 A BioRouter tool can return the same output twice, addressed to two readers: `developer__shell`
 returns one text block with `audience: ["assistant"]` and a second, reformatted one with
 `audience: ["user"]` and `priority: 0.0`; `text_editor view` returns the file to the assistant as an
-embedded resource and a numbered rendering to the user; an Auto Visualiser figure is a `ui://`
-resource for the user beside a one-line label for the assistant. Every provider formatter sends the
+embedded resource and a numbered rendering to the user; an A2UI view carries a `ui://`
+resource and a text summary. Every provider formatter sends the
 model only the blocks addressed to it (`providers::formats::audience::is_for_model`), and the GUI
 shows only the ones addressed to the user.
 

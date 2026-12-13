@@ -97,6 +97,7 @@ import {
   PreviewMoreMenu,
   PreviewSkeleton,
 } from './PreviewBar';
+import { ZoomablePreview } from './ZoomablePreview';
 import './preview-panel.css';
 import AnnotationOverlay, {
   ANNOTATION_MODIFIERS_HINT,
@@ -214,6 +215,8 @@ interface ArtifactViewerProps {
    * conversation that is not running.
    */
   sessionId?: string;
+  quoteScope?: string;
+  readOnly?: boolean;
   refreshRevision?: number;
   className?: string;
   style?: CSSProperties;
@@ -283,7 +286,10 @@ export function measurePreviewContentHeight(
     if (!frameReport || !frame.contentWindow || frameReport.source !== frame.contentWindow) {
       return undefined;
     }
-    const height = chrome + (frame.getBoundingClientRect().top - bodyRect.top) + frameReport.height;
+    // Panning the enlarged document must not change the sheet's intrinsic height.
+    const viewport = frame.closest('.br-preview-zoom') ?? frame;
+    const height =
+      chrome + (viewport.getBoundingClientRect().top - bodyRect.top) + frameReport.height;
     return Number.isFinite(height) && height > 0 ? Math.ceil(height) : null;
   }
   const marked = content.querySelector<HTMLElement>('[data-preview-intrinsic]');
@@ -526,11 +532,8 @@ function clampRenderErrorText(value: string) {
 }
 
 /**
- * The `reason` a figure's render error carries when a library it needs could
- * not be downloaded (the Auto Visualiser's `templates/_common.js`, fed by
- * `utils/artifactCdnAssets.ts`). The figure already tells the person to check
- * the connection and open it again; no edit to the figure can bring the library
- * back, so such an error never becomes a repair turn.
+ * A missing bundled library is a host failure. The figure already shows
+ * a recovery message, so do not start a repair turn for this error.
  */
 export const LIBRARY_UNAVAILABLE_REASON = 'library-unavailable';
 
@@ -623,6 +626,8 @@ export default function ArtifactViewer({
   onLiveBrowserShareChange,
   onFilePreviewRevisionChange,
   sessionId,
+  quoteScope,
+  readOnly = false,
   refreshRevision = 0,
   className,
   style,
@@ -764,24 +769,6 @@ export default function ArtifactViewer({
       (viewId && isBrowsingArtifact(tab.artifact) && liveTitles.get(viewId)) || tab.artifact.title
     );
   };
-  const quotedRevision =
-    preview.kind === 'file' && 'revision' in preview.preview ? preview.preview.revision : undefined;
-  const quotedSelection = useTextSelection(
-    previewBodyRef,
-    `${sessionId}:${isOpen}:${activeTab?.id ?? ''}:${preview.kind}:${previewSourceKey}:${quotedRevision ?? ''}`
-  );
-  const quoteSource = {
-    sessionId: sessionId ?? '',
-    title: activeArtifact?.title ?? 'Preview',
-    locator:
-      activeArtifact?.kind === 'file'
-        ? activeArtifact.path
-        : activeArtifact?.kind === 'externalUrl'
-          ? activeArtifact.url
-          : undefined,
-    revision: quotedRevision,
-  };
-
   /**
    * Turn a selected region into an attachment on the composer.
    *
@@ -1597,6 +1584,35 @@ export default function ArtifactViewer({
       ? preview
       : (previewCacheRef.current.get(refreshScope) ?? LOADING_PREVIEW);
 
+  const quotedRevision =
+    visiblePreview.kind === 'file' && 'revision' in visiblePreview.preview
+      ? visiblePreview.preview.revision
+      : undefined;
+  const quotedSelection = useTextSelection(
+    previewBodyRef,
+    JSON.stringify([
+      sessionId,
+      quoteScope,
+      isOpen,
+      activeTab?.id,
+      visiblePreview.kind,
+      activeSourceKey,
+      quotedRevision,
+    ])
+  );
+  const quoteSource = {
+    sessionId: sessionId ?? '',
+    scope: quoteScope,
+    title: activeArtifact?.title ?? 'Preview',
+    locator:
+      activeArtifact?.kind === 'file'
+        ? activeArtifact.path
+        : activeArtifact?.kind === 'externalUrl'
+          ? activeArtifact.url
+          : undefined,
+    revision: quotedRevision,
+  };
+
   /**
    * THE SWITCH (spec 3.8). Each source renders in its own layer, keyed by that
    * source, so a switch mounts the incoming tab and keeps the outgoing tab's DOM
@@ -1770,7 +1786,8 @@ export default function ArtifactViewer({
       ? PREVIEW_COPY.revealInFinder
       : PREVIEW_COPY.showInFolder;
   const annotateUnavailable = annotateBrowserReason();
-  const canQuote = Boolean(sessionId) && hasSelectedText(quotedSelection);
+  const quoteReadOnly = readOnly || !isOpen || folded || !(sessionId || quoteScope);
+  const canQuote = !quoteReadOnly && hasSelectedText(quotedSelection.text);
   const quoteSelectionToChat = () =>
     attachSelectedText(quoteSource, quotedSelection, previewBodyRef.current ?? undefined);
   // A menu of one is the control with a click in front of it. A figure, a report
@@ -2167,7 +2184,12 @@ export default function ArtifactViewer({
               }
             />
           )}
-          <QuotedTextSelection source={quoteSource} selection={sessionId ? quotedSelection : ''}>
+          <QuotedTextSelection
+            source={quoteSource}
+            sourceKey={activeSourceKey ?? undefined}
+            selection={quotedSelection}
+            readOnly={quoteReadOnly}
+          >
             <div
               id={previewContentId}
               data-testid="artifact-preview-content"
@@ -2377,27 +2399,28 @@ function ArtifactPreviewBody({
     return (
       <>
         <ArtifactKindMeta artifact={artifact} />
-        <iframe
-          name="biorouter-artifact-preview"
-          key={preview.html}
-          ref={trustedFrameRef}
-          aria-label={artifact.title}
-          // Inject the app theme so this preview matches the expanded/opened view,
-          // which loads with an explicit `?theme=`; a srcdoc iframe has no query.
-          srcDoc={injectArtifactBrowserCsp(
-            withPreviewSizeReporting(withHostTheme(preview.html, resolvedTheme))
-          )}
-          sandbox="allow-scripts allow-downloads"
-          // Held transparent until its document has painted, then faded in
-          // (preview-panel.css): the white page ground stays, but it never
-          // flashes over a dark panel before the figure is drawn.
-          data-loaded="false"
-          onLoad={markFrameLoaded}
-          className={cn(
-            'br-preview-frame h-full w-full bg-white',
-            isResizing && 'pointer-events-none'
-          )}
-        />
+        <ZoomablePreview key={preview.html}>
+          <iframe
+            name="biorouter-artifact-preview"
+            ref={trustedFrameRef}
+            aria-label={artifact.title}
+            // Inject the app theme so this preview matches the expanded/opened view,
+            // which loads with an explicit `?theme=`; a srcdoc iframe has no query.
+            srcDoc={injectArtifactBrowserCsp(
+              withPreviewSizeReporting(withHostTheme(preview.html, resolvedTheme))
+            )}
+            sandbox="allow-scripts allow-downloads"
+            // Held transparent until its document has painted, then faded in
+            // (preview-panel.css): the white page ground stays, but it never
+            // flashes over a dark panel before the figure is drawn.
+            data-loaded="false"
+            onLoad={markFrameLoaded}
+            className={cn(
+              'br-preview-frame h-full w-full bg-white',
+              isResizing && 'pointer-events-none'
+            )}
+          />
+        </ZoomablePreview>
       </>
     );
   }
@@ -3426,20 +3449,21 @@ function LocalHtmlPreview({
     [documentId, path, revision]
   );
   return (
-    <iframe
-      name="biorouter-artifact-preview"
-      key={documentId ?? html}
-      ref={register}
-      aria-label={title}
-      srcDoc={srcDoc}
-      // Keep the HTML isolated from the renderer and its preload.
-      sandbox="allow-scripts allow-downloads"
-      data-loaded="false"
-      onLoad={(event) => {
-        markRenderedHtmlLoaded(event.currentTarget);
-        markFrameLoaded(event);
-      }}
-      className="br-preview-frame h-full w-full bg-white"
-    />
+    <ZoomablePreview key={documentId ?? html}>
+      <iframe
+        name="biorouter-artifact-preview"
+        ref={register}
+        aria-label={title}
+        srcDoc={srcDoc}
+        // Keep the HTML isolated from the renderer and its preload.
+        sandbox="allow-scripts allow-downloads"
+        data-loaded="false"
+        onLoad={(event) => {
+          markRenderedHtmlLoaded(event.currentTarget);
+          markFrameLoaded(event);
+        }}
+        className="br-preview-frame h-full w-full bg-white"
+      />
+    </ZoomablePreview>
   );
 }

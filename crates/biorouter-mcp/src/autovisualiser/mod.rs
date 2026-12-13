@@ -1,13 +1,16 @@
-//! Auto Visualiser MCP server.
+//! Internal figure renderers for the Biorouter A2UI capability.
 //!
-//! Each tool turns structured data into a self-contained interactive HTML figure
-//! and returns it as a `ui://…` resource for inline rendering. All tools share
-//! the pipeline in [`common`]: validate → JSON-encode (safely) → inject into a
-//! template with the libraries it needs → return a `CallToolResult`.
+//! Reuse the original templates, input guards and sandboxed HTML resources for
+//! existing figure and dashboard calls. Only the public entry points attach a surface.
 
 mod common;
+mod legacy_dashboard;
 
-pub use common::inline_pinned_cdn_assets;
+pub use common::{html_from_result, inline_pinned_cdn_assets};
+
+/// Source compatibility for callers that still import the old router name.
+pub use crate::a2ui::tools::A2uiRouter as AutoVisualiserRouter;
+use crate::a2ui::tools::{attach_figure, A2uiRouter};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use common::{
@@ -16,15 +19,12 @@ use common::{
 };
 use indoc::formatdoc;
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{
-        CallToolResult, ErrorData, Implementation, ResourceContents, ServerCapabilities, ServerInfo,
-    },
-    tool, tool_handler, tool_router, ServerHandler,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ErrorData, ResourceContents},
+    tool, tool_router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 // ===========================================================================
 // Shared enums (lenient parsing: accept any case / surrounding whitespace).
@@ -265,7 +265,7 @@ pub struct MapMarker {
     /// Description text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Custom popup HTML
+    /// Custom popup text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<String>,
     /// Custom marker color
@@ -657,60 +657,15 @@ impl<'de> Deserialize<'de> for RenderMermaidParams {
 // Router
 // ===========================================================================
 
-/// An extension for automatic data visualization and UI generation
-#[derive(Clone)]
-pub struct AutoVisualiserRouter {
-    /// Advertised to the model: three tools.
-    tool_router: ToolRouter<Self>,
-    /// Not advertised. The 32 single-figure tools, kept for their schemas and
-    /// worked examples so `describe_figure` reads the real declaration.
-    figure_router: ToolRouter<Self>,
-    #[allow(dead_code)]
-    cache_dir: PathBuf,
-    instructions: String,
-}
-
-impl Default for AutoVisualiserRouter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for AutoVisualiserRouter {
-    fn get_info(&self) -> ServerInfo {
-        ServerInfo {
-            server_info: Implementation {
-                name: "biorouter-autovisualiser".to_string(),
-                version: env!("CARGO_PKG_VERSION").to_owned(),
-                title: None,
-                icons: None,
-                website_url: None,
-            },
-            capabilities: ServerCapabilities::builder().enable_tools().build(),
-            instructions: Some(self.instructions.clone()),
-            ..Default::default()
-        }
-    }
-}
-
 #[tool_router(router = tool_router)]
-impl AutoVisualiserRouter {
+impl A2uiRouter {
     pub fn new() -> Self {
-        // - macOS/Linux: ~/.cache/biorouter/autovisualiser/
-        // - Windows:     %LOCALAPPDATA%\UCSF\biorouter\cache\autovisualiser\
-        let cache_dir = crate::paths::platform_dirs()
-            .unwrap()
-            .cache
-            .join("autovisualiser");
-        let _ = std::fs::create_dir_all(&cache_dir);
-
         let instructions = formatdoc! {r#"
-            The Auto Visualiser capability provides tools for automatic data visualization.
-            Use these tools when you are presenting data to the user which could be complemented by a visual expression.
-            Choose the most appropriate chart type based on the data you have and can provide.
-            Match the data format to the chart type you have chosen. The user may request a specific
-            chart, or you can pick the most appropriate one and shape the data to fit it.
+            Prefer A2UI Express with the local biorouter:science:v1 catalog. Call
+            `describe_catalog` for components and `present_surface` with raw `express` source
+            for an interactive view of supplied data. Never include links, scripts, HTML, credentials or
+            permissions. Interactions can prepare a draft for a person to review.
+            Use the figure tools below for a standalone artifact or a combined report.
 
             ## Figure design
             Use a clean, minimal academic figure by default: neutral background, restrained
@@ -781,7 +736,7 @@ impl AutoVisualiserRouter {
             - **calendar_heatmap**: value-per-day calendar grid
 
             ## Diagrams (Mermaid)
-            - **mermaid**: any raw Mermaid syntax
+            - **mermaid**: offline Mermaid source without configuration, links or callbacks
             - **flowchart**: typed nodes/edges → flowchart
             - **gantt**: project/experiment timelines
             - **sequence**: sequence diagrams
@@ -792,7 +747,7 @@ impl AutoVisualiserRouter {
             - **class_diagram**: class/UML diagrams
 
             ## Geographic
-            - **map**: interactive map with location markers
+            - **map**: offline coordinates, generalized coastlines, and location markers
             - **choropleth**: value-shaded regions from GeoJSON
 
             ## Composite
@@ -801,20 +756,14 @@ impl AutoVisualiserRouter {
         "#};
 
         Self {
-            // ⚠ **Two routers, and the split is the whole consolidation.**
-            // `tool_router` is what the model SEES — `render_figure`,
-            // `describe_figure`, `render_dashboard`. `figure_router` holds the
-            // 32 single-figure tools with their real schemas and worked
-            // examples, so `describe_figure` can hand back the genuine
-            // declaration instead of a second copy that would drift. See the
-            // block above `figure_kinds!` in tools_dashboard.rs.
-            tool_router: Self::dashboard_router() + Self::entry_router(),
+            // Keep all 32 schemas available to `describe_figure` without
+            // spending a provider tool slot on each underlying renderer.
+            tool_router: Self::surface_router() + Self::dashboard_router() + Self::entry_router(),
             figure_router: Self::tool_router()
                 + Self::diagrams_router()
                 + Self::charts_router()
                 + Self::d3_router()
                 + Self::geo_router(),
-            cache_dir,
             instructions,
         }
     }
@@ -1087,7 +1036,7 @@ Example:
     /// show an interactive map visualization with location markers
     #[tool(
         name = "render_map",
-        description = r#"show an interactive map visualization with location markers using Leaflet.
+        description = r#"Show locations on an offline Leaflet map with coordinates and generalized coastlines. Popups are plain text.
 
 The data must contain:
 - markers: Array of objects with 'lat', 'lng', and optional properties
@@ -1145,7 +1094,8 @@ Example:
         description = r#"show a Mermaid diagram from raw Mermaid syntax
 
 Provide the Mermaid code as a string. Supports flowcharts, sequence diagrams, Gantt charts, etc.
-For structured input, prefer the typed tools (render_flowchart, render_gantt, render_sequence, ...).
+Use local, static diagrams without configuration, links, callbacks or image nodes.
+Prefer structured figure kinds such as flowchart, gantt or sequence.
 
 Example:
 graph TD;
@@ -1220,6 +1170,17 @@ Example:
                 trimmed.len()
             )));
         }
+        // Directives and YAML front matter can reconfigure the renderer.
+        // Exclude interactive directives and external assets before Mermaid
+        // parses them, including image nodes and user-supplied CSS URLs.
+        static ACTIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(
+                r"(?im)^\s*---\s*$|%%\s*\{|(?:^|;)\s*(?:click|link|links|href|callback)\s+|[,{]\s*img\s*:|@import\b|\burl\s*\(|!\[[^\]]*\]\(",
+            ).expect("diagram directive pattern")
+        });
+        if ACTIVE.is_match(trimmed) {
+            return Err(invalid("Use an offline Mermaid diagram without configuration, external assets, links or callbacks."));
+        }
         let code_json = js_data(&Value::String(trimmed.to_string()))?;
         render(
             "ui://mermaid/diagram",
@@ -1228,8 +1189,8 @@ Example:
             include_str!("templates/mermaid_template.html"),
             &[Asset::Mermaid],
             &[
+                ("{{TITLE}}", &html_escape(title).replace('{', "&#123;")),
                 ("{{MERMAID_CODE}}", &code_json),
-                ("{{TITLE}}", &html_escape(title)),
             ],
         )
     }

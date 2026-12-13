@@ -144,7 +144,7 @@ function ChatCard() {
       <div id="chat-card" className={composerCardClassName({ isDraggingOver: false })}>
         <div id="chat-row" className="br-composer-row">
           <span className="br-composer-row__slot">
-            <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onInsertTrigger={() => {}} />
+            <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onQuoteFile={() => {}} onInsertTrigger={() => {}} />
           </span>
           <form className="br-composer-row__field">
             <textarea

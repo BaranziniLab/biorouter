@@ -182,8 +182,20 @@ class RustSourceParity(unittest.TestCase):
 
     def test_the_invisible_ranges_are_the_rust_ranges(self):
         source = UNTRUSTED_TEXT_RS.read_text(encoding="utf-8")
-        ranges = rust_char_ranges(source, "is_invisible_formatting") + rust_char_ranges(source, "is_in_unicode_tag_range")
-        self.assertGreaterEqual(len(ranges), 6, ranges)
+        # Count delegated ranges only while both predicates are part of the
+        # label check. Reading a helper after its call was removed would mask drift.
+        predicate = rust_fn_body(source, "is_invisible_formatting")
+        self.assertRegex(
+            predicate,
+            r"\{\s*is_bidi_control\(ch\)\s*\|\|\s*matches!\(\s*ch,[^)]+\)"
+            r"\s*\|\|\s*is_in_unicode_tag_range\(ch\)\s*$",
+        )
+        ranges = (
+            rust_char_ranges(source, "is_bidi_control")
+            + rust_char_ranges(source, "is_invisible_formatting")
+            + rust_char_ranges(source, "is_in_unicode_tag_range")
+        )
+        self.assertGreaterEqual(len(ranges), 10, ranges)
         def in_rust(code: int) -> bool:
             return any(low <= code <= high for low, high in ranges)
         for code in range(0x110000):

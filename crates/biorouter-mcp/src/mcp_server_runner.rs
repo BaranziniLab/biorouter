@@ -6,7 +6,7 @@ use rmcp::{transport::stdio, ServiceExt};
 /// The built-in servers `biorouter mcp <SERVER>` runs as a subprocess.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum McpCommand {
-    AutoVisualiser,
+    A2ui,
     ComputerController,
     WebDocuments,
     Developer,
@@ -20,6 +20,9 @@ impl FromStr for McpCommand {
     /// with the names that work (W1-13), where it said only "Invalid command".
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         let wanted = s.to_lowercase().replace(' ', "");
+        if matches!(wanted.as_str(), "autovisualiser" | "autovisualizer") {
+            return Ok(Self::A2ui);
+        }
         Self::ALL
             .into_iter()
             .find(|server| server.name() == wanted)
@@ -36,7 +39,7 @@ impl McpCommand {
     /// Every server, in the order `biorouter mcp --help` lists them: the one list the parser,
     /// its refusal and the help all read.
     pub const ALL: [McpCommand; 5] = [
-        McpCommand::AutoVisualiser,
+        McpCommand::A2ui,
         McpCommand::ComputerController,
         McpCommand::WebDocuments,
         McpCommand::Developer,
@@ -50,7 +53,7 @@ impl McpCommand {
 
     pub fn name(&self) -> &'static str {
         match self {
-            McpCommand::AutoVisualiser => "autovisualiser",
+            McpCommand::A2ui => "a2ui",
             McpCommand::ComputerController => "computercontroller",
             McpCommand::WebDocuments => "webdocuments",
             McpCommand::Developer => "developer",
@@ -87,7 +90,7 @@ mod tests {
     fn an_unknown_name_lists_the_five_servers() {
         assert_eq!(
             McpCommand::from_str("nosuch").unwrap_err(),
-            "Unknown server 'nosuch'. Choose one of: autovisualiser, computercontroller, \
+            "Unknown server 'nosuch'. Choose one of: a2ui, computercontroller, \
              webdocuments, developer, memory."
         );
     }
@@ -95,6 +98,9 @@ mod tests {
     /// Every server parses back from the name it is listed by.
     #[test]
     fn every_listed_name_parses_back_to_its_server() {
+        for alias in ["autovisualiser", "Auto Visualizer", "A2UI"] {
+            assert_eq!(McpCommand::from_str(alias), Ok(McpCommand::A2ui));
+        }
         for server in McpCommand::ALL {
             assert_eq!(McpCommand::from_str(server.name()), Ok(server));
         }

@@ -160,7 +160,7 @@ function App() {
         />
       </Spot>
       <Spot style={{ left: 520, bottom: 64 }}>
-        <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onInsertTrigger={() => {}} />
+        <ComposerPlusMenu sessionId="chat-1" onAttachFiles={() => {}} onQuoteFile={() => {}} onInsertTrigger={() => {}} />
       </Spot>
       <Spot style={{ left: 700, top: 200 }}>
         <RowActions

@@ -14914,7 +14914,7 @@ pub(crate) mod tests {
     async fn set_tools_refuses_a_built_in_capability_with_the_extension_managers_sentence() {
         crate::workspace_services::set_for_tests(None);
         let c = client();
-        let (target, agent) = live_target(&c, "f4-builtin", &["autovisualiser"]).await;
+        let (target, agent) = live_target(&c, "f4-builtin", &["a2ui"]).await;
 
         let refused = call_as(
             &c,

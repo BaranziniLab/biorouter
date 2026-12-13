@@ -144,10 +144,6 @@ pub const UNREGISTERED_CONFIG_KEYS: &[(&str, &str)] = &[
     ("BIOROUTER_CREW_JOB_ID", LAUNCH),
     ("BIOROUTER_KNOWLEDGE_DIR", LAUNCH),
     ("BIOROUTER_SKILLS_DIR", LAUNCH),
-    (
-        "BIOROUTER_AUTOVIS_CDN",
-        "set by the desktop when it starts the server",
-    ),
     ("BIOROUTER_MCP_CLIENT_VERSION", LAUNCH),
     ("BIOROUTER_WORKER_STACK_SIZE", LAUNCH),
     ("BIOROUTER_BLOCKING_STARTUP", LAUNCH),

@@ -1,4 +1,7 @@
 import './tool-call.css';
+import { A2UIResource } from '../a2ui/Answer';
+import { reservedResource, selectToolSurface } from '../a2ui/toolResource';
+import type { Prompt } from '../a2ui/protocol';
 import {
   isCodeExecutionTool,
   operationFromToolResult,
@@ -141,6 +144,9 @@ type ToolResultWithMeta = {
 };
 
 interface ToolCallWithResponseProps {
+  /** Only a verified transcript pair may supply an A2UI resource. */
+  allowA2UI?: boolean;
+  onA2UIPrompt?: Prompt;
   sessionId?: string;
   isCancelledMessage: boolean;
   toolRequest: ToolRequestMessageContent;
@@ -351,7 +357,10 @@ function getToolResultContent(toolResult: unknown): Content[] {
       .filter((item): item is Content => {
         if (!recordOf(item)) return false;
         const annotations = (item as { annotations?: { audience?: string[] } }).annotations;
-        return !annotations?.audience || annotations.audience.includes('user');
+        return (
+          annotations?.audience == null ||
+          (Array.isArray(annotations.audience) && annotations.audience.includes('user'))
+        );
       })
       // Every surface that shows a person tool text reads it through here — the
       // markdown view, the resource JSON dump, the error banner, and the saved
@@ -484,7 +493,7 @@ function isBlankTextResult(content: Content): boolean {
 }
 
 function isEmbeddedResource(content: Content): content is EmbeddedResource {
-  return 'resource' in content && typeof (content as Record<string, unknown>).resource === 'object';
+  return 'resource' in content && !!content.resource && typeof content.resource === 'object';
 }
 
 interface ToolCallRenderBoundaryProps {
@@ -591,7 +600,9 @@ export function exploreStepOf(
 }
 
 function ToolCallWithResponseContent({
+  allowA2UI = false,
   sessionId,
+  onA2UIPrompt,
   isCancelledMessage,
   toolRequest,
   toolResponse,
@@ -606,6 +617,25 @@ function ToolCallWithResponseContent({
   if (!toolCall) {
     return null;
   }
+
+  const resources = getToolResultContent(toolResponse?.toolResult).filter(isEmbeddedResource);
+  const providerExecution = providerExecutionOf(toolRequest, toolResponse);
+  const surface =
+    allowA2UI &&
+    toolResponse &&
+    typeof toolRequest.id === 'string' &&
+    toolRequest.id.trim() &&
+    typeof toolCall.name === 'string' &&
+    toolRequest.id === toolResponse.id &&
+    [toolRequest.toolCall, toolResponse.toolResult].every((part) => {
+      const value = recordOf(part);
+      return value && (!('status' in value) || value.status === 'success');
+    }) &&
+    !isCancelledMessage &&
+    providerExecution !== 'child' &&
+    !getToolResultError(toolResponse.toolResult)
+      ? selectToolSurface(toolCall.name, resources)
+      : null;
 
   const writtenFiles = fileArtifactPathsFromSuccessfulToolCall(
     toolCall.name,
@@ -628,7 +658,7 @@ function ToolCallWithResponseContent({
             toolRequestId: toolRequest.id,
             toolCall,
             toolResponse,
-            providerExecution: providerExecutionOf(toolRequest, toolResponse),
+            providerExecution,
             notifications,
             isStreamingMessage,
             turnActive,
@@ -659,25 +689,42 @@ function ToolCallWithResponseContent({
           </div>
         );
       })}
-      {/* MCP UI resources and file-backed resource payloads have preview cards in chat. */}
-      {toolResponse?.toolResult &&
-        getToolResultContent(toolResponse.toolResult).map((content, index) => {
-          const resourceContent = isEmbeddedResource(content)
-            ? { ...content, type: 'resource' as const }
-            : null;
-          if (
-            resourceContent &&
-            (/^file:/i.test(resourceContent.resource.uri) || isUIResource(resourceContent))
-          ) {
-            return (
-              <div key={index} className="mt-2">
-                <MCPUIResourceRenderer content={resourceContent} onOpenArtifact={onOpenArtifact} />
-              </div>
-            );
-          } else {
-            return null;
-          }
-        })}
+      {surface && (
+        <div className="mt-2">
+          <A2UIResource
+            key={JSON.stringify([sessionId, toolRequest.id, surface.uri])}
+            source={surface.source}
+            onPrompt={liveChat ? onA2UIPrompt : undefined}
+            figureRequest={
+              liveChat && surface.figure
+                ? {
+                    surfaceUri: surface.uri,
+                    artifactUri: surface.figure.resource.uri,
+                    args: toolCall.arguments,
+                  }
+                : undefined
+            }
+            figure={
+              surface.figure ? (
+                <MCPUIResourceRenderer
+                  content={{ ...surface.figure, type: 'resource' }}
+                  onOpenArtifact={onOpenArtifact}
+                />
+              ) : undefined
+            }
+          />
+        </div>
+      )}
+      {resources.map((content, index) => {
+        if (content === surface?.figure || reservedResource(content.resource)) return null;
+        const resourceContent = { ...content, type: 'resource' as const };
+        if (!/^file:/i.test(content.resource.uri) && !isUIResource(resourceContent)) return null;
+        return (
+          <div key={index} className="mt-2">
+            <MCPUIResourceRenderer content={resourceContent} onOpenArtifact={onOpenArtifact} />
+          </div>
+        );
+      })}
     </>
   );
 }
@@ -1738,9 +1785,11 @@ const figureName = (identifier: string): string => {
   return FIGURE_NAMES[kind] ?? toolNamePhrase(kind);
 };
 
-/** An Auto Visualiser call as the figure it draws, or null for one this does not know. */
+/** Preserve historical figure names when replaying earlier tool calls. */
 const summarizeFigureCall = (toolName: string, args: Record<string, unknown>): string | null => {
   const kind = typeof args.kind === 'string' && args.kind.trim() ? args.kind.trim() : null;
+  if (toolName === 'present_surface') return FIGURE_COPY.present;
+  if (toolName === 'describe_catalog') return FIGURE_COPY.catalog;
   if (toolName === 'render_figure') {
     return kind ? FIGURE_COPY.render(figureName(kind)) : FIGURE_COPY.renderAny;
   }
@@ -1873,7 +1922,7 @@ function describeToolCall(
   if (browserSummary) return browserSummary;
   if (toolName === 'browser_tabs') return summarizeBrowserTabs(args);
 
-  const figureSummary = toolCall.name.startsWith('autovisualiser__')
+  const figureSummary = /^(?:a2ui|autovisualiser|autovisualizer)__/.test(toolCall.name)
     ? summarizeFigureCall(toolName, args)
     : null;
   if (figureSummary) return figureSummary;
@@ -2334,6 +2383,7 @@ function ToolCallView({
   // was an "Output" label over nothing (V2-19); it says "No output" instead.
   const visibleResults = listedResults.filter((result) => {
     if (isBlankTextResult(result)) return false;
+    if (isEmbeddedResource(result) && reservedResource(result.resource)) return false;
     if (isSettingsRowItem(toolCall.name, result)) return false;
     if (
       toolCall.name !== 'dictionary__add_terms' ||

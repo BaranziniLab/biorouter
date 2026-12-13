@@ -15,6 +15,7 @@ compile_error!(
      from this build; do not relax this guard."
 );
 
+pub use biorouter_mcp::a2ui;
 pub mod action_required_manager;
 pub mod agents;
 pub mod browser_key;

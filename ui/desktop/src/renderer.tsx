@@ -14,6 +14,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { client } from './api/client.gen';
 import { daemonClientConfig } from './utils/daemonClient';
 import { wrapArtifactForBrowser } from './utils/artifactSecurity';
+import { prepareArtifactHtml } from './utils/offlineArtifact';
 // The marker written below and the helper every provider/model control reads
 // are one definition, so the surface cannot be stamped in a spelling nothing
 // detects. `utils/surface.ts` imports nothing and touches only `document`, so
@@ -539,10 +540,13 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
       openDirectoryInExplorer: async () => {},
       openArtifactInBrowser: async (payload: { html: string } | string) => {
         const html = typeof payload === 'string' ? payload : payload.html;
-        const blob = new Blob([wrapArtifactForBrowser(html)], { type: 'text/html' });
+        const prepared = await prepareArtifactHtml(html);
+        const blob = new Blob([wrapArtifactForBrowser(prepared)], { type: 'text/html' });
         window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
       },
-      prepareArtifactHtml: async ({ html }: { html: string }) => ({ html }),
+      prepareArtifactHtml: async ({ html }: { html: string }) => ({
+        html: await prepareArtifactHtml(html),
+      }),
       recordWorkflowHash: async () => {},
       hasAcceptedWorkflowBefore: async () => false,
       openBrxtFilePicker: async () =>

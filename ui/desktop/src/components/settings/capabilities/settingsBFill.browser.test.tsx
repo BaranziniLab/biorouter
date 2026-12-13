@@ -39,9 +39,9 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
   {
     filter: /\/ConfigContext$/,
     contents: `
-      const names = ['developer','computercontroller','webdocuments','autovisualiser','code_execution',
+      const names = ['developer','computercontroller','webdocuments','a2ui','code_execution',
         'extensionmanager','skills','todo','memory','knowledge','agent_drafter','chatrecall','workspace'];
-      const extensionsList = names.map((name) => ({ type: 'platform', name, description: name, enabled: true }));
+      const extensionsList = names.map((name) => ({ type: name === 'a2ui' ? 'builtin' : 'platform', name, description: name, enabled: true }));
       const config = {
         BIOROUTER_MODE: 'smart_approve',
         BIOROUTER_MAX_TURNS: 100,

@@ -1,3 +1,4 @@
+import { isA2uiName } from '../../../utils/a2uiName';
 import builtInExtensionsData from '../../../built-in-extensions.json';
 import { FALLBACK_REGISTRY, marketplaceEntryFor, type BaamRegistry } from '../../baam/registry';
 
@@ -71,7 +72,7 @@ function squash(name: string): string {
 
 /** The bundled capability a key names, by its id or by its name, or `null`. */
 function builtInNameFor(key: string): string | null {
-  const wanted = squash(key);
+  const wanted = isA2uiName(key) ? 'a2ui' : squash(key);
   const match = builtInExtensionsData.find(
     (entry) => squash(entry.id) === wanted || squash(entry.name) === wanted
   );

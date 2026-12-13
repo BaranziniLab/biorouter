@@ -183,7 +183,7 @@ The `extensions` field allows you to specify which Model Context Protocol (MCP) 
 #### Extension types
 
 - **`stdio`**: Standard I/O client with command and arguments
-- **`builtin`**: Built-in extension that is part of the bundled Biorouter MCP server. Its `name` must be one of `agent_drafter`, `autovisualiser`, `computercontroller`, `developer`, `knowledge`, `memory` or `webdocuments`, exactly. Any other name is refused when the workflow is validated, imported or run, with the known names: "The workflow names a built-in extension `nosuch` that Biorouter does not have. Built-in extensions: agent_drafter, autovisualiser, computercontroller, developer, knowledge, memory, webdocuments." Before, such an entry was accepted and then skipped at run time, which left an unexplained "failed to load" notice in every chat the workflow ran in
+- **`builtin`** selects a bundled Biorouter MCP server. Use `a2ui`, `agent_drafter`, `computercontroller`, `developer`, `knowledge`, `memory` or `webdocuments`. Older workflows can use `autovisualiser` or `autovisualizer` for `a2ui`. Validation, import and execution reject unknown names and report the supported ones.
 - **`platform`**: Platform extensions that run in the agent process, such as `workspace`, `todo` and `decisions`. One written as `type: builtin` is refused with how to write it: "`workspace` is a platform capability: write it as `type: platform`, `name: workspace`."
 - **`streamable_http`**: Streamable HTTP client with URI endpoint
 - **`frontend`**: Frontend-provided tools called through the frontend

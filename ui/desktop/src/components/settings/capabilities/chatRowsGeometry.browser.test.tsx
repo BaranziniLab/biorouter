@@ -98,10 +98,10 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
   {
     filter: /\/ConfigContext$/,
     contents: `
-      const names = ['developer','computercontroller','webdocuments','autovisualiser','code_execution',
+      const names = ['developer','computercontroller','webdocuments','a2ui','code_execution',
         'extensionmanager','skills','todo','memory','knowledge','agent_drafter','chatrecall','workspace',
         'models', 'settings', 'browser'];
-      const extensionsList = names.map((name) => ({ type: 'platform', name, description: name, enabled: true }));
+      const extensionsList = names.map((name) => ({ type: name === 'a2ui' ? 'builtin' : 'platform', name, description: name, enabled: true }));
       export const useConfig = () => ({ extensionsList, addExtension: async () => {}, getExtensions: async () => [], config: {}, upsert: async () => {} });
     `,
   },

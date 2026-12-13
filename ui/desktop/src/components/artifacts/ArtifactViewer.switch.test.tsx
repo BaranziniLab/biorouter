@@ -6,6 +6,7 @@ import { AppTooltipLayer } from '../ui/AppTooltipLayer';
 import ArtifactViewer from './ArtifactViewer';
 import type { ArtifactFilePreview, ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
+import { onQuotedText } from '../../utils/quotedText';
 
 /**
  * What a tab switch looks like from the bar and from the strip (spec 3.8):
@@ -197,7 +198,51 @@ describe('ArtifactViewer: the tab strip and the header menu', () => {
     expect(screen.getByRole('tab', { name: 'chart-a.html' })).toHaveAccessibleName('chart-a.html');
   });
 
-  it('offers Quote selection in the More actions menu only while text is selected', async () => {
+  it('offers Ask about it for an active preview before the first chat message', async () => {
+    const receive = vi.fn();
+    const off = onQuotedText(null, receive, () => null, 'draft-tab');
+    try {
+      render(
+        <ThemeProvider>
+          <ArtifactViewer
+            artifact={file('notes.txt')}
+            quoteScope="draft-tab"
+            onClose={vi.fn()}
+            onOpenArtifact={vi.fn()}
+          />
+        </ThemeProvider>
+      );
+      const text = await screen.findByText('Preview of notes.txt', { exact: false });
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      fireEvent(document, new Event('selectionchange'));
+      fireEvent.contextMenu(text);
+      const ask = await screen.findByRole('menuitem', { name: 'Ask about it' });
+      expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+        'Ask about it',
+        'Copy',
+      ]);
+      expect(receive).not.toHaveBeenCalled();
+      fireEvent.click(ask);
+      expect(receive).toHaveBeenCalledWith({
+        source: expect.objectContaining({
+          sessionId: '',
+          scope: 'draft-tab',
+          title: 'notes.txt',
+          locator: '/work/notes.txt',
+        }),
+        text: expect.stringContaining('Preview of notes.txt'),
+      });
+    } finally {
+      off();
+      window.getSelection()?.removeAllRanges();
+    }
+  });
+
+  it('offers Ask about it in the More actions menu only while text is selected', async () => {
     const user = userEvent.setup();
     render(
       <ThemeProvider>

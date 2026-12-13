@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
+import { RuntimeButton } from '../../../a2ui/RuntimePrompt';
 import type { CrewStepRequest } from '../../../api';
-import { Button } from '../../ui/button';
 import { CopyField } from '../../ui/copy-field';
 import { Disclosure } from '../../ui/disclosure';
 import { InfoTip } from '../../ui/info-tip';
@@ -150,9 +150,15 @@ function UnknownHostKey({
         <>
           <div className="crew-onboard-row">
             <TerminalToggle open={terminal} onToggle={() => setTerminal((open) => !open)} />
-            <Button type="button" variant="ghost" size="sm" onClick={() => void notNow()}>
+            <RuntimeButton
+              action="dismiss"
+              type="button"
+              variant="ghost"
+              size="sm"
+              onPress={() => void notNow()}
+            >
               {crewHostKeyStepCopy.notNow}
-            </Button>
+            </RuntimeButton>
           </div>
         </>
       )}

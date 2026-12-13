@@ -1,0 +1,52 @@
+.br-plot-zoom {
+  min-width: 0;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  font-variant-numeric: tabular-nums;
+}
+
+.br-plot-toolbar,
+.br-plot-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.br-plot-toolbar {
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-bottom: 4px;
+}
+
+.br-plot-controls {
+  gap: 2px;
+}
+
+.br-plot-controls > button {
+  min-width: var(--control-sm);
+  padding-inline: 7px;
+}
+
+.br-plot-viewport {
+  max-height: 390px;
+  overflow: auto;
+  overflow-anchor: none;
+  border-radius: var(--shape-control);
+  outline-offset: -2px;
+}
+
+.br-plot-viewport:has(table) {
+  scroll-padding: calc(40px * var(--plot-scale)) 8px 8px 118px;
+}
+
+/* Keep sticky labels from covering the data at narrow widths and high magnification. */
+.br-plot-viewport .br-plot-stage tbody th span {
+  max-width: calc(108px / var(--plot-scale));
+}
+
+.br-plot-stage {
+  color: var(--text-default);
+  user-select: none;
+}

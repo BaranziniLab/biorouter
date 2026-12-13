@@ -5,11 +5,13 @@ import { uiCopy } from '../ui/copy';
 import { FixedExtensionEntry, useConfig } from '../ConfigContext';
 import {
   CAPABILITIES,
+  capabilityEntries,
+  capabilityEntryKey,
   isCapabilityExtension,
   yieldsToPersonsOwn,
   type CapabilityMeta,
 } from '../settings/capabilities/capabilities';
-import { nameToKey } from '../settings/extensions/utils';
+import { isA2uiName } from '../../utils/a2uiName';
 import { toastService } from '../../toasts';
 import { isBuiltInExtension } from '../settings/extensions/subcomponents/ExtensionList';
 import { extensionDisplayName } from '../settings/extensions/extensionDisplayName';
@@ -442,7 +444,7 @@ export function useExtensionPicker(
    *
    * 1. *What is counted* — user-installed extensions only. Shipped capabilities
    *    (every entry of `CAPABILITIES`: Developer, Biorouter Copilot, Web &
-   *    Documents, Auto Visualiser, Memory, Knowledge, Application Drafter, Todo, Chat
+   *    Documents, A2UI, Memory, Knowledge, Application Drafter, Todo, Chat
    *    Recall, Extension Manager, Code Execution, Skills, Workspace Control and
    *    Crew) are excluded; see the note inside. A chat whose only extensions
    *    are capabilities therefore reads `0`, and that is the number meaning
@@ -591,7 +593,7 @@ export function useExtensionPicker(
   /**
    * The built-in capabilities, each with this chat's state.
    *
-   * A row is on when the chat holds the capability, matched through `nameToKey`
+   * A row is on when the chat holds the capability, matched through `capabilityEntryKey`
    * (the daemon sends `Workspace`, the registry says `workspace`). Before the
    * chat's read lands, or after it failed, the configuration stands in, the
    * fallback `activeCount` and the daemon both use. A toggle goes through
@@ -606,8 +608,8 @@ export function useExtensionPicker(
    */
   const builtInRows = useMemo<BuiltInCapabilityRow[]>(() => {
     const hubOverrides = getExtensionOverrides();
-    const entries = new Map(allExtensions.map((ext) => [nameToKey(ext.name), ext]));
-    const held = new Set(sessionExtensions.map((ext) => nameToKey(ext.name)));
+    const entries = capabilityEntries(allExtensions);
+    const held = new Set(sessionExtensions.map(capabilityEntryKey));
     // A capability that gave its key up to the person's own extension has no row: theirs is
     // among their extensions, and a switch here would be that extension's.
     const offered = PER_CHAT_CAPABILITIES.filter(
@@ -663,6 +665,7 @@ export function useExtensionPicker(
       ({ capability }) =>
         capability.label.toLowerCase().includes(query) ||
         capability.key.toLowerCase().includes(query) ||
+        (capability.key === 'a2ui' && isA2uiName(query)) ||
         capability.description.toLowerCase().includes(query)
     );
   }, [builtInRows, searchQuery]);

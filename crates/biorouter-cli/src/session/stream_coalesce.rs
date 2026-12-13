@@ -40,6 +40,11 @@ fn is_pure_assistant_text(m: &Message) -> bool {
 /// the in-progress run continues (a single non-streaming message is buffered
 /// alone and flushed at end-of-stream either way).
 fn same_response(pending: &Message, next: &Message) -> bool {
+    if pending.is_user_visible() != next.is_user_visible()
+        || super::a2ui::assistant_prose(pending) != super::a2ui::assistant_prose(next)
+    {
+        return false;
+    }
     match (&pending.id, &next.id) {
         (Some(a), Some(b)) => a == b,
         _ => true,

@@ -1,3 +1,4 @@
+import type { AnswerEditor } from '../a2ui/composerDraft';
 import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
@@ -23,6 +24,7 @@ import { ComposerChips } from './composer/ComposerChips';
 import { composerCardClassName } from './composer/composerCard';
 import { mentionMenuAnchor } from './composer/mentionMenuPlacement';
 import { ComposerPlusMenu, type ComposerTrigger } from './composer/ComposerPlusMenu';
+import { QuoteFileInput } from './composer/QuoteFileInput';
 import { useFieldGrowth } from './composer/useFieldGrowth';
 import { useSendMotion } from './composer/useSendMotion';
 import { useConfig } from './ConfigContext';
@@ -93,6 +95,7 @@ import {
   EMPTY_COMPOSER_DRAFT,
   beginComposerSend,
   composerDraftVersion,
+  isComposerSending,
   giveBackToComposer,
   mergeComposerDraft,
   readComposerDraft,
@@ -427,6 +430,8 @@ interface ModelLimit {
 }
 
 interface ChatInputProps {
+  answerEditor?: React.Ref<AnswerEditor>;
+  quoteScope?: string;
   sessionIncarnation?: string;
   sessionId: string | null;
   /**
@@ -589,6 +594,8 @@ interface ChatInputProps {
 }
 
 export default function ChatInput({
+  answerEditor,
+  quoteScope: providedQuoteScope,
   sessionIncarnation,
   sessionId,
   sessionRowPrivacyTier,
@@ -1323,6 +1330,11 @@ export default function ChatInput({
   const [isInGlobalHistory, setIsInGlobalHistory] = useState(false);
   const [hasUserTyped, setHasUserTyped] = useState(() => Boolean(seedDraft?.text));
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const quoteFileInput = useRef<HTMLInputElement>(null);
+  const plusButton = useRef<HTMLButtonElement>(null);
+  // Home has no tab or session yet. Keep this route private to its mounted composer.
+  const homeQuoteScope = React.useId();
+  const quoteScope = providedQuoteScope ?? (sessionId ? undefined : 'home:' + homeQuoteScope);
   // The send motion: the sent text lifts from the field and Send's arrow answers
   // the press (`composer/useSendMotion.ts`).
   const sendMotion = useSendMotion();
@@ -1941,22 +1953,6 @@ export default function ChatInput({
       updateValue(next);
     },
     [updateValue]
-  );
-
-  useEffect(
-    () =>
-      onQuotedText(
-        sessionId,
-        (quote) => {
-          const current = splitComposerText(displayValueRef.current);
-          const next = joinComposerText(current.body, [...current.refs, quoteReference(quote)]);
-          displayValueRef.current = next;
-          setComposerText(next);
-          requestAnimationFrame(() => textAreaRef.current?.focus());
-        },
-        () => textAreaRef.current
-      ),
-    [sessionId, setComposerText]
   );
 
   /** Replace the body, keeping whatever references are attached. */
@@ -3311,6 +3307,155 @@ export default function ChatInput({
       visionMismatch ||
       dictationHoldsComposer);
 
+  useLayoutEffect(() => {
+    let focusFrame: number | undefined;
+    const unsubscribe = onQuotedText(
+      sessionId,
+      (quote) => {
+        const field = textAreaRef.current;
+        if (
+          !field?.isConnected ||
+          field.readOnly ||
+          field.disabled ||
+          submissionBlocked ||
+          decisionChat ||
+          dictationHoldsComposer ||
+          isComposing ||
+          privateDraftAsk ||
+          keyPasteWarning ||
+          chatState === ChatState.LoadingConversation ||
+          chatState === ChatState.RestartingAgent
+        ) {
+          throw new Error('Wait until this composer is ready before attaching selected text.');
+        }
+        const current = splitComposerText(displayValueRef.current);
+        const next = joinComposerText(current.body, [...current.refs, quoteReference(quote)]);
+        displayValueRef.current = next;
+        setHasUserTyped(true);
+        setComposerText(next);
+        if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+        focusFrame = requestAnimationFrame(() => {
+          if (
+            field.isConnected &&
+            field === textAreaRef.current &&
+            displayValueRef.current === next &&
+            !field.closest('[data-active-group="false"],[inert],[hidden]')
+          ) {
+            field.focus();
+          }
+        });
+      },
+      () => textAreaRef.current,
+      quoteScope
+    );
+    return () => {
+      unsubscribe();
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+    };
+  }, [
+    sessionId,
+    quoteScope,
+    setComposerText,
+    submissionBlocked,
+    decisionChat,
+    dictationHoldsComposer,
+    isComposing,
+    privateDraftAsk,
+    keyPasteWarning,
+    chatState,
+  ]);
+
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
+  React.useImperativeHandle(answerEditor, () => {
+    const writableField = () => {
+      const field = textAreaRef.current;
+      if (
+        !field?.isConnected ||
+        field.readOnly ||
+        field.disabled ||
+        field.closest('[data-active-group="false"],[inert],[hidden]') ||
+        privateDraftAsk ||
+        keyPasteWarning ||
+        submissionBlocked ||
+        dictationHoldsComposer ||
+        decisionChat ||
+        isComposing
+      )
+        return null;
+      return field;
+    };
+
+    // The inline editor reviews one message. It cannot authorize a draft,
+    // attachment, paused queue, command or pending private confirmation.
+    const canSubmitAlone = (expected: string) => {
+      const field = writableField();
+      return (
+        !!field &&
+        !noModelConfigured &&
+        chatState !== ChatState.LoadingConversation &&
+        chatState !== ChatState.RestartingAgent &&
+        displayValueRef.current === expected &&
+        displayValue === expected &&
+        field.value === expected &&
+        !pastedImagesRef.current.length &&
+        !localDroppedFilesRef.current.length &&
+        !parentDroppedFilesRef.current.length &&
+        !isPrivateDraft(dictationKey) &&
+        !queuedMessagesRef.current.length &&
+        !editingMessageIdRef.current &&
+        !queuePausedRef.current &&
+        !retryingQueuedOffersRef.current.size &&
+        !pendingQueuedOfferIdsRef.current.size &&
+        !(draftKey && !isLoading && isComposerSending(draftKey)) &&
+        !(isLoading && detectInterruption(expected)?.shouldInterrupt)
+      );
+    };
+    return {
+      sessionId,
+      sessionIncarnation,
+      canSubmitAlone,
+      requestSubmit(expected: string) {
+        const field = textAreaRef.current;
+        const button = sendButtonRef.current;
+        if (
+          !expected ||
+          !canSubmitAlone(expected) ||
+          !field?.form ||
+          !button?.isConnected ||
+          button.disabled ||
+          button.form !== field.form ||
+          typeof field.form.requestSubmit !== 'function'
+        )
+          return false;
+        field.form.requestSubmit(button);
+        return true;
+      },
+      append: (text: string) => {
+        const field = writableField();
+        if (!field) return false;
+        const { body, refs } = splitComposerText(displayValueRef.current);
+        // A follow-up must never supply arguments to a pending command.
+        if (/^\s*\/[^\s/]+(?:\s|$)/.test(body)) return false;
+        const prefix = body.length ? body + '\n\n' : '';
+        const next = joinComposerText(prefix + text, refs);
+        displayValueRef.current = next;
+        setHasUserTyped(true);
+        setComposerText(next);
+        field.focus();
+        requestAnimationFrame(() => {
+          if (
+            field === textAreaRef.current &&
+            document.activeElement === field &&
+            displayValueRef.current === next
+          ) {
+            field.setSelectionRange(prefix.length, prefix.length);
+          }
+        });
+        return true;
+      },
+    };
+  });
+
   // Queue management functions - no storage persistence, only in-memory
   const handleRemoveQueuedMessage = (messageId: string) => {
     if (continuationQueuedMessageIdRef.current === messageId) {
@@ -3555,6 +3700,7 @@ export default function ChatInput({
       <TooltipTrigger asChild>
         <span className="flex-shrink-0">
           <Button
+            ref={sendButtonRef}
             type="submit"
             // Its OWN composer's form, see `composerFormId`.
             form={composerFormId}
@@ -3781,8 +3927,18 @@ export default function ChatInput({
                 privacyTier={sessionPrivacyTier}
                 handOffKey={handOffKey}
                 onAttachFiles={attachPickedFiles}
+                triggerRef={plusButton}
+                onQuoteFile={() => quoteFileInput.current?.click()}
                 onInsertTrigger={insertTrigger}
                 onOpenDecisionMonitors={onOpenDecisionMonitors}
+              />
+              <QuoteFileInput
+                key={JSON.stringify([sessionId, sessionIncarnation, quoteScope, handOffKey])}
+                inputRef={quoteFileInput}
+                triggerRef={plusButton}
+                composerRef={textAreaRef}
+                sessionId={sessionId}
+                scope={quoteScope}
               />
             </span>
           )}

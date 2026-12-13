@@ -39,7 +39,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
-use rmcp::model::{ErrorCode, ErrorData, Role};
+use rmcp::model::{ErrorCode, ErrorData};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::AbortOnDropHandle;
@@ -332,13 +332,22 @@ async fn next_dictation_event(
 }
 
 /// Run the interactive session in the full-screen TUI.
-pub async fn run(session: &mut CliSession, initial_prompt: Option<String>) -> Result<()> {
+pub async fn run(
+    session: &mut CliSession,
+    initial_prompt: Option<String>,
+    history: bool,
+) -> Result<()> {
     let mut tui = Tui::new()?;
     let mut app = App::new(status_from_session(session));
     #[cfg(feature = "dictation")]
     prepare_dictation(session, &mut app).await;
     app.set_catalog(build_catalog(session).await);
     greeting_into(&mut app);
+    if history {
+        for message in session.messages.iter() {
+            subagents::render_message(&mut app, message, session.debug);
+        }
+    }
     push_startup_notices(&mut app).await;
     configure_newline_key(&mut app, crate::session::input::get_newline_key());
     #[cfg(feature = "dictation")]
@@ -1580,9 +1589,7 @@ fn on_turn_aborted(app: &mut App, code: &str, message: &str) -> Option<String> {
 /// A message that is a streamable assistant-text delta (text only, no tool
 /// calls / thinking / notifications).
 fn is_stream_text(m: &Message) -> bool {
-    m.role == Role::Assistant
-        && m.metadata.decision_id.is_none()
-        && m.metadata.decision_summary.is_none()
+    super::a2ui::assistant_prose(m)
         && !m.content.is_empty()
         && m.content
             .iter()
@@ -4528,6 +4535,57 @@ mod tests {
     }
 
     #[test]
+    fn a2ui_stream_and_restored_message_show_the_choices_but_mirror_the_source() {
+        let source = crate::session::a2ui::fixtures::fenced();
+        let mut app = App::new(StatusInfo::default());
+        for delta in source.as_bytes().chunks(3) {
+            app.stream_delta(Some("m".into()), std::str::from_utf8(delta).unwrap());
+            app.render_stream_if_dirty();
+            assert!(!app
+                .scrollback
+                .iter()
+                .any(|line| line.to_string().contains("createSurface")));
+        }
+        assert_eq!(app.stream_commit().as_deref(), Some(source.as_str()));
+        let shown = buffer_text(&mut app, 90, 24);
+        let mut restored = App::new(StatusInfo::default());
+        subagents::render_message(
+            &mut restored,
+            &Message::assistant().with_text(source),
+            false,
+        );
+        for text in [shown, buffer_text(&mut restored, 90, 24)] {
+            for expected in [
+                "Before",
+                "Which fruit?",
+                "Apple",
+                "Pear",
+                "Express result",
+                "After",
+            ] {
+                assert!(text.contains(expected), "{text}");
+            }
+            assert!(!text.contains("createSurface") && !text.contains("root = Text"));
+        }
+    }
+
+    #[test]
+    fn a2ui_tool_results_show_once_even_in_debug_and_broken_streams_stay_private() {
+        let mut app = App::new(StatusInfo::default());
+        app.stream_delta(Some("m".into()), "```a2ui\nprivate payload");
+        app.stream_commit();
+        let (request, response) = crate::session::a2ui::fixtures::tool_pair();
+        app.push_message(&crate::session::a2ui::fixtures::forged_pair(), true);
+        app.push_message(&request, true);
+        app.push_message(&response, true);
+        let text = buffer_text(&mut app, 90, 24);
+        assert_eq!(text.matches("Which fruit?").count(), 1, "{text}");
+        assert!(text.contains("Literal user text"));
+        assert!(text.contains("unavailable"));
+        assert!(!text.contains("createSurface") && !text.contains("private payload"));
+    }
+
+    #[test]
     fn streaming_preview_renders_then_commits() {
         let mut app = App::new(StatusInfo::default());
         app.stream_delta(Some("r1".into()), "Hello ");
@@ -5305,7 +5363,7 @@ mod tests {
         assert!(
             stored
                 .iter()
-                .any(|m| m.role == Role::User && m.as_concat_text() == prompt),
+                .any(|m| m.role == rmcp::model::Role::User && m.as_concat_text() == prompt),
             "the stored chat keeps the prompt: {stored:#?}"
         );
         assert_eq!(
@@ -6122,9 +6180,9 @@ mod tests {
         assert_eq!(item.label, "Biorouter Copilot");
         assert_eq!(item.insert, "/ext:BiorouterCopilot ");
         assert!(item.filter.contains("biorouter copilot"));
-        let american = extension_completion_item("autovisualiser", "Use this extension", true);
+        let american = extension_completion_item("a2ui", "Use this extension", true);
         assert!(american.filter.contains("autovisualizer"));
-        assert_eq!(american.insert, "/ext:autovisualiser ");
+        assert_eq!(american.insert, "/ext:a2ui ");
     }
 
     // ── decision models ─────────────────────────────────────────────────────

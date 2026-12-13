@@ -101,7 +101,7 @@ pub struct DashboardPanel {
     #[serde(default)]
     pub title: Option<String>,
     /// One or two sentences saying what the figure shows and what to look at.
-    /// Supports `**bold**`, `*italic*`, `` `code` `` and `[links](https://…)`.
+    /// Supports `**bold**`, `*italic*`, `` `code` ``. Citations stay plain text.
     #[serde(default)]
     pub caption: Option<String>,
     /// Longer methods / interpretation text, shown in a collapsed "Notes &
@@ -365,7 +365,7 @@ struct BuiltPanel {
 }
 
 #[tool_router(router = dashboard_router)]
-impl AutoVisualiserRouter {
+impl A2uiRouter {
     /// Render every panel, keeping failures local to their own panel.
     async fn build_panels(&self, panels: &[DashboardPanel]) -> Vec<BuiltPanel> {
         let mut built = Vec::with_capacity(panels.len());
@@ -636,17 +636,7 @@ Call this ONCE per report: the result contains the complete artifact for the sid
 
                 match built.html {
                     Some(html) => {
-                        // A report always inlines its libraries, even when
-                        // `BIOROUTER_AUTOVIS_CDN` is on — which the desktop app sets by
-                        // default. CDN mode only ever worked for a *standalone* figure,
-                        // because the Electron main process rewrites that figure's
-                        // `<script src=…>` back into an inline script before display: the
-                        // renderer's CSP is `script-src 'self' 'unsafe-inline'`, so a
-                        // remote script never loads. A report keeps its library tags
-                        // inside base64 asset/panel blobs, where that rewriter cannot
-                        // reach them, so a CDN report rendered blank figures with
-                        // "Chart is not defined". Inlining costs little: the shared store
-                        // holds each library exactly once, however many panels use it.
+                        // Share one local copy even across many panels.
                         for key in &built.assets {
                             if let Some(asset) = ASSET_ORDER.iter().find(|a| a.key() == key.as_str())
                             {
@@ -804,7 +794,12 @@ Call this ONCE per report: the result contains the complete artifact for the sid
                 }
             }
         }
-        Ok(result)
+        attach_figure(
+            result,
+            "dashboard",
+            Some(&p.title),
+            format!("{rendered} of {total_panels} figures created. {} failed.", failures.len()),
+        )
     }
 }
 
@@ -836,25 +831,19 @@ const ASSET_ORDER: [Asset; 5] = [
 /// in the chat agent's vocabulary would tell it to fix a call it never made,
 /// using two tools it does not have.
 ///
-/// Assets are always inlined, ignoring `BIOROUTER_AUTOVIS_CDN`: the document
-/// lands in a `srcdoc` iframe the Electron CDN→inline rewriter cannot reach, so a
-/// remote `<script src=…>` would be blocked by the renderer CSP and render blank
-/// — the same reasoning that makes a dashboard inline its libraries.
+/// Embed local libraries directly for the sandboxed srcdoc frame.
 pub async fn render_standalone_figure(tool: &str, args: Value) -> Result<String, String> {
-    let router = AutoVisualiserRouter::new();
+    let router = A2uiRouter::new();
     let name = normalize_tool_name(tool);
-    let result = common::with_inline_assets(async move {
-        if name == "render_dashboard" {
-            let params: RenderDashboardParams = serde_json::from_value(args)
-                .map_err(|e| invalid(format!("`render_dashboard` arguments are invalid: {e}")))?;
-            router.render_dashboard(Parameters(params)).await
-        } else {
-            router
-                .call_figure_tool(&name, args, FigureVocabulary::ToolName)
-                .await
-        }
-    })
-    .await
+    let result = if name == "render_dashboard" {
+        let params: RenderDashboardParams = serde_json::from_value(args)
+            .map_err(|e| format!("`render_dashboard` arguments are invalid: {e}"))?;
+        router.render_dashboard(Parameters(params)).await
+    } else {
+        router
+            .call_figure_tool(&name, args, FigureVocabulary::ToolName)
+            .await
+    }
     .map_err(|e| e.message.to_string())?;
     common::html_from_result(&result).map_err(|e| e.message.to_string())
 }
@@ -1065,6 +1054,49 @@ fn figure_arguments(data: Value) -> Value {
     json!({ "data": data })
 }
 
+// Keep the fallback independent of the HTML template. A typed diagram and raw
+// Mermaid share that template, but they must retain distinct catalog identities.
+fn figure_summary(kind: FigureKind, data: &Value) -> String {
+    use FigureKind::*;
+    let fields: &[&str] = match kind {
+        Chart | Radar | Bubble | Area => &["datasets", "labels"],
+        Volcano | Manhattan => &["points"],
+        Histogram | CalendarHeatmap => &["values"],
+        Forest => &["rows"],
+        Heatmap => &["yLabels", "xLabels"],
+        Boxplot | KaplanMeier => &["groups"],
+        Network | Sankey => &["nodes", "links"],
+        Flowchart => &["nodes", "edges"],
+        Map => &["markers"],
+        Wordcloud => &["words"],
+        Chord => &["labels"],
+        Sequence => &["participants", "messages"],
+        ErDiagram => &["entities", "relationships"],
+        ClassDiagram => &["classes", "relationships"],
+        StateDiagram => &["transitions"],
+        Timeline => &["periods"],
+        Gantt => &["sections"],
+        _ => &[],
+    };
+    let mut details = vec![format!("Interactive {} figure", kind.slug().replace('_', " "))];
+    for &field in fields {
+        if let Some(items) = data.get(field).and_then(Value::as_array) {
+            let noun = match (field, items.len()) {
+                ("entities", 1) => "entity",
+                ("classes", 1) => "class",
+                ("yLabels", 1) => "row",
+                ("xLabels", 1) => "column",
+                ("yLabels", _) => "rows",
+                ("xLabels", _) => "columns",
+                (_, 1) => field.trim_end_matches('s'),
+                _ => field,
+            };
+            details.push(format!("{} {noun}", items.len()));
+        }
+    }
+    details.join(" · ")
+}
+
 /// The name of the one figure tool the model is actually offered.
 const RENDER_FIGURE: &str = "render_figure";
 
@@ -1200,7 +1232,7 @@ fn missing_kind_error(vocab: FigureVocabulary) -> String {
 /// byte-for-byte the same however it is reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FigureVocabulary {
-    /// A chat agent with the Auto Visualiser extension. It sees exactly three
+    /// A chat agent with A2UI. It sees exactly three figure
     /// tools — `render_figure`, `describe_figure`, `render_dashboard` — so its
     /// figures are named by `kind`, and the per-kind tool names are back-compat
     /// it cannot look up.
@@ -1269,7 +1301,7 @@ fn unknown_figure_error(vocab: FigureVocabulary, name: &str) -> String {
         }
         // `ui_figure` really does take a tool name, so this half is unchanged.
         FigureVocabulary::ToolName => format!(
-            "Unknown visualization '{name}'. Use one of the Auto Visualiser render_* tool \
+            "Unknown visualization '{name}'. Use one of the A2UI render_* tool \
              names, e.g. render_volcano, render_heatmap, show_chart."
         ),
     }
@@ -1326,7 +1358,7 @@ pub struct DescribeFigureParams {
 }
 
 #[tool_router(router = entry_router)]
-impl AutoVisualiserRouter {
+impl A2uiRouter {
     /// The declared entry point for every single-figure visualization.
     //
     // ⚠ Keep this description SHORT. Azure/OpenAI cap
@@ -1336,7 +1368,7 @@ impl AutoVisualiserRouter {
     // `describe_figure`, which has no such budget because it is a RESULT.
     #[tool(
         name = "render_figure",
-        description = "Draw one interactive figure. Pick `kind` from the enum, and pass that kind's payload as `data`. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. The Auto Visualiser instructions in your system prompt list what each kind is for; call describe_figure with a kind to get its exact schema and a worked example. For an answer that needs more than one figure, call render_dashboard once instead of calling this repeatedly."
+        description = "Draw one interactive figure. Pick `kind` from the enum, and pass that kind's payload as `data`. Example: {\"kind\": \"chart\", \"data\": {\"type\": \"bar\", \"labels\": [\"a\", \"b\", \"c\"], \"datasets\": [{\"label\": \"Value\", \"data\": [1, 2, 3]}]}}. Call describe_figure with a kind for its exact schema and a worked example. For an answer that needs more than one figure, call render_dashboard once instead of calling this repeatedly."
     )]
     pub async fn render_figure(
         &self,
@@ -1345,13 +1377,21 @@ impl AutoVisualiserRouter {
         // Resolved here, so the dispatcher is entered as e.g. `render_volcano`
         // and the `render_figure` unwrap inside it is never reached from this
         // door. It is reached from the two doors whose `tool` is model-written.
+        let title = params
+            .data
+            .get("title")
+            .and_then(Value::as_str)
+            .map(|text| text.chars().take(160).collect::<String>());
+        let summary = figure_summary(params.kind, &params.data);
         let arguments = figure_arguments(params.data);
-        self.call_figure_tool(
-            params.kind.tool_name(),
-            arguments,
-            FigureVocabulary::RenderFigure,
-        )
-        .await
+        let result = self
+            .call_figure_tool(
+                params.kind.tool_name(),
+                arguments,
+                FigureVocabulary::RenderFigure,
+            )
+            .await?;
+        attach_figure(result, params.kind.slug(), title.as_deref(), summary)
     }
 
     /// The per-kind schema and worked example, read off the real tool.

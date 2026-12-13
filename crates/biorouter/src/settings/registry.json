@@ -1581,10 +1581,10 @@
       "ui": {"section": "capabilities"}
     },
     {
-      "id": "capabilities.autovisualiser",
+      "id": "capabilities.a2ui",
       "area": "capabilities",
-      "label": "Auto Visualiser",
-      "help": "Whether new chats start with Auto Visualiser. Open chats keep their own tools.",
+      "label": "A2UI",
+      "help": "Whether new chats start with A2UI. Open chats keep their own tools.",
       "words": [
         "charts",
         "no more charts",
@@ -1592,12 +1592,18 @@
         "plots",
         "visualiser",
         "visualizer",
+        "interactive answers",
+        "autovisualiser",
+        "autovisualizer",
+        "auto visualizer",
+        "turn off a2ui",
+        "turn on a2ui",
         "turn off auto visualiser",
         "turn on auto visualiser"
       ],
       "type": {"kind": "bool", "on": "On", "off": "Off"},
       "default": true,
-      "store": {"kind": "extension_default", "key": "autovisualiser"},
+      "store": {"kind": "extension_default", "key": "a2ui"},
       "scope": "machine",
       "effect": "new_chats",
       "class": "V",

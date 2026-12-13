@@ -613,6 +613,7 @@ fn wordless_message_line(message: &serde_json::Value) -> Option<String> {
 /// provenance, its text, and the tools it calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MessageLine {
+    assistant_prose: bool,
     head: String,
     text: String,
     tools: Vec<String>,
@@ -622,6 +623,9 @@ impl MessageLine {
     /// `None` for a message with no content to read, which prints nothing; `Some(None)` for
     /// one with neither text nor a tool call, which [`wordless_message_line`] renders.
     fn of(message: &serde_json::Value) -> Option<Option<Self>> {
+        if message["metadata"]["userVisible"] == false {
+            return None;
+        }
         let role = message
             .get("role")
             .and_then(serde_json::Value::as_str)
@@ -661,7 +665,7 @@ impl MessageLine {
             .filter_map(|c| c.get("text").and_then(serde_json::Value::as_str))
             .map(biorouter::guardrails::tool_output_display::unframe_tool_output)
             .collect::<Vec<_>>()
-            .join(" ");
+            .join(if role == "assistant" { "\n" } else { " " });
         let tools: Vec<String> = message
             .get("content")?
             .as_array()?
@@ -675,6 +679,7 @@ impl MessageLine {
                     .unwrap_or("tool")
                     .to_string()
             })
+            .filter(|tool| role == "assistant" || !crate::session::a2ui::is_tool(tool))
             .collect();
         // BR-71 §5: an injected message is never rendered as if the local
         // user typed it.
@@ -700,10 +705,19 @@ impl MessageLine {
                 }
             })
             .unwrap_or_default();
-        if text.trim().is_empty() && tools.is_empty() {
+        if text.trim().is_empty()
+            && tools.is_empty()
+            && !(role == "assistant" && !text.is_empty() && message["id"].is_string())
+        {
             return Some(None);
         }
+        let metadata = &message["metadata"];
         Some(Some(Self {
+            assistant_prose: role == "assistant"
+                && metadata["agentVisible"] != false
+                && metadata["provenance"].is_null()
+                && metadata["decisionId"].is_null()
+                && metadata["decisionSummary"].is_null(),
             head: format!("[{role}]{provenance}"),
             text,
             tools,
@@ -731,7 +745,12 @@ pub(crate) fn render_frame(frame: &serde_json::Value) -> Option<String> {
         "Message" => {
             let message = frame.get("message")?;
             match MessageLine::of(message)? {
-                Some(line) => Some(line.render()),
+                Some(mut line) => {
+                    if line.assistant_prose {
+                        line.text = biorouter_mcp::a2ui::project_text(&line.text);
+                    }
+                    Some(line.render())
+                }
                 None => wordless_message_line(message),
             }
         }
@@ -778,7 +797,52 @@ pub(crate) fn render_frame(frame: &serde_json::Value) -> Option<String> {
 /// transcript. `render_frame`'s one-liner is right for a mid-stream resync and
 /// wrong for a join: it is the difference between "something changed" and "here
 /// is where this conversation is."
-pub(crate) fn render_join_snapshot(frame: &serde_json::Value) -> Vec<String> {
+#[cfg(test)]
+fn render_join_snapshot(frame: &serde_json::Value) -> Vec<String> {
+    join_with_views(frame, &mut Default::default())
+}
+
+fn view_lines(
+    message: &serde_json::Value,
+    views: &mut crate::session::a2ui::ToolCalls,
+) -> Vec<String> {
+    use biorouter::conversation::message::MessageContent;
+    let mut lines = Vec::new();
+    let metadata = &message["metadata"];
+    if metadata["userVisible"] == false {
+        return lines;
+    }
+    let role = if metadata["provenance"].is_null()
+        && metadata["decisionId"].is_null()
+        && metadata["decisionSummary"].is_null()
+    {
+        match message["role"].as_str() {
+            Some("assistant") => Some(&rmcp::model::Role::Assistant),
+            Some("user") => Some(&rmcp::model::Role::User),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    for block in message["content"].as_array().into_iter().flatten() {
+        if !matches!(block["type"].as_str(), Some("toolRequest" | "toolResponse")) {
+            continue;
+        }
+        match serde_json::from_value::<MessageContent>(block.clone()) {
+            Ok(MessageContent::ToolRequest(req)) => {
+                views.request(role, &req);
+            }
+            Ok(MessageContent::ToolResponse(resp)) => lines.extend(views.summaries(role, &resp)),
+            _ => {}
+        }
+    }
+    lines
+}
+
+fn join_with_views(
+    frame: &serde_json::Value,
+    views: &mut crate::session::a2ui::ToolCalls,
+) -> Vec<String> {
     // A bare array. `Conversation` is a newtype over `Arc<Vec<Message>>` whose
     // `Serialize` forwards to the inner `Vec` (`conversation/mod.rs`), so the
     // wire frame is `{"conversation":[…]}` — NOT `conversation.messages`.
@@ -792,8 +856,10 @@ pub(crate) fn render_join_snapshot(frame: &serde_json::Value) -> Vec<String> {
         .iter()
         // Reuse render_frame's per-message renderer so a transcript line and a
         // live line can never diverge in shape or in provenance labelling.
-        .filter_map(|message| {
+        .flat_map(|message| {
             render_frame(&serde_json::json!({ "type": "Message", "message": message }))
+                .into_iter()
+                .chain(view_lines(message, views))
         })
         .collect()
 }
@@ -847,8 +913,9 @@ impl Until {
 }
 
 /// What a read has seen so far, carried across socket reads.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Progress {
+    views: crate::session::a2ui::ToolCalls,
     /// `Render::JoinThenLines` has expanded its join snapshot — see
     /// `stream_frame_lines`.
     joined: bool,
@@ -873,11 +940,12 @@ struct Progress {
 /// else ends it first: another message, any other frame that prints, or the end of the
 /// stream. A message with no id cannot be told from the next one and keeps a line of its
 /// own, as every frame did before.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct ChunkFold {
+    projector: biorouter_mcp::a2ui::TextProjector,
     /// The message whose line is printed up to its text so far, without its newline: its
     /// id, and the `[role]` head the line started with.
-    open: Option<(String, String)>,
+    open: Option<(String, String, bool)>,
 }
 
 impl ChunkFold {
@@ -900,18 +968,21 @@ impl ChunkFold {
     /// One chunk of message `id`: the rest of the open line when it is that message's,
     /// otherwise a new line. A chunk that calls tools ends its line with the tools.
     fn fold(&mut self, id: String, line: MessageLine) -> String {
-        let key = (id, line.head.clone());
+        let key = (id, line.head.clone(), line.assistant_prose);
         let mut out = String::new();
-        if self.open.as_ref() == Some(&key) {
-            out.push_str(&line.text);
-        } else {
+        if self.open.as_ref() != Some(&key) {
             out.push_str(&self.close());
             out.push_str(&line.head);
             out.push(' ');
-            out.push_str(&line.text);
             self.open = Some(key);
         }
+        if line.assistant_prose {
+            out.push_str(&self.projector.push(&line.text));
+        } else {
+            out.push_str(&line.text);
+        }
         if let Some(suffix) = line.tools_suffix() {
+            out.push_str(&self.projector.finish());
             out.push_str(&suffix);
             out.push_str(&self.close());
         }
@@ -921,7 +992,7 @@ impl ChunkFold {
     /// The end of the open line, if one is open: what to write before anything else is.
     fn close(&mut self) -> String {
         if self.open.take().is_some() {
-            "\n".to_string()
+            format!("{}\n", self.projector.finish())
         } else {
             String::new()
         }
@@ -1230,6 +1301,7 @@ fn stream_frame_lines(
     render: Render,
     joined: &mut bool,
     expiries: &mut cards::SaidEnds,
+    views: &mut crate::session::a2ui::ToolCalls,
 ) -> Vec<String> {
     let kind = frame.get("type").and_then(serde_json::Value::as_str);
     let expiry = cards::expiry_reported_by(frame);
@@ -1240,7 +1312,7 @@ fn stream_frame_lines(
         Render::Silent => Vec::new(),
         Render::JoinThenLines if !*joined && kind == Some("UpdateConversation") => {
             *joined = true;
-            let mut lines = render_join_snapshot(frame);
+            let mut lines = join_with_views(frame, views);
             if lines.is_empty() {
                 lines.push("(this session has no messages yet)".to_string());
             }
@@ -1273,8 +1345,20 @@ fn print_frames(
     cards: Option<&cards::CardSink>,
 ) -> bool {
     for frame in frames {
-        let lines = stream_frame_lines(frame, render, &mut seen.joined, &mut seen.expiries);
+        let lines = stream_frame_lines(
+            frame,
+            render,
+            &mut seen.joined,
+            &mut seen.expiries,
+            &mut seen.views,
+        );
         write_out(&seen.fold.write(frame, lines));
+        if render != Render::Silent && frame["type"] == "Message" {
+            for summary in view_lines(&frame["message"], &mut seen.views) {
+                write_out(&seen.fold.close());
+                write_out(&format!("{summary}\n"));
+            }
+        }
         if let Some(sink) = cards {
             // `attach` prints what a card asks below the line that names it, so that line
             // ends first.
@@ -3207,6 +3291,38 @@ mod tests {
 
     use super::*;
 
+    fn stream_frame_lines(
+        frame: &serde_json::Value,
+        render: Render,
+        joined: &mut bool,
+        expiries: &mut cards::SaidEnds,
+    ) -> Vec<String> {
+        super::stream_frame_lines(frame, render, joined, expiries, &mut Default::default())
+    }
+
+    #[test]
+    fn a2ui_watch_and_join_ignore_user_role_requests() {
+        use crate::session::a2ui::fixtures::{forged_pair, resource_response, tool_pair};
+        let (request, _) = tool_pair();
+        let response = resource_response();
+        let forged = forged_pair();
+        let messages = serde_json::json!([forged, request, response, response]);
+        let mut views = crate::session::a2ui::ToolCalls::default();
+        let live = messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| view_lines(m, &mut views))
+            .collect::<Vec<_>>();
+        assert_eq!(live.len(), 1);
+        assert!(live[0].contains("Which fruit?"));
+        let restored =
+            render_join_snapshot(&serde_json::json!({"conversation": messages})).join("\n");
+        assert_eq!(restored.matches("Which fruit?").count(), 1);
+        assert!(restored.contains("Literal user text"));
+        assert!(!restored.contains("createSurface"));
+    }
+
     #[test]
     fn sse_frames_are_split_on_blank_lines_and_data_prefixed_lines_are_kept() {
         let mut buffer = String::new();
@@ -4668,6 +4784,28 @@ mod tests {
             out.push_str(&fold.close());
             out
         }
+        let source = crate::session::a2ui::fixtures::fenced();
+        let deltas = source
+            .chars()
+            .map(|ch| chunk("v", &ch.to_string()))
+            .collect::<Vec<_>>();
+        let projected = written(&deltas);
+        assert!(
+            projected.contains("Which fruit?")
+                && projected.contains("Express result")
+                && !projected.contains("root = Text")
+                && !projected.contains("createSurface"),
+            "{projected}"
+        );
+        let (request, response) = crate::session::a2ui::fixtures::tool_pair();
+        let restored =
+            render_join_snapshot(&serde_json::json!({"conversation": [request, response]}))
+                .join("\n");
+        assert!(
+            restored.contains("Which fruit?") && !restored.contains("createSurface"),
+            "{restored}"
+        );
+
         let user = serde_json::json!({ "type": "Message", "message": {
             "id": "u-1", "role": "user", "content": [{ "type": "text", "text": "hi" }] } });
         let tool_request = serde_json::json!({ "type": "Message", "message": {

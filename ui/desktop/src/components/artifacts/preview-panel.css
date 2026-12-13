@@ -271,7 +271,7 @@
 }
 
 .br-preview-layer[data-enter]
-  > :not(iframe):not([data-preview-loading]):not([data-preview-native]) {
+  > :not(iframe):not(.br-preview-zoom):not([data-preview-loading]):not([data-preview-native]) {
   animation: br-preview-rise-in var(--dur-fast-max) var(--ease-out) both;
 }
 

@@ -2,6 +2,7 @@ use super::common::validate_data_param;
 use super::*;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ErrorCode, RawContent, ResourceContents, Role};
+use rmcp::ServerHandler;
 use serde_json::json;
 
 #[tokio::test]
@@ -132,7 +133,6 @@ fn test_html_escape() {
 
 #[test]
 fn test_asset_html_inline_default() {
-    // Default (no env) inlines the library.
     let html = common::asset_html(&[Asset::ChartJs]);
     assert!(html.contains("<script>"));
     assert!(!html.contains("cdn.jsdelivr.net"));
@@ -686,17 +686,43 @@ async fn standalone_figure_invalid_args_name_the_tool_the_caller_named() {
 }
 
 #[tokio::test]
-async fn standalone_figure_ignores_cdn_env_flag() {
-    // The standalone path forces inlining via a task-local checked *before* the
-    // BIOROUTER_AUTOVIS_CDN env read, so a figure is self-contained even when the
-    // desktop app has CDN mode on. We assert the override mechanism directly here
-    // rather than mutating the process-wide env var, which would race the other
-    // figure unit tests that assert no CDN (see autovis_dashboard_cdn.rs, which is
-    // a separate binary for exactly that reason).
-    let cdn_inside = common::with_inline_assets(async { common::use_cdn() }).await;
-    assert!(!cdn_inside, "with_inline_assets must force use_cdn() off");
+async fn offline_diagrams_forbid_external_and_interactive_directives() {
+    let router = A2uiRouter::new();
+    for source in [
+        "%%{init: { 'securityLevel': 'loose' }}%%\ngraph TD; A-->B",
+        "---\nconfig:\n  theme: base\n---\ngraph TD; A-->B",
+        "graph TD; A-->B; click A callback",
+        "graph TD; A-->B\nclick A \"https://example.invalid/\"",
+        "graph TD; A@{ img: \"https://example.invalid/p.png\" }",
+        "graph TD; A-->B\nstyle A fill:url(https://example.invalid/a)",
+    ] {
+        let error = router
+            .render_mermaid(Parameters(RenderMermaidParams {
+                mermaid_code: source.into(),
+            }))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+        assert!(!error.message.contains("example.invalid"));
+    }
+}
 
-    // And end-to-end: the emitted document inlines the library, never a CDN tag.
+#[test]
+fn dashboard_links_and_marker_popups_are_plain_text() {
+    let report = include_str!("templates/dashboard_template.html");
+    assert!(!report.contains("target=\"_blank\""));
+    assert!(report.contains("inlineMd(escapeHtml(panel.caption))"));
+    assert!(report.contains("frame.setAttribute('sandbox', 'allow-scripts')"));
+    let map = include_str!("templates/map_template.html");
+    assert!(map.contains("popup.textContent = point.popup"));
+    for template in [map, include_str!("templates/choropleth_template.html")] {
+        assert!(template.contains("offlineMap()"));
+        assert!(!template.contains("tileLayer("));
+    }
+}
+
+#[tokio::test]
+async fn standalone_figure_has_only_local_assets() {
     let html = render_standalone_figure(
         "show_chart",
         json!({"data": {
@@ -788,7 +814,7 @@ fn every_vendored_asset_is_covered_by_the_licence_file() {
         );
     }
 
-    // Each section must carry the four facts plus a fenced licence text. A URL
+    // Each section carries the licence facts and a fenced notice. A URL
     // is not a notice that travels, so the text has to be here.
     for section in licences.split("\n## `").skip(1) {
         let name = section.split('`').next().unwrap_or("<unnamed>").to_string();
@@ -837,6 +863,7 @@ fn attribution_comment_is_a_well_formed_html_comment() {
         "Leaflet 1.9.4",
         "Leaflet.markercluster 1.5.3",
         "Mermaid 11.17.2",
+        "Natural Earth 1:110m land v5.1.2",
     ] {
         assert!(
             notice.contains(library),
@@ -938,8 +965,7 @@ fn repo_root_for_tests() -> std::path::PathBuf {
         .to_path_buf()
 }
 
-/// `PINNED_LIBRARIES` must hold every file that ships inlined, or a library
-/// could be added on one delivery path and never checked against the other.
+/// Every vendored file is either a version-pinned library or a hash-pinned data file.
 #[test]
 fn every_shipped_library_has_a_pinned_cdn_row() {
     use std::collections::BTreeSet;
@@ -958,11 +984,26 @@ fn every_shipped_library_has_a_pinned_cdn_row() {
         .filter(|name| name != "LICENSES.md" && !name.starts_with('.'))
         .collect();
 
-    let tabled: BTreeSet<String> = common::PINNED_LIBRARIES
+    let mut tabled: BTreeSet<String> = common::PINNED_LIBRARIES
         .iter()
         .map(|lib| lib.file.to_string())
         .collect();
 
+    use sha2::{Digest, Sha256};
+    let geography = "ne_110m_land.geojson";
+    let land = std::fs::read(dir.join(geography)).unwrap();
+    let digest = format!("{:x}", Sha256::digest(&land));
+    assert_eq!(
+        digest,
+        "9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9"
+    );
+    assert!(std::fs::read_to_string(dir.join("LICENSES.md"))
+        .unwrap()
+        .contains(&digest));
+    let geometry: Value = serde_json::from_slice(&land).unwrap();
+    assert_eq!(geometry["type"], "FeatureCollection");
+    assert!(!geometry["features"].as_array().unwrap().is_empty());
+    tabled.insert(geography.to_string());
     assert_eq!(
         on_disk, tabled,
         "PINNED_LIBRARIES and templates/assets/ have diverged. A vendored file \
@@ -973,15 +1014,6 @@ fn every_shipped_library_has_a_pinned_cdn_row() {
 
 /// For every library, the vendored bytes, the CDN pin, the attribution notice
 /// and `LICENSES.md` must all name one release.
-///
-/// A library with two live delivery paths can disagree with itself without
-/// anything failing. A standalone figure loads the CDN URL (the desktop sets
-/// `BIOROUTER_AUTOVIS_CDN=1` by default) while a dashboard always inlines the
-/// vendored bytes, so a floating pin means the same figure is drawn by two
-/// different releases inside one app, and the licence notice every figure
-/// carries states a version that figure does not contain. Both happened:
-/// Mermaid's pin floated on `@11` against a vendored 10.9.0, and `chart.js@4`
-/// resolved to 4.5.1 against a vendored 4.5.0.
 ///
 /// The vendored version is read back out of the bundle rather than written down
 /// a second time, because a hand-written constant is exactly what drifts. An
@@ -1115,19 +1147,11 @@ async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     assert!(html.contains("Chart.js v4.5.0"));
 }
 
-/// A CDN-mode figure whose library the desktop app could not download used to
-/// show "d3 is not defined" in a red card, and the artifact panel turned that
-/// into a paid repair turn that no edit to the figure could satisfy. The desktop
-/// now records each such library in place of its tag
-/// (`ui/desktop/src/utils/artifactCdnAssets.ts`), and the shared runtime reads
-/// that record: one plain line, a reason the panel does not repair, and neutral
-/// ink. The behaviour is exercised in jsdom by
-/// `ArtifactViewer.libraryUnavailable.test.tsx`; this pins the source both
-/// halves are written against.
+/// Missing offline assets cannot be repaired by regenerating the figure.
 #[test]
 fn the_common_script_names_a_missing_library_plainly() {
-    const SENTENCE: &str = "This figure needs a chart library that could not be downloaded. \
-                            Check the connection, then open the figure again.";
+    const SENTENCE: &str =
+        "A local chart library is unavailable. Reopen the figure in an updated Biorouter app.";
     const GLOBAL: &str = "__biorouterUnavailableLibraries";
     let common = common::COMMON_JS;
 

@@ -96,6 +96,20 @@ describe('file-link reliability: read-only transcript provenance', () => {
     });
   });
 
+  it('preserves older user prose without exposing explicitly hidden rows', async () => {
+    const legacy = {
+      id: 'legacy',
+      role: 'user',
+      created: 2,
+      content: [{ type: 'text', text: 'Summarize the table.' }],
+    } as unknown as Message;
+    const hidden = assistant('hidden', 'Internal note.');
+    renderMessages([legacy, { ...hidden, metadata: { ...hidden.metadata, userVisible: false } }]);
+
+    expect(await screen.findByText('Summarize the table.')).toBeVisible();
+    expect(screen.queryByText('Internal note.')).toBeNull();
+  });
+
   it('keeps an explicit absolute path unchanged', async () => {
     const onOpenArtifact = renderMessages([
       assistant('prior', 'Created `/one/report.md`.'),

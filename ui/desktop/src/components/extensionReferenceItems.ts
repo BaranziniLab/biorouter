@@ -11,6 +11,7 @@ export function extensionReferenceItems(activeExtensions: ExtensionConfig[]): Di
   const capabilities = CAPABILITIES.filter((item) => !yieldsToPersonsOwn(item, activeExtensions));
   const reservedNames = new Set([
     ...capabilities.flatMap((item) => [capabilityKey(item.key), capabilityKey(item.label)]),
+    'autovisualiser',
     'autovisualizer',
   ]);
   const items: DisplayItem[] = capabilities.map((capability) => ({
@@ -21,7 +22,7 @@ export function extensionReferenceItems(activeExtensions: ExtensionConfig[]): Di
     builtIn: true,
     searchTerms: [
       `ext:${capability.key}`,
-      ...(capability.key === 'autovisualiser' ? ['ext:autovisualizer'] : []),
+      ...(capability.key === 'a2ui' ? ['ext:autovisualiser', 'ext:autovisualizer'] : []),
     ],
   }));
   const seen = new Set<string>();

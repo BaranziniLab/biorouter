@@ -28,6 +28,14 @@ describe('sandbox preview selection reporting', () => {
         new MessageEvent('message', { source: frame.contentWindow, data: { ...data, length: 1 } })
       )
     ).toBeNull();
+    root.dataset.previewLayer = 'outgoing';
+    expect(
+      previewSelectionFromMessage(
+        root,
+        new MessageEvent('message', { source: frame.contentWindow, data })
+      )
+    ).toBeNull();
+    delete root.dataset.previewLayer;
     const oldWindow = frame.contentWindow;
     frame.remove();
     expect(

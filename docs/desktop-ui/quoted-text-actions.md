@@ -1,15 +1,23 @@
 # Quote selected text into a conversation
 
-> **What this is.** How a reader turns a selection in an agent response — or in a
-> document, code or HTML preview — into a removable, source-labelled quotation on
+> **What this is.** How a reader turns selected text in a chat message or a
+> document, code or HTML preview into a removable, source-labelled quotation on
 > that conversation's composer, and what the feature deliberately does not do.
 > **Status:** Current.
 > **Audience:** Anyone working on the composer, the preview panel or the quote
 > wire format.
 
-Select text in an agent response, then right-click and choose **Ask about it** or **Quote it**. Both actions attach a removable, source-labelled quotation to that conversation’s composer and focus the question field. Neither sends a message. Existing draft text, attachments, resource references and queued messages stay intact.
+Select text in your own message or an agent reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
 
-Word, Markdown, plain text, source-code and rendered HTML previews support the same flow. The quote button beside the preview capture controls attaches the current selection. HTML selections cross the existing sandbox through a bounded data-only message; attaching still requires an action in the host UI. Canvas-only PDFs and live external browser views do not currently expose text selection to this control.
+For a message you wrote, select the visible words between attachments or reference chips. Choose **Show more** to select text below the fold. You can ask while a reply is streaming. Read-only transcripts offer **Copy** alone.
+
+In a new or existing chat, choose **+ → Quote from a file…** to preview a UTF-8 `.txt`, `.md`, `.log`, `.csv` or `.tsv` file up to 1 MiB on this device. Select a passage, choose **Ask about it**, and review the removable quotation in the composer. The file stays local. Only the selected text and its source label join your message when you send it. For a sorted local table, the label identifies the sort by column number and direction so unselected column names stay private.
+
+In Markdown tables and CSV or TSV previews, select text within a single sorted table. **Ask about it** adds the sort column and direction to the quotation’s source label. **Copy** still copies only the selected text.
+
+You can also ask from a [plot or table](../extensions/built-in/auto-visualiser.md). Right-click a cell, point or caption, or press and hold it with a touch screen or pen. Choose **Ask about it** to review the selected value and relevant details such as the current sort order or zoom. Changing the view alone stays local. Edit the question, then choose **Add to draft** or **Send**. If a reply is still streaming, the composer can queue the question. If the composer already contains work or needs your attention, review the draft there before sending. Read-only copies offer **Copy** alone.
+
+Word, Markdown, plain text, source-code and rendered HTML previews support the same flow. Use **Ask about it** in the preview controls to attach the selection, even before the first message in that tab. HTML selections cross the existing sandbox through a bounded data-only message; attaching still requires an action in the host UI. Canvas-only PDFs and live external browser views do not currently expose text selection to this control.
 
 Quotes preserve the original selected text and source locator/revision when available. The composer accepts at most 16,000 UTF-16 code units per quotation and explains oversized selections instead of truncating them. Quotes remain editable as removable chips after tab-switch draft restoration and queue editing. Existing-chat drafts are owned by both tab and session, retained in renderer memory while that tab remains open, and discarded on close or reload; no unsent text is newly persisted to disk. In split layouts, the originating chat group determines the composer; ambiguous destinations fail visibly.
 

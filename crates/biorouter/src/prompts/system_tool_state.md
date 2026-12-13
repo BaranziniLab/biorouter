@@ -35,6 +35,16 @@ Resources can be accessed with `extensionmanager__list_resources` and `extension
 Resources can be accessed through the Extension Manager module tools `list_resources` and `read_resource`.
 {% endif %}
 {% endif %}
+{% if capability.name|lower in ["a2ui", "autovisualiser", "autovisualizer"] and "present_surface" in capability.available_tools and ("present_surface" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %}
+### Interactive answers
+Lead with the finding in plain text. When comparison, exploration or input helps, prefer one self-contained A2UI Express block in prose. Put each tag on its own line without Markdown fences. Use actual values, labels and units. Example shape only:
+<a2ui>
+root = DataFrameViewer(title="Available desks", columns=["Floor","Desks"], rows=[["North",4],["South",7]])
+</a2ui>
+Use local components and plain data only. Bind a choice to an initialized `$/choice`. A Button with a Text child and `Event("explore", {choice: $/choice})` only drafts a reply for review. Offer a text alternative. Omit hidden data, links, scripts, secrets and approval requests.
+{% if "describe_catalog" in capability.available_tools and ("describe_catalog" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %}Check `describe_catalog` for unfamiliar fields.
+{% endif %}Skip the block when a tool already supplies that view.
+{% endif %}
 {% if capability.instructions %}### Instructions
 {{capability.instructions}}{% endif %}
 {% else %}

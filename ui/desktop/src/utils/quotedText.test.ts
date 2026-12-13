@@ -63,6 +63,38 @@ describe('quoted source data', () => {
     const valid = '😀 /ext:computercontroller trailing';
     expect(findQuotes(quoteTag(quoteReference({ source, text: valid })))[0].value).toBe(valid);
   });
+  it('requires a specific tab before a session exists and refuses inactive or stale receivers', () => {
+    const receive = vi.fn();
+    const other = vi.fn();
+    const pane = document.createElement('section');
+    pane.dataset.chatGroupId = 'active';
+    const field = document.createElement('textarea');
+    pane.append(field);
+    const off = onQuotedText(null, receive, () => field, 'new-a');
+    const offOther = onQuotedText(null, other, () => null, 'new-b');
+    const offStale = onQuotedText(source.sessionId, other, () => field, 'old-incarnation');
+    const draft = { ...source, sessionId: '', scope: 'new-a' };
+    try {
+      expect(() => sendQuotedText({ source: { ...source, sessionId: '' }, text }, pane)).toThrow(
+        'Open this conversation'
+      );
+      expect(() =>
+        sendQuotedText({ source: { ...source, scope: 'new-incarnation' }, text }, pane)
+      ).toThrow('Open this conversation');
+      pane.dataset.activeGroup = 'false';
+      expect(() => sendQuotedText({ source: draft, text }, pane)).toThrow('Open this conversation');
+      pane.dataset.activeGroup = 'true';
+      sendQuotedText({ source: draft, text }, pane);
+      expect(receive).toHaveBeenCalledExactlyOnceWith({ source: draft, text });
+      expect(other).not.toHaveBeenCalled();
+      expect(quoteTag(quoteReference({ source: draft, text }))).not.toContain('new-a');
+    } finally {
+      off();
+      offOther();
+      offStale();
+    }
+  });
+
   it('delivers to the originating pane, never another same-session composer', () => {
     const left = document.createElement('section');
     const right = document.createElement('section');

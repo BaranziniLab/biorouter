@@ -14,7 +14,7 @@ activities:
   - Test extension discovery and management
   - Verify slash-command discovery, current resource names, and stale-command guidance
   - Validate native Biorouter Copilot, per-chat consent, isolation, and fixture-scoped desktop interaction
-  - Validate Auto Visualiser and JavaScript-executed artifact handoff
+  - Validate A2UI Express, offline figures, safe follow-up drafts, history and JavaScript-executed artifact handoff
   - Verify session-anchored file links and live updates without losing preview edits
   - Check automatic compaction defaults and per-chat overrides in a disposable desktop profile
   - Exercise paper previews, syntax highlighting, and responsive panel motion
@@ -44,7 +44,7 @@ parameters:
     input_type: string
     requirement: optional
     default: "all"
-    description: "Which test phases to run: all, basic, extensions, acp, gptr, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
+    description: "Which test phases to run: all, basic, extensions, a2ui, acp, gptr, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
   
   - key: test_depth
     input_type: string
@@ -125,6 +125,13 @@ parameters:
     description: "Already-approved test model supplied by the harness"
 
 instructions: |
+  {% if test_phases == "a2ui" %}
+  This isolated A2UI check uses only the synthetic desk counts in the request.
+  Call only `a2ui__present_surface`, exactly once. Do not use external services, scripts,
+  files, other tools or subagents. Do not change settings or access other chats.
+  If the tool is unavailable or fails, report BLOCKED or FAIL in the terminal and stop.
+  Do not claim visual verification or a successful comprehensive suite.
+  {% else %}
   You are testing yourself - a running BioRouter instance validating its own capabilities through meta-testing.
   This is true first-person integration testing where you use your own tools to test your own functionality.
 
@@ -181,6 +188,7 @@ instructions: |
   - Enable/disable extensions
   - Test extension interactions
   - Verify isolation between extensions
+  - Exercise A2UI Express, local figures and saved replies in disposable profiles. Check fresh defaults and migration separately.
   - In the desktop, open Settings > Advanced > New chats start with > Crew. Verify the new-chat switch is on the Crew page and absent from the Extensions page and the composer's Tools popover. Preserve the fixture's existing Crew on/off choice.
   - In a disposable chat, browse `/` and `/ext:` and confirm current capability labels including Biorouter Copilot. Select a session-only extension and verify its exact reference identity.
   - Submit `/extend Biorouter Copilot` and verify guidance names `/ext:BiorouterCopilot` without model execution or a permission grant.
@@ -206,7 +214,7 @@ instructions: |
   {% if test_depth != "fixture_only" and (test_phases == "all" or "previews" in test_phases) %}
   ### Phase 2C: Artifact Preview Handoff
   Validate artifact-producing tools through the JavaScript execution extension:
-  - Render one Auto Visualiser chart through `execute_code`
+  - Render one A2UI chart through `execute_code`
   - Create and launch one static application with the configured preview id through `execute_code`
   - Verify both previews survive the nested tool call and the app launch returns its `/apps/<id>/` path
   - Change an already-open report and app; verify same-tab updates and preserved user edits
@@ -375,8 +383,10 @@ instructions: |
   - Suite success: All selected phases complete with no unresolved required failures
   - Unavailable or unobservable checks are not passes and leave the relevant release gate open
   - Each test logs: setup → execute → validate → result → cleanup
+  {% endif %}
 
 extensions:
+# {% if test_phases != "a2ui" %}
 # {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and test_phases != "acp" %}
   - type: platform
     name: skills
@@ -425,13 +435,6 @@ extensions:
     bundled: true
     description: Typed authoring, build, lint, and browser smoke tools for Biorouter applications
 
-  - type: builtin
-    name: autovisualiser
-    display_name: Auto Visualiser
-    timeout: 600
-    bundled: true
-    description: Browser-renderable charts and dashboards for artifact preview validation
-
   - type: platform
     name: code_execution
     bundled: true
@@ -439,8 +442,30 @@ extensions:
   
 # {% endif %}
 # {% endif %}
+# {% endif %}
+# {% if test_phases == "a2ui" or (test_depth != "fixture_only" and test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and test_phases != "acp" and not (test_phases == "providers" and test_depth == "quick")) %}
+  - type: builtin
+    name: a2ui
+    display_name: A2UI
+    timeout: 600
+    bundled: true
+    description: Show interactive answers, scientific charts, and figures in chat.
+
+# {% endif %}
 prompt: |
-  {% if test_phases == "gptr" %}
+  {% if test_phases == "a2ui" %}
+  A2UI terminal fixture for a single tool call.
+  Call `a2ui__present_surface` once with just the `express` field containing this unwrapped source.
+  root = DataFrameViewer(title="Available desks", columns=["Floor","Desks"], rows=[["North",4],["South",7]])
+  The expected summary has North 4 and South 7. On a match, the exact terminal reply
+  is the following text and A2UI Express chart without Markdown fences.
+  South has three more available desks than North.
+  <a2ui>
+  root = BarChart(title="Available desks by floor",points=[{x:1,label:"North",y:4},{x:2,label:"South",y:7}])
+  </a2ui>
+  North has four and South has seven.
+  Otherwise the reply is FAIL. Do not call any other tool.
+  {% elif test_phases == "gptr" %}
   Run the gptr lifecycle fixtures from the current Biorouter source worktree using the developer shell. The fixtures create disposable configurations and use a local build stand-in. Keep the inherited Cargo target and limits, set BIOROUTER_DISABLE_KEYRING=true and run these commands sequentially with Cargo offline:
   1. `cargo test --offline -p biorouter --test extension_rename_migration installers::a_bundle_under_the_old_id_installs_as_the_current_one -- --exact`
   2. `cargo test --offline -p biorouter-server --test extension_removal single_entry_chats_follow_the_surviving_implementation -- --exact`
@@ -553,8 +578,53 @@ prompt: |
   4. Replace and clear only this synthetic checklist, with any required user confirmation.
      Verify removed items disappear and the progress section is absent when no tasks remain.
 
+  ### A2UI Express and saved answers
+  Use synthetic fixtures only. Keep real profiles, credentials and permission settings untouched.
+  Mark unavailable clients or observations NOT OBSERVABLE. Never infer a UI pass from tool success.
+  1. In a clean default profile outside this workflow's explicit tool list, verify one built-in
+     A2UI capability (`a2ui`) starts enabled. In a separate disposable chat with it turned off,
+     verify no A2UI tools or authoring guidance are advertised. A client-only session must not
+     acquire the built-in from an earlier chat.
+  2. Separately load legacy Auto Visualiser fixtures named `autovisualiser` and `autovisualizer`.
+     Check enabled and disabled cases, a 42-second timeout and an allowlist of only `describe_figure`.
+     After a fixture settings save and reopen, require one canonical `a2ui` entry, the original
+     restrictions and no extra permissions. If both names are stored, preserve the stricter choice.
+  3. In desktop and served chat, request a comparison of four North and seven South desks.
+     Require a readable takeaway (South has three more) and an assistant A2UI Express block.
+     Exercise this deterministic source with each tag on its own line, including streamed chunks:
+     <a2ui>
+     $/floor = "South"
+     root = Column([picker, draft])
+     picker = ChoicePicker(label="Floor", value=$/floor, options=[{label:"North",value:"North"},{label:"South",value:"South"}])
+     draft = Button(child=Text("Compare this floor"), action=Event("compare", {floor: $/floor}))
+     </a2ui>
+     Verify a keyboard selection of North updates the visible context. Only an explicit Draft reply
+     may prepare editable text in that chat. Preserve an existing draft and attachments. Cancel
+     without sending. Verify no permission, disclosure, queue or normal send checks are bypassed.
+  4. Check `a2ui__describe_catalog` against the local `biorouter:science:v1` catalog.
+     Call `a2ui__present_surface` with the same unwrapped source as `express`, then in a separate
+     fixture with equivalent A2UI 1.0 `messages`. Require one `application/vnd.a2ui+json`
+     resource and a readable summary per call. Reject both inputs together. Verify the CLI,
+     TUI and text-only ACP projection retain the finding without raw protocol. With compatible
+     ACP negotiation, verify the additional display metadata and the same text on session load.
+  5. Reopen the saved answer and a legacy fenced JSONL answer. Include createSurface, a data
+     update and a component update in one block. Check the final values and a separate deletion
+     case. Reuse a surface ID in another answer and another chat. Verify isolation, no replayed
+     tool or action, no draft from an incomplete stream or read-only transcript, and unchanged
+     stored content. Confirm old sandboxed HTML figures remain viewable offline.
+  6. Keep user-authored tags, quoted code, errors and unrelated tool output inert. Check malformed
+     or oversized assistant input, an unknown catalog and an invalid action for a readable local
+     fallback without echoing rejected data. No remote requests, script execution, credential
+     collection or approvals may result. Only native runtime controls can resolve a pending request.
+     Record observations by client and fixture in {{ workspace_dir }}/phase2_a2ui.md.
+
   ### Academic Figure Presentation
-  Render the fictional comparison with Auto Visualiser. Require an informative title and axis
+  Check all 32 figure kinds through `a2ui__describe_figure`. Use `a2ui__render_figure` and
+  `a2ui__render_dashboard` with the fictional queue comparison. In a cold offline renderer,
+  verify the A2UI Figure summary and one sandboxed HTML artifact for each result. Confirm
+  local libraries and map layers work without downloads, including with the retired
+  `BIOROUTER_AUTOVIS_CDN=1` in a disposable fixture. A model-authored Figure must never
+  supply the HTML viewer. Require an informative title and axis
   units, neutral backgrounds, restrained distinguishable series, large readable labels, and no
   decorative gradient banner or generic subtitle. Check the real artifact at narrow and wide
   panel sizes, including a long Unicode label: no overlap or horizontal page overflow. Inspect
@@ -817,7 +887,7 @@ prompt: |
 
   First call `agent_drafter__list_apps`. If that exact app id already exists or matches the dashboard id `{{ sdk_app_id }}`, stop this phase and report the collision without modifying any app. Do not overwrite, reuse, or remove a prior run's app.
 
-  1. In one `execute_code` script, import an Auto Visualiser chart tool, render a small bar chart, and record its textual result. The outer call must also emit a user-facing HTML resource block for the client.
+  1. In one `execute_code` script, import `render_figure` from the `a2ui` module, render a small bar chart, and record its textual result. The outer call must also emit a user-facing HTML resource block for the client.
   2. In one `execute_code` script, import Application Drafter's `create_app` and `launch_app`, create a static app with id `{{ preview_app_id }}`, launch it, and record the launch result.
   3. Require the nested Application Drafter call to return its preview resource and launch metadata containing exactly `/apps/{{ preview_app_id }}/`. Resource blocks are rendered out-of-band by the CLI/desktop and are not part of JavaScript's textual `record_result` value, so do not mark a preview missing merely because its raw `ui://` URI is absent from that text. The Rust integration test and terminal transcript validate the client-facing block. In a terminal, record the browser/file URL printed for the user; in the desktop, record that the preview is click-to-open rather than auto-launching an external page.
   4. Create a small fictional queue-option report at {{ workspace_dir }}/preview-links/reports/summary.md. Resolve and verify its absolute path, then include a clickable link to that exact file in the response. In a later response, refer to the same unique `summary.md`; verify that the desktop opens the same file. A qualified relative link must instead resolve from the actual session working directory. An ambiguous basename must not silently open a different file.

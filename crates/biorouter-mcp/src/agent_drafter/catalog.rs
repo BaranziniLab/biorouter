@@ -130,7 +130,12 @@ impl Catalog {
     }
 
     pub fn has_extension(&self, name: &str) -> bool {
-        self.extensions.iter().any(|e| e.name == name)
+        // An older manifest may still name the figure server. Only the
+        // builtin can satisfy that alias, never an external entry.
+        let canonical = crate::canonical_builtin_name(name);
+        self.extensions
+            .iter()
+            .any(|e| e.name == canonical && (canonical != "a2ui" || e.builtin))
     }
 
     pub fn kb_ids(&self) -> Vec<&str> {
@@ -301,7 +306,7 @@ fn discover_external_extensions() -> Vec<ExtEntry> {
         .flatten()
         .filter(|e| e.path().is_dir())
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| !BUILTIN_EXTENSION_NAMES.contains(&name.as_str()))
+        .filter(|name| !super::is_builtin_extension(name))
         .map(|name| ExtEntry {
             name,
             builtin: false,
@@ -454,6 +459,27 @@ mod tests {
         let c = Catalog::discover(&KbCaller::restricted());
         for name in BUILTIN_EXTENSION_NAMES {
             assert!(c.has_extension(name), "builtin '{name}' missing");
+        }
+    }
+
+    #[test]
+    fn only_one_a2ui_server_is_advertised_for_legacy_manifests() {
+        let c = Catalog::discover(&KbCaller::restricted());
+        let names = c.extension_names();
+        assert_eq!(names.iter().filter(|&&name| name == "a2ui").count(), 1);
+        for old in ["autovisualiser", "autovisualizer"] {
+            assert!(c.has_extension(old));
+            assert!(!names.contains(&old));
+            assert!(!Catalog::empty().has_extension(old));
+            let mut external = Catalog::empty();
+            for name in [old, "a2ui"] {
+                external.extensions.push(ExtEntry {
+                    name: name.into(),
+                    builtin: false,
+                });
+            }
+            assert!(!external.has_extension(old));
+            assert!(!external.has_extension("a2ui"));
         }
     }
 

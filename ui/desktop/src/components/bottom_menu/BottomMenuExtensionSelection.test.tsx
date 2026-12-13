@@ -53,7 +53,7 @@ const mocks = vi.hoisted(() => ({
 /**
  * The fixture is the experiment, so it is designed rather than inherited.
  *
- * FOUR shipped capabilities — `autovisualiser`, `code_execution`, `chatrecall`,
+ * FOUR shipped capabilities — `a2ui`, `code_execution`, `chatrecall`,
  * `agent_drafter`, all in `CAPABILITY_KEYS` — and THREE user-installed
  * extensions. Two of each kind are enabled, and the two halves are enabled in
  * different numbers.
@@ -83,8 +83,8 @@ vi.mock('../ConfigContext', () => ({
     extensionsList: [
       {
         type: 'builtin',
-        name: 'autovisualiser',
-        display_name: 'Auto Visualiser',
+        name: 'a2ui',
+        display_name: 'A2UI',
         description: 'Visualization capability',
         enabled: true,
       },
@@ -272,7 +272,7 @@ describe('BottomMenuExtensionSelection', () => {
     mocks.getSessionExtensions.mockResolvedValue({
       data: {
         extensions: [
-          { type: 'builtin', name: 'autovisualiser' },
+          { type: 'builtin', name: 'a2ui' },
           { type: 'platform', name: 'code_execution' },
           { type: 'platform', name: 'chatrecall' },
           { type: 'stdio', name: 'example' },
@@ -305,7 +305,7 @@ describe('BottomMenuExtensionSelection', () => {
     mocks.getSessionExtensions.mockResolvedValue({
       data: {
         extensions: [
-          { type: 'builtin', name: 'autovisualiser' },
+          { type: 'builtin', name: 'a2ui' },
           { type: 'stdio', name: 'unlisted' },
         ],
       },
@@ -331,7 +331,7 @@ describe('BottomMenuExtensionSelection', () => {
     });
 
     // Four extensions are enabled in the fixture. Two are capabilities
-    // (autovisualiser, code_execution) and do not count; two are the user's own
+    // (a2ui, code_execution) and do not count; two are the user's own
     // (spoke, workspace) and do.
     expect(screen.getByLabelText('Manage extensions (2 added)')).toBeInTheDocument();
   });
@@ -429,7 +429,7 @@ describe('BottomMenuExtensionSelection', () => {
     mocks.getSessionExtensions.mockResolvedValue({
       data: {
         extensions: [
-          { type: 'builtin', name: 'autovisualiser' },
+          { type: 'builtin', name: 'a2ui' },
           { type: 'stdio', name: 'notetaker' },
         ],
       },
@@ -710,7 +710,7 @@ describe('BottomMenuExtensionSelection', () => {
     expect(screen.getByText('Example')).toBeInTheDocument();
     expect(screen.getByText('SPOKE Knowledge Graph')).toBeInTheDocument();
     expect(screen.getByText('Notetaker')).toBeInTheDocument();
-    expect(screen.queryByText('autovisualiser')).not.toBeInTheDocument();
+    expect(screen.queryByText('a2ui')).not.toBeInTheDocument();
     expect(screen.queryByText('code_execution')).not.toBeInTheDocument();
     expect(screen.queryByText('chatrecall')).not.toBeInTheDocument();
     expect(screen.queryByText('agent_drafter')).not.toBeInTheDocument();
@@ -843,7 +843,12 @@ describe('BottomMenuExtensionSelection', () => {
       mocks.getSessionExtensions.mockResolvedValue({
         data: {
           extensions: names.map((name) => ({
-            type: name === 'example' || name === 'notetaker' ? 'stdio' : 'platform',
+            type:
+              name === 'a2ui' || name === 'autovisualiser'
+                ? 'builtin'
+                : name === 'example' || name === 'notetaker'
+                  ? 'stdio'
+                  : 'platform',
             name,
           })),
         },
@@ -851,13 +856,13 @@ describe('BottomMenuExtensionSelection', () => {
     }
 
     it('keeps them out of the list until the disclosure is opened, then lists them in Settings order', async () => {
-      holds('autovisualiser', 'code_execution', 'example');
+      holds('a2ui', 'code_execution', 'example');
       render(<BottomMenuExtensionSelection sessionId="session-1" />);
       toggleList();
 
       // Closed: the person's own three rows, and a trigger that says how many are on.
       await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(3));
-      expect(screen.queryByRole('option', { name: 'Auto Visualiser' })).toBeNull();
+      expect(screen.queryByRole('option', { name: 'A2UI' })).toBeNull();
       await waitFor(() =>
         expect(disclosure()).toHaveAccessibleDescription(EXTENSIONS_COPY.builtInsSummary(2))
       );
@@ -873,10 +878,7 @@ describe('BottomMenuExtensionSelection', () => {
       // Workspace Control and Crew do not hold a per-chat switch, so they have no row.
       expect(perChatLabels).not.toContain('Workspace Control');
       expect(perChatLabels).not.toContain('Crew');
-      expect(screen.getByRole('option', { name: 'Auto Visualiser' })).toHaveAttribute(
-        'aria-selected',
-        'true'
-      );
+      expect(screen.getByRole('option', { name: 'A2UI' })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('option', { name: 'Chat Recall' })).toHaveAttribute(
         'aria-selected',
         'false'
@@ -923,8 +925,22 @@ describe('BottomMenuExtensionSelection', () => {
       );
     });
 
+    it('shows the A2UI switch as on for a saved chat holding the earlier renderer', async () => {
+      holds('autovisualiser');
+      render(<BottomMenuExtensionSelection sessionId="session-1" />);
+      toggleList();
+      fireEvent.click(await screen.findByRole('button', { name: EXTENSIONS_COPY.builtInsLabel }));
+      await waitFor(() =>
+        expect(screen.getByRole('option', { name: 'A2UI' })).toHaveAttribute(
+          'aria-selected',
+          'true'
+        )
+      );
+      expect(mocks.addToAgent).not.toHaveBeenCalled();
+    });
+
     it('adds and removes one for this chat through the chat’s own extension routes', async () => {
-      holds('autovisualiser', 'example');
+      holds('a2ui', 'example');
       render(<BottomMenuExtensionSelection sessionId="session-1" />);
       toggleList();
       await waitFor(() => expect(disclosure()).toBeInTheDocument());
@@ -940,14 +956,14 @@ describe('BottomMenuExtensionSelection', () => {
       );
 
       await waitFor(() =>
-        expect(screen.getByRole('option', { name: 'Auto Visualiser' })).toHaveAttribute(
+        expect(screen.getByRole('option', { name: 'A2UI' })).toHaveAttribute(
           'aria-selected',
           'true'
         )
       );
-      fireEvent.click(screen.getByRole('option', { name: 'Auto Visualiser' }));
+      fireEvent.click(screen.getByRole('option', { name: 'A2UI' }));
       await waitFor(() =>
-        expect(mocks.removeFromAgent).toHaveBeenCalledWith('autovisualiser', 'session-1', true)
+        expect(mocks.removeFromAgent).toHaveBeenCalledWith('a2ui', 'session-1', true)
       );
       // Neither joined the chip, which counts what the person added.
       expect(screen.getByLabelText('Manage extensions (1 added)')).toBeInTheDocument();
@@ -969,7 +985,7 @@ describe('BottomMenuExtensionSelection', () => {
     });
 
     it('never joins Disable all, which reaches only the person’s own extensions', async () => {
-      holds('autovisualiser', 'code_execution', 'example', 'notetaker');
+      holds('a2ui', 'code_execution', 'example', 'notetaker');
       render(<BottomMenuExtensionSelection sessionId="session-1" />);
       toggleList();
       await waitFor(() =>

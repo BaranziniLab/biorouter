@@ -119,6 +119,7 @@ function App() {
         <ComposerPlusMenu
           sessionId="chat-1"
           onAttachFiles={() => {}}
+          onQuoteFile={() => {}}
           onInsertTrigger={() => {}}
           onOpenDecisionMonitors={() => {}}
         />
@@ -323,7 +324,7 @@ describe('the composer’s two popovers', () => {
       await openPlus(tab);
       const plus = await rows(tab, PLUS_POPOVER, '[role="menuitem"]', '.br-plus-add__separator');
       expect(model.rows.length, 'the model menu has a row').toBeGreaterThan(0);
-      expect(plus.rows.length, 'Add has its four rows').toBe(4);
+      expect(plus.rows.length, 'Add has its five rows').toBe(5);
       const [reference] = model.rows;
       for (const row of plus.rows) {
         expect(Math.abs(row.height - reference.height), 'the same row height').toBeLessThan(0.5);

@@ -1,148 +1,122 @@
-# Auto Visualiser capability
+# Interactive answers with A2UI
 
-> **What this is.** User guide to the built-in Auto Visualiser capability: how to enable it, which figures it can produce, and a worked cohort-data example.
-> **Status:** Current. The capability declares **three** tools — `render_figure`, `describe_figure` and `render_dashboard` — and reaches its **32 figure kinds** through `render_figure`'s `kind` argument. The chart catalogue in [Visualization types](#visualization-types) still covers only 8 of those kinds; for the full list the current truth is `FigureKind` in `crates/biorouter-mcp/src/autovisualiser/tools_dashboard.rs`, or a live `describe_figure` call with no `kind`.
-> **Audience:** end users.
+> **What this is.** How to request an interactive answer, choose a figure and author a view that also reads well in text.
+> **Status:** Current.
+> **Audience:** Biorouter users, agent authors and contributors.
 
-The Auto Visualiser capability lets BioRouter generate interactive data visualizations directly inside a conversation. It uses MCP-UI — the emerging Model Context Protocol standard for returning renderable UI from a tool — to return charts, graphs, maps and diagrams as `ui://` resources. A figure arrives in the conversation as a card you click; it opens in the artifact panel on the right, which is where every figure is shown. You do not have to ask for one explicitly.
+Try asking “North has four available desks and South has seven. Compare the floors and let me choose which one to explore.” In desktop and browser chat, the answer can include a chart and a choice alongside the finding. You can also ask for a plain text answer.
 
-> **Warning.** The tool table in [Visualization types](#visualization-types) is out of date: it
-> documents 8 of the 32 kinds. Undocumented here are the scientific figures (`volcano`,
-> `manhattan`, `kaplan_meier`, `forest`), the relationship and hierarchy figures (`heatmap`,
-> `sunburst`, `dendrogram`, `wordcloud`, `calendar_heatmap`), and the typed Mermaid kinds
-> (`flowchart`, `gantt`, `sequence`, `mindmap`, `timeline`, `er_diagram`, `state_diagram`,
-> `class_diagram`). Rather than reading source, call `describe_figure` with a kind — it returns
-> that kind's real schema and a worked example, read straight off the tool definition.
+## Using a view
 
-## Configuration
+- **Read the finding first.** For example, South has three more available desks than North. In a text terminal, the CLI and TUI give a readable summary. Machine-readable output preserves the structured content.
+- **Inspect the evidence.** Sort a table by its column headings, filter or select rows, or zoom and pan across a plot. You can explore a preview while the agent continues writing. A completed view becomes available for questions before the rest of the answer finishes.
+- **Ask about one part.** Right-click selected text, a data cell or a plotted point. Choose **Ask about it** to keep that context with your question, or **Copy** for the text alone. The question can include the original row, point, sort order or zoom level you were looking at. Review the included values and edit or remove any of them. You can also use **Ask** on the figure or **Ask about caption**.
+- **Choose where to continue.** In the question box, **Add to draft** keeps the question in the composer. **Send** uses the chat’s usual checks and queue. If a draft or attachment is already there, check the combined draft in the composer before sending. Form answers and choices start as drafts. Changing the view, selecting a value or typing a question sends nothing.
+- **Keep approvals separate.** Only Biorouter’s own permission and input requests can resolve a pending runtime request. A decision shown in an answer cannot grant access, execute code or approve work.
+- **Revisit an answer.** Each view belongs to its original message. Reopening a transcript does not replay actions or re-run a tool. Unfinished blocks and read-only transcripts cannot send a follow-up. If a view is unsupported or incomplete, use the accompanying text.
 
-1. Run the `configure` command:
+## Availability and older chats
 
-   ```bash
-   biorouter configure
-   ```
+A2UI is a built-in capability enabled by default. Use **Settings → Advanced → New chats start with** for the default or the chat’s capability controls for one conversation. The configuration key is `extensions.a2ui.enabled`. The bundled MCP server also runs over stdio with `biorouter mcp a2ui`.
 
-2. Choose `Toggle Extensions`, then enable `autovisualiser`:
+A2UI replaces Auto Visualiser. The old names `autovisualiser` and `autovisualizer` remain aliases, including for a saved disabled preference. Existing HTML figures and dashboards still open in the sandboxed artifact panel. You can read an older answer without turning on a tool for a new request.
 
-   ```text
-   ┌   biorouter-configure
-   │
-   ◇  What would you like you configure?
-   │  Toggle Extensions
-   │
-   ◆  Enable capabilities and extensions: (use "space" to toggle and "enter" to submit)
-   │  ● autovisualiser
-   └  Extension settings updated successfully
-   ```
+When you want an interactive view, write Express directly in the answer or call `a2ui__present_surface` directly. Calling it inside a script returns a text summary. Existing scripts can still hand off figure HTML to the sandboxed preview. Supported chart data also has a native preview in the conversation. Opening a saved view does not require a CDN, a remote schema or an external map server. Connecting to a hosted model to ask a question still uses that provider.
+
+## Authoring a useful answer
+
+Use plain prose for a single fact. For comparison, name the measure, units and categories. For exploration, give a short takeaway and let the reader choose one next step. Preserve missing values and disclose any filtering or sampling. Supply a text alternative to every action and describe the difference in words so it survives without color or graphics.
+
+**Prefer A2UI Express.** Write a complete view in assistant prose. Put the opening and closing tags on their own lines, without a Markdown fence. The examples below use code blocks only to show the source. Each tag pair stands alone. Biorouter compiles it locally to A2UI 1.0 and validates the result against the embedded catalog. This needs no remote compiler, repair service or extra model request.
+
+### Compare two categories
+
+South has seven available desks and North has four. The chart labels each floor and gives the unit in the title.
+
+```text
+<a2ui>
+root = BarChart(title="Available desks by floor", caption="South has three more desks available.", points=[
+  {x: 1, label: "North", y: 4},
+  {x: 2, label: "South", y: 7}
+])
+</a2ui>
+```
+
+### Offer a choice
+
+Which floor should we explore? Choose North or South, or reply with the floor name. The example starts on South. The button reads the current selection when pressed.
+
+```text
+<a2ui>
+$/floor = "South"
+root = Column([picker, draft])
+picker = ChoicePicker(label="Floor to explore", value=$/floor, options=[
+  {label: "North", value: "North"},
+  {label: "South", value: "South"}
+])
+draft = Button(child=Text("What share of the available desks is on this floor?"), action=Event("explore", {floor: $/floor}))
+</a2ui>
+```
+
+- Start from `root`. Give children unique names, list them in reading order or nest them directly. Keep names short and avoid collisions with generated IDs such as `draft_child`.
+- Prefer named arguments. Positional arguments follow catalog property order excluding `id` and `component`. A single `_` skips an optional argument. Use double-quoted strings, numbers, booleans, null, lists and maps as the field allows.
+- Initialize data with an assignment and read it using an absolute `$/path` binding. Keep IDs, component names and child references static. Event context takes only relevant strings, numbers, booleans or bindings to those values. The data model stays local. Include only visible values the reader expects to appear in a draft.
+- The implicit surface is `answer`. To name one, begin with `surface("desks")`. Use `surface("desks", update=true)` for subsequent changes and `deleteSurface("desks")` to remove it. Keep every operation for that surface in the same block. Start fresh in another block or answer.
+
+### Tools and clients
+
+Use the tools exposed for this turn. `a2ui__describe_catalog` with no arguments lists components and an example. Pass `{"component":"BarChart"}` for the exact schema. For a tool-generated view, pass the Express source **without the tags** as the `express` string to `a2ui__present_surface`. It returns an embedded `application/vnd.a2ui+json` resource and a text summary. Skip the duplicate in prose. A client-only session can use only the tools its client provides.
+
+[ACP clients](../../integrations/acp.md#optional-a2ui-displays) receive a text projection. Clients that advertise A2UI 1.0 with `biorouter:science:v1` in their supported catalogs can also receive structured views through `org.biorouter/a2ui` metadata. Display negotiation grants no additional authority.
+
+### Older JSON messages
+
+Existing integrations may supply an array of A2UI 1.0 message objects as `messages` instead of `express`. Choose exactly one input. Older assistant messages may use an unquoted Markdown fence with only `a2ui` as its language. Each fence is independent. Include creation and updates together as one object, an array or one object per line. The marker can be three or more backticks or tildes, indented up to three spaces. Close with the same character at least as many times. The language tag ignores case.
+
+```a2ui
+{"version":"1.0","createSurface":{"surfaceId":"capacity","catalogId":"biorouter:science:v1","components":[{"id":"root","component":"BarChart","title":"Available desks by floor","points":[{"x":1,"label":"North","y":4},{"x":2,"label":"South","y":7}]}]}}
+{"version":"1.0","updateComponents":{"surfaceId":"capacity","components":[{"id":"root","component":"DataFrameViewer","title":"Available desks","columns":["Floor","Desks"],"rows":[["North",4],["South",7]]}]}}
+```
+
+Each object has a version and one operation. Put properties directly on each component. Use `updateComponents` to supply complete components by ID, `updateDataModel` to change a value and `deleteSurface` to remove the view. A binding such as `{"@path":"/floor"}` reads a JSON Pointer within this view’s data model.
+
+## Local component catalog
+
+Biorouter implements a bounded subset of A2UI 1.0 with the embedded [science catalog](../../../crates/biorouter-mcp/src/a2ui/catalog.json). Choose the smallest view that answers the question.
+
+| Purpose | Components |
+| --- | --- |
+| Organize a short answer | `Text`, `Column`, `Row`, `Card`, `Divider`, `Notice` |
+| Collect a choice or prepare a follow-up | `ChoicePicker`, `CheckBox`, `TextField`, `ParameterForm`, `Button` |
+| Read results and inspect content | `Decision`, `DataFrameViewer`, `CodePreview`, `ArtifactViewer`, `Figure` |
+| Compare values or distributions | `BarChart`, `LineChart`, `ScatterPlot`, `Histogram`, `Heatmap` |
+| Explore relationships and statistical results | `NetworkGraph`, `PipelineGraph`, `VolcanoPlot`, `ManhattanPlot`, `KaplanMeierPlot` |
+
+Keep the block within 1 MiB, 256 messages and 32 surfaces. Each surface supports up to 256 components. Keep each Express scope within 256 data assignments. Stay within 32 levels of nesting, 10,000 rows or points per view, 512 nodes and 2,048 edges per graph. Use local data only. Omit scripts, HTML, links, remote catalogs, credentials and permission requests. The subset excludes templates, arbitrary functions, remote calls, `userMessage` and `sendDataModel=true`. If validation fails, check the component schema, root, child IDs and bindings before retrying with a smaller view.
 
 ## Visualization types
 
-The Auto Visualiser detects when data would benefit from visualization and returns an interactive figure. It analyzes data patterns in your conversation and picks the most appropriate visualization type.
+For a full figure, call `a2ui__describe_figure` with a kind for its schema and example. Pass that kind and its data to `a2ui__render_figure`. For example, a bar chart takes the following arguments.
 
-| Chart type | Description | Detected when prompt implies |
-|------------|-------------|------------------------------|
-| **Sankey Diagrams** | Flow data visualization showing relationships and quantities | Flow or process data <br/>(screening/enrollment flows, pathway fluxes, patient journeys) |
-| **Radar Charts** | Multi-dimensional data comparison (spider charts) | Multi-dimensional comparisons <br/>(biomarker panels, phenotype profiles) |
-| **Donut/Pie Charts** | Categorical data visualization with support for multiple charts | Categorical proportions <br/>(cohort composition, variant class distributions) |
-| **Treemap Visualizations** | Hierarchical data with proportional area representation | Hierarchical data <br/>(nested diagnostic subgroups, ontology hierarchies) |
-| **Chord Diagrams** | Relationship and flow visualization between entities | Relationship matrices <br/>(gene/protein interactions, drug–disease cross-references) |
-| **Interactive Maps** | Geographic data visualization with location markers using Leaflet | Geographic information <br/>(location data, coordinates, addresses) |
-| **Mermaid Diagrams** | Flowcharts, sequence diagrams, Gantt charts, and other diagram types using Mermaid syntax | Diagram creation <br/>(flowcharts, sequence diagrams, architecture diagrams) |
-| **Line/Bar/Scatter Charts** | Traditional chart types for data analysis | Time series data <br/>(historical data, trends over time) |
-
-## Features
-
-- **Automatic detection**: BioRouter chooses the visualization type that suits your data.
-- **Interactive components**: figures support hover effects, zooming, and drill-down.
-- **One place to look**: every figure opens in the artifact panel, whether you are in a live chat or reading a saved or shared transcript.
-- **Multiple chart support**: one response can render several visualizations.
-- **Customizable styling**: custom colors, labels, and formatting options are supported.
-- **Export capability**: visualizations can be saved as HTML files for sharing.
-
-## Asset-loading environment variables
-
-Libraries such as D3, Chart.js, Leaflet and Mermaid are inlined into each figure by default, so figures work offline. Two environment variables change that behaviour and are worth knowing if figures fail to re-render when you reopen a chat.
-
-| Variable | Effect |
-|----------|--------|
-| `BIOROUTER_AUTOVIS_CDN=1` | Switch from inlined libraries to pinned CDN script tags, shrinking the persisted figure blob from megabytes to a few KB. Recommended if large Mermaid diagrams fail to re-render on chat reopen. The desktop app sets this by default. |
-| `BIOROUTER_AUTOVIS_DEBUG=1` | Dump the generated HTML to the app cache directory (`<cache>/autovisualiser/<name>-<pid>.html`). Also on by default in debug builds. |
-
-## Example usage
-
-In this example, BioRouter analyzes cohort study data and visualizes it with the Auto Visualiser capability.
-
-### BioRouter prompt
-
-```text
-I have biomarker measurements across three patient cohorts at multiple study visits. Can you help me understand:
-1. The hierarchical breakdown of patients across our nested diagnostic subgroups
-2. How our biomarker panels compare across all four study visits  
-3. The patient flow through our clinical screening and enrollment process
-
-Here's the data (mean serum CRP, mg/L):
-- Cohort A: V1: 1.5, V2: 1.8, V3: 2.2, V4: 1.95
-- Cohort B: V1: 1.2, V2: 1.4, V3: 1.6, V4: 1.75  
-- Cohort C: V1: 0.8, V2: 0.95, V3: 1.1, V4: 1.25
+```json
+{"kind":"chart","data":{"type":"bar","labels":["North","South"],"datasets":[{"label":"Available desks","data":[4,7]}]}}
 ```
 
-### BioRouter output
+Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. The same 32 kinds remain available.
 
-> **Note.** The transcript below is an illustration of the shape of a response, not a recording of a real run. The patient counts and percentages in it are made up, and the three figures it refers to (a treemap, a radar chart and a Sankey diagram) are not reproduced on this page.
-
-I'll help you analyze your cohort study data with three different visualizations to address each of your questions. Let me create these visualizations for you.
-
-First, let's visualize the hierarchical breakdown of patients across diagnostic subgroups.
-
-I've created three comprehensive visualizations to help you understand your cohort study data from different perspectives:
-
-#### Hierarchical patient breakdown (treemap)
-
-The **treemap visualization** shows your cohort hierarchy with proportional areas representing the relative size of each subgroup and visit. Key insights:
-
-- **Cohort A** is your largest enrolled group (745 patients total)
-- **Cohort B** follows as second largest (595 patients total)
-- **Cohort C** is smallest but growing (410 patients total)
-- You can see how each visit contributes within each cohort
-
-#### Biomarker panel comparison (radar chart)
-
-The **radar chart** displays how all three cohorts' biomarker panels compared across the four study visits, making it easy to compare:
-
-- **Cohort A** shows elevated V3 biomarker levels with a slight V4 decline
-- **Cohort B** demonstrates a consistent upward trend across visits
-- **Cohort C** shows a steady increase across all visits
-- All cohorts show their highest values in V3-V4
-
-#### Screening and enrollment flow (Sankey diagram)
-
-The **Sankey diagram** represents patient flow through your screening process, with flow thickness proportional to patient counts:
-
-- Shows how screened candidates flow into eligible patients for each cohort
-- Demonstrates the conversion from eligible to enrolled patients
-- **Cohort A** has the thickest flow (highest enrollment yield)
-- **Cohort C** has the thinnest but represents a recruitment opportunity
-
-#### Key study insights
-
-- **Total Enrolled**: 1,750 patients across all cohorts
-- **Trend Pattern**: All cohorts show rising biomarker trajectories
-- **Cohort Composition**: Cohort A (42.6%), Cohort B (34%), Cohort C (23.4%)
-- **Visit Trends**: V3 shows the strongest biomarker signal overall
-
-Would you like me to create additional visualizations or dive deeper into any specific aspect of your cohort study data?
-
-## Troubleshooting
-
-- **Visualization not appearing**: ensure the Auto Visualiser capability is enabled and your data follows the expected format.
-- **Data format errors**: check that your data structure matches the required schema for the visualization type. The capability provides detailed error messages to guide you.
-- **Performance with large datasets**: for very large datasets, consider aggregating or sampling your data before visualization.
-- **Large diagrams fail to re-render when a chat is reopened**: set `BIOROUTER_AUTOVIS_CDN=1` so the persisted figure stores CDN script tags instead of megabytes of inlined library source.
+| Figure family | Kind |
+| --- | --- |
+| Comparisons and distributions | `chart`, `histogram`, `boxplot`, `bubble`, `area`, `radar`, `donut`, `gauge` |
+| Statistical results | `volcano`, `manhattan`, `kaplan_meier`, `forest` |
+| Connections and flows | `network`, `sankey`, `chord` |
+| Matrices, hierarchies and frequencies | `heatmap`, `treemap`, `sunburst`, `dendrogram`, `wordcloud`, `calendar_heatmap` |
+| Diagrams and schedules | `mermaid`, `flowchart`, `gantt`, `sequence`, `mindmap`, `timeline`, `er_diagram`, `state_diagram`, `class_diagram` |
+| Geography | `map`, `choropleth` |
 
 ## Related documentation
 
-- [Extensions and skills guide](../extensions-and-skills-guide.md) — how extensions are configured, discovered and enabled generally.
-- [Environment variables](../../configuration/environment-variables.md) — the full set of `BIOROUTER_*` variables, including the asset-loading flags above.
-- [Auto Visualiser stress test](../../history/autovis-stress-test/README.md) — the historical stress-test campaign that hardened these tools, useful for knowing which figure types were exercised.
-- [Tool-selection fixtures](../../../crates/biorouter-mcp/tests/fixtures/autovis-datasets/README.md) — ten datasets plus a recorded 10/10 baseline for checking that a model still picks the right tool from a raw file; run these after editing any tool description.
-- [Troubleshooting](../../troubleshooting/README.md) — where to go when a figure or extension misbehaves.
+- [Extensions and skills guide](../extensions-and-skills-guide.md)
+- [Figure libraries and offline display](../../desktop-ui/artifact-cdn-assets.md)
+- [Environment variables](../../configuration/environment-variables.md) for `BIOROUTER_AUTOVIS_CDN` and `BIOROUTER_AUTOVIS_DEBUG`
+- [Tool-selection fixtures](../../../crates/biorouter-mcp/tests/fixtures/autovis-datasets/README.md)
+- [Troubleshooting](../../troubleshooting/README.md)

@@ -1,10 +1,17 @@
 # Where a generated artifact is displayed
 
-> **What this is.** The rule that an Auto Visualiser figure, an application card, or any other artifact the agent produces is displayed in exactly one place — the artifact side panel — on every surface that shows a transcript, and the record of what was removed to make that true.
+> **What this is.** The rule that an A2UI HTML figure, an application card, or any other artifact the agent produces is displayed in exactly one place — the artifact side panel — on every surface that shows a transcript, and the record of what was removed to make that true.
 > **Status:** Current.
 > **Audience:** contributors working on the desktop renderer.
 
-## The rule
+## Inline views and artifacts
+
+[A2UI](../extensions/built-in/auto-visualiser.md) renders validated local components in the transcript.
+An inline table, chart or form is part of the answer. A tool can also return a separate HTML figure
+or report. Only the HTML artifact goes to the sandboxed panel, including for older chats.
+An assistant-authored view cannot supply frame content or bypass the artifact policy.
+
+## The rule for artifacts
 
 A generated artifact has **one** display surface: the right-hand artifact side panel
 (`ui/desktop/src/components/artifacts/ArtifactViewer.tsx`). In the transcript it appears as a
@@ -140,7 +147,7 @@ exactly that reason; run it with
 
 ## Related documentation
 
-- [How an Auto Visualiser figure's libraries reach the renderer](artifact-cdn-assets.md) — the CSP and CDN-inlining mechanism behind whatever surface displays the figure.
+- [How A2UI figures work offline](artifact-cdn-assets.md) — local libraries, older saved figures and the artifact sandbox.
 - [Which session the app's hooks are installed on](renderer-session-hooks.md) — which of the renderer's two CSP policies actually enforces, and why the answer was "only the `<meta>`" until September 2026.
-- [Auto Visualiser capability](../extensions/built-in/auto-visualiser.md) — the user-facing guide to the figures themselves.
+- [A2UI capability](../extensions/built-in/auto-visualiser.md) — the user-facing guide to the figures themselves.
 - [Renderer testing traps](renderer-testing-traps.md) — why a frontend test can pass while the code it covers is broken.

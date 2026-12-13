@@ -40,6 +40,9 @@ describe('catalog boundaries', () => {
       ...FALLBACK_REGISTRY.skills.map((s) => 'skill-' + s.id),
       ...FALLBACK_REGISTRY.extensions.map((e) => 'ext-' + e.id),
       'wf-ehr-diabetes-dashboard',
+      'ext-builtin-a2ui',
+      'ext-builtin-autovisualiser',
+      'ext-builtin-autovisualizer',
     ])
       expect(glyphs.has(assignments.get(id) ?? ''), id).toBe(true);
   });

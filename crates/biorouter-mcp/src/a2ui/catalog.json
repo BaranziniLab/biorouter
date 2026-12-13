@@ -1,0 +1,752 @@
+{
+  "$schema": "https://a2ui.org/specification/v1_0/catalog_definition.json",
+  "$id": "biorouter:science:v1",
+  "protocolVersion": "1.0",
+  "catalogId": "biorouter:science:v1",
+  "title": "Biorouter science",
+  "description": "Local views of supplied data and reviewable follow-up drafts.",
+  "instructions": "Use A2UI Express with one assignment per line. A minimal answer is root = Text(\"Summary\"). Nest children or reference them by name. Bind supported properties with $/ paths and define the data in the same block. Use plain text without scripts, links, credentials or permissions. Events prepare drafts for review.",
+  "$defs": {
+    "anyComponent": {
+      "oneOf": [
+        {"$ref": "#/components/Text"},
+        {"$ref": "#/components/Row"},
+        {"$ref": "#/components/Column"},
+        {"$ref": "#/components/Card"},
+        {"$ref": "#/components/Divider"},
+        {"$ref": "#/components/Button"},
+        {"$ref": "#/components/TextField"},
+        {"$ref": "#/components/CheckBox"},
+        {"$ref": "#/components/ChoicePicker"},
+        {"$ref": "#/components/Figure"},
+        {"$ref": "#/components/Notice"},
+        {"$ref": "#/components/Decision"},
+        {"$ref": "#/components/VolcanoPlot"},
+        {"$ref": "#/components/ManhattanPlot"},
+        {"$ref": "#/components/KaplanMeierPlot"},
+        {"$ref": "#/components/Heatmap"},
+        {"$ref": "#/components/NetworkGraph"},
+        {"$ref": "#/components/PipelineGraph"},
+        {"$ref": "#/components/DataFrameViewer"},
+        {"$ref": "#/components/ParameterForm"},
+        {"$ref": "#/components/CodePreview"},
+        {"$ref": "#/components/ArtifactViewer"},
+        {"$ref": "#/components/LineChart"},
+        {"$ref": "#/components/BarChart"},
+        {"$ref": "#/components/ScatterPlot"},
+        {"$ref": "#/components/Histogram"}
+      ]
+    },
+    "anyFunction": false,
+    "Id": {"type": "string", "pattern": "^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$"},
+    "DataBinding": {
+      "type": "object",
+      "properties": {"@path": {"type": "string", "pattern": "^/(?:[^~]|~[01])*$"}},
+      "required": ["@path"],
+      "additionalProperties": false
+    },
+    "DynamicLabel": {"anyOf": [{"type": "string", "minLength": 1}, {"$ref": "#/$defs/DataBinding"}]},
+    "Children": {"type": "array", "minItems": 1, "maxItems": 256, "items": {"$ref": "#/$defs/Id"}},
+    "Option": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "value": {"type": "string", "minLength": 1}
+      },
+      "required": ["label", "value"],
+      "additionalProperties": false
+    },
+    "Options": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {"$ref": "#/$defs/Option"}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    },
+    "EventContext": {
+      "type": "object",
+      "maxProperties": 64,
+      "propertyNames": {"$ref": "#/$defs/Id"},
+      "additionalProperties": {
+        "anyOf": [{"type": ["string", "boolean", "number"]}, {"$ref": "#/$defs/DataBinding"}]
+      }
+    },
+    "Event": {
+      "type": "object",
+      "properties": {"name": {"$ref": "#/$defs/Id"}, "context": {"$ref": "#/$defs/EventContext"}},
+      "required": ["name"],
+      "additionalProperties": false
+    },
+    "Action": {
+      "type": "object",
+      "properties": {"event": {"$ref": "#/$defs/Event"}},
+      "required": ["event"],
+      "additionalProperties": false
+    },
+    "VolcanoPoint": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "log2FoldChange": {"type": "number"},
+        "pValue": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "required": ["label", "log2FoldChange", "pValue"],
+      "additionalProperties": false
+    },
+    "ManhattanPoint": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "chromosome": {"type": "string", "minLength": 1},
+        "position": {"type": "number", "minimum": 0},
+        "pValue": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "required": ["label", "chromosome", "position", "pValue"],
+      "additionalProperties": false
+    },
+    "SurvivalStep": {
+      "type": "object",
+      "properties": {
+        "time": {"type": "number", "minimum": 0},
+        "survival": {"type": "number", "minimum": 0, "maximum": 1},
+        "censored": {"type": "boolean"},
+        "atRisk": {"type": "integer", "minimum": 0, "maximum": 9007199254740991}
+      },
+      "required": ["time", "survival"],
+      "additionalProperties": false
+    },
+    "SurvivalSeries": {
+      "type": "object",
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {"$ref": "#/$defs/SurvivalStep"}
+        }
+      },
+      "required": ["label", "points"],
+      "additionalProperties": false
+    },
+    "Columns": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 256,
+          "items": {"type": "string", "minLength": 1}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    },
+    "Node": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "label": {"type": "string", "minLength": 1},
+        "group": {"type": "string", "minLength": 1}
+      },
+      "required": ["id", "label"],
+      "additionalProperties": false
+    },
+    "Nodes": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 512,
+          "items": {"$ref": "#/$defs/Node"}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    },
+    "Edge": {
+      "type": "object",
+      "properties": {
+        "source": {"$ref": "#/$defs/Id"},
+        "target": {"$ref": "#/$defs/Id"},
+        "label": {"type": "string", "minLength": 1},
+        "weight": {"type": "number"}
+      },
+      "required": ["source", "target"],
+      "additionalProperties": false
+    },
+    "Edges": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 2048,
+          "items": {"$ref": "#/$defs/Edge"}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    },
+    "Parameter": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1},
+            "type": {"const": "text"},
+            "value": {"type": "string"},
+            "required": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1},
+            "type": {"const": "number"},
+            "value": {"type": "number"},
+            "min": {"type": "number"},
+            "max": {"type": "number"},
+            "required": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1},
+            "type": {"const": "boolean"},
+            "value": {"type": "boolean"},
+            "required": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {"$ref": "#/$defs/Id"},
+            "label": {"type": "string", "minLength": 1},
+            "type": {"const": "select"},
+            "value": {"type": "string"},
+            "options": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {"type": "string", "minLength": 1}
+            },
+            "required": {"type": "boolean"}
+          },
+          "required": ["name", "label", "type", "options"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ChartPoint": {
+      "type": "object",
+      "properties": {
+        "x": {"type": "number"},
+        "y": {"type": "number"},
+        "label": {"type": "string", "minLength": 1},
+        "series": {"type": "string", "minLength": 1}
+      },
+      "required": ["x", "y"],
+      "additionalProperties": false
+    },
+    "ChartPoints": {
+      "anyOf": [
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {"$ref": "#/$defs/ChartPoint"}
+        },
+        {"$ref": "#/$defs/DataBinding"}
+      ]
+    }
+  },
+  "components": {
+    "Text": {
+      "description": "Display plain text.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Text"},
+        "text": {"$ref": "#/$defs/DynamicLabel"}
+      },
+      "required": ["id", "component", "text"],
+      "additionalProperties": false
+    },
+    "Row": {
+      "description": "Arrange child IDs in a wrapping row.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Row"},
+        "children": {"$ref": "#/$defs/Children"}
+      },
+      "required": ["id", "component", "children"],
+      "additionalProperties": false
+    },
+    "Column": {
+      "description": "Stack child IDs in reading order.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Column"},
+        "children": {"$ref": "#/$defs/Children"}
+      },
+      "required": ["id", "component", "children"],
+      "additionalProperties": false
+    },
+    "Card": {
+      "description": "Group one child with its own visual boundary.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Card"},
+        "child": {"$ref": "#/$defs/Id"}
+      },
+      "required": ["id", "component", "child"],
+      "additionalProperties": false
+    },
+    "Divider": {
+      "description": "Separate adjacent sections.",
+      "type": "object",
+      "properties": {"id": {"$ref": "#/$defs/Id"}, "component": {"const": "Divider"}},
+      "required": ["id", "component"],
+      "additionalProperties": false
+    },
+    "Button": {
+      "description": "Use a Text child to describe the follow-up draft. The event cannot submit or authorize an operation.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Button"},
+        "child": {"$ref": "#/$defs/Id"},
+        "action": {"$ref": "#/$defs/Action"}
+      },
+      "required": ["id", "component", "child", "action"],
+      "additionalProperties": false,
+      "allowedChildren": ["Text"]
+    },
+    "TextField": {
+      "description": "Collect a short text value for review.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "TextField"},
+        "label": {"$ref": "#/$defs/DynamicLabel"},
+        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+      },
+      "required": ["id", "component", "label"],
+      "additionalProperties": false
+    },
+    "CheckBox": {
+      "description": "Collect a yes or no answer.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "CheckBox"},
+        "label": {"$ref": "#/$defs/DynamicLabel"},
+        "value": {"anyOf": [{"type": "boolean"}, {"$ref": "#/$defs/DataBinding"}]}
+      },
+      "required": ["id", "component", "label"],
+      "additionalProperties": false
+    },
+    "ChoicePicker": {
+      "description": "Choose one option by its string value.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "ChoicePicker"},
+        "label": {"$ref": "#/$defs/DynamicLabel"},
+        "options": {"$ref": "#/$defs/Options"},
+        "value": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+      },
+      "required": ["id", "component", "label", "options"],
+      "additionalProperties": false
+    },
+    "Figure": {
+      "description": "Describe an existing local figure. Only the host can attach a trusted preview.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Figure"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "kind": {
+          "type": "string",
+          "enum": [
+            "chart",
+            "histogram",
+            "boxplot",
+            "bubble",
+            "area",
+            "radar",
+            "donut",
+            "gauge",
+            "volcano",
+            "manhattan",
+            "kaplan_meier",
+            "forest",
+            "network",
+            "sankey",
+            "chord",
+            "heatmap",
+            "treemap",
+            "sunburst",
+            "dendrogram",
+            "wordcloud",
+            "calendar_heatmap",
+            "mermaid",
+            "flowchart",
+            "gantt",
+            "sequence",
+            "mindmap",
+            "timeline",
+            "er_diagram",
+            "state_diagram",
+            "class_diagram",
+            "map",
+            "choropleth",
+            "dashboard"
+          ]
+        },
+        "summary": {"$ref": "#/$defs/DynamicLabel"}
+      },
+      "required": ["id", "component", "kind", "summary"],
+      "additionalProperties": false
+    },
+    "Notice": {
+      "description": "Show a plain-language note.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Notice"},
+        "text": {"$ref": "#/$defs/DynamicLabel"}
+      },
+      "required": ["id", "component", "text"],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "description": "Offer options for a reply. Selections are drafts and confer no authority.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Decision"},
+        "question": {"$ref": "#/$defs/DynamicLabel"},
+        "choices": {"$ref": "#/$defs/Options"}
+      },
+      "required": ["id", "component", "question", "choices"],
+      "additionalProperties": false
+    },
+    "VolcanoPlot": {
+      "description": "Compare log2 changes with raw probabilities. Thresholds use the same units.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "VolcanoPlot"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {"$ref": "#/$defs/VolcanoPoint"}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "foldChangeThreshold": {"anyOf": [{"type": "number", "minimum": 0}, {"$ref": "#/$defs/DataBinding"}]},
+        "pThreshold": {
+          "anyOf": [
+            {"type": "number", "minimum": 0, "maximum": 1},
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "points"],
+      "additionalProperties": false
+    },
+    "ManhattanPlot": {
+      "description": "Display raw probabilities by chromosome and position.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "ManhattanPlot"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "points": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {"$ref": "#/$defs/ManhattanPoint"}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "threshold": {
+          "anyOf": [
+            {"type": "number", "minimum": 0, "maximum": 1},
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "points"],
+      "additionalProperties": false
+    },
+    "KaplanMeierPlot": {
+      "description": "Compare survival curves. Supply steps in time order and at most 10,000 steps in total.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "KaplanMeierPlot"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "series": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 256,
+              "items": {"$ref": "#/$defs/SurvivalSeries"}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "series"],
+      "additionalProperties": false
+    },
+    "Heatmap": {
+      "description": "Show a rectangular matrix. Use null for missing cells.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Heatmap"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "rows": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {"type": "string", "minLength": 1}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "columns": {"$ref": "#/$defs/Columns"},
+        "values": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {"type": ["number", "null"]}
+              }
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "rows", "columns", "values"],
+      "additionalProperties": false
+    },
+    "NetworkGraph": {
+      "description": "Connect supplied nodes with undirected links.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "NetworkGraph"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "nodes": {"$ref": "#/$defs/Nodes"},
+        "edges": {"$ref": "#/$defs/Edges"}
+      },
+      "required": ["id", "component", "nodes", "edges"],
+      "additionalProperties": false
+    },
+    "PipelineGraph": {
+      "description": "Show directed dependencies between supplied nodes.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "PipelineGraph"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "nodes": {"$ref": "#/$defs/Nodes"},
+        "edges": {"$ref": "#/$defs/Edges"}
+      },
+      "required": ["id", "component", "nodes", "edges"],
+      "additionalProperties": false
+    },
+    "DataFrameViewer": {
+      "description": "Inspect a rectangular table of strings, numbers, booleans and missing values.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "DataFrameViewer"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "columns": {"$ref": "#/$defs/Columns"},
+        "rows": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 0,
+              "maxItems": 10000,
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {"type": ["string", "number", "boolean", "null"]}
+              }
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "columns", "rows"],
+      "additionalProperties": false
+    },
+    "ParameterForm": {
+      "description": "Collect named fields into an editable follow-up draft.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "ParameterForm"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "fields": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 64,
+              "items": {"$ref": "#/$defs/Parameter"}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "submitLabel": {"$ref": "#/$defs/DynamicLabel"}
+      },
+      "required": ["id", "component", "fields"],
+      "additionalProperties": false
+    },
+    "CodePreview": {
+      "description": "Show source as inert text. Code cannot run.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "CodePreview"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "language": {"$ref": "#/$defs/DynamicLabel"},
+        "code": {"$ref": "#/$defs/DynamicLabel"}
+      },
+      "required": ["id", "component", "language", "code"],
+      "additionalProperties": false
+    },
+    "ArtifactViewer": {
+      "description": "Describe a supplied artifact with an optional inert text excerpt.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "ArtifactViewer"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "name": {"$ref": "#/$defs/DynamicLabel"},
+        "mediaType": {"$ref": "#/$defs/DynamicLabel"},
+        "description": {"$ref": "#/$defs/DynamicLabel"},
+        "content": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/DataBinding"}]}
+      },
+      "required": ["id", "component", "name"],
+      "additionalProperties": false
+    },
+    "LineChart": {
+      "description": "Connect numeric observations in each series.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "LineChart"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "points": {"$ref": "#/$defs/ChartPoints"}
+      },
+      "required": ["id", "component", "points"],
+      "additionalProperties": false
+    },
+    "BarChart": {
+      "description": "Compare categories with numeric positions and optional labels.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "BarChart"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "points": {"$ref": "#/$defs/ChartPoints"}
+      },
+      "required": ["id", "component", "points"],
+      "additionalProperties": false
+    },
+    "ScatterPlot": {
+      "description": "Compare paired numeric measurements.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "ScatterPlot"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "points": {"$ref": "#/$defs/ChartPoints"}
+      },
+      "required": ["id", "component", "points"],
+      "additionalProperties": false
+    },
+    "Histogram": {
+      "description": "Group numeric observations into bins.",
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "component": {"const": "Histogram"},
+        "title": {"$ref": "#/$defs/DynamicLabel"},
+        "caption": {"$ref": "#/$defs/DynamicLabel"},
+        "values": {
+          "anyOf": [
+            {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 10000,
+              "items": {"type": "number"}
+            },
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        },
+        "bins": {
+          "anyOf": [
+            {"type": "integer", "minimum": 1, "maximum": 256},
+            {"$ref": "#/$defs/DataBinding"}
+          ]
+        }
+      },
+      "required": ["id", "component", "values"],
+      "additionalProperties": false
+    }
+  },
+  "functions": {}
+}
