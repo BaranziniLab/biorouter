@@ -69,11 +69,16 @@ beforeEach(() => {
 });
 
 describe('Welcome', () => {
-  it('leads with Join a workspace and keeps hosting as a link', () => {
+  it('opens Join and Host from the first two workspace actions', () => {
     const crew = makeCrew();
     renderWithCrew(<Welcome />, crew);
     expect(screen.getByRole('heading', { name: welcomeCopy.title })).toBeInTheDocument();
     expect(screen.getByText(welcomeCopy.body)).toBeInTheDocument();
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      welcomeCopy.join,
+      welcomeCopy.host,
+      welcomeCopy.open,
+    ]);
     fireEvent.click(screen.getByRole('button', { name: welcomeCopy.join }));
     expect(crew.openDialog).toHaveBeenCalledWith({ kind: 'join' });
     fireEvent.click(screen.getByRole('button', { name: welcomeCopy.host }));

@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShellRail, type RailItem } from './ShellRail';
 
@@ -57,6 +58,32 @@ describe('Main navigation', () => {
     await user.click(button);
     expect(toggle).toHaveBeenCalledOnce();
   });
+  it('still folds when a width watcher commits a render earlier in the same resize', () => {
+    const element = () => (
+      <ShellRail
+        primary={[item('Home')]}
+        components={[item('Models', true)]}
+        settings={item('Settings')}
+      />
+    );
+    // Chromium can commit a sidebar-width change before it delivers this
+    // same resize event to the rail. A new listener misses that dispatch.
+    const updateWidth = () => flushSync(() => view.rerender(element()));
+    window.addEventListener('resize', updateWidth);
+    const view = render(element());
+    try {
+      screen.getByRole('button', { name: 'Models' }).focus();
+      resize(700);
+      expect(screen.getByRole('button', { name: 'Components, Models' })).toHaveFocus();
+      resize(706);
+      expect(screen.getByRole('button', { name: 'Models' })).toHaveFocus();
+      resize(800);
+      expect(screen.getByRole('navigation')).toHaveAttribute('data-mode', 'normal');
+    } finally {
+      window.removeEventListener('resize', updateWidth);
+    }
+  });
+
   it('preserves keyboard context on both sides of the folded height', async () => {
     const user = userEvent.setup();
     show();
