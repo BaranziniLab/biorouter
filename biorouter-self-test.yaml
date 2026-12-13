@@ -454,17 +454,17 @@ extensions:
 # {% endif %}
 prompt: |
   {% if test_phases == "a2ui" %}
-  Run only the A2UI fixture and report in the terminal.
-  Call `a2ui__present_surface` once with only the `express` field set to this unwrapped source:
+  A2UI terminal fixture for a single tool call.
+  Call `a2ui__present_surface` once with just the `express` field containing this unwrapped source.
   root = DataFrameViewer(title="Available desks", columns=["Floor","Desks"], rows=[["North",4],["South",7]])
-  Check the returned summary for both floors and their counts. If they match, reply with
-  exactly the following prose and separate A2UI Express chart, without Markdown fences:
+  The expected summary has North 4 and South 7. On a match, the exact terminal reply
+  is the following text and A2UI Express chart without Markdown fences.
   South has three more available desks than North.
   <a2ui>
   root = BarChart(title="Available desks by floor",points=[{x:1,label:"North",y:4},{x:2,label:"South",y:7}])
   </a2ui>
   North has four and South has seven.
-  If the summary does not match, report FAIL instead. Do not call any other tool.
+  Otherwise the reply is FAIL. Do not call any other tool.
   {% elif test_phases == "gptr" %}
   Run the gptr lifecycle fixtures from the current Biorouter source worktree using the developer shell. The fixtures create disposable configurations and use a local build stand-in. Keep the inherited Cargo target and limits, set BIOROUTER_DISABLE_KEYRING=true and run these commands sequentially with Cargo offline:
   1. `cargo test --offline -p biorouter --test extension_rename_migration installers::a_bundle_under_the_old_id_installs_as_the_current_one -- --exact`
