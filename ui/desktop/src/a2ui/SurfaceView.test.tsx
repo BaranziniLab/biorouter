@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SurfaceView } from './SurfaceView';
+import styles from './a2ui.css?raw';
 import { foldMessages } from './engine';
 import { CATALOG_ID, type Component, type Prompt } from './protocol';
 
@@ -137,6 +138,38 @@ describe('assistant-authored surfaces', () => {
         }),
       })
     );
+  });
+
+  it('groups repeated follow-up hints without hiding form or read-only guidance', () => {
+    const onPrompt = vi.fn<Prompt>();
+    const view = surface([
+      {
+        id: 'root',
+        component: 'Decision',
+        question: 'Which direction?',
+        choices: [
+          { label: 'North', value: 'n' },
+          { label: 'South', value: 's' },
+        ],
+      },
+    ]);
+    render(
+      <>
+        <style>{styles}</style>
+        <SurfaceView surface={view} onPrompt={onPrompt} />
+        <SurfaceView surface={view} onPrompt={onPrompt} />
+        <SurfaceView surface={fields()} onPrompt={onPrompt} />
+        <SurfaceView surface={view} readOnly />
+        <SurfaceView surface={view} onPrompt={onPrompt} />
+      </>
+    );
+    const hints = screen.getAllByText('Follow-ups open as drafts for you to review.');
+    expect(hints).toHaveLength(3);
+    expect(hints[0]).toBeVisible();
+    expect(hints[1]).not.toBeVisible();
+    expect(screen.getByText(/Never enter passwords/)).toBeVisible();
+    expect(screen.getByText('Read-only response')).toBeVisible();
+    expect(hints[2]).toBeVisible();
   });
 
   it('offers a reply for a decision without lending model text runtime authority', () => {

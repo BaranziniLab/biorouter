@@ -20,6 +20,9 @@
 .br-a2ui-proposal > [data-slot='button'] {
   align-self: flex-start;
 }
+.br-a2ui[data-follow-up-guide] + .br-a2ui[data-follow-up-guide] > .br-a2ui-guide {
+  display: none;
+}
 .br-a2ui-guide,
 .br-a2ui-caption {
   margin: 0;

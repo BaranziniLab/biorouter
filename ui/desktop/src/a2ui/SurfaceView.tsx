@@ -236,7 +236,12 @@ function LocalSurface({ surface, onPrompt, readOnly = false, figure, preview }: 
       ? forComponent(fields[0].id)
       : undefined;
   return (
-    <div className="br-a2ui not-prose" role="group" aria-label="Assistant response">
+    <div
+      className="br-a2ui not-prose"
+      role="group"
+      aria-label="Assistant response"
+      data-follow-up-guide={interactive && editable && !hasInput ? '' : undefined}
+    >
       {interactive && (
         <p id={guideId} className="br-a2ui-guide">
           {!editable
