@@ -41,14 +41,13 @@
   var SLOP = 8;       // px; a touch moves the wall only once it travels this far sideways
   var EVT_MIN = 96;   // px; an event needs a column at least this wide
   var GAP = 10;       // px; clear space kept between messages, events and the composer
+  var POP_GAP = 4;    // px; the model picker's bottom sits this far above the card's top edge
   var Q_SPELL = 3;    // a question that needs more lines than this takes a shorter spelling
   var Q_LINES = 4;    // and one that still needs more than this steps aside
   var T_LINES = 2;    // a tool row that needs more lines than this steps aside
-  // The bar inside each composer card gives up its parts in this order when a
-  // narrow chat cannot hold them: the two chevrons, the Tools chip, the +
-  // button (the model's name then ellipsizes as the app's chip does), and only
-  // last the name itself (its padlock stays).
-  var BAR_STEPS = 4;
+  // First reduce the folder and placeholder, then remove controls only as needed.
+  // Each pair selects a controls level (wall-bs) and a spelling (wall-ps).
+  var COMPOSER_STEPS = [[0, 0], [1, 0], [1, 1], [2, 1], [3, 1], [3, 2]];
 
   var PATHS = {
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -56,7 +55,8 @@
     messages: '<path d="M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/><path d="M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"/>',
     up: '<path d="m6 11 6-6 6 6"/><path d="M12 19V5"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
-    down: '<path d="m6 9 6 6 6-6"/>',
+    mic: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
     left: '<path d="m15 18-6-6 6-6"/>',
     right: '<path d="m9 18 6-6-6-6"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
@@ -76,20 +76,17 @@
     return '<span class="wall-title"><span class="wall-tl">' + long + '</span><span class="wall-ts">' + short + '</span></span>';
   }
 
-  // Each chat already has messages, so the composer asks for a follow-up
-  // (composer/copy.ts); a narrow chat ellipsizes it rather than rewording it.
-  // The card holds the prose line and the controls row the app draws under it:
-  // the + menu and the Tools chip, then the model chip and Send.
-  function composer(model, lock, tools) {
+  function composer(model, lock, folder) {
     return '<div class="wall-comp">' +
       '<div class="wall-card">' +
-        '<span class="wall-ph">Ask a follow-up</span>' +
-        '<div class="wall-bar">' +
-          '<span class="wall-plus">' + icon('plus') + '</span>' +
-          '<span class="wall-tools">Tools ' + tools + icon('down', 'wall-dd') + '</span>' +
-          '<span class="wall-chip"><span class="wall-cn">' + model + '</span>' + (lock ? icon('lock', 'wall-chiplock') : '') + icon('down', 'wall-dd') + '</span>' +
-          '<span class="wall-send">' + icon('up') + '</span>' +
-        '</div>' +
+        '<span class="wall-plus">' + icon('plus') + '</span>' +
+        '<span class="wall-ph"><span class="wall-phl">Ask a follow-up</span><span class="wall-phs">Follow up</span><span class="wall-pht">Ask\u2026</span></span>' +
+        '<span class="wall-mic">' + icon('mic') + '</span>' +
+        '<span class="wall-send">' + icon('up') + '</span>' +
+      '</div>' +
+      '<div class="wall-foot">' +
+        '<span class="wall-fold">' + icon('folder') + '<span class="wall-fn">' + folder + '</span></span>' +
+        '<span class="wall-chip"><span class="wall-cn">' + model + '</span>' + (lock ? icon('lock', 'wall-chiplock') : '') + '</span>' +
       '</div>' +
     '</div>';
   }
@@ -117,7 +114,7 @@
             '</div>' +
           '</div>' +
         '</div>' +
-        composer('Versa API Azure', true, 4) +
+        composer('Versa API Azure', true, 't2d-cohort') +
       '</div>' +
     '</div></div>';
 
@@ -140,7 +137,7 @@
           '</div>' +
           '<p class="wall-note">' + say('Public models cannot read private chats. Nothing was read.', 'Public models cannot read private chats.') + '</p>' +
         '</div>' +
-        composer('Claude', false, 2) +
+        composer('Claude', false, 'lit-review') +
       '</div>' +
     '</div></div>';
 
@@ -193,12 +190,14 @@
         evt: pane.querySelector('.wall-evt'),
         rows: pane.querySelectorAll('.wall-opt, .wall-reqrow'),
         comp: pane.querySelector('.wall-comp'),
-        bar: pane.querySelector('.wall-bar'),
+        card: pane.querySelector('.wall-card'),
+        ph: pane.querySelector('.wall-ph'),
+        foot: pane.querySelector('.wall-foot'),
         // The reference arrangement (see the note at the top), and geometry
         // that only changes with the frame's size; both set by reference().
         refEvt: 'full', refDrops: 0,
         headH: 0, headOuter: 0, padB: 0,
-        bs: -1, drops: -1, lv: -1
+        bs: -1, ps: -1, drops: -1, lv: -1
       };
     }
     var panes = [paneParts('priv'), paneParts('pub')];
@@ -220,6 +219,7 @@
       P[key] = value;
     }
     function setBar(P, n) { setClass(P, 'wall-bs', n, 'bs'); }
+    function setSpell(P, n) { setClass(P, 'wall-ps', n, 'ps'); }
     function setDrops(P, d) { setClass(P, 'wall-drop', d, 'drops'); }
     function setLevel(P, v) { setClass(P, 'wall-sp', v, 'lv'); }
     function tallTool(P) {
@@ -242,6 +242,8 @@
       return false;
     }
 
+    function composerOverflows(P) { return overflows(P.card) || overflows(P.ph) || overflows(P.foot); }
+
     // Lay one chat out for the wall's current position.
     function fitPane(P) {
       var cl = P.pane.classList;
@@ -253,11 +255,15 @@
         if (!titleFits(P)) cl.add('wall-no-title');
       }
 
-      // The controls row: every part, or fewer where this width cannot hold
-      // them (BAR_STEPS). The placeholder above it ellipsizes (wall.css).
+      // The composer: every part at the app's size, or shorter words and then fewer parts
+      // where this width cannot hold them (COMPOSER_STEPS). Past the last step the
+      // placeholder ellipsizes (art/wall.css).
       var n = 0;
-      setBar(P, 0);
-      while (n < BAR_STEPS && shown(P.bar) && overflows(P.bar)) setBar(P, ++n);
+      setBar(P, 0); setSpell(P, 0);
+      while (n < COMPOSER_STEPS.length - 1 && shown(P.card) && composerOverflows(P)) {
+        n += 1;
+        setBar(P, COMPOSER_STEPS[n][0]); setSpell(P, COMPOSER_STEPS[n][1]);
+      }
 
       // Messages: the reference drops, and more only where this width needs
       // them (the answer, then the tool row, then the question). A narrow
@@ -295,12 +301,14 @@
       var hy = H / 2 - P.headOuter;
       var top;
       if (P.side === 'priv') {
-        // The picker rises from the model chip, above the composer, and grows
-        // upward when the reason opens (wall.css), so it is measured open.
+        // The picker opens above the card, as the app's model menu does: its bottom 4px
+        // over the card's top edge, its right edge on the chip's (art/wall.css). It grows
+        // upward when the reason opens, so it is measured open.
         var shut = why.scrollHeight - why.clientHeight;
+        var popEnd = P.comp.offsetTop - POP_GAP;
         h += shut;
-        top = limit - h;
-        evt.style.bottom = Math.round(P.body.clientHeight - limit) + 'px';
+        top = popEnd - h;
+        evt.style.bottom = Math.round(P.body.clientHeight - popEnd) + 'px';
         if (top < msgEnd + GAP) return false;
         var x0 = evt.offsetLeft + pop.offsetLeft, x1 = x0 + pop.offsetWidth, rad = 12;
         var dx = Math.max(x0 + rad - hx, 0, hx - (x1 - rad));
@@ -327,14 +335,14 @@
       var ttx = P.pane.querySelector('.wall-ttx'), cn = P.pane.querySelector('.wall-cn');
       return {
         title: !P.pane.classList.contains('wall-no-title'),
-        drops: P.drops, lv: P.lv, bs: P.bs,
+        drops: P.drops, lv: P.lv,
         tool: !shown(ttx) || !overflows(ttx),
         name: !shown(cn) || !overflows(cn)
       };
     }
     // Everything the note at the top asks of a chat at the wall's stop.
     function readable(now, rest) {
-      return keeps(now, rest) && now.bs <= Math.max(3, rest.bs) &&
+      return keeps(now, rest) &&
         (now.tool || !rest.tool) && (now.name || !rest.name);
     }
     // The least of it: the title, the messages and the question's spelling.
@@ -399,10 +407,10 @@
       if (fitted === split) return;
       fitted = split;
       panes.forEach(fitPane);
-      // The two cards share one look: when either has dropped its chevrons,
-      // both have, so the same row never reads as two designs side by side.
-      var keepDd = Math.min(1, Math.max(panes[0].bs, panes[1].bs));
-      panes.forEach(function (P) { if (P.bs < keepDd) setBar(P, keepDd); });
+      // The two composers share one look: when either has dropped its folder name, both
+      // have, so the same footer never reads as two designs side by side.
+      var sharedStep = Math.min(1, Math.max(panes[0].bs, panes[1].bs));
+      panes.forEach(function (P) { if (P.bs < sharedStep) setBar(P, sharedStep); });
     }
     var fitted = -1, fitRaf = 0;
     function flushFit() { if (fitRaf) { cancelAnimationFrame(fitRaf); fitRaf = 0; } fit(); }
@@ -423,6 +431,7 @@
 
     setSplit(50, false);
     reference();
+    if (document.fonts) document.fonts.ready.then(reference);
     if ('ResizeObserver' in window) {
       var size = W + 'x' + H;
       new ResizeObserver(function () {

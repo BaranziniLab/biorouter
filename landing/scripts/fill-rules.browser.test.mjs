@@ -6,7 +6,7 @@
 // PAINTS, because a rule can be written correctly and still lose the cascade,
 // and because the animations build most of their boxes from script. It asserts,
 // at 1440 and 390 wide:
-//   - a card, a field, a button, a tag and a note rests on the subtle fill with no
+//   - cards, fields, ordinary buttons and notes rest on the subtle fill with no
 //     visible edge, and steps to the strong fill under the pointer;
 //   - a chip or field INSIDE a filled box rests on the page ground (a fill never
 //     sits on a fill);
@@ -15,7 +15,7 @@
 //     and the edge turns coral where the animation shows the box focused;
 //   - the art frame has no border and a shadow, the Slack link is a wash with no
 //     outline, and no box on any page still draws a visible outline except the
-//     floating surfaces and Crew's own recipes;
+//     floating surfaces, Crew's own recipes and file download controls;
 //   - forced colours draw the outlines the fills dropped;
 //   - no page scrolls sideways.
 //
@@ -45,6 +45,7 @@ const PLAYWRIGHT = join(REPO, 'ui/desktop/node_modules/playwright/index.mjs');
 const SCHEMES = {
   light: {
     FILL: 'rgb(244, 244, 242)',
+    MUTED: 'rgb(99, 92, 84)',
     FILL_STRONG: 'rgb(234, 234, 230)',
     PAPER: 'rgb(255, 255, 255)',
     CORAL: 'rgb(184, 90, 50)',
@@ -52,6 +53,7 @@ const SCHEMES = {
   },
   dark: {
     FILL: 'rgb(35, 35, 32)',
+    MUTED: 'rgb(176, 168, 146)',
     FILL_STRONG: 'rgb(44, 44, 41)',
     PAPER: 'rgb(27, 27, 25)',
     CORAL: 'rgb(232, 137, 95)',
@@ -163,9 +165,40 @@ if (!existsSync(PLAYWRIGHT)) {
   const noEdge = (p, what) => {
     for (const side of ['top', 'right', 'bottom', 'left']) assert.ok(quiet(p[side]), `${what}: a visible ${side} edge ${JSON.stringify(p[side])}`);
   };
+  async function fileEdge(page, selector) {
+    const ratios = await page.locator(selector).first().evaluate((element) => {
+      const cs = getComputedStyle(element);
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      // Let the browser resolve color-mix and composite the transparent hover wash.
+      function luminance(...layers) {
+        for (const layer of layers) {
+          ctx.fillStyle = layer;
+          ctx.fillRect(0, 0, 1, 1);
+        }
+        const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, value => {
+          const c = value / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const paper = cs.getPropertyValue('--paper');
+      const wash = cs.getPropertyValue('--tl-wash');
+      const edge = luminance(paper, cs.borderTopColor);
+      return [luminance(paper), luminance(paper, wash)].map(bg =>
+        (Math.max(edge, bg) + 0.05) / (Math.min(edge, bg) + 0.05)
+      );
+    });
+    for (const ratio of ratios) assert.ok(ratio >= 3, selector + ' edge against paper and row hover: ' + ratio);
+  }
 
   for (const scheme of ['light', 'dark']) {
-  const { FILL, FILL_STRONG, PAPER, CORAL, HAIRLINE } = SCHEMES[scheme];
+  const { FILL, FILL_STRONG, PAPER, CORAL, HAIRLINE, MUTED } = SCHEMES[scheme];
+  const idleSend = async (page, selector) => {
+    const send = await paint(page, selector);
+    assert.match(send.bg, CLEAR, selector + ' rests on the card without a fill');
+    assert.equal(send.color, MUTED, selector + ' has a muted idle arrow');
+  };
   /** open() in this colour scheme. */
   const at = (path, width, extra = {}) => open(path, width, { colorScheme: scheme, ...extra });
   for (const width of [1440, 390]) {
@@ -187,15 +220,22 @@ if (!existsSync(PLAYWRIGHT)) {
       await landed(page, '#baam-search', 'backgroundColor', FILL, 'and a focused field does not change under the pointer');
 
       const tag = await paint(page, '#ext-featured .tag:not(.private):not(.public):not(.affiliation)');
-      assert.equal(tag.bg, FILL, 'a tag is the fill');
+      assert.match(tag.bg, CLEAR, 'a subject tag is plain text on the row');
       noEdge(tag, 'a tag');
 
       const dl = await paint(page, '#ext-featured .brxt-chip');
-      assert.equal(dl.bg, FILL, 'the .brxt button is the fill');
-      noEdge(dl, 'the .brxt button');
+      assert.equal(dl.bg, PAPER, 'a file is on paper inside a visible outline');
+      for (const side of ['top', 'right', 'bottom', 'left']) {
+        assert.equal(dl[side].w, 1);
+        assert.equal(dl[side].st, 'solid');
+        assert.equal(dl[side].c, dl.top.c);
+      }
+      await fileEdge(page, '#ext-featured .brxt-chip');
       if (width > 640) {
         await page.hover('#ext-featured .brxt-chip');
-        await landed(page, '#ext-featured .brxt-chip', 'backgroundColor', FILL_STRONG, 'it steps to the strong fill');
+        await landed(page, '#ext-featured .brxt-chip', 'backgroundColor', FILL, 'the file steps to the subtle fill');
+        await fileEdge(page, '#ext-featured .brxt-chip');
+        assert.notEqual((await paint(page, '#ext-featured .brxt-chip')).top.c, dl.top.c, 'the outline darkens on hover');
         assert.notEqual((await paint(page, '#ext-featured .brxt-chip')).color, CORAL, 'a hover is neutral, never coral');
       }
 
@@ -246,23 +286,23 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.equal((await paint(page, '.art-hub .hub-mark')).bg, FILL, "the mark's tile is the fill");
 
       // R-32: a composer card is the page ground with the resting hairline on all four
-      // sides, and what sits in it rests on the subtle fill as on any page ground.
+      // sides. The idle Send uses a muted arrow on the card.
       const edgeOf = (p) => ['top', 'right', 'bottom', 'left'].map((s) => `${p[s].w}px ${p[s].st} ${p[s].c}`);
       const hairline = (p, what) => {
         assert.equal(p.bg, PAPER, `${what} is the page ground, not a fill`);
         assert.deepEqual(edgeOf(p), Array(4).fill(`1px solid ${HAIRLINE}`), `${what} draws the resting hairline`);
       };
       hairline(await paint(page, '.art-hub .hub-card'), 'the hub composer card');
-      assert.equal((await paint(page, '.art-hub .hub-send')).bg, FILL, 'the idle Send in the card rests on the subtle fill');
+      await idleSend(page, '.art-hub .hub-send');
 
       await page.waitForSelector('.art-skills .sk-composer', { state: 'attached' });
       hairline(await paint(page, '.art-skills .sk-composer'), 'the skills composer card');
-      assert.equal((await paint(page, '.art-skills .sk-send')).bg, FILL, 'the skills Send rests on the subtle fill');
+      await idleSend(page, '.art-skills .sk-send');
 
-      // The dictation tile's still frame has the text inserted, so its Send is armed (coral) and is
-      // not read here. Its Dictionary slice is a filled card with no edge.
+      // The dictation still has the text inserted, so its Send is armed.
       await page.waitForSelector('.art-dictation .dx-composer', { state: 'attached' });
       hairline(await paint(page, '.art-dictation .dx-composer'), 'the dictation composer card');
+      assert.equal((await paint(page, '.art-dictation .dx-send')).bg, CORAL);
       const dict = await paint(page, '.art-dictation .dx-dict');
       assert.equal(dict.bg, FILL, "the dictation tile's Dictionary slice is the fill");
       noEdge(dict, "the dictation tile's Dictionary slice");
@@ -276,7 +316,11 @@ if (!existsSync(PLAYWRIGHT)) {
         });
         hairline(p, `the wall's composer card ${i + 1}`);
       }
-      assert.equal((await paint(page, '.art-wall .wall-send')).bg, FILL, "the wall's Send rests on the subtle fill");
+      await idleSend(page, '.art-wall .wall-priv .wall-send');
+      await idleSend(page, '.art-wall .wall-pub .wall-send');
+      const crewSend = await paint(page, '[data-art="crew"] .crew-send');
+      assert.equal(crewSend.bg, FILL, 'Crew retains its distinct Send fill');
+      assert.equal(crewSend.color, MUTED);
       await close();
     });
 
@@ -344,7 +388,7 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.equal((await paint(page, '[data-art="access-jupyter"] .ajl-files')).bg, FILL, 'the file browser is a recessed strip');
 
       // R-32: both composer cards are the page ground with the resting hairline, the idle Send
-      // in them rests on the fill, and the edge turns coral while the question is typed, in place.
+      // has no fill, and the edge turns coral while the question is typed, in place.
       const edgeOf = (p) => ['top', 'right', 'bottom', 'left'].map((s) => `${p[s].w}px ${p[s].st} ${p[s].c}`);
       const box = (sel) => page.locator(sel).first().evaluate((e) => {
         const r = e.getBoundingClientRect();
@@ -358,7 +402,7 @@ if (!existsSync(PLAYWRIGHT)) {
         const rest = await paint(page, sel);
         assert.equal(rest.bg, PAPER, `the ${tile} composer card is the page ground, not a fill`);
         assert.deepEqual(edgeOf(rest), Array(4).fill(`1px solid ${HAIRLINE}`), `the ${tile} composer card draws the resting hairline`);
-        assert.equal((await paint(page, `[data-art="${tile}"] ${sendSel}`)).bg, FILL, `the idle Send in the ${tile} card rests on the fill`);
+        await idleSend(page, `[data-art="${tile}"] ${sendSel}`);
         const before = await box(sel);
         await page.evaluate(([s, c]) => document.querySelector(s).classList.add(c), [`[data-art="${tile}"] ${focus[0]}`, focus[1]]);
         await landed(page, sel, 'borderTopColor', CORAL, `the ${tile} card takes the focus edge while typing`);
@@ -383,9 +427,9 @@ if (!existsSync(PLAYWRIGHT)) {
   }
 
   // A dark page keeps no light box: a hard coded white, a light window or a white chip would show as
-  // a lamp on the dark ground. What may stay light: the ink button and the skip link, which turn to
-  // the light ink in dark as the inverse of their light selves (the skip link sits off screen until a
-  // keyboard reaches it), and anything smaller than a 16px square (status dots and the cursor). Every
+  // a lamp on the dark ground. The ink button, its matching detected download and the skip link use
+  // light ink as their ground in dark mode. The scan skips anything smaller than a 16px square
+  // (status dots and the cursor). Every
   // animation draws its final frame here, since motion is reduced. This reads background-color only:
   // a literal text colour or SVG fill is caught where it is written, by look-rules.test.mjs.
   const LIGHT_OK = /btn-dark|^a\.skip /;
@@ -399,7 +443,22 @@ if (!existsSync(PLAYWRIGHT)) {
       const hits = await page.evaluate(() => {
         const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
         const out = [];
+        // Only a detected platform repeats the primary action in the table. An
+        // unknown platform or Mac architecture has no solid download row.
+        const detected = location.pathname === '/download.html'
+          ? document.querySelector('.dl-table tr.is-detected[data-row] .c-file > a.dl-link.tl-dl.tl-dl--solid[href]')
+          : null;
+        if (detected) {
+          const cs = getComputedStyle(detected);
+          if (document.querySelectorAll('.dl-table .tl-dl--solid').length !== 1 ||
+              !/\.(dmg|exe|deb|rpm|zip)$/i.test(detected.pathname) ||
+              detected.href !== document.querySelector('#get-primary:not([hidden])')?.href ||
+              cs.backgroundColor !== 'rgb(244, 240, 230)' || cs.color !== 'rgb(22, 18, 12)') {
+            out.push(`unexpected detected download: ${detected.href} ${cs.backgroundColor} / ${cs.color}`);
+          }
+        }
         for (const e of document.querySelectorAll('body *')) {
+          if (e === detected) continue;
           const cs = getComputedStyle(e);
           if (cs.display === 'none' || cs.visibility === 'hidden') continue;
           const r = e.getBoundingClientRect();
@@ -420,7 +479,7 @@ if (!existsSync(PLAYWRIGHT)) {
     assert.deepEqual([...lit].map(([h, p]) => `${h} @ ${p}`), []);
   });
 
-  test('no box on any page still draws an outline, beyond the floating surfaces and Crew', async () => {
+  test('only file actions and the documented surfaces draw outlines', async () => {
     const pages = ['index.html', 'download.html', 'about.html', 'baam.html', ...GUIDE_PAGES, ...DOC_PAGES];
     const outlined = new Map();
     for (const path of pages) {
@@ -439,6 +498,8 @@ if (!existsSync(PLAYWRIGHT)) {
           );
           const ring = /inset 0px 0px 0px 1px/.test(cs.boxShadow);
           if (sides.length >= 3 || ring) {
+            if (!ring && e.matches('a.tl-dl[href]') &&
+                /\.(dmg|exe|deb|rpm|zip|brxt|yaml)$/i.test(e.pathname)) continue;
             const cls = String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className);
             out.push(`${e.tagName.toLowerCase()}.${cls.split(' ').join('.')}`);
           }

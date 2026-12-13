@@ -694,7 +694,7 @@ test('a phrase found both with and without its inline elements is reported once'
 for (const [name, mutate] of [
   ["the lab line in an extension card link's title", (h) => once(h, 'class="ext-gh-link" title="View on GitHub"', `class="ext-gh-link" title="${escapeText(MADE_BY_LAB)}"`)],
   ['a credit in an aria-label', (h) => once(h, 'aria-label="Biorouter home"', 'aria-label="Adapted from Foo by Bar (MIT)"')],
-  ["the curator sentence in the footer logo's alt", (h) => once(h, '<img src="icon-transparent.svg" alt="" width="26"', `<img src="icon-transparent.svg" alt="${escapeText(CURATED_BY)}" width="26"`)],
+  ["the curator sentence in the footer logo's alt", (h) => once(h, '<img src="brand-footer.svg" alt="" width="23"', `<img src="brand-footer.svg" alt="${escapeText(CURATED_BY)}" width="23"`)],
   ['the lab line in the meta description', (h) => once(h, '<meta name="description" content="', `<meta name="description" content="${escapeText(MADE_BY_LAB)} `)],
   ['a single-quoted placeholder written with a reference', (h) => once(h, '<footer class="site-footer">', "<input placeholder='Adapted&#32;from X'><footer class=\"site-footer\">")],
 ]) {

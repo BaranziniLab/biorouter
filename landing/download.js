@@ -34,13 +34,22 @@
   // The static page carries names and links but no sizes: the release script
   // rewrites the version in this file and nothing else, so a size written here
   // would describe an older file. Sizes appear once the release confirms them.
-  var table = document.querySelector('.dl-table');
+  var controls = window.BR?.tables;
+  if (!controls) { get.classList.add('ready'); return; }
+  document.querySelectorAll('main a.text-link').forEach(function (a) { controls.link(a); });
+  document.querySelectorAll('.tl-cmd').forEach(function (cmd) { controls.well(cmd, { self: true }); });
   var rows = {};
   Array.prototype.forEach.call(document.querySelectorAll('tr[data-row]'), function (tr) {
     var name = tr.querySelector('.file-name');
     var link = tr.querySelector('.dl-link');
     if (!name || !link) return;
-    rows[tr.getAttribute('data-row')] = { tr: tr, name: name.textContent.trim(), url: link.href, size: 0 };
+    var platform = tr.querySelector('.c-os');
+    rows[tr.getAttribute('data-row')] = {
+      tr: tr, name: name.textContent.trim(), url: link.href, size: 0, platform: platform.textContent.trim()
+    };
+    var mark = node('span', 'tl-here', 'This computer');
+    mark.setAttribute('aria-hidden', 'true');
+    platform.appendChild(mark);
   });
 
   function available(row) {
@@ -52,11 +61,12 @@
 
   function applyAsset(row, a) {
     var r = rows[row];
-    r.name = a.name; r.url = a.url; if (a.size) r.size = a.size;
+    r.name = a.name; r.url = a.url; r.size = a.size;
     r.tr.querySelector('.file-name').textContent = a.name;
-    r.tr.querySelector('.dl-link').href = a.url;
-    var size = r.tr.querySelector('.c-size');
-    if (size) size.textContent = mb(a.size);
+    var link = r.tr.querySelector('.dl-link');
+    link.href = a.url;
+    controls.download(link, { size: mb(r.size) });
+    nameRow(r);
     var arg = r.tr.querySelector('[data-file]');
     if (arg) arg.textContent = './' + a.name;
     var copy = r.tr.querySelector('.copy-btn');
@@ -147,40 +157,37 @@
   }
 
   function setButton(btn, label, row) {
-    btn.querySelector('span').textContent = label;
-    btn.href = row ? row.url : '#platforms';
+    btn.href = row.url;
     btn.hidden = false;
+    var size = mb(row.size);
+    controls.download(btn, { label: label, size: size, lg: true, solid: btn === el.primary });
+    btn.setAttribute('aria-label', [label, size, row.name].filter(Boolean).join(', '));
   }
 
-  // "Apple silicon · Biorouter-<version>-arm64.dmg · <size> MB"
   function fileLine(variant, row) {
-    el.file.textContent = '';
-    var parts = [node('span', 'part', variant), node('code', 'part', row.name)];
-    if (row.size) parts.push(node('span', 'part', mb(row.size)));
-    parts.forEach(function (p, i) {
-      if (i) el.file.appendChild(node('span', 'sep', ' · '));
-      el.file.appendChild(p);
-    });
+    el.file.replaceChildren(node('span', 'part', variant), node('span', 'sep', ' · '),
+      node('code', 'part tl-filename', row.name));
   }
 
   function altLine(label, row) {
-    el.alt.textContent = label + ' ';
-    var a = node('a', null, null);
-    a.href = row.url;
-    a.appendChild(node('code', null, row.name));
-    el.alt.appendChild(a);
+    var a = node('a');
+    setButton(a, label, row);
+    el.alt.replaceChildren(a, node('code', 'tl-filename', row.name));
     el.alt.hidden = false;
   }
 
+  function nameRow(row) {
+    var link = row.tr.querySelector('.dl-link');
+    var words = [link.querySelector('.tl-dl-label').textContent, mb(row.size), row.name, row.platform];
+    if (row.tr.classList.contains('is-detected')) words.push('for this computer');
+    link.setAttribute('aria-label', words.filter(Boolean).join(', '));
+  }
+
   function markDetected(row) {
-    Object.keys(rows).forEach(function (k) {
-      var r = rows[k];
-      var on = r === row;
-      r.tr.classList.toggle('is-detected', on);
-      // The rail is visual; a screen reader hears it in the link's name.
-      var link = r.tr.querySelector('.dl-link');
-      if (on) link.setAttribute('aria-label', r.name + ', for this computer');
-      else link.removeAttribute('aria-label');
+    Object.values(rows).forEach(function (r) {
+      r.tr.classList.toggle('is-detected', r === row);
+      r.tr.querySelector('.dl-link').classList.toggle('tl-dl--solid', r === row);
+      nameRow(r);
     });
   }
 
@@ -201,14 +208,14 @@
       if (main) {
         setButton(el.primary, 'Download for macOS', main);
         fileLine(arm ? 'Apple silicon' : 'Intel', main);
-        if (other) altLine(arm ? 'For an Intel Mac:' : 'For a Mac with Apple silicon:', other);
+        if (other) altLine(arm ? 'Download for Intel Mac' : 'Download for Apple silicon', other);
       }
     } else if (state.os === 'mac') {
       // The chip is unknown: offer both, Apple silicon first.
       var a = available('mac-arm'), b = available('mac-intel');
       if (a && b) {
-        setButton(el.primary, 'macOS, Apple silicon', a);
-        setButton(el.second, 'macOS, Intel', b);
+        setButton(el.primary, 'Download for Apple silicon', a);
+        setButton(el.second, 'Download for Intel Mac', b);
         el.file.textContent = 'Apple silicon means an M1 chip or later. About This Mac, in the Apple menu, shows which chip your Mac has.';
         main = null;
       }
@@ -218,14 +225,14 @@
         setButton(el.primary, 'Download for Windows', main);
         var isSetup = main === rows['windows-setup'];
         fileLine(isSetup ? 'Installer' : 'Archive', main);
-        if (isSetup && available('windows')) altLine('Or the archive:', rows.windows);
+        if (isSetup && available('windows')) altLine('Download the archive', rows.windows);
       }
     } else if (state.os === 'linux') {
       main = available('linux-deb');
       if (main) {
         setButton(el.primary, 'Download for Linux', main);
         fileLine('Debian, Ubuntu', main);
-        if (available('linux-rpm')) altLine('For Fedora or RHEL:', rows['linux-rpm']);
+        if (available('linux-rpm')) altLine('Download for Fedora or RHEL', rows['linux-rpm']);
       }
     }
 
@@ -249,7 +256,10 @@
   document.addEventListener('br:version', function (e) {
     var rel = e.detail && e.detail.release;
     if (!rel || !Array.isArray(rel.assets)) return;
-    var sized = false;
+    var notes = document.getElementById('release-notes');
+    var version = e.detail.version ? 'v' + e.detail.version : document.querySelector('.dl-meta [data-version]').textContent;
+    notes.setAttribute('aria-label', 'Release notes for ' + version);
+    controls.links(notes);
     Object.keys(ROW_MATCHERS).forEach(function (row) {
       var r = rows[row];
       if (!r) return;
@@ -260,14 +270,13 @@
       }
       if (match) {
         applyAsset(row, { name: String(match.name), url: String(match.browser_download_url), size: Number(match.size) || 0 });
-        if (Number(match.size) > 0) sized = true;
         r.tr.hidden = false;
       } else if (r.tr.hasAttribute('data-optional')) {
         // An optional file is not in every release: hide it rather than link a 404.
         r.tr.hidden = true;
       }
     });
-    if (table && sized) table.classList.remove('sizes-pending');
+    controls.remeasure();
     // The release day as GitHub records it (UTC), so every visitor reads the same date.
     var when = rel.published_at ? new Date(rel.published_at) : null;
     if (el.date && when && !isNaN(when)) {

@@ -1,15 +1,3 @@
-/* Decision models tile. Every rule is scoped to the artifact. Values follow
-   the app: the person's message (the medium fill, 12px radius), the
-   transcript row (components/transcript-row.css: a 16px glyph, 13px muted
-   text, the chevron at 60% that turns and darkens while the row is open, the
-   well 24px in, on the subtle fill with a transparent edge and the element
-   radius, content 12px in), and the decide well (decisionsPanel.css,
-   .br-decide-card: 8px between its parts, 13px lines, the question in ink and
-   everything else muted, the Escalated label at 12px over rows 2px apart,
-   each a chunk in ink and its answers muted, wrapping onto a second line
-   where the two do not fit). The tool row is 22px tall, as on the skills
-   tile. The well's 1px edge stays transparent: fills before lines. */
-
 .art-decisions {
   position: absolute; inset: 0;
   container-type: size;
@@ -50,7 +38,7 @@
 .art-decisions.show-user .dm-user { opacity: 1; transform: none; }
 .art-decisions .dm-bubble {
   display: inline-block; max-width: 100%;
-  background: var(--medium); border-radius: var(--r-container);
+  background: var(--fill); border-radius: var(--r-container);
   padding: 6px 11px;
   font-size: 13px; line-height: 20px; white-space: nowrap;
 }
@@ -95,8 +83,8 @@
 }
 
 .art-decisions .dm-chev {
-  width: 16px; height: 16px; margin-left: 6px; opacity: 0.6;
-  transition: transform var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+  width: 16px; height: 16px; margin-left: 6px; opacity: 0;
+  transition: transform var(--dur-menu) var(--ease), opacity 0s;
 }
 .art-decisions.is-open .dm-chev { transform: rotate(90deg); opacity: 1; }
 /* decisions.js: on a narrow tile the meta goes first, then the chevron. */
@@ -128,7 +116,7 @@
 .art-decisions .dm-well {
   margin-top: 4px;
   padding: 11px;
-  border: 1px solid transparent; border-radius: var(--r-element);
+  border: 1px solid transparent; border-radius: var(--r-container);
   background: var(--fill);
 }
 
@@ -140,8 +128,7 @@
 }
 .art-decisions .dm-l { color: var(--muted); }
 .art-decisions .dm-qtext { color: var(--ink); }
-/* The InfoTip's glyph, a word space after the line, in the tip's subtle ink. */
-.art-decisions .dm-info { display: inline-block; width: 14px; height: 14px; margin-left: 4px; vertical-align: -2px; color: var(--subtle); }
+.art-decisions .dm-info { display: inline-block; width: 16px; height: 16px; margin-left: 4px; vertical-align: -3px; color: var(--muted); }
 
 /* A part that arrives with the result: room, then words. Each part carries
    the 8px between it and its neighbour, so a closed part adds no space. */
@@ -199,3 +186,9 @@
 /* Resets between loops happen with no transition at all. Kept last. */
 [data-art="decisions"] .art-decisions.dm-instant,
 [data-art="decisions"] .art-decisions.dm-instant * { transition: none; }
+@media (forced-colors: active) {
+  .art-decisions .dm-bubble {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+}

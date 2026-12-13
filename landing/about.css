@@ -57,7 +57,7 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 .person { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .avatar {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 44px; height: 44px; border-radius: 50%;
+  width: 44px; height: 44px; border-radius: var(--shape-block);
   font-size: var(--fs-md); line-height: 1;
   background: var(--medium); color: var(--muted);
   user-select: none;
@@ -66,7 +66,7 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 .avatar.hue-4 { background: var(--av-4-bg); color: var(--av-4-fg); }
 .avatar.hue-6 { background: var(--av-6-bg); color: var(--av-6-fg); }
 .person-text { padding-top: 20px; min-width: 0; }
-.person h3 { font-size: var(--fs-h3); letter-spacing: var(--tr-h); line-height: var(--lh-h3); margin: 0; }
+.person h3 { margin: 0; }
 .person p { color: var(--muted); font-size: var(--fs-md); line-height: 1.55; margin: 6px 0 0; text-wrap: pretty; }
 .person .person-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 12px; font-size: var(--fs-md); }
 @media (max-width: 640px) {
@@ -78,7 +78,7 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 /* ── Collaborators ─────────────────────────────────────── */
 .collab { row-gap: 40px; }
 .group { display: grid; grid-template-rows: subgrid; grid-row: span 2; row-gap: 0; min-width: 0; }
-.group h3 { font-size: var(--fs-h3); letter-spacing: var(--tr-h); line-height: 1.4; margin: 0; max-width: 320px; text-wrap: pretty; }
+.group h3 { margin: 0; max-width: 320px; text-wrap: pretty; }
 .group h3 a { color: var(--ink); }
 .group h3 a span { color: var(--subtle); transition: color var(--dur-fast) var(--ease); }
 .group h3 a:hover span, .group h3 a:focus-visible span { color: var(--coral); }
@@ -124,11 +124,11 @@ a.inline:hover { color: var(--coral); text-decoration-color: var(--coral); }
 .news-date {
   grid-column: 1; grid-row: 1 / 3; align-self: start;
   display: flex; gap: 6px; font-size: var(--fs-sm); line-height: 1.6; color: var(--muted);
-  font-variant-numeric: tabular-nums; padding-top: 1px;
+  font-variant-numeric: lining-nums tabular-nums; padding-top: 1px;
 }
 .news-body h3 {
   grid-column: 2 / 4; grid-row: 1;
-  font-size: var(--fs-h3); letter-spacing: var(--tr-h); line-height: 1.45; margin: 0; text-wrap: pretty;
+  margin: 0; text-wrap: pretty;
   text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1px; text-underline-offset: 4px;
   transition: text-decoration-color var(--dur-fast) var(--ease);
 }

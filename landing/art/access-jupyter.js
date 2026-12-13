@@ -44,10 +44,13 @@
     return '<svg class="' + cls + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + (sw || 1.5) +
       '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICON[name] + '</svg>';
   }
-  // The persona's avatar is the app icon on its plate (biorouter.svg), which the
-  // site serves as icon.svg. The box crops the icon's safe-area margin so the
-  // plate fills it, as Jupyter AI draws the avatar.
-  var AVATAR = '<span class="ajl-av"><img src="icon.svg" alt="" width="1024" height="1024"></span>';
+  var AVATAR = '<span class="ajl-av"><svg class="ajl-logo" viewBox="0 0 16 16" aria-hidden="true">' +
+    '<rect width="16" height="16" rx="3" fill="var(--mark-plate)"/>' +
+    '<path fill="var(--mark-plate-b)" transform="matrix(0.010781671 0 0 -0.010781671 0.2022 9.9353)" d="M234 -6V136H395Q436 136 456.0 157.0Q476 178 476 218Q476 258 456.0 278.5Q436 299 395 299H234V409H389Q466 409 527.0 390.5Q588 372 623.0 330.0Q658 288 658 218V204Q658 138 627.0 91.0Q596 44 536.0 19.0Q476 -6 389 -6ZM74 -6V736H254V-6ZM234 327V437H368Q409 437 427.5 457.5Q446 478 446 515Q446 553 427.5 573.5Q409 594 368 594H234V736H360Q488 736 558.0 682.5Q628 629 628 530V515Q628 446 592.5 404.5Q557 363 496.5 345.0Q436 327 360 327Z"/>' +
+    '<path fill="var(--mark-plate-r)" transform="matrix(0.0076452599 0 0 -0.0081521739 8.4343 10)" d="M74 0V736H260V0ZM514 0 309 310H511L728 0ZM213 224V367H388Q421 367 445.0 380.0Q469 393 482.5 417.0Q496 441 496 473Q496 506 482.5 530.0Q469 554 445.0 567.0Q421 580 388 580H213V736H377Q472 736 541.0 707.5Q610 679 647.0 623.5Q684 568 684 486V470Q684 388 646.5 333.5Q609 279 540.5 251.5Q472 224 377 224Z"/>' +
+    '<rect x="1" y="12" width="7" height="2" fill="var(--mark-plate-b)" shape-rendering="crispEdges"/>' +
+    '<rect x="8" y="12" width="6" height="2" fill="var(--mark-plate-r)" shape-rendering="crispEdges"/>' +
+    '</svg></span>';
 
   BR.art('access-jupyter', function (root, opts) {
     var reduced = !!(opts && opts.reduced);
@@ -56,7 +59,7 @@
     wrap.setAttribute('aria-hidden', 'true');
 
     var files = FILES.map(function (f) {
-      return '<div class="ajl-file' + (f.current ? ' is-current' : '') + '">' + svg(f.icon, 'ajl-file-ic') +
+      return '<div class="ajl-file' + (f.current ? ' is-current' : '') + '">' + svg(f.icon, 'ajl-file-ic', 1.7143) +
         '<span class="ajl-file-name">' + f.name + '</span></div>';
     }).join('');
 
@@ -135,6 +138,7 @@
       for (var k = 0; k < steps.length && stack.scrollHeight > log.clientHeight + 0.5; k++) wrap.classList.add(steps[k]);
     }
     if ('ResizeObserver' in window) new ResizeObserver(fit).observe(root);
+    if (document.fonts) document.fonts.ready.then(fit);
 
     function answered() {
       wrap.classList.remove('is-focus', 'is-edge', 'show-pick', 'is-mention', 'is-press', 'is-clearing');

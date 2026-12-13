@@ -38,8 +38,8 @@
 .art-biomed .bm-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; min-width: 0; }
 .art-biomed .bm-glyph { display: block; flex: none; width: 22px; height: 22px; color: var(--muted); transition: color var(--dur-fast) var(--ease); }
 .art-biomed .bm-glyph-svg { width: 100%; height: 100%; overflow: visible; }
-.art-biomed .bm-glyph-svg * { vector-effect: non-scaling-stroke; stroke-width: 1.5px; }
-.art-biomed .bm-name { display: block; flex: none; max-width: 100%; font-size: 13px; line-height: 1.25; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.art-biomed .bm-glyph-svg * { vector-effect: non-scaling-stroke; stroke-width: 1.75px; }
+.art-biomed .bm-name { display: block; flex: none; margin-right: -6px; max-width: calc(100% + 6px); font-size: 13px; line-height: 1.25; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .art-biomed .bm-short { display: none; }
 .art-biomed .bm.is-short .bm-full { display: none; }
 .art-biomed .bm.is-short .bm-short { display: inline; }
@@ -57,6 +57,7 @@
 }
 .art-biomed .bm-tile .bm-badge { background: var(--paper); }
 .art-biomed .bm-lock { width: 10px; height: 10px; flex: none; }
+.art-biomed .bm-lock > * { vector-effect: non-scaling-stroke; stroke-width: 1; }
 .art-biomed .bm-badge-word { display: none; }
 
 /* The leaving tile lets go fast and the arriving one fades in slowly, so two
@@ -76,7 +77,7 @@
 }
 .art-biomed .bm-tool-ico { width: 16px; height: 16px; flex: none; }
 .art-biomed .bm-row-text { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 24px; }
-.art-biomed .bm-chev { width: 16px; height: 16px; flex: none; opacity: 0.6; margin-left: -2px; }
+.art-biomed .bm-chev { width: 16px; height: 16px; flex: none; opacity: 0; margin-left: -2px; }
 .art-biomed .bm-row.is-running .bm-row-text { animation: biomed-breathe calc(var(--dur-slow) * 4) var(--ease) infinite; }
 @keyframes biomed-breathe {
   0%, 100% { opacity: 1; }
@@ -95,10 +96,11 @@
   flex: none;
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
   margin: 18px 0 0;
-  font-size: 12px; line-height: 18px; color: var(--subtle);
+  font-size: 12px; line-height: 18px; color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .art-biomed .bm-counts { min-width: 0; white-space: nowrap; }
+.art-biomed .bm-n { color: var(--ink); }
 .art-biomed .bm-legend { display: inline-flex; align-items: center; gap: 6px; flex: none; color: var(--muted); white-space: nowrap; }
 
 /* ── Wide: larger tiles; past 680px they name the UCSF data themselves ── */
@@ -140,7 +142,7 @@
 @container (max-width: 440px) and (orientation: portrait) {
   .art-biomed .bm { padding: 16px 16px 14px; }
   .art-biomed .bm-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(0, 88px)); gap: 8px; margin-bottom: 16px; }
-  .art-biomed .bm-tile { padding: 9px 9px 8px; border-radius: var(--r-element); }
+  .art-biomed .bm-tile { padding: 9px 9px 8px; }
   .art-biomed .bm-glyph { width: 18px; height: 18px; }
   .art-biomed .bm-name { font-size: 12px; }
   .art-biomed .bm-badge { height: 17px; min-width: 17px; }

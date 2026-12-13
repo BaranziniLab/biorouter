@@ -5,7 +5,7 @@
 // Why a real browser and not jsdom. Half of what this file asserts are LAYOUT
 // facts, and jsdom has no layout — every getBoundingClientRect() it returns is
 // zeros, so a clipped tag row and a perfect one are indistinguishable there.
-// `.ext-tags` is `max-height: 22px; overflow: hidden`, which means an extra chip
+// `.ext-tags` is `max-height: 20px; overflow: hidden`, which means an extra chip
 // does not push the row taller, it silently deletes the last tag from view. That
 // failure is invisible in a diff and invisible in a screenshot of any card that
 // happened to have two tags. Only a browser that lays the row out can see it.
@@ -439,6 +439,31 @@ if (!existsSync(PLAYWRIGHT)) {
   const renderedFromRegistry = (page) =>
     page.$$eval('#extensions-grid .ext-card', (els) => els.length === 0);
 
+  test('a short integrations list opens once, then remembers a manual fold across searches', async () => {
+    const page = await shelfWithRegistry(registry => {
+      const adapter = item => /BRXT/i.test(item.organization);
+      const six = registry.extensions.filter(adapter).slice(0, 6);
+      registry.extensions = registry.extensions.filter(item => !adapter(item)).concat(six);
+    });
+    await page.waitForSelector('#ext-adapters .ext-card');
+    const toggle = page.locator('#ext-adapters-toggle');
+    const rows = page.locator('#ext-adapters .ext-card');
+    assert.equal(await rows.count(), 6);
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    const names = await rows.locator('h3').allTextContents();
+    await toggle.click();
+    const caption = page.locator('#ext-adapters-wrap .adapter-names');
+    assert.ok(await caption.isVisible());
+    for (const name of names) assert.ok((await caption.textContent()).includes(name));
+    await page.fill('#baam-search', names[0]);
+    assert.ok(await rows.first().isVisible());
+    assert.equal(await caption.isVisible(), false);
+    await page.fill('#baam-search', '');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.ok(await caption.isVisible());
+    await page.close();
+  });
+
   test('a registry entry with an unreadable tier keeps the static fallback', async () => {
     // `privacy === 'private' ? 'private' : 'public'` reads every value it does
     // not recognise as Public, so one unparseable field paints a reassuring
@@ -506,22 +531,13 @@ if (!existsSync(PLAYWRIGHT)) {
     await page.close();
   });
 
-  test('both badges are a visible pill in dark as well as light', async () => {
-    // The site follows the visitor's system setting, light or dark, with no
-    // toggle (owner ruling, 2026-12-03, replacing the September 2026 rule that
-    // it is light only). So a dark scheme must paint a dark page and a light
-    // scheme a light one, and the badges must read as a pill on either. A dark
-    // shelf is where the Private badge once lost its pill (a 7% navy literal
-    // over a dark card composites to within four counts of the card) while
-    // Public kept one, which is exactly backwards: private is the tier that has
-    // to stand out. So the pill check runs under BOTH schemes, against whatever
-    // the page actually paints.
+  test('Private keeps its lock and ground, Public is text and affiliation has a square in both schemes', async () => {
     for (const scheme of ['light', 'dark']) {
       const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 900 } });
       const page = await ctx.newPage();
       await page.goto(`${BASE}/baam.html`);
       await page.waitForSelector('#ext-featured .ext-card');
-      const seen = await page.evaluate(() => {
+      const measure = () => page.evaluate(() => {
         // Rasterise rather than parse. A computed background can come back as
         // `rgba(5,32,73,0.07)` or as `color(srgb 0.56 0.7 0.87 / 0.18)`, and a
         // regex that assumes 0 to 255 reads the second one as almost no colour
@@ -548,22 +564,39 @@ if (!existsSync(PLAYWRIGHT)) {
         const ground = paint(getComputedStyle(document.body).backgroundColor);
         const card = getComputedStyle(document.querySelector('.ext-card')).backgroundColor;
         const base = paint(`rgb(${ground.join(',')})`, card);
-        // The largest per channel gap between the chip and the card under it.
-        const chip = (sel) => {
-          const on = paint(`rgb(${base.join(',')})`, getComputedStyle(document.querySelector(sel)).backgroundColor);
-          return Math.max(...on.map((c, i) => Math.abs(c - base[i])));
+        const contrast = (one, two) => {
+          const [high, low] = [luminance(one), luminance(two)].sort((a, b) => b - a);
+          return (high + 0.05) / (low + 0.05);
+        };
+        const badge = (selector, pseudo) => {
+          const element = document.querySelector(selector);
+          const row = element.closest('.ext-card');
+          const wash = getComputedStyle(row, '::after');
+          const layers = [`rgb(${base.join(',')})`];
+          if (Number(wash.opacity) === 1) layers.push(wash.backgroundColor);
+          const background = paint(...layers);
+          const on = getComputedStyle(element);
+          layers.push(on.backgroundColor);
+          const chip = paint(...layers);
+          const mark = getComputedStyle(element, pseudo);
+          return {
+            gap: Math.max(...chip.map((c, i) => Math.abs(c - background[i]))),
+            text: contrast(chip, paint(...layers, on.color)),
+            mark: contrast(chip, paint(...layers, mark.backgroundColor)),
+            mask: mark.maskImage !== 'none',
+            size: [mark.width, mark.height],
+            wash: Number(wash.opacity),
+          };
         };
         return {
           page: luminance(ground),
           card: luminance(base),
-          private: chip('.tag.private'),
-          public: chip('.tag.public'),
-          // The institution badge wears the same navy wash as the private tier
-          // once did, and nothing but this checks that its pill is visible, so
-          // it is asserted here under both schemes too.
-          affiliation: chip('.tag.affiliation'),
+          private: badge('.tag.private', '::before'),
+          public: badge('.tag.public', '::before'),
+          affiliation: badge('.tag.affiliation', '::after'),
         };
       });
+      const seen = await measure();
       if (scheme === 'dark') {
         assert.ok(seen.page < 0.05, `a dark colour scheme painted a page of luminance ${seen.page.toFixed(3)}; the site follows the system setting, so the page must be dark`);
         assert.ok(seen.card < 0.05, `a dark colour scheme painted a card of luminance ${seen.card.toFixed(3)}; cards step up from a dark page, they do not turn light`);
@@ -571,9 +604,28 @@ if (!existsSync(PLAYWRIGHT)) {
         assert.ok(seen.page > 0.85, `a light colour scheme painted a page of luminance ${seen.page.toFixed(3)}; the light page is white`);
         assert.ok(seen.card > 0.85, `a light colour scheme painted a card of luminance ${seen.card.toFixed(3)}; the light card is the subtle fill`);
       }
-      assert.ok(seen.private >= 8, `the Private badge is ${seen.private.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
-      assert.ok(seen.public >= 8, `the Public badge is ${seen.public.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
-      assert.ok(seen.affiliation >= 8, `the institution badge is ${seen.affiliation.toFixed(1)}/255 from the card in ${scheme}: no visible pill`);
+      const check = (badges) => {
+        assert.ok(badges.private.gap >= 8, `Private loses its background in ${scheme}`);
+        assert.ok(badges.private.mask && badges.private.mark >= 3, `Private loses its lock in ${scheme}`);
+        assert.equal(badges.public.gap, 0, 'Public is a word on the row');
+        assert.equal(badges.affiliation.gap, 0, 'the affiliation label has no fill');
+        assert.deepEqual(badges.affiliation.size, ['6px', '6px']);
+        assert.ok(badges.affiliation.mark >= 3, `the affiliation square disappears in ${scheme}`);
+        for (const type of ['private', 'public', 'affiliation']) {
+          assert.ok(badges[type].text >= 4.5, `${type} contrast in ${scheme} is ${badges[type].text}`);
+        }
+      };
+      check(seen);
+      for (const type of ['private', 'public']) {
+        await page.locator('.tag.' + type).first().hover();
+        await page.waitForFunction((selector) => {
+          const row = document.querySelector(selector).closest('.ext-card');
+          return getComputedStyle(row, '::after').opacity === '1';
+        }, '.tag.' + type);
+        const hovered = await measure();
+        assert.equal(hovered[type].wash, 1);
+        check(hovered);
+      }
       await ctx.close();
     }
   });

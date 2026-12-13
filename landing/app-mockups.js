@@ -92,19 +92,13 @@
     return '<svg viewBox="0 0 24 24" class="' + c.trim() + '">' + I[key] + '</svg>';
   }
 
-  /* Sidebar nav definition. Labels and order mirror AppSidebar.tsx:
-     primaryItems (Home, New chat), then the eight componentItems that sit behind
-     the `Components` disclosure, then settingsItem pinned to the footer. The
-     mockup shows the eight expanded, which is one click away in the app.
-
-     There is no History row: History is reached from the Recents list, so the
-     history screen below passes a key that matches nothing and no row lights
-     up, the same as the app. */
+  /* The reel expands the component destinations and puts Settings last. */
   var NAV = [
     { k: 'home', label: 'Home', icon: 'home' },
     { sep: true },
     { k: 'newchat', label: 'New chat', icon: 'plus' },
     { k: 'crew', label: 'Crew', icon: 'users' },
+    { k: 'history', label: 'History', icon: 'history' },
     { sep: true },
     { k: 'workflows', label: 'Workflows', icon: 'workflows' },
     { k: 'scheduler', label: 'Scheduler', icon: 'scheduler' },

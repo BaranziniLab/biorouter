@@ -24,24 +24,40 @@ GitHub Pages sometimes refuses a deploy with "Deployment failed, try again later
 
 ## Shared files
 
-- `site.css`: every design token, light and dark (they mirror the desktop app's Parchment theme in both modes; the page follows the visitor's system setting with no toggle, owner ruling 2026-12-03), and the shared parts: header with the Slack invite, footer, buttons, text links, section rules, privacy pills, tables, artifact frames, and the grid of animation tiles with captions (`.features`, and `.features-5` for five).
-- `site.js`: header state, mobile menu, reveal on scroll, copy buttons, the release version (`data-version` slots refreshed from the GitHub releases API), and the artifact registry.
-- `home.css`, `download.css`, `about.css`, `docs.css`, `baam.css`: one stylesheet per page. `guides.css` is shared by the six guide pages (the FAQ and the five guides in the Pages table). Every page's footer lists the six in its Guides column, `404.html`'s with root-absolute links and `docs.html`'s from `docs/website/shell.html`, so a new guide goes in each footer as well as in `scripts/seo-pages.mjs` and `llms.txt`.
-- `art/<name>.js` and `art/<name>.css`: the small animations. Each registers with `BR.art('<name>', mount)` and fills a `<div data-art="<name>">`, and the page that shows it loads both files (`check-consistency.mjs` checks the pairing). `site.js` starts it when it is on screen and stops it when it leaves, and each one draws a still frame when the visitor asks for reduced motion. The Download page's five `access-*` tiles show the ways to use Biorouter; `scripts/access-tiles.browser.test.mjs` holds them to one mount each, no leftover timers and a still final frame.
-- `icon.svg`, `icon-transparent.svg`, `icon.png`: the BR mark. Do not edit them; `scripts/check-brand-consistency.sh` compares them with the app's copies. `icon-transparent-dark.svg` is the website's own dark copy of `icon-transparent.svg`, with the navy B swapped for the app's dark mark teal (`#18a3ac`); `site.css` shows it in place of every `icon-transparent.svg` image in a dark scheme. If the mark changes, copy `icon-transparent.svg` again and swap the same two fills.
+- `site.css` sets the shared type, colour, spacing, shapes and motion. It styles the header, Slack invite, footer, buttons, links, section rules, privacy pills, figure frames and caption grids. Put shared rules here. Use `home.css`, `download.css`, `about.css`, `docs.css` or `baam.css` for a single page and `guides.css` for the FAQ and five guides.
+- `site.js` handles the mobile menu, header state, reveals, `data-copy` buttons and figure registration. It refreshes only `data-version=""` and `data-version="v"` from GitHub Releases. BAAM cards carry their own versions. `BR.setNumber` keeps digits tabular and punctuation proportional.
+- Load `site-tables.css` after `site.css` and `site-tables.js` after `site.js`, before the page scripts. `BR.tables` gives pages file actions, link arrows, accessible Details buttons and command blocks with Copy. Overflowing commands become keyboard scroll regions. Remeasure after content changes and font loading.
+- The header and footer link home with `aria-label="Biorouter home"`. Their marks are `brand-header.svg` (24 by 30) and `brand-footer.svg` (23 by 26). Both follow the colour scheme. Keep the Slack invite in every header and one community band on Home.
+- The Guides column in every footer lists the FAQ and the five guides. Add a guide to each footer, `scripts/seo-pages.mjs` and `llms.txt`. Use root-absolute links in `404.html` and edit the docs footer in `docs/website/shell.html`.
+- The app shares `icon.svg`, `icon-transparent.svg` and `icon.png` with the site. `../scripts/check-brand-consistency.sh` compares the copies. `site.css` swaps `icon-transparent.svg` for `icon-transparent-dark.svg` in dark mode. When the shared mark changes, refresh that dark copy too, replacing the two navy fills with teal (`#18a3ac`).
 - `registry.json`: the marketplace catalog, generated from `baam.html`'s static cards. The app compiles it in.
 - `credits.json`: what every BAAM item borrowed and who made it, generated with `registry.json` from the catalogs in `catalog/`. The BAAM detail panels read it.
 - `declarations.json`: item data a released app acts on and `registry.json` cannot hold, generated with `registry.json` from the catalogs in `catalog/`. The app fetches it; no page reads it. See [Declarations](../docs/extensions/baam-catalog.md#declarations).
 - `provider-catalogs/baseten.json`: Baseten's models and prices, which the app reads with no key. It is not in this folder in git. The deploy builds it from Baseten's model list with `scripts/build-provider-catalog.mjs` and publishes it with the site, or publishes the live copy again when that build fails. See [the Baseten provider reference](../docs/providers/baseten.md).
 - `marketplace-search.js`: the BAAM search matcher, shared with a Rust test. Leave its formatting alone.
-- `shared.css`, `theme.js`, `app-mockups.css`, `app-mockups.js`: the previous design's files. No page loads them now, so they are not published; `video/reel` still does, and `scripts/check-consistency.mjs` reads `app-mockups.js`.
+- `video/reel` still loads `shared.css`, `theme.js`, `app-mockups.css` and `app-mockups.js`. They stay out of the published site. `scripts/check-consistency.mjs` compares the reel's navigation with the desktop sidebar, including access to session history.
+
+## Tables and file actions
+
+- **Download.** Keep the eight platform rows in `download.html` usable without JavaScript. Each `tr[data-row]` names the platform, download and installation steps. On `br:version`, `download.js` uses the release assets to update the recommendation, file links, sizes, labels and copied commands. Hide an optional file only after the release confirms it is absent.
+- **Docs.** The getting started page links to `download.html#platforms` for the files. The shell builds its search index before `docs.js` adds table labels and Copy buttons. Preserve row headers and cell associations. At 640px and below, tables with three or more columns stack with labels and two-column tables keep their pairs.
+- **BAAM.** Keep each static card's links, versions and credits intact for the catalog generator. `baam.js` enhances the actions in place. Expanding a row must leave its Details control under the pointer. At 860px and below, keep Details beside the name and move file and repository actions beside the tags. At 640px and below, let those actions sit below the tags.
+
+## Figures
+
+Home loads thirteen figures and Download loads five `access-*` figures. Each `data-art` name needs an `art/<name>.css` and `art/<name>.js` pair on that page. The script registers `BR.art('<name>', mount)`. `site.js` calls `mount` once per frame and calls its `start` and `stop` methods as visibility crosses 20%. Clear timers on stop. With `api.reduced`, render a finished frame without scheduling motion. Remeasure text and routes on resize and when fonts settle.
+
+- `art/federate.js` shows a method travelling to each site while records stay in place. A copy fades in at its destination. The cycle lasts 13.5 seconds and the reduced motion frame shows the completed workflow.
+- `art/wall.js` keeps its privacy control usable with the keyboard, mouse and touch even with reduced motion. Model names and tool rows stay on one line. Drop secondary controls before shortening a name, then use an ellipsis and keep the chevron visible.
+- `art/biomed.js` reads extension and skill counts from `registry.json`. When the catalog changes, update its offline `FALLBACK` counts too.
+- The hub, browser and Jupyter figures draw their own small marks inline. The federated workflow uses the shared transparent icon. Illustrated controls and commands show app behaviour without running commands.
 
 ## Rules the checks enforce
 
 - **BAAM.** `baam.html`'s static cards and the catalogs in `catalog/` are the input of `scripts/build-registry.mjs`, which writes six files: `registry.json`, `credits.json`, `declarations.json`, the desktop app's copies of the first two and the Rust privacy list. After any card or catalog change run `node landing/scripts/write-credits.mjs`, which writes the credit line under every card, the curator lines and each skill card's version and licence, then `node landing/scripts/build-registry.mjs`; either one's `--check` fails when the committed files differ from what it writes. The browser tests in `scripts/baam-privacy-facet.test.mjs`, `scripts/baam-search.test.mjs` and `scripts/baam-credits.browser.test.mjs` hold the rendered page to the same contract, the last one its credit lines, curator lines and Provenance and credits rows. [Provenance and credits](../docs/extensions/provenance.md) describes the credit record.
 - **Docs.** Edit the sources in [`docs/website/`](../docs/website/README.md), then run `node landing/scripts/assemble-docs.mjs` from the repository root. Do not hand edit `docs.html`. `scripts/check-docs-privacy.mjs` reads the "Extension agents in the marketplace" table, and `../scripts/check-crew-manual.mjs` reads the Crew page and the browser table. Both match markup byte for byte.
 - **Local models.** `local-models.html` lists the Llama Server catalog "as of" a month and names the Ollama models to pull. `check-consistency.mjs` without `--check`, which the release's landing phase runs, compares both with `MODEL_CATALOG` and `OLLAMA_RECOMMENDED_MODELS`, so a catalog change stops that phase until the guide lists the same models; change its month then too. The Ollama minimum version on that page is not checked; update it with `docs/providers/ollama/`.
-- **Versions.** `scripts/release.sh` rewrites the version in `index.html`, `download.html` and `docs.html` only, and expects `about.html`'s `news-list` to start with the new release. That list holds the newest five rows, so adding a row means moving the oldest one into `.news-list-earlier`; `check-consistency.mjs` counts the five. A row's date is the day GitHub shows for the release (UTC), the same day the Download page shows.
+- **Versions.** Before running `scripts/release.sh landing <version>`, add the release to `about.html` and `assets/landing-site-content.md`. Run this step only for a published release. Use the UTC date GitHub shows for the release. Keep the newest five entries in `.news-list` and move older entries to `.news-list-earlier`. The release step updates the Home and Download versions and the content reference, assembles Docs and runs the full consistency check.
 
 ## Search and link previews
 
@@ -54,18 +70,30 @@ GitHub Pages sometimes refuses a deploy with "Deployment failed, try again later
 
 ## Look rules
 
-These keep the site on the desktop app's scale. `node --test landing/scripts/look-rules.test.mjs` reads the stylesheets and fails on a size, weight, tracking, control height, easing or `--faint` use that breaks them (the pre-redesign stylesheets show 307 violations). A new shared rule goes in `site.css` rather than in a page.
+- **Fonts.** `site.css` imports `assets/fonts/Field.css`. Schibsted Grotesk sets body text and controls, Source Serif 4 sets titles and JetBrains Mono sets code and terminal text. The variable WOFF2 subsets live in `assets/fonts/files/` with licences in `assets/fonts/licenses/`. Preload the two regular Latin text and title fonts with `crossorigin`. Keep `FIELD_FONTS` in `scripts/build-pages-artifact.mjs` in sync with these files.
+- **Type.** Use the `--fs-*` tokens for 12, 13, 14, 15, 16, 17, 18 and 26px. Titles scale from 28 to 40px and display text from 40 to 64px. Keep two-tone text to the first headline. Use 400 for regular text and 700 for strong emphasis. `FIELD_WEIGHTS` in `scripts/look-rules.test.mjs` lists the specific selectors that use 500 or 600, including table labels, file actions and terminal accents. The shared card heading in `site.css` uses 500.
+- **Shapes.** Use 2px corners for inner details, 4px for controls, 6px for cards and menus, and 10px for frames. Rails are square. Window controls, graph nodes and status dots can be round. Small actions use `--h-control` (32px), primary actions `--h-cta` (40px). Keep the designated touch targets at 44px.
+- **Light and dark.** Follow `prefers-color-scheme`. Define colours as tokens in `site.css` or as local tokens with matching dark values. Use tokens in SVGs and figure scripts too. Each page's theme colours match its backgrounds. Small secondary text uses `--subtle`. Reserve `--faint` for the soft line of large headings and disabled states. Use `--on-coral` on coral and `--on-ink` on ink. Check both schemes for WCAG AA contrast. The tests require 4.5 to 1 for regular text and 3 to 1 for large text, rails and status dots.
+- **Surfaces.** Rest cards and fields on `--fill`, increase to `--fill-strong` on hover, and use `--paper` inside a filled surface. Reserve visible edges for rules, focus, rails, file actions and floating surfaces. Figure frames use a shadow. Preserve visible boundaries in forced colours.
+- **Composers.** Use `--paper` with a one-pixel `--line-composer` edge that turns coral on focus without moving the contents. The idle Send arrow is muted on a transparent background and the active button uses `--on-coral` on coral. Crew retains its outlined fields and filled idle button. Jupyter's idle arrow sits on paper.
+- **Motion.** Use `--ease` with `--dur-fast`, `--dur-menu`, `--dur-med` or `--dur-slow` (125, 175, 300 or 525ms). Only content below the first screen reveals over 525ms and 8px. Honour reduced motion in scripts and styles.
+- **First paint.** Copy the head script that sets `js` before the stylesheets and clears it on load if `site.js` failed. The menu and docs remain available without scripts. Reserve space for Home's news line and show the first docs section while the requested section loads.
 
-- **Sizes** come from the `--fs-*` tokens in `site.css`: 12, 13, 14, 16, 17 and 24, plus two clamps for titles. A page stylesheet never writes a pixel size. Code is `--fs-sm`, and `--fs-xs` inside a table.
-- **Weights** are 400, and 700 only for `strong` in the docs. Arial draws nothing between, so never write 500 or 600. Inter 600 sets the wordmark and nothing else.
-- **Controls** are `--h-control` (32px) for small actions and `--h-cta` (40px) for the one call to action of a view. The 44px menu button is a touch target.
-- **Ink**: small text uses `--subtle`. `--faint` is for the quiet second line of a large headline and for disabled rows.
-- **Fills before lines** (owner message 13): a card, field, button, chip, note or diagram box rests on the subtle fill, `--fill`, with a transparent 1px edge, and steps to `--fill-strong` under the pointer, as the app does. A chip or field inside a filled box rests on the page ground (`--paper`), because a fill never sits on a fill. The art frame is the app's window on the page with a soft shadow (white in light, the dark page ground with a faint light ring in dark), and what the animations draw inside it follows the app. Lines stay as section rules, table rules, the dividers between list rows, a band's edge, the coral rails and focus edges, and on floating surfaces (the menus, pickers and dialogs the animations draw keep a hairline and a shadow). Crew's own composer and fields keep the outline the Crew view still draws. The composer card the animations draw (hub, wall, skills) is the one box the fill rule does not reach (owner message 17, R-32): the page ground with the app's resting hairline (`--line-composer`, `--border-subtle` at 60%), its edge turning coral where the animation shows the box focused, and what sits in it, the idle Send, on `--fill`. A drawn border together with a radius fails the guard.
-- **Nothing moves under the pointer.** A BAAM row's GitHub link, download button and chevron sit on the name's line, so an open row grows downward and the chevron just pressed stays where it was (below 861px the chevron is pinned there and the other two sit in the tag row). In the animations, a composer's model chip keeps its name and ellipsizes it, as the app's chip does, and drops the + before it drops the name, and a tool row is one line that ends in an ellipsis with its chevron after it, never a wrapped "Ran" over the extension's name. `node --test landing/scripts/layout-stability.browser.test.mjs` measures all three in Chromium.
-- **Nothing moves as a page loads.** The header's menu and the docs page's columns are laid out one way with scripts off and another with scripts on, keyed on the `js` class on `<html>`. Every page's head sets that class with one inline line before the first paint, so a new page copies that line along with its theme-color metas; set only by `site.js` at the end of the body, it arrived after a paint and the page jumped (Lighthouse measured CLS 0.42 on a phone and blamed the web font). The docs column shows its first page until the page script picks the one the address names, and on a phone the home page's "New" line keeps room for two lines before `home.js` writes the newest headline into it. `layout-stability.browser.test.mjs` holds the scripts back so the first paint comes first, and fails on a layout shift while a page loads.
-- **Light and dark** (owner ruling, 2026-12-03, replacing the September 2026 rule that the site is light only): the page follows `prefers-color-scheme` and has no toggle. Every colour in a stylesheet or an animation is a token, so the dark block in `site.css` repaints the whole site; a value with no app counterpart keeps its role and passes the same contrast as in light. A stylesheet writes a colour only as a token's value: in `site.css`'s `:root` blocks, or as a token its own file restates in an `@media (prefers-color-scheme: dark)` block (the avatars in `about.css`, Crew's person chips, the knowledge graph's hues). Text on coral uses `--on-coral` and text on ink uses `--on-ink`, never `--paper`. `look-rules.test.mjs` holds every text token to WCAG AA on its grounds in both schemes (4.5:1 for text, 3:1 for large text, rails and status dots, and 4.5:1 for `--faint` in dark, where the animations set small words in it). It also fails on a colour written anywhere else (a rule, an inline style, an SVG fill, an animation's markup) and on a `theme-color` meta that is not the page ground. `fill-rules.browser.test.mjs` opens every page in dark, each docs page read from the docs nav, and fails on a light box. It reads background colours only; text and SVG colours are held by the literal colour check.
-- **Motion** uses `--dur-*` with `--ease`. Reveals take 525ms and travel 8px. Only what starts below the first screen fades in: `site.js` marks what is on screen as shown before it turns the fade on with the `reveals` class, so the first screen is never hidden and its largest paint does not wait for a fade.
-- **Headlines**: one two-tone headline per page, the first. Slack stays in the header of every page and in one community band.
+## Checking changes
+
+Run these from the repository root. The browser suites use Playwright from `ui/desktop` and need Chromium installed.
+
+```bash
+node landing/scripts/check-consistency.mjs
+node landing/scripts/assemble-docs.mjs --check
+node landing/scripts/build-pages-artifact.mjs --check
+node --test --test-concurrency=1 landing/scripts/look-rules.test.mjs \
+  landing/scripts/fill-rules.browser.test.mjs \
+  landing/scripts/layout-stability.browser.test.mjs \
+  landing/scripts/access-tiles.browser.test.mjs
+```
+
+The full consistency check covers art pairs, app labels, commands and catalog references. Adding `--check` to `check-consistency.mjs` runs only the privacy checks. The look and fill suites check tokens, contrast, outlines and both colour schemes. Layout tests cover delayed scripts, small screens, file actions and keyboard access. The access tests check timer cleanup, still frames, workflow timing, the privacy control and registry counts.
 
 ## Writing for the site
 
@@ -73,8 +101,10 @@ Spell the product Biorouter and the marketplace BAAM. Keep sentences short and p
 
 ## Local preview
 
+From the repository root, run
+
 ```bash
-python3 -m http.server 8080
+python3 -m http.server --directory landing 8080
 ```
 
 Then open <http://localhost:8080/>.

@@ -102,7 +102,7 @@
     var field = el('div', 'apps-check');
     var box = el('span', 'apps-box');
     box.appendChild(svg('0 0 12 12', ['M3 6.2 5.1 8.3 9 4.1'], {
-      stroke: 'currentColor', 'stroke-width': '1.6', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
+      stroke: 'currentColor', 'stroke-width': '1.75', 'stroke-linecap': 'round', 'stroke-linejoin': 'round'
     }));
     field.appendChild(box);
     field.appendChild(el('span', null, 'Split by sex'));
@@ -117,7 +117,7 @@
 
     var cursor = el('div', 'apps-cursor');
     cursor.appendChild(svg('0 0 13 18', ['M1.5 1.5v13.2l3.4-3.2 2.4 5.2 2.3-1-2.4-5.1h4.6z'], {
-      'stroke-width': '1.1', 'stroke-linejoin': 'round'
+      'stroke-width': '1.25', 'stroke-linejoin': 'round'
     }));
     page.appendChild(cursor);
     win.appendChild(page);

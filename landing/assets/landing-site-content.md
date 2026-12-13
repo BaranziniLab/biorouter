@@ -241,12 +241,16 @@ The Extensions and skills page lists the seven bundled extensions, each on by de
 - Three shelves as tabs, each with its count: Extensions, Skills and Workflows
 
 ### Catalog
-BAAM has three shelves: Extensions, Skills and Workflows. The machine-readable catalog `landing/registry.json` (version 2; currently 28 extensions and 133 skills) is generated from `baam.html` by `landing/scripts/build-registry.mjs`, with privacy and institution badges. The same run writes the desktop app's bundled copy and the Rust list of private extensions. Workflows live only on `baam.html` (currently one, the EHR Diabetes Demographics & Reporting Dashboard) and are not in `registry.json`. The extensions include audited rebuilds such as Folklore Clinical Variant Interpretation MCP v2.0.0+biorouter.1. Read `registry.json` for the current list rather than a copy here. Every extension and skill, active or not, is tracked in `landing/catalog/` (see `docs/extensions/baam-catalog.md`), and items that left the shelves are listed under Moved and retired at the foot of the page.
+BAAM has three shelves: Extensions, Skills and Workflows. `landing/scripts/build-registry.mjs` generates the extension and skill listings in `landing/registry.json` (version 2) from `baam.html`, including privacy and institution badges. The same run writes the desktop app's bundled copy and the Rust list of private extensions. The EHR Diabetes Demographics & Reporting Dashboard workflow comes from a YAML file outside `registry.json`. Desktop builds with a Marketplace section in Workflows bundle a copy of the same file. The extensions include audited rebuilds such as Folklore Clinical Variant Interpretation MCP v2.0.0+biorouter.1. Read `registry.json` for the current list rather than a copy here. Every extension and skill, active or not, is tracked in `landing/catalog/` (see `docs/extensions/baam-catalog.md`), and items that left the shelves are listed under Moved and retired at the foot of the page.
 
 ### Cards
 - Extension cards, grouped Featured, Extensions, Integrations and All extensions: an SVG icon tile, the name, the author and version, a GitHub link, the description, tags (a Private or Public privacy badge, an affiliation badge such as "UCSF data", then topic tags), and a `.brxt` download
 - Skill cards, grouped Featured, Core skills, Developer and authoring skills, and Biomedical analysis skills: the name, its type or slash command, the description, tags and a `.zip` download
 - The workflow card: the description, tags, a `.yaml` download (`assets/ehr-diabetes-recipe.yaml`), "Use it" and "Share it" steps, and the file itself
+
+### Desktop installation
+- Extensions and Skills show how to use the Marketplace section or **Add → Browse marketplace**. File installation uses **Add**, **Add extension** or **Add skill**, depending on the page and layout.
+- Workflows shows **Add to my workflows** where Marketplace is available. The downloaded YAML works with the **Import workflow** icon beside **New workflow** or with **Add workflow → Import workflow…**.
 
 ### Contribute
 Where to contribute: the app and this website (BaranziniLab/biorouter), skills (BaranziniLab/biorouter-skills), workflows (BaranziniLab/biorouter-workflows), and extensions (each extension's own GitHub repository).
@@ -329,7 +333,7 @@ The page's Updates list, newest first. The page shows its newest five rows and f
 
 12. **Biorouter v1.93.0 Release** (13 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.93.0
-   - What's new: simpler desktop controls and chat organization; clearer local inference failures and text tool-call handling; browser-free checks before built app build, launch, serving and export; exported launchers reuse the service on macOS and Linux; private /bug reports open for your review; Crew is in Settings > Chat > Capabilities
+   - What's new: simpler desktop controls and chat organization; clearer local inference failures and text tool-call handling; browser-free checks before built app build, launch, serving and export; exported launchers reuse the service on macOS and Linux; private /bug reports open for your review. That release added a Crew capability setting. In the v16 interface, use **Crew → New chats**.
 
 13. **Biorouter v1.92.1 Release** (6 October 2026)
    - Link: https://github.com/BaranziniLab/biorouter/releases/tag/v1.92.1

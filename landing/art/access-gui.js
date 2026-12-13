@@ -34,6 +34,9 @@
     chat: '<path d="M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5a3.5 3.5 0 0 1-3.5 3.5H8.4a1.5 1.5 0 0 0-.98.37L4.25 20.1A.75.75 0 0 1 3 19.53Z"/>',
     chart: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
     plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+    mic: '<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>',
+    folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
     up: '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>',
     chev: '<path d="m9 18 6-6-6-6"/>'
   };
@@ -80,7 +83,14 @@
           '<div class="acc-gui-comp">' +
             '<span class="acc-gui-plus">' + svg('plus', 'acc-gui-plus-ic') + '</span>' +
             '<span class="acc-gui-field"><span class="acc-gui-ph">' + PH_EMPTY + '</span><span class="acc-gui-typed"></span><i class="acc-gui-caret"></i></span>' +
+            '<span class="acc-gui-mic">' + svg('mic', 'acc-gui-mic-ic') + '</span>' +
             '<span class="acc-gui-send">' + svg('up', 'acc-gui-send-ic') + '</span>' +
+          '</div>' +
+          '<div class="acc-gui-foot">' +
+            '<span class="acc-gui-foot-item acc-gui-foot-folder">' + svg('folder', 'acc-gui-foot-ic') +
+              '<span class="acc-gui-foot-name">Desktop</span></span>' +
+            '<span class="acc-gui-foot-item acc-gui-foot-model"><span class="acc-gui-foot-name">Llama Server</span>' +
+              svg('lock', 'acc-gui-foot-lock') + '</span>' +
           '</div>' +
         '</div>' +
         // The artifact side panel: its tab strip (a third band, flush with the
@@ -146,6 +156,7 @@
       settle(function () { inner.style.setProperty('--acc-gui-pw', pw); });
     }
     if ('ResizeObserver' in window) new ResizeObserver(fit).observe(inner);
+    if (document.fonts) document.fonts.ready.then(fit);
 
     function rest() {
       settle(function () {

@@ -66,9 +66,9 @@
 [data-art="schedule"] .sch-progress {
   position: absolute; top: 50%; left: var(--sch-m); right: var(--sch-m);
 }
-[data-art="schedule"] .sch-rail { height: 1px; margin-top: -0.5px; background: var(--line-2); }
+[data-art="schedule"] .sch-rail { height: 1px; scale: 1 1.25; margin-top: -0.5px; background: var(--line-2); }
 [data-art="schedule"] .sch-progress {
-  height: 2px; margin-top: -1px; background: var(--coral-bar);
+  height: 2px; scale: 1 1.125; margin-top: -1px; background: var(--coral-bar);
   transform-origin: 0 50%; transform: scaleX(0);
   transition: transform var(--sch-move) var(--ease), opacity var(--dur-med) var(--ease);
 }
@@ -81,35 +81,35 @@
    fills when the run starts. */
 [data-art="schedule"] .sch-dot.is-on {
   width: 10px; height: 10px; margin: -5px 0 0 -5px;
-  background: var(--paper); border: 1.5px solid var(--coral-bar);
-  transition: background var(--dur-med) var(--ease), border-color var(--dur-med) var(--ease);
+  background: var(--paper); box-shadow: inset 0 0 0 1.25px var(--coral-bar);
+  transition: background var(--dur-med) var(--ease);
 }
-[data-art="schedule"] .sch.fired .sch-dot.is-on { background: var(--coral-bar); border-color: var(--coral-bar); }
+[data-art="schedule"] .sch.fired .sch-dot.is-on { background: var(--coral-bar); }
 
 /* ── Recent runs: each run starts a new chat ──────────── */
 [data-art="schedule"] .sch-label {
   font-size: 12px; line-height: 16px; color: var(--muted); margin: 0 0 4px;
 }
-/* The list reaches 10px into the padding so a row's icon lines up with the job's
+/* The list reaches 8px into the padding so a row's icon lines up with the job's
    clock and the new row's rail sits in the margin, as in the sidebar. */
-[data-art="schedule"] .sch-list { position: relative; height: calc(var(--sch-row) * 2); overflow: hidden; margin-left: -10px; }
+[data-art="schedule"] .sch-list { position: relative; height: calc(var(--sch-row) * 2); overflow: hidden; margin-inline: -8px; }
 [data-art="schedule"] .sch-run {
   position: absolute; left: 0; right: 0; top: 0; height: var(--sch-row);
-  display: flex; align-items: center; gap: 6px; padding: 0 0 0 10px;
+  display: flex; align-items: center; gap: 6px; padding: 0 8px;
   border-radius: var(--r-element);
   transform: translateY(calc(var(--slot, 0) * var(--sch-row)));
   transition: transform var(--sch-move) var(--ease), opacity var(--dur-med) var(--ease);
 }
 [data-art="schedule"] .sch-run::before {
   content: ''; position: absolute; left: 0; top: 50%; width: 2px; height: 16px; margin-top: -8px;
-  border-radius: 2px; background: var(--coral-bar); opacity: 0;
+  background: var(--coral-bar); opacity: 0;
   transition: opacity var(--dur-slow) var(--ease);
 }
 [data-art="schedule"] .sch-run.is-new::before { opacity: 1; }
 [data-art="schedule"] .sch-run.is-in { opacity: 0; transform: translateY(-6px); }
 /* The oldest row fades quickly while it moves down out of the list (schedule.js). */
 [data-art="schedule"] .sch-run.is-out { opacity: 0; transition: transform var(--sch-move) var(--ease), opacity var(--dur-fast) var(--ease); }
-[data-art="schedule"] .sch-run svg { width: 16px; height: 16px; flex: none; color: var(--subtle); }
+[data-art="schedule"] .sch-run svg { width: 16px; height: 16px; flex: none; color: var(--muted); }
 [data-art="schedule"] .sch-run-name {
   flex: 1; min-width: 0; font-size: 13px; line-height: 18px; color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

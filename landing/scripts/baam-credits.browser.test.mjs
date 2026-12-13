@@ -239,8 +239,8 @@ function installHelpers() {
 
 /**
  * Where a row's controls sit, relative to the row (layout-stability.browser.test.mjs's
- * reading), and where its description sits: on a phone an extension card's
- * GitHub link and download sit under the description, whose clamp opens with
+ * reading), and where its description sits: on a phone the GitHub link
+ * and downloads sit under the description, whose clamp opens with
  * the row, so they move with it there by design.
  */
 const CONTROLS = '.ext-gh-link, .brxt-chip, .skill-dl-btn, .row-toggle';
@@ -612,25 +612,34 @@ if (!existsSync(PLAYWRIGHT)) {
       const r = rows[0];
       if (!r) return { count: 0 };
       const dd = r.querySelector(':scope > dd');
+      const linkInfo = (a) => ({
+        text: a.querySelector('.tl-link-label, .credit-name')?.textContent,
+        href: a.getAttribute('href'),
+        name: a.getAttribute('aria-label') || '',
+        arrow: a.querySelector('.tl-arrow[aria-hidden="true"]')?.textContent,
+        newTab: a.target === '_blank' && a.relList.contains('noopener'),
+      });
       const items = (ul) =>
         [...ul.querySelectorAll(':scope > li')].map((li) => {
           const a = li.querySelector('a');
           return {
             text: li.textContent,
-            link: a ? { cls: a.className, text: a.textContent, href: a.getAttribute('href') } : null,
+            link: a ? linkInfo(a) : null,
+            name: li.querySelector('.credit-name')?.textContent,
             visible: window.__bt.visible(li),
           };
         });
       const blocks = [...dd.children].map((el) => {
         const tag = el.tagName.toLowerCase();
+        const shared = [...el.querySelectorAll('.credit-shared-link')].map(linkInfo);
         if (tag === 'details') {
           const ul = el.querySelector(':scope > ul');
-          return { tag, cls: el.className, summary: el.querySelector(':scope > summary')?.textContent ?? null, open: el.open, items: ul ? items(ul) : [] };
+          return { tag, cls: el.className, shared, summary: el.querySelector(':scope > summary')?.textContent ?? null, open: el.open, items: ul ? items(ul) : [] };
         }
         if (tag === 'ul') return { tag, cls: el.className, items: items(el) };
-        return { tag, cls: el.className, text: el.textContent };
+        return { tag, cls: el.className, shared, text: el.textContent };
       });
-      const links = [...r.querySelectorAll('a')].map((a) => ({ text: a.textContent.replace(/\s*↗\s*$/, '').trim(), href: a.getAttribute('href') }));
+      const links = [...r.querySelectorAll('a')].map(linkInfo);
       const next = r.nextElementSibling;
       const others = [...card.querySelectorAll(':scope > .row-detail .detail-row:not([data-row="credits"])')].map((o) => ({
         dt: o.querySelector(':scope > dt')?.textContent.trim() ?? '',
@@ -697,6 +706,24 @@ if (!existsSync(PLAYWRIGHT)) {
     };
     const summary = take((b) => b.cls.split(' ').includes('credit-summary'));
     if (e.summary && (!summary || summary.text !== e.summary)) out.push(`${label}: the summary reads "${summary?.text}", credits.json says "${e.summary}"`);
+    function checkDestinations(entries, rows, shared, list) {
+      const counts = new Map();
+      for (const { url } of entries) if (url) counts.set(url, (counts.get(url) || 0) + 1);
+      const repeated = [...counts].filter(([, n]) => n > 1).map(([url]) => url);
+      if (JSON.stringify(shared.map(link => link.href)) !== JSON.stringify(repeated)) {
+        out.push(`${label}: ${list} shared destinations differ from ${repeated.join(', ')}`);
+      }
+      entries.forEach((entry, index) => {
+        const { name, url } = entry;
+        const li = rows[index];
+        const item = `${label}: ${list} ${index + 1}`;
+        if (!li) return;
+        if (url && li.name !== name) out.push(`${item} lost its name "${name}"`);
+        if (url && counts.get(url) === 1) {
+          if (li.link?.href !== url || li.link.text !== name) out.push(`${item} does not link its name to ${url}`);
+        } else if (li.link) out.push(`${item} repeats a shared destination or links an unlinked name`);
+      });
+    }
     // The lists, in order: each shows its first three items and folds the rest
     // under "Show all N".
     const lists = seen.blocks.filter((b) => b.tag === 'ul' && b.cls.split(' ').includes('credit-list'));
@@ -729,10 +756,14 @@ if (!existsSync(PLAYWRIGHT)) {
         if (!li) return;
         const name = want.name(item) ?? '';
         if (!li.text.startsWith(name)) out.push(`${label}: ${want.noun} ${k + 1} reads "${li.text.slice(0, 60)}", not starting "${name}"`);
-        if (item.url) {
-          if (!li.link || li.link.href !== item.url || li.link.text !== name) out.push(`${label}: ${want.noun} ${k + 1} does not link its name to ${item.url}`);
-        } else if (li.link) out.push(`${label}: ${want.noun} ${k + 1} links "${li.link.text}" to ${li.link.href} with no URL in credits.json`);
       });
+      const start = ix + (want.items.length > PANEL_SHOWN ? 2 : 1);
+      const shared = [];
+      for (const block of seen.blocks.slice(start)) {
+        if (!block.cls.split(' ').includes('credit-shared')) break;
+        shared.push(...block.shared);
+      }
+      checkDestinations(want.items, all, shared, want.noun);
     }
     for (const [title, items] of [
       ['Data and services', e.data_and_services],
@@ -745,6 +776,7 @@ if (!existsSync(PLAYWRIGHT)) {
       }
       if (!d) out.push(`${label}: no collapsed "${title} (${items.length})"`);
       else {
+        checkDestinations(items, d.items, d.shared, title);
         if (d.open) out.push(`${label}: "${title}" is open before it is pressed`);
         if (d.items.length !== items.length) out.push(`${label}: "${title}" lists ${d.items.length} of ${items.length}`);
       }
@@ -761,7 +793,14 @@ if (!existsSync(PLAYWRIGHT)) {
     } else if (people) out.push(`${label}: a people line with no people in credits.json`);
     const curator = seen.blocks.find((b) => String(b.cls).split(' ').includes('credit-curator'));
     if (!curator || curator.text !== CURATED_BY) out.push(`${label}: the curator line reads "${curator?.text}"`);
-    const licence = seen.links.filter((l) => l.text === 'Licence files');
+    const licence = seen.links.filter(l => /^Licence/.test(l.text));
+    if (e.licence_files) {
+      const url = new URL(e.licence_files);
+      const file = url.pathname.split('/').pop();
+      const type = /^NOTICE/i.test(file) ? 'Licence notice' : /^LICEN[CS]E/i.test(file) ? 'Licence text' : 'Licence';
+      const want = type + (url.hostname === 'github.com' ? ' on GitHub' : '');
+      if (licence[0]?.text !== want) out.push(`${label}: expected link label "${want}"`);
+    } else if (licence.length) out.push(`${label}: unexpected licence link`);
     if (e.licence_files && (licence.length !== 1 || licence[0].href !== e.licence_files)) {
       out.push(`${label}: Licence files links ${JSON.stringify(licence.map((l) => l.href))}, credits.json says ${e.licence_files}`);
     }
@@ -770,6 +809,11 @@ if (!existsSync(PLAYWRIGHT)) {
       out.push(`${label}: Full record links ${JSON.stringify(record.map((l) => l.href))}, credits.json says ${e.record}`);
     }
     for (const l of seen.links) if (!/^https?:\/\//i.test(l.href || '')) out.push(`${label}: links "${l.text}" to ${l.href}, not an http(s) URL`);
+    for (const link of seen.links) {
+      if (!link.newTab || link.arrow !== '↗' || link.name !== link.text + ' (opens another site) (opens in a new tab)') {
+        out.push(`${label}: missing or repeated navigation hints for ${link.text} (${link.name})`);
+      }
+    }
     // Credit is said once, in this row: the panel's other rows (What it does,
     // Requirements and the rest, from baam-details.js and baam.js) say none.
     for (const o of seen.others) {
@@ -800,7 +844,15 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.ok(closed.descTop !== null, `${id} has a description`);
       const beside = Object.keys(closed.tops).filter((n) => width >= 880 || closed.tops[n] < closed.descTop);
       assert.ok(beside.includes('row-toggle'), `${id}'s chevron sits beside its name at ${width}px`);
-      if (kind === 'skills') assert.ok(beside.includes('skill-dl-btn'), `${id}'s .zip sits beside its name at ${width}px`);
+      if (kind === 'skills') assert.equal(beside.includes('skill-dl-btn'), width > 640, `${id}'s .zip moves below its credit on phones`);
+      if (width <= 640) {
+        const file = row.locator('.tl-dl');
+        const credit = await row.locator(':scope > .item-credit').boundingBox();
+        const box = await file.boundingBox();
+        assert.equal(box.height, 44);
+        assert.ok(box.y >= credit.y + credit.height, 'the download follows the credit');
+        assert.ok(Math.abs(box.width - (await row.boundingBox()).width) < 1, 'the download fills the row');
+      }
       const grew = opened.descHeight - closed.descHeight;
       for (const [name, top] of Object.entries(closed.tops)) {
         const moved = opened.tops[name] - top;
@@ -811,17 +863,27 @@ if (!existsSync(PLAYWRIGHT)) {
       assert.deepEqual(panelProblems(seen, e, `${id} at ${width}px`), []);
       assert.deepEqual(await panelFit(row), [], `${id}'s credits row does not fit its card at ${width}px`);
 
-      // Every "Show all N" opens and shows each of its items.
+      // Exercise every native disclosure, including data and earlier versions.
       const shows = row.locator(':scope > .row-detail .detail-row[data-row="credits"] details.credit-more > summary');
       for (const summary of await shows.all()) {
-        if (!/^Show all \d+ /.test(await summary.textContent())) continue;
-        await summary.click();
-        const hidden = await summary.evaluate((s) => [...s.parentElement.querySelectorAll('li')].filter((li) => !window.__bt.visible(li)).length);
-        assert.equal(hidden, 0, `${id}: "${await summary.textContent()}" opened with items still hidden`);
+        const label = `${id}: "${await summary.textContent()}"`;
+        const box = await summary.boundingBox();
+        assert.ok(box, `${label} has no visible control`);
+        if (width <= 640) {
+          const card = await row.boundingBox();
+          assert.ok(box.x >= card.x && box.x + box.width <= card.x + card.width, `${label} extends past the card`);
+          assert.ok(box.height >= 44, `${label} is only ${box.height}px high`);
+        }
+        if (/^Show all \d+ /.test(await summary.textContent())) {
+          await summary.click();
+        } else {
+          await summary.press('Enter');
+          assert.ok(await summary.evaluate(s => s === document.activeElement), `${label} lost keyboard focus`);
+        }
+        assert.ok(await summary.evaluate(s => s.parentElement.open), `${label} did not open`);
+        const hidden = await summary.evaluate((s) => [...s.parentElement.querySelectorAll('li, a')].filter((el) => !window.__bt.visible(el)).length);
+        assert.equal(hidden, 0, `${label} opened with items or links still hidden`);
       }
-      // Opened whole, every folded list included, the row still fits and the page
-      // still has no sideways scroll.
-      await row.evaluate((c) => c.querySelectorAll('.detail-row[data-row="credits"] details').forEach((d) => { d.open = true; }));
       await page.waitForTimeout(150);
       assert.deepEqual(await panelFit(row), [], `${id}'s credits row, opened whole, does not fit its card at ${width}px`);
       assert.ok(await noSideScroll(page), `the page scrolls sideways with ${id}'s credits row open at ${width}px`);
@@ -846,6 +908,24 @@ if (!existsSync(PLAYWRIGHT)) {
   }
 
   /* ── 6. Credit values are text ───────────────────────────────────────── */
+
+  test('one shared page preserves source names on both sides of a credit disclosure', async () => {
+    const data = structuredClone(CREDITS);
+    const skill = data.skills['replication-package-audit'];
+    const first = skill.sources[0];
+    skill.sources.at(-1).url = first.url;
+    const { page, errors, close } = await open({
+      credits: route => route.fulfill({ json: data }),
+    });
+    const row = await cardFor(page, 'skills', 'replication-package-audit');
+    await row.locator(':scope > .row-toggle').click();
+    assert.deepEqual(panelProblems(await panelRow(row), skill, 'folded list'), []);
+    const shared = row.locator('.credit-shared-link').first();
+    assert.equal(await shared.getAttribute('href'), first.url);
+    assert.ok(await shared.isVisible());
+    assert.deepEqual(errors, []);
+    await close();
+  });
 
   test('credit values from credits.json reach the page as text, never as markup or a script link', async () => {
     // DESIGN 7.6's three values (a card line, a source's text, a data entry's
@@ -888,7 +968,7 @@ if (!existsSync(PLAYWRIGHT)) {
       const src = lis.find((li) => li.textContent.startsWith(args.name));
       return {
         planted: r.textContent.split(args.payload).length - 1,
-        linkedName: [...r.querySelectorAll('a')].some((a) => a.textContent === args.payload && /^https?:\/\//i.test(a.getAttribute('href') || '')),
+        linkedName: [...r.querySelectorAll('a')].some((a) => a.querySelector('.credit-name')?.textContent === args.payload && /^https?:\/\//i.test(a.getAttribute('href') || '')),
         imgs: c.querySelectorAll('img').length,
         sourceLinks: src ? src.querySelectorAll('a').length : null,
       };

@@ -25,7 +25,7 @@
 [data-art="access-jupyter"] .ajl-files {
   position: absolute; left: 0; top: 0; bottom: 0; width: var(--ajl-strip);
   display: flex; flex-direction: column; gap: 2px;
-  padding: calc(var(--ajl-pad) - 4px) 6px;
+  padding: calc(var(--ajl-pad) - 4px) 4px;
   background: var(--fill);
 }
 [data-art="access-jupyter"] .ajl-file {
@@ -36,7 +36,7 @@
 }
 /* The open chat's file: the strong step, as a current row on a fill ground. */
 [data-art="access-jupyter"] .ajl-file.is-current { background: var(--fill-strong); color: var(--ink); }
-[data-art="access-jupyter"] .ajl-file-ic { width: 14px; height: 14px; color: var(--subtle); }
+[data-art="access-jupyter"] .ajl-file-ic { width: 14px; height: 14px; color: var(--muted); }
 [data-art="access-jupyter"] .ajl-file.is-current .ajl-file-ic { color: var(--ink); }
 [data-art="access-jupyter"] .ajl-file-name {
   flex: 1; min-width: 0;
@@ -96,17 +96,12 @@
 }
 [data-art="access-jupyter"] .ajl.show-who .ajl-who { opacity: 1; }
 [data-art="access-jupyter"] .ajl-name { font-size: 13px; line-height: 18px; font-weight: 700; color: var(--ink); white-space: nowrap; }
-/* The avatar crops the icon's safe-area margin, so its plate fills the box. */
 [data-art="access-jupyter"] .ajl-av {
   position: relative; flex: none;
   width: 18px; height: 18px;
   border-radius: var(--r-inner); overflow: hidden;
 }
-[data-art="access-jupyter"] .ajl-av img {
-  position: absolute; left: 50%; top: 50%;
-  width: 124.3%; height: 124.3%; max-width: none;
-  transform: translate(-50%, -50%);
-}
+[data-art="access-jupyter"] .ajl-av svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 
 /* One line, as Jupyter AI draws a tool call: its status icon, then the title,
    ending in an ellipsis where the chat is too narrow for it. */
@@ -188,7 +183,7 @@
 [data-art="access-jupyter"] .ajl-send {
   display: grid; place-items: center; flex: none;
   width: 26px; height: 26px; border-radius: var(--r-inner);
-  background: var(--paper); color: var(--subtle);
+  background: var(--paper); color: var(--muted);
   transition: background var(--dur-menu) var(--ease), color var(--dur-menu) var(--ease), transform var(--dur-fast) var(--ease);
 }
 [data-art="access-jupyter"] .ajl-send-ic { width: 14px; height: 14px; }
