@@ -5,7 +5,7 @@ import { modelLabel as costCardModelLabel } from '../bottom_menu/ModelBreakdownT
 import { modelLabel as settingsUsageModelLabel } from '../settings/usage/UsagePanel';
 
 /**
- * One bucket, one name. Home's usage card, Settings > App > Usage and the composer's cost card
+ * One bucket, one name. Home's usage card, Settings > Advanced > Usage and the composer's cost card
  * all list usage saved without a model (the report's and the ledger's `null` model). They once
  * called it "Not recorded", "unknown" and then "Model not recorded", which reads as three
  * buckets. Each surface must say exactly `MODEL_NOT_RECORDED`, declared once in this module.
@@ -21,7 +21,7 @@ describe('the name for usage saved without a model', () => {
     expect(homeUsageCopy.notRecorded).toBe(MODEL_NOT_RECORDED);
   });
 
-  it('is what Settings > App > Usage labels a row with no model', () => {
+  it('is what Settings > Advanced > Usage labels a row with no model', () => {
     expect(settingsUsageModelLabel({ modelId: null, provider: null })).toBe(MODEL_NOT_RECORDED);
     expect(settingsUsageModelLabel({ modelId: null, provider: 'zai' })).toBe(MODEL_NOT_RECORDED);
   });

@@ -5387,7 +5387,7 @@ mod usage_limits_config_tests {
                  change, and this request carried no proof it came from them. Nothing was \
                  changed. Do not retry; the same call will be refused again. Tell the user the \
                  limit was reached and let them raise it from the chat's cost card or Settings \
-                 > Usage."
+                 > Advanced > Usage."
                     .to_string()
             )
         );

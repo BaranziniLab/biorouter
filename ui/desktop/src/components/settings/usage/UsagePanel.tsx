@@ -27,7 +27,7 @@ import { MODEL_NOT_RECORDED, settingsUsageCopy as copy } from '../../usage/copy'
 import '../../usage/usage.css';
 
 /**
- * Settings > App > Usage (spec 3.9): the BILLING view of the month, which
+ * Settings > Advanced > Usage (spec 3.9): the BILLING view of the month, which
  * counts deleted chats and subagent turns (issue #224), unlike Home's activity
  * card. One row ("This month", its figures, Details), and a 640px dialog with
  * the shared StatGrid, flat budget rows and two hairline tables. No icon tiles,
