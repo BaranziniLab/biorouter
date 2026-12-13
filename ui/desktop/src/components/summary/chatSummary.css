@@ -7,7 +7,7 @@
  * utility can silently fail to generate (CLAUDE.md, "Desktop shell geometry"),
  * and these rules are the whole of this surface's geometry.
  *
- * Two sizes only: 13/18 for rows and actions (`--text-secondary`), 12/16 for
+ * Two sizes only: 14/20 for rows and actions (`--text-secondary`), 12/16 for
  * labels and counts (`--text-supporting`). Rows are 28px.
  *
  * Sections, not boxes (owner direction, 2026-11-12). Each part of the body is a
@@ -160,7 +160,7 @@
   min-height: 28px;
   align-items: flex-start;
   gap: 8px;
-  padding: 5px 0;
+  padding: 4px 0;
   font-size: var(--text-secondary);
   line-height: var(--text-secondary--line-height);
   color: var(--text-default);

@@ -53,7 +53,7 @@ describe('MessageActions (the floating cluster)', () => {
       /right: calc\(100% \+ 8px\);/
     );
     expect(rule).toContain('opacity: 0;');
-    expect(rule).toContain('box-shadow: var(--shadow-popover), var(--inset-hairline);');
+    expect(rule).toContain('border-radius: var(--shape-block);');
     expect(rule).toContain('transition: opacity var(--dur-fast-min) var(--ease-out);');
     expect(rule).not.toMatch(/transform|translate/);
     // Shown on hover, on focus inside the message, and while its menu is open.

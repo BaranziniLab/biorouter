@@ -2650,10 +2650,10 @@ describe('the stylesheet (what jsdom cannot lay out)', () => {
     /\/\*[\s\S]*?\*\//g,
     ''
   );
-  const rule = (selector: string) => {
-    const at = css.indexOf(`${selector} {`);
+  const rule = (selector: string, sheet = css) => {
+    const at = sheet.indexOf(`${selector} {`);
     if (at < 0) throw new Error(`no rule for ${selector}`);
-    return css.slice(at, css.indexOf('}', at));
+    return sheet.slice(at, sheet.indexOf('}', at));
   };
 
   it('keeps the hover toolbar off the New label and off the day band above it (T-56)', () => {
@@ -2675,10 +2675,13 @@ describe('the stylesheet (what jsdom cannot lay out)', () => {
     expect(band).toMatch(/height: var\(--crew-day-band-line\);/);
     // The column's own 16px gutters too, so no word is cut at the band's edge.
     expect(band).toMatch(/margin: 10px -16px 4px;/);
-    // The canvas `.crew-app` paints, not the default ground: in dark the two
-    // differ and the band read as a lighter stripe.
-    expect(band).toMatch(/background-color: var\(--background-default\);/);
-    expect(band).not.toMatch(/--background-default/);
+    // The sticky band must paint the same opaque surface as the conversation in every theme.
+    const app = readFileSync(join(__dirname, '..', 'crew-app.css'), 'utf8');
+    expect(rule('.crew-app', app)).toContain('background-color: var(--background-default);');
+    expect(band.match(/background(?:-color)?:[^;]+;/g)).toEqual([
+      'background-color: var(--background-default);',
+    ]);
+    expect(band).not.toMatch(/opacity:/);
     // It takes the pointer, so a click on it never reaches a control hidden under it.
     expect(band).not.toMatch(/pointer-events/);
     expect(band).toMatch(/border-bottom: 1px solid var\(--border-subtle\);/);

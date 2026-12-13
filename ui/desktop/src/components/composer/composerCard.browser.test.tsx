@@ -136,7 +136,7 @@ function ModelChip() {
         <button type="button" className="br-picker-chip" data-kind="model">
           <span className="br-picker-chip__name">gpt-5.6-sol-with-a-long-model-name · Deep</span>
           <span className="br-picker-chip__badge">
-            <PrivacyBadge tier="private" dense />
+            <PrivacyBadge tier="private" dense subject="model" />
           </span>
           <ChevronDown className="br-picker-chip__chevron" aria-hidden />
         </button>
@@ -837,6 +837,7 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
             model: box(footer, '[data-kind="model"]'),
             name: box(footer, '[data-kind="model"] .br-picker-chip__name'),
             lock: box(footer, '[data-kind="model"] [data-testid="privacy-badge"]'),
+            lockGlyph: box(footer, '[data-kind="model"] [data-testid="privacy-badge"] svg'),
             chevron: box(footer, '[data-kind="model"] .br-picker-chip__chevron'),
             ring: box(footer, '[data-testid="footer-ring"]'),
             cost: box(footer, '[data-testid="footer-cost"]'),
@@ -922,6 +923,7 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         expect(geometry.name.right).toBeLessThanOrEqual(geometry.lock.left + tolerance);
         expect(geometry.lock.width).toBe(12);
         expect(geometry.lock.height).toBe(12);
+        expect([geometry.lockGlyph.width, geometry.lockGlyph.height]).toEqual([12, 12]);
         expect(
           geometry.lock.right,
           `the model contents stay inside their trigger: ${JSON.stringify({

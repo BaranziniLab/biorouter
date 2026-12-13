@@ -9,9 +9,9 @@
  *
  * The real `AttentionSections` is rendered to markup (react-dom/server) and laid out in Chromium
  * with the real `crew-app.css` and `sidebar/crew-sidebar.css`, at the app's font stacks and text
- * sizes, inside the 240px Crew column. Tailwind does not run here, so the utilities the row uses
- * are written out below at `main.css`'s values — and a class the table does not know fails the
- * suite, so a new layout utility cannot slip in unmeasured.
+ * sizes, inside the docked or overlaid 260px Crew column and a narrower stress case.
+ * Tailwind does not run here. The utilities the row uses are written out at the values from
+ * `main.css`. An unknown class fails the suite so a new layout utility cannot slip in unmeasured.
  */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -27,16 +27,19 @@ import { makeController, makeSnapshot } from './sidebarTestUtils';
 const crewDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLESHEETS = ['crew-app.css', 'sidebar/crew-sidebar.css'];
 
-const CREW_COLUMN = 240;
-/** The column, less the list's 8px inset and the row's own `px-2` on each side. */
-const ROW = CREW_COLUMN - 2 * 8 - 2 * 8;
+// The docked column has a 10px end gutter. The overlay gives that space to the row.
+const widths = [
+  { name: 'docked', viewport: 1440, column: 260, row: 234 },
+  { name: 'overlay', viewport: 800, column: 260, row: 244 },
+  { name: 'original 208px regression', viewport: 800, column: 224, row: 208 },
+];
 
 /** `main.css`'s font stacks and the text roles the row uses. */
 const TOKENS = `:root {
-  --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont,
-    'Segoe UI', Roboto, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Menlo, Consolas,
-    'Liberation Mono', monospace;
+  --font-body: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
+  --text-secondary: 14px;
+  --text-supporting: 12px;
   --row-height: 32px;
   --radius-element: 8px;
   --sidebar-border: rgb(200, 200, 200);
@@ -45,12 +48,13 @@ const TOKENS = `:root {
 }
 body { margin: 0; font: 14px/20px var(--font-body); }
 * { box-sizing: border-box; }
+p, h2 { margin: 0; }
 button { margin: 0; border: 0; font: inherit; background: none; }`;
 
 /**
  * The Tailwind utilities that move a box, at `main.css`'s values (spacing 4px; text-label 14/20
- * 500; text-secondary 13/18; text-supporting 12/16; text-caps 12/16 500 0.04em;
- * control-compact 24px).
+ * 500; text-secondary 14/20; text-supporting 12/16; text-caps 12/16 500 0.04em;
+ * control-sm 28px).
  */
 const UTILITIES: Record<string, string> = {
   flex: 'display: flex',
@@ -67,10 +71,11 @@ const UTILITIES: Record<string, string> = {
   'size-3': 'width: 12px; height: 12px',
   'shrink-0': 'flex-shrink: 0',
   'whitespace-nowrap': 'white-space: nowrap',
-  'h-control-compact': 'height: 24px',
+  'h-control-sm': 'height: 28px',
+  'tabular-nums': 'font-variant-numeric: tabular-nums',
   'font-mono': 'font-family: var(--font-mono)',
   'text-label': 'font-size: 14px; line-height: 20px; font-weight: 500',
-  'text-secondary': 'font-size: 13px; line-height: 18px; font-weight: 400',
+  'text-secondary': 'font-size: 14px; line-height: 20px; font-weight: 400',
   'text-supporting': 'font-size: 12px; line-height: 16px; font-weight: 400',
   'text-caps':
     'font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase',
@@ -158,38 +163,38 @@ interface RowGeometry {
 
 const EPSILON = 0.5;
 
-describe('a Waiting to join row in a real layout engine (Q3-53)', () => {
-  let browser: Browser | null = null;
-  let css = '';
+let browser: Browser | null = null;
+let css = '';
 
-  beforeAll(async () => {
-    browser = await launchChromium();
-    if (!browser) {
-      console.warn(
-        'No Chromium found (Playwright’s or Google Chrome) — skipping the Waiting to join row ' +
-          'geometry tests. Run `npx playwright install chromium` to enable them.'
-      );
-    }
-    css = STYLESHEETS.map((path) => readFileSync(resolve(crewDir, path), 'utf8')).join('\n');
-  }, 120_000);
+beforeAll(async () => {
+  browser = await launchChromium();
+  if (!browser) {
+    console.warn(
+      'No Chromium found (Playwright’s or Google Chrome) — skipping the Waiting to join row ' +
+        'geometry tests. Run `npx playwright install chromium` to enable them.'
+    );
+  }
+  css = STYLESHEETS.map((path) => readFileSync(resolve(crewDir, path), 'utf8')).join('\n');
+}, 120_000);
 
-  afterAll(async () => {
-    await browser?.close();
-  }, 120_000);
+afterAll(async () => {
+  await browser?.close();
+}, 120_000);
 
+describe.each(widths)('Waiting to join ($name, Q3-53)', ({ viewport, column, row: rowWidth }) => {
   async function layOut(joins: Join[]): Promise<Record<string, RowGeometry>> {
     const html = markup(joins);
     expect(unmeasuredClasses(html), 'a class with no measured rule').toEqual([]);
-    const tab: Page = await browser!.newPage({ viewport: { width: 800, height: 900 } });
+    const tab: Page = await browser!.newPage({ viewport: { width: viewport, height: 900 } });
     try {
       await tab.setContent(
         '<!doctype html><html><head><style>' +
           TOKENS +
           UTILITY_CSS +
           css +
-          `</style></head><body><div class="crew-sidebar" style="width: ${CREW_COLUMN}px">` +
+          `</style></head><body><div class="crew-sidebar-nav" style="width: ${column}px"><div class="crew-sidebar-scroll">` +
           html +
-          '</div></body></html>'
+          '</div></div></body></html>'
       );
       return await tab.evaluate(() => {
         const box = (el: Element): Box => {
@@ -230,14 +235,15 @@ describe('a Waiting to join row in a real layout engine (Q3-53)', () => {
 
   /** The username is whole on one line, and the button — if any — sits clear of it, uncut. */
   function expectUnsqueezed(row: RowGeometry, what: string) {
-    expect(row.head.width, `${what}: row width`).toBeCloseTo(ROW, 0);
+    expect(row.head.width, `${what}: row width`).toBeCloseTo(rowWidth, 0);
     expect(row.handleLines, `${what}: lines the username takes`).toBe(1);
     // The name and state have the whole row to themselves, under the username.
-    expect(row.name.width, `${what}: name line width`).toBeCloseTo(ROW, 0);
+    expect(row.name.width, `${what}: name line width`).toBeCloseTo(rowWidth, 0);
     expect(row.name.top, `${what}: name line under the username`).toBeGreaterThanOrEqual(
       row.handle.bottom - EPSILON
     );
     if (!row.action) return;
+    expect(row.action.height, `${what}: button height`).toBe(28);
     expect(row.actionCut, `${what}: button text cut`).toBe(false);
     expect(row.action.right, `${what}: button inside the row`).toBeLessThanOrEqual(
       row.head.right + EPSILON
@@ -281,8 +287,8 @@ describe('a Waiting to join row in a real layout engine (Q3-53)', () => {
     if (!browser) return ctx.skip();
     const rows = await layOut([
       // Fits the row alone, but not beside Invite again… or Let in….
-      { username: 'crew_gina_rossi_lab', full_name: 'Gina Rossi', expired: true },
-      { username: 'crew_gina_rossi_la2', full_name: 'Gina Rossi' },
+      { username: 'crew_gina_rossi_lab01', full_name: 'Gina Rossi', expired: true },
+      { username: 'crew_gina_rossi_lab02', full_name: 'Gina Rossi' },
     ]);
     for (const [username, row] of Object.entries(rows)) {
       expectUnsqueezed(row, username);
@@ -297,7 +303,7 @@ describe('a Waiting to join row in a real layout engine (Q3-53)', () => {
     const username = 'crew_gina_rossi_structural_biology_core';
     const rows = await layOut([{ username, full_name: 'Gina Rossi', expired: true }]);
     const row = rows[username];
-    expect(row.handle.width).toBeCloseTo(ROW, 0);
+    expect(row.handle.width).toBeCloseTo(rowWidth, 0);
     expect(row.handleLines).toBe(2);
     expect(row.actionCut).toBe(false);
     expect(row.action!.top).toBeGreaterThanOrEqual(row.handle.bottom - EPSILON);

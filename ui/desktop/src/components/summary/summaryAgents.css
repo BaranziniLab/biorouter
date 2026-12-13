@@ -8,7 +8,7 @@
  * under BIOROUTER_NO_HMR a newly written utility can silently fail to generate.
  *
  * The content's rules hold here too, and styles/summaryRail.test.ts reads this
- * file to keep them: two type sizes only (13/18 `--text-secondary` for rows,
+ * file to keep them: two type sizes only (14/20 `--text-secondary` for rows,
  * 12/16 `--text-supporting` for labels, counts and second lines), 28px rows, and
  * no box (owner direction, 2026-11-12): a phase, its grid and its rows sit on the
  * card's own ground, labelled by the phase's line and parted from the next phase
@@ -63,7 +63,7 @@
   min-width: 0;
   min-height: 28px;
   margin: 0 -8px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   gap: 8px;
   align-items: flex-start;
   border: 0;
@@ -101,7 +101,7 @@
   box-shadow: inset 0 0 0 2px var(--border-focus);
 }
 
-/* A row's mark sits in the 14px glyph slot, centred on the 18px first line. */
+/* A row's mark sits in the 14px glyph slot, centred on the 20px first line. */
 .br-agents__glyph {
   color: inherit;
 }
@@ -163,7 +163,7 @@
   display: block;
 }
 
-/* A dense row is one line: the trailing figure sits on the 18px line's
+/* A dense row is one line: the trailing figure sits on the 20px line's
    baseline band, and a long name gives way to it. */
 .br-agents__row[data-layout='dense'] {
   align-items: center;
@@ -187,7 +187,7 @@
    not a column of accent marks. Accent is kept for what needs the person. */
 .br-agents__lock {
   display: inline-flex;
-  height: 18px;
+  height: var(--text-secondary--line-height);
   flex: none;
   align-self: center;
   align-items: center;
@@ -295,7 +295,7 @@
 .br-agents__chevron {
   display: inline-flex;
   width: 14px;
-  height: 18px;
+  height: var(--text-secondary--line-height);
   flex: none;
   align-items: center;
   justify-content: center;
@@ -378,7 +378,7 @@
 /* A SECTION HEADING (SummarySectionHeading.tsx: To do, Plan, Agents, Decisions,
    This chat): the label on the left in the app's one caps style (`text-caps`,
    12px uppercase at +0.04em, muted), so a section never reads as one of the
-   13px groups or rows inside it; the count or status on the right in 12px
+   14px groups or rows inside it; the count or status on the right in 12px
    muted figures; a chevron that turns when open. 28px, no fill at rest and the
    card's hover step under the pointer. The toggle bleeds 8px into the body's
    gutter on each side, so its label keeps the rows' left edge; with a trailing
@@ -401,7 +401,7 @@
   min-width: 0;
   min-height: 28px;
   margin: 0 -8px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   gap: 8px;
   align-items: center;
   border: 0;
