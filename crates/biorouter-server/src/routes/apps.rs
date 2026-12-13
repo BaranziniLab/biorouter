@@ -5729,39 +5729,8 @@ async fn handle_kb_frame(
 
 // ─────────────────── tool ui:// resource → results-region figure ────────────
 
-/// Decode the first `ui://` embedded HTML resource in a successful tool result
-/// (A2UI figures, Application Drafter previews return one). Returns the
-/// decoded HTML, or `None` when the result carries no `ui://` resource or its
-/// blob won't decode. Pure + unit-tested.
 fn ui_resource_html(result: &rmcp::model::CallToolResult) -> Option<String> {
-    use base64::Engine as _;
-    for content in result.content.iter() {
-        if let rmcp::model::RawContent::Resource(embedded) = &content.raw {
-            if let rmcp::model::ResourceContents::BlobResourceContents {
-                uri,
-                blob,
-                mime_type,
-                ..
-            } = &embedded.resource
-            {
-                // A2UI data and the locally generated HTML figure may be
-                // siblings. Only the HTML resource belongs in the SDK frame.
-                if uri.starts_with("ui://")
-                    && !uri.starts_with("ui://biorouter/a2ui/")
-                    && mime_type
-                        .as_deref()
-                        .and_then(|m| m.split(';').next())
-                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("text/html"))
-                {
-                    let bytes = base64::engine::general_purpose::STANDARD
-                        .decode(blob)
-                        .ok()?;
-                    return String::from_utf8(bytes).ok();
-                }
-            }
-        }
-    }
-    None
+    biorouter_mcp::autovisualiser::html_from_result(result).ok()
 }
 
 /// Build the server-constructed `render` frame that drops a decoded `ui://`
@@ -12037,6 +12006,29 @@ mod tests {
             let text_only =
                 rmcp::model::CallToolResult::success(vec![rmcp::model::Content::text("done")]);
             assert!(ui_resource_html(&text_only).is_none());
+        }
+
+        #[test]
+        fn ui_resource_html_checks_the_media_type_before_decoding() {
+            use rmcp::model::{Content, ResourceContents};
+
+            let mut result = rmcp::model::CallToolResult::success(Vec::new());
+            for (mime, blob) in [
+                (None, "bad!"),
+                (Some("text/htmlx"), "bad!"),
+                (Some("application/json; type=text/html"), "bad!"),
+                (Some(" Text/HTML ; charset=utf-8"), "b2s="),
+            ] {
+                result
+                    .content
+                    .push(Content::resource(ResourceContents::BlobResourceContents {
+                        uri: "ui://chart/figure".into(),
+                        mime_type: mime.map(String::from),
+                        blob: blob.into(),
+                        meta: None,
+                    }));
+            }
+            assert_eq!(ui_resource_html(&result).as_deref(), Some("ok"));
         }
 
         #[test]

@@ -6,7 +6,7 @@
 mod common;
 mod legacy_dashboard;
 
-pub use common::inline_pinned_cdn_assets;
+pub use common::{html_from_result, inline_pinned_cdn_assets};
 
 /// Source compatibility for callers that still import the old router name.
 pub use crate::a2ui::tools::A2uiRouter as AutoVisualiserRouter;

@@ -19,6 +19,21 @@ fn remove() -> Value {
 }
 
 #[test]
+fn visible_unicode_preserves_joiners_and_rejects_direction_controls() {
+    let label = "B cells · 👩‍🔬 · نمونه‌ها";
+    let visible = parse_messages(&text(json!(label)).to_string()).unwrap();
+    assert_eq!(summarize(&visible), label);
+    for control in ['\u{061c}', '\u{200e}', '\u{202d}', '\u{2069}'] {
+        let source = text(json!(format!("left{control}right"))).to_string();
+        assert!(parse_messages(&source).is_err());
+        assert_eq!(
+            crate::untrusted_text::sanitize_untrusted_label(&format!("left{control}right"), 12),
+            "leftright"
+        );
+    }
+}
+
+#[test]
 fn shared_catalog_examples_render_locally_in_order() {
     let all = parse_messages(include_str!(
         "../../tests/fixtures/a2ui/all-components.json"

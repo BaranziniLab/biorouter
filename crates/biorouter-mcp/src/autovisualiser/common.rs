@@ -630,15 +630,27 @@ pub fn finish(uri: &str, debug_name: &str, label: &str, html: String) -> CallToo
     result
 }
 
-/// Recover the HTML document from a `CallToolResult` produced by [`finish`].
-///
-/// Used by the dashboard to pull each panel's markup back out of the figure tool
-/// it just called, so that panels inherit every tool's validation and template
-/// verbatim rather than re-implementing them.
+/// Decode the first HTML figure for a dashboard panel or the app's sandbox.
+/// A result can also contain structured A2UI siblings, in either order.
 pub fn html_from_result(result: &CallToolResult) -> Result<String, ErrorData> {
     for content in result.content.iter() {
         if let rmcp::model::RawContent::Resource(embedded) = &content.raw {
-            if let ResourceContents::BlobResourceContents { blob, .. } = &embedded.resource {
+            if let ResourceContents::BlobResourceContents {
+                uri,
+                mime_type: Some(mime),
+                blob,
+                ..
+            } = &embedded.resource
+            {
+                if !uri.starts_with("ui://")
+                    || uri.starts_with("ui://biorouter/a2ui/")
+                    || !mime
+                        .split(';')
+                        .next()
+                        .is_some_and(|m| m.trim().eq_ignore_ascii_case("text/html"))
+                {
+                    continue;
+                }
                 let bytes = STANDARD
                     .decode(blob)
                     .map_err(|e| invalid(format!("figure produced an unreadable blob: {e}")))?;

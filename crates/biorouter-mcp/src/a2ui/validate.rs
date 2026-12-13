@@ -44,9 +44,10 @@ pub(super) fn id(value: &Value) -> Checked<&str> {
 fn safe_text(text: &str) -> Checked<()> {
     static MARKUP: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?is)<!--|<!doctype|</?[a-z][^>]*>").unwrap());
-    if text.chars().any(|c| (c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
-        || matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        || MARKUP.is_match(text)
+    if text.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\t' | '\r' | '\n'))
+            || crate::untrusted_text::is_bidi_control(c)
+    }) || MARKUP.is_match(text)
     {
         return Err("A2UI requires plain text without HTML or control sequences.");
     }
