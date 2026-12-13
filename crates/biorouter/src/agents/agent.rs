@@ -88,7 +88,7 @@ use crate::scheduler_trait::SchedulerTrait;
 use crate::security::security_inspector::SecurityInspector;
 use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
 use crate::session::message_blobs;
-use crate::session::session_manager::BindOutcome;
+use crate::session::session_manager::{BindOutcome, FixedBinding, FixedProviderHost};
 use crate::session::{Session, SessionManager, SessionType};
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspectionManager};
 use crate::tool_monitor::{FailureLoopConfig, RepetitionInspector, SemanticLoopConfig};
@@ -5483,9 +5483,16 @@ pub(super) struct PendingConfirmation {
     pub(super) sender: oneshot::Sender<PermissionConfirmation>,
 }
 
+struct FixedProvider {
+    host: FixedProviderHost,
+    session_id: String,
+    binding: FixedBinding,
+}
+
 /// The main biorouter Agent
 pub struct Agent {
     pub(super) provider: SharedProvider,
+    fixed_provider: std::sync::OnceLock<FixedProvider>,
     pub config: AgentConfig,
 
     pub extension_manager: Arc<ExtensionManager>,
@@ -7054,6 +7061,7 @@ impl Agent {
         extension_manager.browser_use.set_mode(mode);
         Self {
             provider: provider.clone(),
+            fixed_provider: std::sync::OnceLock::new(),
             config,
             extension_manager,
             sub_workflows: Mutex::new(HashMap::new()),
@@ -10447,6 +10455,9 @@ impl Agent {
     /// configuration where they have turned the barrier off. The existing caller
     /// is itself gated on the switch, so for it this changes nothing.
     async fn rebind_from_row(&self, row: &Session, privacy_enforced: bool) -> Result<bool> {
+        if self.fixed_provider.get().is_some() {
+            return Ok(false);
+        }
         let Some(provider_name) = row.provider_name.clone() else {
             return Ok(false);
         };
@@ -13559,10 +13570,7 @@ impl Agent {
         // Repair-first, and the repair is the common case: LRU rehydration,
         // `restore_provider_from_session`'s Config::global() fallback, a
         // pre-fix diverge and every legacy row all land here.
-        let privacy_row = session_manager
-            .get_session(&session_config.id, false)
-            .await
-            .ok();
+        let privacy_row = self.binding_row(&session_config.id).await;
         let mut privacy_refusal: Option<String> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
@@ -13604,6 +13612,7 @@ impl Agent {
             ),
             other => other,
         };
+        self.check_fixed_provider(privacy_row.as_ref())?;
         if let Some(row) = privacy_row.as_ref() {
             // M4. The row is the standing record of what this chat runs on, and
             // until now only the PRIVACY arm below could make a turn honour it —
@@ -19276,11 +19285,59 @@ impl Agent {
         prompt_manager.set_named_system_prompt_extra("session_context", instruction);
     }
 
+    /// Bind a fresh agent to a single host-approved chat and provider. The
+    /// session can only transition from unbound to bound, or resume in place.
+    pub async fn bind_fixed_provider(
+        &self,
+        host: &FixedProviderHost,
+        chat: &Session,
+        incarnation: i64,
+    ) -> Result<()> {
+        anyhow::ensure!(incarnation != 0, "Session unavailable");
+        self.fixed_provider
+            .set(FixedProvider {
+                host: host.clone(),
+                session_id: chat.id.clone(),
+                binding: host.binding(incarnation, chat.provider_name.is_some()),
+            })
+            .map_err(|_| anyhow!("Already bound to a session"))?;
+        self.update_provider(host.instance.clone(), &chat.id).await
+    }
+
+    async fn binding_row(&self, id: &str) -> Option<Session> {
+        let manager = &self.config.session_manager;
+        match self.fixed_provider.get() {
+            Some(fixed) => manager
+                .session_for_fixed_provider(id, fixed.binding.incarnation, false, &fixed.host)
+                .await
+                .ok()
+                .flatten(),
+            None => manager.get_session(id, false).await.ok(),
+        }
+    }
+
+    fn check_fixed_provider(&self, row: Option<&Session>) -> Result<()> {
+        if let Some(fixed) = self.fixed_provider.get() {
+            let row = row.context("Session provider configuration changed")?;
+            anyhow::ensure!(
+                row.id == fixed.session_id && row.matches_provider(fixed.host.instance.as_ref())?,
+                "Session provider configuration changed"
+            );
+        }
+        Ok(())
+    }
+
     pub async fn update_provider(
         &self,
         provider: Arc<dyn Provider>,
         session_id: &str,
     ) -> Result<()> {
+        if let Some(fixed) = self.fixed_provider.get() {
+            anyhow::ensure!(
+                fixed.session_id == session_id && Arc::ptr_eq(&fixed.host.instance, &provider),
+                "Provider is fixed by the host"
+            );
+        }
         self.ensure_session_crew_compatible(session_id).await?;
         crate::agents::mcp_client::bind_sampling_session(&self.provider, session_id)?;
         crate::crew::manager()?
@@ -19324,6 +19381,7 @@ impl Agent {
                 &provider_name,
                 &model_config_json,
                 tier.is_private(),
+                self.fixed_provider.get().map(|fixed| fixed.binding),
             )
             .await
             .context("Failed to persist provider config to session")?
@@ -19403,12 +19461,8 @@ impl Agent {
         // that is gone (or a read that failed) installs the provider unwrapped,
         // which is the fail-safe side only in the sense that matters: identity
         // axes never lower anything.
-        let row = self
-            .config
-            .session_manager
-            .get_session(session_id, false)
-            .await
-            .ok();
+        let row = self.binding_row(session_id).await;
+        self.check_fixed_provider(row.as_ref())?;
         self.install_bound_provider(row.as_ref(), BoundInstall::Bind(provider))
             .await;
         // The successful-public-bind observation above, for a private model the
@@ -31636,7 +31690,7 @@ mod gate_a_bind_tests {
 
                 let outcome = sm
                     .storage()
-                    .bind_provider_if_allowed(&s.id, "p", "{}", incoming.is_private())
+                    .bind_provider_if_allowed(&s.id, "p", "{}", incoming.is_private(), None)
                     .await
                     .unwrap();
 
@@ -31668,7 +31722,7 @@ mod gate_a_bind_tests {
 
         assert_eq!(
             sm.storage()
-                .bind_provider_if_allowed("no-such-session-id", "anthropic", "{}", false)
+                .bind_provider_if_allowed("no-such-session-id", "anthropic", "{}", false, None)
                 .await
                 .unwrap(),
             BindOutcome::NoSuchSession
@@ -31676,7 +31730,7 @@ mod gate_a_bind_tests {
         // …and the same zero, on a row that DOES exist, is the refusal.
         assert_eq!(
             sm.storage()
-                .bind_provider_if_allowed(&s.id, "anthropic", "{}", false)
+                .bind_provider_if_allowed(&s.id, "anthropic", "{}", false, None)
                 .await
                 .unwrap(),
             BindOutcome::RefusedByPrivacy
@@ -31688,6 +31742,77 @@ mod gate_a_bind_tests {
             .update_provider(public_provider(), "no-such-session-id")
             .await
             .expect("a bind against an id with no row persists nothing and refuses nothing");
+    }
+
+    #[tokio::test]
+    async fn a_fixed_provider_cannot_adopt_an_empty_chat_after_a_concurrent_message() {
+        let fixed = public_provider();
+        let (_dir, original, _) = agent_on(fixed.clone()).await;
+        let host = FixedProviderHost::new(fixed);
+        let sm = manager(&original);
+        let chat = sm
+            .create_session(PathBuf::from("."), "empty".into(), SessionType::User)
+            .await
+            .unwrap();
+        let id = chat.id.clone();
+        let incarnation = sm.session_incarnation(&id).await.unwrap().unwrap();
+        let agent = Arc::new(Agent::with_config(original.config.clone()));
+        let reached = seams::arm_before_bind_write();
+        let bind = tokio::spawn(seams::armed(reached.token(), {
+            let agent = agent.clone();
+            async move { agent.bind_fixed_provider(&host, &chat, incarnation).await }
+        }));
+        let release = reached.arrived().await;
+        sm.add_message(
+            &id,
+            &crate::conversation::message::Message::user().with_text("arrived during load"),
+        )
+        .await
+        .unwrap();
+        release.send(()).unwrap();
+        assert!(bind.await.unwrap().is_err());
+        assert!(agent.bound_provider_unchecked().await.is_none());
+        let saved = reread(&sm, &id).await;
+        assert!(saved.provider_name.is_none() && saved.model_config.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fixed_provider_cannot_overwrite_a_concurrent_model_change() {
+        let fixed = public_provider();
+        let (_dir, original, _) = agent_on(fixed.clone()).await;
+        let host = FixedProviderHost::new(fixed);
+        let sm = manager(&original);
+        let chat = sm
+            .create_session(PathBuf::from("."), "fixed".into(), SessionType::User)
+            .await
+            .unwrap();
+        let incarnation = sm.session_incarnation(&chat.id).await.unwrap().unwrap();
+        let first = Agent::with_config(original.config.clone());
+        first
+            .bind_fixed_provider(&host, &chat, incarnation)
+            .await
+            .unwrap();
+        let agent = Arc::new(Agent::with_config(original.config.clone()));
+        let saved = reread(&sm, &chat.id).await;
+        let reached = seams::arm_before_bind_write();
+        let bind = tokio::spawn(seams::armed(reached.token(), {
+            let agent = agent.clone();
+            async move { agent.bind_fixed_provider(&host, &saved, incarnation).await }
+        }));
+        let release = reached.arrived().await;
+        sm.update(&chat.id)
+            .model_config(ModelConfig::new_or_fail("claude-sonnet-4"))
+            .apply()
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+
+        assert!(bind.await.unwrap().is_err());
+        assert!(agent.bound_provider_unchecked().await.is_none());
+        assert_eq!(
+            model_name_of(&reread(&sm, &chat.id).await),
+            "claude-sonnet-4"
+        );
     }
 
     #[tokio::test]
@@ -32178,6 +32303,7 @@ mod gate_b_turn_tests {
                 provider.get_name(),
                 &model_config_json,
                 provider.tier().is_private(),
+                None,
             )
             .await
             .unwrap();

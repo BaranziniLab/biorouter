@@ -65,6 +65,10 @@ Some providers return only the current model. Hide the selector when there is no
 
 A switch requested mid-turn waits for the turn to finish. Continue servicing permission requests while waiting for the response, then replace the entire option list with the returned `configOptions`. The choice survives reload without changing other chats or the global default. An invalid selection leaves the previous choice intact. Provider access and billing limits still apply.
 
+WebSocket clients always use the server’s configured provider and model. Only an empty chat with no saved provider or model can adopt that configuration. Use stdio for an imported transcript without an account binding. Reconnect to the same running server to resume it. Restarting the server or rebinding the chat elsewhere ends WebSocket access, even if the provider, model and named profile still look the same. Those labels alone cannot identify which credentials the server would use.
+
+If verification fails, `session/load` returns `-32602` before connecting tools or replaying history. The saved choice stays intact. An already connected client’s next prompt also fails after a rebind. Reopen the chat over stdio or start a new WebSocket chat.
+
 ## Stream a turn
 
 Keep reading while a prompt is pending. Route `session/update` by session and merge `tool_call` and `tool_call_update` by `toolCallId`.

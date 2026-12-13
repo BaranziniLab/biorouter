@@ -2351,12 +2351,57 @@ impl SessionManager {
         include_messages: bool,
         admits: impl FnOnce(&Session) -> bool,
     ) -> Result<Option<Session>> {
+        self.history_snapshot(id, incarnation, include_messages, None, admits)
+            .await
+    }
+
+    /// Authenticate a fixed binding in the same snapshot as the transcript.
+    pub async fn session_for_fixed_provider(
+        &self,
+        id: &str,
+        incarnation: i64,
+        include_messages: bool,
+        host: &FixedProviderHost,
+    ) -> Result<Option<Session>> {
+        self.history_snapshot(id, incarnation, include_messages, Some(host), |_| true)
+            .await
+    }
+
+    async fn history_snapshot(
+        &self,
+        id: &str,
+        incarnation: i64,
+        include_messages: bool,
+        fixed: Option<&FixedProviderHost>,
+        admits: impl FnOnce(&Session) -> bool,
+    ) -> Result<Option<Session>> {
         let pool = self.storage.pool().await?;
         let mut tx = pool.begin().await?;
         if incarnation == 0 || SessionStorage::read_incarnation(&mut tx, id).await? != incarnation {
             return Ok(None);
         }
         let mut session = SessionStorage::session_metadata(&mut *tx, id).await?;
+        if let Some(host) = fixed {
+            let (saved, empty): (Option<String>, bool) = sqlx::query_as(
+                "SELECT model_config_json, NOT EXISTS (
+                    SELECT 1 FROM messages WHERE session_id = sessions.id
+                 ) FROM sessions WHERE id = ?",
+            )
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+            let compatible = match (session.provider_name.as_ref(), saved) {
+                (None, None) => empty,
+                (Some(_), Some(raw)) => {
+                    host.binding(incarnation, true).recognizes(&raw)
+                        && session.matches_provider(host.instance.as_ref())?
+                }
+                _ => false,
+            };
+            if !compatible {
+                return Ok(None);
+            }
+        }
         if !admits(&session) {
             return Ok(None);
         }
@@ -4194,6 +4239,17 @@ impl Default for Session {
 }
 
 impl Session {
+    /// Compare the complete persisted binding, including any account or destination
+    /// metadata that is absent from the provider's runtime model config.
+    pub(crate) fn matches_provider(&self, provider: &dyn Provider) -> Result<bool> {
+        let Some(model) = &self.model_config else {
+            return Ok(false);
+        };
+        Ok(self.provider_name.as_deref() == Some(provider.get_name())
+            && serde_json::to_value(model)?
+                == serde_json::to_value(crate::providers::persisted_model_config(provider)?)?)
+    }
+
     pub fn without_messages(mut self) -> Self {
         self.conversation = None;
         self
@@ -4699,6 +4755,60 @@ pub enum BindOutcome {
     NoSuchSession,
 }
 
+/// Only a running host can vouch for the account behind a provider instance.
+/// Even a named profile can change credentials without changing its saved id.
+#[derive(Clone)]
+pub struct FixedProviderHost {
+    pub(crate) instance: Arc<dyn Provider>,
+    nonce: uuid::Uuid,
+}
+
+impl FixedProviderHost {
+    pub fn new(instance: Arc<dyn Provider>) -> Self {
+        Self {
+            instance,
+            nonce: uuid::Uuid::new_v4(),
+        }
+    }
+
+    pub(crate) fn binding(&self, incarnation: i64, was_bound: bool) -> FixedBinding {
+        FixedBinding {
+            incarnation,
+            was_bound,
+            nonce: self.nonce,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FixedBinding {
+    pub incarnation: i64,
+    was_bound: bool,
+    nonce: uuid::Uuid,
+}
+
+impl FixedBinding {
+    // Storage metadata outside ModelConfig and request_params. Any ordinary
+    // rebind serializes a fresh ModelConfig and drops the marker, even if the
+    // account changed behind an identical provider name and model.
+    const FIELD: &'static str = "__biorouter_fixed_provider";
+
+    fn marker(self) -> serde_json::Value {
+        serde_json::json!([self.nonce, self.incarnation])
+    }
+
+    fn stamp(self, config: &str) -> Result<String> {
+        let mut value = serde_json::from_str::<serde_json::Value>(config)?;
+        value[Self::FIELD] = self.marker();
+        Ok(value.to_string())
+    }
+
+    fn recognizes(self, config: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(config)
+            .is_ok_and(|value| value[Self::FIELD] == self.marker())
+    }
+}
+
 impl SessionStorage {
     /// See [`SessionManager::record_session_affiliation`]. One statement, so a
     /// concurrent recorder cannot lose an institution between a read and a
@@ -4784,8 +4894,9 @@ impl SessionStorage {
     /// would surface a stale or mistyped id as a 409 privacy refusal, and would
     /// make Gate A's first test pass for the wrong reason against a stale
     /// fixture id — the one way that test can lie. The two are distinguished
-    /// with a single follow-up read in the zero case, on a path that is already
-    /// an error.
+    /// with a follow-up read. When preserving a binding, a zero can also mean
+    /// the row already records a provider. Only an exact match that passes the
+    /// same privacy check can be reused.
     ///
     /// R-30: inside [`crate::session::activity::opening`] the bind leaves
     /// `updated_at` alone. Restoring the model a chat records is part of
@@ -4808,6 +4919,7 @@ impl SessionStorage {
         provider_name: &str,
         model_config_json: &str,
         incoming_is_private: bool,
+        fixed: Option<FixedBinding>,
     ) -> Result<BindOutcome> {
         let pool = self.pool().await?;
         // DR-15's master opt-out, read INSIDE the gate rather than through an
@@ -4831,6 +4943,10 @@ impl SessionStorage {
                     .and_then(|name| name.as_str())
                     .map(str::to_owned)
             });
+        let stamped = fixed
+            .filter(|binding| !binding.was_bound)
+            .map(|binding| binding.stamp(model_config_json))
+            .transpose()?;
         let write = sqlx::query(
             r#"
             UPDATE sessions
@@ -4846,15 +4962,25 @@ impl SessionStorage {
                    END
              WHERE id = ?
                AND (privacy_tier = 'public' OR ? = 1)
+               AND (? = 0 OR (
+                   incarnation = ? AND provider_name IS NULL AND model_config_json IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = sessions.id)
+               ))
             "#,
         )
         .bind(provider_name)
-        .bind(model_config_json)
+        .bind(stamped.as_deref().unwrap_or(model_config_json))
         .bind(i64::from(is_activity))
         .bind(provider_name)
         .bind(incoming_model)
         .bind(session_id)
-        .bind(i64::from(admits_anything));
+        .bind(i64::from(admits_anything))
+        .bind(i64::from(fixed.is_some()))
+        .bind(
+            fixed
+                .filter(|binding| !binding.was_bound)
+                .map(|binding| binding.incarnation),
+        );
         // ⚠ The last statement before the write, and test-only. Read the ⚠ in
         //    this function's doc comment before moving it.
         #[cfg(test)]
@@ -4863,8 +4989,34 @@ impl SessionStorage {
         if res.rows_affected() > 0 {
             return Ok(BindOutcome::Bound);
         }
-        // Zero rows: either the row is private and the provider is public, or
-        // there is no row with that id at all.
+        // A fixed provider may open an existing binding but must never replace
+        // it, even if another process changed it while the client connected.
+        if let Some(fixed) = fixed {
+            let (allowed, name, config) =
+                sqlx::query_as::<_, (bool, Option<String>, Option<String>)>(
+                    "SELECT privacy_tier = 'public' OR ? = 1, provider_name, model_config_json
+                     FROM sessions WHERE id = ? AND incarnation = ?",
+                )
+                .bind(i64::from(admits_anything))
+                .bind(session_id)
+                .bind(fixed.incarnation)
+                .fetch_one(pool)
+                .await?;
+            if !allowed {
+                return Ok(BindOutcome::RefusedByPrivacy);
+            }
+            let parse = |json: &str| {
+                serde_json::from_str::<ModelConfig>(json).and_then(serde_json::to_value)
+            };
+            anyhow::ensure!(
+                fixed.was_bound
+                    && name.as_deref() == Some(provider_name)
+                    && config.as_deref().is_some_and(|raw| fixed.recognizes(raw))
+                    && config.as_deref().map(parse).transpose()? == Some(parse(model_config_json)?),
+                "Session provider configuration changed"
+            );
+            return Ok(BindOutcome::Bound);
+        }
         let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?)")
             .bind(session_id)
             .fetch_one(pool)
@@ -7914,6 +8066,15 @@ impl SessionStorage {
         add_update!(builder.workflow, "workflow_json");
         add_update!(builder.user_workflow_values, "user_workflow_values_json");
         add_update!(builder.provider_name, "provider_name");
+        if builder.provider_name.is_some() && builder.model_config.is_none() {
+            // A provider-only update has no fresh ModelConfig to retire the marker.
+            query.push_str(&format!(
+                ", model_config_json = CASE WHEN json_valid(model_config_json) \
+                 AND instr(model_config_json, '{0}') > 0 THEN json_remove(model_config_json, '$.{0}') \
+                 ELSE model_config_json END",
+                FixedBinding::FIELD
+            ));
+        }
         add_update!(builder.model_config, "model_config_json");
         add_update!(builder.diverged_from, "diverged_from");
         add_update!(builder.branch_point_msg_uid, "branch_point_msg_uid");
@@ -23383,7 +23544,7 @@ mod opening_is_not_activity_tests {
 
     async fn bind(sm: &SessionManager, id: &str, provider: &str) -> BindOutcome {
         sm.storage()
-            .bind_provider_if_allowed(id, provider, r#"{"model_name":"m"}"#, false)
+            .bind_provider_if_allowed(id, provider, r#"{"model_name":"m"}"#, false, None)
             .await
             .unwrap()
     }
@@ -23397,6 +23558,58 @@ mod opening_is_not_activity_tests {
     }
 
     // ── the provider bind ──────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn fixed_provider_accepts_a_sparse_config_but_cannot_claim_an_existing_binding() {
+        let (_dir, sm) = store().await;
+        let id = sm
+            .create_session(PathBuf::from("."), "fixed".into(), SessionType::User)
+            .await
+            .unwrap()
+            .id;
+        let incarnation = sm.session_incarnation(&id).await.unwrap().unwrap();
+        let sparse = r#"{"model_name":"m","toolshim":false}"#;
+        let model: ModelConfig = serde_json::from_str(sparse).unwrap();
+        let canonical = serde_json::to_string(&model).unwrap();
+        let nonce = uuid::Uuid::new_v4();
+        let binding = FixedBinding {
+            incarnation,
+            was_bound: false,
+            nonce,
+        };
+        sm.storage()
+            .bind_provider_if_allowed(&id, "fixture", sparse, false, Some(binding))
+            .await
+            .unwrap();
+        let storage = sm.storage();
+        let bind = |was_bound| {
+            storage.bind_provider_if_allowed(
+                &id,
+                "fixture",
+                &canonical,
+                false,
+                Some(FixedBinding {
+                    was_bound,
+                    ..binding
+                }),
+            )
+        };
+        assert!(bind(false).await.is_err());
+        assert_eq!(bind(true).await.unwrap(), BindOutcome::Bound);
+        let saved: String =
+            sqlx::query_scalar("SELECT model_config_json FROM sessions WHERE id = ?")
+                .bind(&id)
+                .fetch_one(storage.pool().await.unwrap())
+                .await
+                .unwrap();
+        assert_eq!(saved, binding.stamp(sparse).unwrap());
+        sm.update(&id)
+            .provider_name("fixture")
+            .apply()
+            .await
+            .unwrap();
+        assert!(bind(true).await.is_err());
+    }
 
     #[tokio::test]
     async fn a_provider_bind_while_opening_lands_but_leaves_updated_at_alone() {
@@ -23760,6 +23973,7 @@ mod opening_is_not_activity_tests {
             "versa_azure",
             r#"{"model_name":"gpt-5.5"}"#,
             true,
+            None,
         ))
         .await
         .unwrap();
@@ -23852,7 +24066,7 @@ mod opening_is_not_activity_tests {
         config: &str,
     ) -> BindOutcome {
         sm.storage()
-            .bind_provider_if_allowed(id, provider, config, false)
+            .bind_provider_if_allowed(id, provider, config, false, None)
             .await
             .unwrap()
     }

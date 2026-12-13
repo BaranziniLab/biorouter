@@ -9,6 +9,7 @@ use biorouter::mcp_utils::ToolResult;
 use biorouter::permission::permission_confirmation::PrincipalType;
 use biorouter::permission::{Permission, PermissionConfirmation};
 use biorouter::providers::create;
+use biorouter::session::session_manager::FixedProviderHost;
 use biorouter::session::{Session, SessionManager, WorkingDirUpdate};
 use fs_err as fs;
 use rmcp::model::{CallToolResult, RawContent, ResourceContents, Role};
@@ -145,6 +146,7 @@ impl TurnLocks {
 #[derive(Clone)]
 struct AgentFactory {
     turns: Arc<TurnLocks>,
+    ws_provider: FixedProviderHost,
     config: AgentConfig,
     builtins: Vec<String>,
     extensions: Vec<ExtensionConfig>,
@@ -481,10 +483,11 @@ impl BioRouterAcpAgent {
         let permission_manager = Arc::new(PermissionManager::new(config.config_dir));
 
         Ok(Self {
-            provider: config.provider,
+            provider: config.provider.clone(),
             sessions: Mutex::new(HashMap::new()),
             factory: AgentFactory {
                 turns: Arc::default(),
+                ws_provider: FixedProviderHost::new(config.provider),
                 config: AgentConfig::new(
                     session_manager,
                     permission_manager,
@@ -1042,18 +1045,35 @@ impl BioRouterAcpAgent {
             .agent_info(acp_agent_info()))
     }
 
+    async fn ws_incarnation(&self, id: &str) -> Result<i64, sacp::Error> {
+        self.factory
+            .config
+            .session_manager
+            .session_incarnation(id)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| sacp::Error::invalid_params().data("Failed to load session"))
+    }
+
     async fn bind_provider(
         &self,
         agent: &Agent,
         chat: &Session,
+        loaded_incarnation: Option<i64>,
     ) -> Result<serde_json::Value, sacp::Error> {
         if self.allow_stdio_mcp {
             return crate::models::bind(agent, chat, self.provider.clone()).await;
         }
-        // An artifact cannot select a different provider by naming a saved chat.
-        biorouter::session::activity::opening(
-            agent.update_provider(self.provider.clone(), &chat.id),
-        )
+        let incarnation = match loaded_incarnation {
+            Some(incarnation) => incarnation,
+            None => self.ws_incarnation(&chat.id).await?,
+        };
+        biorouter::session::activity::opening(agent.bind_fixed_provider(
+            &self.factory.ws_provider,
+            chat,
+            incarnation,
+        ))
         .await
         .map_err(|_| sacp::Error::internal_error().data("Could not bind session provider"))?;
         Ok(serde_json::Value::Null)
@@ -1090,7 +1110,7 @@ impl BioRouterAcpAgent {
             biorouter::dictation::suggestion_scan::NotLearnableReason::Acp,
         )
         .await;
-        let options = self.bind_provider(&agent, &chat).await?;
+        let options = self.bind_provider(&agent, &chat, None).await?;
         let session = BioRouterAcpSession::new(
             agent,
             options,
@@ -1195,6 +1215,40 @@ impl BioRouterAcpAgent {
         }
     }
 
+    async fn session_for_load(
+        &self,
+        session_id: &str,
+    ) -> Result<(Session, Option<i64>), sacp::Error> {
+        let manager = &self.factory.config.session_manager;
+        if self.allow_stdio_mcp {
+            let chat = manager.get_session(session_id, true).await.map_err(|_| {
+                let error = sacp::Error::invalid_params();
+                if crate::naming::displayable_session_id(session_id) {
+                    error.data(format!("Failed to load session {session_id}"))
+                } else {
+                    error.data("Failed to load session")
+                }
+            })?;
+            Ok((chat, None))
+        } else {
+            let incarnation = self.ws_incarnation(session_id).await?;
+            let chat = manager
+                .session_for_fixed_provider(
+                    session_id,
+                    incarnation,
+                    true,
+                    &self.factory.ws_provider,
+                )
+                .await
+                .map_err(|_| sacp::Error::internal_error().data("Failed to load session"))?
+                .ok_or_else(|| {
+                    sacp::Error::invalid_params()
+                        .data("Cannot verify the saved account and model for this WebSocket server")
+                })?;
+            Ok((chat, Some(incarnation)))
+        }
+    }
+
     async fn on_load_session(
         &self,
         args: LoadSessionRequest,
@@ -1204,21 +1258,14 @@ impl BioRouterAcpAgent {
     ) -> Result<LoadSessionResponse, sacp::Error> {
         let session_id = args.session_id.to_string();
         let manager = &self.factory.config.session_manager;
-        let chat = manager.get_session(&session_id, true).await.map_err(|_| {
-            let error = sacp::Error::invalid_params();
-            if crate::naming::displayable_session_id(&session_id) {
-                error.data(format!("Failed to load session {session_id}"))
-            } else {
-                error.data("Failed to load session")
-            }
-        })?;
+        let (chat, incarnation) = self.session_for_load(&session_id).await?;
         let cwd = if chat.message_count == 0 {
             &args.cwd
         } else {
             &chat.working_dir
         };
         let agent = self.session_agent(cwd, args.mcp_servers).await?;
-        let options = self.bind_provider(&agent, &chat).await?;
+        let options = self.bind_provider(&agent, &chat, incarnation).await?;
         let suggest = chat.message_count == 0
             && !chat.user_set_name
             && chat.acp.as_ref().is_some_and(|origin| {
