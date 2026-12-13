@@ -269,7 +269,8 @@ pub(super) fn extension_reference_search_terms(name: &str) -> String {
     if label != terms[0] {
         terms.push(label);
     }
-    if name == "autovisualiser" {
+    if name == "a2ui" {
+        terms.push("autovisualiser".to_string());
         terms.push("autovisualizer".to_string());
     }
     terms.join(" ")
@@ -967,10 +968,10 @@ mod tests {
         let aliases = reference_pairs_from_names(
             "/ext:autovisualizer",
             Vec::<String>::new(),
-            vec!["autovisualiser".to_string()],
+            vec!["a2ui".to_string()],
         );
         assert_eq!(aliases.len(), 1);
-        assert_eq!(aliases[0].replacement, "/ext:autovisualiser ");
+        assert_eq!(aliases[0].replacement, "/ext:a2ui ");
     }
 
     #[test]
@@ -989,7 +990,7 @@ mod tests {
         assert!(!names.contains(&"Biorouter Copilot".to_string()));
         assert!(names.contains(&"computercontroller".to_string()));
         assert!(names.contains(&"agent_drafter".to_string()));
-        assert!(names.contains(&"autovisualiser".to_string()));
+        assert!(names.contains(&"a2ui".to_string()));
         assert!(!names.contains(&"agentdrafter".to_string()));
         assert!(!names.contains(&"autovisualizer".to_string()));
         for id in [

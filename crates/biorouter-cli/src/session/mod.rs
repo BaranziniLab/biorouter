@@ -1,3 +1,4 @@
+pub(crate) mod a2ui;
 mod builder;
 mod completion;
 mod elicitation;
@@ -49,6 +50,7 @@ use tokio::signal::ctrl_c;
 use tokio_util::task::AbortOnDropHandle;
 
 pub use self::export::message_to_markdown;
+pub(crate) use self::export::transcript_markdown;
 use crate::commands::run_report::{
     missing_required_files, DeliverablesMissing, RunReport, StoreIncomplete,
 };
@@ -880,6 +882,14 @@ impl CliSession {
 
     /// Start an interactive session, optionally with an initial message
     pub async fn interactive(&mut self, prompt: Option<String>) -> Result<()> {
+        self.interactive_with_history(prompt, false).await
+    }
+
+    pub(crate) async fn interactive_with_history(
+        &mut self,
+        prompt: Option<String>,
+        history: bool,
+    ) -> Result<()> {
         // Default to the full-screen TUI on a real terminal; the classic
         // readline REPL remains available via BIOROUTER_CLI_CLASSIC=1 (and is
         // used automatically when stdout is not a TTY).
@@ -887,11 +897,14 @@ impl CliSession {
             std::env::var("BIOROUTER_CLI_CLASSIC").is_ok() || !std::io::stdout().is_terminal();
         if !use_classic {
             self.update_completion_cache().await?;
-            let result = tui::run(self, prompt).await;
+            let result = tui::run(self, prompt, history).await;
             self.end_session("exit").await;
             return result;
         }
 
+        if history {
+            self.render_message_history();
+        }
         if let Some(prompt) = prompt {
             let msg = Message::user().with_text(&prompt);
             // #40: this is a genuinely interactive session whose FIRST turn
@@ -2076,6 +2089,7 @@ impl CliSession {
         // Merge per-token assistant text deltas into whole messages before
         // rendering. `stream-json` consumers want the raw event granularity,
         // so only coalesce for human-facing output.
+        let mut views = a2ui::ToolCalls::default();
         let mut stream = if is_stream_json_mode {
             reply_stream
         } else {
@@ -2374,7 +2388,7 @@ impl CliSession {
                                 if is_stream_json_mode {
                                     emit_stream_event(&StreamEvent::Message { message: message.clone() });
                                 } else if !is_json_mode && !echoed {
-                                    output::render_message(&message, self.debug);
+                                    output::render_message_with_calls(&message, self.debug, &mut views);
                                 }
 
                                 // Issue #56 Gate B, at the terminal. The daemon's
@@ -2804,8 +2818,9 @@ impl CliSession {
         );
 
         // Render each message
+        let mut views = a2ui::ToolCalls::default();
         for message in self.messages.iter() {
-            output::render_message(message, self.debug);
+            output::render_message_with_calls(message, self.debug, &mut views);
         }
 
         // Add a visual separator after restored messages

@@ -1,4 +1,4 @@
-use crate::session::message_to_markdown;
+use crate::session::transcript_markdown;
 use anyhow::{Context, Result};
 
 use crate::commands::needs_terminal;
@@ -1065,9 +1065,10 @@ async fn diagnostics_in(
 }
 
 fn export_session_to_markdown(
-    messages: Vec<biorouter::conversation::message::Message>,
+    mut messages: Vec<biorouter::conversation::message::Message>,
     session_name: &String,
 ) -> String {
+    messages.retain(|message| message.is_user_visible());
     let mut markdown_output = String::new();
 
     markdown_output.push_str(&format!("# Session Export: {}\n\n", session_name));
@@ -1082,6 +1083,7 @@ fn export_session_to_markdown(
     // Track if the last message had tool requests to properly handle tool responses
     let mut skip_next_if_tool_response = false;
 
+    let mut views = crate::session::a2ui::ToolCalls::default();
     for message in &messages {
         // Check if this is a User message containing only ToolResponses
         let is_only_tool_response = message.role == rmcp::model::Role::User
@@ -1096,7 +1098,7 @@ fn export_session_to_markdown(
         // don't create a new User section - we'll attach the responses to the tool calls
         if skip_next_if_tool_response && is_only_tool_response {
             // Export the tool responses without a User heading
-            markdown_output.push_str(&message_to_markdown(message, false));
+            markdown_output.push_str(&transcript_markdown(message, false, &mut views));
             markdown_output.push_str("\n\n---\n\n");
             skip_next_if_tool_response = false;
             continue;
@@ -1115,7 +1117,7 @@ fn export_session_to_markdown(
         }
 
         // Add the message content
-        markdown_output.push_str(&message_to_markdown(message, false));
+        markdown_output.push_str(&transcript_markdown(message, false, &mut views));
         markdown_output.push_str("\n\n---\n\n");
 
         // Check if this message has any tool requests, to handle the next message differently

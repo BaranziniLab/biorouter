@@ -74,6 +74,16 @@ impl Client {
     }
 
     async fn request(&mut self, id: Value, method: &str, params: Value) -> Value {
+        self.request_with_updates(id, method, params).await.0
+    }
+
+    async fn request_with_updates(
+        &mut self,
+        id: Value,
+        method: &str,
+        params: Value,
+    ) -> (Value, Vec<Value>) {
+        let mut updates = Vec::new();
         let message = json!({"jsonrpc": "2.0", "method": method, "params": params, "id": id});
         self.requests
             .write_all(format!("{message}\n").as_bytes())
@@ -83,9 +93,10 @@ impl Client {
             let reply = self.next().await;
             if reply.get("id").is_some() {
                 assert_eq!(reply["id"], id);
-                return reply;
+                return (reply, updates);
             }
             assert_eq!(reply["method"], "session/update");
+            updates.push(reply["params"]["update"].clone());
         }
     }
 
@@ -331,4 +342,141 @@ async fn malformed_json_does_not_echo_the_line_or_prevent_shutdown() {
     assert_eq!(error["error"]["code"], -32700);
     assert!(!error.to_string().contains("PRIVATE"));
     client.wait_for_exit().await;
+}
+
+#[tokio::test]
+async fn a2ui_negotiation_only_adds_validated_display_metadata_to_visible_history() {
+    use biorouter::a2ui::{CATALOG_ID, MIME};
+    use biorouter::conversation::message::Message;
+    use biorouter::session::{session_manager::SessionType, SessionManager};
+    use rmcp::model::{CallToolResult, Content, ResourceContents, Role};
+
+    const KEY: &str = "org.biorouter/a2ui";
+    let mut client = Client::connect(true).await;
+    let cwd = client.dir.path().to_path_buf();
+    let manager = SessionManager::new(cwd.clone());
+    let chat = manager
+        .create_session(cwd.clone(), "Display".into(), SessionType::User)
+        .await
+        .unwrap();
+    let surface = json!({"version":"1.0","createSurface":{
+        "surfaceId":"demo","catalogId":CATALOG_ID,
+        "components":[{"id":"root","component":"Text","text":"Three groups"}]
+    }});
+    let fenced = format!("~~~a2ui\n{surface}\n~~~");
+    let express = "<a2ui>\nroot = Text(\"Four samples\")\n</a2ui>";
+    let quoted = format!("{express}\n{fenced}");
+    let resource = Content::resource(ResourceContents::TextResourceContents {
+        uri: "ui://biorouter/a2ui/2360e7bd-28f2-4d09-8b12-19f0f62dc8bc".into(),
+        mime_type: Some(MIME.into()),
+        text: surface.to_string(),
+        meta: None,
+    })
+    .with_audience(vec![Role::User]);
+    let tool =
+        serde_json::from_value(json!({"name":"a2ui__present_surface","arguments":{}})).unwrap();
+    for message in [
+        Message::user().with_text(&quoted),
+        Message::assistant()
+            .with_text("private")
+            .with_visibility(false, true),
+        Message::assistant()
+            .with_thinking(&quoted, "signature")
+            .with_text(&fenced),
+        Message::assistant().with_text(express),
+        Message::assistant().with_tool_request("display", Ok(tool)),
+        Message::user().with_tool_response(
+            "display",
+            Ok(CallToolResult::success(vec![
+                Content::text("Three groups"),
+                Content::text("receipt").with_audience(vec![Role::Assistant]),
+                resource,
+            ])),
+        ),
+    ] {
+        manager.add_message(&chat.id, &message).await.unwrap();
+    }
+    manager.close().await;
+
+    // Reinitializing without a compatible offer must also clear an earlier opt-in.
+    for (offer, supported) in [
+        (json!({"supportedCatalogIds":[CATALOG_ID]}), true),
+        (json!({"supportedCatalogIds":["unknown"]}), false),
+        (
+            json!({"supportedCatalogIds":[CATALOG_ID],"inlineCatalogs":[]}),
+            false,
+        ),
+        (json!({"supportedCatalogIds":[CATALOG_ID, 42]}), false),
+        (Value::Null, false),
+    ] {
+        let mut params = json!({"protocolVersion":1});
+        if !offer.is_null() {
+            params["_meta"][KEY] = json!({"a2uiRendererCapabilities":{"1.0":offer}});
+        }
+        let init = client.request(json!("init"), "initialize", params).await;
+        assert_eq!(init["result"]["protocolVersion"], 1);
+        let ack = &init["result"]["_meta"][KEY];
+        if supported {
+            assert_eq!(
+                ack["a2uiAgentCapabilities"]["1.0"],
+                json!({"supportedCatalogIds":[CATALOG_ID], "acceptsInlineCatalogs":false})
+            );
+        } else {
+            assert!(ack.is_null());
+        }
+        let (reply, updates) = client
+            .request_with_updates(
+                json!("load"),
+                "session/load",
+                json!({"sessionId":chat.id,"cwd":cwd,"mcpServers":[]}),
+            )
+            .await;
+        assert!(reply.get("result").is_some(), "{reply}");
+        let mut displays = 0;
+        for update in &updates {
+            let data = &update["_meta"][KEY];
+            match update["sessionUpdate"].as_str().unwrap() {
+                "agent_message_chunk" if update["content"]["text"] == "Four samples" => {
+                    if supported {
+                        assert_eq!(data["mimeType"], MIME);
+                        let first = &data["groups"][0][0];
+                        assert_eq!(first["version"], "1.0");
+                        assert_eq!(first["createSurface"]["surfaceId"], "answer");
+                        assert_eq!(first["createSurface"]["catalogId"], CATALOG_ID);
+                        assert!(!data.to_string().contains("<a2ui>"));
+                    } else {
+                        assert!(data.is_null());
+                    }
+                    continue;
+                }
+                "agent_message_chunk" => assert_eq!(update["content"]["text"], "Three groups"),
+                "tool_call_update" => {
+                    assert_eq!(update["status"], "completed");
+                    assert_eq!(update["content"].as_array().unwrap().len(), 1);
+                    assert_eq!(update["content"][0]["content"]["text"], "Three groups");
+                }
+                other => {
+                    assert!(data.is_null());
+                    if matches!(other, "user_message_chunk" | "agent_thought_chunk") {
+                        assert_eq!(update["content"]["text"], quoted);
+                    }
+                    continue;
+                }
+            }
+            displays += 1;
+            if supported {
+                assert_eq!(*data, json!({"mimeType":MIME,"groups":[[surface]]}));
+            } else {
+                assert!(data.is_null());
+            }
+        }
+        assert_eq!(displays, 2);
+        assert!(updates
+            .iter()
+            .any(|u| u["content"]["text"] == "Four samples"));
+        for expected in ["user_message_chunk", "agent_thought_chunk"] {
+            assert!(updates.iter().any(|u| u["sessionUpdate"] == expected));
+        }
+    }
+    client.close().await;
 }

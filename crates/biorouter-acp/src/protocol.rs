@@ -141,6 +141,7 @@ fn open_session(
     let agent = handler.agent.clone();
     let connection = cx.clone();
     let client = handler.client_name.clone();
+    let a2ui = handler.a2ui;
     let turn = match &request {
         Open::New(_) => None,
         Open::Load(req) => match agent.factory.turns.reserve(&req.session_id.0) {
@@ -157,7 +158,12 @@ fn open_session(
             Open::Load(req) => {
                 let id = req.session_id.clone();
                 agent
-                    .on_load_session(req, turn.expect("load reserved its turn"), &connection)
+                    .on_load_session(
+                        req,
+                        turn.expect("load reserved its turn"),
+                        &connection,
+                        a2ui,
+                    )
                     .await
                     .map(|response| (id, json!(response)))
             }
@@ -201,6 +207,7 @@ pub(super) async fn dispatch(
         Err(error) => reply.respond_with_error(error)?,
         Ok(Request::Initialize(req)) => {
             let name = crate::naming::client_name(&req);
+            let a2ui = crate::a2ui::negotiated(&req);
             // Older clients fail on an unknown SessionUpdate variant.
             let auto_title_updates = trusted
                 && req
@@ -212,7 +219,11 @@ pub(super) async fn dispatch(
             reply.respond_with_result(agent.on_initialize(*req).await.map(|response| {
                 handler.client_name = Some(name);
                 handler.auto_title_updates = auto_title_updates;
+                handler.a2ui = a2ui;
                 let mut result = json!(response);
+                if a2ui {
+                    crate::a2ui::acknowledge(&mut result);
+                }
                 if trusted {
                     result["agentCapabilities"]["sessionCapabilities"]["title"] = json!({});
                 }
@@ -246,6 +257,7 @@ pub(super) async fn dispatch(
             let agent = agent.clone();
             let connection = cx.clone();
             let auto_title_updates = handler.auto_title_updates;
+            let a2ui = handler.a2ui;
             let turn = match agent.reserve_prompt(&req.session_id).await {
                 Ok(turn) => turn,
                 Err(error) => {
@@ -256,7 +268,7 @@ pub(super) async fn dispatch(
             cx.spawn(async move {
                 reply.respond_with_result(
                     agent
-                        .on_prompt(req, &connection, auto_title_updates, turn)
+                        .on_prompt(req, &connection, auto_title_updates, turn, a2ui)
                         .await
                         .map(|response| json!(response)),
                 )

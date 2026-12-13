@@ -160,6 +160,57 @@ fn test_acp_basic_completion() {
 }
 
 #[test]
+fn acp_plain_client_gets_prose_and_summary_across_streaming_fence_boundaries() {
+    run_async_test(async {
+        let dir = tempfile::tempdir().unwrap();
+        let mock_server = setup_mock_openai(vec![(
+            "compare groups".into(),
+            include_str!("./test_data/openai_a2ui_response.txt"),
+        )])
+        .await;
+        run_acp_session(
+            &mock_server,
+            vec![],
+            &[],
+            dir.path(),
+            BioRouterMode::Auto,
+            None,
+            |cx, session_id, updates| async move {
+                let response = cx
+                    .send_request(PromptRequest::new(
+                        session_id,
+                        vec![ContentBlock::Text(TextContent::new("compare groups"))],
+                    ))
+                    .block_task()
+                    .await
+                    .unwrap();
+                assert_eq!(response.stop_reason, StopReason::EndTurn);
+                let expected = "Before\nThree groups\nFour samples";
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(expected),
+                    ))),
+                )
+                .await;
+                let mut text = String::new();
+                for notification in updates.lock().unwrap().iter() {
+                    if let SessionUpdate::AgentMessageChunk(chunk) = &notification.update {
+                        assert!(chunk.meta.is_none());
+                        if let ContentBlock::Text(content) = &chunk.content {
+                            text.push_str(&content.text);
+                        }
+                    }
+                }
+                assert_eq!(text, expected);
+            },
+        )
+        .await;
+        drop_mock_server(mock_server).await;
+    });
+}
+
+#[test]
 fn test_dictate_command_is_advertised_and_answers_without_a_provider() {
     run_async_test(async {
         let temp_dir = tempfile::tempdir().unwrap();

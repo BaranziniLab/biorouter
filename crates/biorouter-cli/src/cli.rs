@@ -2,9 +2,7 @@ use anyhow::Result;
 use biorouter::config::Config;
 use biorouter::workflow::Workflow;
 use biorouter_mcp::mcp_server_runner::{serve, McpCommand};
-use biorouter_mcp::{
-    AutoVisualiserRouter, ComputerControllerServer, DeveloperServer, MemoryServer,
-};
+use biorouter_mcp::{A2uiRouter, ComputerControllerServer, DeveloperServer, MemoryServer};
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::{generate, Shell as ClapShell};
 
@@ -3186,7 +3184,7 @@ async fn handle_mcp_command(server: McpCommand) -> Result<()> {
     // The developer server's sandbox and shell settings live in config.yaml too.
     biorouter::config::install_sandbox_settings();
     match server {
-        McpCommand::AutoVisualiser => serve(AutoVisualiserRouter::new()).await?,
+        McpCommand::A2ui => serve(A2uiRouter::new()).await?,
         McpCommand::ComputerController => serve(ComputerControllerServer::new()).await?,
         McpCommand::WebDocuments => serve(biorouter_mcp::WebDocumentsServer::new()).await?,
         McpCommand::Memory => serve(MemoryServer::new()).await?,
@@ -3872,11 +3870,9 @@ async fn handle_interactive_session(chat: SessionChat) -> Result<()> {
     })
     .await;
 
-    if resume && history {
-        session.render_message_history();
-    }
-
-    let result = session.interactive(None).await;
+    let result = session
+        .interactive_with_history(None, resume && history)
+        .await;
     log_session_completion(&session, session_start, session_type, result.is_ok()).await;
     result
 }
@@ -4991,7 +4987,7 @@ mod cli_tests {
     #[test]
     fn mcp_help_names_the_five_servers() {
         const SERVERS: [&str; 5] = [
-            "autovisualiser",
+            "a2ui",
             "computercontroller",
             "webdocuments",
             "developer",

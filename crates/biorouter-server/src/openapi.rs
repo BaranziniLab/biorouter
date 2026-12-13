@@ -368,6 +368,7 @@ impl utoipa::Modify for ApiKeySecurity {
 #[openapi(
     modifiers(&ApiKeySecurity),
     paths(
+        super::routes::a2ui::get_a2ui,
         super::routes::crew::list_connections,
         super::routes::crew::get_connection,
         super::routes::crew::prepare_device,
@@ -682,6 +683,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::skills::delete_skill_backups,
     ),
     components(schemas(
+        super::routes::a2ui::A2uiDiscovery,
         // Every `/crew` answer and refusal is a named schema (CROSSCUT-6); the contract test
         // in `routes/crew/openapi_contract_tests.rs` fails on an untyped one or a dangling
         // `$ref`, so a schema a route names but this list omits is caught there.

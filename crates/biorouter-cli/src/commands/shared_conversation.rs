@@ -1124,8 +1124,10 @@ impl Conversation {
         }
         if self.format == Format::Text {
             if let Some(messages) = session["conversation"].as_array() {
+                let mut renderer = TextRenderer::default();
                 for value in messages {
-                    print_message(&serde_json::from_value(value.clone())?, self.quiet)?;
+                    renderer.message(&serde_json::from_value(value.clone())?, self.quiet)?;
+                    renderer.finish()?;
                 }
             }
         }
@@ -1189,55 +1191,98 @@ fn binding_change(shown: &mut ShownBinding, format: Format, frame: &Value) -> Op
 #[derive(Default)]
 struct TextRenderer {
     message_id: Option<String>,
+    assistant: bool,
     open: bool,
     ends_with_newline: bool,
+    projector: biorouter_mcp::a2ui::TextProjector,
+    views: crate::session::a2ui::ToolCalls,
 }
+
 impl TextRenderer {
     fn message(&mut self, message: &Message, quiet: bool) -> Result<()> {
-        if !message.metadata.user_visible || (quiet && message.role != rmcp::model::Role::Assistant)
-        {
+        let mut stdout = std::io::stdout().lock();
+        self.write_message(message, quiet, &mut stdout)?;
+        stdout.flush()?;
+        Ok(())
+    }
+
+    fn write_message(
+        &mut self,
+        message: &Message,
+        quiet: bool,
+        out: &mut impl Write,
+    ) -> Result<()> {
+        let assistant = crate::session::a2ui::assistant_prose(message);
+        if !message.is_user_visible() || (quiet && message.role != rmcp::model::Role::Assistant) {
             return Ok(());
         }
-        if self.open && self.message_id != message.id {
-            self.finish()?;
+        if self.open && (self.message_id != message.id || self.assistant != assistant) {
+            self.close(out)?;
         }
         self.message_id = message.id.clone();
+        self.assistant = assistant;
         for content in &message.content {
             match content {
                 MessageContent::Text(text) => {
-                    let mut stdout = std::io::stdout().lock();
-                    write!(stdout, "{}", safe_content(&text.text))?;
-                    stdout.flush()?;
+                    let visible = if assistant {
+                        self.projector.push(&text.text)
+                    } else {
+                        text.text.clone()
+                    };
+                    write!(out, "{}", safe_content(&visible))?;
                     self.open = true;
-                    if !text.text.is_empty() {
-                        self.ends_with_newline = text.text.ends_with('\n');
+                    if !visible.is_empty() {
+                        self.ends_with_newline = visible.ends_with('\n');
                     }
                 }
                 MessageContent::ActionRequired(_) => {}
                 other if !quiet => {
-                    self.finish()?;
-                    writeln!(std::io::stdout(), "{}", safe_text(&format!("{other}")))?;
+                    self.close(out)?;
+                    match other {
+                        MessageContent::ToolRequest(req) if self.views.request(req) => {
+                            writeln!(out, "[A2UI]")?;
+                        }
+                        MessageContent::ToolResponse(resp) => {
+                            let summaries = self.views.summaries(resp);
+                            if summaries.is_empty() {
+                                writeln!(out, "{}", safe_text(&format!("{other}")))?;
+                            } else {
+                                for summary in summaries {
+                                    writeln!(out, "{}", safe_content(&summary))?;
+                                }
+                            }
+                        }
+                        _ => writeln!(out, "{}", safe_text(&format!("{other}")))?,
+                    }
                 }
                 _ => {}
             }
         }
         Ok(())
     }
-    fn finish(&mut self) -> Result<()> {
+
+    fn close(&mut self, out: &mut impl Write) -> Result<()> {
+        let tail = self.projector.finish();
+        if !tail.is_empty() {
+            write!(out, "{}", safe_content(&tail))?;
+            self.ends_with_newline = tail.ends_with('\n');
+        }
         if self.open && !self.ends_with_newline {
-            writeln!(std::io::stdout())?;
+            writeln!(out)?;
         }
         self.open = false;
         self.ends_with_newline = false;
-        std::io::stdout().flush()?;
+        Ok(())
+    }
+
+    fn finish(&mut self) -> Result<()> {
+        let mut stdout = std::io::stdout().lock();
+        self.close(&mut stdout)?;
+        stdout.flush()?;
         Ok(())
     }
 }
-fn print_message(message: &Message, quiet: bool) -> Result<()> {
-    let mut renderer = TextRenderer::default();
-    renderer.message(message, quiet)?;
-    renderer.finish()
-}
+
 fn safe_content(value: &str) -> String {
     value
         .chars()
@@ -2858,6 +2903,37 @@ mod tests {
             );
         }
         assert!(with_session_context(Ok(()), "s").is_ok());
+    }
+
+    #[test]
+    fn daemon_text_stream_never_prints_protocol_and_keeps_user_text_literal() {
+        use crate::session::a2ui::fixtures::{fenced, tool_pair};
+        use biorouter::conversation::message::Message;
+        let mut renderer = super::TextRenderer::default();
+        let mut out = Vec::new();
+        let source = fenced();
+        for fragment in source.split_inclusive(['i', '\n']) {
+            let mut message = Message::assistant().with_text(fragment);
+            message.id = Some("same".into());
+            renderer.write_message(&message, false, &mut out).unwrap();
+        }
+        let (request, response) = tool_pair();
+        for message in [request, response] {
+            renderer.write_message(&message, false, &mut out).unwrap();
+        }
+        renderer.close(&mut out).unwrap();
+        let human = String::from_utf8(out).unwrap();
+        assert_eq!(human.matches("Which fruit?").count(), 2, "{human}");
+        assert!(
+            !human.contains("createSurface")
+                && human.contains("Express result")
+                && !human.contains("root = Text")
+        );
+        let mut out = Vec::new();
+        renderer
+            .write_message(&Message::user().with_text(&source), false, &mut out)
+            .unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), source);
     }
 
     /// AG-F7: text mode says what was created in words; the JSON formats keep the binding.

@@ -11,6 +11,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::session::a2ui;
 use crate::session::completion::SLASH_COMMANDS;
 use crate::session::executed_calls::{self, Part};
 
@@ -194,6 +195,9 @@ pub struct App {
     /// id, and the scrollback index where its preview begins — so each delta
     /// re-renders in place and the finished text commits as proper Markdown.
     pub stream_text: String,
+    stream_preview: String,
+    stream_projector: biorouter_mcp::a2ui::TextProjector,
+    pub(super) views: a2ui::ToolCalls,
     pub stream_id: Option<String>,
     pub stream_start: Option<usize>,
     /// BR-53: set when `stream_text` grew since the preview was last rendered.
@@ -283,6 +287,9 @@ impl App {
             completion_dismissed: false,
             queued: VecDeque::new(),
             stream_text: String::new(),
+            stream_preview: String::new(),
+            stream_projector: Default::default(),
+            views: Default::default(),
             stream_id: None,
             stream_start: None,
             stream_dirty: false,
@@ -314,8 +321,12 @@ impl App {
             self.stream_start = Some(self.scrollback.len());
             self.stream_id = id;
             self.stream_text.clear();
+            self.stream_preview.clear();
+            self.stream_projector = Default::default();
         }
         self.stream_text.push_str(delta);
+        self.stream_preview
+            .push_str(&self.stream_projector.push(delta));
         self.stream_dirty = true;
         self.scroll = 0; // follow the latest output
     }
@@ -332,7 +343,7 @@ impl App {
         self.stream_dirty = false;
         if let Some(start) = self.stream_start {
             self.scrollback.truncate(start);
-            for line in md_lines(&self.stream_text) {
+            for line in md_lines(&self.stream_preview) {
                 self.scrollback.push(line);
             }
         }
@@ -360,7 +371,9 @@ impl App {
         if text.trim().is_empty() {
             return None;
         }
-        for line in render(&text) {
+        self.stream_preview
+            .push_str(&self.stream_projector.finish());
+        for line in render(&std::mem::take(&mut self.stream_preview)) {
             self.push_line(line);
         }
         // A subagent's chat is drawn with an `App` too and is never cleared
@@ -565,11 +578,11 @@ impl App {
 
     /// Render an agent message into the scrollback.
     pub fn push_message(&mut self, message: &Message, debug: bool) {
-        if self.push_decision_message(message) {
+        if !message.is_user_visible() || self.push_decision_message(message) {
             return;
         }
-        for content in &message.content {
-            match content {
+        for content in a2ui::content(message) {
+            match content.as_ref() {
                 MessageContent::Text(t) => {
                     if !t.text.trim().is_empty() {
                         self.push_blank();
@@ -580,6 +593,7 @@ impl App {
                 }
                 MessageContent::ToolRequest(req) => self.push_tool_request(req),
                 MessageContent::ToolResponse(resp) => {
+                    let matched = self.views.take(resp);
                     let was_spawn_call = crate::session::output::forget_pending_call(
                         &mut self.pending_spawn_calls,
                         &resp.id,
@@ -600,7 +614,20 @@ impl App {
                         let start = self.scrollback.len();
                         let mut has_artifact = false;
                         let failed = result.is_error == Some(true);
-                        for c in &result.content {
+                        for item in a2ui::items(result, matched, |_| true) {
+                            let c = match item {
+                                a2ui::Item::Summary(summary) => {
+                                    has_artifact = true;
+                                    for line in summary.lines() {
+                                        self.push_line(Line::from(Span::styled(
+                                            line.to_owned(),
+                                            DIM,
+                                        )));
+                                    }
+                                    continue;
+                                }
+                                a2ui::Item::Other(c) => c,
+                            };
                             // The TUI surfaces artifact HTML and launch targets as
                             // browser URLs instead of attempting an inline panel.
                             if let Some(note) =
@@ -664,6 +691,7 @@ impl App {
     /// remembered by id, because its result carries no tool name and is drawn
     /// with lines no other tool's result gets.
     fn push_tool_request(&mut self, req: &biorouter::conversation::message::ToolRequest) {
+        let is_view = self.views.request(req);
         let Ok(call) = &req.tool_call else {
             return;
         };
@@ -677,6 +705,9 @@ impl App {
             );
         }
         self.push_tool_header(&call.name);
+        if is_view {
+            return;
+        }
         if let Some(args) = &call.arguments {
             // #525: the model writes these (an `execute_code` call's graph
             // labels and script among them), so they are shown as the calls

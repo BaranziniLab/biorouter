@@ -2166,9 +2166,9 @@ fn collect_headers() -> anyhow::Result<HashMap<String, String>> {
 fn configure_builtin_extension() -> anyhow::Result<()> {
     let extensions = vec![
         (
-            "autovisualiser",
-            "Auto Visualiser",
-            "Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.",
+            "a2ui",
+            "A2UI",
+            "Show interactive answers, scientific charts, and figures in chat.",
         ),
         (
             "computercontroller",
