@@ -218,6 +218,7 @@ function App() {
       <ComposerPlusMenu
         sessionId="chat-1"
         onAttachFiles={() => {}}
+        onQuoteFile={() => {}}
         onInsertTrigger={() => {}}
         onOpenDecisionMonitors={() => {}}
       />
@@ -427,7 +428,7 @@ describe('the + popover keeps its segmented control above the + (R-25)', () => {
         // A click opens on Add.
         const first = await measure(tab, 'add');
         expect(first.segment).toBe('add');
-        expect(first.rows).toBe(4);
+        expect(first.rows).toBe(5);
         for (const [step, segment] of WALK.entries()) {
           const { frames, under } =
             step === 0 ? { frames: [], under: null } : await clickAndWatch(tab, segment);
@@ -486,8 +487,8 @@ describe('the + popover keeps its segmented control above the + (R-25)', () => {
           const m = await measure(tab, segment);
           heights[height][segment] = m.popover.height;
           if (segment === 'add') {
-            // Attach files, Mention, Commands and Decision models and monitors: always whole.
-            expect(m.rows).toBe(4);
+            // Attach, Quote, Mention, Commands and Monitors stay visible.
+            expect(m.rows).toBe(5);
             expect(m.scrolls, `add at ${height}px does not scroll`).toBe(false);
           }
           if (segment === 'skills') {

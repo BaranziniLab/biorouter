@@ -24,6 +24,7 @@ import { ComposerChips } from './composer/ComposerChips';
 import { composerCardClassName } from './composer/composerCard';
 import { mentionMenuAnchor } from './composer/mentionMenuPlacement';
 import { ComposerPlusMenu, type ComposerTrigger } from './composer/ComposerPlusMenu';
+import { QuoteFileInput } from './composer/QuoteFileInput';
 import { useFieldGrowth } from './composer/useFieldGrowth';
 import { useSendMotion } from './composer/useSendMotion';
 import { useConfig } from './ConfigContext';
@@ -594,7 +595,7 @@ interface ChatInputProps {
 
 export default function ChatInput({
   answerEditor,
-  quoteScope,
+  quoteScope: providedQuoteScope,
   sessionIncarnation,
   sessionId,
   sessionRowPrivacyTier,
@@ -1329,6 +1330,11 @@ export default function ChatInput({
   const [isInGlobalHistory, setIsInGlobalHistory] = useState(false);
   const [hasUserTyped, setHasUserTyped] = useState(() => Boolean(seedDraft?.text));
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
+  const quoteFileInput = useRef<HTMLInputElement>(null);
+  const plusButton = useRef<HTMLButtonElement>(null);
+  // Home has no tab or session yet. Keep this route private to its mounted composer.
+  const homeQuoteScope = React.useId();
+  const quoteScope = providedQuoteScope ?? (sessionId ? undefined : 'home:' + homeQuoteScope);
   // The send motion: the sent text lifts from the field and Send's arrow answers
   // the press (`composer/useSendMotion.ts`).
   const sendMotion = useSendMotion();
@@ -3921,8 +3927,18 @@ export default function ChatInput({
                 privacyTier={sessionPrivacyTier}
                 handOffKey={handOffKey}
                 onAttachFiles={attachPickedFiles}
+                triggerRef={plusButton}
+                onQuoteFile={() => quoteFileInput.current?.click()}
                 onInsertTrigger={insertTrigger}
                 onOpenDecisionMonitors={onOpenDecisionMonitors}
+              />
+              <QuoteFileInput
+                key={JSON.stringify([sessionId, sessionIncarnation, quoteScope, handOffKey])}
+                inputRef={quoteFileInput}
+                triggerRef={plusButton}
+                composerRef={textAreaRef}
+                sessionId={sessionId}
+                scope={quoteScope}
               />
             </span>
           )}
