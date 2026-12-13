@@ -1,6 +1,7 @@
 use crate::state::{
     AppState, CancelTurnAttempt, CancelledTurn, ContinuationAdmission, ContinuationCancelAttempt,
     ContinuationLeaseAbandonment, ContinuationLeaseFailure, ContinuationRecovery, TurnBeginFailure,
+    TurnGuard,
 };
 use crate::turn_stream::TurnStream;
 use axum::{
@@ -353,6 +354,29 @@ async fn apply_client_writeback(
             Ok(client)
         }
     }
+}
+
+async fn commit_reply_history(
+    manager: &SessionManager,
+    guard: TurnGuard,
+    writeback: Option<PreparedWriteback>,
+) -> Result<(TurnGuard, Option<Conversation>), axum::response::Response> {
+    let Some(prepared) = writeback else {
+        return Ok((guard, None));
+    };
+    let id = guard.session_id();
+    // A Crew hold or another writer can invalidate the snapshot after
+    // preflight. Neither refusal started a turn for this key to replay.
+    let refusal = if let Some(refusal) = crate::routes::session::crew_history_hold(id).await {
+        refusal
+    } else {
+        match apply_client_writeback(manager, id, prepared).await {
+            Ok(conversation) => return Ok((guard, Some(conversation))),
+            Err(failure) => failure.into_response(),
+        }
+    };
+    guard.reject_unstarted_reply();
+    Err(refusal)
 }
 
 pub struct SseResponse {
@@ -2010,24 +2034,18 @@ pub async fn reply(
         }
     };
 
-    // An attach whose turn was evicted between knows_turn and the atomic
-    // lock must never fall through with an unvalidated message.
+    // If the observed reservation was refused between knows_turn and the
+    // atomic lock, this attach must not recreate it or submit its placeholder.
     if known_turn || (request.from_seq.is_some() && request.continuation_lease.is_none()) {
+        turn_guard.reject_unstarted_reply();
         return attach_missed_response();
     }
 
-    let client_conversation = if let Some(prepared) = writeback {
-        // Recheck the Crew hold immediately before committing the write.
-        if let Some(refusal) = crate::routes::session::crew_history_hold(&session_id).await {
-            return refusal;
-        }
-        match apply_client_writeback(state.session_manager(), &session_id, prepared).await {
-            Ok(conversation) => Some(conversation),
-            Err(failure) => return failure.into_response(),
-        }
-    } else {
-        None
-    };
+    let (turn_guard, client_conversation) =
+        match commit_reply_history(state.session_manager(), turn_guard, writeback).await {
+            Ok(committed) => committed,
+            Err(refusal) => return refusal,
+        };
 
     record_workflow_run(&state, &session_id, &request).await;
 
@@ -5304,6 +5322,58 @@ mod tests {
                 vec!["one".to_string(), "NOTE from elsewhere".to_string()],
                 "a refused write-back must leave the store untouched"
             );
+        }
+
+        #[tokio::test]
+        async fn late_writeback_conflict_allows_a_corrected_retry_with_the_same_turn_id() {
+            let (_temp, manager, id) = seeded().await;
+            let state = AppState::new().await.unwrap();
+            let reserve = || {
+                state.try_begin_turn_idempotent(&id, CancellationToken::new(), Some("retry".into()))
+            };
+            manager
+                .add_message(&id, &Message::user().with_text("old"))
+                .await
+                .unwrap();
+            let mut client = manager
+                .get_session(&id, true)
+                .await
+                .unwrap()
+                .conversation
+                .unwrap()
+                .into_messages();
+            client.push(Message::user().with_text("note"));
+            let prepared = prepare_client_writeback(&manager, &id, client)
+                .await
+                .unwrap();
+            let guard = reserve().unwrap();
+            let stream = guard.stream();
+
+            // A concurrent edit invalidates the revision only after preflight.
+            manager
+                .replace_conversation(&id, &Conversation::default())
+                .await
+                .unwrap();
+            let response = commit_reply_history(&manager, guard, Some(prepared))
+                .await
+                .unwrap_err();
+            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert!(!state.knows_turn(&id, "retry"));
+            assert!(stream.is_closed());
+            assert!(stored_texts(&manager, &id).await.is_empty());
+
+            let corrected =
+                prepare_client_writeback(&manager, &id, vec![Message::user().with_text("note")])
+                    .await
+                    .unwrap();
+            let retry = reserve().expect("the refused request has no replay");
+            assert_ne!(retry.turn_id(), stream.turn_id());
+            let (accepted, _) = commit_reply_history(&manager, retry, Some(corrected))
+                .await
+                .unwrap();
+            assert_eq!(stored_texts(&manager, &id).await, vec!["note"]);
+            drop(accepted);
+            assert!(reserve().unwrap_err().duplicate);
         }
 
         /// The compatible path: a client that is up to date still gets its copy
