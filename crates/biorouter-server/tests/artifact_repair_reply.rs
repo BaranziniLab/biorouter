@@ -155,6 +155,25 @@ async fn served_page_cannot_replace_installed_desktop_proof() {
 }
 
 #[tokio::test]
+async fn served_page_cannot_replace_a_missing_desktop_key() {
+    if !test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let (state, app) = daemon(false).await;
+    biorouter_server::launch::record_launch_state(true);
+    let held = held_chat(&state, SessionType::User).await;
+    let request = page(held.session_id(), NEW, repair());
+    assert!(auth::served_person_present(request.headers()));
+    assert!(biorouter_server::launch::expected_a_user_action_key());
+    assert_eq!(
+        auth::user_action_proof(request.headers()),
+        UserActionProof::NoKeyInstalled
+    );
+    post(&app, request, StatusCode::BAD_REQUEST).await;
+    unchanged(&state, &held).await;
+}
+
+#[tokio::test]
 async fn only_the_tokened_same_origin_page_can_send_the_exact_hidden_repair() {
     if !test_sandbox::in_a_process_of_its_own() {
         return;

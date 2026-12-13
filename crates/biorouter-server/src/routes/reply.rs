@@ -1910,7 +1910,8 @@ pub async fn reply(
             UserActionProof::Proven => true,
             UserActionProof::Unproven => false,
             UserActionProof::NoKeyInstalled => {
-                biorouter_server::auth::served_person_present(&headers)
+                !biorouter_server::launch::expected_a_user_action_key()
+                    && biorouter_server::auth::served_person_present(&headers)
             }
         }) {
             return invalid_reply_input();

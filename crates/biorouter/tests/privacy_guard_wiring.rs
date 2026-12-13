@@ -5110,7 +5110,8 @@ fn the_served_person_is_admitted_only_where_a_record_says() {
             && reply.contains(concat!(
                 "if!valid_reply_input(&request.user_message,||matchproof{",
                 "UserActionProof::Proven=>true,UserActionProof::Unproven=>false,",
-                "UserActionProof::NoKeyInstalled=>{biorouter_server::auth::served_person_present(&headers)}",
+                "UserActionProof::NoKeyInstalled=>{!biorouter_server::launch::expected_a_user_action_key()",
+                "&&biorouter_server::auth::served_person_present(&headers)}",
                 "}){returninvalid_reply_input();"
             )),
         "SD-24 only permits page identity for the fixed repair on a keyless daemon"

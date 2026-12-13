@@ -2072,9 +2072,10 @@ hidden instructions. A repair can start a new model turn and incur the usual cos
 The renderer discards the page's error details. The server accepts a hidden request only
 when its one text block exactly matches the bundled `artifact-repair.txt`, with the expected
 user role, agent-only visibility and no annotations or extra content. A daemon with a user
-action key requires the desktop proof. Only a keyless daemon can accept SD-18's same-origin
-page proof for that exact request. A tokenless page or a caller with the daemon secret
-alone cannot send it.
+action key requires the desktop proof. If the launcher expected a key and the daemon never
+received one, it refuses the repair. Only a deliberately keyless daemon can accept SD-18's
+same-origin page proof for that exact request. A tokenless page or a caller with the
+daemon secret alone cannot send it.
 
 Page identity gives no authority to approve a tool, steer a child chat, grant a continuation
 or change a session's reach. The session, incarnation and child checks run first. A repeated
