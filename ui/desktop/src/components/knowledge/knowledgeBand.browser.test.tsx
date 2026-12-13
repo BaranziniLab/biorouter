@@ -40,7 +40,8 @@ const TOKENS = `:root {
   --background-medium: #ecece9;
   --background-muted: #f4f4f2;
   --radius-inner: 4px;
-  --radius-container: 12px;
+  --radius-container: 6px;
+  --background-default: #ffffff;
   --dur-fast-min: 95ms;
   --ease-out: cubic-bezier(0.24, 1, 0.4, 1);
 }
@@ -113,10 +114,13 @@ function block(main: string, begin: string): string {
   throw new Error(`unbalanced block in main.css: ${begin}`);
 }
 
-/** The modal surface itself: the ground, the hairline edge and the container corner every sheet has. */
+/** Include the surface token read by the shared sheet rule, distinct from a panel corner. */
 function modalSurfaceShapeCss(): string {
   const main = readFileSync(resolve(here, '../../styles/main.css'), 'utf8');
-  return block(main, '.biorouter-modal-surface {');
+  return [
+    `:root { ${cut(main, '--shape-surface:', ';')} }`,
+    block(main, '.biorouter-modal-surface {'),
+  ].join('\n');
 }
 
 /**
@@ -488,11 +492,11 @@ describe('the Knowledge band in a real layout engine', () => {
         document.body.style.background = '#ff00ff';
       });
       const d = (await box(tab, '#drawer'))!;
-      expect(
-        await tab.evaluate(
-          () => getComputedStyle(document.getElementById('drawer')!).borderTopLeftRadius
-        )
-      ).toBe('12px');
+      const corners = await tab.evaluate(() => {
+        const style = getComputedStyle(document.getElementById('drawer')!);
+        return [style.borderTopLeftRadius, style.borderBottomLeftRadius];
+      });
+      expect(corners).toEqual(['10px', '10px']);
       const pixel = async (x: number, y: number) => {
         const shot = await tab.screenshot({ clip: { x, y, width: 1, height: 1 } });
         return tab.evaluate(async (b64) => {
@@ -507,7 +511,9 @@ describe('the Knowledge band in a real layout engine', () => {
         }, shot.toString('base64'));
       };
       const backdrop = [255, 0, 255];
-      // Just inside each left corner's bounding square, outside its 12px arc.
+      // Confirm both grounds actually paint before sampling outside the corner arcs.
+      expect(await pixel(d.left + 16, d.top + 4), 'header ground').toEqual([247, 247, 245]);
+      expect(await pixel(d.left + 16, d.bottom - 5), 'drawer ground').toEqual([255, 255, 255]);
       expect(await pixel(d.left + 1, d.bottom - 2), 'foot corner').toEqual(backdrop);
       expect(await pixel(d.left + 1, d.top + 1), 'head corner').toEqual(backdrop);
     } finally {

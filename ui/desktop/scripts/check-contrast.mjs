@@ -677,7 +677,8 @@ for (const [theme, scope] of Object.entries(SCOPES)) {
     );
   }
 
-  // The final reset confirmation uses the solid family red and a 12% ink overlay on hover.
+  // The final reset confirmation uses a 12% ink overlay on hover and focus.
+  // Its inset focus edge uses the label ink, so both checks cover the edge too.
   assert(
     `${theme}: final critical action`,
     '--background-default',

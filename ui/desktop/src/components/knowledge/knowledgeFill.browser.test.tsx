@@ -50,7 +50,11 @@ const tokens = themeTokens as unknown as {
   resolveHex(name: string, scope: Scope): string | null;
 };
 const scopes = tokens.buildScopes(MAIN);
-const MODES = { light: 'parchment:light', dark: 'parchment:dark' } as const;
+const MODES = {
+  light: 'parchment:light',
+  dark: 'parchment:dark',
+  almaLight: 'alma-mater:light',
+} as const;
 type Mode = keyof typeof MODES;
 
 /** Every neutral the surfaces read, as the stylesheet declares it in that mode. */
@@ -79,7 +83,7 @@ function tokenCss(mode: Mode): string {
     .join('\n  ');
   return `:root {
   ${decls}
-  --overlay-hover: color-mix(in oklab, var(--text-default) 5%, transparent);
+  --overlay-hover: ${scope.decls['--overlay-hover']};
   --overlay-selected: color-mix(in oklab, var(--text-default) 14%, transparent);
   --overlay-selected-hover: color-mix(in oklab, var(--text-default) 19%, transparent);
   --radius-element: 8px; --radius-container: 12px; --radius-inner: 4px;
@@ -260,7 +264,8 @@ function documentFor(mode: Mode): string {
       </div>
     </div>
   );
-  return `<!doctype html><html class="${mode === 'dark' ? 'dark' : ''}"><head><style>@layer base, components, utilities;\n${tokenCss(mode)}\n${UTILITIES}\n${ruleCss()}</style></head><body>
+  const [family, scheme] = MODES[mode].split(':');
+  return `<!doctype html><html data-theme="${family}" class="${scheme}"><head><style>@layer base, components, utilities;\n${tokenCss(mode)}\n${UTILITIES}\n${ruleCss()}</style></head><body>
     ${rail}
     <div id="strip-rest" style="margin-top:12px;background:var(--background-default)">${stripMarkup(false)}</div>
     <div id="strip-on" style="margin-top:12px;background:var(--background-default)">${stripMarkup(true)}</div>
@@ -498,12 +503,15 @@ describe.each(Object.keys(MODES) as Mode[])('the Knowledge surfaces are fills (%
     // Under the pointer the row is a wash, a fill, so every chip in it rests on the page ground:
     // the Private pill too (the shared rows block would have left it on the strong fill).
     await page.hover('#row-manager');
+    const neutralWash = await bg('#row-manager');
+    expect(isClear(neutralWash)).toBe(false);
     for (const sel of [format, pill, primary]) {
       expect(await bg(sel), `${sel} on a hovered manager row`).toBe(pageGround);
     }
     // The row the pointer left has let go.
     expect(await bg(kind)).toBe(strong);
     await page.hover('#row-change');
+    expect(await bg('#row-change')).toBe(neutralWash);
     expect(await bg(kind), 'the kind chip on a hovered entry').toBe(pageGround);
     expect(await bg(format)).toBe(strong);
 
@@ -511,6 +519,7 @@ describe.each(Object.keys(MODES) as Mode[])('the Knowledge surfaces are fills (%
     await page.mouse.move(0, 0);
     await page.keyboard.press('Shift');
     await page.focus('#row-btn');
+    expect(await bg('#row-manager')).toBe(neutralWash);
     expect(await bg(format), 'a row holding keyboard focus').toBe(pageGround);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     expect(await bg(format)).toBe(strong);
@@ -522,6 +531,7 @@ describe.each(Object.keys(MODES) as Mode[])('the Knowledge surfaces are fills (%
     const flagAtRest = await bg(flag);
     expect(flagAtRest, 'a flag is a tint, not the strong fill').not.toBe(strong);
     await page.hover('#row-flag');
+    expect((await bg('#row-flag')) !== neutralWash).toBe(mode === 'almaLight');
     expect(await bg(flag), 'a flag on a hovered entry').toBe(flagAtRest);
   });
 

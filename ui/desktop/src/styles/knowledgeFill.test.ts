@@ -175,7 +175,7 @@ describe('an engaged filter stays legible and a step off a resting one', () => {
 
 /**
  * A chip on a washed row (vision round 2, V3-R2-5). The neutral Badge rests on the strong fill, and
- * a hovered list row is the page ink at 5%, so under the pointer the change log's kind chip and the
+ * a hovered list row is a light ink wash, so under the pointer the change log's kind chip and the
  * manager's Built-in, format, Private and Primary chips lost their boxes. R-27 usage rule 3 (a fill
  * never sits on a fill) says where they go: the page ground. The step itself is the shared rows
  * block's (`--br-badge-ground` on a washed row, read by `.br-badge-neutral`; WS-PRIMITIVES), and
@@ -201,9 +201,15 @@ describe('a chip on a washed row steps back to the page ground', () => {
         return value!;
       };
       const page = hex('--background-default');
-      // `--overlay-hover` is the default ink at 5% over the row's ground (the page, in a dialog or
-      // a drawer).
-      const wash = tokens.blend(hex('--text-default'), 0.05, page);
+      const almaBadgeRow =
+        ":root[data-theme='alma-mater']:not(.dark) " +
+        ':is(.biorouter-list-row, .biorouter-settings-row):has(.br-badge-neutral)';
+      const row = name === 'alma-mater:light' ? rule(almaBadgeRow) : scope.decls;
+      const overlay = row['--overlay-hover'].match(
+        /^color-mix\(in oklab, var\(--text-default\) ([\d.]+)%, transparent\)$/
+      );
+      expect(overlay, `${name}: hover wash uses the page ink`).toBeTruthy();
+      const wash = tokens.blend(hex('--text-default'), Number(overlay![1]) / 100, page);
       const strong = tokens.contrast(hex('--background-fill-strong'), wash);
       const chip = tokens.contrast(page, wash);
       expect(chip, `${name}: page ground vs wash`).toBeGreaterThan(strong);

@@ -43,6 +43,7 @@ vi.mock('../DependencySetupModal', () => ({ default: () => null }));
 vi.mock('../ExtensionUpdateReporter', () => ({ default: () => null }));
 vi.mock('../../hooks/useNavigation', () => ({ useNavigation: () => vi.fn() }));
 
+import { waitForQueuedZeroDelayTimers } from '../../test/queuedTimers';
 import { AppLayout } from '../Layout/AppLayout';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import {
@@ -577,6 +578,32 @@ describe('the sidebar toggle and ⌘B, for a keyboard user', () => {
       'aria-expanded',
       'true'
     );
+  });
+
+  it('returns focus to the toggle when its mobile drawer closes', async () => {
+    isMobile.value = true;
+    onBrowserSurface();
+    renderSidebar();
+    fireEvent.click(toggle());
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await act(waitForQueuedZeroDelayTimers);
+    expect(toggle()).toHaveFocus();
+  });
+
+  it('does not hand focus to a replacement sidebar when an open mobile drawer unmounts', async () => {
+    isMobile.value = true;
+    onBrowserSurface();
+    const drawer = renderSidebar();
+    fireEvent.click(toggle());
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    drawer.unmount();
+
+    isMobile.value = false;
+    renderSidebar();
+    const outside = screen.getByRole('button', { name: 'Add channel' });
+    act(() => outside.focus());
+    await act(waitForQueuedZeroDelayTimers);
+    expect(outside).toHaveFocus();
   });
 
   it('moves focus into an overlay ⌘B opens, and back where it was when ⌘B closes it', () => {

@@ -48,7 +48,10 @@ const BASES = `[
 ]`;
 
 const STUBS: Record<string, string> = {
-  ConfigContext: `export const useConfig = () => ({ extensionsList: [] });`,
+  ConfigContext: `
+    export const useConfig = () => ({ extensionsList: [] });
+    export const usePrivacyTiersEnabled = () => true;
+  `,
   KnowledgeContext: `
     const bases = ${BASES};
     const value = {

@@ -601,6 +601,16 @@ function Sidebar({
    */
   const choiceCloseRef = React.useRef<object | null>(null);
 
+  // Radix restores focus on a later task. By then the drawer may have reopened,
+  // or its entire sidebar may have been replaced by another route's sidebar.
+  const canReturnDrawerFocus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    canReturnDrawerFocus.current = !openMobile;
+    return () => {
+      canReturnDrawerFocus.current = false;
+    };
+  }, [openMobile]);
+
   /*
    * OFF-CANVAS MEANS OUT OF THE TAB ORDER (triage T-20). The collapsed panel is
    * only translated off-screen, so its seven controls stayed Tab stops at
@@ -767,6 +777,7 @@ function Sidebar({
             event.preventDefault();
             const chosen = choiceCloseRef.current !== null;
             choiceCloseRef.current = null;
+            if (!canReturnDrawerFocus.current) return;
             if (chosen && focusContentRegion()) return;
             document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus();
           }}
