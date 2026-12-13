@@ -230,11 +230,11 @@
 [data-art="access-gui"] .acc-gui-card-ic { width: 16px; height: 16px; }
 [data-art="access-gui"] .acc-gui-card-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 [data-art="access-gui"] .acc-gui-card-title {
-  font-size: var(--acc-gui-t); line-height: 16px; color: var(--ink);
+  font-size: var(--acc-gui-t); line-height: max(16px, calc(var(--acc-gui-t) + 3px)); color: var(--ink);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 [data-art="access-gui"] .acc-gui-card-kind {
-  font-size: 12px; line-height: 14px; color: var(--muted);
+  font-size: 12px; line-height: 16px; color: var(--muted);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 

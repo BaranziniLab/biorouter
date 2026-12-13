@@ -87,6 +87,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&text=Biorouter&display=swap">
+<link rel="preload" href="assets/fonts/files/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/files/source-serif-4-latin-standard-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 <link rel="stylesheet" href="home.css">
 <link rel="stylesheet" href="art/hub.css">
@@ -133,6 +135,27 @@
       <p class="lede">Biorouter is free and open source, and anyone can use it within the <a class="inline" href="https://github.com/BaranziniLab/biorouter/blob/main/ACCEPTABLE_USAGE.md">acceptable use policy</a>. It works with local, institutional and commercial models in one place. Private data stays private, inside your institution, and shared workflows carry the method, never the data.</p>
       <div class="actions">
         <a class="btn btn-dark" id="hero-download" href="download.html"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download</span></a>
+        <!-- Choose the button width before the next link is laid out. On a narrow
+             desktop window, adding the platform later wraps that link after paint. -->
+        <script>
+          (function () {
+            var btn = document.getElementById('hero-download');
+            if (!btn) return;
+            var label = btn.querySelector('span');
+            var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '').toLowerCase();
+            var ua = navigator.userAgent.toLowerCase();
+            var mobile = /android|iphone|ipad|ipod/.test(ua) || (p === 'macintel' && navigator.maxTouchPoints > 1);
+            if (mobile) return;
+            var platform;
+            if (/mac/.test(p) || /macintosh/.test(ua)) platform = 'macOS';
+            else if (/win/.test(p) || /windows/.test(ua)) platform = 'Windows';
+            else if (/linux/.test(p) || /linux/.test(ua)) platform = 'Linux';
+            if (platform) {
+              label.textContent = 'Download for ' + platform;
+              btn.parentElement.classList.add('has-platform');
+            }
+          })();
+        </script>
         <a class="text-link" href="docs.html">Read the docs <span aria-hidden="true">→</span></a>
       </div>
       <p class="hero-meta"><span class="meta-lead">Free and open source</span><span class="meta-sep"> · </span>macOS, Windows, Linux · <a href="https://github.com/BaranziniLab/biorouter/releases/latest" data-version="v">v1.95.0</a></p>
