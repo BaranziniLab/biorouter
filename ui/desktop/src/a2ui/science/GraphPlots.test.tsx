@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Heatmap, NetworkGraph, PipelineGraph } from './GraphPlots';
 
 const interaction = vi.hoisted(() => ({ itemMenu: vi.fn(), view: vi.fn() }));
-vi.mock('../viewInteraction', () => ({
+vi.mock('../viewInteraction', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../viewInteraction')>()),
   useItemMenu: () => interaction.itemMenu,
   useViewDetails: interaction.view,
 }));
@@ -34,7 +35,61 @@ const edges = [
 const graph = { id: 'project', component: 'NetworkGraph', nodes, edges };
 const controls = (name: string) => screen.getByRole('button', { name });
 
+function press(target: Element, pointerType: 'touch' | 'pen' | 'mouse') {
+  fireEvent(target, Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType }));
+}
+
 describe('Heatmap', () => {
+  it('distinguishes shared label prefixes on long press, right click and explicit selection', () => {
+    const ask = vi.fn();
+    const prefix = 'Region '.repeat(16);
+    const rows = [prefix + 'West', prefix + 'East'];
+    const columns = [prefix + 'Mon', prefix + 'Tue'];
+    render(<Heatmap component={{ ...matrix, rows, columns }} readOnly={false} ask={ask} />);
+    const row = screen.getByRole('rowheader', { name: rows[1] });
+    const column = screen.getByRole('columnheader', { name: columns[0] });
+    press(row, 'mouse');
+    expect(interaction.itemMenu).not.toHaveBeenCalled();
+    press(row, 'touch');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), rows[1], {
+      row: rows[1],
+    });
+    press(column, 'pen');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), columns[0], {
+      column: columns[0],
+    });
+    const label = rows[1] + ' · ' + columns[0] + ' · 0';
+    const cell = controls(label);
+    const detail = { row: rows[1], column: columns[0], value: 0 };
+    press(cell, 'touch');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), label, detail);
+    expect(cell).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(cell);
+    interaction.itemMenu.mockClear();
+    fireEvent.contextMenu(screen.getByText(rows[1]));
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), label, detail);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(controls('Ask about selection'));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), detail);
+  });
+
+  it('flags an oversized selection without drafting a shortened value', () => {
+    const ask = vi.fn();
+    const row = '🌍'.repeat(500);
+    render(<Heatmap component={{ ...matrix, rows: [row, 'Inland'] }} readOnly={false} ask={ask} />);
+    const cell = controls(row + ' · Tue · No value');
+    fireEvent.click(cell);
+    expect(screen.getByText('Selection too long to include in a draft.')).toBeInTheDocument();
+    expect(screen.queryByText('Ask about selection')).toBeNull();
+    fireEvent.contextMenu(cell);
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(
+      expect.anything(),
+      row + ' · Tue · No value',
+      { row, column: 'Tue', value: null }
+    );
+    expect(ask).not.toHaveBeenCalled();
+  });
+
   it('uses the right-clicked cell at the current zoom without changing the active selection', () => {
     const ask = vi.fn();
     render(<Heatmap component={matrix} readOnly={false} ask={ask} />);
@@ -150,6 +205,58 @@ describe('Heatmap', () => {
 });
 
 describe('NetworkGraph and PipelineGraph', () => {
+  it('keeps full node, group and parallel link identities for touch and pen inspection', () => {
+    const prefix = 'Observation '.repeat(10);
+    const first = prefix + 'West';
+    const second = prefix + 'East';
+    const group = prefix + 'Zone';
+    const label = prefix + 'Final';
+    const component = {
+      ...graph,
+      nodes: [
+        { id: 'internal-a', label: first },
+        { id: 'internal-b', label: second, group },
+      ],
+      edges: [prefix + 'Initial', label].map((name) => ({
+        source: 'internal-a',
+        target: 'internal-b',
+        label: name,
+      })),
+    };
+    const ask = vi.fn();
+    const { container } = render(<NetworkGraph component={component} readOnly={false} ask={ask} />);
+    const east = controls(second + ' · ' + group);
+    const west = controls(first);
+    expect(west.querySelector('.br-a2ui-graph-name')).toHaveTextContent(/^#1 ·/);
+    expect(east.querySelector('.br-a2ui-graph-name')).toHaveTextContent(/^#2 ·/);
+    press(east, 'pen');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(
+      expect.anything(),
+      second + ' · ' + group + ' · 2 links',
+      { label: second, group, connections: 2 }
+    );
+    expect(east).toHaveAttribute('aria-pressed', 'false');
+    const text = first + ' — ' + second + ' · ' + label;
+    const detail = { source: first, target: second, label };
+    press(container.querySelectorAll('.br-a2ui-graph-link')[1], 'touch');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), text, detail);
+    fireEvent.click(west);
+    const picker = screen.getByRole('combobox', { name: 'Inspect' });
+    const options = within(picker).getAllByRole('option');
+    expect(options[1]).toHaveTextContent(/^Link 1 ·/);
+    expect(options[2]).toHaveTextContent(/^Link 2 ·/);
+    fireEvent.change(picker, { target: { value: '1' } });
+    interaction.itemMenu.mockClear();
+    press(picker, 'pen');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), text, detail);
+    interaction.itemMenu.mockClear();
+    press(screen.getByText(first + ' — ' + second), 'touch');
+    expect(interaction.itemMenu).toHaveBeenLastCalledWith(expect.anything(), text, detail);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(controls('Ask about selection'));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), detail);
+  });
+
   it('offers visible node and directed link details for copying independently of selection and hover', () => {
     const ask = vi.fn();
     const { container } = render(

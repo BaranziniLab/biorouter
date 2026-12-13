@@ -4,7 +4,8 @@ import { BarChart, Histogram, LineChart, ScatterPlot } from './Charts';
 import { chartData, layoutChart, nearestMark } from './chartGeometry';
 
 const interactions = vi.hoisted(() => ({ menu: vi.fn(), details: vi.fn() }));
-vi.mock('../viewInteraction', () => ({
+vi.mock('../viewInteraction', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../viewInteraction')>()),
   useItemMenu: () => interactions.menu,
   useViewDetails: interactions.details,
 }));
@@ -141,6 +142,75 @@ describe('chart exploration', () => {
 });
 
 describe('chart item actions', () => {
+  it('preserves full labels and series through sorting, inspection and drafting', () => {
+    const prefix = 'Long sample name '.repeat(9);
+    const points = [
+      { x: 2, y: 4, label: prefix + 'B', series: prefix + '2' },
+      { x: 1, y: 7, label: prefix + 'A', series: prefix + '1' },
+    ];
+    const input = props();
+    const component = { id: 'long', component: 'BarChart', points };
+    const { rerender } = render(<BarChart {...input} component={component} />);
+    const slider = screen.getByRole('slider');
+    fireEvent.keyDown(slider, { key: 'Home' });
+    const text = [points[1].series, points[1].label, 'x 1', 'y 7'].join(' · ');
+    expect(slider).toHaveAttribute('aria-valuetext', '1 of 2, ' + text);
+    fireEvent.contextMenu(screen.getByText(text));
+    expect(interactions.menu).toHaveBeenCalledExactlyOnceWith(expect.anything(), text, points[1]);
+    expect(interactions.details).toHaveBeenCalledWith({ Series: 2, Points: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about bar' }));
+    expect(input.ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), points[1]);
+    const changed = [points[0], { ...points[1], label: prefix + 'C' }];
+    rerender(<BarChart {...input} component={{ ...component, points: changed }} />);
+    expect(slider).toHaveAttribute('aria-valuetext', 'No bar selected');
+  });
+
+  it.each(['touch', 'pen'])('inspects a %s press without selecting on a pan', (pointerType) => {
+    const input = props();
+    render(<LineChart {...input} />);
+    const slider = screen.getByRole('slider');
+    const [north] = layoutChart('Line chart', sample, ['North', 'South'], 540).marks;
+    fireEvent.keyDown(slider, { key: 'End' });
+    fireEvent.pointerDown(slider, { pointerType, clientX: north.cx, clientY: north.cy });
+    expect(interactions.menu).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'North · First · x 1 · y 10',
+      sample[2]
+    );
+    fireEvent.pointerCancel(slider, { pointerType });
+    expect(slider).toHaveAttribute('aria-valuenow', '3');
+    const legend = screen.getByRole('button', { name: 'South' });
+    fireEvent.pointerDown(legend, { pointerType });
+    expect(interactions.menu).toHaveBeenLastCalledWith(expect.anything(), 'South', {
+      series: 'South',
+    });
+    expect(legend).toHaveAttribute('aria-pressed', 'false');
+    expect(input.ask).not.toHaveBeenCalled();
+  });
+
+  it('leaves empty space outside a 12px target unclaimed on a zoomed, scrolled plot', () => {
+    const input = props();
+    render(<LineChart {...input} />);
+    const slider = screen.getByRole('slider');
+    const [north] = layoutChart('Line chart', sample, ['North', 'South'], 540).marks;
+    const bounds = vi
+      .spyOn(slider, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(-50, -20, 540 * 3, 270 * 3));
+    const clientX = north.cx * 3 - 50;
+    const clientY = north.cy * 3 - 20;
+    fireEvent.contextMenu(slider, { button: 2, clientX: clientX + 13, clientY });
+    fireEvent.click(slider, { clientX, clientY: clientY + 13 });
+    expect(interactions.menu).not.toHaveBeenCalled();
+    expect(slider).toHaveAttribute('aria-valuenow', '0');
+    fireEvent.contextMenu(slider, { button: 2, clientX: clientX + 11, clientY });
+    expect(interactions.menu).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      'North · First · x 1 · y 10',
+      sample[2]
+    );
+    bounds.mockRestore();
+  });
+
   it('uses the right-clicked observation rather than stale hover or a previous selection', () => {
     const input = props();
     render(<LineChart {...input} />);
@@ -247,6 +317,21 @@ describe('chart item actions', () => {
 });
 
 describe('chart geometry', () => {
+  it('includes the visible square corners but keeps bar padding fixed at 300%', () => {
+    const layout = layoutChart('Scatter plot', sample, ['North', 'South'], 540);
+    const [circle, square] = layout.marks;
+    expect(nearestMark(layout, circle.cx * 3 + 8.9, circle.cy * 3 - 8.9, 3, 3)).toBe(-1);
+    expect(nearestMark(layout, square.cx * 3 + 8.9, square.cy * 3 - 8.9, 3, 3)).toBe(1);
+    expect(nearestMark(layout, square.cx * 3 + 10, square.cy * 3 - 10, 3, 3)).toBe(-1);
+    const bars = layoutChart('Bar chart', sample, ['North', 'South'], 540);
+    const bar = bars.marks[1];
+    const right = (bar.cx + bar.width / 2) * 3;
+    const bottom = bar.cy * 3;
+    expect(nearestMark(bars, right - 1, bottom - 1, 3, 3)).toBe(1);
+    expect(nearestMark(bars, right + 3, bottom, 3, 3)).toBe(-1);
+    expect(nearestMark(bars, right, bottom + 5, 3, 3)).toBe(-1);
+  });
+
   it('groups categories, preserves a zero baseline and hits the bar body by x', () => {
     const layout = layoutChart('Bar chart', sample, ['North', 'South'], 540);
     const [north, south, last] = layout.marks;

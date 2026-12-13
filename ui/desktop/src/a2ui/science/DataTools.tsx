@@ -9,7 +9,7 @@ import {
 } from '../../utils/tableSort';
 import { safeKey } from '../data';
 import type { ScientificProps } from '../protocol';
-import { useItemMenu, useViewDetails } from '../viewInteraction';
+import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import './DataTools.css';
 
 type Sort = { column: number; direction: SortDirection };
@@ -186,7 +186,9 @@ function DataTable({ columns, rows, ask, readOnly }: Frame & ActionProps) {
                     key={i}
                     scope="col"
                     aria-sort={current}
-                    onContextMenu={(event) => itemMenu(event, labels[i], { Column: labels[i] })}
+                    {...inspectOnPress<HTMLTableCellElement>((event) =>
+                      itemMenu(event, labels[i], { Column: labels[i] })
+                    )}
                   >
                     <button
                       type="button"
@@ -235,7 +237,8 @@ function DataTable({ columns, rows, ask, readOnly }: Frame & ActionProps) {
                 <tr key={index} data-selected={checked}>
                   <th
                     scope="row"
-                    onContextMenu={(event) => {
+                    {...inspectOnPress<HTMLTableCellElement>((event) => {
+                      if (event.target instanceof HTMLInputElement) return;
                       const row = index + 1;
                       const record = { columns: labels, rows: [{ row, values: rows[index] }] };
                       if (fitsDraft(record)) {
@@ -246,7 +249,7 @@ function DataTable({ columns, rows, ask, readOnly }: Frame & ActionProps) {
                       } else {
                         itemMenu(event, `Row ${row}`, { rowNumbers: [row] });
                       }
-                    }}
+                    })}
                   >
                     <label>
                       {!readOnly && (
@@ -277,13 +280,13 @@ function DataTable({ columns, rows, ask, readOnly }: Frame & ActionProps) {
                         if (active.row !== position || active.column !== i)
                           setActive({ row: position, column: i });
                       }}
-                      onContextMenu={(event) =>
+                      {...inspectOnPress<HTMLTableCellElement>((event) =>
                         itemMenu(event, cellLabel(cell), {
                           Row: index + 1,
                           Column: labels[i],
                           Value: cell,
                         })
-                      }
+                      )}
                     >
                       {cell === null ? <span aria-label="Null">—</span> : cellLabel(cell)}
                     </td>
@@ -571,11 +574,11 @@ function TextPreview({ text, ask, readOnly }: ActionProps & { text: string }) {
         wrap={wrap ? 'soft' : 'off'}
         rows={Math.min(12, text.split('\n', 12).length + 1)}
         value={text}
-        onContextMenu={(event) => {
+        {...inspectOnPress<HTMLTextAreaElement>((event) => {
           const { value, selectionStart, selectionEnd } = event.currentTarget;
           const excerpt = value.slice(selectionStart, selectionEnd);
           if (excerpt.trim()) itemMenu(event, excerpt, { excerpt });
-        }}
+        })}
         onSelect={({ currentTarget }) => {
           const { value, selectionStart, selectionEnd } = currentTarget;
           setSelection(value.slice(selectionStart, selectionEnd));

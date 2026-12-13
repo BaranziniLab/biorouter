@@ -49,6 +49,110 @@ const curves = {
 const askButton = () => screen.getByRole('button', { name: 'Ask about point' });
 
 describe('Statistical plots', () => {
+  it('sorts complete feature identifiers and clears a selection when only its suffix changes', () => {
+    const prefix = 'x'.repeat(160);
+    const points = [
+      { ...changes.points[1], label: prefix + 'B' },
+      { ...changes.points[0], label: prefix + 'A' },
+    ];
+    const ask = vi.fn();
+    const { rerender } = render(
+      <VolcanoPlot component={{ ...changes, points }} ask={ask} readOnly={false} />
+    );
+    fireEvent.click(screen.getByText('View figure data (2)'));
+    const table = within(screen.getByRole('table'));
+    fireEvent.click(table.getByRole('button', { name: 'Feature' }));
+    const labels = table.getAllByRole('rowheader');
+    expect(labels.map((row) => row.textContent)).toEqual([prefix + 'A', prefix + 'B']);
+    fireEvent.click(within(labels[0]).getByRole('button'));
+    fireEvent.click(askButton());
+    expect(ask).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ Feature: prefix + 'A' })
+    );
+    rerender(
+      <VolcanoPlot
+        component={{ ...changes, points: [points[0], { ...points[1], label: prefix + 'C' }] }}
+        ask={ask}
+        readOnly={false}
+      />
+    );
+    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
+  });
+
+  it('retains exact chromosome and feature names when sorting and inspecting a row', async () => {
+    const prefix = 'x'.repeat(200);
+    const points = ['A', 'B'].map((suffix) => ({
+      ...positions.points[0],
+      label: prefix + suffix,
+      chromosome: 'chr' + prefix + suffix,
+    }));
+    const onAsk = vi.fn();
+    render(
+      <ViewInteraction onAsk={onAsk}>
+        <ManhattanPlot component={{ ...positions, points }} ask={vi.fn()} readOnly={false} />
+      </ViewInteraction>
+    );
+    fireEvent.click(screen.getByText('View figure data (2)'));
+    const table = within(screen.getByRole('table'));
+    const sort = table.getByRole('button', { name: 'Chromosome' });
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    const first = table.getAllByRole('rowheader')[0];
+    expect(first.textContent).toBe(points[1].label);
+    fireEvent.contextMenu(first);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(points[1].chromosome),
+      expect.objectContaining({ Feature: points[1].label, Chromosome: points[1].chromosome }),
+      expect.objectContaining({ 'Sorted by': 'Chromosome (descending)' })
+    );
+  });
+
+  it('uses the actual long-pressed location even when a different series is selected', async () => {
+    const prefix = 'series'.repeat(30);
+    const series = [
+      { label: prefix + 'B', points: [{ time: 0, survival: 1 }] },
+      { label: prefix + 'A', points: [{ time: 1, survival: 0 }] },
+    ];
+    const onAsk = vi.fn();
+    const ask = vi.fn();
+    render(
+      <ViewInteraction onAsk={onAsk}>
+        <KaplanMeierPlot component={{ ...curves, series }} ask={ask} readOnly={false} />
+      </ViewInteraction>
+    );
+    fireEvent.click(screen.getByText('View figure data (2)'));
+    const table = within(screen.getByRole('table'));
+    fireEvent.click(table.getByRole('button', { name: 'Series' }));
+    expect(table.getAllByRole('rowheader')[0].textContent).toBe(series[1].label);
+    const plot = screen.getByRole('slider');
+    fireEvent.keyDown(plot, { key: 'Home' });
+    fireEvent.click(askButton());
+    expect(ask).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ Series: series[0].label })
+    );
+    const width = Number.parseFloat(plot.style.width);
+    const height = Number.parseFloat(plot.style.height);
+    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, height));
+    const press = new MouseEvent('pointerdown', {
+      bubbles: true,
+      clientX: width - 28,
+      clientY: height - 48,
+    });
+    Object.defineProperty(press, 'pointerType', { value: 'touch' });
+    fireEvent(plot, press);
+    const action = await screen.findByRole('menuitem', { name: 'Ask about it' }, { timeout: 2500 });
+    expect(onAsk).not.toHaveBeenCalled();
+    fireEvent.click(action);
+    expect(onAsk).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(series[1].label),
+      { Series: series[1].label, Time: 1, Survival: 0 },
+      expect.objectContaining({ 'Highlighted series': series[0].label })
+    );
+  });
+
   it('classifies raw p-values inclusively, separates zeros and asks only after an explicit click', () => {
     const ask = vi.fn();
     const { container } = render(<VolcanoPlot component={changes} ask={ask} readOnly={false} />);

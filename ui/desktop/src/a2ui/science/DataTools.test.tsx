@@ -5,7 +5,8 @@ import type { Component } from '../protocol';
 import { ArtifactViewer, CodePreview, DataFrameViewer, ParameterForm } from './DataTools';
 
 const { itemMenu, viewDetails } = vi.hoisted(() => ({ itemMenu: vi.fn(), viewDetails: vi.fn() }));
-vi.mock('../viewInteraction', () => ({
+vi.mock('../viewInteraction', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../viewInteraction')>()),
   useItemMenu: () => itemMenu,
   useViewDetails: viewDetails,
 }));
@@ -33,6 +34,10 @@ const form: Component = {
   ],
   submitLabel: 'Compare groupings',
 };
+
+function pointerDown(target: HTMLElement, pointerType: 'mouse' | 'touch' | 'pen') {
+  fireEvent(target, Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType }));
+}
 
 const button = (name: string) => screen.getByRole('button', { name });
 const visibleStations = () =>
@@ -162,6 +167,36 @@ describe('DataFrameViewer', () => {
     expect(ask.mock.calls[0][1]).toEqual({ rowNumbers: [1] });
   });
 
+  it('retains original row numbers on a later filtered page even when values do not fit', () => {
+    const ask = vi.fn();
+    const rows = Array.from({ length: 24 }, (_, i) => [
+      i % 2 === 0 ? `East ${'x'.repeat(2400)}` : 'West',
+      24 - i,
+    ]);
+    render(<DataFrameViewer component={{ ...table, rows }} ask={ask} readOnly={false} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'East' } });
+    fireEvent.click(button('Count'));
+    fireEvent.click(button('Next'));
+    const row = screen.getAllByRole('rowheader')[0];
+    const checkbox = within(row).getByRole('checkbox', { name: 'Select row 3' });
+    itemMenu.mockClear();
+    pointerDown(checkbox, 'touch');
+    pointerDown(row, 'mouse');
+    expect(itemMenu).not.toHaveBeenCalled();
+    pointerDown(row, 'touch');
+    expect(itemMenu).toHaveBeenLastCalledWith(expect.anything(), 'Row 3', { rowNumbers: [3] });
+    pointerDown(screen.getAllByRole('cell')[1], 'pen');
+    expect(itemMenu).toHaveBeenLastCalledWith(expect.anything(), '22', {
+      Row: 3,
+      Column: 'Count',
+      Value: 22,
+    });
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(checkbox);
+    fireEvent.click(button('Ask about selection'));
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), { rowNumbers: [3] });
+  });
+
   it('keeps read-only inspection and filtering available without a draft action', () => {
     const ask = vi.fn();
     render(<DataFrameViewer component={table} ask={ask} readOnly />);
@@ -207,6 +242,8 @@ describe('ParameterForm', () => {
     fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'local value' } });
     rerender(<ParameterForm component={{ ...form }} ask={ask} readOnly={false} />);
     expect(screen.getByLabelText('Notes')).toHaveValue('local value');
+    pointerDown(screen.getByLabelText('Notes'), 'touch');
+    pointerDown(screen.getByRole('textbox', { name: /Limit/ }), 'pen');
     fireEvent.contextMenu(screen.getByLabelText('Notes'));
     expect(viewDetails).not.toHaveBeenCalled();
     expect(itemMenu).not.toHaveBeenCalled();
@@ -260,6 +297,8 @@ describe('Inert previews', () => {
     preview.focus();
     preview.setSelectionRange(0, 5);
     fireEvent.select(preview);
+    pointerDown(preview, 'pen');
+    expect(itemMenu).toHaveBeenLastCalledWith(expect.anything(), 'first', { excerpt: 'first' });
     fireEvent.contextMenu(preview);
     expect(itemMenu).toHaveBeenLastCalledWith(expect.anything(), 'first', { excerpt: 'first' });
     expect(ask).not.toHaveBeenCalled();

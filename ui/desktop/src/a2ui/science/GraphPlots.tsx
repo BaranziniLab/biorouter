@@ -12,7 +12,7 @@ import {
 import { ChevronLeft, ChevronRight, Maximize2 } from '../../components/icons/app-icons';
 import { Button } from '../../components/ui/button';
 import type { Component, ScientificProps } from '../protocol';
-import { useItemMenu, useViewDetails } from '../viewInteraction';
+import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import { PlotZoom } from './PlotZoom';
 import './GraphPlots.css';
 
@@ -21,6 +21,19 @@ type Vertex = { id: string; label: string; group?: string };
 type Link = { source: string; target: string; label?: string; weight?: number };
 type Graph = { nodes: Vertex[]; edges: Link[] };
 type Point = { x: number; y: number };
+
+const DRAFT_LIMIT = 1800;
+const PREVIEW_LENGTH = 100;
+
+// Some labels repeat across hundreds of cells or connection options. Keep
+// those previews bounded and distinguish common prefixes by visible position.
+// Only the original strings belong in copy and draft context.
+function preview(text: string, index: number) {
+  if (text.length <= PREVIEW_LENGTH) return text;
+  const end = text.charCodeAt(PREVIEW_LENGTH - 2);
+  const cut = PREVIEW_LENGTH - (end >= 0xd800 && end <= 0xdbff ? 2 : 1);
+  return '#' + (index + 1) + ' · ' + text.slice(0, cut) + '…';
+}
 
 function Inspection({
   ask,
@@ -34,22 +47,17 @@ function Inspection({
   children: ReactNode;
 }) {
   const itemMenu = useItemMenu();
-  const tooLong = context && new TextEncoder().encode(JSON.stringify(context)).length > 1800;
+  const tooLong = context && new TextEncoder().encode(JSON.stringify(context)).length > DRAFT_LIMIT;
   return (
     <div className="br-a2ui-graph-inspection">
       <div
         aria-live="polite"
         aria-atomic="true"
-        onContextMenu={
+        {...inspectOnPress(
           context
-            ? (event) =>
-                itemMenu(
-                  event,
-                  compact(event.currentTarget.textContent ?? ''),
-                  tooLong ? undefined : context
-                )
+            ? (event) => itemMenu(event, event.currentTarget.textContent ?? '', context)
             : undefined
-        }
+        )}
       >
         {children}
       </div>
@@ -323,9 +331,10 @@ function MatrixView({
                 <th
                   key={i}
                   scope="col"
-                  onContextMenu={(event) => itemMenu(event, compact(c), { column: compact(c) })}
+                  aria-label={c}
+                  {...inspectOnPress((event) => itemMenu(event, c, { column: c }))}
                 >
-                  <span title={c}>{c}</span>
+                  <span title={c}>{preview(c, startCol + i)}</span>
                 </th>
               ))}
             </tr>
@@ -337,15 +346,20 @@ function MatrixView({
                 <tr key={y}>
                   <th
                     scope="row"
-                    onContextMenu={(event) => itemMenu(event, compact(row), { row: compact(row) })}
+                    aria-label={row}
+                    {...inspectOnPress((event) => itemMenu(event, row, { row }))}
                   >
-                    <span title={row}>{row}</span>
+                    <span title={row}>{preview(row, y)}</span>
                   </th>
                   {visibleColumns.map((col, j) => {
                     const x = j + startCol,
                       value = values[y][x];
                     const active = selection?.x === x && selection.y === y;
-                    const label = [compact(row), compact(col), value ?? 'No value'].join(' · ');
+                    const label = [
+                      row.length > DRAFT_LIMIT ? preview(row, y) : row,
+                      col.length > DRAFT_LIMIT ? preview(col, x) : col,
+                      value ?? 'No value',
+                    ].join(' · ');
                     return (
                       <td key={x}>
                         <button
@@ -358,13 +372,13 @@ function MatrixView({
                           style={
                             value === null ? undefined : { backgroundColor: tint(value, min, max) }
                           }
-                          onContextMenu={(event) =>
-                            itemMenu(event, label, {
-                              row: compact(row),
-                              column: compact(col),
+                          {...inspectOnPress((event) =>
+                            itemMenu(event, [row, col, value ?? 'No value'].join(' · '), {
+                              row,
+                              column: col,
                               value,
                             })
-                          }
+                          )}
                           onKeyDown={(event) => navigate(event, x, y)}
                           onClick={() => {
                             setCursor({ x, y });
@@ -610,11 +624,6 @@ const colors = [
   'var(--text-accent)',
   'var(--text-muted)',
 ];
-function compact(text: string) {
-  if (text.length <= 100) return text;
-  const end = text.charCodeAt(98);
-  return text.slice(0, end >= 0xd800 && end <= 0xdbff ? 98 : 99) + '…';
-}
 function GraphView({
   model,
   ask,
@@ -698,28 +707,28 @@ function GraphView({
     viewport.current?.querySelectorAll<HTMLButtonElement>('.br-a2ui-graph-node')[next]?.focus();
   }
   const pair = edge === undefined ? undefined : pairs[edge];
-  function nodeDetails(i: number, short = false) {
+  function nodeDetails(i: number) {
     const { label, group } = nodes[i];
     const connections =
       i === node ? linked.length : pairs.filter(([a, b]) => a === i || b === i).length;
     return {
-      label: short ? compact(label) : label,
-      ...(group ? { group: short ? compact(group) : group } : {}),
+      label,
+      ...(group ? { group } : {}),
       connections,
     };
   }
-  function linkDetails(i: number, short = false) {
+  function linkDetails(i: number) {
     const [a, b] = pairs[i];
     const { label, weight } = edges[i];
     return {
-      source: short ? compact(nodes[a].label) : nodes[a].label,
-      target: short ? compact(nodes[b].label) : nodes[b].label,
-      ...(label ? { label: short ? compact(label) : label } : {}),
+      source: nodes[a].label,
+      target: nodes[b].label,
+      ...(label ? { label } : {}),
       ...(weight !== undefined ? { weight } : {}),
     };
   }
   function linkMenu(event: MouseEvent, i: number) {
-    const detail = linkDetails(i, true);
+    const detail = linkDetails(i);
     const text = [
       detail.source + arrow + detail.target,
       detail.label,
@@ -850,7 +859,7 @@ function GraphView({
                     fill="none"
                     markerEnd={directed ? 'url(#' + marker + ')' : undefined}
                     className="br-a2ui-graph-link"
-                    onContextMenu={(event) => linkMenu(event, i)}
+                    {...inspectOnPress((event) => linkMenu(event, i))}
                     data-state={highlight ? 'active' : active !== undefined ? 'muted' : 'rest'}
                   />
                 );
@@ -861,7 +870,7 @@ function GraphView({
                 key={index}
                 aria-hidden="true"
                 className="br-a2ui-graph-link-label"
-                onContextMenu={(event) => linkMenu(event, index)}
+                {...inspectOnPress((event) => linkMenu(event, index))}
                 style={{ left: x, top: y, maxWidth: directed ? 44 : 72 }}
               >
                 {text}
@@ -888,8 +897,8 @@ function GraphView({
                       '--node-ink': groupInk(n.group),
                     } as CSSProperties
                   }
-                  onContextMenu={(event) => {
-                    const detail = nodeDetails(i, true);
+                  {...inspectOnPress((event) => {
+                    const detail = nodeDetails(i);
                     const text = [
                       detail.label,
                       detail.group,
@@ -898,7 +907,7 @@ function GraphView({
                       .filter(Boolean)
                       .join(' · ');
                     itemMenu(event, text, detail);
-                  }}
+                  })}
                   onMouseEnter={() => setHover(i)}
                   onMouseLeave={() => setHover(undefined)}
                   onFocus={() => setFocus(i)}
@@ -908,7 +917,7 @@ function GraphView({
                   <span aria-hidden="true" className="br-a2ui-graph-glyph">
                     {hasGroup ? group + 1 : ''}
                   </span>
-                  <span className="br-a2ui-graph-name">{compact(n.label)}</span>
+                  <span className="br-a2ui-graph-name">{preview(n.label, i)}</span>
                 </button>
               );
             })}
@@ -925,28 +934,33 @@ function GraphView({
           ))}
         </div>
       )}
-      {selected && linked.length > 0 && (
+      {node !== undefined && linked.length > 0 && (
         <label className="br-a2ui-graph-picker">
           <span>Inspect</span>
           <select
-            onContextMenu={edge !== undefined ? (event) => linkMenu(event, edge) : undefined}
+            {...inspectOnPress(edge !== undefined ? (event) => linkMenu(event, edge) : undefined)}
             value={edge ?? ''}
             onChange={(event) =>
               setEdge(event.target.value === '' ? undefined : Number(event.target.value))
             }
           >
             <option value="">
-              {compact(selected.label)} · {linked.length} {linked.length === 1 ? 'link' : 'links'}
+              {preview(nodes[node].label, node)} · {linked.length}{' '}
+              {linked.length === 1 ? 'link' : 'links'}
             </option>
             {linked.map((i) => {
               const [a, b] = pairs[i];
               const e = edges[i];
+              const long =
+                nodes[a].label.length + nodes[b].label.length + (e.label?.length ?? 0) >
+                PREVIEW_LENGTH;
               return (
                 <option key={i} value={i}>
-                  {compact(nodes[a].label)}
+                  {long ? 'Link ' + (i + 1) + ' · ' : ''}
+                  {preview(nodes[a].label, a)}
                   {arrow}
-                  {compact(nodes[b].label)}
-                  {e.label ? ' · ' + compact(e.label) : ''}
+                  {preview(nodes[b].label, b)}
+                  {e.label ? ' · ' + preview(e.label, i) : ''}
                   {e.weight !== undefined ? ' · Weight ' + e.weight : ''}
                 </option>
               );

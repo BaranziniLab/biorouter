@@ -7,6 +7,9 @@ import {
   useRef,
   useState,
   type MouseEvent,
+  type MouseEventHandler,
+  type PointerEvent,
+  type PointerEventHandler,
   type ReactNode,
 } from 'react';
 import {
@@ -43,6 +46,36 @@ export function useViewState() {
 
 export function useItemMenu() {
   return useContext(Context)?.item ?? noMenu;
+}
+
+function longPressPointer(event: PointerEvent) {
+  return event.pointerType === 'touch' || event.pointerType === 'pen';
+}
+
+// Radix opens long-press menus from pointerdown without dispatching a contextmenu.
+// Capture the same hit for either event, without choosing or submitting anything.
+export function inspectOnPress<T extends Element = Element>(
+  inspect: MouseEventHandler<T> | undefined,
+  pointerDown?: PointerEventHandler<T>
+) {
+  return {
+    onContextMenu: inspect,
+    onPointerDown(event: PointerEvent<T>) {
+      pointerDown?.(event);
+      if (longPressPointer(event)) inspect?.(event);
+    },
+  };
+}
+
+function keepNativeEditor(event: MouseEvent<HTMLElement>) {
+  if (
+    event.target instanceof Element &&
+    event.target.closest(
+      'input, textarea:not(.br-data-tools__preview[readonly]), select, [contenteditable]:not([contenteditable=false])'
+    )
+  ) {
+    event.stopPropagation();
+  }
 }
 
 type Snapshot = { text: string; selection: Details; state: Details };
@@ -118,28 +151,13 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
           asChild
           onContextMenu={capture}
           onPointerDown={(event) => {
-            if (event.pointerType === 'touch' || event.pointerType === 'pen') {
-              event.stopPropagation();
-              const excerpt = textSelectedInside(event.currentTarget);
-              const text = excerpt || title;
-              setSnapshot({ text, selection: { excerpt: text }, state: context.read() });
-            }
+            if (longPressPointer(event)) capture(event);
           }}
         >
-          <div
-            className="br-a2ui-inspect"
-            onContextMenuCapture={(event) => {
-              if (
-                event.target instanceof Element &&
-                event.target.closest(
-                  'input, textarea:not(.br-data-tools__preview[readonly]), select, [contenteditable=true]'
-                )
-              ) {
-                event.stopPropagation();
-              }
-            }}
-          >
-            {children}
+          <div className="br-a2ui-inspect">
+            <div onPointerDown={keepNativeEditor} onContextMenuCapture={keepNativeEditor}>
+              {children}
+            </div>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>

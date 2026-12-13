@@ -11,7 +11,7 @@ import {
 import { ChevronLeft, ChevronRight } from '../../components/icons/app-icons';
 import { Button } from '../../components/ui/button';
 import type { ScientificProps } from '../protocol';
-import { useItemMenu, useViewDetails } from '../viewInteraction';
+import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import { PlotZoom, revealPlotPoint } from './PlotZoom';
 import {
   chartData,
@@ -57,7 +57,10 @@ function SeriesLegend({
   }
   if (series.length === 1)
     return series[0] ? (
-      <div className="br-a2ui-chart-key" onContextMenu={(event) => seriesMenu(event, series[0])}>
+      <div
+        className="br-a2ui-chart-key"
+        {...inspectOnPress((event) => seriesMenu(event, series[0]))}
+      >
         <span data-ink={0} />
         <bdi>{series[0]}</bdi>
       </div>
@@ -76,7 +79,7 @@ function SeriesLegend({
             selected === name ? 'Show all series' : 'Show only ' + (name || 'unlabeled series')
           }
           onClick={() => choose(name === selected ? undefined : name)}
-          onContextMenu={(event) => seriesMenu(event, name)}
+          {...inspectOnPress((event) => seriesMenu(event, name))}
         >
           <span data-ink={i} />
           <bdi>{name || 'Unlabeled'}</bdi>
@@ -261,21 +264,28 @@ function SeriesPlot({
   }
   function nearest(event: MouseEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
-    const x = ((event.clientX - rect.left) * width) / (rect.width || width);
-    const y = ((event.clientY - rect.top) * height) / (rect.height || height);
-    return nearestMark(layout, x, y);
+    return nearestMark(
+      layout,
+      event.clientX - rect.left,
+      event.clientY - rect.top,
+      rect.width / width || 1,
+      rect.height / height || 1
+    );
   }
   function openMenu(event: MouseEvent<HTMLDivElement>) {
+    const menu = event.type === 'contextmenu';
     const keyboard =
-      keyboardMenu.current ||
-      event.button === -1 ||
-      (!event.clientX && !event.clientY && event.button === 0);
+      menu &&
+      (keyboardMenu.current ||
+        event.button === -1 ||
+        (!event.clientX && !event.clientY && event.button === 0));
     keyboardMenu.current = false;
     const index = keyboard ? cursor : nearest(event);
     setHover(null);
     if (marks[index]) {
       const { text, context } = describePoint(marks[index].point);
-      move(index, false);
+      // A touch or pen press can still become a pan. Commit only on a menu or click.
+      if (menu) move(index, false);
       itemMenu(event, text, context);
       return;
     }
@@ -309,10 +319,9 @@ function SeriesPlot({
           }}
           onPointerLeave={() => setHover(null)}
           onPointerCancel={() => setHover(null)}
-          onPointerDown={() => {
+          {...inspectOnPress(openMenu, () => {
             keyboardMenu.current = false;
-          }}
-          onContextMenu={openMenu}
+          })}
           onClick={(event) => {
             const index = nearest(event);
             if (index >= 0) move(index, false);
@@ -381,9 +390,9 @@ function SeriesPlot({
           aria-live="polite"
           aria-atomic="true"
           className="br-a2ui-chart-value"
-          onContextMenu={(event) => {
+          {...inspectOnPress((event) => {
             if (detail) itemMenu(event, detail.text, detail.context);
-          }}
+          })}
         >
           {detail ? (
             <bdi>{detail.text}</bdi>

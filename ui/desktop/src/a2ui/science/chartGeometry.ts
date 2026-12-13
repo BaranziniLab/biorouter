@@ -252,19 +252,20 @@ export function layoutChart(kind: ChartKind, points: Point[], series: string[], 
   // Batch each series into paths, including for the 10,000-point upper bound.
   const paths = series.map((_, color) => {
     const data = marks.filter((m) => m.color === color);
+    const size = data.length > 800 ? 2 : 3;
     const trace = line ? data.map(({ cx, cy }, i) => `${i ? 'L' : 'M'}${cx},${cy}`).join('') : '';
     const dots =
       line && data.length > inner / 7
         ? ''
         : data
             .map(({ cx, cy, width }) => {
-              if (!bars) return symbol(cx, cy, color, data.length > 800 ? 2 : 3);
+              if (!bars) return symbol(cx, cy, color, size);
               const h = r(Math.abs(cy - baseline));
               if (!h) return '';
               return `M${r(cx - width / 2)},${r(Math.min(cy, baseline))}h${width}v${h}h-${width}z`;
             })
             .join('');
-    return { trace, dots };
+    return { trace, dots, size };
   });
   return {
     marks,
@@ -284,23 +285,47 @@ export function layoutChart(kind: ChartKind, points: Point[], series: string[], 
 
 export type ChartLayout = ReturnType<typeof layoutChart>;
 
-/** Keyboard stepping still reaches coincident points and bins with a zero count. */
-export function nearestMark(layout: ChartLayout, x: number, y: number) {
+// Symbol coordinates normalized by its half-width and half-height, positive y down.
+function insideSymbol(color: number, x: number, y: number) {
+  switch (color) {
+    case 1:
+      return true;
+    case 2:
+      return x + Math.abs(y) <= 1;
+    case 3:
+      return x * 2 <= 1 + y;
+    case 4:
+      return x * 2 <= 1 - y;
+    default:
+      return x * x + y * y <= 1;
+  }
+}
+
+/** Compare in screen pixels relative to the visible plot's origin, including after a pan. */
+export function nearestMark(layout: ChartLayout, x: number, y: number, sx = 1, sy = 1) {
   let best = -1;
   let distance = Infinity;
+  const baseline = layout.baseline * sy;
   for (let i = 0; i < layout.marks.length; i++) {
-    const { cx, cy, width } = layout.marks[i];
-    const d = layout.bars ? Math.abs(cx - x) : (cx - x) ** 2 + (cy - y) ** 2;
+    const { cx, cy, width, color } = layout.marks[i];
+    const dx = Math.abs(cx * sx - x);
+    const dy = y - cy * sy;
+    const d = layout.bars ? dx : dx * dx + dy * dy;
     // Test the drawn body (including signed bars) rather than its position
     // alone. Empty space belongs to the frame's menu, never to a nearby item.
     if (layout.bars) {
       if (
-        d > width / 2 + 2 ||
-        y < Math.min(cy, layout.baseline) - 4 ||
-        y > Math.max(cy, layout.baseline) + 4
+        dx > (width * sx) / 2 + 2 ||
+        y < Math.min(cy * sy, baseline) - 4 ||
+        y > Math.max(cy * sy, baseline) + 4
       )
         continue;
-    } else if (d > 12 ** 2) continue;
+    } else if (d > 12 ** 2) {
+      // At 300% the corners of a square or triangle can extend past the usual radius.
+      const { size, dots } = layout.paths[color];
+      if (!dots || dx > size * sx || Math.abs(dy) > size * sy) continue;
+      if (!insideSymbol(color, dx / (size * sx), dy / (size * sy))) continue;
+    }
     if (d < distance) {
       best = i;
       distance = d;

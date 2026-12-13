@@ -159,7 +159,7 @@
 .br-a2ui-graph-matrix button:focus-visible {
   outline: 2px solid var(--text-default);
   outline-offset: -3px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .br-a2ui-graph-map {
@@ -279,7 +279,7 @@
 }
 
 .br-a2ui-graph-node:is(:hover, :focus-visible, [aria-pressed='true']) .br-a2ui-graph-name {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .br-a2ui-graph-node[aria-pressed='true'][data-pipeline='true'] {

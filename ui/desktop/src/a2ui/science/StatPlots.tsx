@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from '../../components/
 import { Button } from '../../components/ui/button';
 import { record } from '../data';
 import type { Component, ScientificProps } from '../protocol';
-import { useItemMenu, useViewDetails } from '../viewInteraction';
+import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
 import { PlotZoom, revealPlotPoint } from './PlotZoom';
 import './StatPlots.css';
 
@@ -132,7 +132,7 @@ function volcano(c: Component): Plot | string {
       label,
       values: [String(log2FoldChange), String(pValue), logP(pValue), key.label],
       context: {
-        Feature: short(label),
+        Feature: label,
         [FOLD_AXIS]: log2FoldChange,
         'p-value': pValue,
         [P_AXIS]: logP(pValue),
@@ -220,8 +220,8 @@ function manhattan(c: Component): Plot | string {
         shape: pass ? 'diamond' : 'circle',
         values: [chromosome, String(position), String(pValue), logP(pValue), pass ? 'Yes' : 'No'],
         context: {
-          Feature: short(label),
-          Chromosome: short(chromosome),
+          Feature: label,
+          Chromosome: chromosome,
           Position: position,
           'p-value': pValue,
           [P_AXIS]: logP(pValue),
@@ -291,7 +291,6 @@ function survival(c: Component): Plot | string {
     const label = group.label;
     const color = legend.length;
     legend.push({ label, color, shape: 'line', first: points.length });
-    const display = short(label);
     for (const { time, survival, censored, atRisk } of steps) {
       end = Math.max(end, time);
       points.push({
@@ -307,7 +306,7 @@ function survival(c: Component): Plot | string {
           String(atRisk ?? '—'),
         ],
         context: {
-          Series: display,
+          Series: label,
           Time: time,
           Survival: survival,
           ...(censored !== undefined && { Censored: censored ? 'Yes' : 'No' }),
@@ -505,10 +504,7 @@ function nearest(e: MouseEvent<HTMLElement>, box: Layout) {
 }
 
 function describePoint(plot: Plot, point: Mark) {
-  return [
-    short(point.label),
-    ...point.values.map((v, i) => plot.columns[i + 1] + ' ' + short(v)),
-  ].join(', ');
+  return [point.label, ...point.values.map((v, i) => plot.columns[i + 1] + ' ' + v)].join(', ');
 }
 
 type Sort = { column: string; direction: 'ascending' | 'descending' };
@@ -649,11 +645,11 @@ function FigureData({
                   <tr
                     key={i}
                     aria-selected={i === selected}
-                    onContextMenu={(e) => itemMenu(e, describePoint(plot, p), p.context)}
+                    {...inspectOnPress((e) => itemMenu(e, describePoint(plot, p), p.context))}
                   >
                     <th scope="row">
                       <button type="button" aria-pressed={i === selected} onClick={() => pick(i)}>
-                        {short(p.label)}
+                        {p.label}
                       </button>
                     </th>
                     {p.values.map((value, j) => (
@@ -703,7 +699,7 @@ function InteractivePlot({
   useViewDetails({
     Points: points.length,
     ...(plot.rules.horizontal !== undefined && { Cutoffs: plot.note }),
-    ...(series !== undefined && { 'Highlighted series': short(current.label) }),
+    ...(series !== undefined && { 'Highlighted series': current.label }),
     ...(plot.omitted && { Omitted: plot.omitted }),
   });
   const cursor = points[hover] ? hover : selected;
@@ -759,7 +755,7 @@ function InteractivePlot({
       <div className="br-stat-legend" aria-label="Legend" role="group">
         {plot.legend.map((key, i) =>
           key.first === undefined ? (
-            <span key={i} onContextMenu={(e) => itemMenu(e, key.label, { Legend: key.label })}>
+            <span key={i} {...inspectOnPress((e) => itemMenu(e, key.label, { Legend: key.label }))}>
               <KeyMark item={key} />
               {key.alternate !== undefined && <KeyMark item={{ ...key, color: key.alternate }} />}
               {key.label}
@@ -771,20 +767,18 @@ function InteractivePlot({
               onClick={() =>
                 current?.color === key.color ? setChoice(undefined) : pick(key.first!)
               }
-              onContextMenu={(e) =>
-                itemMenu(e, 'Series ' + short(key.label), { Series: short(key.label) })
-              }
+              {...inspectOnPress((e) => itemMenu(e, 'Series ' + key.label, { Series: key.label }))}
               aria-pressed={current?.color === key.color}
             >
               <KeyMark item={key} />
-              <bdi>{short(key.label)}</bdi>
+              <bdi>{key.label}</bdi>
             </button>
           )
         )}
       </div>
       <div
         className="br-stat-axis"
-        onContextMenu={(e) => itemMenu(e, plot.yTitle, { 'Vertical axis': plot.yTitle })}
+        {...inspectOnPress((e) => itemMenu(e, plot.yTitle, { 'Vertical axis': plot.yTitle }))}
       >
         {plot.yTitle}
       </div>
@@ -810,12 +804,13 @@ function InteractivePlot({
             const i = nearest(e, box);
             if (i >= 0) pick(i, false);
           }}
-          onContextMenu={(e) => {
+          {...inspectOnPress<HTMLDivElement>((e) => {
             const keyboard =
-              e.button === -1 || (e.button !== 2 && e.clientX === 0 && e.clientY === 0);
+              e.type === 'contextmenu' &&
+              (e.button === -1 || (e.button !== 2 && e.clientX === 0 && e.clientY === 0));
             const point = keyboard ? current : points[nearest(e, box)];
             if (point) itemMenu(e, describePoint(plot, point), point.context);
-          }}
+          })}
           onPointerMove={(e) => {
             if (e.pointerType !== 'touch') setHover(nearest(e, box));
           }}
@@ -871,7 +866,7 @@ function InteractivePlot({
           )}
         </div>
       </PlotZoom>
-      <div id={note} className="br-stat-note" onContextMenu={(e) => itemMenu(e, plot.note)}>
+      <div id={note} className="br-stat-note" {...inspectOnPress((e) => itemMenu(e, plot.note))}>
         {plot.rules.horizontal !== undefined && (
           <span className="br-stat-dash" aria-hidden="true" />
         )}
@@ -882,9 +877,9 @@ function InteractivePlot({
           className="br-stat-content"
           aria-live="polite"
           aria-atomic="true"
-          onContextMenu={(e) => {
+          {...inspectOnPress((e) => {
             if (current) itemMenu(e, describePoint(plot, current), current.context);
-          }}
+          })}
         >
           {current ? (
             <>

@@ -3,13 +3,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { foldMessages } from './engine';
 import { CATALOG_ID, type Prompt } from './protocol';
 import { SurfaceView } from './SurfaceView';
-import { useViewDetails, useItemMenu, ViewInteraction } from './viewInteraction';
+import { inspectOnPress, useViewDetails, useItemMenu, ViewInteraction } from './viewInteraction';
 
 function Mark({ zoom }: { zoom: number }) {
   const menu = useItemMenu();
   useViewDetails({ Zoom: zoom + '%' });
   return (
-    <button type="button" onContextMenu={(event) => menu(event, 'Day 4', { Day: 4 })}>
+    <button type="button" {...inspectOnPress((event) => menu(event, 'Day 4', { Day: 4 }))}>
       Target
     </button>
   );
@@ -38,6 +38,48 @@ const data = foldMessages([
 ])[0];
 
 describe('inspect a response', () => {
+  it.each(['touch', 'pen'])(
+    'keeps the pressed cell and its sort order on %s long press',
+    async (pointerType) => {
+      const prompt = vi.fn<Prompt>();
+      render(<SurfaceView surface={data} onPrompt={prompt} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Day' }));
+      fireEvent(
+        screen.getByText('South'),
+        Object.assign(new Event('pointerdown', { bubbles: true }), {
+          pointerType,
+          clientX: 12,
+          clientY: 24,
+        })
+      );
+      fireEvent.click(
+        await screen.findByRole('menuitem', { name: 'Ask about it' }, { timeout: 2400 })
+      );
+      const input = screen.getByRole('textbox', { name: 'Ask about it' }) as HTMLTextAreaElement;
+      expect(input.value).toContain('South');
+      expect(input.value).toMatch(/Row = 2/);
+      expect(input.value).toMatch(/Day.*ascending/i);
+      expect(input.value).not.toContain('North');
+      expect(prompt).not.toHaveBeenCalled();
+    }
+  );
+
+  it('leaves long presses on editable fields to the native editor', async () => {
+    render(
+      <ViewInteraction title="Report" onAsk={vi.fn()}>
+        <input aria-label="Personal note" />
+      </ViewInteraction>
+    );
+    const input = screen.getByRole('textbox', { name: 'Personal note' });
+    fireEvent(
+      input,
+      Object.assign(new Event('pointerdown', { bubbles: true }), { pointerType: 'touch' })
+    );
+    expect(fireEvent.contextMenu(input)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(screen.queryByRole('menuitem')).toBeNull();
+  });
+
   it('captures one right-clicked datum and view, excluding the other plot and later changes', async () => {
     const ask = vi.fn();
     const pair = (zoom: number) => (
