@@ -187,7 +187,9 @@ pub(crate) fn attach_figure(
         .filter(|s| validate::safe_json(&json!(s), 0, false).is_ok())
         .unwrap_or_else(|| {
             let mut name = kind.replace('_', " ");
-            name[..1].make_ascii_uppercase();
+            if let Some(initial) = name.get_mut(..1) {
+                initial.make_ascii_uppercase();
+            }
             name
         });
     let source = json!([{

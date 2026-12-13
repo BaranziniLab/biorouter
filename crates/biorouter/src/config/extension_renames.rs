@@ -557,7 +557,7 @@ pub fn tool_name_spellings(name: &str) -> Vec<Cow<'_, str>> {
     // follow the renderer across that boundary, but never transfer an affirmative grant.
     let prefix = split_tool_name(name).map_or(name, |(id, _)| id);
     if biorouter_mcp::canonical_builtin_name(prefix) == "a2ui" {
-        let suffix = &name[prefix.len()..];
+        let suffix = name.strip_prefix(prefix).unwrap_or_default();
         for id in ["a2ui", "autovisualiser", "autovisualizer"] {
             if prefix != id {
                 spellings.push(Cow::Owned(format!("{id}{suffix}")));
@@ -822,6 +822,14 @@ mod tests {
         assert_eq!(owned("gptragent__r"), vec!["gptragent__r", "gptr__r"]);
         assert_eq!(owned("developer__shell"), vec!["developer__shell"]);
         assert_eq!(owned("gptr"), vec!["gptr"]);
+        assert_eq!(
+            owned("autovisualizer__図__μm"),
+            vec![
+                "autovisualizer__図__μm",
+                "a2ui__図__μm",
+                "autovisualiser__図__μm"
+            ]
+        );
         crate::config::with_config_overrides(config_holding_both_gptr_ids(), async {
             assert_eq!(owned("gptr__r"), vec!["gptr__r", "gptragent__r"]);
         })

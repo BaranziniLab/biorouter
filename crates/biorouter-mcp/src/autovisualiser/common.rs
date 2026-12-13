@@ -445,14 +445,25 @@ fn restore_basemap(html: &mut String) {
         (REGIONS, REGION_TILES, REGION_TILES)
     };
     let Some(start) = html.find(view) else { return };
-    let Some(offset) = html[start..].find(tiles).filter(|i| *i < 256) else {
+    let Some(offset) = html
+        .get(start..)
+        .and_then(|s| s.find(tiles))
+        .filter(|i| *i < 256)
+    else {
         return;
     };
-    let Some(length) = html[start + offset..].find(last).filter(|i| *i < 2048) else {
+    let Some(length) = html
+        .get(start + offset..)
+        .and_then(|s| s.find(last))
+        .filter(|i| *i < 2048)
+    else {
         return;
     };
     let end = start + offset + length + last.len();
-    if html[start..end].contains("</script") {
+    if html
+        .get(start..end)
+        .is_none_or(|block| block.contains("</script"))
+    {
         return;
     }
     let local = format!("(() => {{ {OFFLINE_MAP}\nreturn offlineMap(); }})()");

@@ -102,16 +102,17 @@ impl<'a> Parser<'a> {
             .ok_or("Missing A2UI Express punctuation.")
     }
 
+    fn token(&mut self, pattern: &Regex, error: &'static str) -> Checked<&'a str> {
+        let token = pattern.find(self.rest).ok_or(error)?.as_str();
+        self.rest = self.rest.strip_prefix(token).ok_or(error)?;
+        Ok(token)
+    }
+
     fn word(&mut self) -> Checked<&'a str> {
         static IDENT: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^[\p{XID_Start}_]\p{XID_Continue}*").unwrap());
         self.space();
-        let name = IDENT
-            .find(self.rest)
-            .ok_or("Expected an A2UI Express identifier.")?
-            .as_str();
-        self.rest = &self.rest[name.len()..];
-        Ok(name)
+        self.token(&IDENT, "Expected an A2UI Express identifier.")
     }
 
     fn quoted(&self) -> bool {
@@ -131,12 +132,9 @@ impl<'a> Parser<'a> {
         let mut result = String::new();
         while !self.take(delimiter) {
             let escaped = !raw && self.take("\\");
-            let ch = self
-                .rest
-                .chars()
-                .next()
-                .ok_or("Unclosed A2UI Express string.")?;
-            self.rest = &self.rest[ch.len_utf8()..];
+            let mut chars = self.rest.chars();
+            let ch = chars.next().ok_or("Unclosed A2UI Express string.")?;
+            self.rest = chars.as_str();
             result.push(if escaped {
                 match ch {
                     'n' => '\n',
@@ -155,11 +153,7 @@ impl<'a> Parser<'a> {
         static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?").unwrap()
         });
-        let text = NUMBER
-            .find(self.rest)
-            .ok_or("Expected an A2UI Express literal.")?
-            .as_str();
-        self.rest = &self.rest[text.len()..];
+        let text = self.token(&NUMBER, "Expected an A2UI Express literal.")?;
         let n = text
             .parse::<f64>()
             .map_err(|_| "Invalid A2UI Express number.")?;
@@ -630,6 +624,19 @@ fn assign(mut target: &mut Value, path: &str, value: Value, slots: &mut usize) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tokens_stop_at_utf8_boundaries() {
+        let mut parser = Parser {
+            rest: r#"値"μm 📊"2.5Δ"#,
+            count: 0,
+        };
+        assert_eq!(parser.word().unwrap(), "値");
+        assert_eq!(parser.string().unwrap(), "μm 📊");
+        assert_eq!(parser.number().unwrap(), json!(2.5));
+        assert_eq!(parser.word().unwrap(), "Δ");
+        assert!(parser.rest.is_empty());
+    }
 
     #[test]
     fn express_parity_corpus() {
