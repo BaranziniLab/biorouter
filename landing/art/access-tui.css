@@ -14,11 +14,11 @@
 }
 
 /* Size tiers, by the tile's own width (the tile is 4:3). Text is 12px with a
-   14px row until the tile passes 420px, then 13px, then 14px. access-tui.js
+   16px row until the tile passes 420px, then 13px, then 14px. access-tui.js
    adds fit-tight where the finished turn would push the banner out of view. */
 [data-art="access-tui"] .acc-tui-pane {
   --acc-fs: 12px;
-  --acc-lh: 14px;
+  --acc-lh: 16px;
   --acc-inset: 10px;
   --acc-px: 12px;
   --acc-py: 8px;
@@ -39,10 +39,10 @@
   [data-art="access-tui"] .acc-tui-pane { --acc-inset: 8px; --acc-px: 10px; --acc-py: 7px; }
 }
 @container (min-width: 420px) {
-  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 13px; --acc-lh: 16px; --acc-inset: 14px; --acc-px: 15px; --acc-py: 12px; --acc-gap: 5px; }
+  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 13px; --acc-lh: 18px; --acc-inset: 14px; --acc-px: 15px; --acc-py: 12px; --acc-gap: 5px; }
 }
 @container (min-width: 500px) {
-  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 14px; --acc-lh: 18px; --acc-inset: 16px; --acc-px: 18px; --acc-py: 14px; --acc-gap: 6px; }
+  [data-art="access-tui"] .acc-tui-pane { --acc-fs: 14px; --acc-lh: 20px; --acc-inset: 16px; --acc-px: 18px; --acc-py: 14px; --acc-gap: 6px; }
 }
 [data-art="access-tui"] .acc-tui.fit-tight .acc-tui-pane { --acc-inset: 5px; --acc-py: 7px; --acc-gap: 3px; }
 [data-art="access-tui"] .acc-tui.fit-tight .acc-tui-box { padding-top: 3px; padding-bottom: 3px; }
