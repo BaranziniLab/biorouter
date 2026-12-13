@@ -1,6 +1,6 @@
 /**
  * The one way every usage surface prints dollars: the composer's cost and its card, the per-model
- * rows, the limit controls, Settings > App > Usage. The daemon's limit notices print them the same
+ * rows, the limit controls, Settings > Advanced > Usage. The daemon's limit notices print them the same
  * way (`format_usd` and `format_usd_pair` in `crates/biorouter/src/agents/usage_limit.rs`); both
  * run every case in `formatUsdCases.json`, so a figure on the composer and the same figure in a
  * notice never differ.

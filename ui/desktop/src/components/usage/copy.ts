@@ -14,7 +14,7 @@ const days = (count: number) => (count === 1 ? '1 day' : `${count.toLocaleString
  * The one name for usage saved without a model: the report's and the ledger's `null` model
  * bucket (turns recorded before model attribution, or from a provider that reported no model).
  * Declared once here and read by every surface that lists usage by model: Home's usage card
- * (`homeUsageCopy.notRecorded`), Settings > App > Usage's model table (`modelLabel` in
+ * (`homeUsageCopy.notRecorded`), Settings > Advanced > Usage's model table (`modelLabel` in
  * UsagePanel.tsx) and the composer's cost card (`modelLabel` in bottom_menu/ModelBreakdownTable.tsx,
  * through the re-export in bottom_menu/copy.ts). A second name for the same bucket reads as a second
  * bucket; `copy.test.ts` ties the three to this constant. Row keys keep `UNKNOWN_MODEL_LABEL`
@@ -123,7 +123,7 @@ export const settingsUsageCopy = {
 } as const;
 
 /**
- * Settings > App > Usage's Limits group (`settings/usage/UsageLimitsRows.tsx`): the monthly limit
+ * Settings > Advanced > Usage's Limits group (`settings/usage/UsageLimitsRows.tsx`): the monthly limit
  * and the default limit per chat. Each is "No limit" until a person sets one, in dollars (the
  * default while the current model is priced) or tokens. Show costs off hides the month's dollar
  * spend, never the limit itself. A chat's own limit is set from the cost in its composer

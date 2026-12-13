@@ -1753,7 +1753,7 @@ mod tests {
         assert!(
             stop_notice(&default).ends_with(
                 "To continue, raise or lift the default in the Biorouter app, under Settings > \
-                 App > Usage, or set this chat's own limit from the cost at the lower right of \
+                 Advanced > Usage, or set this chat's own limit from the cost at the lower right of \
                  the composer."
             ),
             "{}",
