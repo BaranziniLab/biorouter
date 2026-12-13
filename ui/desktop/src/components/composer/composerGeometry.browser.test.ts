@@ -498,6 +498,27 @@ describe('the composer recipes in a real layout engine', () => {
     expect(scrolls).toBe(true);
   });
 
+  it('keeps a short source on one line and lets a narrow quote show the full sort order', async (ctx) => {
+    if (!page) return ctx.skip();
+    expect((await box('#quote .br-quote-chip__source')).height).toBe(20);
+    const size = await page.$eval('#quote', (el) => {
+      const quote = el.cloneNode(true) as HTMLElement;
+      quote.style.width = '196px';
+      const source = quote.querySelector<HTMLElement>('.br-quote-chip__source')!;
+      source.textContent = 'run'.repeat(30) + '.csv · Sorted by Score (descending)';
+      document.body.append(quote);
+      const result = {
+        height: source.clientHeight,
+        clipped:
+          source.scrollWidth > source.clientWidth || source.scrollHeight > source.clientHeight,
+      };
+      quote.remove();
+      return result;
+    });
+    expect(size.height).toBeGreaterThan(20);
+    expect(size.clipped).toBe(false);
+  });
+
   it('folds a quotation in a queue row to the row line', async (ctx) => {
     if (!page) return ctx.skip();
     expect((await box('#queue-quote-row')).height).toBe(28);

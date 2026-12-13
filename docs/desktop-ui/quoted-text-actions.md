@@ -9,6 +9,8 @@
 
 Select text in a reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
 
+In Markdown tables and CSV or TSV previews, select text within a single sorted table. **Ask about it** adds the sort column and direction to the quotation’s source label. **Copy** still copies only the selected text.
+
 You can also ask from a [plot or table](../extensions/built-in/auto-visualiser.md). Right-click a cell, point or caption, or press and hold it with a touch screen or pen. Choose **Ask about it** to review the selected value and relevant details such as the current sort order or zoom. Changing the view alone stays local. Edit the question, then choose **Add to draft** or **Send**. If a reply is still streaming, the composer can queue the question. If the composer already contains work or needs your attention, review the draft there before sending. Read-only copies offer **Copy** alone.
 
 Word, Markdown, plain text, source-code and rendered HTML previews support the same flow. Use **Ask about it** in the preview controls to attach the selection, even before the first message in that tab. HTML selections cross the existing sandbox through a bounded data-only message; attaching still requires an action in the host UI. Canvas-only PDFs and live external browser views do not currently expose text selection to this control.

@@ -328,8 +328,8 @@
 
 /* A quotation (`QuotedTextChip`): the markdown blockquote's recipe, a 2px rule
    and 12px of air with no fill, so it never draws a box inside the card or a
-   message bubble. The source on one line, the words under it, four lines at
-   most before they scroll. */
+   message bubble. A long source can wrap to keep the table order readable.
+   The words below it show four lines at most before they scroll. */
 .br-quote-chip {
   display: inline-flex;
   align-items: flex-start;
@@ -350,9 +350,8 @@
 }
 
 .br-quote-chip__source {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
   color: var(--text-default);
 }
 
@@ -371,6 +370,7 @@
   gap: 4px;
 }
 
+.br-queue-text .br-quote-chip__source,
 .br-queue-text .br-quote-chip__text {
   max-height: none;
   overflow: hidden;
