@@ -109,8 +109,33 @@ body:has(.br-provider-page) .titlebar-drag-region {
   pointer-events: none;
 }
 
+.br-provider-page .biorouter-page-header[data-band] {
+  height: auto;
+  min-height: var(--chrome-height);
+}
+
+/* Keep the title, the tab strip and the exits in keyboard order. Each group
+   needs its own width before the bar decides which groups share a line. */
 .br-provider-page .biorouter-page-header-bar {
   padding-inline-start: var(--br-provider-band-lead, 16px);
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+
+.br-provider-page .biorouter-page-header-title,
+.br-provider-page .biorouter-page-header-actions,
+.br-provider-band-tabs-host {
+  min-height: calc(var(--chrome-height) - 1px);
+}
+
+.br-provider-page .biorouter-page-header-actions {
+  flex-wrap: wrap;
+  max-width: 100%;
+  row-gap: 4px;
+}
+
+.br-provider-page .biorouter-page-header-tabs {
+  min-inline-size: max-content;
 }
 
 /* The band's tab slot: the catalog draws Local, Institutional and Public into it. The tabs sit
@@ -118,7 +143,7 @@ body:has(.br-provider-page) .titlebar-drag-region {
    lands on the band's hairline), 16px after the title. */
 .br-provider-band-tabs-host {
   display: flex;
-  min-inline-size: 0;
+  min-inline-size: max-content;
   align-self: stretch;
   margin-inline-start: 16px;
 }
@@ -129,6 +154,31 @@ body:has(.br-provider-page) .titlebar-drag-region {
 
 .br-provider-band-tabs > [role='tab'] {
   height: 100%;
+}
+
+/* On a phone or a zoomed page only the first line meets the window controls.
+   Give the lower rows the full width of the band. */
+@media (max-width: 32rem) {
+  .br-provider-page .biorouter-page-header-bar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-inline-start: 16px;
+  }
+
+  .br-provider-page .biorouter-page-header-bar > :first-child {
+    margin-inline-start: calc(var(--br-provider-band-lead, 16px) - 16px);
+  }
+
+  .br-provider-page .biorouter-page-header-tabs,
+  .br-provider-page .biorouter-page-header-actions,
+  .br-provider-band-tabs-host {
+    grid-column: 1 / -1;
+    margin-inline-start: 0;
+  }
+
+  .br-provider-band-tabs {
+    column-gap: 12px;
+  }
 }
 
 /* First run's setup forms sit on the rows' text inset, so a field starts where a row's name does

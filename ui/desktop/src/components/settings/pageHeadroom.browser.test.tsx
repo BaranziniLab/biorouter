@@ -48,7 +48,7 @@ const SHOTS = process.env.PAGE_HEADROOM_SHOTS;
 
 /** What the owner asked for, in pixels: the first row at least this far under the band. */
 const MIN_HEADROOM = 24;
-/** The band's height (`--chrome-height`), which the fix must not move. */
+/** A one-line band, including its bottom hairline. */
 const BAND = 44;
 /**
  * The window sizes measured: the old width floor, a laptop, and the window's floor since
@@ -127,7 +127,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
       import '${COMPONENTS}/settings/providers/providers.css';
       const h = React.createElement;
       export default function ProviderCatalog({ tabsHost }) {
-        const tabs = h('div', { role: 'tablist', 'aria-label': 'Provider kinds', className: 'flex' },
+        const tabs = h('div', { role: 'tablist', 'aria-label': 'Provider kinds', className: 'br-provider-band-tabs flex gap-5' },
           ['Local', 'Institutional', 'Public'].map((name) =>
             h('button', { key: name, role: 'tab', type: 'button' }, name)));
         return h(React.Fragment, null,
@@ -443,10 +443,10 @@ async function wheelToTop(tab: Page) {
  * The owner's acceptance, at the top: the viewport and the root at 0, the fade off, and the
  * first row and its first line fully visible with at least 24px of clear space under the band.
  */
-function expectAtTop(m: Measure, label: string) {
+function expectAtTop(m: Measure, label: string, bandHeight = BAND) {
   const at = `${label}: ${JSON.stringify(m)}`;
-  expect(m.bandBottom, at).toBe(BAND);
-  expect(m.viewportTop, at).toBe(BAND);
+  expect(m.bandBottom, at).toBe(bandHeight);
+  expect(m.viewportTop, at).toBe(bandHeight);
   expect(m.viewportScrollTop, at).toBe(0);
   expect(m.rootScrollTop, at).toBe(0);
   expect(m.scrolled, at).toBe('false');
@@ -512,10 +512,10 @@ describe('the top of Settings and the setup page', () => {
     if (SHOTS) await tab.screenshot({ path: join(SHOTS, `${name}.png`) });
   }
 
-  async function check(tab: Page, label: string) {
+  async function check(tab: Page, label: string, bandHeight = BAND) {
     const m = await measure(tab);
     await shot(tab, label);
-    expectAtTop(m, label);
+    expectAtTop(m, label, bandHeight);
     return m;
   }
 
@@ -583,15 +583,17 @@ describe('the top of Settings and the setup page', () => {
     it(`the setup page, wheeled down and flung back to the top, at ${at}`, async (ctx) => {
       if (!browser) return ctx.skip();
       const tab = await open(real, { surface: 'setup', size });
+      // At the window floor, the exit buttons have a second row above the same hairline.
+      const bandHeight = size.width === WINDOW_MIN_WIDTH ? 2 * BAND - 1 : BAND;
       try {
-        await check(tab, `setup-${at}-open`);
+        await check(tab, `setup-${at}-open`, bandHeight);
         await wheel(tab, 300, 4);
         expect((await measure(tab)).viewportScrollTop).toBeGreaterThan(0);
         await wheelToTop(tab);
-        await check(tab, `setup-${at}-wheeled-back`);
+        await check(tab, `setup-${at}-wheeled-back`, bandHeight);
         await wheel(tab, 300, 4);
         await fling(tab);
-        await check(tab, `setup-${at}-flung-back`);
+        await check(tab, `setup-${at}-flung-back`, bandHeight);
       } finally {
         await tab.close();
       }

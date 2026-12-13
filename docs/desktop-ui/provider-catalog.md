@@ -344,6 +344,11 @@ The mark is 22 × 20px at standard CSS scale and scales with the app's font sett
 accessible name, “Biorouter”. The band uses the shared markup directly because `PageHeader` has no
 slot for the mark. Its root carries `.br-provider-page` so both rules below apply.
 
+On a narrow screen or at high zoom, the provider header grows to fit its controls.
+The title, the three tabs and the first-run buttons stay in keyboard order.
+At phone widths they occupy separate rows. Only the first row needs space for the
+macOS window controls. The provider list scrolls below the last row.
+
 The splash in `index.html` uses the same outlines at 44 × 40px on the page canvas. Neither mark
 animates in or waits for a font. The brief loader while the provider is read stays empty on that
 canvas so there is only one mark while the splash fades.
