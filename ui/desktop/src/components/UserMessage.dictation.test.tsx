@@ -68,7 +68,14 @@ const settle = async () => {
 };
 
 function openEditor() {
-  render(<UserMessage message={message} onMessageUpdate={vi.fn()} sessionId="chat-9" sessionIncarnation="-74" />);
+  render(
+    <UserMessage
+      message={message}
+      onMessageUpdate={vi.fn()}
+      sessionId="chat-9"
+      sessionIncarnation="-74"
+    />
+  );
   fireEvent.click(screen.getByRole('button', { name: /edit message:/i }));
   return screen.getByRole('textbox', { name: 'Edit message content' }) as HTMLTextAreaElement;
 }
@@ -90,7 +97,11 @@ describe('the message editor’s microphone', () => {
     field.setSelectionRange(field.value.length, field.value.length);
     fireEvent.pointerDown(screen.getByTestId('dictation-button'), { button: 0 });
     await settle();
-    expect(streams[0].request).toMatchObject({ target_kind: 'editor', session_id: 'chat-9', session_incarnation: '-74' });
+    expect(streams[0].request).toMatchObject({
+      target_kind: 'editor',
+      session_id: 'chat-9',
+      session_incarnation: '-74',
+    });
     act(() => captures[0].live());
     act(() => captures[0].speak(1));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -106,7 +117,9 @@ describe('the message editor’s microphone', () => {
   it('preserves a selected IME candidate until the edited message commits', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const field = openEditor();
-    act(() => { vi.advanceTimersByTime(50); });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
     field.focus();
     field.setSelectionRange(9, field.value.length);
     fireEvent.compositionStart(field);
@@ -117,13 +130,17 @@ describe('the message editor’s microphone', () => {
     act(() => captures[0].speak(1));
     fireEvent.pointerDown(mic, { button: 0 });
     await act(async () => streams[0].finishDeferred.resolve(transcript('afterward')));
-    await act(async () => { await vi.advanceTimersByTimeAsync(COMPOSITION_WAIT_MS + 50); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(COMPOSITION_WAIT_MS + 50);
+    });
     expect(field.value).toBe('original prompt');
     expect([field.selectionStart, field.selectionEnd]).toEqual([9, 15]);
     fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
     expect(field).toBeInTheDocument();
     fireEvent.compositionEnd(field);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(field.value).toBe('original prompt afterward');
     expect(getDictationSnapshot().announcement).toBe('Inserted');
   });
@@ -152,23 +169,35 @@ describe('the message editor’s microphone', () => {
   it('keeps a leading command as candidate text and converts it after the final input', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const field = openEditor();
-    act(() => { vi.advanceTimersByTime(50); });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
     field.focus();
     fireEvent.compositionStart(field);
-    fireEvent.change(field, { target: { value: '/bug draft', selectionStart: 7, selectionEnd: 10 } });
-    act(() => { vi.advanceTimersByTime(5); });
+    fireEvent.change(field, {
+      target: { value: '/bug draft', selectionStart: 7, selectionEnd: 10 },
+    });
+    act(() => {
+      vi.advanceTimersByTime(5);
+    });
     expect(field).toHaveValue('/bug draft');
     expect([field.selectionStart, field.selectionEnd]).toEqual([7, 10]);
     expect(screen.queryByTestId('command-chip')).not.toBeInTheDocument();
     fireEvent.compositionEnd(field);
     fireEvent.compositionStart(field);
-    act(() => { vi.advanceTimersByTime(5); });
+    act(() => {
+      vi.advanceTimersByTime(5);
+    });
     expect(field).toHaveValue('/bug draft');
     expect([field.selectionStart, field.selectionEnd]).toEqual([7, 10]);
     expect(screen.queryByTestId('command-chip')).not.toBeInTheDocument();
     fireEvent.compositionEnd(field);
-    fireEvent.change(field, { target: { value: '/bug words', selectionStart: 8, selectionEnd: 8 } });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+    fireEvent.change(field, {
+      target: { value: '/bug words', selectionStart: 8, selectionEnd: 8 },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
     expect(field).toHaveValue('words');
     expect(screen.getByTestId('command-chip')).toBeInTheDocument();
     expect([field.selectionStart, field.selectionEnd]).toEqual([3, 3]);
@@ -177,16 +206,24 @@ describe('the message editor’s microphone', () => {
   it('preserves a new composition’s selection after a preceding command conversion', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const field = openEditor();
-    act(() => { vi.advanceTimersByTime(50); });
+    act(() => {
+      vi.advanceTimersByTime(50);
+    });
     field.focus();
-    fireEvent.change(field, { target: { value: '/bug alpha', selectionStart: 6, selectionEnd: 6 } });
+    fireEvent.change(field, {
+      target: { value: '/bug alpha', selectionStart: 6, selectionEnd: 6 },
+    });
     expect(field).toHaveValue('alpha');
     field.setSelectionRange(1, 4);
     fireEvent.compositionStart(field);
-    act(() => { vi.advanceTimersByTime(5); });
+    act(() => {
+      vi.advanceTimersByTime(5);
+    });
     expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
     fireEvent.compositionEnd(field);
-    await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5);
+    });
     expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
   });
 
@@ -195,7 +232,14 @@ describe('the message editor’s microphone', () => {
     // 2,048 unit slice sent all of it, and the daemon answers 413 above 2,048 bytes.
     const prefix = 'αβγ'.repeat(300) + '基因表达'.repeat(150) + '😀';
     const long: Message = { ...message, content: [{ type: 'text', text: prefix }] };
-    render(<UserMessage message={long} onMessageUpdate={vi.fn()} sessionId="chat-9" sessionIncarnation="-74" />);
+    render(
+      <UserMessage
+        message={long}
+        onMessageUpdate={vi.fn()}
+        sessionId="chat-9"
+        sessionIncarnation="-74"
+      />
+    );
     fireEvent.click(screen.getByRole('button', { name: /edit message:/i }));
     const field = screen.getByRole('textbox', {
       name: 'Edit message content',

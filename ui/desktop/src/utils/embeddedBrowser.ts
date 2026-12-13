@@ -1032,7 +1032,9 @@ function registerEntry(
   contents.on('will-redirect', guardNavigation);
 
   let loadingInput = { seen: false };
-  contents.on('before-input-event', () => { loadingInput.seen = true; });
+  contents.on('before-input-event', () => {
+    loadingInput.seen = true;
+  });
   contents.on('before-mouse-event', (_event, input) => {
     if (input.type === 'mouseDown') loadingInput.seen = true;
   });
@@ -2243,9 +2245,13 @@ export async function captureEmbeddedDictationTarget(
     revoke: () => revokeGuestDictation(entry, token),
     async insert(text, current) {
       if (!text || text.length > 32_000 || !current() || !valid()) return false;
-      const prepared = await inDictationWorld(entry, `${GUEST_FIELDS}?.prepared(${JSON.stringify(token)})`);
+      const prepared = await inDictationWorld(
+        entry,
+        `${GUEST_FIELDS}?.prepared(${JSON.stringify(token)})`
+      );
       if (!prepared || !current() || !valid()) return false;
-      if (route === 'toolbar' && !entry.view.webContents.isFocused()) entry.view.webContents.focus();
+      if (route === 'toolbar' && !entry.view.webContents.isFocused())
+        entry.view.webContents.focus();
       if (!current() || !valid()) return false;
       const deadline = Date.now() + GUEST_DICTATION_TIMEOUT_MS;
       const commit = inDictationWorld(

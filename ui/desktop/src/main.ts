@@ -1653,14 +1653,16 @@ function packageUpdateHost(client: Client, id: string, proof: string): PackageUp
       }
     },
     async inventory(signal) {
-      const { data } = await client.get<
-        { 200: { installed: Awaited<ReturnType<PackageUpdateHost['inventory']>> } },
-        unknown,
-        true
-      >({ url: '/headless/brxt/installed', throwOnError: true, signal }).catch(() => {
-        signal?.throwIfAborted();
-        throw new Error('Could not read installed extensions from this window’s daemon.');
-      });
+      const { data } = await client
+        .get<
+          { 200: { installed: Awaited<ReturnType<PackageUpdateHost['inventory']>> } },
+          unknown,
+          true
+        >({ url: '/headless/brxt/installed', throwOnError: true, signal })
+        .catch(() => {
+          signal?.throwIfAborted();
+          throw new Error('Could not read installed extensions from this window’s daemon.');
+        });
       return data.installed;
     },
     async update(bytes, input) {
@@ -4055,9 +4057,12 @@ function captureStaysWarm(): boolean {
 /** Keep a failed recording for **Retry** until `HELD_FOR_RETRY_MS` passes. */
 function holdAnywhereRecording(generation: number, source: AnywhereSource, expiresAt: number) {
   dropAnywhereHeld();
-  const timer = setTimeout(() => {
-    if (anywhereHeld?.timer === timer) endAnywhereHold();
-  }, Math.max(0, expiresAt - Date.now()));
+  const timer = setTimeout(
+    () => {
+      if (anywhereHeld?.timer === timer) endAnywhereHold();
+    },
+    Math.max(0, expiresAt - Date.now())
+  );
   anywhereHeld = { generation, source, expiresAt, timer };
 }
 
@@ -4433,7 +4438,11 @@ function anywhereDelivery(current: () => boolean): AnywhereDelivery {
     read: board.read,
     notify: notifyAnywhere,
     review: async (message, text) => {
-      await showAnywhereRecovery(message, text ? heldLastDictation(text, Date.now()) : null, current);
+      await showAnywhereRecovery(
+        message,
+        text ? heldLastDictation(text, Date.now()) : null,
+        current
+      );
     },
     pasteKey: anywherePasteKey(),
     oldBackendMessage: `The Biorouter service on ${host} is a version without local dictation. Update it to ${app.getVersion()} or later, or turn off Use external server in the desktop app under Settings > Advanced.`,
@@ -4459,7 +4468,7 @@ async function insertIntoAnywherePreview(
       log: appendInsertLog,
       review: () =>
         showAnywhereRecovery(
-          "Biorouter could not confirm the full insertion. Check the field before using the text on this card.",
+          'Biorouter could not confirm the full insertion. Check the field before using the text on this card.',
           delivery.held,
           current
         ),
@@ -4474,8 +4483,14 @@ async function showAnywhereRecovery(
   held: LastDictation | null,
   current: () => boolean
 ): Promise<void> {
-  const shown = await showAnywhereReview(message, held?.text, false, false, current, held?.expiresAt)
-    .catch(() => false);
+  const shown = await showAnywhereReview(
+    message,
+    held?.text,
+    false,
+    false,
+    current,
+    held?.expiresAt
+  ).catch(() => false);
   if (shown || !current()) return;
   if (held && held.expiresAt > Date.now() && tray) {
     holdLastDictation(held);
@@ -5089,7 +5104,13 @@ ipcMain.on('dictation:anywhere:capture-reply', async (event, reply: unknown) => 
       anywhereCaptureWindow?.webContents.send('dictation:anywhere:capture-command', {
         type: 'drop',
       });
-    void showAnywhereReview('Biorouter could not finish dictation. Try again.', null, false, retry, current);
+    void showAnywhereReview(
+      'Biorouter could not finish dictation. Try again.',
+      null,
+      false,
+      retry,
+      current
+    );
     if (!retry) closeCaptureAfterIdle();
   } else if (result.type === 'cancelled') {
     cancelAnywhere();
@@ -5814,7 +5835,10 @@ function textInsertServiceOnce(): TextInsertService | null {
       // that would snapshot and write the general pasteboard. A helper on a test pasteboard posts
       // no paste (a Command-V would paste the general one), so a live test never reaches the
       // person's clipboard through it.
-      helperPath: args === null || (dictationSeams.clipboardFile !== null && !insertTestPasteboard) ? null : textInsertHelperPath(app),
+      helperPath:
+        args === null || (dictationSeams.clipboardFile !== null && !insertTestPasteboard)
+          ? null
+          : textInsertHelperPath(app),
       args: args ?? [],
       // No environment, as for the fn helper. windowsHide is stated for the console-window
       // census, which reads every spawn site, platform-blind.
@@ -6069,8 +6093,13 @@ ipcMain.handle('dictation:copy-text', (event, text: unknown) => {
 ipcMain.handle('dictation:anywhere:review-copy', (event, revision: unknown) => {
   if (!isDictationReviewSender(event)) return false;
   return copyShownReview(
-    revision, anywhereReviewRevision, anywhereReviewText, anywhereReviewExpiresAt,
-    Date.now(), copyDictationToClipboard, clearAnywhereReview
+    revision,
+    anywhereReviewRevision,
+    anywhereReviewText,
+    anywhereReviewExpiresAt,
+    Date.now(),
+    copyDictationToClipboard,
+    clearAnywhereReview
   );
 });
 

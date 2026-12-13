@@ -245,7 +245,9 @@ describe('main types a dictation into the app that was in front', () => {
     expect(reply.slice(reply.indexOf("result.type === 'failed'"))).toContain(
       'anywhereInsertTarget = null;'
     );
-    expect(reply.slice(reply.indexOf("result.type === 'cancelled'"))).toContain('cancelAnywhere();');
+    expect(reply.slice(reply.indexOf("result.type === 'cancelled'"))).toContain(
+      'cancelAnywhere();'
+    );
     expect(slice('function cancelAnywhere()', 'function isDictationCaptureSender(')).toContain(
       'anywhereInsertTarget = null;'
     );
@@ -255,7 +257,9 @@ describe('main types a dictation into the app that was in front', () => {
     );
     expect(delivery).toContain('textInsertService.insert(pid, text, attempt.signal)');
     expect(source).toContain('externalPaste?.abort();');
-    expect(delivery).toContain("if (!textInsertService || !current()) return { ok: false, reason: 'failed' };");
+    expect(delivery).toContain(
+      "if (!textInsertService || !current()) return { ok: false, reason: 'failed' };"
+    );
     expect(delivery).toContain('write: board.write, read: board.read,');
   });
 
@@ -264,7 +268,9 @@ describe('main types a dictation into the app that was in front', () => {
     expect(once).toContain(
       "spawn(file, [...helperArgs], { stdio: ['pipe', 'pipe', 'ignore'], env: {}, windowsHide: true, })"
     );
-    expect(once).toContain('helperPath: args === null || (dictationSeams.clipboardFile !== null && !insertTestPasteboard) ? null : textInsertHelperPath(app),');
+    expect(once).toContain(
+      'helperPath: args === null || (dictationSeams.clipboardFile !== null && !insertTestPasteboard) ? null : textInsertHelperPath(app),'
+    );
     expect(once).toContain('const args = textInsertHelperArgs(app);');
     const sync = slice('function syncDictationHelpers()', 'async function insertView()');
     expect(sync).toContain('shortcutRegistered: anywhereShortcut !== null,');
@@ -337,7 +343,9 @@ describe('the capture window while fn may dictate into other apps', () => {
 
 describe('the dictation test seams reach only an unpackaged app (DESIGN 3.12)', () => {
   it('main reads them once through dictationTestSeams, and spells none of them itself', () => {
-    expect(source).toContain('const dictationSeams = dictationTestSeams(app, process.env, path.isAbsolute);');
+    expect(source).toContain(
+      'const dictationSeams = dictationTestSeams(app, process.env, path.isAbsolute);'
+    );
     for (const variable of [
       'BIOROUTER_FN_TRACE',
       'BIOROUTER_TEST_CLIPBOARD_FILE',
@@ -377,10 +385,20 @@ describe('the dictation test seams reach only an unpackaged app (DESIGN 3.12)', 
         "ipcMain.handle('dictation:anywhere:review-copy'",
         "ipcMain.handle('dictation:mic-status'"
       )
-    ).toContain('return copyShownReview(revision, anywhereReviewRevision, anywhereReviewText, anywhereReviewExpiresAt, Date.now(), copyDictationToClipboard, clearAnywhereReview);');
-    const write = slice('function copyDictationToClipboard(', "ipcMain.handle('dictation:copy-text'");
-    expect(write).toContain('const board = anywhereClipboard(); return copyAndVerify(text, board.write, board.read);');
-    const click = slice("ipcMain.handle('dictation:copy-text'", "ipcMain.handle('dictation:anywhere:review-copy'");
+    ).toContain(
+      'return copyShownReview(revision, anywhereReviewRevision, anywhereReviewText, anywhereReviewExpiresAt, Date.now(), copyDictationToClipboard, clearAnywhereReview);'
+    );
+    const write = slice(
+      'function copyDictationToClipboard(',
+      "ipcMain.handle('dictation:copy-text'"
+    );
+    expect(write).toContain(
+      'const board = anywhereClipboard(); return copyAndVerify(text, board.write, board.read);'
+    );
+    const click = slice(
+      "ipcMain.handle('dictation:copy-text'",
+      "ipcMain.handle('dictation:anywhere:review-copy'"
+    );
     expect(click).toContain('if (!isDictationSender(event)) return false;');
     expect(click).toContain('copyDictationToClipboard(text)');
   });
@@ -533,7 +551,9 @@ describe('Copy last dictation', () => {
 
   it('invalidates capture and target before Settings Off joins an already-stopping native insert', () => {
     const cancel = slice('function cancelAnywhere()', 'function isDictationCaptureSender(');
-    expect(cancel).toContain('if (anywhereGuestCancellation || anywhereNativeCancellation) return;');
+    expect(cancel).toContain(
+      'if (anywhereGuestCancellation || anywhereNativeCancellation) return;'
+    );
     const join = cancel.indexOf('const nativeStopped = textInsertService?.cancellingPaste();');
     expect(join).toBeGreaterThan(cancel.indexOf('const generation = ++anywhereGeneration;'));
     expect(join).toBeGreaterThan(cancel.indexOf('anywherePreviewTarget = null;'));
@@ -544,7 +564,9 @@ describe('Copy last dictation', () => {
     expect(cancel.slice(join)).toContain('anywhereNativeCancellation = nativeStopped;');
 
     const settings = slice("ipcMain.handle('dictation:anywhere:set'", '// ── The fn key');
-    expect(settings).toContain('const restoration = next.enabled ? null : anywhereNativeCancellation;');
+    expect(settings).toContain(
+      'const restoration = next.enabled ? null : anywhereNativeCancellation;'
+    );
     expect(settings).toContain('if (restoration) await restoration; return apply();');
   });
 
@@ -552,7 +574,9 @@ describe('Copy last dictation', () => {
     const cancel = slice('function cancelAnywhere()', 'function isDictationCaptureSender(');
     expect(cancel).toContain('anywhereGuestCancellation = committing;');
     expect(cancel).toContain('void committing.then((landed) => { finish();');
-    expect(cancel).toContain("notifyAnywhere('The dictation reached the field before it was canceled.');");
+    expect(cancel).toContain(
+      "notifyAnywhere('The dictation reached the field before it was canceled.');"
+    );
     expect(cancel).toContain('delivery.held, () => generation === anywhereGeneration');
   });
 

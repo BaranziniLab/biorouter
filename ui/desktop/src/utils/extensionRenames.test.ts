@@ -28,9 +28,9 @@ describe('extension renames', () => {
       renames: Array<{ from: string; to: string; previous_ids?: string[] }>;
     };
     expect(table.version).toBe(1);
-    expect(EXTENSION_RENAMES.map(({ from, to, previous_ids }) => ({ from, to, previous_ids }))).toEqual(
-      table.renames.map(({ from, to, previous_ids }) => ({ from, to, previous_ids }))
-    );
+    expect(
+      EXTENSION_RENAMES.map(({ from, to, previous_ids }) => ({ from, to, previous_ids }))
+    ).toEqual(table.renames.map(({ from, to, previous_ids }) => ({ from, to, previous_ids })));
   });
 
   it('resolves an old id to the current one, and never the other way', () => {
@@ -45,7 +45,9 @@ describe('extension renames', () => {
     for (const id of ['chemoinformaticsagent', 'chemoinformatics', 'chemoinformatics-tools']) {
       expect(currentExtensionKey(id)).toBe('chemoinformatics-tools');
       expect(allExtensionKeys(id)).toEqual([
-        'chemoinformatics-tools', 'chemoinformaticsagent', 'chemoinformatics',
+        'chemoinformatics-tools',
+        'chemoinformaticsagent',
+        'chemoinformatics',
       ]);
     }
     expect(isRenamedAway('gptragent')).toBe(true);

@@ -414,7 +414,9 @@ describe('the context ring sweeps only for a live update in the same chat (V2-R3
     );
     try {
       await tab.click('[data-testid="context-window-indicator"]');
-      await tab.waitForSelector('[data-testid="context-card"] [role="slider"][aria-disabled="false"]');
+      await tab.waitForSelector(
+        '[data-testid="context-card"] [role="slider"][aria-disabled="false"]'
+      );
       const measure = () =>
         tab.evaluate(() => {
           const box = (el: Element) => {

@@ -31,7 +31,9 @@ const electron = vi.hoisted(() => {
       loadURL: ReturnType<typeof vi.fn>;
       reload: ReturnType<typeof vi.fn>;
       executeJavaScript: ReturnType<typeof vi.fn>;
-      executeJavaScriptInIsolatedWorld: Mock<(world: number, scripts: { code: string }[]) => Promise<unknown>>;
+      executeJavaScriptInIsolatedWorld: Mock<
+        (world: number, scripts: { code: string }[]) => Promise<unknown>
+      >;
       isFocused: ReturnType<typeof vi.fn>;
       focus: ReturnType<typeof vi.fn>;
       setGuestFocused: (focused: boolean) => void;
@@ -730,9 +732,18 @@ describe('the Dictate into this application focus check', () => {
   function layout(field: HTMLElement) {
     // jsdom has no layout engine. These stand in for Chromium's two visibility checks.
     Object.defineProperties(field, {
-      getClientRects: { value: () => field.closest('[hidden]') ? [] : [{ width: 120, height: 24 }] },
-      getBoundingClientRect: { configurable: true, value: () => ({ width: 120, height: 24, top: 5, left: 5, right: 125, bottom: 29 }) },
-      checkVisibility: { value: () => getComputedStyle(field).visibility !== 'hidden' && getComputedStyle(field).opacity !== '0' },
+      getClientRects: {
+        value: () => (field.closest('[hidden]') ? [] : [{ width: 120, height: 24 }]),
+      },
+      getBoundingClientRect: {
+        configurable: true,
+        value: () => ({ width: 120, height: 24, top: 5, left: 5, right: 125, bottom: 29 }),
+      },
+      checkVisibility: {
+        value: () =>
+          getComputedStyle(field).visibility !== 'hidden' &&
+          getComputedStyle(field).opacity !== '0',
+      },
     });
   }
 
@@ -745,7 +756,11 @@ describe('the Dictate into this application focus check', () => {
     return input;
   }
 
-  function pauseGuestCommand(contents: (typeof electron.views)[number]['webContents'], operation: string, afterEdit = false) {
+  function pauseGuestCommand(
+    contents: (typeof electron.views)[number]['webContents'],
+    operation: string,
+    afterEdit = false
+  ) {
     const entered = new Deferred<void>();
     const resume = new Deferred<void>();
     const execute = contents.executeJavaScriptInIsolatedWorld.getMockImplementation()!;
@@ -764,41 +779,46 @@ describe('the Dictate into this application focus check', () => {
   it('accepts an untouched autofocus field after installing the composition observer', async () => {
     const field = focusedInput();
     await openApp('autofocus');
-    await vi.waitFor(async () => expect(await managedAppHasFocusedField(owner, 'autofocus')).toBe(true));
+    await vi.waitFor(async () =>
+      expect(await managedAppHasFocusedField(owner, 'autofocus')).toBe(true)
+    );
     const target = await captureEmbeddedDictationTarget(owner, 'autofocus', 'fn');
     await expect(target!.insert('test', () => true)).resolves.toBe(true);
     expect(field.value).toBe('test');
   });
 
-  it.each(['hidden', 'transparent', 'offscreen', 'nested scroll clip'])('declines a still-focused %s field before changing it', async (state) => {
-    const contents = await openApp('visibility');
-    const field = focusedInput();
-    const target = await captureEmbeddedDictationTarget(owner, 'visibility', 'fn');
-    if (state === 'hidden') field.hidden = true;
-    else if (state === 'transparent') field.style.opacity = '0';
-    else if (state === 'offscreen') {
-      Object.defineProperty(field, 'getBoundingClientRect', {
-        value: () => ({ width: 100, height: 20, left: -200, right: -100, top: 5, bottom: 25 }),
-      });
-    } else {
-      const outer = document.createElement('div');
-      const scroll = document.createElement('div');
-      scroll.style.overflow = 'auto';
-      Object.defineProperties(scroll, {
-        getBoundingClientRect: { value: () => ({ left: 0, top: 35 }) },
-        clientWidth: { value: 120 },
-        clientHeight: { value: 24 },
-      });
-      document.body.append(outer);
-      outer.append(scroll);
-      scroll.append(field);
-      field.focus();
+  it.each(['hidden', 'transparent', 'offscreen', 'nested scroll clip'])(
+    'declines a still-focused %s field before changing it',
+    async (state) => {
+      const contents = await openApp('visibility');
+      const field = focusedInput();
+      const target = await captureEmbeddedDictationTarget(owner, 'visibility', 'fn');
+      if (state === 'hidden') field.hidden = true;
+      else if (state === 'transparent') field.style.opacity = '0';
+      else if (state === 'offscreen') {
+        Object.defineProperty(field, 'getBoundingClientRect', {
+          value: () => ({ width: 100, height: 20, left: -200, right: -100, top: 5, bottom: 25 }),
+        });
+      } else {
+        const outer = document.createElement('div');
+        const scroll = document.createElement('div');
+        scroll.style.overflow = 'auto';
+        Object.defineProperties(scroll, {
+          getBoundingClientRect: { value: () => ({ left: 0, top: 35 }) },
+          clientWidth: { value: 120 },
+          clientHeight: { value: 24 },
+        });
+        document.body.append(outer);
+        outer.append(scroll);
+        scroll.append(field);
+        field.focus();
+      }
+      await expect(managedAppHasFocusedField(owner, 'visibility')).resolves.toBe(false);
+      await expect(target!.insert('fixture', () => true)).resolves.toBe(false);
+      expect(contents.guestInsert).not.toHaveBeenCalled();
+      expect(field.value).toBe('');
     }
-    await expect(managedAppHasFocusedField(owner, 'visibility')).resolves.toBe(false);
-    await expect(target!.insert('fixture', () => true)).resolves.toBe(false);
-    expect(contents.guestInsert).not.toHaveBeenCalled();
-    expect(field.value).toBe('');
-  });
+  );
 
   it('refuses an overlong edit before touching the field and never repeats a partial edit', async () => {
     const contents = await openApp('limited');
@@ -814,37 +834,43 @@ describe('the Dictate into this application focus check', () => {
     field.removeAttribute('maxlength');
     const partial = await captureEmbeddedDictationTarget(owner, 'limited', 'fn');
     const edit = contents.guestInsert.getMockImplementation()!;
-    contents.guestInsert.mockImplementationOnce((command, showUI, text: string) => edit(command, showUI, text.slice(0, 2)));
+    contents.guestInsert.mockImplementationOnce((command, showUI, text: string) =>
+      edit(command, showUI, text.slice(0, 2))
+    );
     await expect(partial!.insert('three', () => true)).resolves.toBe(false);
     expect(field.value).toBe('ABth');
     await expect(partial!.insert('three', () => true)).resolves.toBe(false);
     expect(contents.guestInsert).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['cancel during preparation', 'agent during preparation', 'cancel during dispatch', 'agent during dispatch'])(
-    'leaves the actual field untouched after %s',
-    async (scenario) => {
-      const contents = await openApp('pending');
-      const field = focusedInput();
-      const target = await captureEmbeddedDictationTarget(owner, 'pending', 'fn');
-      const dispatch = scenario.endsWith('dispatch');
-      const gate = pauseGuestCommand(contents, dispatch ? '?.insert(' : '?.prepared(');
-      const pending = target!.insert('fixture', () => true);
-      await gate.entered.promise;
-      let acknowledged = false;
-      const handoff = Promise.resolve(
-        scenario.startsWith('agent') ? beginAgentInput(owner, 'pending') : target!.revoke()
-      ).then(() => { acknowledged = true; });
-      await Promise.resolve();
-      if (dispatch) expect(acknowledged).toBe(false);
-      expect(field.value).toBe('');
-      gate.resume.resolve();
-      await expect(pending).resolves.toBe(false);
-      await handoff;
-      expect(field.value).toBe('');
-      expect(contents.guestInsert).not.toHaveBeenCalled();
-    }
-  );
+  it.each([
+    'cancel during preparation',
+    'agent during preparation',
+    'cancel during dispatch',
+    'agent during dispatch',
+  ])('leaves the actual field untouched after %s', async (scenario) => {
+    const contents = await openApp('pending');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'pending', 'fn');
+    const dispatch = scenario.endsWith('dispatch');
+    const gate = pauseGuestCommand(contents, dispatch ? '?.insert(' : '?.prepared(');
+    const pending = target!.insert('fixture', () => true);
+    await gate.entered.promise;
+    let acknowledged = false;
+    const handoff = Promise.resolve(
+      scenario.startsWith('agent') ? beginAgentInput(owner, 'pending') : target!.revoke()
+    ).then(() => {
+      acknowledged = true;
+    });
+    await Promise.resolve();
+    if (dispatch) expect(acknowledged).toBe(false);
+    expect(field.value).toBe('');
+    gate.resume.resolve();
+    await expect(pending).resolves.toBe(false);
+    await handoff;
+    expect(field.value).toBe('');
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+  });
 
   it('grants agent input only after the acknowledgement of an edit already made', async () => {
     const contents = await openApp('committed');
@@ -855,7 +881,9 @@ describe('the Dictate into this application focus check', () => {
     await gate.entered.promise;
     expect(field.value).toBe('once');
     let granted = false;
-    const handoff = beginAgentInput(owner, 'committed').then(() => { granted = true; });
+    const handoff = beginAgentInput(owner, 'committed').then(() => {
+      granted = true;
+    });
     await Promise.resolve();
     expect(granted).toBe(false);
     gate.resume.resolve();
@@ -957,58 +985,70 @@ describe('the Dictate into this application focus check', () => {
     }
   });
 
-  it.each(['password', 'checkbox', 'number'])('excludes %s from the visible toolbar and Fn', async (type) => {
-    const contents = await openApp('secure');
-    focusedInput(type);
-    await expect(managedAppHasFocusedField(owner, 'secure')).resolves.toBe(false);
-    await expect(captureEmbeddedDictationTarget(owner, 'secure', 'fn')).resolves.toBeNull();
-    expect(contents.guestInsert).not.toHaveBeenCalled();
-  });
-
-  it.each(['toolbar', 'fn'] as const)('inserts once into the original field through %s', async (route) => {
-    const contents = await openApp('insert');
-    const field = focusedInput();
-    field.value = 'one two';
-    field.setSelectionRange(4, 7);
-    if (route === 'toolbar') contents.setGuestFocused(false);
-    const target = await captureEmbeddedDictationTarget(owner, 'insert', route);
-    expect(target).not.toBeNull();
-    await expect(target!.insert('three', () => true)).resolves.toBe(true);
-    expect(field.value).toBe('one three');
-    await expect(target!.insert('again', () => true)).resolves.toBe(false);
-    expect(contents.guestInsert).toHaveBeenCalledTimes(1);
-    expect(contents.focus).toHaveBeenCalledTimes(route === 'toolbar' ? 1 : 0);
-  });
-
-  it.each(['changed field', 'password', 'read-only', 'disabled', 'hidden', 'navigation', 'composition', 'cancelled'])(
-    'keeps a prior capture out of a field after %s',
-    async (change) => {
-      const contents = await openApp('changed');
-      const field = focusedInput();
-      const target = await captureEmbeddedDictationTarget(owner, 'changed', 'fn');
-      expect(target).not.toBeNull();
-      if (change === 'changed field') {
-        focusedInput();
-        field.focus();
-      }
-      if (change === 'password') field.type = 'password';
-      if (change === 'read-only') field.readOnly = true;
-      if (change === 'disabled') field.disabled = true;
-      if (change === 'hidden') {
-        setEmbeddedBrowserVisible(owner, 'changed', false);
-        setEmbeddedBrowserVisible(owner, 'changed', true);
-      }
-      if (change === 'navigation')
-        contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
-      if (change === 'composition') {
-        contents.composition('compositionstart', field);
-        field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
-      }
-      await expect(target!.insert('fixture', () => change !== 'cancelled')).resolves.toBe(false);
+  it.each(['password', 'checkbox', 'number'])(
+    'excludes %s from the visible toolbar and Fn',
+    async (type) => {
+      const contents = await openApp('secure');
+      focusedInput(type);
+      await expect(managedAppHasFocusedField(owner, 'secure')).resolves.toBe(false);
+      await expect(captureEmbeddedDictationTarget(owner, 'secure', 'fn')).resolves.toBeNull();
       expect(contents.guestInsert).not.toHaveBeenCalled();
-      expect(field.value).toBe('');
     }
   );
+
+  it.each(['toolbar', 'fn'] as const)(
+    'inserts once into the original field through %s',
+    async (route) => {
+      const contents = await openApp('insert');
+      const field = focusedInput();
+      field.value = 'one two';
+      field.setSelectionRange(4, 7);
+      if (route === 'toolbar') contents.setGuestFocused(false);
+      const target = await captureEmbeddedDictationTarget(owner, 'insert', route);
+      expect(target).not.toBeNull();
+      await expect(target!.insert('three', () => true)).resolves.toBe(true);
+      expect(field.value).toBe('one three');
+      await expect(target!.insert('again', () => true)).resolves.toBe(false);
+      expect(contents.guestInsert).toHaveBeenCalledTimes(1);
+      expect(contents.focus).toHaveBeenCalledTimes(route === 'toolbar' ? 1 : 0);
+    }
+  );
+
+  it.each([
+    'changed field',
+    'password',
+    'read-only',
+    'disabled',
+    'hidden',
+    'navigation',
+    'composition',
+    'cancelled',
+  ])('keeps a prior capture out of a field after %s', async (change) => {
+    const contents = await openApp('changed');
+    const field = focusedInput();
+    const target = await captureEmbeddedDictationTarget(owner, 'changed', 'fn');
+    expect(target).not.toBeNull();
+    if (change === 'changed field') {
+      focusedInput();
+      field.focus();
+    }
+    if (change === 'password') field.type = 'password';
+    if (change === 'read-only') field.readOnly = true;
+    if (change === 'disabled') field.disabled = true;
+    if (change === 'hidden') {
+      setEmbeddedBrowserVisible(owner, 'changed', false);
+      setEmbeddedBrowserVisible(owner, 'changed', true);
+    }
+    if (change === 'navigation')
+      contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+    if (change === 'composition') {
+      contents.composition('compositionstart', field);
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    }
+    await expect(target!.insert('fixture', () => change !== 'cancelled')).resolves.toBe(false);
+    expect(contents.guestInsert).not.toHaveBeenCalled();
+    expect(field.value).toBe('');
+  });
 
   it('admits a plain tab through Fn only while its page owns keyboard focus and composition has ended', async () => {
     createEmbeddedBrowser(owner, 'tab', 'https://example.org/', vi.fn());

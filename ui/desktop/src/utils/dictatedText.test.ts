@@ -205,7 +205,9 @@ describe('insertDictatedText', () => {
     const exec = fakeExecCommand();
     const setByState = vi.fn();
     field.setSelectionRange(1, 3);
-    expect(insertDictatedText(field, at(3), 'def', setByState, { composing: true })).toBe('refused');
+    expect(insertDictatedText(field, at(3), 'def', setByState, { composing: true })).toBe(
+      'refused'
+    );
     expect(field.value).toBe('abc');
     expect([field.selectionStart, field.selectionEnd]).toEqual([1, 3]);
     expect(setByState).not.toHaveBeenCalled();

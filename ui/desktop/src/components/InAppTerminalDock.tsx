@@ -94,8 +94,7 @@ function makePaneTitle(workingDir: string | undefined, index: number) {
 // This stack must stay the same list as --font-mono in styles/main.css, family
 // for family and in order, so a command pasted from a chat code block renders in
 // exactly the same face. `styles/fontStacks.test.ts` holds the two together.
-const TERMINAL_FONT =
-  '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
+const TERMINAL_FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
 const TERMINAL_FONT_SIZE = 12;
 
 /**

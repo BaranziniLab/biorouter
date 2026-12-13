@@ -249,7 +249,10 @@ describe('stalled worklet capture lifetime', () => {
       onInserted,
     });
     const settled = vi.fn();
-    void startDictation({ key: 'tab:fixture', target: { target_kind: 'chat' } }).then(settled, settled);
+    void startDictation({ key: 'tab:fixture', target: { target_kind: 'chat' } }).then(
+      settled,
+      settled
+    );
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(getUserMedia).toHaveBeenCalledOnce();
@@ -316,7 +319,6 @@ describe('startCapture', () => {
     expect(media.tracks[0].readyState).toBe('ended');
     expect(nodes).toHaveLength(0);
   });
-
 
   it('asks for the device inside the call, and on the desktop starts the 16 kHz context once the stream is here', async () => {
     const { options: opts } = options({ noiseSuppression: true, deviceId: 'dev-1' });
@@ -900,7 +902,6 @@ describe('the MediaRecorder fallback', () => {
       expect(media.tracks[0].readyState).toBe('ended');
     }
   );
-
 
   it.each(['while recording', 'while waiting for stop'] as const)(
     'ends capture on a runtime recorder error %s',

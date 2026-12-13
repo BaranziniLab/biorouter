@@ -559,43 +559,63 @@ describe('where the text goes, for the dictation history', () => {
 });
 
 describe('delivery to a bound guest field', () => {
-  it.each(['inserted', 'refused', 'rejected'])('waits for the guest before reporting %s', async (outcome) => {
-    let finish!: () => void;
-    const delivery = {
-      insert: vi.fn(() => new Promise<boolean>((resolve, reject) => {
-        finish = () => outcome === 'rejected' ? reject(new Error('guest closed')) : resolve(outcome === 'inserted');
-      })),
-      log: vi.fn(),
-      review: vi.fn().mockResolvedValue(undefined),
-    };
-    const done = deliverPreviewTranscript('test phrase', () => true, delivery);
-    expect(delivery.log).not.toHaveBeenCalled();
-    expect(delivery.review).not.toHaveBeenCalled();
-    finish();
-    await done;
-    expect(delivery.log).toHaveBeenCalledExactlyOnceWith({
-      route: 'app_preview', method: 'embedded', bundle: null,
-      result: outcome === 'inserted' ? 'inserted' : 'refused', chars: 11,
-    });
-    if (outcome === 'inserted') expect(delivery.review).not.toHaveBeenCalled();
-    else expect(delivery.review).toHaveBeenCalledExactlyOnceWith('test phrase');
-  });
+  it.each(['inserted', 'refused', 'rejected'])(
+    'waits for the guest before reporting %s',
+    async (outcome) => {
+      let finish!: () => void;
+      const delivery = {
+        insert: vi.fn(
+          () =>
+            new Promise<boolean>((resolve, reject) => {
+              finish = () =>
+                outcome === 'rejected'
+                  ? reject(new Error('guest closed'))
+                  : resolve(outcome === 'inserted');
+            })
+        ),
+        log: vi.fn(),
+        review: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = deliverPreviewTranscript('test phrase', () => true, delivery);
+      expect(delivery.log).not.toHaveBeenCalled();
+      expect(delivery.review).not.toHaveBeenCalled();
+      finish();
+      await done;
+      expect(delivery.log).toHaveBeenCalledExactlyOnceWith({
+        route: 'app_preview',
+        method: 'embedded',
+        bundle: null,
+        result: outcome === 'inserted' ? 'inserted' : 'refused',
+        chars: 11,
+      });
+      if (outcome === 'inserted') expect(delivery.review).not.toHaveBeenCalled();
+      else expect(delivery.review).toHaveBeenCalledExactlyOnceWith('test phrase');
+    }
+  );
 
-  it.each([true, false])('drops an outstanding guest reply (%s) after cancellation or replacement', async (answer) => {
-    let finish!: (result: boolean) => void;
-    let generation = 1;
-    const delivery = {
-      insert: vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; })),
-      log: vi.fn(),
-      review: vi.fn().mockResolvedValue(undefined),
-    };
-    const done = deliverPreviewTranscript('test phrase', () => generation === 1, delivery);
-    generation += 1;
-    finish(answer);
-    await done;
-    expect(delivery.log).not.toHaveBeenCalled();
-    expect(delivery.review).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'drops an outstanding guest reply (%s) after cancellation or replacement',
+    async (answer) => {
+      let finish!: (result: boolean) => void;
+      let generation = 1;
+      const delivery = {
+        insert: vi.fn(
+          () =>
+            new Promise<boolean>((resolve) => {
+              finish = resolve;
+            })
+        ),
+        log: vi.fn(),
+        review: vi.fn().mockResolvedValue(undefined),
+      };
+      const done = deliverPreviewTranscript('test phrase', () => generation === 1, delivery);
+      generation += 1;
+      finish(answer);
+      await done;
+      expect(delivery.log).not.toHaveBeenCalled();
+      expect(delivery.review).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('typing the text into the app in front (DD-97)', () => {
@@ -684,25 +704,35 @@ describe('typing the text into the app in front (DD-97)', () => {
     expect(deps.review).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])('discards an outstanding helper reply (%s) once the capture is cancelled', async (inserted) => {
-    let finish!: (result: InsertResult) => void;
-    let enabled = true;
-    const deps = delivery(() => new Promise((resolve) => { finish = resolve; }));
-    const done = deliverAnywhereTranscript(transcript(), target, deps, () => enabled);
-    enabled = false;
-    finish(inserted ? { ok: true } : { ok: false, reason: 'target-changed' });
-    await expect(done).resolves.toEqual({ kind: 'cancelled' });
-    for (const effect of [deps.write, deps.read, deps.log, deps.review, deps.notify])
-      expect(effect).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    'discards an outstanding helper reply (%s) once the capture is cancelled',
+    async (inserted) => {
+      let finish!: (result: InsertResult) => void;
+      let enabled = true;
+      const deps = delivery(
+        () =>
+          new Promise((resolve) => {
+            finish = resolve;
+          })
+      );
+      const done = deliverAnywhereTranscript(transcript(), target, deps, () => enabled);
+      enabled = false;
+      finish(inserted ? { ok: true } : { ok: false, reason: 'target-changed' });
+      await expect(done).resolves.toEqual({ kind: 'cancelled' });
+      for (const effect of [deps.write, deps.read, deps.log, deps.review, deps.notify])
+        expect(effect).not.toHaveBeenCalled();
+    }
+  );
 
   it('holds the words for review without reading or replacing an intervening copy', async () => {
     const deps = delivery(async () => ({ ok: false, reason: 'clipboard-changed' }));
     await expect(deliverAnywhereTranscript(transcript(), target, deps)).resolves.toEqual({
-      kind: 'review', reason: 'clipboard-changed',
+      kind: 'review',
+      reason: 'clipboard-changed',
     });
     expect(deps.review).toHaveBeenCalledExactlyOnceWith(
-      'Your clipboard changed. Your dictation is on this card.', 'hello world'
+      'Your clipboard changed. Your dictation is on this card.',
+      'hello world'
     );
     expect(deps.read).not.toHaveBeenCalled();
     expect(deps.write).not.toHaveBeenCalled();
@@ -722,33 +752,46 @@ describe('typing the text into the app in front (DD-97)', () => {
     expect(write).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['read', 'write'] as const)('holds the transcript when clipboard %s throws', async (op) => {
-    const deps = delivery(async () => ({ ok: false, reason: 'failed' }));
-    deps[op].mockImplementation(() => { throw new Error('fixture sink unavailable'); });
-    await expect(deliverAnywhereTranscript(transcript(), target, deps)).resolves.toEqual({ kind: 'review', reason: 'failed' });
-    expect(deps.review).toHaveBeenCalledExactlyOnceWith(REVIEW_COPY_FAILED, 'hello world');
-    expect(deps.notify).not.toHaveBeenCalled();
-  });
-
-  it.each<Exclude<InsertRefusal, 'clipboard-changed' | 'unconfirmed'>>(['no-permission', 'secure-input', 'target-changed', 'failed'])(
-    'copies when the helper refuses with %s, and the notification says why',
-    async (reason) => {
-      const deps = delivery(async () => ({ ok: false, reason }));
-      expect(await deliverAnywhereTranscript(transcript(), target, deps)).toEqual({
-        kind: 'copied',
-        reason,
+  it.each(['read', 'write'] as const)(
+    'holds the transcript when clipboard %s throws',
+    async (op) => {
+      const deps = delivery(async () => ({ ok: false, reason: 'failed' }));
+      deps[op].mockImplementation(() => {
+        throw new Error('fixture sink unavailable');
       });
-      expect(deps.write).toHaveBeenCalledExactlyOnceWith('hello world');
-      expect(deps.notify).toHaveBeenCalledExactlyOnceWith(insertRefusalMessage(reason, '⌘V'));
-      // The card never takes focus from the app while the copy is good.
-      expect(deps.review).not.toHaveBeenCalled();
+      await expect(deliverAnywhereTranscript(transcript(), target, deps)).resolves.toEqual({
+        kind: 'review',
+        reason: 'failed',
+      });
+      expect(deps.review).toHaveBeenCalledExactlyOnceWith(REVIEW_COPY_FAILED, 'hello world');
+      expect(deps.notify).not.toHaveBeenCalled();
     }
   );
 
+  it.each<Exclude<InsertRefusal, 'clipboard-changed' | 'unconfirmed'>>([
+    'no-permission',
+    'secure-input',
+    'target-changed',
+    'failed',
+  ])('copies when the helper refuses with %s, and the notification says why', async (reason) => {
+    const deps = delivery(async () => ({ ok: false, reason }));
+    expect(await deliverAnywhereTranscript(transcript(), target, deps)).toEqual({
+      kind: 'copied',
+      reason,
+    });
+    expect(deps.write).toHaveBeenCalledExactlyOnceWith('hello world');
+    expect(deps.notify).toHaveBeenCalledExactlyOnceWith(insertRefusalMessage(reason, '⌘V'));
+    // The card never takes focus from the app while the copy is good.
+    expect(deps.review).not.toHaveBeenCalled();
+  });
+
   it('holds an unconfirmed paste after a helper error, without a second clipboard write', async () => {
-    const deps = delivery(async () => { throw new Error('gone'); });
+    const deps = delivery(async () => {
+      throw new Error('gone');
+    });
     await expect(deliverAnywhereTranscript(transcript(), target, deps)).resolves.toEqual({
-      kind: 'review', reason: 'unconfirmed',
+      kind: 'review',
+      reason: 'unconfirmed',
     });
     expect(deps.review).toHaveBeenCalledExactlyOnceWith(
       'Biorouter could not confirm the paste. Check the target before using the text on this card.',
@@ -1159,7 +1202,8 @@ describe('the dictation test seams (DESIGN 3.12)', () => {
           [DICTATION_TEST_SEAM_ENV.fnTrace]: 'true',
           [DICTATION_TEST_SEAM_ENV.clipboardFile]: 'clipboard.txt',
           [DICTATION_TEST_SEAM_ENV.insertLog]: '/tmp/a\0b',
-        }, path.posix.isAbsolute
+        },
+        path.posix.isAbsolute
       )
     ).toEqual({ fnTrace: false, clipboardFile: false, insertLog: null });
     expect(dictationTestSeams({ isPackaged: false }, {}, path.posix.isAbsolute)).toEqual({
@@ -1171,11 +1215,22 @@ describe('the dictation test seams (DESIGN 3.12)', () => {
 
   it('suppresses a requested sink the host cannot use', () => {
     for (const name of ['', '  ', 'relative', 'C:\\fixtures\\board']) {
-      const seams = dictationTestSeams({ isPackaged: false }, { [DICTATION_TEST_SEAM_ENV.clipboardFile]: name }, path.posix.isAbsolute);
+      const seams = dictationTestSeams(
+        { isPackaged: false },
+        { [DICTATION_TEST_SEAM_ENV.clipboardFile]: name },
+        path.posix.isAbsolute
+      );
       expect(anywhereClipboardTarget(seams, false)).toEqual({ kind: 'none' });
     }
-    const win = dictationTestSeams({ isPackaged: false }, { [DICTATION_TEST_SEAM_ENV.clipboardFile]: 'C:\\fixtures\\board' }, path.win32.isAbsolute);
-    expect(anywhereClipboardTarget(win, false)).toEqual({ kind: 'file', file: 'C:\\fixtures\\board' });
+    const win = dictationTestSeams(
+      { isPackaged: false },
+      { [DICTATION_TEST_SEAM_ENV.clipboardFile]: 'C:\\fixtures\\board' },
+      path.win32.isAbsolute
+    );
+    expect(anywhereClipboardTarget(win, false)).toEqual({
+      kind: 'file',
+      file: 'C:\\fixtures\\board',
+    });
   });
 
   it('keeps the copy paths off the clipboard in a run that names a test pasteboard', () => {
