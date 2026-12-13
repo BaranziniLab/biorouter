@@ -80,6 +80,10 @@ Malformed parameters on a recognized request return `-32602` with the request ID
 
 Plain clients receive readable text for assistant A2UI blocks and built-in display tools. Biorouter compiles standalone `<a2ui>` and `</a2ui>` Express blocks locally and accepts fenced `a2ui` JSON Lines for compatibility. The same projection applies during a live prompt and `session/load`. The stored chat retains its source. Replayed user text and thought chunks stay literal.
 
+Plain-text choices are numbered. Reply in the conversation with your choice or field values. A generated form can suggest a reply. It cannot settle an MCP question or authorize a tool.
+
+If a running MCP tool needs an ordinary form answer, the ACP connection has no supported way to collect it. Biorouter cancels that live request and suggests trying again in the desktop app. It does not send the form or its fields to the client. Loading a saved session does not cancel or repeat a request. Tool permissions still use ACP's permission flow.
+
 To render the local Biorouter science catalog, include this offer in `initialize` on each connection. It can share `_meta` with the independent title option.
 
 ```json

@@ -729,15 +729,14 @@ impl BioRouterAcpAgent {
                 let Some(agent) = live_agent else {
                     return Ok(());
                 };
-                if let ActionRequiredData::ToolConfirmation {
-                    id,
-                    tool_name,
-                    arguments,
-                    prompt,
-                    ..
-                } = &action_required.data
-                {
-                    Self::handle_tool_permission_request(
+                match &action_required.data {
+                    ActionRequiredData::ToolConfirmation {
+                        id,
+                        tool_name,
+                        arguments,
+                        prompt,
+                        ..
+                    } => Self::handle_tool_permission_request(
                         agent.clone(),
                         id.clone(),
                         tool_name.clone(),
@@ -745,7 +744,15 @@ impl BioRouterAcpAgent {
                         prompt.clone(),
                         session_id,
                         cx,
-                    )?;
+                    )?,
+                    ActionRequiredData::Elicitation { id, .. }
+                        if message.role == Role::Assistant && message.is_user_visible() =>
+                    {
+                        if let Some(notice) = cancel_unsupported_question(session_id, id) {
+                            send(notice)?;
+                        }
+                    }
+                    _ => {}
                 }
             }
             _ => {
@@ -885,6 +892,21 @@ impl BioRouterAcpAgent {
 
         Ok(())
     }
+}
+
+/// ACP permission options cannot answer a form. Only the exact live ordinary
+/// waiter can accept cancellation, so stale or already settled cards stay silent.
+fn cancel_unsupported_question(session_id: &SessionId, id: &str) -> Option<SessionUpdate> {
+    use biorouter::action_required_manager::ActionRequiredManager;
+    use biorouter::pending_user_action::ResolveOutcome;
+
+    let outcome =
+        ActionRequiredManager::global().resolve_ordinary_elicitation(&session_id.0, id, None);
+    (outcome == ResolveOutcome::Delivered).then(|| {
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            "\n\nBiorouter cancelled the tool's question because this ACP connection can't collect form answers. To answer it, try again in the Biorouter desktop app.\n\n",
+        ))))
+    })
 }
 
 fn outcome_to_confirmation(outcome: &RequestPermissionOutcome) -> PermissionConfirmation {
@@ -1698,6 +1720,48 @@ mod tests {
     use std::io::Write;
     use tempfile::NamedTempFile;
     use test_case::test_case;
+
+    #[tokio::test]
+    async fn unsupported_question_only_cancels_the_exact_live_waiter_once() {
+        use biorouter::action_required_manager::ActionRequiredManager;
+        use std::time::Duration;
+
+        let session: SessionId = "acp-ordinary-question".into();
+        let manager = ActionRequiredManager::global();
+        let waiter = manager.request_and_wait(
+            "PRIVATE_QUESTION".into(),
+            serde_json::json!({"type":"object","properties":{"PRIVATE_FIELD":{"type":"string"}}}),
+            Duration::from_secs(5),
+            Some(&session.0),
+        );
+        tokio::pin!(waiter);
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        let id = manager
+            .drain_requests(&session.0)
+            .into_iter()
+            .flat_map(|message| message.content)
+            .find_map(|content| match content {
+                MessageContent::ActionRequired(action) => match action.data {
+                    ActionRequiredData::Elicitation { id, message, .. }
+                        if message == "PRIVATE_QUESTION" =>
+                    {
+                        Some(id)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("the ordinary input request is waiting");
+        assert!(cancel_unsupported_question(&"another-session".into(), &id).is_none());
+        assert!(cancel_unsupported_question(&session, "stale-id").is_none());
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        let notice = cancel_unsupported_question(&session, &id).unwrap();
+        assert!(matches!(notice, SessionUpdate::AgentMessageChunk(_)));
+        assert!(!serde_json::to_string(&notice).unwrap().contains("PRIVATE_"));
+        assert!(cancel_unsupported_question(&session, &id).is_none());
+        assert_eq!(waiter.await.unwrap(), None);
+        assert!(cancel_unsupported_question(&session, &id).is_none());
+    }
 
     #[test]
     fn saved_chats_serialize_turns_across_connections_but_other_chats_keep_running() {

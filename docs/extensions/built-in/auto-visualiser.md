@@ -69,6 +69,8 @@ Use the tools exposed for this turn. `a2ui__describe_catalog` with no arguments 
 
 [ACP clients](../../integrations/acp.md#optional-a2ui-displays) receive a text projection. Clients that advertise A2UI 1.0 with `biorouter:science:v1` in their supported catalogs can also receive structured views through `org.biorouter/a2ui` metadata. Display negotiation grants no additional authority.
 
+On the CLI, TUI or a text-only ACP client, type a reply using the numbered option or label. A field summary includes its type, whether it is required, any default and any numeric bounds. If the text ends with “More content omitted”, ask for a shorter list. The summary fits within 4,096 characters and 64 lines.
+
 ### Older JSON messages
 
 Existing integrations may supply an array of A2UI 1.0 message objects as `messages` instead of `express`. Choose exactly one input. Older assistant messages may use an unquoted Markdown fence with only `a2ui` as its language. Each fence is independent. Include creation and updates together as one object, an array or one object per line. The marker can be three or more backticks or tildes, indented up to three spaces. Close with the same character at least as many times. The language tag ignores case.
