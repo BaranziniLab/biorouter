@@ -141,8 +141,9 @@ describe('a new tab grows in from its left edge', () => {
       const running = () =>
         tab
           .getAnimations()
-          .filter((a): a is CSSAnimation => a instanceof CSSAnimation)
-          .map((a) => a.animationName);
+          .flatMap((a) =>
+            'animationName' in a && typeof a.animationName === 'string' ? [a.animationName] : []
+          );
       const afterEntrance = running();
       delete tab.dataset.active;
       const afterBlur = running();

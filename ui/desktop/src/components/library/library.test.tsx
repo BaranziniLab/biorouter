@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { FALLBACK_REGISTRY } from '../baam/registry';
 import { getExtensionDetails, presentableLoad } from './catalog';
 import { assignments, glyphs } from './glyphs';
@@ -126,6 +126,11 @@ function Location() {
 }
 
 describe('library controls', () => {
+  beforeEach(() => {
+    // Restoring a public card expands its category for the rest of that window's session.
+    sessionStorage.removeItem('biorouter:library-folds');
+  });
+
   it('restores the public card without installing and preserves unrelated route state on close', async () => {
     const install = vi.fn();
     render(
@@ -153,11 +158,16 @@ describe('library controls', () => {
       registryId: 'item-' + i,
       name: 'Sample ' + i,
     }));
-    render(<LibraryPage kind="skill" items={items} addActions={[]} onCreate={vi.fn()} />);
+    const page = <LibraryPage kind="skill" items={items} addActions={[]} onCreate={vi.fn()} />;
+    const first = render(page);
     expect(screen.getAllByRole('listitem')).toHaveLength(6);
     fireEvent.click(screen.getByRole('button', { name: 'Show all 9' }));
     expect(screen.getAllByRole('listitem')).toHaveLength(9);
+    first.unmount();
+    render(page);
+    expect(screen.getAllByRole('listitem')).toHaveLength(9);
     fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(6);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'sample' } });
     expect(screen.getAllByRole('listitem')).toHaveLength(8);
     fireEvent.click(screen.getByRole('button', { name: 'Show 1 more' }));

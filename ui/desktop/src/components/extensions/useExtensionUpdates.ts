@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExtensionUpdateEvent, ExtensionUpdateRow } from '../../utils/extensionUpdater';
 import { toastError } from '../../toasts';
 import { useConfig } from '../ConfigContext';
@@ -28,7 +28,7 @@ export function useExtensionUpdates() {
   useEffect(() => {
     void read();
     return () => {
-      generation.current++;
+      generation.current += 1;
     };
   }, [read, extensionsList]);
 
@@ -50,20 +50,23 @@ export function useExtensionUpdates() {
     ]);
   }, [read, getExtensions]);
 
-  const onUpdate = useEffectEvent((event: ExtensionUpdateEvent) => {
-    // A held release or failed acceptance can end without an all-done event.
-    // Main serializes inventory reads after the operation that issued the notice.
-    if (event.type === 'update-held' || event.type === 'update-error') {
-      if (!running.current) setStatus('');
-      void read();
-    } else if (event.type === 'all-done' && running.current !== 'applying') {
-      if (!running.current) setStatus('');
-      if (event.updatedCount) void refresh();
-      else void read();
-    }
-  });
+  const onUpdate = useCallback(
+    (event: ExtensionUpdateEvent) => {
+      // A held release or failed acceptance can end without an all-done event.
+      // Main serializes inventory reads after the operation that issued the notice.
+      if (event.type === 'update-held' || event.type === 'update-error') {
+        if (!running.current) setStatus('');
+        void read();
+      } else if (event.type === 'all-done' && running.current !== 'applying') {
+        if (!running.current) setStatus('');
+        if (event.updatedCount) void refresh();
+        else void read();
+      }
+    },
+    [read, refresh]
+  );
 
-  useEffect(() => window.electron?.onExtensionUpdateEvent?.((event) => onUpdate(event)), []);
+  useEffect(() => window.electron?.onExtensionUpdateEvent?.(onUpdate), [onUpdate]);
 
   async function run(keys?: string[]) {
     if (running.current || keys?.length === 0) return;

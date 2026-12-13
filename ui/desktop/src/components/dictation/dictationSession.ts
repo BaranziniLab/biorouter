@@ -666,7 +666,10 @@ class Dictation {
   /** The composer's {@link DictationComposer.draftPrefix}, as last read. */
   draftPrefix: number;
 
-  constructor(private readonly options: StartDictationOptions, readonly token: object) {
+  constructor(
+    private readonly options: StartDictationOptions,
+    readonly token: object
+  ) {
     this.key = options.key;
     const composer = composers.get(options.key);
     this.storesDraft = composer?.storesDraft ?? false;
@@ -1339,7 +1342,10 @@ export function startDictation(options: StartDictationOptions): Promise<StartOut
   })();
 }
 
-function startDictationBody(options: StartDictationOptions, token: object = {}): Promise<StartOutcome> {
+function startDictationBody(
+  options: StartDictationOptions,
+  token: object = {}
+): Promise<StartOutcome> {
   if (active?.key !== options.key && needsSharedOriginNotice())
     return Promise.resolve({ kind: 'origin-notice' });
   installLockScreen();
@@ -1535,7 +1541,14 @@ function holdLostDictation(
   const timer = setTimeout(() => {
     if (lost?.timer === timer) dismissLostDictation();
   }, KEEP_LOST_MS);
-  lost = { home, text: transcript.text, transcript, streamId, timer, expiresAt: Date.now() + KEEP_LOST_MS };
+  lost = {
+    home,
+    text: transcript.text,
+    transcript,
+    streamId,
+    timer,
+    expiresAt: Date.now() + KEEP_LOST_MS,
+  };
   lostView = { home, text: transcript.text };
   // A dictation another pane displaced publishes nothing when it ends: its offer still shows.
   for (const listener of [...listeners]) listener();

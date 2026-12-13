@@ -343,7 +343,9 @@ describe('the first frames of Settings in a real browser (V4-R7-2)', () => {
   beforeAll(async () => {
     browser = await launchChromium();
     if (!browser) {
-      console.warn('No Chromium found (Playwright’s or Google Chrome): skipping the Settings frames.');
+      console.warn(
+        'No Chromium found (Playwright’s or Google Chrome): skipping the Settings frames.'
+      );
       return;
     }
     script = await bundle();

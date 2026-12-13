@@ -391,7 +391,10 @@ describe('creating a stream', () => {
     await expect(second).resolves.toEqual(TRANSCRIPT);
     expect(Array.from(daemon.audio('free'))).toEqual(Array.from(audio(2)));
     const creates = daemon.requests.filter((r) => r.path === '/dictation/streams');
-    expect(creates[0].json).toMatchObject({ session_id: 'busy-fixture', session_incarnation: '17' });
+    expect(creates[0].json).toMatchObject({
+      session_id: 'busy-fixture',
+      session_incarnation: '17',
+    });
     for (const attempt of creates.slice(1)) {
       expect(attempt.json).toMatchObject({ retry_of: 'unacknowledged' });
       expect(attempt.json).not.toHaveProperty('session_id');

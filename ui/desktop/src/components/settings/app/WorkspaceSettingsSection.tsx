@@ -52,7 +52,7 @@ export function AutomaticTabsRow() {
   useEffect(() => {
     void readPair();
     return () => {
-      generation.current++;
+      generation.current += 1;
     };
   }, [readPair, revision]);
 
@@ -67,7 +67,7 @@ export function AutomaticTabsRow() {
 
   const choose = (next: Choice) => {
     if (pending || value === null || next === value) return;
-    generation.current++;
+    generation.current += 1;
     setSaving(true);
     setError(undefined);
     let partial = false;

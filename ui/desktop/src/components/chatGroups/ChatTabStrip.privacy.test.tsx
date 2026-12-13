@@ -60,7 +60,7 @@ describe('ChatTabStrip — the privacy marking on the tab glyph', () => {
     vi.stubGlobal(
       'IntersectionObserver',
       class {
-        constructor(callback: IntersectionObserverCallback) {
+        constructor(callback: ConstructorParameters<typeof IntersectionObserver>[0]) {
           visible = (ratio) =>
             callback(
               [

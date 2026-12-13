@@ -491,12 +491,7 @@ describe('rendered local HTML panel access', () => {
     const path = '/workspace/report.html';
     const shownArtifact = { kind: 'file', path, title: 'Report' } as const;
     const { getByTitle } = render(
-      <Harness
-        share={null}
-        shownArtifact={shownArtifact}
-        fileSourceRevision="old"
-        renderedFrame
-      />
+      <Harness share={null} shownArtifact={shownArtifact} fileSourceRevision="old" renderedFrame />
     );
     const frame = getByTitle('Report') as HTMLIFrameElement;
     registerRenderedHtmlFrame(frame, path, 'old', 'test-document');

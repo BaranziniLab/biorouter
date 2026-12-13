@@ -450,7 +450,12 @@ describe('capturing the panel', () => {
     { revision: 'rev-1', matches: true },
     { revision: 'rev-2', matches: false },
   ])('checks HTML capture marker $revision against the panel', async ({ revision, matches }) => {
-    const shot = { path: '/tmp/report.png', width: 800, height: 600, verifiedHtmlRevision: revision };
+    const shot = {
+      path: '/tmp/report.png',
+      width: 800,
+      height: 600,
+      verifiedHtmlRevision: revision,
+    };
     registerPanelAccess(
       'html-file',
       accessor({

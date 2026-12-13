@@ -38,7 +38,6 @@ export const EXEMPT_STORE_KEYS: Readonly<Record<string, string>> = {
   'biorouter:settings-advanced': VIEW,
   'biorouter:sidebar-components-expanded': VIEW,
   'biorouter:sidebar-collapsed-folders': VIEW,
-  'biorouter:sidebar-recents-expanded': VIEW,
   'biorouter:crew:collapsed-teams': VIEW,
   'biorouter:dictionary-tab': VIEW,
   'biorouter:dictionary-revealed': VIEW,

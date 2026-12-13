@@ -426,9 +426,12 @@ async function waitForWorklet(
     const loaded = await new Promise<boolean>((resolve, reject) => {
       onAbort = () => reject(signal?.reason);
       signal?.addEventListener('abort', onAbort, { once: true });
-      timer = setTimeout(() => {
-        reject(new DOMException('Audio worklet setup timed out', 'TimeoutError'));
-      }, Math.max(0, deadline - now()));
+      timer = setTimeout(
+        () => {
+          reject(new DOMException('Audio worklet setup timed out', 'TimeoutError'));
+        },
+        Math.max(0, deadline - now())
+      );
       void module.then(resolve, reject);
     });
     signal?.throwIfAborted();
@@ -805,9 +808,12 @@ function startRecorder(
       options.onLive?.();
       resolve(capture);
     };
-    const timer = setTimeout(() => {
-      fail(new DOMException('MediaRecorder setup timed out', 'TimeoutError'));
-    }, Math.max(0, deadline - now()));
+    const timer = setTimeout(
+      () => {
+        fail(new DOMException('MediaRecorder setup timed out', 'TimeoutError'));
+      },
+      Math.max(0, deadline - now())
+    );
     signal?.addEventListener('abort', onAbort, { once: true });
     recorder.addEventListener('start', onStart);
     recorder.addEventListener('error', onError);

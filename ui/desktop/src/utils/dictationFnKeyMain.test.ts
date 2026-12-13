@@ -130,10 +130,17 @@ describe('where fn dictates', () => {
     expect(accepted).toBeGreaterThan(bind);
     expect(accepted).toBeLessThan(start.indexOf('await confirmAnywhereRemote('));
     expect(start).toContain('if (!current()) { target?.revoke(); return false; }');
-    expect(start.indexOf('if (!target) {', accepted)).toBeLessThan(start.indexOf('await confirmAnywhereRemote('));
+    expect(start.indexOf('if (!target) {', accepted)).toBeLessThan(
+      start.indexOf('await confirmAnywhereRemote(')
+    );
     expect(start).toContain('anywherePreviewTarget = target;');
-    const delivery = slice('async function insertIntoAnywherePreview(', 'async function showAnywhereReview(');
-    expect(delivery).toContain('await deliverPreviewTranscript(text, current, { insert: target.insert,');
+    const delivery = slice(
+      'async function insertIntoAnywherePreview(',
+      'async function showAnywhereReview('
+    );
+    expect(delivery).toContain(
+      'await deliverPreviewTranscript(text, current, { insert: target.insert,'
+    );
   });
 
   it('a release or another key reaches only what its own press started there', () => {
@@ -141,7 +148,9 @@ describe('where fn dictates', () => {
     const stop = run.slice(run.indexOf("case 'stop':"), run.indexOf("case 'cancel':"));
     expect(stop).toContain("if (intent !== 'toggle' && !fnAnywhereLive()) {");
     expect(stop).toContain('stopAnywhere();');
-    expect(stop).toContain("if (anywherePendingStart?.awaitingRemoteConsent) { forget(); cancelAnywhere(); return; }");
+    expect(stop).toContain(
+      'if (anywherePendingStart?.awaitingRemoteConsent) { forget(); cancelAnywhere(); return; }'
+    );
     const cancel = run.slice(run.indexOf("case 'cancel':"));
     expect(cancel).toContain('if (fnAnywhereLive()) cancelAnywhere();');
     expect(slice('function fnAnywhereLive()', 'function fnMayPrimeAnywhere()')).toContain(
@@ -354,12 +363,20 @@ describe('fn’s preview route in the embedded browser', () => {
   });
 
   it('confines field binding and editing to an isolated world and respects the agent input guard', () => {
-    const entry = part('function dictationEntry(', 'export async function captureEmbeddedDictationTarget(');
+    const entry = part(
+      'function dictationEntry(',
+      'export async function captureEmbeddedDictationTarget('
+    );
     expect(entry).toContain('if (entry.managed && !entry.managed.isActive()) return null;');
     expect(entry).toContain('entry.agentInputDepth > 0) return null;');
     expect(entry).toContain("if (route === 'toolbar' && !entry.managed) return null;");
-    const world = part('async function inDictationWorld(', 'export async function managedAppHasFocusedField(');
-    expect(world).toContain('executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [{ code }])');
+    const world = part(
+      'async function inDictationWorld(',
+      'export async function managedAppHasFocusedField('
+    );
+    expect(world).toContain(
+      'executeJavaScriptInIsolatedWorld(DICTATION_FOCUS_WORLD_ID, [{ code }])'
+    );
     expect(world).toContain('return result === true;');
     const bound = part('export async function captureEmbeddedDictationTarget(', '\u0000');
     expect(bound).toContain('sourceRevision(entry) === revision');
