@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Heatmap, NetworkGraph, PipelineGraph } from './GraphPlots';
 
@@ -301,6 +301,76 @@ describe('Heatmap', () => {
 });
 
 describe('NetworkGraph and PipelineGraph', () => {
+  it('uses spare pipeline width for captions while keeping arrows and labels between the nodes', () => {
+    let resize: (width: number) => void;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(notify: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = (width) => notify([{ contentRect: { width } }]);
+        }
+        observe() {}
+        disconnect() {}
+      }
+    );
+    try {
+      const component = {
+        ...graph,
+        component: 'PipelineGraph',
+        nodes: [
+          { id: 'a', label: 'Read values' },
+          { id: 'b', label: 'Draw trend' },
+          { id: 'c', label: 'Write caption' },
+        ],
+        edges: [edges[0], { source: 'b', target: 'c', label: 'Next' }],
+      };
+      const { container, rerender } = render(
+        <PipelineGraph component={component} ask={vi.fn()} readOnly />
+      );
+      const x = (label: string) => parseFloat(controls(label).style.left);
+      for (const [space, width] of [
+        [704, 160],
+        [647, 153],
+        [540, 132],
+        [724, 160],
+      ]) {
+        act(() => resize(space));
+        expect(controls('Write caption').style.width).toBe(width + 'px');
+        const start = x('Draw trend') + width / 2;
+        const end = x('Write caption') - width / 2;
+        expect(end - start).toBe(60);
+        expect(parseFloat(screen.getByText('Next').style.left)).toBe((start + end) / 2);
+        const path = container.querySelectorAll('path[marker-end]')[1];
+        const route = path
+          .getAttribute('d')!
+          .match(/[\d.]+/g)!
+          .map(Number);
+        expect([route[0], route[route.length - 2]]).toEqual([start, end]);
+      }
+      rerender(<NetworkGraph component={graph} ask={vi.fn()} readOnly />);
+      act(() => resize(724));
+      expect(controls('Draft · Planning').style.width).toBe('132px');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retains the whole multibyte pipeline name when the preview ends at a surrogate pair', () => {
+    const label = '東'.repeat(98) + '🧪 測定';
+    const component = {
+      ...graph,
+      component: 'PipelineGraph',
+      nodes: [{ id: 'a', label }],
+      edges: [],
+    };
+    render(<PipelineGraph component={component} ask={vi.fn()} readOnly />);
+    const node = controls(label);
+    expect(node).toHaveAttribute('title', label);
+    expect(node.textContent).toBe('#1 · ' + '東'.repeat(98) + '…');
+    fireEvent.click(node);
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
   it('keeps full node, group and parallel link identities for touch and pen inspection', () => {
     const prefix = 'Observation '.repeat(10);
     const first = prefix + 'West';

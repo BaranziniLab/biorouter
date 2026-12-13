@@ -501,10 +501,13 @@ function graphData(component: Component) {
 type Model = NonNullable<ReturnType<typeof graphData>>;
 const BOX = 132;
 const TALL = 48;
+const SIDE_GUTTER = 34;
+const PIPELINE_GAP = 60;
+const MAX_PIPELINE_BOX = 160;
 
 // Collapse strongly connected components before assigning columns. Back edges
 // stay visible in their column, without implying a false order inside a cycle.
-function pipeline({ nodes, pairs }: Model): Point[] {
+function pipeline({ nodes, pairs }: Model, space: number) {
   const out = nodes.map(() => [] as number[]),
     incoming = nodes.map(() => [] as number[]);
   for (const [a, b] of pairs) {
@@ -535,14 +538,21 @@ function pipeline({ nodes, pairs }: Model): Point[] {
     }
   const columns = Array.from({ length: Math.max(...depth) + 1 }, () => [] as number[]);
   nodes.forEach((_, i) => columns[depth[groups[i]]].push(i));
+  // Share spare space among columns. The compact layout keeps its old fit,
+  // and the gap always has room for a link label and its arrowhead.
+  const available = space - 2 * SIDE_GUTTER - (columns.length - 1) * PIPELINE_GAP;
+  const nodeWidth = Math.max(
+    BOX,
+    Math.min(MAX_PIPELINE_BOX, Math.floor(available / columns.length))
+  );
   const points: Point[] = [];
   const height = Math.max(...columns.map((c) => c.length));
   columns.forEach((col, x) =>
     col.forEach((i, y) => {
-      points[i] = { x: x * 192, y: (y + (height - col.length) / 2) * 86 };
+      points[i] = { x: x * (nodeWidth + PIPELINE_GAP), y: (y + (height - col.length) / 2) * 86 };
     })
   );
-  return points;
+  return { points, nodeWidth };
 }
 
 // Degree selects the hub. Ring capacity follows the minimum distance needed
@@ -583,20 +593,22 @@ function network({ nodes, pairs }: Model): Point[] {
   return points;
 }
 
-function layout(model: Model, directed: boolean) {
-  const points = directed ? pipeline(model) : network(model);
+function layout(model: Model, directed: boolean, space: number) {
+  const { points, nodeWidth } = directed
+    ? pipeline(model, space)
+    : { points: network(model), nodeWidth: BOX };
   const left = Math.min(...points.map((p) => p.x)),
     top = Math.min(...points.map((p) => p.y));
   for (const p of points) {
-    p.x += BOX / 2 + 34 - left;
+    p.x += nodeWidth / 2 + SIDE_GUTTER - left;
     p.y += 62 - top;
   }
-  const width = Math.ceil(Math.max(...points.map((p) => p.x)) + BOX / 2 + 34);
+  const width = Math.ceil(Math.max(...points.map((p) => p.x)) + nodeWidth / 2 + SIDE_GUTTER);
   const height = Math.ceil(Math.max(...points.map((p) => p.y)) + 66);
-  return { points, width, height };
+  return { points, width, height, nodeWidth };
 }
 
-function paths({ pairs }: Model, points: Point[], directed: boolean) {
+function paths({ pairs }: Model, points: Point[], directed: boolean, nodeWidth: number) {
   const same = new Map<string, number[]>();
   pairs.forEach(([a, b], i) => {
     const key = Math.min(a, b) + '-' + Math.max(a, b);
@@ -616,12 +628,12 @@ function paths({ pairs }: Model, points: Point[], directed: boolean) {
         result[index] = `M${x - 9} ${top} C${x - 57} ${h} ${x + 57} ${h} ${x + 9} ${top}`;
       } else if (directed && x === end.x) {
         const side = y < end.y ? 1 : -1;
-        const edge = x + (side * BOX) / 2;
+        const edge = x + (side * nodeWidth) / 2;
         const control = edge + side * (32 + offset / 2);
         result[index] = `M${edge} ${y} C${control} ${y} ${control} ${end.y} ${edge} ${end.y}`;
       } else if (directed) {
-        const from = x + BOX / 2,
-          to = end.x - BOX / 2;
+        const from = x + nodeWidth / 2,
+          to = end.x - nodeWidth / 2;
         // Route a dependency skipping columns above them, outside the node boxes.
         result[index] =
           to - from > 100
@@ -642,7 +654,12 @@ function paths({ pairs }: Model, points: Point[], directed: boolean) {
 
 // Long and intersecting labels remain in the connection inspector. Only
 // place a label in the diagram when its link has an unambiguous midpoint.
-function linkLabels({ pairs, edges }: Model, points: Point[], directed: boolean) {
+function linkLabels(
+  { pairs, edges }: Model,
+  points: Point[],
+  directed: boolean,
+  nodeWidth: number
+) {
   const placed: (Point & { text: string; index: number })[] = [];
   if (edges.length > 24) return placed;
   pairs.forEach(([a, b], index) => {
@@ -651,7 +668,7 @@ function linkLabels({ pairs, edges }: Model, points: Point[], directed: boolean)
     if (!text || a === b || text.length > (directed ? 6 : 10)) return;
     const from = points[a],
       to = points[b];
-    if (directed && to.x - from.x !== 192) return;
+    if (directed && to.x - from.x !== nodeWidth + PIPELINE_GAP) return;
     if (pairs.some(([c, d], i) => index !== i && ((a === c && b === d) || (a === d && b === c))))
       return;
     const x = (from.x + to.x) / 2,
@@ -677,11 +694,21 @@ function GraphView({
   directed,
 }: ScientificProps & { model: Model; directed: boolean }) {
   const { nodes, edges, pairs } = model;
-  const { points, width, height } = useMemo(() => layout(model, directed), [model, directed]);
-  const curves = useMemo(() => paths(model, points, directed), [model, points, directed]);
-  const labels = useMemo(() => linkLabels(model, points, directed), [model, points, directed]);
   const viewport = useRef<HTMLDivElement>(null);
   const [space, setSpace] = useState(540);
+  const pipelineSpace = directed ? space : 0;
+  const { points, width, height, nodeWidth } = useMemo(
+    () => layout(model, directed, pipelineSpace),
+    [model, directed, pipelineSpace]
+  );
+  const curves = useMemo(
+    () => paths(model, points, directed, nodeWidth),
+    [model, points, directed, nodeWidth]
+  );
+  const labels = useMemo(
+    () => linkLabels(model, points, directed, nodeWidth),
+    [model, points, directed, nodeWidth]
+  );
   const [zoom, setZoom] = useState<number>();
   const [focus, setFocus] = useState(0);
   const [node, setNode] = useState<number>();
@@ -938,7 +965,7 @@ function GraphView({
                     {
                       left: points[i].x,
                       top: points[i].y,
-                      width: BOX,
+                      width: nodeWidth,
                       height: TALL,
                       '--node-ink': groupInk(n.group),
                     } as CSSProperties

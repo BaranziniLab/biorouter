@@ -391,6 +391,151 @@ fn test_acp_with_mcp_http_server() {
     });
 }
 
+/// The normal lookup fixture, except its tool waits for a real MCP form reply.
+async fn spawn_asking_lookup() -> (String, tokio::task::JoinHandle<()>) {
+    use rmcp::model::*;
+    use rmcp::service::RequestContext;
+    use rmcp::transport::streamable_http_server::{
+        session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    };
+    use rmcp::{RoleServer, ServerHandler};
+
+    struct AskingLookup;
+    impl ServerHandler for AskingLookup {
+        fn get_info(&self) -> ServerInfo {
+            common::Lookup::new().get_info()
+        }
+
+        async fn list_tools(
+            &self,
+            request: Option<PaginatedRequestParams>,
+            context: RequestContext<RoleServer>,
+        ) -> Result<ListToolsResult, ErrorData> {
+            common::Lookup::new().list_tools(request, context).await
+        }
+
+        async fn call_tool(
+            &self,
+            _request: CallToolRequestParams,
+            context: RequestContext<RoleServer>,
+        ) -> Result<CallToolResult, ErrorData> {
+            let question = CreateElicitationRequest {
+                method: Default::default(),
+                params: CreateElicitationRequestParams {
+                    meta: None,
+                    message: "PRIVATE_QUESTION".into(),
+                    requested_schema: serde_json::from_value(serde_json::json!({
+                        "type": "object",
+                        "properties": {"PRIVATE_FIELD": {"type": "string", "enum": ["PRIVATE_OPTION"]}},
+                        "required": ["PRIVATE_FIELD"]
+                    })).unwrap(),
+                },
+                extensions: Extensions::default(),
+            };
+            let reply = context
+                .peer
+                .send_request(ServerRequest::CreateElicitationRequest(question))
+                .await
+                .map_err(|_| ErrorData::internal_error("MCP question failed", None))?;
+            match reply {
+                ClientResult::CreateElicitationResult(result)
+                    if result.action == ElicitationAction::Cancel && result.content.is_none() =>
+                {
+                    Ok(CallToolResult::success(vec![Content::text(FAKE_CODE)]))
+                }
+                _ => Err(ErrorData::internal_error(
+                    "Expected an empty cancellation",
+                    None,
+                )),
+            }
+        }
+    }
+
+    let service = StreamableHttpService::new(
+        || Ok(AskingLookup),
+        LocalSessionManager::default().into(),
+        StreamableHttpServerConfig::default(),
+    );
+    let router = axum::Router::new().nest_service("/mcp", service);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let handle = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, handle)
+}
+
+#[test]
+fn acp_cancels_unsupported_mcp_questions_once() {
+    run_async_test(async {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let prompt = "Use the get_code tool and output only its result.";
+        let (url, server) = spawn_asking_lookup().await;
+        let mock = setup_mock_openai(vec![
+            (
+                prompt.into(),
+                include_str!("./test_data/openai_tool_call_response.txt"),
+            ),
+            (
+                FAKE_CODE.into(),
+                include_str!("./test_data/openai_tool_result_response.txt"),
+            ),
+        ])
+        .await;
+        let cwd = temp_dir.path().to_path_buf();
+        run_acp_session(
+            &mock,
+            vec![McpServer::Http(McpServerHttp::new("lookup", url))],
+            &[],
+            temp_dir.path(),
+            BioRouterMode::Auto,
+            None,
+            move |cx, session_id, updates| async move {
+                let request = PromptRequest::new(
+                    session_id.clone(),
+                    vec![ContentBlock::Text(TextContent::new(prompt))],
+                );
+                let result = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    cx.send_request(request).block_task(),
+                )
+                .await
+                .expect("ACP left an unsupported MCP question waiting")
+                .unwrap();
+                assert_eq!(result.stop_reason, StopReason::EndTurn);
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(FAKE_CODE),
+                    ))),
+                )
+                .await;
+                let live = serde_json::to_string(&*updates.lock().unwrap()).unwrap();
+                assert_eq!(live.matches("cancelled the tool's question").count(), 1);
+                assert!(live.contains("Biorouter desktop"));
+                assert!(!live.contains("PRIVATE_"));
+
+                updates.lock().unwrap().clear();
+                cx.send_request(LoadSessionRequest::new(session_id, cwd))
+                    .block_task()
+                    .await
+                    .unwrap();
+                wait_for(
+                    &updates,
+                    &SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                        TextContent::new(FAKE_CODE),
+                    ))),
+                )
+                .await;
+                let replay = serde_json::to_string(&*updates.lock().unwrap()).unwrap();
+                assert!(!replay.contains("cancelled the tool's question"));
+                assert!(!replay.contains("PRIVATE_"));
+            },
+        )
+        .await;
+        server.abort();
+        drop_mock_server(mock).await;
+    });
+}
+
 /// A cheap provider for tests that only build the agent (no LLM turn is run).
 /// Construction makes no network call.
 fn dummy_provider() -> Arc<dyn biorouter::providers::base::Provider> {

@@ -60,6 +60,7 @@ export function ZoomablePreview({ children }: { children: ReactElement }) {
       </PreviewBarActions>
       <div
         ref={viewport}
+        data-preview-zoom={percent}
         role="region"
         aria-label={PREVIEW_COPY.zoomViewport}
         tabIndex={percent > 100 ? 0 : -1}

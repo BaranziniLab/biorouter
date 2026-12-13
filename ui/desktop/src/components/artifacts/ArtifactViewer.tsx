@@ -23,6 +23,7 @@ import { artifactCodeTheme, CODE_FONT_FAMILY } from '../../styles/codeTheme';
 import { cn } from '../../utils';
 import { injectArtifactBrowserCsp } from '../../utils/artifactSecurity';
 import { withPreviewActivityTracking } from '../../utils/previewActivity';
+import { supportsPreviewGesture } from '../../utils/previewInteraction';
 import { PREVIEW_SIZE_MESSAGE_TYPE, withPreviewSizeReporting } from '../../utils/previewSize';
 import { sendArtifactAnnotation } from '../../utils/annotationChannel';
 import { artifactFileErrorMessage } from '../../utils/artifactFileErrors';
@@ -181,6 +182,17 @@ function stripTrailingNewline(text: string): string {
  */
 function markFrameLoaded(event: SyntheticEvent<HTMLIFrameElement>) {
   event.currentTarget.dataset.loaded = 'true';
+}
+
+function preparePreviewDocument(source: string, extraInstall?: string) {
+  const id = renderedHtmlId();
+  const gesture = supportsPreviewGesture(source) ? id : undefined;
+  return {
+    gesture,
+    // Legacy reports have no marker, so give each document a new WindowProxy.
+    frameKey: gesture ? undefined : id,
+    srcDoc: injectArtifactBrowserCsp(withPreviewSizeReporting(source, extraInstall, gesture)),
+  };
 }
 
 function countLines(text: string): number {
@@ -2380,6 +2392,12 @@ function ArtifactPreviewBody({
   refreshRevision?: number;
   renderedReviewPath?: string;
 }) {
+  const reportHtml = preview.kind === 'html' ? preview.html : null;
+  const report = useMemo(() => {
+    if (reportHtml === null) return null;
+    return preparePreviewDocument(withHostTheme(reportHtml, resolvedTheme));
+  }, [reportHtml, resolvedTheme]);
+
   if (preview.kind === 'loading') {
     // A first visit only (a tab that has been seen shows its last preview). It
     // shows nothing for 200ms — most reads land sooner — then three quiet lines
@@ -2392,7 +2410,7 @@ function ArtifactPreviewBody({
     return <ArtifactErrorState message={preview.message} />;
   }
 
-  if (preview.kind === 'html') {
+  if (preview.kind === 'html' && report) {
     // `allow-popups` is withheld: with it, figure HTML can window.open() a
     // `data:` URL, which the main window's open handler turns into a real
     // BrowserWindow that inherits the preload IPC bridge.
@@ -2402,13 +2420,11 @@ function ArtifactPreviewBody({
         <ZoomablePreview key={preview.html}>
           <iframe
             name="biorouter-artifact-preview"
+            key={report.frameKey}
             ref={trustedFrameRef}
             aria-label={artifact.title}
-            // Inject the app theme so this preview matches the expanded/opened view,
-            // which loads with an explicit `?theme=`; a srcdoc iframe has no query.
-            srcDoc={injectArtifactBrowserCsp(
-              withPreviewSizeReporting(withHostTheme(preview.html, resolvedTheme))
-            )}
+            data-preview-gesture={report.gesture}
+            srcDoc={report.srcDoc}
             sandbox="allow-scripts allow-downloads"
             // Held transparent until its document has painted, then faded in
             // (preview-panel.css): the white page ground stays, but it never
@@ -3430,15 +3446,13 @@ function LocalHtmlPreview({
   revision?: string;
   theme: 'light' | 'dark';
 }) {
-  const { documentId, srcDoc } = useMemo(() => {
+  const { documentId, srcDoc, gesture, frameKey } = useMemo(() => {
     const documentId = path && revision ? renderedHtmlId() : null;
-    const srcDoc = injectArtifactBrowserCsp(
-      withPreviewSizeReporting(
-        withPreviewActivityTracking(withHostTheme(html, theme)),
-        documentId ? renderedHtmlInstall(documentId) : undefined
-      )
+    const document = preparePreviewDocument(
+      withPreviewActivityTracking(withHostTheme(html, theme)),
+      documentId ? renderedHtmlInstall(documentId) : undefined
     );
-    return { documentId, srcDoc };
+    return { documentId, ...document };
   }, [html, path, revision, theme]);
   const register = useCallback(
     (frame: HTMLIFrameElement | null) => {
@@ -3452,8 +3466,10 @@ function LocalHtmlPreview({
     <ZoomablePreview key={documentId ?? html}>
       <iframe
         name="biorouter-artifact-preview"
+        key={frameKey}
         ref={register}
         aria-label={title}
+        data-preview-gesture={gesture}
         srcDoc={srcDoc}
         // Keep the HTML isolated from the renderer and its preload.
         sandbox="allow-scripts allow-downloads"

@@ -138,7 +138,8 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
     (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
       const target = event.target;
-      const excerpt = textSelectedInside(event.currentTarget);
+      // A long press or a right click on a graph can leave a different label selected.
+      const excerpt = target instanceof Node ? textSelectedInside(event.currentTarget, target) : '';
       const caption =
         target instanceof Element
           ? target.closest('figcaption')?.querySelector('span')?.textContent
