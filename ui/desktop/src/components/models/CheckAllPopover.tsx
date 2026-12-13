@@ -79,6 +79,7 @@ export function CheckAllPopover({ rows, onCheck, disabled = false }: CheckAllPop
       <PopoverContent
         side="bottom"
         align="end"
+        sideOffset={8}
         collisionPadding={CHECK_ALL_COLLISION_PADDING}
         className="br-check-all-popover"
         aria-label={checkAllCopy.title}
