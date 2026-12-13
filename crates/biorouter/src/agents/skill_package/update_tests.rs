@@ -38,8 +38,11 @@ fn zip_of(files: &[(String, String)]) -> Vec<u8> {
     let mut buffer = Vec::new();
     {
         let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut buffer));
-        let options =
-            zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        // Installed and published copies of a release must have the same digest
+        // even if their construction straddles a two-second ZIP clock tick.
+        let options = zip::write::FileOptions::default()
+            .last_modified_time(zip::DateTime::default())
+            .compression_method(zip::CompressionMethod::Deflated);
         for (path, contents) in files {
             writer.start_file(path.as_str(), options).unwrap();
             writer.write_all(contents.as_bytes()).unwrap();
