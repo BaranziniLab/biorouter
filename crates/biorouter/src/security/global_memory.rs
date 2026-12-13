@@ -883,9 +883,7 @@ mod tests {
                 panic!("{tool} must ask, got {gate:?}");
             };
             assert!(
-                message.contains("Settings")
-                    && message.contains("Chat")
-                    && message.contains("Memory"),
+                message.contains("Settings → Advanced → Memory"),
                 "{tool}'s card must point at the surface that lists the store, \
                  by the path the user would actually follow: {message}"
             );

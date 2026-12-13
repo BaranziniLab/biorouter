@@ -89,7 +89,7 @@ Source: [`pages/privacy.html`](pages/privacy.html).
 | Institutional affiliation | v1.89.0 | `#privacy-institutions` | Unchanged. |
 | First launch classification of existing chats | v1.89.0 | `#privacy-earlier-chats` | Added: chats are marked once, at the first start after the upgrade, from their last model and their recorded turns. The notice gives the counts under **Marked private by model**, names any enabled extension set up for clinical data that is not marked private, since any model can still call it, and older knowledge bases start public. |
 | Telemetry removed | v1.85.2 | `#privacy-telemetry` | Added: Biorouter sends no usage analytics, telemetry or traces, and its logs stay on the computer. The page also says what still uses the network: model providers, extensions and the update check. |
-| Memory and machine wide memory consent | v1.89.0 | `#privacy-memory` | Added: global memory is listed by category only, reading, saving or deleting a category asks in every mode except Chat only, private memories are withheld from public chats, and **Settings → Chat → Memory** lists and deletes entries. The app calls it **Memory**, not Chat Memory. Added that a memory saved before the marking existed has no mark, so a public chat can read it. |
+| Memory and machine wide memory consent | v1.89.0 | `#privacy-memory` | Added: global memory is listed by category only, reading, saving or deleting a category asks in every mode except Chat only, private memories are withheld from public chats, and **Settings → Advanced → Memory** lists and deletes entries. The app calls it **Memory**, not Chat Memory. Added that a memory saved before the marking existed has no mark, so a public chat can read it. |
 
 ## Security
 

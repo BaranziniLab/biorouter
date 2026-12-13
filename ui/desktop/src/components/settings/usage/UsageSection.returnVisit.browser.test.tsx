@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * Settings > App > Usage when a person comes back to the App tab, measured in a real browser
+ * Settings > Advanced > Usage when a person comes back to the App tab, measured in a real browser
  * (vision V4-R7-3, principle 9: a surface mounted by a tab switch appears at rest).
  *
  * Settings mounts only the tab on screen, so every return to App mounts `UsageSection` afresh and
@@ -244,7 +244,7 @@ const PROBE = `
 
 const EPSILON = 0.5;
 
-describe('Settings > App > Usage on a return to the tab (V4-R7-3)', () => {
+describe('Settings > Advanced > Usage on a return to the tab (V4-R7-3)', () => {
   let browser: Browser | null = null;
   let script = '';
   let css = '';

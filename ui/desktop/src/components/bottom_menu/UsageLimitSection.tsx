@@ -185,7 +185,7 @@ export interface UsageLimitSectionProps {
    * and choosing dollars says a dollar limit cannot stop this chat.
    */
   priced: boolean;
-  /** Opens Settings > App > Usage, for a chat the monthly limit holds. */
+  /** Opens Settings > Advanced > Usage, for a chat the monthly limit holds. */
   onOpenUsageSettings?: () => void;
   /** The card's surface: focus lands there when the control that held it goes away. */
   contentRef: RefObject<HTMLDivElement | null>;
@@ -196,7 +196,7 @@ export interface UsageLimitSectionProps {
  * the chat has used against it (and the month, when a monthly limit is set), why the chat is
  * paused, and the three writes a person can make here: set this chat's own limit (one value, in
  * dollars or tokens), no limit for this chat, or back to the default. The monthly and default
- * limits are Settings > App > Usage's.
+ * limits are Settings > Advanced > Usage's.
  *
  * A write this surface can never make says so instead of offering the control: a `biorouter
  * serve` browser holds no proof of a person (SD-8), and a subagent's chat counts toward its

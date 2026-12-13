@@ -1,6 +1,6 @@
 /**
  * Shared pieces of the usage limit controls: the composer's cost card (per chat) and
- * Settings > App > Usage (monthly and default per chat). The daemon owns the limits
+ * Settings > Advanced > Usage (monthly and default per chat). The daemon owns the limits
  * (`crates/biorouter/src/agents/usage_limit.rs`, docs/agent-loop/usage-limits.md); these only
  * parse what a person types, format an amount, and tell every open composer when Settings
  * changed a limit so its paused state is read again.
