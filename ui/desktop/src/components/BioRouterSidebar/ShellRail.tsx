@@ -1,5 +1,4 @@
 import {
-  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -145,26 +144,29 @@ export function ShellRail({
   const desktop = !isBrowserSurface();
   const folded = mode === 'folded';
 
-  const updateHeight = useEffectEvent(() => {
-    hint.hide();
-    const next = heightMode();
-    if (next === mode) return;
-    const focused = document.activeElement;
-    transferFocus.current =
-      folded !== (next === 'folded') &&
-      (menu ||
-        (focused instanceof HTMLElement &&
-          !!rail.current?.contains(focused) &&
-          focused.dataset.group === 'components'));
-    setMenu(false);
-    setMode(next);
+  const updateHeight = useRef<() => void>(null);
+  useLayoutEffect(() => {
+    updateHeight.current = () => {
+      hint.hide();
+      const next = heightMode();
+      if (next === mode) return;
+      const focused = document.activeElement;
+      transferFocus.current =
+        folded !== (next === 'folded') &&
+        (menu ||
+          (focused instanceof HTMLElement &&
+            !!rail.current?.contains(focused) &&
+            focused.dataset.group === 'components'));
+      setMenu(false);
+      setMode(next);
+    };
   });
 
   // A width watcher can commit a render earlier in this same resize event.
   // Re-registering then removes our pending listener from the dispatch and
   // leaves Models behind Settings until another resize.
   useLayoutEffect(() => {
-    const resize = () => updateHeight();
+    const resize = () => updateHeight.current?.();
     window.addEventListener('resize', resize);
     return () => window.removeEventListener('resize', resize);
   }, []);
