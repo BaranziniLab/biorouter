@@ -8,7 +8,8 @@
 > `biorouter web` may still open, when a decision model may make a chat public there, what app
 > pages on the served origin may do with a microphone grant, how the person on the page
 > updates it, who in the page reads the dictation history, who may act on skill updates (SD-21),
-> who may check the host's models (SD-22), and who may report a window's settings (SD-23). Each
+> who may check the host's models (SD-22), who may report a window's settings (SD-23), and when
+> an artifact preview may ask for an automatic repair (SD-24). Each
 > record states the ruling, the alternatives it displaced, and the consequence a future change
 > would have to accept.
 > **Status:** Current.
@@ -1586,8 +1587,8 @@ when the answer is no, gives one sentence saying why. Every other control that n
 (approvals, declassify, reset, the privacy master switch, usage limits, steering) still asks the
 desktop's proof, so SD-8 and SD-11 stand as they were. SD-19 (updating `serve`), SD-20 (the
 dictation history), SD-21 (skill updates), SD-22 (model checks) and SD-23 (a window's settings
-report) are the later records that admit the same person somewhere else; each names exactly what it
-admits.
+report) describe the other uses of this proof. SD-24 identifies the page as the source of a
+single automatic repair request.
 
 **What follows the person's choice.**
 
@@ -2058,6 +2059,35 @@ Implemented in `crates/biorouter-server/src/routes/settings.rs` (`put_client_sta
 user action digest and the served operator are process-global `OnceLock`s, and by
 `the_served_person_is_admitted_only_where_a_record_says` in
 `crates/biorouter/tests/privacy_guard_wiring.rs`.
+
+---
+
+## SD-24 — Automatic repair of a live preview
+
+**Proposed for owner review.** SD-8 already describes the preview asking for a repair
+when a generated figure fails during a live turn or within 15 seconds of one. The browser
+can continue to do this in a writable chat. It cannot use the repair path to send arbitrary
+hidden instructions. A repair can start a new model turn and incur the usual cost.
+
+The renderer discards the page's error details. The server accepts a hidden request only
+when its one text block exactly matches the bundled `artifact-repair.txt`, with the expected
+user role, agent-only visibility and no annotations or extra content. A daemon with a user
+action key requires the desktop proof. Only a keyless daemon can accept SD-18's same-origin
+page proof for that exact request. A tokenless page or a caller with the daemon secret
+alone cannot send it.
+
+Page identity gives no authority to approve a tool, steer a child chat, grant a continuation
+or change a session's reach. The session, incarnation and child checks run first. A repeated
+turn ID can only attach to the existing turn. The daemon checks the source and content of
+the repair request. Only the renderer can observe a broken preview and its grace period.
+
+The previous input path trusted the sender to describe the role and visibility of a new
+message. Requiring ordinary, visible user text or images for every input would also suppress
+the existing repair. Keeping the fixed instruction in the application prevents an embedded
+page from choosing what the model sees. Normal tool and approval policies apply to the repair.
+
+See `crates/biorouter-server/src/routes/reply.rs`, `crates/biorouter-server/tests/artifact_repair_reply.rs`,
+`crates/biorouter/tests/privacy_guard_wiring.rs` and `ui/desktop/src/types/message.test.ts`.
 
 ---
 

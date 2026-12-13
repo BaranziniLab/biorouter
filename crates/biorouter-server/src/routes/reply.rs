@@ -153,13 +153,13 @@ fn ordinary_user_message(message: &Message) -> bool {
         })
 }
 
-fn valid_reply_input(message: &Message, trusted_ui: bool) -> bool {
+fn valid_reply_input(message: &Message, trusted_repair_source: impl FnOnce() -> bool) -> bool {
     ordinary_user_message(message)
-        || (trusted_ui
-            && message.role == rmcp::model::Role::User
+        || (message.role == rmcp::model::Role::User
             && message.metadata == MessageMetadata::agent_only()
             && matches!(message.content.as_slice(), [MessageContent::Text(text)]
-                if text.text == ARTIFACT_REPAIR && text.annotations.is_none() && text.meta.is_none()))
+                if text.text == ARTIFACT_REPAIR && text.annotations.is_none() && text.meta.is_none())
+            && trusted_repair_source())
 }
 
 fn invalid_reply_input() -> axum::response::Response {
@@ -1859,7 +1859,8 @@ pub async fn reply(
     // establish that fact. Refuse before the turn lock or any write unless the
     // desktop's user-action proof is present; public user sessions retain their
     // existing machine-client behavior.
-    let user_action = biorouter_server::auth::is_user_action(&headers);
+    let proof = user_action_proof(&headers);
+    let user_action = proof == UserActionProof::Proven;
     let target_session = state
         .session_manager()
         .get_session(&request.session_id, false)
@@ -1903,10 +1904,15 @@ pub async fn reply(
         .is_some_and(|id| state.knows_turn(&session_id, id));
     let mut writeback = None;
     if !known_turn {
-        if !valid_reply_input(
-            &request.user_message,
-            user_action || biorouter_server::auth::served_person_present(&headers),
-        ) {
+        // SD-24 identifies the source of this one fixed repair. Page identity
+        // must never become the user action used for a child or continuation.
+        if !valid_reply_input(&request.user_message, || match proof {
+            UserActionProof::Proven => true,
+            UserActionProof::Unproven => false,
+            UserActionProof::NoKeyInstalled => {
+                biorouter_server::auth::served_person_present(&headers)
+            }
+        }) {
             return invalid_reply_input();
         }
 
@@ -6350,14 +6356,15 @@ mod tests {
         #[test]
         fn reply_accepts_user_attachments_and_only_the_proven_fixed_hidden_repair() {
             let user = Message::user().with_image("YWJj", "image/png");
-            assert!(valid_reply_input(&user, false));
-            assert!(valid_reply_input(&user.with_text("<a2ui>"), true));
+            let unexpected = || panic!("only the exact repair may ask for page identity");
+            assert!(valid_reply_input(&user, unexpected));
+            assert!(valid_reply_input(&user.with_text("<a2ui>"), unexpected));
             let repair = Message::user().with_text(ARTIFACT_REPAIR).agent_only();
-            assert!(valid_reply_input(&repair, true));
-            assert!(!valid_reply_input(&repair, false));
+            assert!(valid_reply_input(&repair, || true));
+            assert!(!valid_reply_input(&repair, || false));
             assert!(!valid_reply_input(
                 &repair.with_text("other instruction"),
-                true
+                unexpected
             ));
         }
 

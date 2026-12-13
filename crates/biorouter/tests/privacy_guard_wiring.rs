@@ -5047,7 +5047,7 @@ fn only_the_provider_routes_adopt() {
 }
 
 /// **The person in the served page is admitted only where a record says so** (SD-18 to
-/// SD-23).
+/// SD-24).
 ///
 /// `auth::served_person_present` reads the served document's `HttpOnly` cookie and the
 /// Fetch Metadata of a same-origin page script. A function that asks it admits the person
@@ -5055,14 +5055,16 @@ fn only_the_provider_routes_adopt() {
 /// record. Each production caller below has one: SD-18's provider proof
 /// (`provider_choice_proof`), SD-19's update (`from_the_page`), SD-20's dictation history
 /// (`http_caller`'s `served_person` field), SD-21's skill updates and package removal
-/// (`a_person_asked`, `brxt_uninstall`), and SD-23's window report (`report_surface`). The
-/// definition itself is the first row.
+/// (`a_person_asked`, `brxt_uninstall`), SD-23's window report (`report_surface`) and
+/// SD-24's fixed artifact repair (`reply`). The definition itself is the first row.
 #[test]
 fn the_served_person_is_admitted_only_where_a_record_says() {
+    const REPLY: &str = "crates/biorouter-server/src/routes/reply.rs";
     let tree = scan_tree();
     let mut expected: Vec<(String, String)> = [
         (SERVER_AUTH, "served_person_present"),
         (SERVER_AUTH, "provider_choice_proof"),
+        (REPLY, "reply"),
         (
             "crates/biorouter-server/src/routes/serve_update.rs",
             "from_the_page",
@@ -5095,6 +5097,23 @@ fn the_served_person_is_admitted_only_where_a_record_says() {
          in the served page a serve decision records (file, enclosing fn). A new caller admits \
          that person on a new route: write its SD record in docs/deployment/serve-decisions.md \
          and add its row here."
+    );
+    // A function-level census alone would miss the page proof moving from
+    // the fixed repair check to the general subagent admission in this route.
+    let reply: String = function_text(&tree, REPLY, "pub async fn reply(")
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    assert_eq!(reply.matches("served_person_present(").count(), 1);
+    assert!(
+        reply.contains("letproof=user_action_proof(&headers);letuser_action=proof==UserActionProof::Proven;")
+            && reply.contains(concat!(
+                "if!valid_reply_input(&request.user_message,||matchproof{",
+                "UserActionProof::Proven=>true,UserActionProof::Unproven=>false,",
+                "UserActionProof::NoKeyInstalled=>{biorouter_server::auth::served_person_present(&headers)}",
+                "}){returninvalid_reply_input();"
+            )),
+        "SD-24 only permits page identity for the fixed repair on a keyless daemon"
     );
 }
 
