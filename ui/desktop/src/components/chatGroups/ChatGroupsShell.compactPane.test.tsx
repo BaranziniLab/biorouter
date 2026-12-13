@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import type { GroupLayout } from './chatGroupsTypes';
 
 /**
@@ -17,7 +18,6 @@ const mocks = vi.hoisted(() => ({
   dispatch: (() => {}) as (action: unknown) => void,
   running: [] as Array<{ sessionId: string; chatState: string; completedAt?: number }>,
   state: null as unknown,
-  sidebarState: 'expanded',
 }));
 
 vi.mock('../BaseChat', async () => {
@@ -70,10 +70,6 @@ vi.mock('../../contexts/ChatGroupsContext', () => ({
     tabAnnotations: {},
     state: mocks.state,
   }),
-}));
-
-vi.mock('../ui/sidebar', () => ({
-  useSidebar: () => ({ state: mocks.sidebarState, isMobile: false }),
 }));
 
 import ChatGroupsShell from './ChatGroupsShell';
@@ -144,7 +140,6 @@ beforeEach(() => {
   mocks.running = [];
   mocks.dispatch = vi.fn();
   mocks.state = stateWith(TWO_PANES);
-  mocks.sidebarState = 'expanded';
   boxes = {
     g1: { width: 600, height: 600 },
     g2: { width: 300, height: 600 },
@@ -174,6 +169,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   HTMLElement.prototype.getBoundingClientRect = originalRect;
   globalThis.ResizeObserver = originalResizeObserver;
 });
@@ -193,15 +189,30 @@ const action = (groupId: string) =>
   pane(groupId).querySelector<HTMLElement>('[data-compact-pane-action]');
 
 describe('a compact pane in the shell', () => {
-  it.each(['linux', 'win32'])(
-    'reserves the floating titlebar controls on %s and serve',
+  it('stops reserving titlebar space as soon as the rail fits', () => {
+    vi.stubGlobal('innerWidth', 814);
+    render(<ChatGroupsShell onChatChange={() => {}} />);
+    const strip = () => pane('g1').querySelector('[data-testid="strip"]');
+    expect(strip()).toHaveAttribute('data-reserve-titlebar', 'true');
+    vi.stubGlobal('innerWidth', 815);
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(strip()).toHaveAttribute('data-reserve-titlebar', 'false');
+  });
+
+  it.each(['linux', 'win32', 'serve'])(
+    'reserves the floating titlebar controls on %s',
     (platform) => {
+      const root = document.documentElement;
+      const surface = root.dataset.biorouterSurface;
+      if (platform === 'serve') root.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
       const originalElectron = Object.getOwnPropertyDescriptor(window, 'electron');
       Object.defineProperty(window, 'electron', {
         configurable: true,
-        value: { ...window.electron, platform },
+        value: { ...window.electron, platform: platform === 'serve' ? 'darwin' : platform },
       });
-      mocks.sidebarState = 'collapsed';
+      vi.stubGlobal('innerWidth', 814);
       try {
         render(<ChatGroupsShell onChatChange={() => {}} />);
         expect(pane('g1').querySelector('[data-testid="strip"]')).toHaveAttribute(
@@ -213,8 +224,10 @@ describe('a compact pane in the shell', () => {
           'false'
         );
         resize({ g1: { width: 150, height: 100 } });
-        expect(action('g1'), 'the compact band uses the non-macOS 88px reserve').not.toBeNull();
+        expect(action('g1'), 'the compact band uses the non-macOS 52px reserve').not.toBeNull();
       } finally {
+        if (surface === undefined) delete root.dataset.biorouterSurface;
+        else root.dataset.biorouterSurface = surface;
         if (originalElectron) Object.defineProperty(window, 'electron', originalElectron);
         else Reflect.deleteProperty(window, 'electron');
       }
@@ -293,13 +306,11 @@ describe('a compact pane in the shell', () => {
   });
 
   it('puts focus on the placeholder itself when its band has no room for an action', () => {
-    // g1 is the first leaf, so its band keeps the 172px titlebar reserve (jsdom's 1024px window
-    // reads as a compact sidebar on macOS). At 150 by 100 the pane is in band density and the band
-    // has no room left for the action or the ▾, so the placeholder has nothing focusable inside it.
+    vi.stubGlobal('innerWidth', 814);
     render(<ChatGroupsShell onChatChange={() => {}} />);
     const draft = screen.getByLabelText('Message t1');
     draft.focus();
-    resize({ g1: { width: 150, height: 100 } });
+    resize({ g1: { width: 147, height: 100 } });
     const placeholder = pane('g1').querySelector<HTMLElement>('.br-compact-pane')!;
     expect(placeholder.getAttribute('data-density')).toBe('band');
     expect(action('g1')).toBeNull();

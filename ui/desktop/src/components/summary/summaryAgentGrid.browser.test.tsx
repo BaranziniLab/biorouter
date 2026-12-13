@@ -6,7 +6,7 @@
  * marks and rows exist and never how big a square is, whether 150 of them wrap inside the card,
  * or where a square's card hangs. This file bundles the real `ChatSummaryRail` with esbuild (the
  * recipe of `summaryAgents.browser.test.tsx`), mounts it in the rail's own grid at its narrowest
- * (a 240px column, a 228px card), and measures the squares at 1, 8 and 150 agents, a hover on a
+ * (a 280px column, a 255px card), and measures the squares at 1, 8 and 150 agents, a hover on a
  * square, and the shapes the statuses draw.
  *
  * It also checks the owner's rule of 2026-11-12 in the real cascade: the sections are parted by
@@ -43,7 +43,7 @@ const SHEETS = [
   .join('\n');
 const SHOTS = process.env.SUMMARY_GRID_SHOTS ?? '';
 
-const RAIL_WIDTH = 240;
+const RAIL_WIDTH = 280;
 
 const ENTRY = `
 import * as React from 'react';
@@ -238,7 +238,7 @@ function Page() {
       data-preview-split=""
       data-summary-rail=""
       id="split"
-      style={{ width: '1100px', height: params.height + 'px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
+      style={{ width: '1366px', height: params.height + 'px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
     >
       <div data-preview-area="column">
         <div data-preview-area="body">
@@ -362,7 +362,7 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
   async function mount(params: Params): Promise<Page> {
     const height = params.height ?? 720;
     const tab = await browser!.newPage({
-      viewport: { width: 1100, height },
+      viewport: { width: 1366, height },
       deviceScaleFactor: SHOTS ? 2 : 1,
       reducedMotion: 'reduce',
     });
@@ -690,10 +690,11 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
         );
         return { cardFill, sections, phases, boxed: [...new Set(boxed)], gates };
       });
+      expect(found.cardFill).toBe('rgba(0, 0, 0, 0)');
       expect(found.boxed).toEqual([]);
       for (const ground of found.gates) expect(ground).toBe('rgba(0, 0, 0, 0)');
       // To do, Plan, Decisions, This chat: the first draws no line, the rest one hairline each,
-      // across the card's whole width inside its 1px transparent border.
+      // across the card's whole width.
       expect(found.sections.map((section) => section.label)).toEqual([
         'To do',
         'Plan: Survey every trial of the drug',
@@ -704,16 +705,16 @@ describe('the agent grid in the summary card, in a real layout engine', () => {
       for (const section of found.sections.slice(1)) {
         expect(section.width).toBe('1px');
         expect(section.style).toBe('solid');
-        expect(section.left).toBe(1);
-        expect(section.right).toBe(1);
+        expect(section.left).toBe(0);
+        expect(section.right).toBe(0);
       }
       // A phase's hairline is inset to the content (the body's 12px gutter), so it never reads
       // as a section's.
       expect(found.phases[0].width).toBe('0px');
       for (const phase of found.phases.slice(1)) {
         expect(phase.width).toBe('1px');
-        expect(phase.left).toBe(13);
-        expect(phase.right).toBe(13);
+        expect(phase.left).toBe(12);
+        expect(phase.right).toBe(12);
       }
       // A decision-model subagent is a circle among the squares, and the key says which is which,
       // on one line under the Plan heading and above the first phase it explains.

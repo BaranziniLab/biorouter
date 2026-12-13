@@ -147,8 +147,8 @@ function ModelChip() {
 
 /**
  * \`ChatInput\`'s markup: the card (what goes with the message, then ONE row of \`+\`, the text,
- * the microphone and Send), and the footer line under it (the folder; the model, the ring and the
- * cost). \`decision\` draws a decision chat's row, which has no \`+\`.
+ * the microphone and Send), and the footer line under it (the folder; the cost, the ring and the
+ * model). \`decision\` draws a decision chat's row, which has no \`+\`.
  */
 function Card({
   id,
@@ -212,8 +212,9 @@ function Card({
                 shape="round"
                 variant={ready ? 'default' : 'secondary'}
                 aria-label="Send"
+                disabled={!ready}
                 data-armed={ready ? 'true' : undefined}
-                className="br-composer-send"
+                className="br-composer-send disabled:opacity-100"
               >
                 <span className="br-composer-send__glyph">
                   <ArrowUp className="size-4" />
@@ -226,18 +227,18 @@ function Card({
       <div id={id + '-footer'} className="br-footline br-composer-footer">
         <div className="br-footline__side">
           <span className="br-footline__item" data-testid="footer-folder">
-            <Folder className="size-3.5" aria-hidden />
+            <Folder className="size-4" aria-hidden />
             <span className="br-footline__name">Desktop</span>
           </span>
         </div>
         <div className="br-footline__side" data-side="end">
-          <div className="br-footline__model">{modelChip ?? <ModelChip />}</div>
-          <span className="br-footline__item" data-testid="footer-ring">
-            38% left
-          </span>
-          <span className="br-footline__item" data-testid="footer-cost">
+          <span className="br-footline__item" data-card="cost" data-testid="footer-cost">
             $0.42
           </span>
+          <span className="br-footline__item" data-card="context" data-testid="footer-ring">
+            38% left
+          </span>
+          <div className="br-footline__model">{modelChip ?? <ModelChip />}</div>
         </div>
       </div>
     </div>
@@ -345,7 +346,7 @@ function App() {
               </Button>
             </div>
           </Card>
-          <Card id="typing" text="Compare the two fits" />
+          <Card id="typing" text="Compare the two fits" ready />
           <Card id="decision" text="Is the run done?" decision />
           <Card id="drag" dragging />
           <Card id="working" text="Summarise the run" working />
@@ -513,6 +514,32 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
     }
   });
 
+  it('hides only a duplicate private model lock in the pane with a visible active private tab', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open('light');
+    try {
+      const badge = tab.locator('#rest-footer .br-picker-chip__badge');
+      await tab.locator('#chat-ground').evaluate((pane) => {
+        pane.setAttribute('data-preview-area', 'body');
+        const strip = document.createElement('div');
+        strip.className = 'br-tabstrip--inline';
+        strip.innerHTML =
+          '<div class="br-tab" data-active="true"><span class="br-chat-kind-icon" data-privacy="private"></span></div>';
+        pane.prepend(strip);
+      });
+      const mark = tab.locator('#chat-ground .br-chat-kind-icon');
+      await mark.evaluate((el) => el.setAttribute('data-lock-visible', 'true'));
+      expect(await badge.isVisible()).toBe(true);
+      await badge.evaluate((el) => el.setAttribute('data-both-private', 'true'));
+      expect(await badge.isVisible()).toBe(false);
+      expect(await tab.locator('#home-footer .br-picker-chip__badge').isVisible()).toBe(true);
+      await mark.evaluate((el) => el.removeAttribute('data-lock-visible'));
+      expect(await badge.isVisible()).toBe(true);
+    } finally {
+      await tab.close();
+    }
+  });
+
   it('turns the hairline the accent while typing, without moving a pixel', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
@@ -568,22 +595,21 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
     for (const mode of ['light', 'dark'] as const) {
       const tab = await open(mode);
       try {
-        const page = await paint(tab, 'var(--background-default)');
         const fill = await paint(tab, 'var(--background-fill)');
         const strong = await paint(tab, 'var(--background-fill-strong)');
-        // The quiet Send: the filled secondary button rests on the fill, exactly as it does
-        // straight on the page. A filled box would have stepped it back to the page ground.
-        const bare = (await style(tab, '#bare-send')).ground;
-        expect(bare, `${mode} a quiet Send on the page`).toBe(fill);
-        expect((await style(tab, '#rest-send')).ground, `${mode} quiet Send in the card`).toBe(
-          bare
-        );
-        expect((await style(tab, '#home-send')).ground, `${mode} quiet Send on Home`).toBe(bare);
-        expect(bare, `${mode} the quiet Send reads off the card`).not.toBe(page);
-        await tab.hover('#rest-send');
-        await tab.waitForTimeout(250);
-        expect((await style(tab, '#rest-send')).ground, `${mode} quiet Send hovered`).toBe(strong);
-        await away(tab);
+        expect((await style(tab, '#bare-send')).ground).toBe(fill);
+        for (const selector of ['#rest-send', '#home-send', '#drag-send']) {
+          const send = await tab.locator(selector).evaluate((el) => {
+            const cs = getComputedStyle(el);
+            return [cs.backgroundColor, cs.color, cs.boxShadow, cs.opacity];
+          });
+          expect(send, mode + ' disabled ' + selector).toEqual([
+            await paint(tab, 'transparent'),
+            await paint(tab, 'var(--text-muted)'),
+            'none',
+            '1',
+          ]);
+        }
         // The ready Send keeps the accent.
         expect((await style(tab, '#full-send')).ground).toBe(
           await paint(tab, 'var(--background-accent)')
@@ -591,6 +617,12 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         // A file chip (the neutral badge) rests on the strong step, as anywhere.
         const chip = await style(tab, '#full [data-testid="composer-chips"] li:nth-child(2) > *');
         expect(chip.ground, `${mode} file chip`).toBe(strong);
+        for (const selector of [
+          '#full .br-queue-actions svg',
+          '#full [data-testid="composer-chips"] li:nth-child(2) svg',
+        ]) {
+          expect((await style(tab, selector)).size).toEqual([16, 16]);
+        }
         // The thumbnail draws no outline (R-27 still holds for it); its tile is the subtle fill,
         // so a loading or transparent image still shows a tile on the white card.
         const thumb = await style(tab, '#full [data-testid="composer-image-thumb"]');
@@ -628,7 +660,7 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
           await paint(tab, 'var(--background-default)')
         );
         expect(drag.shadow, `${mode} drag-over edge`).toContain('inset');
-        // The quiet Send still reads on the strong fill.
+        // Disabled Send lets the drag ground show through.
         expect((await style(tab, '#drag-send')).ground, `${mode} quiet Send`).not.toBe(drag.ground);
         expect((await style(tab, '#drag')).size).toEqual((await style(tab, '#rest')).size);
       } finally {
@@ -825,7 +857,7 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         for (const control of ordered) {
           expect(control.left).toBeGreaterThanOrEqual(geometry.card.left);
           expect(control.right).toBeLessThanOrEqual(geometry.card.right);
-          // One centre line, the 28px microphone included.
+          // One centre line, the 32px microphone included.
           expect(Math.abs(middle(control) - middle(geometry.text))).toBeLessThanOrEqual(tolerance);
         }
         for (let index = 1; index < ordered.length; index++) {
@@ -835,8 +867,8 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         expect(geometry.text.width).toBeGreaterThan(100);
         expect([geometry.plus.width, geometry.plus.height]).toEqual([32, 32]);
         expect([geometry.send.width, geometry.send.height]).toEqual([32, 32]);
-        // The microphone: the 28px ghost round button, immediately left of Send (DD-60).
-        expect([geometry.mic.width, geometry.mic.height]).toEqual([28, 28]);
+        // The microphone: the 32px square ghost button, immediately left of Send (DD-60).
+        expect([geometry.mic.width, geometry.mic.height]).toEqual([32, 32]);
         expect(geometry.send.left - geometry.mic.right).toBe(4);
         // Send on the card's inner right edge (1px border, 8px padding), the `+` glyph on the
         // stack's 16px edge (and the 32px button's 8px inset).
@@ -860,12 +892,12 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
             `the ${name}'s words fit its box at ${width}px: ${JSON.stringify(readout)}`
           ).toBeLessThanOrEqual(readout.room + tolerance);
         }
-        // So the last readout's words end on Send's outer edge.
-        expect(Math.abs(geometry.costWords.right - geometry.send.right)).toBeLessThanOrEqual(
+        // The model chip ends on Send’s outer edge, plus its own 6px inset.
+        expect(Math.abs(geometry.model.right - 6 - geometry.send.right)).toBeLessThanOrEqual(
           tolerance
         );
-        // The model first on the right, then the ring and the cost, on one line, all inside it.
-        const readouts = [geometry.model, geometry.ring, geometry.cost];
+        // The cost first on the right, then the ring and the model, on one line, all inside it.
+        const readouts = [geometry.cost, geometry.ring, geometry.model];
         for (const item of readouts) {
           expect(item.left).toBeGreaterThanOrEqual(geometry.footer.left);
           expect(item.right).toBeLessThanOrEqual(geometry.footer.right + tolerance);
@@ -874,7 +906,7 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         for (let index = 1; index < readouts.length; index++) {
           expect(readouts[index - 1].right).toBeLessThanOrEqual(readouts[index].left + tolerance);
         }
-        expect(geometry.folderGlyph.right).toBeLessThanOrEqual(geometry.model.left);
+        expect(geometry.folderGlyph.right).toBeLessThanOrEqual(geometry.cost.left);
         expect(geometry.footer.scrollWidth).toBeLessThanOrEqual(geometry.footer.width);
         // Nothing crosses the card or the pane sideways, down to a lone 320px browser pane
         // (compact panes: a lone pane is never replaced, so it must hold its composer).
@@ -972,9 +1004,8 @@ describe('the chat composer card under the whole stylesheet (R-32)', () => {
         await tab.focus('#home-text');
         await tab.waitForTimeout(300);
         await shot('#home-ground', 'home-focused');
-        // The quiet Send hovered.
-        await tab.focus('#rest-send');
-        await tab.hover('#rest-send');
+        // Disabled Send passes pointer events through to its tooltip wrapper.
+        await tab.locator('#rest-send').locator('..').hover();
         await tab.waitForTimeout(250);
         await shot('#rest', 'send-hover');
         await away(tab);

@@ -29,16 +29,9 @@ export interface SummaryHeaderButtonProps {
   onToggleRail: () => void;
   popoverOpen: boolean;
   onPopoverOpenChange: (open: boolean) => void;
-  /**
-   * Set while the rail is folded away and a to-do step is running: the button
-   * carries a 6px accent dot and its name gains the count.
-   */
+  /** The button announces progress when the rail is folded away. */
   progress: { done: number; total: number } | null;
-  /**
-   * How many of the chat's subagents are queued or running, when the rail is
-   * folded away. Above zero, the button carries the same dot and its name says
-   * how many run, so background work is never out of mind either.
-   */
+  /** Queued and running subagents included in the accessible name. */
   runningSubagents?: number;
   summary: ChatSummaryProps;
 }
@@ -123,7 +116,7 @@ export function SummaryHeaderButton({
     : summaryCopy.title;
 
   // ⚠ Nothing animates during a resize (principle 9, vision V2-R2-6). The
-  // pressed fill follows the rail, so dragging the window across the 1344px
+  // pressed fill follows the rail, so dragging the window across the 1366px pane
   // seam flipped it twice, and the Button's colour transitions played both
   // times while everything else in the chat snapped. A change of the pressed
   // state the person did not make with this button (a resize, the sidebar, a
@@ -203,9 +196,6 @@ export function SummaryHeaderButton({
             }}
           >
             <PanelRight />
-            {(progress || runningSubagents > 0) && (
-              <span aria-hidden="true" className="br-summary-dot" />
-            )}
           </Button>
         </TooltipTrigger>
         <TooltipContent>{tooltip}</TooltipContent>

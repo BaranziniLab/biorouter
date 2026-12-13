@@ -1,11 +1,10 @@
 // @vitest-environment node
 /**
- * The document tabs are fills, not lines (owner message 13, R-27, design.md 9.11), measured in
- * a real engine on the real stylesheet.
+ * Measure the document tabs on the production stylesheet in Chromium.
  *
  * jsdom runs no CSS, so a component test can only read class names. The claims here are about
  * paint: an inactive tab is plain text on its band, the pointer gives it the ghost hover, the
- * selected tab is the solid fill step with its accent strip, no tab draws a line at rest, and the
+ * selected tab uses the pressed fill and a separate underline, and the
  * steps can be SEEN in dark (the old ladder rose toward `--background-default`, which in dark is
  * #1b1b19 on a #171716 band, so its hover measured 1.02:1). `styles/main.css` is compiled by
  * Tailwind with the classes this markup uses, `chat-tabs.css` is appended as Vite would, and the
@@ -33,21 +32,21 @@ const tab = (id: string, title: string, active: boolean) =>
   `<button type="button" class="${TAB_CLOSE_CLASS}" id="${id}-close" aria-label="Close">x</button>` +
   `</div>`;
 
-/** The chat header band (BaseChat's 44px `bg-sidebar` row) holding the inline chat strip. */
+/** The chat header band holds the list and a fixed trailing action. */
 const chatBand = (prefix: string, groupActive: boolean) =>
-  `<div class="flex h-chrome items-center border-b border-border-subtle bg-sidebar" style="width:900px">` +
+  `<div class="br-chat-header flex h-chrome items-center" style="width:900px">` +
   `<div class="br-tabstrip br-tabstrip--inline" id="${prefix}-strip"` +
   `${groupActive ? '' : ' data-group-active="false"'} style="height:100%;flex:1">` +
   tab(`${prefix}-active`, 'Literature review', true) +
   tab(`${prefix}-idle`, 'Cohort query', false) +
   tab(`${prefix}-other`, 'Methods draft', false) +
-  `<div class="flex-none"><button type="button" class="${TAB_NEW_CLASS}" id="${prefix}-new">+</button></div>` +
-  `</div></div>`;
+  `</div><div class="br-tabstrip__end"><button type="button" class="${TAB_NEW_CLASS}" id="${prefix}-new">+</button></div>` +
+  `</div>`;
 
-/** The preview panel's strip: `br-tabstrip` on its own `--sidebar` ground, a scroll box inside. */
+/** The preview has its own scrolling child and keeps independent fade masks. */
 const previewStrip =
-  `<div class="br-tabstrip h-chrome" style="width:900px">` +
-  `<div class="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-[3px]">` +
+  `<div data-br-panel-artifact class="br-tabstrip h-chrome" style="width:900px">` +
+  `<div id="preview-strip" class="br-tabstrip__scroll flex min-w-0 flex-1 items-center gap-1">` +
   tab('preview-active', 'figure.html', true) +
   tab('preview-idle', 'results.csv', false) +
   `</div><button type="button" class="br-tabstrip__overflow" id="preview-more">v</button></div>`;
@@ -139,16 +138,12 @@ const parseColour = (value: string): Rgba => {
 /**
  * `top` composited over `under` (source-over), computed in float in gamma-encoded sRGB, the
  * space browsers blend in. Computed rather than painted on a canvas and read back, because
- * 8-bit raster rounding depends on the canvas backend, and the light hover-to-selected bound
- * sits inside one 8-bit step. Measured in Chrome 155 for the 5% hover ink over the light band
- * #f7f7f5: the GPU canvas read back [237,236,234] (1.0217:1 against the selected #eaeae6), the
- * CPU canvas of CI's GPU-less Linux runner [236,236,234] (1.0197:1, failing 1.02), and the
- * blend itself is [236.75,236.5,234.35] (1.0247:1). The bounds are claims about the tokens, so
- * they are measured against the colour the tokens define, which is the same on every runner.
+ * 8-bit raster rounding depends on the canvas backend. Keep both translucent
+ * layers when measuring close-button hover on a selected tab.
  */
-const over = (top: string, under: string): Rgba => {
+const over = (top: string, under: string | Rgba): Rgba => {
   const [tr, tg, tb, ta] = parseColour(top);
-  const [ur, ug, ub, ua] = parseColour(under);
+  const [ur, ug, ub, ua] = typeof under === 'string' ? parseColour(under) : under;
   const alpha = ta + ua * (1 - ta);
   if (alpha === 0) return [0, 0, 0, 0];
   const mix = (t: number, u: number) => (t * ta + u * ua * (1 - ta)) / alpha;
@@ -166,7 +161,7 @@ const ratio = (a: Rgba, b: Rgba) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-describe('the document tabs are fills, not lines (R-27)', () => {
+describe('document tab selection and interaction states', () => {
   let browser: Browser | null = null;
   let css = '';
 
@@ -185,7 +180,9 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     css =
       compiler.build(new Scanner({}).scanFiles([{ content: MARKUP, extension: 'html' }])) +
       '\n' +
-      readFileSync(resolve(here, 'chat-tabs.css'), 'utf8');
+      readFileSync(resolve(here, 'chat-tabs.css'), 'utf8') +
+      '\n' +
+      readFileSync(resolve(here, '../artifacts/preview-panel.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -208,11 +205,15 @@ describe('the document tabs are fills, not lines (R-27)', () => {
       ).then(() => undefined)
     );
 
-  async function open(mode: 'light' | 'dark', forcedColors = false): Promise<Page> {
+  async function open(
+    mode: 'light' | 'dark',
+    forcedColors = false,
+    family = 'parchment'
+  ): Promise<Page> {
     const page = await browser!.newPage({ viewport: { width: 960, height: 400 } });
     if (forcedColors) await page.emulateMedia({ forcedColors: 'active' });
     await page.setContent(
-      `<!doctype html><html class="${mode === 'dark' ? 'dark' : ''}"><head><style>${css}</style></head>` +
+      `<!doctype html><html data-theme="${family}" class="${mode === 'dark' ? 'dark' : ''}"><head><style>${css}</style></head>` +
         `<body style="margin:0;background:var(--background-default)">${MARKUP}</body></html>`
     );
     await settle(page);
@@ -237,16 +238,28 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     page.evaluate((s) => {
       const el = document.querySelector(s)!;
       const cs = getComputedStyle(el);
+      const mark = getComputedStyle(el, '::before');
       const box = el.getBoundingClientRect();
       return {
         ground: cs.backgroundColor,
         image: cs.backgroundImage,
-        edge: [cs.borderTopColor, cs.borderRightColor, cs.borderBottomColor, cs.borderLeftColor],
-        edgeWidth: cs.borderTopWidth,
+        color: cs.color,
+        edgeWidths: [
+          cs.borderTopWidth,
+          cs.borderRightWidth,
+          cs.borderBottomWidth,
+          cs.borderLeftWidth,
+        ],
+        opacity: cs.opacity,
+        pointerEvents: cs.pointerEvents,
+        outline: [cs.outlineStyle, cs.outlineWidth, cs.outlineOffset],
         radius: cs.borderTopLeftRadius,
         weight: cs.fontWeight,
         shadow: cs.boxShadow,
-        before: getComputedStyle(el, '::before').content,
+        before: mark.content,
+        markColor: mark.backgroundColor,
+        markGeometry: [mark.left, mark.right, mark.bottom, mark.height, mark.borderRadius],
+        drop: getComputedStyle(el, '::after').content,
         height: box.height,
         width: box.width,
       };
@@ -265,52 +278,71 @@ describe('the document tabs are fills, not lines (R-27)', () => {
       return getComputedStyle(document.body).backgroundColor;
     }, strip);
 
-  it('draws no line on any tab at rest, and keeps the 32px tab on an 8px corner', async (ctx) => {
+  it('keeps 32px borderless tabs with 4px corners, a single focused mark and an independent drag caret', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
       const page = await open(mode);
       try {
-        const clear = await paint(page, 'transparent');
         for (const strip of [...STRIPS, 'unfocused']) {
           for (const which of ['active', 'idle']) {
-            const t = await look(page, `#${strip}-${which}`);
-            const where = `${mode} ${strip} ${which}`;
-            expect(t.edgeWidth, `${where} keeps its 1px edge as room`).toBe('1px');
-            for (const side of t.edge) expect(side, `${where} draws no edge`).toBe(clear);
-            expect(t.shadow, `${where} is flat`).toBe('none');
-            expect(t.height, `${where} is --tab-height`).toBe(32);
-            expect(t.radius, `${where} takes the element radius`).toBe('8px');
-            expect(t.before, `${where} hangs no divider`).toBe('none');
+            const id = '#' + strip + '-' + which;
+            const t = await look(page, id);
+            expect(t.edgeWidths).toEqual(['0px', '0px', '0px', '0px']);
+            if (strip !== 'unfocused' || which !== 'active') expect(t.shadow).toBe('none');
+            expect(t.height).toBe(32);
+            expect(t.radius).toBe('4px');
+            expect(t.weight).toBe('400');
+            expect(t.image).toBe('none');
+            expect(t.before).toBe(strip !== 'unfocused' && which === 'active' ? '""' : 'none');
+            expect(await look(page, id + '-close')).toMatchObject({
+              width: 20,
+              height: 20,
+              opacity: '0',
+              pointerEvents: 'none',
+              radius: '2px',
+            });
           }
         }
+        await page
+          .locator('#chat-active')
+          .evaluate((el) => el.setAttribute('data-dropbefore', 'true'));
+        expect(await look(page, '#chat-active')).toMatchObject({ before: '""', drop: '""' });
       } finally {
         await page.close();
       }
     }
   });
 
-  it('rests an inactive tab as plain text and the selected one on the fill step with its strip', async (ctx) => {
+  it('uses readable labels and an inset ink underline over the pressed fill in every family', async (ctx) => {
     if (!browser) return ctx.skip();
-    for (const mode of ['light', 'dark'] as const) {
-      const page = await open(mode);
-      try {
-        const clear = await paint(page, 'transparent');
-        const strong = await paint(page, 'var(--background-fill-strong)');
-        for (const strip of STRIPS) {
-          const idle = await look(page, `#${strip}-idle`);
-          const active = await look(page, `#${strip}-active`);
-          const ground = await band(page, strip);
-          expect(idle.ground, `${mode} ${strip}: an inactive tab is the band`).toBe(clear);
-          expect(active.ground, `${mode} ${strip}: the selected fill`).toBe(strong);
-          expect(active.image, `${mode} ${strip}: the accent strip`).toMatch(/linear-gradient/);
-          expect(active.weight).toBe('600');
-          expect(
-            ratio(over(active.ground, ground), over(ground, ground)),
-            `${mode} ${strip}: the selected fill can be seen on its band`
-          ).toBeGreaterThanOrEqual(1.08);
+    for (const family of ['parchment', 'alma-mater', 'roche-limit']) {
+      for (const mode of ['light', 'dark'] as const) {
+        const page = await open(mode, false, family);
+        try {
+          const clear = await paint(page, 'transparent');
+          const pressed = await paint(page, 'var(--overlay-pressed)');
+          const ink = await paint(page, 'var(--text-default)');
+          const muted = await paint(page, 'var(--text-muted)');
+          const mark = family === 'alma-mater' ? await paint(page, 'var(--accent-bar)') : ink;
+          for (const strip of STRIPS) {
+            const idle = await look(page, `#${strip}-idle`);
+            const active = await look(page, `#${strip}-active`);
+            const ground = await band(page, strip);
+            expect(idle.ground).toBe(clear);
+            expect(idle.color).toBe(muted);
+            expect(active.ground).toBe(pressed);
+            expect(active.color).toBe(ink);
+            expect(active.markColor).toBe(mark);
+            expect(active.markGeometry).toEqual(['8px', '8px', '0px', '2px', '0px']);
+            const selected = over(active.ground, ground);
+            expect(ratio(selected, parseColour(ground))).toBeGreaterThanOrEqual(1.08);
+            expect(ratio(parseColour(active.markColor), selected)).toBeGreaterThanOrEqual(3);
+            expect(ratio(parseColour(active.color), selected)).toBeGreaterThanOrEqual(4.5);
+            expect(ratio(parseColour(idle.color), parseColour(ground))).toBeGreaterThanOrEqual(4.5);
+          }
+        } finally {
+          await page.close();
         }
-      } finally {
-        await page.close();
       }
     }
   });
@@ -321,7 +353,7 @@ describe('the document tabs are fills, not lines (R-27)', () => {
       const page = await open(mode);
       try {
         const hover = await paint(page, 'var(--overlay-hover)');
-        const selected = await paint(page, 'var(--background-fill-strong)');
+        const selected = await paint(page, 'var(--overlay-pressed)');
         // over() converts the hover ink itself, so it must agree with the engine's own
         // conversion of it to sRGB (a computed value, so no raster rounding enters).
         const engine = parseColour(
@@ -347,6 +379,11 @@ describe('the document tabs are fills, not lines (R-27)', () => {
             ratio(over(t.ground, ground), over(selected, ground)),
             `${mode} ${strip}: a hovered tab does not read as the selected one`
           ).toBeGreaterThanOrEqual(1.02);
+          expect(t.color).toBe(await paint(page, 'var(--text-default)'));
+          await page.mouse.down();
+          await settle(page);
+          expect((await look(page, `#${strip}-idle`)).ground).toBe(selected);
+          await page.mouse.up();
           // The close control shows on hover and is a further step on the hovered tab.
           const close = `#${strip}-idle-close`;
           expect(await page.$eval(close, (el) => getComputedStyle(el).opacity)).toBe('1');
@@ -357,12 +394,15 @@ describe('the document tabs are fills, not lines (R-27)', () => {
           await page.mouse.move(950, 390);
         }
         // On the selected fill too: the close hover is a step, not the fill again.
+        await page.hover('#chat-active');
+        await settle(page);
+        expect((await look(page, '#chat-active')).ground).toBe(selected);
         await page.hover('#chat-active-close');
         await settle(page);
-        const strong = await paint(page, 'var(--background-fill-strong)');
+        const activeFill = over(selected, await band(page, 'chat'));
         const x = await look(page, '#chat-active-close');
         expect(
-          ratio(over(x.ground, strong), over(strong, strong)),
+          ratio(over(x.ground, activeFill), activeFill),
           `${mode}: the close hover on the selected fill`
         ).toBeGreaterThanOrEqual(1.04);
       } finally {
@@ -371,19 +411,24 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     }
   });
 
-  it('dims an unfocused group’s selected tab to the quiet fill, without the strip or the weight', async (ctx) => {
+  it('outlines an unfocused selection and only fills it on hover', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
       const page = await open(mode);
       try {
         const t = await look(page, '#unfocused-active');
-        expect(t.ground).toBe(await paint(page, 'var(--overlay-hover)'));
+        expect(t.ground).toBe(await paint(page, 'transparent'));
+        expect(t.shadow).toContain(await paint(page, 'var(--border-strong)'));
+        expect(t.shadow).toContain('0px 0px 0px 1px');
+        expect(t.shadow).toContain('inset');
+        expect(t.before).toBe('none');
+        expect(t.color).toBe(await paint(page, 'var(--text-default)'));
         expect(t.image).toBe('none');
         expect(t.weight).toBe('400');
         await page.hover('#unfocused-active');
         await settle(page);
         expect((await look(page, '#unfocused-active')).ground).toBe(
-          await paint(page, 'var(--background-fill-strong)')
+          await paint(page, 'var(--overlay-hover)')
         );
       } finally {
         await page.close();
@@ -391,15 +436,15 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     }
   });
 
-  it('hovers the "+" on the band’s fill step', async (ctx) => {
+  it('hovers New chat on the shared hover fill', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
       const page = await open(mode);
       try {
-        const strong = await paint(page, 'var(--background-fill-strong)');
+        const hover = await paint(page, 'var(--overlay-hover)');
         await page.hover('#chat-new');
         await settle(page);
-        expect((await look(page, '#chat-new')).ground, `${mode} #chat-new`).toBe(strong);
+        expect((await look(page, '#chat-new')).ground, `${mode} #chat-new`).toBe(hover);
       } finally {
         await page.close();
       }
@@ -420,9 +465,7 @@ describe('the document tabs are fills, not lines (R-27)', () => {
         const clear = await paint(page, 'transparent');
         const hover = await paint(page, 'var(--overlay-hover)');
         const strong = await paint(page, 'var(--background-fill-strong)');
-        const ground = await page.evaluate(
-          () => getComputedStyle(document.querySelector('.br-tabstrip')!).backgroundColor
-        );
+        const ground = await band(page, 'preview');
         expect((await look(page, '#preview-more')).ground, `${mode}: at rest`).toBe(clear);
 
         await page.hover('#preview-more');
@@ -454,19 +497,30 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     }
   });
 
-  it('fades only the chat strip ends that have tabs scrolled past them', async (ctx) => {
+  it('keeps edge fades on preview tabs alone', async (ctx) => {
     if (!browser) return ctx.skip();
     const page = await open('light');
     try {
-      const mask = (attrs: string[]) =>
-        page.evaluate((names) => {
-          const strip = document.getElementById('chat-strip')!;
-          for (const name of ['data-scrolled-start', 'data-scrolled-end']) {
-            strip.removeAttribute(name);
-          }
-          for (const name of names) strip.setAttribute(name, '');
-          return getComputedStyle(strip).maskImage;
-        }, attrs);
+      const mask = (attrs: string[], id = 'preview-strip') =>
+        page.evaluate(
+          ({ names, id }) => {
+            const strip = document.getElementById(id)!;
+            for (const name of ['data-scrolled-start', 'data-scrolled-end']) {
+              strip.removeAttribute(name);
+            }
+            for (const name of names) strip.setAttribute(name, '');
+            return getComputedStyle(strip).maskImage;
+          },
+          { names: attrs, id }
+        );
+      for (const attrs of [
+        [],
+        ['data-scrolled-start'],
+        ['data-scrolled-end'],
+        ['data-scrolled-start', 'data-scrolled-end'],
+      ]) {
+        expect(await mask(attrs, 'chat-strip')).toBe('none');
+      }
       expect(await mask([]), 'a strip that fits has no mask').toBe('none');
       expect(await mask(['data-scrolled-end'])).toMatch(
         /^linear-gradient\(to left, rgba\(0, 0, 0, 0\)/
@@ -503,7 +557,7 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     }
   });
 
-  it('rings the whole tab for keyboard focus, clear of its accent strip, and never after a click', async (ctx) => {
+  it('rings the whole tab on keyboard focus, reveals close and keeps pointer clicks ringless', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
       const page = await open(mode);
@@ -523,13 +577,19 @@ describe('the document tabs are fills, not lines (R-27)', () => {
           'Tab reaches the first tab’s label button'
         ).toBe('chat-active');
         const focused = await ring('chat-active');
-        // The ring is on the pill, 4px in: the strip is the pill's bottom 2px.
+        await settle(page);
+        expect(await look(page, '#chat-active-close')).toMatchObject({
+          opacity: '1',
+          pointerEvents: 'auto',
+        });
         expect(focused.pill, `${mode} keyboard focus rings the pill`).toEqual([
           'solid',
           '2px',
-          '-4px',
+          '-2px',
         ]);
         expect(focused.button, `${mode} the label button draws no ring of its own`).toBe('none');
+        await page.keyboard.press('Tab');
+        expect(await page.evaluate(() => document.activeElement?.id)).toBe('chat-active-close');
         await page.click('#chat-idle > [role="tab"]');
         await page.waitForTimeout(100);
         expect((await ring('chat-idle')).pill[0], `${mode} no ring after a click`).toBe('none');
@@ -540,30 +600,35 @@ describe('the document tabs are fills, not lines (R-27)', () => {
     }
   });
 
-  it('draws every tab’s edge in forced colours and the selected one in Highlight, at the same size', async (ctx) => {
+  it('keeps the selected mark in Highlight and outlines an unfocused selection in forced colors', async (ctx) => {
     if (!browser) return ctx.skip();
     const rest = await open('light');
     const forced = await open('light', true);
     try {
       const highlight = await forced.evaluate(() => {
         const probe = document.createElement('div');
+        probe.style.forcedColorAdjust = 'none';
         probe.style.backgroundColor = 'Highlight';
         document.body.append(probe);
         return getComputedStyle(probe).backgroundColor;
       });
-      for (const strip of STRIPS) {
-        const idle = await look(forced, `#${strip}-idle`);
-        const active = await look(forced, `#${strip}-active`);
-        expect(idle.edge[0], `${strip}: an inactive tab's edge is drawn`).not.toMatch(
-          /rgba\(.*,\s*0\)$/
-        );
-        expect(active.edge[0], `${strip}: the selected tab's edge is Highlight`).toBe(highlight);
-        expect(active.edge[0]).not.toBe(idle.edge[0]);
-        const before = await look(rest, `#${strip}-active`);
-        expect([active.width, active.height], `${strip}: no geometry moves`).toEqual([
-          before.width,
-          before.height,
-        ]);
+      for (const family of ['parchment', 'alma-mater', 'roche-limit']) {
+        await forced.evaluate((id) => {
+          document.documentElement.dataset.theme = id;
+        }, family);
+        await rest.evaluate((id) => {
+          document.documentElement.dataset.theme = id;
+        }, family);
+        for (const strip of STRIPS) {
+          const idle = await look(forced, `#${strip}-idle`);
+          const active = await look(forced, `#${strip}-active`);
+          expect(idle.before).toBe('none');
+          expect(active.before).toBe('""');
+          expect(active.markColor).toBe(highlight);
+          const before = await look(rest, `#${strip}-active`);
+          expect([active.width, active.height]).toEqual([before.width, before.height]);
+        }
+        expect((await look(forced, '#unfocused-active')).outline).toEqual(['solid', '1px', '-1px']);
       }
     } finally {
       await rest.close();

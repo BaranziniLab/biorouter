@@ -290,7 +290,7 @@ const rows = (container: HTMLElement) =>
   Array.from(container.querySelectorAll<HTMLElement>('[data-testid="message-container"]'));
 
 describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
-  it('puts 24px between turns, 8px between blocks and 4px between tool rows', () => {
+  it('puts 24px between turns, 8px between blocks and 2px between tool rows', () => {
     const { container } = render(
       <ProgressiveMessageList
         {...liveProps}
@@ -307,9 +307,9 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
         onOpenArtifact={noopOpenArtifact}
       />
     );
-    const gaps = rows(container).map((row) => row.className.match(/\bmt-\d\b/)?.[0]);
+    const gaps = rows(container).map((row) => row.className.match(/\bmt-\d+(?:\.\d+)?\b/)?.[0]);
     // question, tool, (result), tool, (result), answer, follow-up
-    expect(gaps).toEqual(['mt-0', 'mt-6', 'mt-0', 'mt-1', 'mt-0', 'mt-2', 'mt-6']);
+    expect(gaps).toEqual(['mt-0', 'mt-6', 'mt-0', 'mt-0.5', 'mt-0', 'mt-2', 'mt-6']);
     // The row names its gap for the floating actions' rise (message-meta.css).
     expect(rows(container).map((row) => row.dataset.gap)).toEqual([
       'first',
@@ -320,7 +320,7 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
       'block',
       'turn',
     ]);
-    // The first row leaves room above it for the 26px rise.
+    // Hover styling adds 4px to this base padding for the 30px rise.
     expect(rows(container)[0]).toHaveClass('pt-7');
   });
 
@@ -328,8 +328,8 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
   // model's next calls (chats 20260621_46 and _47). Each sat in the list as a
   // zero-height row with a block's 8px, so two tool rows in separate messages
   // stood 16px apart. A message that draws nothing takes no gap, and the tool
-  // row after it measures from the tool row before it: 4px.
-  it('keeps tool rows 4px apart across the empty messages the stream leaves between calls', () => {
+  // row after it measures from the tool row before it: 2px.
+  it('keeps tool rows 2px apart across the empty messages the stream leaves between calls', () => {
     const { container } = render(
       <ProgressiveMessageList
         {...liveProps}
@@ -350,17 +350,17 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
         onOpenArtifact={noopOpenArtifact}
       />
     );
-    const gaps = rows(container).map((row) => row.className.match(/\bmt-\d\b/)?.[0]);
+    const gaps = rows(container).map((row) => row.className.match(/\bmt-\d+(?:\.\d+)?\b/)?.[0]);
     // question, tool, (result), (empty), tool, (result), (empty), tool, (result), (empty), answer
     expect(gaps).toEqual([
       'mt-0',
       'mt-6',
       'mt-0',
       'mt-0',
-      'mt-1',
+      'mt-0.5',
       'mt-0',
       'mt-0',
-      'mt-1',
+      'mt-0.5',
       'mt-0',
       'mt-0',
       'mt-2',
@@ -368,7 +368,7 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
   });
 
   // Vision V2-12, round 3: an answer 8px under a tool row floats its actions
-  // 18px into that row. The list marks the row the cluster reaches, so its last
+  // 22px into that row. The list marks the row the cluster reaches, so its last
   // tool row ends the cluster's width short (`message-meta.css`).
   it('marks the row an answer floats its actions into, and no other', () => {
     const { container } = render(
@@ -442,7 +442,7 @@ describe('ProgressiveMessageList rhythm (spec 3.6)', () => {
         onOpenArtifact={noopOpenArtifact}
       />
     );
-    expect(getByTestId('trailing-activity-container').className).toMatch(/\bmt-1\b/);
+    expect(getByTestId('trailing-activity-container')).toHaveClass('mt-0.5');
   });
 
   it('draws a saved chat at rest: no entrance on rows that were there at mount', () => {

@@ -1,16 +1,5 @@
 // @vitest-environment node
-/**
- * The app sidebar measured in a real layout engine (spec 3.4 acceptance, 5.7;
- * owner message 12: "measured, not assumed").
- *
- * jsdom lays nothing out and runs no CSS, so the component tests can only pin
- * class names. What the redesign promises is geometry: 28px rows on a 30px
- * pitch, the 16px icon column at x=16 and the label column at x=40 at every
- * sidebar width (216, 288 and 360), the band's hairline at y=44, and the ⋯
- * centred over the trailing slot. The authored `sidebar.css` is loaded into
- * Chromium with the REAL token values read out of `styles/main.css`, over
- * markup shaped like the app's.
- */
+/** Measure the authored column and chat rules against desktop typography in Chromium. */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,7 +14,9 @@ const MAIN_CSS = resolve(here, '../../styles/main.css');
 const TOKEN_NAMES = [
   '--chrome-height',
   '--control-md',
-  '--row-height-nav',
+  '--control-sm',
+  '--shape-control',
+  '--shape-inner',
   '--icon-row',
   '--radius-element',
   '--radius-inner',
@@ -63,7 +54,7 @@ body { margin: 0; font-family: Arial, sans-serif; }
 button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 ul { margin: 0; padding: 0; }
 svg { display: block; }
-:root { --sidebar-hover: #eee; --sidebar-active: #e6e6e6; --sidebar-icon: #333;
+:root { --overlay-hover: #eee; --overlay-pressed: #e6e6e6; --sidebar-icon: #333;
   --sidebar-border: #ccc; --accent-bar: #e8603c; --text-muted: #666; --text-default: #111;
   --text-subtle: #777; --background-focus: #ddd; --border-focus: #555; --border-subtle: #ccc;
   --background-default: #fff; }
@@ -89,26 +80,14 @@ function page(css: string, width: number): string {
     '<!doctype html><html><head><style>' +
     css +
     '</style></head><body>' +
-    `<div id="sidebar" style="display:flex;flex-direction:column;width:${width}px;height:760px">` +
-    // The band: `h-chrome border-b`, the container now has no padding of its own.
-    '<div id="band" style="flex:none;height:var(--chrome-height);border-bottom:1px solid var(--border-subtle)"></div>' +
-    '<div class="br-sidebar-brand" id="brand"><div class="br-sidebar-brand-row" id="brand-row">' +
-    '<svg class="br-sidebar-wordmark" id="wordmark" viewBox="0 0 120 24"></svg></div></div>' +
+    `<div id="conversations-column" style="display:flex;flex-direction:column;width:${width}px;height:760px">` +
+    '<div class="br-sidebar-brand" id="brand"><div class="br-sidebar-view-slot">' +
+    '<button type="button" class="br-sidebar-view" id="view"><svg></svg><span>Date · Last activity</span></button>' +
+    '</div></div>' +
     '<div class="br-nav-group"><ul class="br-nav-list" id="nav">' +
-    navRow('home', 'Home') +
     navRow('newchat', 'New chat') +
-    navRow('crew', 'Crew') +
-    '<li><button type="button" class="br-nav-row" id="components" aria-expanded="false">' +
-    '<svg class="br-nav-chevron" id="components-chevron" viewBox="0 0 16 16"></svg>' +
-    '<span class="br-nav-row-label" id="components-label">Components</span></button></li>' +
     '</ul></div>' +
-    '<div class="br-sidebar-chats" data-expanded="true">' +
-    '<div class="br-sidebar-chats-header" id="chats-header">' +
-    '<button type="button" class="br-sidebar-chats-toggle" id="chats-toggle" aria-expanded="true">' +
-    '<span class="br-nav-row-label" id="chats-label">Chats</span>' +
-    '<svg class="br-nav-chevron" id="chats-chevron" viewBox="0 0 16 16"></svg></button>' +
-    '<div class="br-sidebar-chats-actions"><button type="button" style="width:24px;height:24px"></button></div>' +
-    '</div>' +
+    '<div class="br-sidebar-chats">' +
     '<div class="br-sidebar-chats-scroll" id="scroll"><div class="br-sidebar-chat-groups">' +
     '<section class="br-sidebar-group"><p class="br-sidebar-bucket" id="bucket">Today</p>' +
     '<ul class="br-nav-list">' +
@@ -119,17 +98,16 @@ function page(css: string, width: number): string {
     ) +
     chatRow('chat2', 'Volcano plot') +
     chatRow('chat3', 'Crew · #general') +
-    // A row being renamed: the same 28px box, the glyph, then the 24px input.
+    // A row being renamed: the same 32px box, the glyph, then the 24px input.
     '<li class="br-chat-row-item"><div class="br-nav-row br-chat-row" data-editing="true" id="editing">' +
     '<svg class="br-chat-kind-icon" id="editing-glyph" viewBox="0 0 16 16"></svg>' +
     '<input class="br-chat-row-rename-input" id="editing-input" value="Volcano plot">' +
     '<span class="br-chat-row-trailing"></span></div></li>' +
     '</ul></section>' +
-    // A folder group's header (Group by Folder): chevron, folder glyph, name.
+    // A folder group's header (Group by Folder): chevron and name.
     '<section class="br-sidebar-group"><div class="br-sidebar-folder" id="folder">' +
     '<button type="button" class="br-sidebar-folder-toggle" id="folder-toggle" aria-expanded="true">' +
     '<svg class="br-nav-chevron" id="folder-chevron" viewBox="0 0 16 16"></svg>' +
-    '<svg class="br-nav-row-icon" id="folder-icon" viewBox="0 0 16 16"></svg>' +
     '<span class="br-nav-row-label" id="folder-label">project</span></button>' +
     '<div class="br-sidebar-actions"><button type="button" style="width:24px;height:24px"></button></div>' +
     '</div><ul class="br-nav-list">' +
@@ -190,6 +168,7 @@ describe('the app sidebar in a real layout engine', () => {
       PREFLIGHT,
       readChatKindIconRule(main),
       readFileSync(SIDEBAR_CSS, 'utf8'),
+      readFileSync(resolve(here, '../Layout/shell.css'), 'utf8'),
     ].join('\n');
   }, 120_000);
 
@@ -223,112 +202,76 @@ describe('the app sidebar in a real layout engine', () => {
       return out;
     }, ids);
 
-  for (const width of [216, 288, 360]) {
-    it(`draws 28px rows on a 30px pitch, icons at x=16 and labels at x=40, at ${width}px`, async (ctx) => {
+  for (const width of [216, 260, 360]) {
+    it(`draws 32px rows on a 34px pitch, icons at x=10 and labels at x=36, at ${width}px`, async (ctx) => {
       if (!browser) return ctx.skip();
       const tab = await open(width);
-      const rows = ['home', 'newchat', 'crew', 'components', 'chat1', 'chat2', 'chat3', 'settings'];
+      const rows = ['newchat', 'chat1', 'chat2', 'chat3', 'settings'];
+      const icons = ['newchat-icon', 'chat1-glyph', 'chat2-glyph', 'settings-icon'];
+      const labels = ['newchat-label', 'chat1-label', 'chat2-label', 'settings-label'];
       const b = await boxes(tab, [
         ...rows,
-        'home-icon',
-        'home-label',
-        'newchat-icon',
-        'newchat-label',
-        'components-chevron',
-        'components-label',
-        'chat1-glyph',
-        'chat1-label',
-        'chat2-glyph',
-        'chat2-label',
-        'settings-icon',
-        'settings-label',
+        ...icons,
+        ...labels,
         'chat1-trailing',
         'chat1-more',
-        'band',
         'brand',
-        'wordmark',
-        'chats-header',
         'bucket',
+        'view',
       ]);
 
       for (const id of rows) {
-        near(b[id].height, 28, `${id} height`);
-        near(b[id].left, 8, `${id} left edge`);
-        near(b[id].right, width - 8, `${id} right edge`);
+        near(b[id].height, 32, `${id} height`);
+        near(b[id].left, 0, `${id} left edge`);
+        near(b[id].right, width - 10, `${id} right edge`);
       }
-      // The pitch: 28px rows with a 2px gap.
-      near(b.newchat.top - b.home.top, 30, 'nav pitch');
-      near(b.crew.top - b.newchat.top, 30, 'nav pitch');
-      near(b.chat2.top - b.chat1.top, 30, 'chat pitch');
-      near(b.chat3.top - b.chat2.top, 30, 'chat pitch');
+      near(b.chat2.top - b.chat1.top, 34, 'chat pitch');
+      near(b.chat3.top - b.chat2.top, 34, 'chat pitch');
 
-      // One icon column and one label column for nav rows and chat rows alike.
-      for (const icon of [
-        'home-icon',
-        'newchat-icon',
-        'components-chevron',
-        'chat1-glyph',
-        'chat2-glyph',
-        'settings-icon',
-      ]) {
-        near(b[icon].left, 16, `${icon} x`);
+      for (const icon of icons) {
+        near(b[icon].left, 10, `${icon} x`);
         near(b[icon].width, 16, `${icon} width`);
       }
-      for (const label of [
-        'home-label',
-        'newchat-label',
-        'components-label',
-        'chat1-label',
-        'chat2-label',
-        'settings-label',
-      ]) {
-        near(b[label].left, 40, `${label} x`);
-      }
-      // The title truncates before the 16px trailing slot, 8px from the row's end.
-      near(b['chat1-trailing'].right, width - 16, 'trailing slot right');
-      expect(b['chat1-label'].right).toBeLessThanOrEqual(b['chat1-trailing'].left - 8 + EPSILON);
-      // The ⋯ (24px) is centred on the trailing slot, vertically centred in the row.
+      for (const label of labels) near(b[label].left, 36, `${label} x`);
+      near(b['chat1-trailing'].right, width - 20, 'trailing slot right');
+      near(b['chat1-label'].right, width - 20, 'title runs underneath the action slot');
+      expect(
+        await tab.locator('#chat1-label').evaluate((label) => getComputedStyle(label).maskImage)
+      ).toContain('linear-gradient');
       near(
         b['chat1-more'].left + b['chat1-more'].width / 2,
         b['chat1-trailing'].left + b['chat1-trailing'].width / 2,
         '⋯ centre x'
       );
-      near(b['chat1-more'].top - b.chat1.top, 2, '⋯ top inset');
-
-      // The band's hairline at y=44, full width, and the 44px brand block under it.
-      near(b.band.bottom, 44, 'band bottom');
-      near(b.band.width, width, 'band width');
-      near(b.brand.top, 44, 'brand top');
+      near(b['chat1-more'].top - b.chat1.top, 4, '⋯ top inset');
+      near(b.brand.top, 0, 'brand top');
       near(b.brand.height, 44, 'brand height');
-      near(b.wordmark.left, 16, 'wordmark x');
-      near(b.wordmark.height, 20, 'wordmark height');
-      // The Chats header is a 28px row; the bucket label starts on the icon column.
-      near(b['chats-header'].height, 28, 'Chats header height');
+      near(b.view.right, width - 14, 'view end');
+      near(b.view.top, 8, 'view top');
+      near(b.view.height, 28, 'view height');
+      near(b.newchat.top, 50, 'new chat top');
+      near(b.bucket.top, 94, 'bucket top');
+      near(b.bucket.height, 28, 'bucket height');
+      near(b.chat1.top, 122, 'first chat top');
       const bucketText = await tab.evaluate(() => {
         const range = document.createRange();
         range.selectNodeContents(document.getElementById('bucket')!);
         return range.getBoundingClientRect().left;
       });
-      near(bucketText, 16, 'bucket label text x');
+      near(bucketText, 36, 'bucket label text x');
       await tab.close();
     });
   }
 
-  /**
-   * Rename edits the title in place with no layout shift (spec 3.4 acceptance):
-   * the editing row keeps the 28px box and the 30px pitch, the input is 24px
-   * tall and centred in it, and the typed text starts on the label column at
-   * x=40 (the input's -4px margin cancels its 1px border and 3px padding).
-   */
   it('renames in place with no layout shift', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await open(288);
+    const tab = await open(260);
     const b = await boxes(tab, ['chat3', 'editing', 'editing-glyph', 'editing-input']);
-    near(b.editing.height, 28, 'editing row height');
-    near(b.editing.top - b.chat3.top, 30, 'pitch into the editing row');
-    near(b['editing-glyph'].left, 16, 'editing glyph x');
+    near(b.editing.height, 32, 'editing row height');
+    near(b.editing.top - b.chat3.top, 34, 'pitch into the editing row');
+    near(b['editing-glyph'].left, 10, 'editing glyph x');
     near(b['editing-input'].height, 24, 'input height');
-    near(b['editing-input'].top - b.editing.top, 2, 'input centred in the row');
+    near(b['editing-input'].top - b.editing.top, 4, 'input centred in the row');
     const textX = await tab.evaluate(() => {
       const input = document.getElementById('editing-input')!;
       const style = getComputedStyle(input);
@@ -338,62 +281,54 @@ describe('the app sidebar in a real layout engine', () => {
         parseFloat(style.paddingLeft)
       );
     });
-    near(textX, 40, 'typed text x');
+    near(textX, 36, 'typed text x');
     const fontSize = await tab.evaluate(
       () => getComputedStyle(document.getElementById('editing-input')!).fontSize
     );
-    expect(fontSize).toBe('13px');
+    expect(fontSize).toBe('14px');
     await tab.close();
   });
 
   /** A folder group's header (Group by Folder) is a 28px row on the same columns. */
-  it('draws a folder header as a 28px row: chevron at x=16, folder glyph at x=40', async (ctx) => {
+  it('draws a folder header as a 28px row: chevron at x=12, label at x=36', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await open(288);
+    const tab = await open(260);
     const b = await boxes(tab, [
       'folder',
       'folder-chevron',
-      'folder-icon',
       'folder-label',
       'chat4',
       'chat4-glyph',
     ]);
     near(b.folder.height, 28, 'folder header height');
-    near(b.folder.left, 8, 'folder header left');
-    near(b.folder.right, 280, 'folder header right');
-    near(b['folder-chevron'].left, 16, 'chevron x');
-    near(b['folder-icon'].left, 40, 'folder glyph x');
-    near(b['folder-label'].left, 64, 'folder name x');
-    // Its first chat sits 2px under it, on the shared columns.
-    near(b.chat4.top - b.folder.bottom, 2, 'header to first row');
-    near(b['chat4-glyph'].left, 16, 'folder chat glyph x');
+    near(b.folder.left, 0, 'folder header left');
+    near(b.folder.right, 250, 'folder header right');
+    near(b['folder-chevron'].left, 12, 'chevron x');
+    near(b['folder-chevron'].width, 12, 'chevron width');
+    near(b['folder-label'].left, 36, 'folder name x');
+    near(b.chat4.top - b.folder.bottom, 0, 'header to first row');
+    near(b['chat4-glyph'].left, 10, 'folder chat glyph x');
     await tab.close();
   });
 
-  /**
-   * "Show more" belongs to the chats above it: its label starts on the label
-   * column (x=40), not under the glyphs. And a row whose menu is open keeps the
-   * hover ground, because the pointer is over the menu, not over the row.
-   */
-  /** The header's chevron follows the word, not the buttons at the far end of the header. */
-  it('draws the Chats chevron right after the label, 4px away', async (ctx) => {
+  it('keeps the list height when a gap replaces chat rows and a paging line', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await open(288);
-    const textRight = await tab.evaluate(() => {
-      const range = document.createRange();
-      range.selectNodeContents(document.getElementById('chats-label')!);
-      return range.getBoundingClientRect().right;
+    const tab = await open(260);
+    const heights = await tab.evaluate(() => {
+      const ul = document.querySelector<HTMLElement>('#folder + ul')!;
+      const before = ul.getBoundingClientRect().height;
+      ul.parentElement!.dataset.pageGap = '';
+      ul.innerHTML = '<li class="br-chat-row-gap" style="--br-gap-lines: 3"></li>';
+      return { before, after: ul.getBoundingClientRect().height };
     });
-    const b = await boxes(tab, ['chats-label', 'chats-chevron', 'chats-toggle']);
-    near(b['chats-chevron'].left - textRight, 4, 'gap from "Chats" to its chevron');
-    // The button still spans the header, so a click anywhere on it folds the list.
-    expect(b['chats-toggle'].width).toBeGreaterThan(150);
+    near(heights.before, 96, 'two chat pitches and a paging line');
+    near(heights.after, heights.before, 'virtual page height');
     await tab.close();
   });
 
   it('puts Show more on the label column and keeps a menu-open row lit', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await open(288);
+    const tab = await open(260);
     const b = await boxes(tab, ['more', 'chat4', 'chat5']);
     near(b.more.height, 28, 'Show more row height');
     const labelX = await tab.evaluate(() => {
@@ -401,20 +336,20 @@ describe('the app sidebar in a real layout engine', () => {
       range.selectNodeContents(document.getElementById('more-label')!);
       return range.getBoundingClientRect().left;
     });
-    near(labelX, 40, 'Show more label x');
+    near(labelX, 36, 'Show more label x');
     const grounds = await tab.evaluate(() => {
       const ground = (id: string) => getComputedStyle(document.getElementById(id)!).backgroundColor;
       return { open: ground('chat5'), rest: ground('chat4') };
     });
-    // --sidebar-hover in the page's own stand-in tokens is #eee; a row at rest is transparent.
+    // --overlay-hover in the page's own stand-in tokens is #eee; a row at rest is transparent.
     expect(grounds.open).toBe('rgb(238, 238, 238)');
     expect(grounds.rest).toBe('rgba(0, 0, 0, 0)');
     await tab.close();
   });
 
-  it('marks the current row with the 2px accent rail inset 7px', async (ctx) => {
+  it('uses a 2px ink rail, changing to accent in Alma Mater', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await open(288);
+    const tab = await open(260);
     const rail = await tab.evaluate(() => {
       const style = getComputedStyle(document.getElementById('chat1')!, '::before');
       const other = getComputedStyle(document.getElementById('chat2')!, '::before');
@@ -428,9 +363,14 @@ describe('the app sidebar in a real layout engine', () => {
       };
     });
     expect(rail).toMatchObject({ width: '2px', top: '7px', bottom: '7px' });
-    expect(rail.background).toBe('rgb(232, 96, 60)');
+    expect(rail.background).toBe('rgb(17, 17, 17)');
+    const accent = await tab.evaluate(() => {
+      document.documentElement.dataset.theme = 'alma-mater';
+      return getComputedStyle(document.getElementById('chat1')!, '::before').backgroundColor;
+    });
+    expect(accent).toBe('rgb(232, 96, 60)');
     expect(rail.otherContent).toBe('none');
-    expect(rail.fontSize).toBe('13px');
+    expect(rail.fontSize).toBe('14px');
     await tab.close();
   });
 });

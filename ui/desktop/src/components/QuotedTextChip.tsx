@@ -33,7 +33,7 @@ export function QuotedTextChip({
           aria-label={`Remove quote from ${quote.label}`}
           className="br-composer-chip-action"
         >
-          <X className="size-3.5" aria-hidden />
+          <X className="size-4" aria-hidden />
         </button>
       )}
     </span>

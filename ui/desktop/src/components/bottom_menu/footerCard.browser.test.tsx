@@ -58,6 +58,10 @@ const TOKEN_NAMES = [
   '--control-compact',
   '--control-sm',
   '--control-md',
+  '--shape-icon',
+  '--shape-control',
+  '--shape-block',
+  '--shape-float',
   '--radius-element',
   '--radius-container',
   '--icon-chip',
@@ -67,6 +71,7 @@ const TOKEN_NAMES = [
   '--text-secondary--line-height',
   '--text-label',
   '--text-label--line-height',
+  '--dur-fast',
   '--dur-fast-min',
   '--dur-med-min',
   '--ease-out',
@@ -117,7 +122,7 @@ svg { display: block; width: 14px; height: 14px; }
 .rounded-container { border-radius: var(--radius-container); }
 .bg-background-default { background-color: var(--background-default); }
 /* The xs button's height (Button's \`xs\` size), which the card's row action centres on. */
-.h-control-compact { height: var(--control-compact); }
+.h-control-sm { height: var(--control-sm); }
 /* Every Button's type role, 14/20/500, which a card's button must not keep. */
 .text-label { font-size: var(--text-label); line-height: var(--text-label--line-height); font-weight: 500; }
 `;
@@ -215,6 +220,7 @@ function App() {
         <textarea data-testid="draft" style={{ display: 'block', width: '100%', height: 60 }} />
       </div>
       <ComposerFooter
+        className="br-composer-footer"
         composerRef={composer}
         sessionId="chat-1"
         workingDir={
@@ -305,7 +311,7 @@ const ITEMS: Item[] = [
     card: '[data-testid="cost-card"]',
     hover: true,
     align: 'end',
-    afterTab: { role: 'button', name: 'After the line', closes: true },
+    afterTab: { role: 'button', name: 'context-window-indicator', closes: true },
     presses: ['.br-footer-card__label', '.br-footer-card__value'],
   },
 ];
@@ -399,6 +405,12 @@ describe('the footer cards under a real pointer', () => {
 
   const centre = (b: Box) => ({ x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2 });
 
+  async function clickTrigger(tab: Page, item: Item) {
+    const point = centre(await box(tab, item.trigger));
+    await tab.mouse.move(point.x, point.y);
+    await tab.click(item.trigger);
+  }
+
   /** Move the pointer like a hand: `steps` moves, `pause` ms apart. */
   async function glide(
     tab: Page,
@@ -463,6 +475,74 @@ describe('the footer cards under a real pointer', () => {
     tab.evaluate(() =>
       document.activeElement?.closest('[data-testid]')?.getAttribute('data-testid')
     );
+
+  it('reserves both readouts and reveals them on hover or focus, keeping warnings visible', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await load();
+    try {
+      const readouts = tab.locator('.br-footline__item[data-card]');
+      const visibility = () =>
+        readouts.evaluateAll((nodes) =>
+          nodes.map((node) => [
+            getComputedStyle(node).opacity,
+            getComputedStyle(node).pointerEvents,
+          ])
+        );
+      const hidden = ['0', 'none'];
+      const visible = ['1', 'auto'];
+      const before = await box(tab, CONTEXT.trigger);
+      expect(await visibility()).toEqual([hidden, hidden]);
+      await tab.locator(FOLDER.trigger).hover();
+      expect(await visibility()).toEqual([visible, visible]);
+      await tab.mouse.move(AWAY.x, AWAY.y);
+      await tab.focus(FOLDER.trigger);
+      await tab.keyboard.press('Tab');
+      expect(await activeTestId(tab)).toBe('chat-cost');
+      expect(await visibility()).toEqual([visible, visible]);
+      expect(await box(tab, CONTEXT.trigger)).toEqual(before);
+      await tab.keyboard.press('Escape');
+      await tab.focus(DRAFT);
+      await waitClosed(tab, COST);
+      await tab.locator(CONTEXT.trigger).evaluate((node) => node.setAttribute('data-low', 'true'));
+      expect(await visibility()).toEqual([hidden, visible]);
+      for (const state of ['warn', 'paused']) {
+        await tab
+          .locator(COST.trigger)
+          .evaluate((node, value) => node.setAttribute('data-limit-state', value), state);
+        expect(await visibility()).toEqual([visible, visible]);
+      }
+    } finally {
+      await tab.close();
+    }
+  });
+
+  it('extends footer targets below the line and leaves the composer edge clear', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await load();
+    try {
+      await tab.locator(FOLDER.trigger).hover();
+      for (const { trigger } of ITEMS) {
+        const bounds = await tab.locator(trigger).evaluate((el) => {
+          const rect = el.getBoundingClientRect();
+          const x = rect.left + rect.width / 2;
+          const hit = (y: number) => el.contains(document.elementFromPoint(x, y));
+          return {
+            height: rect.height,
+            width: rect.width,
+            above: hit(rect.top - 1),
+            below: hit(rect.bottom + 3),
+            beyond: hit(rect.bottom + 5),
+          };
+        });
+        expect(bounds.width).toBeGreaterThanOrEqual(28);
+        expect(bounds).toMatchObject({ height: 24, above: false, below: true, beyond: false });
+      }
+      const ring = await tab.locator(CONTEXT.trigger + ' svg').boundingBox();
+      expect(ring).toMatchObject({ width: 16, height: 16 });
+    } finally {
+      await tab.close();
+    }
+  });
 
   for (const item of ITEMS) {
     describe(`the ${item.name} card`, () => {
@@ -599,7 +679,7 @@ describe('the footer cards under a real pointer', () => {
         if (!browser) return ctx.skip();
         const tab = await load({ width: 900, height: 330 });
         try {
-          await tab.click(item.trigger);
+          await clickTrigger(tab, item);
           await waitOpen(tab, item);
           const card = await box(tab, item.card);
           const composer = await box(tab, COMPOSER);
@@ -649,9 +729,10 @@ describe('the footer cards under a real pointer', () => {
           await tab.keyboard.press('Tab');
           const active = await tab.evaluate(() => ({
             role: document.activeElement?.getAttribute('role') ?? document.activeElement?.tagName,
-            name:
-              document.activeElement?.getAttribute('aria-label') ??
-              document.activeElement?.textContent?.trim(),
+            name: document.activeElement?.matches('[data-card="context"]')
+              ? document.activeElement.getAttribute('data-testid')
+              : (document.activeElement?.getAttribute('aria-label') ??
+                document.activeElement?.textContent?.trim()),
           }));
           expect(active.role?.toLowerCase()).toBe(item.afterTab.role);
           expect(active.name).toBe(item.afterTab.name);
@@ -1067,13 +1148,13 @@ describe('the footer cards under a real pointer', () => {
         expect(working.text).toBe('~/Projects/kdps');
         expect(working.type.family, 'the label’s face, not mono').toBe(working.labelType.family);
         expect(working.type.family).not.toMatch(/mono/i);
-        expect(working.type).toMatchObject({ size: '13px', lineHeight: '18px' });
+        expect(working.type).toMatchObject({ size: '14px', lineHeight: '20px' });
         expect(working.color).toBe('rgb(17, 17, 17)');
         expect(working.breaks, 'a short path stays on one line').toEqual([]);
         const grant = (await drawn(tab, `${HOME}/data/results`))!;
         expect(grant.text).toBe('~/data/results');
         // One ink for the whole path: every text in it, each name's `<bdi>` and the separators, in
-        // `--text-default` and the label's face at 13/18, in the working folder and in a grant.
+        // `--text-default` and the label's face at 14/20, in the working folder and in a grant.
         for (const path of [working, grant]) {
           expect(path.inks.map((ink) => ink.text).join(''), 'every text is read').toBe(path.text);
           for (const ink of path.inks) {
@@ -1081,8 +1162,8 @@ describe('the footer cards under a real pointer', () => {
               text: ink.text,
               color: 'rgb(17, 17, 17)',
               family: path.labelType.family,
-              size: '13px',
-              lineHeight: '18px',
+              size: '14px',
+              lineHeight: '20px',
             });
           }
         }
@@ -1401,7 +1482,7 @@ describe('the footer cards under a real pointer', () => {
     try {
       const looks: Record<string, unknown>[] = [];
       for (const item of ITEMS) {
-        await tab.click(item.trigger);
+        await clickTrigger(tab, item);
         await waitOpen(tab, item);
         // Off the trigger, so what is measured is the pinned card's own look.
         await tab.mouse.move(450, 30);
@@ -1447,7 +1528,7 @@ describe('the footer cards under a real pointer', () => {
       // Not a likeness of three blank boxes: the surface carries its recipe.
       expect(folder.width).toBeCloseTo(320, 0);
       expect(folder.padding).toEqual(['12px', '12px', '12px', '12px']);
-      expect(folder.radius).toEqual(['12px', '12px', '12px', '12px']);
+      expect(folder.radius).toEqual(['6px', '6px', '6px', '6px']);
       expect(folder.background).toBe('rgb(255, 255, 255)');
       expect(folder.border).toEqual(['1px', 'solid', 'rgb(204, 204, 204)', 'rgb(204, 204, 204)']);
       expect(folder.shadow).toMatch(/px/);
@@ -1464,15 +1545,14 @@ describe('the footer cards under a real pointer', () => {
 
   /**
    * A card's buttons (Choose folder…, Revoke, Compact chat) read at the card's reading size, the
-   * 13/18 of the values beside them. The shared xs button sets the 14/20 control role, which made
-   * a button's label the largest text in a card of 13px readings and 12px labels.
+   * 14/20 of the values beside them, and keep the control role’s weight.
    */
   it('sets a card’s buttons at the reading size of the values beside them', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await load();
     try {
       for (const item of [FOLDER, CONTEXT]) {
-        await tab.click(item.trigger);
+        await clickTrigger(tab, item);
         await waitOpen(tab, item);
         await tab.mouse.move(450, 30);
         const type = await tab.evaluate((sel) => {
@@ -1552,7 +1632,7 @@ describe('the footer cards under a real pointer', () => {
         await tab.mouse.move(AWAY.x, AWAY.y, { steps: 6 });
         await waitClosed(tab, item);
         // Kept by a click: the pointer off it, then back on it.
-        await tab.click(item.trigger);
+        await clickTrigger(tab, item);
         await waitOpen(tab, item);
         await tab.mouse.move(AWAY.x, AWAY.y);
         const kept = await paint(tab, item);
@@ -1707,7 +1787,7 @@ describe('the footer cards under a real pointer', () => {
           await tab.mouse.move(AWAY.x, AWAY.y, { steps: 6 });
           await waitClosed(tab, item);
         }
-        await tab.click(item.trigger);
+        await clickTrigger(tab, item);
         await waitOpen(tab, item);
         await tab.mouse.move(AWAY.x, AWAY.y);
         const kept = await edge(item);
@@ -1761,7 +1841,7 @@ describe('the footer cards under a real pointer', () => {
 
       await tab.mouse.move(AWAY.x, AWAY.y);
       const rest = await ring();
-      await tab.click(CONTEXT.trigger);
+      await clickTrigger(tab, CONTEXT);
       await waitOpen(tab, CONTEXT);
       await tab.mouse.move(AWAY.x, AWAY.y);
       const kept = await ring();
@@ -1802,12 +1882,12 @@ describe('the footer cards under a real pointer', () => {
       expect(await open()).toEqual(['folder']);
       expect(await activeTestId(tab)).toBe('dir-switcher-locked');
       // A click on the ring: the folder card goes.
-      await tab.click(CONTEXT.trigger);
+      await clickTrigger(tab, CONTEXT);
       await waitOpen(tab, CONTEXT);
       await waitClosed(tab, FOLDER);
       expect(await open()).toEqual(['context']);
       // A click on the cost: the ring's card goes.
-      await tab.click(COST.trigger);
+      await clickTrigger(tab, COST);
       await waitOpen(tab, COST);
       await waitClosed(tab, CONTEXT);
       expect(await open()).toEqual(['cost']);

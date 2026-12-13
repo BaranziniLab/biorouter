@@ -1,0 +1,283 @@
+/* Shell offsets participate in native window geometry and stay fixed as text scales. */
+:root {
+  --shell-gutter: 10px;
+  --shell-rail-w: 64px;
+  --shell-col-w: 260px;
+  --shell-canvas: var(--background-fill);
+  --shell-card: var(--background-default);
+  --shell-rim: color-mix(in oklab, var(--text-default) 13%, transparent);
+  --shell-hover: var(--overlay-hover);
+  --shell-active: var(--overlay-pressed);
+  --shell-press: var(--overlay-selected);
+  --shell-float-shadow:
+    0 1px 2px color-mix(in oklab, var(--text-default) 6%, transparent),
+    0 10px 28px color-mix(in oklab, var(--text-default) 10%, transparent);
+}
+
+:root.dark {
+  --shell-canvas: var(--background-canvas);
+}
+
+:where(:root) {
+  --shell-card-ring: none;
+}
+
+:where(:root).dark {
+  --shell-card-ring: inset 0 0 0 1px var(--border-subtle);
+}
+
+/* Toastify renders beside the router, outside the panel's clipping boundary. */
+body:has(.biorouter-shell) {
+  --toast-inset-top: 66px;
+  --toastify-toast-right: max(26px, env(safe-area-inset-right));
+}
+
+body:has(.biorouter-shell[data-rail='hidden']) {
+  --toast-inset-top: 56px;
+  --toastify-toast-right: max(16px, env(safe-area-inset-right));
+}
+
+.biorouter-shell {
+  --shell-left: calc(var(--shell-rail-w) + 2 * var(--shell-gutter));
+  --shell-inset: var(--shell-gutter);
+  --shell-corner: 10px;
+  height: 100svh;
+  padding-inline: var(--shell-left) var(--shell-inset);
+  background: var(--shell-canvas);
+}
+
+.biorouter-shell[data-rail='hidden'] {
+  --shell-left: 0px;
+  --shell-inset: 0px;
+  --shell-corner: 12px;
+  --shell-card-ring: none;
+}
+
+.biorouter-shell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--shell-rim);
+  pointer-events: none;
+  z-index: var(--z-toast);
+}
+
+.biorouter-shell > [data-slot='sidebar-inset'] {
+  --background-canvas: var(--background-default);
+  margin-block: var(--shell-inset);
+  border-radius: var(--shell-corner);
+  background: var(--shell-card);
+  overflow: clip;
+  isolation: isolate;
+}
+
+.biorouter-shell > [data-slot='sidebar-inset']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--shell-card-ring);
+  pointer-events: none;
+  z-index: var(--z-toast);
+}
+
+.biorouter-shell .biorouter-page-header[data-band],
+.biorouter-shell .br-preview-panel > .br-tabstrip {
+  border-bottom: 0;
+  background: transparent;
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+
+/* The same reserve applies with the overlay open and closed. Its margin keeps
+   the native drag rectangle clear of the earlier titlebar buttons. */
+body
+  .biorouter-shell[data-rail]
+  > [data-slot='sidebar-inset']
+  .biorouter-page-header[data-band]
+  .biorouter-page-header-bar {
+  margin-left: var(--biorouter-titlebar-control-reserve);
+  padding-left: var(--shell-band-start, 16px);
+}
+
+.biorouter-shell[data-rail='hidden'] {
+  --shell-band-start: 0px;
+}
+
+@container br-knowledge-pane (max-width: 859px) {
+  .biorouter-shell .br-knowledge-pane [data-testid='knowledge-graph-summary'] {
+    display: none;
+  }
+}
+
+.biorouter-shell[data-rail='hidden'] .br-knowledge-pane [data-testid='knowledge-format-badge'] {
+  display: none;
+}
+
+/* The gap owns the docked width animation. Clip the moving column at the
+   rail gutter without clipping the independent (portalled) menus. */
+.biorouter-shell > [data-slot='sidebar'] {
+  position: relative;
+  flex: none;
+  overflow: clip;
+}
+
+.biorouter-shell [data-slot='sidebar-container'] {
+  position: absolute;
+  inset-block: var(--shell-inset);
+  height: auto;
+  background: transparent;
+  box-shadow: none;
+  transition-property: translate, transform, opacity;
+}
+
+.biorouter-shell [data-slot='sidebar-container'] > [data-slot='sidebar-inner'] {
+  background: transparent;
+}
+
+.biorouter-shell [data-state='collapsed'] > [data-slot='sidebar-container'] {
+  opacity: 0;
+}
+
+/* The compact wrapper has a zero-width gap. Its clip extends far enough for
+   the 270px column and shadow, but the rail remains in front of the slide. */
+body.biorouter-sidebar-compact .biorouter-shell > [data-slot='sidebar'] {
+  z-index: var(--z-sticky);
+  overflow: visible;
+  clip-path: inset(0 -340px 0 0);
+}
+
+body.biorouter-sidebar-compact
+  .biorouter-shell
+  [data-side='left']
+  > [data-slot='sidebar-container'] {
+  width: calc(var(--shell-col-w) + var(--shell-gutter));
+  padding-inline: var(--shell-gutter);
+  background: var(--shell-card);
+  border: 0;
+  border-radius: var(--shell-corner) 10px 10px var(--shell-corner);
+  opacity: 1;
+}
+
+body.biorouter-sidebar-compact
+  .biorouter-shell
+  [data-slot='sidebar'][data-state='expanded']
+  > [data-slot='sidebar-container'] {
+  box-shadow: var(--shell-float-shadow);
+}
+
+.dark
+  body.biorouter-sidebar-compact
+  .biorouter-shell
+  [data-slot='sidebar'][data-state='expanded']
+  > [data-slot='sidebar-container'] {
+  box-shadow:
+    var(--shadow-popover),
+    inset 0 0 0 1px var(--border-subtle);
+}
+
+body.biorouter-sidebar-compact
+  .biorouter-shell
+  [data-state='collapsed']
+  > [data-slot='sidebar-container'] {
+  translate: calc(-100% - 24px) 0;
+}
+
+body.biorouter-sidebar-compact .biorouter-shell [data-slot='sidebar-resize-handle'] {
+  display: none;
+}
+
+/* Electron resolves drag regions in DOM order, ignoring z-index. Exclude the
+   open column again after the route's draggable header has been painted. */
+body.biorouter-sidebar-compact .biorouter-shell .shell-overlay-exclusion {
+  position: absolute;
+  inset-block: var(--shell-inset);
+  left: var(--shell-left);
+  width: calc(var(--shell-col-w) + var(--shell-gutter));
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+#conversations-column {
+  --shell-column-end: var(--shell-gutter);
+}
+
+body.biorouter-sidebar-compact #conversations-column,
+#conversations-column[data-mobile] {
+  --shell-column-end: 0px;
+}
+
+#conversations-column[data-mobile] {
+  padding-inline: var(--shell-gutter);
+  background: var(--shell-card);
+}
+
+#conversations-column .br-sidebar-brand {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--chrome-height);
+  padding: 0;
+  margin-inline-end: var(--shell-column-end);
+}
+
+#conversations-column .br-nav-group {
+  margin-block-start: 6px;
+  padding: 0 var(--shell-column-end) 0 0;
+  max-height: 58%;
+  overflow-y: auto;
+}
+
+html[data-theme='alma-mater']
+  #conversations-column
+  :is(.br-nav-group, .br-sidebar-footer)
+  .br-nav-row[aria-current='page']::before {
+  background-color: var(--accent-bar);
+}
+
+#conversations-column .br-nav-row-hint {
+  position: absolute;
+  inset-inline-end: 0;
+  width: 36px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+#conversations-column .br-sidebar-footer {
+  position: relative;
+  border: 0;
+  padding: 8px var(--shell-column-end) 10px 0;
+}
+
+#conversations-column .br-sidebar-footer:not(:has(li, [role='status'])) {
+  display: none;
+}
+
+#conversations-column .br-sidebar-footer [data-testid='environment-badge'] {
+  position: absolute;
+  bottom: 20px;
+  right: 10px;
+}
+
+#conversations-column .br-crew-column-host {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+@media (forced-colors: active) {
+  body.biorouter-sidebar-compact .biorouter-shell [data-slot='sidebar-container'] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  html
+    #conversations-column
+    :is(.br-nav-group, .br-sidebar-footer)
+    .br-nav-row[aria-current='page']::before {
+    background-color: Highlight !important;
+  }
+}

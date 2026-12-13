@@ -221,10 +221,10 @@ describe('rung 0 in a real layout engine', () => {
   }
 
   it.each([
-    [1055, null, false],
-    [1056, null, true],
-    [1067, { fits: false, width: 0, measured: true }, false],
-    [1068, { fits: false, width: 0, measured: true }, true],
+    [1365, null, false],
+    [1366, null, true],
+    [1365, { fits: false, width: 0, measured: true }, false],
+    [1366, { fits: false, width: 0, measured: true }, true],
   ] as const)('a %ipx pane (previous %o) docks the rail: %s', async (pane, previous, docked) => {
     if (!page) return;
     const { fit, at } = await lay({ pane, previous });
@@ -253,28 +253,28 @@ describe('rung 0 in a real layout engine', () => {
     // The header still spans the pane, above the rail.
     expect(at.header!.width).toBe(pane);
     expect(rail.top).toBeGreaterThanOrEqual(44);
-    // The card sits in the cell's 12px padding, with none on the transcript side.
-    expect(at.card!.left).toBe(rail.left);
-    expect(at.card!.width).toBe(fit.width - 12);
+    // The rail's leading edge takes one pixel before the 12px padding.
+    expect(at.card!.left).toBe(rail.left + 13);
+    expect(at.card!.width).toBe(fit.width - 25);
     expect(at.card!.top).toBe(rail.top + 12);
   });
 
   it('pushes the column left by half the rail, the glide’s exact distance', async () => {
     if (!page) return;
-    const without = (await lay({ pane: 1152, folded: true })).at.column!.left;
-    const docked = await lay({ pane: 1152 });
+    const without = (await lay({ pane: 1366, folded: true })).at.column!.left;
+    const docked = await lay({ pane: 1366 });
     expect(docked.fit).toEqual({ fits: true, width: 280, measured: true });
     expect(without - docked.at.column!.left).toBe(docked.fit.width / 2);
   });
 
   it('seats the rail between the conversation and a side preview on an ultrawide pane', async () => {
     if (!page) return;
-    const { fit, at } = await lay({ pane: 2272, preview: 920 });
+    const { fit, at } = await lay({ pane: 2286, preview: 920 });
     expect(fit).toEqual({ fits: true, width: 280, measured: true });
     const preview = at.preview!;
     const rail = at.rail!;
     expect(preview.width).toBe(920);
-    expect(preview.right).toBe(2272);
+    expect(preview.right).toBe(2286);
     expect(rail.width).toBe(280);
     expect(rail.right).toBe(preview.left);
     expect(at.column!.width).toBe(CHAT_MEASURE);
@@ -314,10 +314,10 @@ describe('rung 0 in a real layout engine', () => {
 
   // V2-R2-3: the subagent line starts on the column's left edge, rail or not.
   it.each([
-    ['the rail docked (1440 window)', 1152, undefined],
+    ['the rail docked (1720 window)', 1366, undefined],
     ['no rail, a 640px pane', 640, undefined],
     ['a side preview, a 640px cell', 1152, 512],
-    ['a side preview and the rail (ultrawide)', 2272, 920],
+    ['a side preview and the rail (ultrawide)', 2286, 920],
   ] as const)(
     'starts the subagent line on the column’s left edge: %s',
     async (_name, pane, preview) => {
@@ -396,7 +396,7 @@ describe('the rail’s card in a real layout engine', () => {
 
   async function layCard(todos: number) {
     const fit = summaryRailFit({
-      paneWidth: 1152,
+      paneWidth: 1366,
       previewMode: null,
       previewWidth: 0,
       previous: null,
@@ -409,7 +409,7 @@ describe('the rail’s card in a real layout engine', () => {
         RAIL_CSS +
         CONTENT_CSS +
         '</style></head><body>' +
-        markup({ pane: 1152, fit, card: cardContents(todos) }) +
+        markup({ pane: 1366, fit, card: cardContents(todos) }) +
         '</body></html>'
     );
     return page!.evaluate(() => {
@@ -441,7 +441,7 @@ describe('the rail’s card in a real layout engine', () => {
     expect(at.card.height).toBeLessThan(at.rail.height - 24);
   });
 
-  it('fills the card with no visible edge, and parts its sections by one hairline across it (R-27)', async () => {
+  it('keeps the card clear with no edge, and parts its sections by one hairline across it (R-27)', async () => {
     if (!page) return;
     await layCard(3);
     const at = await page.evaluate(() => {
@@ -451,7 +451,8 @@ describe('the rail’s card in a real layout engine', () => {
       const stats = getComputedStyle(document.querySelector('.br-summary__stats')!);
       return {
         background: style('card').backgroundColor,
-        edge: `${style('card').borderTopWidth} ${style('card').borderTopColor}`,
+        edge: style('card').borderTopWidth,
+        dividerEdge: style('rail').borderInlineStart,
         footerEdge: style('footer').borderTopWidth,
         todoEdge: style('todo').borderTopWidth,
         divider: `${style('details').borderTopWidth} ${style('details').borderTopStyle} ${style('details').borderTopColor}`,
@@ -459,16 +460,16 @@ describe('the rail’s card in a real layout engine', () => {
         statsEdge: stats.borderTopWidth,
       };
     });
-    expect(at.background).toBe('rgb(244, 244, 242)');
-    // The 1px border is kept, transparent: forced colours draw it in the system ink.
-    expect(at.edge).toBe('1px rgba(0, 0, 0, 0)');
+    expect(at.background).toBe('rgba(0, 0, 0, 0)');
+    expect(at.edge).toBe('0px');
+    expect(at.dividerEdge).toBe('1px solid rgb(200, 200, 200)');
     expect(at.footerEdge).toBe('0px');
     // The first section draws no line; the next one a hairline across the card's whole width,
-    // inside its 1px transparent border. A structural line, never a box: the statistics under it
+    // a structural line, never a box: the statistics under it
     // draw none of their own.
     expect(at.todoEdge).toBe('0px');
     expect(at.divider).toBe('1px solid rgb(200, 200, 200)');
-    expect(at.dividerInset).toEqual([1, 1]);
+    expect(at.dividerInset).toEqual([0, 0]);
     expect(at.statsEdge).toBe('0px');
   });
 

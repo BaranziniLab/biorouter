@@ -30,16 +30,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 vi.mock('../ConfigContext', () => ({ usePrivacyTiersEnabled: () => true }));
 
 import { ChatKindIcon } from './ChatKindIcon';
+import { Clock, Info, Skill } from '../icons/app-icons';
 import type { ChatKindSource } from './chatKind';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A browser ignores Tailwind's `@theme` at-rule, and the palette scale
 // (`--color-coral-600`, which Parchment's `--text-accent` points at) lives in
 // one, so it is replayed as plain `:root` declarations the way Tailwind emits it.
-const MAIN_CSS = readFileSync(join(here, '../../styles/main.css'), 'utf8').replace(
-  /@theme(?:\s+inline)?\s*\{/g,
-  ':root {'
-);
+const MAIN_CSS = readFileSync(join(here, '../../styles/main.css'), 'utf8')
+  .replace(
+    "@import '../components/icons/app-icons.css';",
+    readFileSync(join(here, '../icons/app-icons.css'), 'utf8')
+  )
+  .replace(/@theme(?:\s+inline)?\s*\{/g, ':root {');
 const UTILITIES = `@layer utilities {
   .text-text-muted { color: var(--text-muted); }
   .text-text-default { color: var(--text-default); }
@@ -195,9 +198,54 @@ describe('chat glyphs in a real engine', () => {
     await browser?.close();
   });
 
+  it('keeps line weight at every size without changing the mask or chart geometry', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await browser.newPage();
+    try {
+      const sample = renderToStaticMarkup(
+        <>
+          <Info size={14} />
+          <Clock size={18} />
+          <div className="br-empty-tile">
+            <Skill />
+          </div>
+          <ChatKindIcon session={{ name: 'Cohort query' }} tier="private" />
+          <svg viewBox="0 0 24 24" width="24" height="24">
+            <circle id="data" cx="12" cy="12" r="10" strokeWidth={2} />
+          </svg>
+        </>
+      );
+      await page.setContent(`<!doctype html><style>${MAIN_CSS}</style>${sample}`);
+      const marks = await page.evaluate(() => {
+        const read = (selector: string) => {
+          const style = getComputedStyle(document.querySelector(selector)!);
+          return [style.strokeWidth, style.vectorEffect];
+        };
+        return {
+          widths: [...document.querySelectorAll('svg')].map((svg) => getComputedStyle(svg).width),
+          strokes: [
+            '.br-icon-info rect',
+            '.lucide-clock circle',
+            '.br-icon-skill path',
+            'g[mask] svg path',
+            '.br-icon-lock-badge rect',
+          ].map(read),
+          mask: read('mask rect'),
+          chart: read('#data'),
+        };
+      });
+      expect(marks.widths).toEqual(['16px', '18px', '20px', '16px', '24px', '24px']);
+      for (const stroke of marks.strokes) expect(stroke).toEqual(['1.25px', 'non-scaling-stroke']);
+      expect(marks.mask).toEqual(['1.5px', 'none']);
+      expect(marks.chart).toEqual(['2px', 'none']);
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const family of ['parchment', 'alma-mater', 'roche-limit']) {
     for (const dark of [false, true]) {
-      it(`${family} ${dark ? 'dark' : 'light'}: badge in the accent, body in the row ink, 16px`, async () => {
+      it(`${family} ${dark ? 'dark' : 'light'}: badge and body in the row ink, 16px`, async () => {
         if (!browser) return;
         const dir = process.env.WS_ICONS_SHOT_DIR;
         const page = await browser.newPage({
@@ -215,7 +263,7 @@ describe('chat glyphs in a real engine', () => {
             const active = glyph.id.startsWith('Chat-');
             expect(glyph.body, glyph.id).toBe(active ? result.ink : result.muted);
             if (glyph.id.endsWith('-private')) {
-              expect(glyph.badge, glyph.id).toBe(result.accent);
+              expect(glyph.badge, glyph.id).toBe(glyph.body);
             } else {
               expect(glyph.badge, glyph.id).toBeNull();
             }
@@ -236,7 +284,7 @@ describe('chat glyphs in a real engine', () => {
    * glyph's own `text-text-muted` utility would pin it muted beside a
    * default-ink title; `.br-tab[data-active='true'] .br-chat-kind-icon` hands
    * the tab's ink back. Measured on all three families, both modes, and on an
-   * unfocused group where the selected tab's ink goes muted again.
+   * unfocused group where the selected tab retains its default ink.
    */
   for (const family of ['parchment', 'alma-mater', 'roche-limit']) {
     for (const dark of [false, true]) {
@@ -269,12 +317,11 @@ describe('chat glyphs in a real engine', () => {
           expect(ink.active.glyph).not.toBe(ink.muted);
           // A tab at rest keeps the muted body.
           expect(ink.rest.glyph).toBe(ink.muted);
-          // The selected tab of an unfocused group stops claiming the emphasis, glyph included.
-          expect(ink.unfocused.title).toBe(ink.muted);
-          expect(ink.unfocused.glyph).toBe(ink.muted);
-          // A private glyph's badge keeps the accent in every tab state.
-          expect(ink.active.badge).toBe(ink.accent);
-          expect(ink.rest.badge).toBe(ink.accent);
+          // The unfocused group loses the underline while retaining legible text.
+          expect(ink.unfocused.title).toBe(ink.active.title);
+          expect(ink.unfocused.glyph).toBe(ink.active.glyph);
+          expect(ink.active.badge).toBe(ink.active.glyph);
+          expect(ink.rest.badge).toBe(ink.rest.glyph);
         } finally {
           await page.close();
         }

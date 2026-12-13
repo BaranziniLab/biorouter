@@ -23,7 +23,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   return { ...render(<ChatTabStrip {...props} />), props };
@@ -49,21 +48,15 @@ afterEach(() => {
   globalThis.ResizeObserver = originalResizeObserver;
 });
 
-/**
- * Tabs 117px wide every 120px from 0, the strip's 8px end padding after the last, and the
- * strip's 32px edge fade (chat-tabs.css, which jsdom does not load). jsdom lays nothing out and
- * never clamps scrollLeft, so the reveal's own clamp to [0, scrollWidth - clientWidth] is what
- * the numbers below read.
- */
+/** jsdom leaves the geometry and scroll clamp to the fixture. */
 function geometry(container: HTMLElement, width = 160) {
   const strip = container.querySelector('[role="tablist"]') as HTMLElement;
   const tabs = [...container.querySelectorAll<HTMLElement>('[data-tab-id]')];
   Object.defineProperty(strip, 'clientWidth', { configurable: true, value: width });
   Object.defineProperty(strip, 'scrollWidth', {
     configurable: true,
-    value: (tabs.length - 1) * 120 + 117 + 8,
+    value: (tabs.length - 1) * 120 + 117,
   });
-  strip.style.setProperty('--tab-edge-fade', '32px');
   for (const [index, el] of tabs.entries()) {
     Object.defineProperty(el, 'offsetLeft', { configurable: true, value: index * 120 });
     Object.defineProperty(el, 'offsetWidth', { configurable: true, value: 117 });
@@ -80,37 +73,35 @@ describe('the complete active tab is brought into view', () => {
     const { container } = renderStrip();
     const strip = geometry(container);
     resize();
-    expect(strip.scrollLeft).toBe(205);
-    expect(240 + 117).toBeLessThanOrEqual(strip.scrollLeft + strip.clientWidth - 8);
+    expect(strip.scrollLeft).toBe(197);
+    expect(240 + 117).toBeLessThanOrEqual(strip.scrollLeft + strip.clientWidth);
   });
   it('reveals the leading edge on selection', () => {
     const { container, rerender, props } = renderStrip();
     const strip = geometry(container);
-    strip.scrollLeft = 205;
+    strip.scrollLeft = 197;
     rerender(<ChatTabStrip {...props} activeTabId="tab-1" />);
     expect(strip.scrollLeft).toBe(0);
     rerender(<ChatTabStrip {...props} />);
-    expect(strip.scrollLeft).toBe(205);
+    expect(strip.scrollLeft).toBe(197);
   });
   it('reveals an already selected tab and responds to split-pane shrink', () => {
     const { container } = renderStrip();
     const strip = geometry(container, 100);
     fireEvent.click(container.querySelector('[data-tab-id="tab-3"] button[role="tab"]')!);
-    expect(strip.style.getPropertyValue('--chat-tab-available-width')).toBe('92px');
-    // 117px of tab in a 100px strip (jsdom ignores the 92px cap): some of it is out of the box
+    // 117px of tab in a 100px strip: some of it is out of the box
     // wherever it scrolls, so the reveal keeps its start, the glyph and the title, in view.
     expect(strip.scrollLeft).toBe(240);
     geometry(container, 200);
     resize();
-    // The strip's end now: scrollWidth 365 - clientWidth 200. (jsdom never clamps the 265 a
-    // 100px strip held, so the reveal's own clamp is what brings it back.)
-    expect(strip.scrollLeft).toBe(165);
+    // jsdom leaves the clamp to the reveal: scrollWidth 357 - clientWidth 200.
+    expect(strip.scrollLeft).toBe(157);
   });
   it('reveals the selected tab when keyboard focus returns to the strip', () => {
     const { container } = renderStrip();
     const strip = geometry(container);
     fireEvent.focus(container.querySelector('[data-tab-id="tab-3"] button[role="tab"]')!);
-    expect(strip.scrollLeft).toBe(205);
+    expect(strip.scrollLeft).toBe(197);
   });
 
   it('shows the new selection after arrow-key navigation', () => {
@@ -121,7 +112,7 @@ describe('the complete active tab is brought into view', () => {
     });
     expect(props.onSelect).toHaveBeenCalledWith('tab-3');
     rerender(<ChatTabStrip {...props} activeTabId="tab-3" />);
-    expect(strip.scrollLeft).toBe(205);
+    expect(strip.scrollLeft).toBe(197);
     expect(document.activeElement).toBe(
       container.querySelector('[data-tab-id="tab-3"] button[role="tab"]')
     );
@@ -159,7 +150,7 @@ describe('the complete active tab is brought into view', () => {
     function scrollable(container: HTMLElement) {
       const strip = geometry(container);
       resize();
-      expect(strip.scrollLeft).toBe(205);
+      expect(strip.scrollLeft).toBe(197);
       return strip;
     }
     function scrollTo(strip: HTMLElement, left: number) {
@@ -199,26 +190,23 @@ describe('the complete active tab is brought into view', () => {
       // A rename before the active tab moves it: revealed again.
       const active = container.querySelector<HTMLElement>('[data-tab-id="tab-3"]')!;
       Object.defineProperty(active, 'offsetLeft', { configurable: true, value: 260 });
-      Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 385 });
+      Object.defineProperty(strip, 'scrollWidth', { configurable: true, value: 377 });
       rerender(
         <ChatTabStrip
           {...props}
           tabs={[TABS[0], { ...TABS[1], title: 'Variant calls, chromosome 7' }, TABS[2]]}
         />
       );
-      expect(strip.scrollLeft).toBe(225);
+      expect(strip.scrollLeft).toBe(217);
       // The strip narrowing (the ▾ appearing) reveals it too.
       scrollTo(strip, 0);
       Object.defineProperty(strip, 'clientWidth', { configurable: true, value: 140 });
       resize();
-      expect(strip.scrollLeft).toBe(245);
+      expect(strip.scrollLeft).toBe(237);
     });
   });
 
-  // Vision V2-R4-4: a tab revealed from an end stopped 8px from it, inside the 32px fade, so its
-  // last 24px, the close slot and the end of its accent strip were faded out. Five tabs in a
-  // 300px strip: tab-3 is 240..357, the strip's end is 605, so it scrolls 0..305.
-  describe('a revealed tab clears the edge fade on the side it comes from', () => {
+  describe('a revealed tab uses the whole visible strip', () => {
     const FIVE = [
       ...TABS,
       tab({ tabId: 'tab-4', sessionId: 's4', title: 'Fourth' }),
@@ -233,43 +221,31 @@ describe('the complete active tab is brought into view', () => {
     const select = (container: HTMLElement, id: string) =>
       fireEvent.click(container.querySelector(`[data-tab-id="${id}"] button[role="tab"]`)!);
 
-    it('a tab straddling the end stops 32px short of it, not 8px', () => {
-      const { strip, rerender, props } = five('tab-1');
-      expect(strip.scrollLeft).toBe(0);
+    it('aligns the far edge and stays put if clicked while fully visible', () => {
+      const { strip, rerender, props, container } = five('tab-1');
       rerender(<ChatTabStrip {...props} activeTabId="tab-3" />);
-      // Its right edge (357) at the end fade's inner edge: 89 + 300 - 32.
-      expect(strip.scrollLeft).toBe(89);
+      expect(strip.scrollLeft).toBe(57);
+      act(() => {
+        strip.scrollLeft = 70;
+        fireEvent.scroll(strip);
+      });
+      select(container, 'tab-3');
+      expect(strip.scrollLeft).toBe(70);
     });
 
-    it('a tab straddling the start stops 32px past it', () => {
+    it('aligns the near edge when selecting a tab to the left', () => {
       const { strip, rerender, props } = five('tab-1');
       act(() => {
         strip.scrollLeft = 150;
         fireEvent.scroll(strip);
       });
       rerender(<ChatTabStrip {...props} activeTabId="tab-2" />);
-      // Its left edge (120) at the start fade's inner edge.
-      expect(strip.scrollLeft).toBe(88);
+      expect(strip.scrollLeft).toBe(120);
     });
 
-    it('the active tab inside the box but under the fade is revealed when clicked', () => {
-      const { strip, container } = five('tab-3');
-      expect(strip.scrollLeft).toBe(89);
-      act(() => {
-        strip.scrollLeft = 70;
-        fireEvent.scroll(strip);
-      });
-      // 240..357 is inside 70..370, but the fade covers 338..370.
-      select(container, 'tab-3');
-      expect(strip.scrollLeft).toBe(89);
-      // Shown clear already: a second click does not move the strip.
-      select(container, 'tab-3');
-      expect(strip.scrollLeft).toBe(89);
-    });
-
-    it('the last tab goes to the end, where the strip stops fading', () => {
+    it('takes the last tab to the end', () => {
       const { strip } = five('tab-5');
-      expect(strip.scrollLeft).toBe(305);
+      expect(strip.scrollLeft).toBe(297);
     });
   });
 
@@ -277,8 +253,8 @@ describe('the complete active tab is brought into view', () => {
   // new strip with the group's memory. Each new strip started at scroll 0 and the reveal then
   // carried the tab just clicked from under the pointer to the strip's end. jsdom lays nothing
   // out, so the geometry sits on the prototype, in place before the first effect runs: 14 tabs
-  // 117px wide every 120px and an 8px end padding (scrollWidth 1685) in a 700px strip, which
-  // scrolls 0..985. No fade is declared here, so the reveal reads 0.
+  // 117px wide every 120px (scrollWidth 1677) in a 700px strip, which
+  // scrolls 0..977. No fade is declared here, so the reveal reads 0.
   describe('a remount starts where the last mount left the scroll', () => {
     const FOURTEEN = Array.from({ length: 14 }, (_, i) =>
       tab({ tabId: `tab-${i + 1}`, sessionId: `s${i + 1}`, title: `Chat ${i + 1}` })
@@ -289,12 +265,12 @@ describe('the complete active tab is brought into view', () => {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
         this: HTMLElement
       ) {
-        return isStrip(this) ? 700 : 0;
+        return isStrip(this) || this.dataset.testid === 'chat-tab-strip-reserve' ? 700 : 0;
       });
       vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
         this: HTMLElement
       ) {
-        return isStrip(this) ? 13 * 120 + 117 + 8 : 0;
+        return isStrip(this) ? 13 * 120 + 117 : 0;
       });
       vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockImplementation(function (
         this: HTMLElement
@@ -319,22 +295,22 @@ describe('the complete active tab is brought into view', () => {
 
     it('keeps the remembered scroll when the new active tab is already in view', () => {
       const memory = createTabStripMemory();
-      memory.scrollLeft = 985;
-      // tab-10 (1080..1197) is inside 985..1685: nothing moves.
+      memory.scrollLeft = 977;
+      // tab-10 (1080..1197) is inside 977..1677: nothing moves.
       const { strip } = mount(memory, 'tab-10');
-      expect(strip.scrollLeft).toBe(985);
+      expect(strip.scrollLeft).toBe(977);
     });
 
     it('carries a scroll from one mount to the next, as a tab switch does', () => {
       const memory = createTabStripMemory();
       const first = mount(memory, 'tab-14');
-      expect(first.strip.scrollLeft).toBe(985);
+      expect(first.strip.scrollLeft).toBe(977);
       act(() => {
         first.strip.scrollLeft = 400;
         fireEvent.scroll(first.strip);
       });
       expect(memory.scrollLeft).toBe(400);
-      // 1685px of tabs in 700px: the ▾ is showing, and the next mount starts with it drawn.
+      // 1677px of tabs in 700px: the ▾ is showing, and the next mount starts with it drawn.
       expect(memory.overflowMenu).toBe(true);
       // The person clicks tab-6 (600..717, inside 400..1100): the old strip goes and a new one
       // mounts with tab-6 active.
@@ -349,7 +325,7 @@ describe('the complete active tab is brought into view', () => {
       memory.scrollLeft = 0;
       // "+" opened tab-14 at the end (1560..1677), out of 0..700.
       const { strip } = mount(memory, 'tab-14');
-      expect(strip.scrollLeft).toBe(985);
+      expect(strip.scrollLeft).toBe(977);
     });
   });
 

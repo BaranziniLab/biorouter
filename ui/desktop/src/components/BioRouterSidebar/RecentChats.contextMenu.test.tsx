@@ -63,9 +63,7 @@ function renderRecents(onOpen = vi.fn()) {
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={onOpen}
-        onViewAll={vi.fn()}
         view={DEFAULT_SIDEBAR_CHAT_VIEW}
-        onViewChange={vi.fn()}
       />
     </SidebarProvider>
   );
@@ -164,9 +162,7 @@ describe('the sidebar chat row menu', () => {
           isLoadingMore={false}
           onLoadMore={vi.fn()}
           onOpen={vi.fn()}
-          onViewAll={vi.fn()}
           view={DEFAULT_SIDEBAR_CHAT_VIEW}
-          onViewChange={vi.fn()}
         />
       </SidebarProvider>
     );
@@ -304,9 +300,7 @@ describe('the list under an open row menu (vision V1-R5-2)', () => {
           isLoadingMore={false}
           onLoadMore={vi.fn()}
           onOpen={vi.fn()}
-          onViewAll={vi.fn()}
           view={DEFAULT_SIDEBAR_CHAT_VIEW}
-          onViewChange={vi.fn()}
         />
       </SidebarProvider>
     );

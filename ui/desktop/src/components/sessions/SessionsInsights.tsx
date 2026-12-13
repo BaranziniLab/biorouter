@@ -51,7 +51,7 @@ export function SessionInsights() {
           {/* Home is where a new window and a new tab both land, and each is an
               arrival, so the unroll plays every time and the sentence is a fresh
               draw from the stock set. */}
-          <Greeting className="biorouter-home-greeting text-title text-text-default" />
+          <Greeting className="biorouter-home-greeting text-greeting text-text-default" />
         </div>
 
         {cardKind ? (

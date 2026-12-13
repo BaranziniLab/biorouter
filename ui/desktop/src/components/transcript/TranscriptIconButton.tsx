@@ -16,14 +16,14 @@ interface TranscriptIconButtonProps extends Omit<
    * rather than by changing its own width (Crew's `CopyIconButton`).
    */
   holdTip?: boolean;
-  /** A 14px glyph. */
+  /** A 16px glyph. */
   icon: React.ReactNode;
   /** Warning ink, for an outcome that failed. */
   tone?: 'default' | 'warning';
 }
 
 /**
- * The transcript's one icon action: a 24px ghost square with a 14px glyph and a
+ * The transcript's one icon action: a 28px ghost square with a 16px glyph and a
  * tooltip that names it. Message actions, a code block's Copy and Run, and the
  * ⋯ trigger all use it, so the transcript has one action look.
  */
@@ -44,7 +44,6 @@ export const TranscriptIconButton = React.forwardRef<HTMLButtonElement, Transcri
             shape="round"
             aria-label={label}
             className={cn(
-              '[&_svg]:size-3.5',
               tone === 'warning'
                 ? 'text-text-warning hover:text-text-warning'
                 : 'text-text-muted hover:text-text-default',

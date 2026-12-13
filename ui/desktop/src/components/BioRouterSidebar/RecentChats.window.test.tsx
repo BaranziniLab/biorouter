@@ -65,9 +65,7 @@ function renderList(props: Partial<ComponentProps<typeof RecentChats>> = {}) {
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={NAME_VIEW}
-        onViewChange={vi.fn()}
         homeDir="/Users/x"
         {...props}
       />
@@ -122,9 +120,7 @@ describe('the chat list draws what can be seen (R-28)', () => {
           isLoadingMore={false}
           onLoadMore={vi.fn()}
           onOpen={vi.fn()}
-          onViewAll={vi.fn()}
           view={{ groupBy: 'none', sortBy: 'created' }}
-          onViewChange={vi.fn()}
           homeDir="/Users/x"
         />
       </SidebarProvider>

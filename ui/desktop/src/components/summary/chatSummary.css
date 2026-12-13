@@ -140,14 +140,13 @@
   border-top: 1px solid var(--border-subtle);
 }
 
-/* The bar itself is the primitive's `size="thin"` (4px); only its gap and its
-   track's ground are ours. The primitive's track is `--background-muted`, which
-   IS `--background-fill` in both modes, so on the rail's filled card it would
-   vanish (1.00:1): the card names a ground one step off its own fill
-   (`--br-summary-track`, summaryRail.css). The popover keeps the primitive's. */
 .br-summary .br-summary__progress {
   margin-bottom: 4px;
-  background-color: var(--br-summary-track, var(--background-muted));
+  background-color: var(--background-muted);
+}
+
+.br-summary .br-summary__progress .br-progress__fill {
+  background-color: var(--text-default);
 }
 
 .br-summary__todos {
@@ -183,15 +182,32 @@
   transition: color var(--dur-fast) var(--ease-out);
 }
 
-/* The 14px glyph, centred on the 18px first line. */
+/* The 14px slot centres every glyph on the first line of the task. */
 .br-summary__glyph {
   display: inline-flex;
   width: 14px;
-  height: 18px;
+  height: var(--text-secondary--line-height);
   flex: none;
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
+}
+
+.br-summary__square {
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid currentColor;
+}
+
+.br-summary__todo[data-status='in_progress'] .br-summary__square {
+  background-color: currentColor;
+}
+
+@media (forced-colors: active) {
+  .br-summary__todo[data-status='in_progress'] .br-summary__square {
+    border-width: 3px;
+  }
 }
 
 .br-summary__glyph > svg {
@@ -200,7 +216,7 @@
 }
 
 .br-summary__todo[data-status='in_progress'] > .br-summary__glyph {
-  color: var(--text-accent);
+  color: var(--text-default);
 }
 
 /* A blocked item's alert glyph is in the default ink: its shape and its status
@@ -272,8 +288,11 @@
 .br-summary__stat-value {
   margin: 0;
   color: var(--text-default);
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.br-summary__stat-value[data-numeric] {
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 /* The footer never scrolls: two full-width ghost rows, 12px under the body's

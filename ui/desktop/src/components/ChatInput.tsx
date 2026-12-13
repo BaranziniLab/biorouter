@@ -3862,8 +3862,8 @@ export default function ChatInput({
         )}
       </div>
 
-      {/* THE FOOTER LINE: the folder on the left; the model, the context ring and
-          the cost on the right, 12px muted, on the canvas under the card. The
+      {/* THE FOOTER LINE: the folder on the left; the cost, the context ring and
+          the model on the right, 12px muted, on the canvas under the card. The
           ring and the cost show only inside a chat, and a decision chat has no
           ring. */}
       <ComposerFooter

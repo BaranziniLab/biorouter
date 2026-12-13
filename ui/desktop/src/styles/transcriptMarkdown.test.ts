@@ -8,11 +8,10 @@ import { describe, expect, it } from 'vitest';
  * assertions read the source the browser will.
  *
  * What they hold in place (implementation spec 2.1 and 3.6, section 0):
- * - five sizes: chat prose 14/21, chat h1 and h2 17/24, h3 to h6 14/21, a
- *   document's h1 the 24/32 title at 400;
+ * - Field prose, three levels of editorial headings and sans subheads;
  * - no accent bar beside a heading, no tinted quote;
  * - Crew's code block and table as shared `br-md-*` recipes, on the well and
- *   with 8px 12px cells;
+ *   with 8px 12px cells, and the chat variant on the page ground;
  * - fills before lines (owner message 13, R-27): the block and the table are a
  *   solid fill with a transparent 1px border, and only the table's rules
  *   between rows are drawn.
@@ -44,36 +43,37 @@ function block(name: string): string {
 }
 
 describe('markdown type', () => {
-  it('sets chat prose on the 14/21 reading line, from the prose role', () => {
+  it('sets chat prose on the 15/24 reading line, from the prose role', () => {
     const body = ruleBody('.biorouter-markdown.prose');
     expect(body).toContain('font-size: var(--text-prose);');
     expect(body).toContain('line-height: var(--text-prose--line-height);');
-    expect(token('--text-prose')).toBe('14px');
-    expect(token('--text-prose--line-height')).toBe('21px');
+    expect(token('--text-prose')).toBe('15px');
+    expect(token('--text-prose--line-height')).toBe('24px');
   });
 
-  it('uses 17/24 for chat h1 and h2 and 14/21 below them, all at 600', () => {
+  it('sets h1 through h3 in the editorial face and lesser headings in the interface face', () => {
     expect(ruleBody('.biorouter-markdown.prose :where(h1, h2, h3, h4, h5, h6)')).toContain(
       'font-weight: 600;'
     );
-    const top = ruleBody('.biorouter-markdown.prose :where(h1, h2)');
-    expect(top).toContain('font-size: var(--text-subheading);');
-    expect(top).toContain('line-height: var(--text-subheading--line-height);');
-    expect(token('--text-subheading')).toBe('17px');
-    expect(token('--text-subheading--line-height')).toBe('24px');
-    const rest = ruleBody('.biorouter-markdown.prose :where(h3, h4, h5, h6)');
+    expect(ruleBody('.biorouter-markdown.prose :where(h1, h2, h3)')).toContain(
+      'font-family: var(--font-heading);'
+    );
+    const rest = ruleBody('.biorouter-markdown.prose :where(h4, h5, h6)');
+    expect(rest).toContain('font-family: var(--font-body);');
     expect(rest).toContain('font-size: var(--text-prose);');
     expect(rest).toContain('line-height: var(--text-prose--line-height);');
   });
 
-  it("makes a document's h1 the 24/32 title at regular weight", () => {
-    const h1 = ruleBody(".biorouter-markdown.prose[data-variant='document'] h1");
-    expect(h1).toContain('font-size: var(--text-title);');
-    expect(h1).toContain('line-height: var(--text-title--line-height);');
-    expect(h1).toContain('font-weight: var(--text-title--font-weight);');
-    expect(token('--text-title')).toBe('24px');
-    expect(token('--text-title--line-height')).toBe('32px');
-    expect(token('--text-title--font-weight')).toBe('400');
+  it.each([
+    ['h1', 'headline', 'headline', '21px', '28px'],
+    ['h2', 'subheading', 'subheading', '19px', '26px'],
+    ['h3', 'card', 'band', '16px', '24px'],
+  ])('sets %s in its display role', (tag, size, line, px, leading) => {
+    const heading = ruleBody(`.biorouter-markdown.prose ${tag}`);
+    expect(heading).toContain(`font-size: var(--text-${size});`);
+    expect(heading).toContain(`line-height: var(--text-${line}--line-height);`);
+    expect(token(`--text-${size}`)).toBe(px);
+    expect(token(`--text-${line}--line-height`)).toBe(leading);
   });
 
   it('takes every size from a role token, never a literal', () => {
@@ -82,7 +82,7 @@ describe('markdown type', () => {
     const sizes = [...block('markdown').matchAll(/font-size:\s*([^;]+);/g)].map((m) => m[1].trim());
     expect(sizes.length).toBeGreaterThan(4);
     for (const size of sizes) {
-      expect(size).toMatch(/^var\(--text-(?:prose|subheading|title|code)\)$/);
+      expect(size).toMatch(/^var\(--text-(?:prose|subheading|headline|card|code)\)$/);
     }
   });
 
@@ -159,7 +159,7 @@ describe("Crew's code block and table, promoted", () => {
     ).toContain('mask-image: none;');
   });
 
-  it('fills a table at radius 8 with top rules only and 8px 12px cells', () => {
+  it('keeps filled document tables with row rules and 8px 12px cells', () => {
     const table = ruleBody('.br-md-table');
     expect(table).toContain('border-collapse: separate;');
     expect(table).toContain('border: 1px solid transparent;');
@@ -194,6 +194,27 @@ describe("Crew's code block and table, promoted", () => {
     const rules = block('md recipes').replace(/\/\*[\s\S]*?\*\//g, '');
     expect(rules).not.toMatch(/\.crew-/);
     expect(rules).toContain('.br-md-table');
+  });
+});
+
+describe('chat markdown', () => {
+  const chat = ".biorouter-markdown[data-variant='chat']";
+
+  it('uses one fill for code and steps back to the page ground inside a well or card', () => {
+    expect(ruleBody(chat + ' :is(.br-md-code, .biorouter-inline-code)')).toContain(
+      'background-color: var(--br-chat-code-ground, var(--background-fill));'
+    );
+    expect(ruleBody(':is(.br-transcript-row-well, .br-fill-surface) ' + chat)).toContain(
+      '--br-chat-code-ground: var(--background-default);'
+    );
+  });
+
+  it('leaves the chat table and its scroll frame square and unfilled', () => {
+    const table = ruleBody(chat + ' .br-md-table');
+    expect(table).toContain('border: 0;');
+    expect(table).toContain('border-radius: 0;');
+    expect(table).toContain('background-color: transparent;');
+    expect(ruleBody(chat + ' .br-md-table-scroll')).toContain('border-radius: 0;');
   });
 });
 

@@ -114,9 +114,7 @@ function SidebarList({ turns = NO_TURNS }: { turns?: ReadonlySet<string> }) {
         isLoadingAll={isLoadingAll}
         onLoadMore={loadMore}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={DEFAULT_SIDEBAR_CHAT_VIEW}
-        onViewChange={vi.fn()}
       />
     </SidebarProvider>
   );

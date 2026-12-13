@@ -4,7 +4,7 @@
  * places it is drawn: the composer's chips row, a sent message, a queued message and the edit box;
  * and the `/bug` row of the slash menu.
  *
- * #391 wrote the chip before #394's restyle and its merge took #394's chip recipe (a 14px glyph,
+ * #391 wrote the chip before #394's restyle and its merge took #394's chip recipe (a 16px glyph,
  * `aria-hidden`, the 16px `.br-composer-chip-action`, the motion tokens). The claim here is the one
  * jsdom cannot check: a command chip and a reference chip read as one kind of attached object,
  * because every computed property that draws them is the same, light and dark, on the page ground
@@ -346,7 +346,7 @@ describe('the /bug command chip under the whole stylesheet (#391 in #394)', () =
     const [command, reference] = chips;
     expect({ ...command, name: '' }).toEqual({ ...reference, name: '' });
     // The recipe itself, so two equally wrong chips do not pass.
-    expect(command.glyph).toMatchObject({ width: 14, height: 14, ariaHidden: 'true' });
+    expect(command.glyph).toMatchObject({ width: 16, height: 16, ariaHidden: 'true' });
     expect(command.inside).toBe(true);
     if (removable) {
       expect(command.action).toMatchObject({ width: 16, height: 16 });

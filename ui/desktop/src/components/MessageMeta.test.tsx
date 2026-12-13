@@ -35,17 +35,19 @@ describe('MessageActions (the floating cluster)', () => {
     // jsdom applies no stylesheet, so the rule is read where the browser reads it.
     const rule = /\.br-message-actions \{([^}]*)\}/.exec(css)?.[1] ?? '';
     expect(rule).toContain('position: absolute;');
-    // It rises 26px, so its 28px reach ends 2px into the message, above an
+    expect(rule).toContain('background-color: var(--background-canvas);');
+    expect(rule).not.toContain('box-shadow:');
+    // It rises 30px, so its 32px reach ends 2px into the message, above an
     // answer's glyphs and inside the bubble's top padding: never on the words
     // of the message it acts on (vision V2-12, re-reported in round 2 when it
     // rose 8px over an answer's first line).
-    expect(rule).toContain('top: -26px;');
-    // A bubble 8px under another rises 18px: paddings and gap only.
+    expect(rule).toContain('top: calc(-30px * var(--app-font-scale, 1));');
+    // A bubble 12px under another rises 22px: paddings and gap only.
     expect(
       /\[data-gap='block'\]\[data-role='user'\] \.br-message-actions-anchor > \.br-message-actions \{([^}]*)\}/.exec(
         css
       )?.[1]
-    ).toContain('top: -18px;');
+    ).toContain('top: calc(-22px * var(--app-font-scale, 1));');
     // Beside a provenance chip it sits on the chip's line, to its left.
     expect(/\.br-message-actions-chip > \.br-message-actions \{([^}]*)\}/.exec(css)?.[1]).toMatch(
       /right: calc\(100% \+ 8px\);/
@@ -70,18 +72,16 @@ describe('MessageActions (the floating cluster)', () => {
       css.matchAll(new RegExp(`${escaped} \\{([^}]*)\\}`, 'g')),
       (match) => match[1]
     );
-    // The widest cluster (183px) and 8px of air; in the flow (no hover
+    // The widest cluster (191px) and 8px of air; in the flow (no hover
     // pointer) it rises into nothing and the row keeps its width.
     expect(rules).toHaveLength(2);
-    expect(rules[0]).toContain('padding-inline-end: 192px;');
+    expect(rules[0]).toContain('padding-inline-end: 200px;');
     expect(rules[1]).toContain('padding-inline-end: 0;');
     const noHover = /@media \(hover: none\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
     expect(noHover).toContain(selector);
   });
 
-  it('keeps an edge under forced colours, where box shadows are dropped', () => {
-    // The cluster's whole edge is a shadow; without a border it would float
-    // edgeless over the words.
+  it('keeps an edge under forced colours', () => {
     const forced = /@media \(forced-colors: active\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? '';
     expect(forced).toMatch(/\.br-message-actions \{[^}]*border: 1px solid CanvasText;/);
     expect(forced).toMatch(/\.br-message-actions button \{[^}]*border: 1px solid ButtonText;/);

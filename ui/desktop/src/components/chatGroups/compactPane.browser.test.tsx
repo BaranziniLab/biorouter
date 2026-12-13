@@ -223,7 +223,7 @@ function Reserve() {
     <div>
       <div ref={treeRef} style={{ width: 1400, height: 900, position: 'absolute', left: -2000 }} />
       <div id="reserve" style={{ width: w.__reserveWidth, height: 600, display: 'flex', flexDirection: 'column' }}>
-        <Placeholder treeRef={treeRef} insetStart={172} />
+        <Placeholder treeRef={treeRef} insetStart={112} />
       </div>
     </div>
   );
@@ -1013,16 +1013,16 @@ describe('compact panes in a real layout engine (rung 5)', () => {
 
   it('keeps focus on the placeholder itself when its band has no room for an action, and gives it back', async (ctx) => {
     if (!browser) return ctx.skip();
-    // 150 by 100 beside the 172px titlebar reserve: band density, and no room in the band for the
+    // 147 by 100 beside the 112px titlebar reserve: band density, and no room in the band for the
     // action or the ▾, so the placeholder has nothing focusable inside it.
-    const tab = await open({ mode: 'frame', globals: { __inset: 172 } });
+    const tab = await open({ mode: 'frame', globals: { __inset: 112 } });
     try {
       await tab.evaluate(() => {
         const draft = document.getElementById('draft') as HTMLTextAreaElement;
         draft.focus();
         draft.setSelectionRange(3, 3);
       });
-      await resizeSlot(tab, 150, 100);
+      await resizeSlot(tab, 147, 100);
       expect(await fitOf(tab)).toBe('compact');
       const compact = await tab.evaluate(() => {
         const placeholder = document.querySelector<HTMLElement>('.br-compact-pane')!;
@@ -1314,11 +1314,11 @@ describe('compact panes in a real layout engine (rung 5)', () => {
     }, 60_000);
   });
 
-  it('leaves the titlebar reserve free: the ▾ sits right of 172px, and not at all under 208', async (ctx) => {
+  it('leaves the titlebar reserve free: the ▾ sits right of 112px, and not at all under 148', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const [width, menu] of [
-      [208, true],
-      [207, false],
+      [148, true],
+      [147, false],
     ] as const) {
       const tab = await open({ mode: 'reserve', globals: { __reserveWidth: width } });
       try {
@@ -1334,7 +1334,7 @@ describe('compact panes in a real layout engine (rung 5)', () => {
         });
         if (menu) {
           expect(band.left, `${width}px`).not.toBeNull();
-          expect(band.left!, `${width}px`).toBeGreaterThanOrEqual(172);
+          expect(band.left!, `${width}px`).toBeGreaterThanOrEqual(112);
         } else {
           expect(band.controls, `${width}px`).toBe(0);
         }

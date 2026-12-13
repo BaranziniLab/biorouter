@@ -72,7 +72,6 @@ function Harness() {
         onCloseOthers={(tabId) => dispatch({ type: 'closeOtherTabs', tabId })}
         onReorder={() => {}}
         reserveTitlebar={false}
-        isCompactSidebarOverlayOpen={false}
       />
     </div>
   );

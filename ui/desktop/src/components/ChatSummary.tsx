@@ -7,14 +7,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react';
-import {
-  AlertCircle,
-  Check,
-  CircleIcon,
-  CircleDotDashed,
-  CodeAnalysis,
-  Pipeline,
-} from './icons/app-icons';
+import { AlertCircle, Check, CodeAnalysis, Pipeline } from './icons/app-icons';
 import { Button } from './ui/button';
 import { InfoTip } from './ui/info-tip';
 import { Progress } from './ui/progress';
@@ -32,26 +25,36 @@ import './summary/chatSummary.css';
  * Keyed by status so a status added to the backend fails the build here rather
  * than falling through a ternary chain and rendering as "Pending".
  *
- * Status is told apart by SHAPE (an open circle, a dashed circle, an alert, a
+ * Status is told apart by SHAPE (a hollow square, a solid square, an alert, a
  * check), never by colour alone; the word itself is read to assistive
  * technology only, ahead of the task text.
  */
-const TODO_STATUS_ICONS: Record<TodoStatus, typeof CircleIcon> = {
-  pending: CircleIcon,
-  in_progress: CircleDotDashed,
-  blocked: AlertCircle,
-  completed: Check,
+const TODO_STATUS_ICONS: Record<TodoStatus, ReactNode> = {
+  pending: <span className="br-summary__square" />,
+  in_progress: <span className="br-summary__square" />,
+  blocked: <AlertCircle />,
+  completed: <Check />,
 };
 
 /** At most this many new rows animate in one update; the rest appear at rest. */
 const MAX_ANIMATED_ROWS = 5;
 const ROW_STAGGER_MS = 30;
 
-function Stat({ label, children }: { label: ReactNode; children: ReactNode }) {
+function Stat({
+  label,
+  children,
+  numeric = false,
+}: {
+  label: ReactNode;
+  children: ReactNode;
+  numeric?: boolean;
+}) {
   return (
     <div className="br-summary__stat">
       <dt className="br-summary__stat-label">{label}</dt>
-      <dd className="br-summary__stat-value">{children}</dd>
+      <dd className="br-summary__stat-value" data-numeric={numeric || undefined}>
+        {children}
+      </dd>
     </div>
   );
 }
@@ -85,7 +88,6 @@ function TodoRow({
     setSeenStatus(item.status);
     setChanged(true);
   }
-  const Icon = TODO_STATUS_ICONS[item.status];
   const style: CSSProperties | undefined = animateIn
     ? { animationDelay: `${delayIndex * ROW_STAGGER_MS}ms` }
     : undefined;
@@ -104,7 +106,7 @@ function TodoRow({
         data-changed={changed ? '' : undefined}
         aria-hidden="true"
       >
-        <Icon />
+        {TODO_STATUS_ICONS[item.status]}
       </span>
       <span className="br-summary__todo-text">
         <span className="sr-only">{summaryCopy.todoStatus[item.status]}, </span>
@@ -364,8 +366,13 @@ export function ChatSummary({
               {tiersEnabled && privacyTier ? (
                 <Stat label={summaryCopy.privacy}>{summaryCopy.tierWords[privacyTier]}</Stat>
               ) : null}
-              {!decisionChat && <Stat label={summaryCopy.toolCalls}>{toolCalls}</Stat>}
+              {!decisionChat && (
+                <Stat numeric label={summaryCopy.toolCalls}>
+                  {toolCalls}
+                </Stat>
+              )}
               <Stat
+                numeric
                 label={
                   <>
                     <span>{summaryCopy.tokens}</span>
@@ -375,25 +382,28 @@ export function ChatSummary({
               >
                 {billedTokens}
               </Stat>
-              {!decisionChat && <Stat label={summaryCopy.artifacts}>{artifacts}</Stat>}
               {!decisionChat && (
-                <Stat label={summaryCopy.code}>
+                <Stat numeric label={summaryCopy.artifacts}>
+                  {artifacts}
+                </Stat>
+              )}
+              {!decisionChat && (
+                <Stat numeric label={summaryCopy.code}>
                   {codeDelta && (
                     <>
                       <span className="sr-only">
                         {summaryCopy.codeDelta(codeDelta.added, codeDelta.removed)}
                       </span>
-                      {/* A count carries its colour only when it is a change: "+0"
-                        and "−0" are muted, so a chat that touched no code shows no
-                        red. */}
                       <span aria-hidden="true">
                         <span
-                          className={codeDelta.added > 0 ? 'text-text-success' : 'text-text-muted'}
+                          className={codeDelta.added > 0 ? 'text-text-default' : 'text-text-muted'}
                         >
                           +{codeDelta.added.toLocaleString()}
                         </span>{' '}
                         <span
-                          className={codeDelta.removed > 0 ? 'text-text-danger' : 'text-text-muted'}
+                          className={
+                            codeDelta.removed > 0 ? 'text-text-default' : 'text-text-muted'
+                          }
                         >
                           −{codeDelta.removed.toLocaleString()}
                         </span>

@@ -9,7 +9,7 @@
  * `UserMessage` is rendered to markup and laid out in Chromium with the
  * authored stylesheet (`message-meta.css`) inside the 760px chat column. It pins
  * what the redesign is for: no row is reserved for the actions (the old meta row
- * added 28px under every message), the cluster rises 26px above the message's
+ * added 28px under every message), the cluster rises 30px above the message's
  * top right edge and ends 2px into it, so it covers the words of neither the
  * message it acts on nor the block a turn's gap above (vision V2-12, twice), it
  * is invisible and click-through at rest, and a hover reveals it without moving
@@ -17,7 +17,7 @@
  * `data-gap` and margins, `transcriptRhythm.ts`) and measure the cluster
  * against the glyph boxes of the text around it, which is what a reader sees.
  *
- * Tailwind does not run here, so the 24px buttons are stood in for by one rule
+ * Tailwind does not run here, so the 28px buttons are stood in for by one rule
  * (`TAILWIND_STANDINS`); everything the test measures about the cluster is
  * authored CSS.
  */
@@ -38,12 +38,13 @@ const COLUMN = 760;
 /** `main.css`'s values for the tokens the cluster reads. */
 const TOKENS = `:root {
   --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, sans-serif;
-  --text-secondary: 13px;
-  --text-secondary--line-height: 18px;
-  --radius-element: 8px;
+  --text-secondary: 14px;
+  --text-secondary--line-height: 20px;
+  --radius-element: 4px;
+  --shape-block: 6px;
+  --control-md: 32px;
   --background-default: #ffffff;
-  --shadow-popover: 0 4px 16px rgb(0 0 0 / 0.12);
-  --inset-hairline: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+  --background-canvas: #ffffff;
   --dur-fast-min: 95ms;
   --ease-out: cubic-bezier(0.24, 1, 0.4, 1);
 }
@@ -55,15 +56,16 @@ body { margin: 0; font: 14px/20px var(--font-body); }
 /** The few Tailwind utilities the measured boxes depend on. */
 const TAILWIND_STANDINS = `
 .flex { display: flex; } .flex-col { flex-direction: column; } .justify-end { justify-content: flex-end; }
-.w-full { width: 100%; } .w-fit { width: fit-content; } .max-w-\\[85\\%\\] { max-width: 85%; }
+.w-full { width: 100%; } .w-fit { width: fit-content; } .max-w-\\[78\\%\\] { max-width: 78%; }
 .min-w-0 { min-width: 0; } .self-end { align-self: flex-end; }
-[data-testid='user-message-bubble'] { padding: 10px 14px; }
-.br-message-actions button { width: 24px; height: 24px; padding: 0; border: 0; background: none; }
-.br-message-actions svg { width: 14px; height: 14px; }
+[data-testid='user-message-bubble'] { padding: 11px 15px; }
+[data-testid='user-message-bubble'] > * { line-height: 22px; }
+.br-message-actions button { width: 28px; height: 28px; padding: 0; border: 0; background: none; }
+.br-message-actions svg { width: 16px; height: 16px; }
 .relative { position: relative; } .items-center { align-items: center; } .gap-2 { gap: 8px; }
 .mb-1 { margin-bottom: 4px; } .max-w-full { max-width: 100%; }
 .mt-6 { margin-top: 24px; } .mt-2 { margin-top: 8px; } .mt-0 { margin-top: 0; } .pt-7 { padding-top: 28px; }
-.gap-1 { gap: 4px; }
+.gap-0\\.5 { gap: 2px; }
 .text-supporting { font-size: 12px; line-height: 16px; } .tabular-nums { font-variant-numeric: tabular-nums; }
 [data-provenance-kind] { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; }
 p { margin: 0; }`;
@@ -168,19 +170,19 @@ describe('message actions in a real layout engine', () => {
     }
   });
 
-  it("floats 26px above the bubble, on the bubble's right edge, hidden and click-through", async () => {
+  it("floats 30px above the bubble, on the bubble's right edge, hidden and click-through", async () => {
     if (!browser) return;
     const tab = await open();
     try {
       const m = await measure(tab);
-      expect(m.cluster.top).toBe(m.bubble.top - 26);
-      // It ends 2px into the bubble, inside its 10px top padding: never on the
+      expect(m.cluster.top).toBe(m.bubble.top - 30);
+      // It ends 2px into the bubble, inside its 11px top padding: never on the
       // first line (vision V2-12).
       expect(m.cluster.bottom).toBe(m.bubble.top + 2);
       expect(m.text.top - m.cluster.bottom).toBeGreaterThanOrEqual(2);
       expect(Math.abs(m.cluster.right - m.bubble.right)).toBeLessThanOrEqual(0.5);
-      // Two 24px buttons and the time, with 2px of padding: one compact strip.
-      expect(m.cluster.height).toBe(28);
+      // Two 28px buttons and the time, with 2px of padding: one compact strip.
+      expect(m.cluster.height).toBe(32);
       expect(m.opacity).toBe(0);
       expect(m.pointerEvents).toBe('none');
     } finally {
@@ -355,7 +357,7 @@ describe('message actions between the rows of a transcript', () => {
     }
   });
 
-  it('over a question 8px under another, it rises 18px and touches only paddings', async () => {
+  it('over a question 12px under another, it rises 22px and touches only paddings', async () => {
     if (!browser) return;
     const tab = await lay(
       row('user', 'first', 'mt-0 pt-7', user('u1', 'please write me a poem about tides')) +
@@ -363,7 +365,7 @@ describe('message actions between the rows of a transcript', () => {
     );
     try {
       const g = await geometry(tab, 1);
-      expect(g.cluster.top).toBe(g.bubble!.top - 18);
+      expect(g.cluster.top).toBe(g.bubble!.top - 22);
       for (const { box } of g.ink) expect(overlaps(g.cluster, box)).toBe(false);
     } finally {
       await tab.close();
@@ -391,7 +393,7 @@ describe('message actions between the rows of a transcript', () => {
       expect(Math.abs(chipMiddle - clusterMiddle)).toBeLessThanOrEqual(0.5);
       expect(overlaps(g.cluster, g.chip!)).toBe(false);
       for (const { box } of g.ink) expect(overlaps(g.cluster, box)).toBe(false);
-      // Nothing above the first row's 28px is cut off by the list's top edge.
+      // Nothing above the first row's 32px is cut off by the list's top edge.
       expect(g.cluster.top).toBeGreaterThanOrEqual(40);
     } finally {
       await tab.close();
@@ -412,7 +414,7 @@ describe('message actions between the rows of a transcript', () => {
 
   /*
    * Vision V2-12, round 3: inside a turn an answer sits 8px under a tool row,
-   * and the cluster's 26px rise reached 18px into it. A shell command's label
+   * and the cluster's 30px rise reached 22px into it. A shell command's label
    * runs the full column, so the cluster hid its end and its chevron (measured
    * on chat 20260904_1: row 336..1104 x 375..403, cluster 928..1104 x 385..413).
    * The list marks the row above such an answer, and its last tool row ends the
@@ -424,9 +426,9 @@ describe('message actions between the rows of a transcript', () => {
 
   const Glyph = () => <svg viewBox="0 0 16 16" />;
 
-  /** BioRouterMessage's tool block: rows 4px apart, each a closed TranscriptRow. */
+  /** BioRouterMessage's tool block: rows 2px apart, each a closed TranscriptRow. */
   const tools = (...labels: string[]) =>
-    `<div class="flex w-full flex-col gap-1">` +
+    `<div class="flex w-full flex-col gap-0.5">` +
     labels
       .map(
         (label) =>
@@ -482,7 +484,8 @@ describe('message actions between the rows of a transcript', () => {
     try {
       const g = await toolGeometry(tab);
       const [upper, last] = g.rows;
-      // The cluster still reaches into the last row's band (it rises 26px over
+      expect(last.head.top - upper.head.top).toBe(30);
+      // The cluster still reaches into the last row's band (it rises 30px over
       // an 8px gap): what keeps it off the row is the row ending short.
       expect(g.cluster.top).toBeLessThan(last.head.bottom);
       expect(last.truncated).toBe(true);
@@ -494,7 +497,7 @@ describe('message actions between the rows of a transcript', () => {
       expect(overlaps(g.cluster, visibleLabel)).toBe(false);
       expect(overlaps(g.cluster, last.chevron)).toBe(false);
       expect(overlaps(g.cluster, last.head)).toBe(false);
-      // With the widest time the cluster is 183px; 8px of air stays between
+      // With the widest time the cluster is 191px; 8px of air stays between
       // it and the row's head (its hover wash), 16px and more to the chevron.
       expect(g.cluster.right - g.cluster.left).toBeGreaterThan(180);
       expect(g.cluster.left - last.head.right).toBeGreaterThanOrEqual(8);
@@ -542,9 +545,9 @@ describe('message actions between the rows of a transcript', () => {
    * WS-TOOLS-3: the last entry is an OPEN Explored group, `ExploredRow`'s DOM
    * (`ToolCallRows.tsx`): a row whose plain body holds one closed row per call.
    * The rule's selector reaches every line in the entry, so the nested rows
-   * all end 192px short, not only the bottom one. Kept on purpose: the rows of
+   * all end 200px short, not only the bottom one. Kept on purpose: the rows of
    * one list then share one right edge, whereas freeing the upper ones would
-   * leave the row at the bottom clipped 192px earlier than its siblings at
+   * leave the row at the bottom clipped 200px earlier than its siblings at
    * rest, which reads as a glitch (a child chain cannot pick out the bottom
    * line: a call's row sits under varying wrappers, and an open well below it
    * would defeat a `:last-child` chain). Pinned here so a change to the
@@ -554,7 +557,7 @@ describe('message actions between the rows of a transcript', () => {
     `Read /Users/wgu/Desktop/BioRouter/.claude/worktrees/crew-landing-redesign-91b46e/ui/desktop/src/components/${name}`;
 
   const exploredGroup = (labels: string[]) =>
-    `<div class="flex w-full flex-col gap-1"><div class="biorouter-message-tool">` +
+    `<div class="flex w-full flex-col gap-0.5"><div class="biorouter-message-tool">` +
     renderToStaticMarkup(
       <TranscriptRow
         icon={Glyph}
@@ -564,7 +567,7 @@ describe('message actions between the rows of a transcript', () => {
         body="plain"
         defaultOpen
       >
-        <div className="flex min-w-0 flex-col gap-1">
+        <div className="flex min-w-0 flex-col gap-0.5">
           {labels.map((label) => (
             <div key={label} className="min-w-0">
               <TranscriptRow icon={Glyph} glyph="read" label={label}>

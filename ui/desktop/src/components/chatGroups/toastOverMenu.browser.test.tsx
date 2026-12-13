@@ -57,7 +57,6 @@ function Harness() {
           onClose={() => {}}
           onReorder={() => {}}
           reserveTitlebar={false}
-          isCompactSidebarOverlayOpen={false}
         />
       </div>
       <ToastContainer

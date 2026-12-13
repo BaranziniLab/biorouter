@@ -230,7 +230,7 @@ describe('SessionHistoryView band', () => {
     renderView({ privacy_tier: 'private', message_count: 3 }, true);
 
     const heading = screen.getByRole('heading', { level: 1, name: 'Cohort query' });
-    expect(heading).toHaveClass('text-label');
+    expect(heading).toHaveClass('text-band');
     const band = heading.closest('[data-band]') as HTMLElement;
     expect(band).not.toBeNull();
     expect(within(band).getByRole('button', { name: 'Back' })).toBeInTheDocument();

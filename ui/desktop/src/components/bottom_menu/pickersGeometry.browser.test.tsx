@@ -4,10 +4,10 @@
  *
  * jsdom lays nothing out and never reads `pickers.css`, so the component tests
  * can only pin class names. The acceptance numbers are geometry: the Tools and
- * model chips are 28px ghost chips in 13px type, the model chip ellipsizes
+ * model chips are 28px ghost chips in 14px type, the model chip ellipsizes
  * inside its 260px cap, a list row is the 32px menu row with the switch at its
  * trailing edge and grows only for a visible second line, the popover is 320px
- * wide, and the footer line is 12px with 24px hit areas. So the real
+ * wide, and the footer line is 12px with 24px readouts. So the real
  * `PickerPanel` is bundled with esbuild, rendered by React in Chromium, and
  * styled by `pickers.css` plus the `@ws WS-PRIMITIVES` blocks of `main.css`
  * (the switch and the menu row), with token values read from `main.css`.
@@ -33,6 +33,8 @@ const TOKEN_NAMES = [
   '--control-compact',
   '--control-sm',
   '--control-md',
+  '--shape-control',
+  '--shape-inner',
   '--radius-full',
   '--radius-element',
   '--radius-inner',
@@ -252,7 +254,7 @@ describe('the composer pickers in a real layout engine (spec 3.7, 5.7)', () => {
     return tab;
   }
 
-  it('draws both chips as 28px ghost chips in 13px type, the chevron at 14px', async (ctx) => {
+  it('draws both chips as 28px ghost chips in 14px type, the chevron at 16px', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
@@ -270,12 +272,12 @@ describe('the composer pickers in a real layout engine (spec 3.7, 5.7)', () => {
       });
       near(m.tools, 28, 'Tools chip height');
       near(m.model, 28, 'model chip height');
-      expect(m.size).toBe('13px');
+      expect(m.size).toBe('14px');
       expect(m.weight).toBe('400');
       // Ghost: no ground at rest (principle 7, hover is neutral and only on hover).
       expect(m.ground).toBe('rgba(0, 0, 0, 0)');
-      near(m.chevron.w, 14, 'chevron width');
-      near(m.chevron.h, 14, 'chevron height');
+      near(m.chevron.w, 16, 'chevron width');
+      near(m.chevron.h, 16, 'chevron height');
     } finally {
       await tab.close();
     }
@@ -336,8 +338,8 @@ describe('the composer pickers in a real layout engine (spec 3.7, 5.7)', () => {
       });
       for (const id of ['row-on', 'row-off'] as const) {
         near(m[id].height, 32, `${id} height`);
-        expect(m[id].size).toBe('13px');
-        near(m[id].switchW, 32, `${id} switch width`);
+        expect(m[id].size).toBe('14px');
+        near(m[id].switchW, 36, `${id} switch width`);
         near(m[id].switchH, 20, `${id} switch height`);
         near(m[id].trailing, 8, `${id} switch to the trailing edge`);
         near(m[id].centred, 0, `${id} switch centred on the row`);
@@ -394,7 +396,7 @@ describe('the composer pickers in a real layout engine (spec 3.7, 5.7)', () => {
     }
   });
 
-  it('draws the footer line in 12px with 24px hit areas and a 14px folder glyph', async (ctx) => {
+  it('draws the footer line in 12px with 24px readouts and a 16px folder glyph', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
@@ -410,11 +412,11 @@ describe('the composer pickers in a real layout engine (spec 3.7, 5.7)', () => {
           costRight: footline.right - box('cost').right,
         };
       });
-      near(m.folder, 24, 'folder hit area');
-      near(m.cost, 24, 'cost hit area');
+      near(m.folder, 24, 'folder readout');
+      near(m.cost, 24, 'cost readout');
       expect(m.size).toBe('12px');
       expect(m.family).not.toMatch(/mono/i);
-      near(m.glyph, 14, 'folder glyph');
+      near(m.glyph, 16, 'folder glyph');
       near(m.costRight, 0, 'cost on the trailing edge');
     } finally {
       await tab.close();

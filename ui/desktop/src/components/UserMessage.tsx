@@ -156,6 +156,7 @@ export default function UserMessage({
   const [clampState, setClampState] = useState<ClampState>('collapsed');
   const [expandedHeight, setExpandedHeight] = useState<number | null>(null);
   const clampBodyId = useId();
+  const clampExtentId = useId();
 
   // Extract text content from the message
   const textContent = getTextContent(message);
@@ -777,25 +778,11 @@ export default function UserMessage({
             {/* The bubble's column anchors the floating cluster, so the
                 cluster's right edge is the bubble's (the layout e2e measures
                 exactly that, against `data-message-meta`). */}
-            <div className="br-message-actions-anchor flex flex-col max-w-[85%] w-fit min-w-0">
+            <div className="br-message-actions-anchor flex flex-col max-w-[78%] w-fit min-w-0">
               {!provenance && actions}
               <div className="flex flex-col min-w-0">
-                {/* The user's turn is tinted only so the eye can find the boundary
-                    when scrolling. It is NOT an accent surface — a solid coral block
-                    shouts on a canvas whose whole thesis is calm (design.md §4.18).
-                    The fill IS the boundary, so the border it also carried was the
-                    edge stated twice; it goes, and the radius joins the ladder at
-                    `--radius-container` (12px) rather than sitting on Tailwind's
-                    stock `rounded-xl`. Padding is the specified 10×14. */}
-                {/* The clamp lives on THIS div and not on the text child below,
-                    because this is the div that carries the fill. The cut is
-                    faded with the bubble's OWN fill token, so it reads as "there
-                    is more" rather than as a rendering bug and needs no second
-                    colour chosen per theme family — and a gradient drawn on the
-                    text child would be fading to a colour that is not behind it.
-                    The clipping has to sit on the same element for the same
-                    reason: clip the text and the tint keeps its full height,
-                    leaving an empty coloured tail under the fade. */}
+                {/* Clip and fade the filled box itself so the fade always
+                    ends on the same ground as the rest of the bubble. */}
                 <div
                   ref={bubbleRef}
                   id={clampBodyId}
@@ -813,11 +800,11 @@ export default function UserMessage({
                       : undefined
                   }
                   className={cn(
-                    'flex w-fit max-w-full min-w-0 self-end rounded-container bg-background-medium px-3.5 py-2.5',
+                    'flex w-fit max-w-full min-w-0 self-end rounded-container bg-background-fill px-[15px] py-[11px]',
                     isClamped && [
                       'relative overflow-hidden',
                       "after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-14 after:content-['']",
-                      'after:bg-[linear-gradient(to_bottom,transparent,var(--background-medium))]',
+                      'after:bg-[linear-gradient(to_bottom,transparent,var(--background-fill))]',
                     ],
                     // Only the growth animates. Collapsing re-renders without
                     // this class in the same frame as the smaller cap, so it is
@@ -841,36 +828,32 @@ export default function UserMessage({
                       too. */}
                   <div
                     ref={contentRef}
-                    className="min-w-0 text-body text-text-default whitespace-pre-wrap break-words"
+                    className="min-w-0 text-body leading-[calc(var(--text-body)+8px)] text-text-default whitespace-pre-wrap break-words"
                   >
                     <ResourceRefText text={displayText} />
                   </div>
                 </div>
 
-                {/* The control sits BELOW the bubble, not inside it: it belongs
-                    to the message, not to the text. It carries the count,
-                    because the count is the whole point — it is what tells you
-                    whether expanding is worth it, and a bare "Show more" does
-                    not. Geometry from the design specimen's `.pastefoot`: 6px
-                    above, 10px between the two, hugging the same edge the bubble
-                    hugs. It is a separate row from `MessageMeta` on purpose —
-                    "how big is this" and "when was it sent" are different
-                    questions, and running them together reads as one string of
-                    metadata. */}
                 {shouldClamp && (
-                  <div className="mt-1.5 flex h-5 items-center justify-end gap-2.5">
-                    <MessageMetaAction
-                      onClick={toggleClamp}
-                      icon={isOpen ? <ChevronUp /> : <ChevronDown />}
-                      aria-expanded={isOpen}
-                      aria-controls={clampBodyId}
-                    >
-                      {isOpen ? transcriptCopy.message.showLess : transcriptCopy.message.showMore}
-                    </MessageMetaAction>
-                    <span
-                      data-testid="message-clamp-count"
-                      className="text-supporting text-text-muted tabular-nums"
-                    >
+                  <div className="mt-1.5 flex h-5 items-center justify-end">
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <MessageMetaAction
+                          onClick={toggleClamp}
+                          icon={isOpen ? <ChevronUp /> : <ChevronDown />}
+                          aria-expanded={isOpen}
+                          aria-controls={clampBodyId}
+                          aria-describedby={clampExtentId}
+                        >
+                          {isOpen
+                            ? transcriptCopy.message.showLess
+                            : transcriptCopy.message.showMore}
+                        </MessageMetaAction>
+                      </TooltipTrigger>
+                      <TooltipContent>{lengthLabel}</TooltipContent>
+                    </Tooltip>
+                    {/* Keep the description available before the tooltip opens. */}
+                    <span id={clampExtentId} hidden>
                       {lengthLabel}
                     </span>
                   </div>

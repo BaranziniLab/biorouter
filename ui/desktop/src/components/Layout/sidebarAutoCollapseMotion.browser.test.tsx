@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * The sidebar's automatic collapse and restore at the 1120 rung do not animate while the window
+ * The sidebar's automatic collapse and restore at the 1170 rung do not animate while the window
  * is being resized (spec principle 9, checklist 12; vision V1-R4-1).
  *
  * jsdom has no layout engine, no CSS transitions and no `resize` dispatch order, and all three
@@ -78,7 +78,16 @@ createRoot(document.getElementById('root')!).render(
 
 /** The heavy children `AppLayout` renders are not under test; each has its own suite. */
 const STUBS: Record<string, string> = {
-  AppSidebar: 'export default () => <nav data-testid="app-sidebar">sidebar</nav>;',
+  AppSidebar: `
+    import { Sidebar, SidebarTrigger, useSidebar } from '../ui/sidebar';
+    export default function AppSidebar() {
+      const { showRail } = useSidebar();
+      return <>
+        {showRail && <div style={{position:"absolute"}}><SidebarTrigger /></div>}
+        <Sidebar variant="inset" id="conversations-column"><nav>sidebar</nav></Sidebar>
+      </>;
+    }
+  `,
   DependencySetupModal: 'export default () => null;',
   ExtensionUpdateReporter: 'export default () => null;',
   useNavigation: 'export const useNavigation = () => () => {};',
@@ -141,7 +150,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 
 type Run = { property: string; slot: string; resizing: boolean };
 
-describe('the automatic collapse at the 1120 rung stays still while the window moves (V1-R4-1)', () => {
+describe('the automatic collapse at the 1170 rung stays still while the window moves (V1-R4-1)', () => {
   let browser: Browser | null = null;
   let css = '';
   let script = '';
@@ -168,7 +177,9 @@ describe('the automatic collapse at the 1120 rung stays still while the window m
       base: STYLES,
       onDependency() {},
     });
-    css = compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }]));
+    css =
+      compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])) +
+      readFileSync(resolve(here, 'shell.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {

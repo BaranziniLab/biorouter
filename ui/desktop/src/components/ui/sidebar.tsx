@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { Slot } from '@radix-ui/react-slot';
 import { VariantProps, cva } from 'class-variance-authority';
+import { SIDEBAR_RAIL_MIN_WIDTH } from '../Layout/yieldLadder';
 import { PanelLeftIcon } from '../icons/app-icons';
 
 import { cn } from '../../utils';
@@ -17,7 +18,7 @@ import { isBrowserSurface } from '../../utils/surface';
 import { MOTION, RESIZING_CLASSES } from '../../styles/motion';
 import {
   SIDEBAR_DEFAULT_WIDTH,
-  SIDEBAR_MAX_WIDTH,
+  sidebarWidthLimit,
   SIDEBAR_MIN_WIDTH,
   SIDEBAR_WIDTH_KEYBOARD_STEP,
   clampSidebarWidth,
@@ -29,15 +30,7 @@ import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 
 const SIDEBAR_COOKIE_NAME = 'sidebar_state';
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-/**
- * The mobile drawer stays at the canonical default and is NOT resizable.
- *
- * It is a sheet over a narrow window, not a column beside the content: there is
- * no edge to drag (the drag handle is desktop-only), and following a width the
- * user chose on a wide window would size an overlay by a decision made about a
- * layout that is not on screen. `sidebar.test.tsx` pins this deliberately.
- */
-const SIDEBAR_WIDTH_MOBILE = `${SIDEBAR_DEFAULT_WIDTH}px`;
+const SIDEBAR_WIDTH_MOBILE = '270px';
 const SIDEBAR_WIDTH_ICON = '38px';
 const SIDEBAR_KEYBOARD_SHORTCUT = 'b';
 /** Marks the drag on `<body>` so the width transitions stop lagging the pointer. */
@@ -81,7 +74,9 @@ function isSidebarChoice(target: EventTarget | null, panel: HTMLElement): boolea
   const control = target.closest(SIDEBAR_CHOICE_SELECTOR);
   if (!control || !panel.contains(control)) return false;
   if (control.hasAttribute('aria-expanded') || control.hasAttribute('aria-haspopup')) return false;
-  return !control.matches(':disabled, [aria-disabled="true"]');
+  return !control.matches(
+    '[data-sidebar-keep-open], [role="switch"], :disabled, [aria-disabled="true"]'
+  );
 }
 
 /** The panel's first keyboard stop, skipping the resize edge, which sits last anyway. */
@@ -151,6 +146,8 @@ type SidebarContextProps = {
   openMobile: boolean;
   setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
+  showRail: boolean;
+  maxWidth: number;
   toggleSidebar: () => void;
   /** The current sidebar width in px, already clamped to the module's bounds. */
   width: number;
@@ -202,6 +199,17 @@ function SidebarProvider({
   // window folds the sidebar one way only, never into a second presentation.
   const isMobile = useIsMobile() && isBrowserSurface();
   const [openMobile, setOpenMobile] = React.useState(false);
+  const [showRail, setShowRail] = React.useState(() => window.innerWidth >= SIDEBAR_RAIL_MIN_WIDTH);
+  const [maxWidth, setMaxWidth] = React.useState(() => sidebarWidthLimit(window.innerWidth));
+  const transferFocus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (!transferFocus.current) return;
+    transferFocus.current = false;
+    document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus();
+  }, [showRail]);
+  React.useEffect(() => {
+    if (!isMobile) setOpenMobile(false);
+  }, [isMobile]);
 
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
@@ -226,9 +234,9 @@ function SidebarProvider({
   // (agent-settings S4, `settings/appliers.ts`). The ref follows the write at once, so the applier
   // reads back what it wrote before the render that shows it.
   const openRef = React.useRef(open);
-  openRef.current = open;
+  openRef.current = isMobile ? openMobile : open;
   const setOpenRef = React.useRef(setOpen);
-  setOpenRef.current = setOpen;
+  setOpenRef.current = isMobile ? setOpenMobile : setOpen;
   React.useEffect(
     () =>
       registerGroupApplier('sidebar_open', {
@@ -291,13 +299,14 @@ function SidebarProvider({
   // test that mounts this component can never see how wide the sidebar actually
   // got.
   // ---------------------------------------------------------------------------
-  const [width, setWidth] = React.useState<number>(() => readStoredSidebarWidth());
+  const [preferredWidth, setWidth] = React.useState<number>(() => readStoredSidebarWidth());
+  const width = Math.min(preferredWidth, maxWidth);
   // A chat's change to the sidebar's width lands here as the resize handle's does
   // (agent-settings S4, `settings/appliers.ts`). It reads and writes THIS window's width, never the
   // stored one: every window applies the change itself, and a window that read the width another
   // window had just stored would think it already applied and keep its old width on screen.
-  const widthRef = React.useRef(width);
-  widthRef.current = width;
+  const widthRef = React.useRef(preferredWidth);
+  widthRef.current = preferredWidth;
   React.useEffect(
     () =>
       registerGroupApplier('sidebar_width', {
@@ -323,7 +332,7 @@ function SidebarProvider({
       return;
     }
     noteWindowSettingChanged();
-  }, [open, width]);
+  }, [open, openMobile, preferredWidth]);
   const [isResizing, setIsResizing] = React.useState(false);
   const resizeFrameRef = React.useRef<number | null>(null);
   const pendingWidthRef = React.useRef<number | null>(null);
@@ -354,6 +363,12 @@ function SidebarProvider({
     let settle: number | undefined;
     const markResizing = () => {
       document.body.classList.add(WINDOW_RESIZING_CLASS);
+      setMaxWidth(sidebarWidthLimit(window.innerWidth));
+      const nextShowRail = window.innerWidth >= SIDEBAR_RAIL_MIN_WIDTH;
+      transferFocus.current = !!document.activeElement?.closest(
+        '.shell-rail, [data-sidebar="trigger"]'
+      );
+      setShowRail(nextShowRail);
       if (settle !== undefined) window.clearTimeout(settle);
       settle = window.setTimeout(() => {
         settle = undefined;
@@ -370,13 +385,18 @@ function SidebarProvider({
     };
   }, []);
 
-  const nudgeWidth = React.useCallback((delta: number) => {
-    setWidth((current) => {
-      const next = clampSidebarWidth(current + delta);
-      writeStoredSidebarWidth(next);
-      return next;
-    });
-  }, []);
+  const nudgeWidth = React.useCallback(
+    (delta: number) => {
+      setWidth((current) => {
+        const rendered = Math.min(current, maxWidth);
+        const next = Math.min(clampSidebarWidth(rendered + delta), maxWidth);
+        if (next === rendered) return current;
+        writeStoredSidebarWidth(next);
+        return next;
+      });
+    },
+    [maxWidth]
+  );
 
   const resetWidth = React.useCallback(() => {
     setWidth(SIDEBAR_DEFAULT_WIDTH);
@@ -431,7 +451,8 @@ function SidebarProvider({
         if (moveEvent.pointerId !== pointerId) return;
         // The sidebar is on the LEFT, so rightward pointer movement widens it —
         // the opposite sign from the artifact panel's right-hand splitter.
-        scheduleWidth(clampSidebarWidth(startWidth + (moveEvent.clientX - startX)));
+        const next = clampSidebarWidth(startWidth + (moveEvent.clientX - startX));
+        scheduleWidth(Math.min(next, sidebarWidthLimit(window.innerWidth)));
       };
 
       const finishResize = (commitPendingWidth: boolean) => {
@@ -445,7 +466,8 @@ function SidebarProvider({
           if (pendingWidthRef.current !== null) setWidth(pendingWidthRef.current);
           // Persisted once, at the end. A write per frame would put a synchronous
           // localStorage round-trip inside the drag loop.
-          writeStoredSidebarWidth(latestWidth);
+          if (latestWidth !== startWidth) writeStoredSidebarWidth(latestWidth);
+          else setWidth(preferredWidth);
         }
         pendingWidthRef.current = null;
         setIsResizing(false);
@@ -484,7 +506,7 @@ function SidebarProvider({
       window.addEventListener('blur', handleWindowBlur);
       handle.addEventListener('lostpointercapture', handleLostPointerCapture);
     },
-    [width]
+    [width, preferredWidth]
   );
 
   const contextValue = React.useMemo<SidebarContextProps>(
@@ -496,6 +518,8 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      showRail,
+      maxWidth,
       width,
       isResizing,
       startResize,
@@ -511,6 +535,8 @@ function SidebarProvider({
       openMobile,
       setOpenMobile,
       toggleSidebar,
+      showRail,
+      maxWidth,
       width,
       isResizing,
       startResize,
@@ -691,6 +717,24 @@ function Sidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [overlayOpen, setOpen]);
 
+  // Crew portals its navigation INTO this panel, while menus portal OUT.
+  // Native bubbling follows that DOM boundary in both directions.
+  React.useEffect(() => {
+    const panel = panelRef.current;
+    if (!overlayOpen || !panel) return;
+    const choose = (event: MouseEvent) => {
+      if (!sidebarIsOverlay() || !isSidebarChoice(event.target, panel)) return;
+      const choice = {};
+      choiceCloseRef.current = choice;
+      window.setTimeout(() => {
+        if (choiceCloseRef.current === choice) choiceCloseRef.current = null;
+      }, 0);
+      setOpen(false);
+    };
+    panel.addEventListener('click', choose);
+    return () => panel.removeEventListener('click', choose);
+  }, [overlayOpen, setOpen]);
+
   if (collapsible === 'none') {
     return (
       <div
@@ -713,6 +757,19 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
+          id={props.id}
+          onClick={(event) => {
+            if (!isSidebarChoice(event.target, event.currentTarget)) return;
+            choiceCloseRef.current = {};
+            setOpenMobile(false);
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const chosen = choiceCloseRef.current !== null;
+            choiceCloseRef.current = null;
+            if (chosen && focusContentRegion()) return;
+            document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.focus();
+          }}
           className="br-ground-recessed bg-sidebar text-sidebar-foreground w-(--sidebar-width) min-w-(--sidebar-width) max-w-(--sidebar-width) px-4 py-0 [&>button]:hidden"
           style={
             {
@@ -730,27 +787,6 @@ function Sidebar({
       </Sheet>
     );
   }
-
-  const { onClick: onPanelClick, ...panelProps } = props;
-
-  // AN OVERLAY STEPS ASIDE ONCE SOMETHING IS CHOSEN (triage T-66). Below rung 1
-  // the open sidebar floats over the page, so leaving it open after a choice
-  // kept it covering the very page the user just asked for — Crew's banner, the
-  // start of the chat. A docked column is beside the content, not over it, and
-  // stays exactly as the user left it.
-  const handlePanelClick = (event: React.MouseEvent<HTMLDivElement>) => {
-    onPanelClick?.(event);
-    // `defaultPrevented` is deliberately NOT a veto: a client-side link cancels
-    // the browser's navigation precisely because it is navigating.
-    if (!open || !sidebarIsOverlay()) return;
-    if (!isSidebarChoice(event.target, event.currentTarget)) return;
-    const choice = {};
-    choiceCloseRef.current = choice;
-    window.setTimeout(() => {
-      if (choiceCloseRef.current === choice) choiceCloseRef.current = null;
-    }, 0);
-    setOpen(false);
-  };
 
   return (
     <div
@@ -781,16 +817,12 @@ function Sidebar({
         data-slot="sidebar-container"
         data-motion-layout=""
         inert={offCanvas}
-        onClick={handlePanelClick}
         className={cn(
           'biorouter-sidebar-shell bg-sidebar fixed inset-y-0 z-10 flex h-svh w-(--sidebar-width) will-change-transform',
           side === 'left'
             ? 'left-0 group-data-[collapsible=offcanvas]:translate-x-[-100%]'
             : 'right-0 group-data-[collapsible=offcanvas]:translate-x-[100%]',
-          // The inset variant (the app's) has no padding of its own: every list
-          // inside pads 8px on BOTH sides, so rows span x 8 to 280 at 288px and
-          // the band's hairline runs the full width to meet the chat header's at
-          // the seam. It used to pad 8px left and 16px right (spec 3.4, F-03).
+          // The inset layout supplies its own gutters in Layout/shell.css.
           variant === 'inset'
             ? 'p-0'
             : variant === 'floating'
@@ -798,7 +830,7 @@ function Sidebar({
               : 'group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l',
           className
         )}
-        {...panelProps}
+        {...props}
       >
         {/* The sidebar is a RECESSED ground (R-27): its rest fill is the ground itself (1.03:1), so
             a filled control placed on it rests on the strong step, and a filled button hovers a
@@ -842,7 +874,7 @@ function Sidebar({
  * reader can say where the edge currently is.
  */
 function SidebarResizeHandle() {
-  const { width, isResizing, startResize, nudgeWidth, resetWidth } = useSidebar();
+  const { width, maxWidth, isResizing, startResize, nudgeWidth, resetWidth } = useSidebar();
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowLeft') {
@@ -856,7 +888,7 @@ function SidebarResizeHandle() {
       nudgeWidth(SIDEBAR_MIN_WIDTH - width);
     } else if (event.key === 'End') {
       event.preventDefault();
-      nudgeWidth(SIDEBAR_MAX_WIDTH - width);
+      nudgeWidth(maxWidth - width);
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
       resetWidth();
@@ -871,7 +903,7 @@ function SidebarResizeHandle() {
       aria-label="Resize sidebar"
       aria-valuenow={width}
       aria-valuemin={SIDEBAR_MIN_WIDTH}
-      aria-valuemax={SIDEBAR_MAX_WIDTH}
+      aria-valuemax={maxWidth}
       aria-valuetext={`${width} pixels`}
       data-resizing={isResizing ? 'true' : undefined}
       tabIndex={0}
@@ -953,9 +985,6 @@ function SidebarInset({ className, ...props }: React.ComponentProps<'div'>) {
       data-motion-layout=""
       className={cn(
         'biorouter-sidebar-inset-depth bg-background relative flex w-full flex-1 flex-col min-w-0',
-        // For inset variant (used in the app): flush against the straight,
-        // full-height sidebar — no rounded corners or floating shadow, which
-        // otherwise leave a notch where the rounded panel meets the square sidebar.
         'md:peer-data-[variant=inset]:ml-0',
         // For offcanvas variant - ensure content doesn't go under sidebar
         'md:peer-data-[collapsible=offcanvas]:peer-data-[state=expanded]:ml-[var(--sidebar-width)]',
@@ -1153,20 +1182,7 @@ function SidebarMenuButton({
   tooltip?: string | React.ComponentProps<typeof TooltipContent>;
 } & VariantProps<typeof sidebarMenuButtonVariants>) {
   const Comp = asChild ? Slot : 'button';
-  const { isMobile, state, setOpenMobile } = useSidebar();
-
-  const handleClick = React.useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      // Call the original onClick handler if provided
-      onClick?.(event);
-
-      // Auto-close mobile sidebar when menu item is clicked
-      if (isMobile) {
-        setOpenMobile(false);
-      }
-    },
-    [onClick, isMobile, setOpenMobile]
-  );
+  const { isMobile, state } = useSidebar();
 
   const button = (
     <Comp
@@ -1175,7 +1191,7 @@ function SidebarMenuButton({
       data-size={size}
       data-active={isActive}
       className={cn(sidebarMenuButtonVariants({ variant, size }), className)}
-      onClick={handleClick}
+      onClick={onClick}
       {...props}
     />
   );

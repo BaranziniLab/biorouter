@@ -11,7 +11,7 @@ import {
 
 /**
  * The transcript's vertical rhythm, as a pure function (spec 3.6, chat-interface
- * B1, B2, B14): 24px between turns, 8px between the blocks of one turn, 4px
+ * B1, B2, B14): 24px between turns, 8px between the blocks of one turn, 2px
  * between consecutive tool rows.
  *
  * It replaces three boxes that each declared part of the gap: a 28px reserved
@@ -25,16 +25,14 @@ export type RowGap = 'first' | 'turn' | 'block' | 'tool' | 'none';
 /**
  * The margin class each gap draws. `none` is a row that renders nothing.
  *
- * The first row also takes 28px of padding at the top of the transcript: room
- * for its floating actions, which rise 26px above a message
- * (`message-meta.css`) and would otherwise be clipped by the scroll area's top
- * edge.
+ * With a hover pointer, `message-meta.css` adds 4px to the first row's
+ * padding and above subsequent user bubbles to clear the floating actions.
  */
 export const ROW_GAP_CLASS: Record<RowGap, string> = {
   first: 'mt-0 pt-7',
   turn: 'mt-6',
   block: 'mt-2',
-  tool: 'mt-1',
+  tool: 'mt-0.5',
   none: 'mt-0',
 };
 
@@ -100,7 +98,7 @@ function isInlineNotification(message: Message): boolean {
  * card and no inline notice. The stream leaves these behind between tool calls
  * (an empty text part the model sent before its next call), and each one sat in
  * the list as a zero-height row with a block's 8px margin, so two tool rows in
- * separate messages stood 16px apart instead of 4px (vision V2-03). Such a row
+ * separate messages stood 16px apart instead of 2px (vision V2-03). Such a row
  * takes no gap and is invisible to its neighbours' rhythm.
  *
  * Mirrors what `BioRouterMessage` and the list's inline-notice branch render.
@@ -123,7 +121,7 @@ function isBlank(message: Message, user: boolean): boolean {
  *
  * A message that draws nothing takes `none` and is skipped as a neighbour: the
  * gap of the next visible block is decided by the last VISIBLE block, so tool
- * rows are 4px apart whether they share a message or not.
+ * rows are 2px apart whether they share a message or not.
  */
 export function messageGaps(messages: Message[], isUser: (message: Message) => boolean): RowGap[] {
   let previous: { role: 'user' | 'assistant'; message: Message } | null = null;
@@ -165,9 +163,9 @@ function floatsActionsIntoRowAbove(message: Message): boolean {
 /**
  * The rows an answer's floating actions reach into, index for index.
  *
- * The cluster rises 26px above an answer (`message-meta.css`). Under a question
+ * The cluster rises 30px above an answer (`message-meta.css`). Under a question
  * that is the 24px turn gap and the bubble's padding, but an answer 8px under a
- * block of its own turn reaches 18px into that block, and the block is usually
+ * block of its own turn reaches 22px into that block, and the block is usually
  * a tool row whose label (a shell command, a query) runs the full column: the
  * cluster covered the label's end and its chevron (vision V2-12, round 3). The
  * list marks that row (`data-actions-below`), and its last tool row ends the

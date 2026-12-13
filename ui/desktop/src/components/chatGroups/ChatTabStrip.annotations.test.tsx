@@ -32,7 +32,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   return render(<ChatTabStrip {...props} />);
@@ -153,7 +152,6 @@ describe('ChatTabStrip — the subagent badge', () => {
       onClose: vi.fn(),
       onReorder: vi.fn(),
       reserveTitlebar: false,
-      isCompactSidebarOverlayOpen: false,
     };
     const view = render(<ChatTabStrip {...initialProps} />);
 
@@ -172,7 +170,7 @@ describe('ChatTabStrip — the subagent badge', () => {
     const running = within(activeTab).getByRole('img', { name: 'Running' });
     expect(running).toBeTruthy();
     expect(running.className).not.toContain('group-hover:hidden');
-    expect(view.getByTestId('chat-tab-close-tab-1').className).toContain('group-hover:opacity-100');
+    expect(view.getByTestId('chat-tab-close-tab-1').className).toContain('br-tab__close');
     expect(badgeIn(view.container, 'tab-1')).not.toBeNull();
   });
 
@@ -187,7 +185,6 @@ describe('ChatTabStrip — the subagent badge', () => {
       onClose: vi.fn(),
       onReorder: vi.fn(),
       reserveTitlebar: false,
-      isCompactSidebarOverlayOpen: false,
     };
     const view = render(<ChatTabStrip {...props} />);
     const before = view.getByTestId('chat-tab-running-tab-1');
@@ -230,7 +227,6 @@ describe('ChatTabStrip: a renamed Crew task stays Crew', () => {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
   };
   const kindOf = (container: HTMLElement) =>
     container

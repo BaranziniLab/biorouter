@@ -38,16 +38,19 @@ afterEach(() => {
 });
 
 describe('the summary rail preference', () => {
-  it('defaults to open', () => {
-    expect(SUMMARY_RAIL_DEFAULT_PREFERENCE).toBe('open');
-    expect(readSummaryRailPreference(memoryStorage())).toBe('open');
-    expect(readSummaryRailPreference(null)).toBe('open');
+  it('defaults to closed', () => {
+    expect(SUMMARY_RAIL_DEFAULT_PREFERENCE).toBe('closed');
+    expect(readSummaryRailPreference(memoryStorage())).toBe('closed');
+    expect(readSummaryRailPreference(null)).toBe('closed');
   });
 
   it('reads an invalid stored value as the default', () => {
+    expect(readSummaryRailPreference(memoryStorage({ [SUMMARY_RAIL_STORAGE_KEY]: 'open' }))).toBe(
+      'open'
+    );
     for (const value of ['', 'OPEN', 'nope', '1']) {
       expect(readSummaryRailPreference(memoryStorage({ [SUMMARY_RAIL_STORAGE_KEY]: value }))).toBe(
-        'open'
+        'closed'
       );
     }
     expect(readSummaryRailPreference(memoryStorage({ [SUMMARY_RAIL_STORAGE_KEY]: 'closed' }))).toBe(
@@ -56,7 +59,7 @@ describe('the summary rail preference', () => {
   });
 
   it('reads a throwing storage as the default and swallows its writes', () => {
-    expect(readSummaryRailPreference(throwing)).toBe('open');
+    expect(readSummaryRailPreference(throwing)).toBe('closed');
     expect(() => writeSummaryRailPreference('closed', throwing)).not.toThrow();
   });
 
@@ -69,32 +72,32 @@ describe('the summary rail preference', () => {
   it('gives two subscribers the same answer after a write, and persists it', () => {
     const first = renderHook(() => useSummaryRailPreference());
     const second = renderHook(() => useSummaryRailPreference());
-    expect(first.result.current[0]).toBe('open');
-    act(() => first.result.current[1]('closed'));
     expect(first.result.current[0]).toBe('closed');
-    expect(second.result.current[0]).toBe('closed');
-    expect(window.localStorage.getItem(SUMMARY_RAIL_STORAGE_KEY)).toBe('closed');
-    act(() => setSummaryRailPreference('open'));
+    act(() => first.result.current[1]('open'));
+    expect(first.result.current[0]).toBe('open');
     expect(second.result.current[0]).toBe('open');
+    expect(window.localStorage.getItem(SUMMARY_RAIL_STORAGE_KEY)).toBe('open');
+    act(() => setSummaryRailPreference('closed'));
+    expect(second.result.current[0]).toBe('closed');
   });
 
   it('follows a change another window made', () => {
     const { result } = renderHook(() => useSummaryRailPreference());
     act(() => {
       window.dispatchEvent(
-        new StorageEvent('storage', { key: SUMMARY_RAIL_STORAGE_KEY, newValue: 'closed' })
+        new StorageEvent('storage', { key: SUMMARY_RAIL_STORAGE_KEY, newValue: 'open' })
       );
     });
-    expect(result.current[0]).toBe('closed');
+    expect(result.current[0]).toBe('open');
     // A cleared store (key null) returns to the default.
     act(() => {
       window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
     });
-    expect(result.current[0]).toBe('open');
+    expect(result.current[0]).toBe('closed');
     // Another key is not ours.
     act(() => {
-      window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'closed' }));
+      window.dispatchEvent(new StorageEvent('storage', { key: 'other', newValue: 'open' }));
     });
-    expect(result.current[0]).toBe('open');
+    expect(result.current[0]).toBe('closed');
   });
 });

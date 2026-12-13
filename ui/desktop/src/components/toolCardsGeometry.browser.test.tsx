@@ -28,8 +28,9 @@ const TOKENS = `:root {
   --text-supporting: 12px;
   --text-supporting--line-height: 16px;
   --radius-inner: 4px;
-  --radius-element: 8px;
-  --radius-container: 12px;
+  --radius-element: 4px;
+  --shape-block: 6px;
+  --radius-container: var(--shape-block);
   --text-muted: #635c54;
   --text-default: #1c1b19;
   --overlay-hover: rgba(0, 0, 0, 0.05);
@@ -111,7 +112,7 @@ describe('the transcript cards in a real layout engine', () => {
     return tab;
   }
 
-  it('draws an action card at radius 12 on the subtle fill with no outline, 16px in, actions at the bottom right', async () => {
+  it('draws an action card at radius 6 on the subtle fill with no outline, 16px in, actions at the bottom right', async () => {
     if (!browser) return;
     const tab = await open(
       `<div class="biorouter-message-content br-action-card br-enter" id="card">` +
@@ -139,7 +140,7 @@ describe('the transcript cards in a real layout engine', () => {
         };
       });
       expect(m.width).toBe(COLUMN);
-      expect(m.radius).toBe('12px');
+      expect(m.radius).toBe('6px');
       // Fills before lines (R-27): the 1px border stays, transparent, so no
       // geometry moves and forced colours still draw it.
       expect(m.border).toBe('1px solid');
@@ -166,8 +167,8 @@ describe('the transcript cards in a real layout engine', () => {
           const style = getComputedStyle(document.getElementById(target)!);
           return [style.backgroundColor, style.borderTopLeftRadius];
         }, id);
-      expect(await ground('inside')).toEqual(['rgb(255, 255, 255)', '8px']);
-      expect(await ground('alone')).toEqual(['rgb(244, 244, 242)', '8px']);
+      expect(await ground('inside')).toEqual(['rgb(255, 255, 255)', '6px']);
+      expect(await ground('alone')).toEqual(['rgb(244, 244, 242)', '6px']);
     } finally {
       await tab.close();
     }
@@ -585,7 +586,7 @@ describe('the transcript cards in a real layout engine', () => {
         };
       });
       expect(m.width).toBe(COLUMN);
-      expect(m.radius).toBe('12px');
+      expect(m.radius).toBe('6px');
       expect(m.border).toBe('1px solid');
       expect(m.borderColor).toBe('rgba(0, 0, 0, 0)');
       expect(m.ground).toBe('rgb(244, 244, 242)');

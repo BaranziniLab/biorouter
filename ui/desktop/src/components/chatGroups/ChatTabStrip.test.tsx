@@ -23,7 +23,6 @@ function renderStrip(over: Partial<ChatTabStripProps> = {}) {
     onClose: vi.fn(),
     onReorder: vi.fn(),
     reserveTitlebar: false,
-    isCompactSidebarOverlayOpen: false,
     ...over,
   };
   const utils = render(<ChatTabStrip {...props} />);
@@ -90,7 +89,7 @@ describe('ChatTabStrip — the .br-tab contract', () => {
       };
       expect(style.WebkitAppRegion).toBeFalsy();
     }
-    const strip = getByTestId('chat-tab-strip').style as CSSStyleDeclaration & {
+    const strip = getByTestId('chat-tab-strip-reserve').style as CSSStyleDeclaration & {
       WebkitAppRegion?: string;
     };
     expect(strip.WebkitAppRegion).toBe('no-drag');
@@ -98,7 +97,7 @@ describe('ChatTabStrip — the .br-tab contract', () => {
 });
 
 describe('ChatTabStrip — the running pulse replaces the close control', () => {
-  it('a running chat shows the coral pulse dot', () => {
+  it('a running chat shows the pulse mark', () => {
     const { container, getByTestId } = renderStrip({ runningSessionIds: ['s1'] });
     expect(getByTestId('chat-tab-running-tab-1')).toBeTruthy();
     expect(container.querySelector('.br-tab__dot')).toBeTruthy();
@@ -119,14 +118,9 @@ describe('ChatTabStrip — the running pulse replaces the close control', () => 
     const dot = getByTestId('chat-tab-running-tab-1');
     const close = getByTestId('chat-tab-close-tab-1');
 
-    // The swap is class-driven (group-hover), which jsdom does not evaluate —
-    // so assert the MECHANISM: the dot is hidden on hover, the x is shown on
-    // hover. Opacity rather than display keeps the Close button in the keyboard
-    // order even before a pointer has visited the tab.
-    expect(dot.className).toContain('group-hover:hidden');
-    expect(close.className).toContain('opacity-0');
-    expect(close.className).toContain('group-hover:opacity-100');
-    expect(close.className).toContain('focus-visible:opacity-100');
+    expect(dot).toHaveClass('br-tab__dot');
+    expect(close).toHaveClass('br-tab__close');
+    expect(close.tabIndex).toBe(0);
     expect(close.className).not.toContain('hidden');
     expect(close.className).not.toContain('invisible');
     expect(dot.parentElement).toBe(close.parentElement);
@@ -174,7 +168,7 @@ describe('ChatTabStrip — interaction', () => {
     const unselectedClose = getByTestId('chat-tab-close-tab-2');
 
     for (const close of [selectedClose, unselectedClose]) {
-      expect(close.className).toContain('focus-visible:opacity-100');
+      expect(close).toHaveClass('br-tab__close');
       expect(close.className).not.toMatch(/(?:^|\s)(?:hidden|invisible)(?:\s|$)/);
       close.focus();
       expect(document.activeElement).toBe(close);
@@ -260,14 +254,14 @@ describe('ChatTabStrip — icons stay on the design.md §3.9 scale', () => {
     }
   });
 
-  it('draws every glyph at stroke 1.5, which is what app-icons guarantees', () => {
+  it('draws every glyph at stroke 1.25, which is what app-icons guarantees', () => {
     // Provenance check: a raw `lucide-react` import would default to stroke 2.
     // Asserting the rendered stroke is what actually catches that swap.
     const { container } = renderStrip({ tabs: [tab()], runningSessionIds: ['s1'] });
     const svgs = [...container.querySelectorAll('svg')];
     expect(svgs.length).toBeGreaterThan(0);
     for (const svg of svgs) {
-      expect(svg.getAttribute('stroke-width')).toBe('1.5');
+      expect(svg.getAttribute('stroke-width')).toBe('1.25');
     }
   });
 });
@@ -283,20 +277,12 @@ describe('ChatTabStrip — icons stay on the design.md §3.9 scale', () => {
  * app and measuring. The rule itself is unit-tested in Layout/yieldLadder.test.ts.
  */
 describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
-  /** Pretend the strip's content is `content` px wide inside a `box` px box. */
-  function stubStripMetrics(content: number, box: number) {
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get');
+  function stubStripMetrics(box: number) {
     const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get');
-    scroll.mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === 'chat-tab-strip' ? content : 0;
-    });
     client.mockImplementation(function (this: HTMLElement) {
-      return this.dataset.testid === 'chat-tab-strip' ? box : 0;
+      return this.dataset.testid === 'chat-tab-strip-reserve' ? box : 0;
     });
-    return () => {
-      scroll.mockRestore();
-      client.mockRestore();
-    };
+    return () => client.mockRestore();
   }
 
   const manyTabs = Array.from({ length: 6 }, (_, i) =>
@@ -304,7 +290,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   );
 
   it('stays away while the tabs fit', () => {
-    const restore = stubStripMetrics(300, 300);
+    const restore = stubStripMetrics(900);
     try {
       const { queryByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       expect(queryByTestId('chat-tab-overflow-trigger')).toBeNull();
@@ -314,7 +300,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   });
 
   it('appears once tabs are scrolled out of sight', () => {
-    const restore = stubStripMetrics(900, 300);
+    const restore = stubStripMetrics(300);
     try {
       const { queryByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       expect(queryByTestId('chat-tab-overflow-trigger')).toBeTruthy();
@@ -326,7 +312,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   it('NEVER WRAPS: the strip stays a single nowrap scroll box even when it overflows', () => {
     // The spec is explicit — a wrapped second row moves every tab under the
     // cursor. The overflow answer must be the menu, never a taller strip.
-    const restore = stubStripMetrics(900, 300);
+    const restore = stubStripMetrics(300);
     try {
       const { getByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       const strip = getByTestId('chat-tab-strip');
@@ -344,7 +330,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
     // The load-bearing structural claim of rung 3: a button inside the scroll box
     // counts toward scrollWidth, so the overflow that summoned it could never
     // clear. Outside, both directions are monotone. See shouldShowTabOverflowMenu.
-    const restore = stubStripMetrics(900, 300);
+    const restore = stubStripMetrics(300);
     try {
       const { getByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       const trigger = getByTestId('chat-tab-overflow-trigger');
@@ -357,7 +343,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   });
 
   it('never offers a menu that could only list the tab you are already on', () => {
-    const restore = stubStripMetrics(900, 20);
+    const restore = stubStripMetrics(20);
     try {
       const { queryByTestId } = renderStrip({ tabs: [tab()], activeTabId: 'tab-1' });
       expect(queryByTestId('chat-tab-overflow-trigger')).toBeNull();
@@ -367,7 +353,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   });
 
   it('reaches a scrolled-out tab: selecting from the menu activates it', () => {
-    const restore = stubStripMetrics(900, 300);
+    const restore = stubStripMetrics(300);
     try {
       const { getByTestId, props } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       fireEvent.pointerDown(getByTestId('chat-tab-overflow-trigger'));
@@ -380,8 +366,8 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
 
   // Vision V1-M2: as the last thing in the scroll content, the "+" was scrolled
   // out under the ▾ once the active tab was revealed at the end of the strip.
-  it('while the tabs fit, "+" follows the last tab inside the strip', () => {
-    const restore = stubStripMetrics(300, 300);
+  it('while the tabs fit, "+" follows the last tab outside the scroll box', () => {
+    const restore = stubStripMetrics(900);
     try {
       const { getByTestId, queryByTestId } = renderStrip({
         tabs: manyTabs,
@@ -389,15 +375,15 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
         endSlot: <button data-testid="new-tab">+</button>,
       });
       const strip = getByTestId('chat-tab-strip');
-      expect(strip.contains(getByTestId('new-tab'))).toBe(true);
-      expect(queryByTestId('chat-tab-strip-end')).toBeNull();
+      expect(strip.contains(getByTestId('new-tab'))).toBe(false);
+      expect(queryByTestId('chat-tab-strip-end')).toContainElement(getByTestId('new-tab'));
     } finally {
       restore();
     }
   });
 
-  it('once the tabs overflow, "+" sits outside the scroll box, before the ▾, with its own no-drag', () => {
-    const restore = stubStripMetrics(900, 300);
+  it('once the tabs overflow, "+" sits outside the scroll box, after the ▾, inside the fixed no-drag area', () => {
+    const restore = stubStripMetrics(300);
     try {
       const { getByTestId, getAllByTestId } = renderStrip({
         tabs: manyTabs,
@@ -410,14 +396,14 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
       const slot = getByTestId('chat-tab-strip-end');
       expect(strip.contains(getByTestId('new-tab'))).toBe(false);
       expect(slot.contains(getByTestId('new-tab'))).toBe(true);
-      // scroll box | + | ▾, all children of the wrap.
+      // scroll box | ▾ | +, all children of the wrap.
       const wrap = getByTestId('chat-tab-strip-reserve');
       const order = Array.from(wrap.children);
       const trigger = getByTestId('chat-tab-overflow-trigger');
-      expect(order.indexOf(strip)).toBeLessThan(order.indexOf(slot));
-      expect(order.indexOf(slot)).toBeLessThan(order.indexOf(trigger));
+      expect(order.indexOf(strip)).toBeLessThan(order.indexOf(trigger));
+      expect(order.indexOf(trigger)).toBeLessThan(order.indexOf(slot));
       expect(
-        (slot.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion
+        (wrap.style as CSSStyleDeclaration & { WebkitAppRegion?: string }).WebkitAppRegion
       ).toBe('no-drag');
     } finally {
       restore();
@@ -425,7 +411,7 @@ describe('ChatTabStrip — rung 3: the ▾ overflow menu', () => {
   });
 
   it('lists every tab, so the menu is the whole strip and not just its tail', () => {
-    const restore = stubStripMetrics(900, 300);
+    const restore = stubStripMetrics(300);
     try {
       const { getByTestId } = renderStrip({ tabs: manyTabs, activeTabId: 'tab-1' });
       fireEvent.pointerDown(getByTestId('chat-tab-overflow-trigger'));
@@ -509,29 +495,11 @@ describe('ChatTabStrip — the titlebar reserve must stay OUTSIDE the drag box (
     expect(wrap.style.paddingLeft).toBe('');
   });
 
-  it('no drag element pads itself by the reserve, in any reserve state', () => {
-    for (const state of [
-      { reserveTitlebar: true, isCompactSidebarOverlayOpen: false },
-      { reserveTitlebar: false, isCompactSidebarOverlayOpen: true },
-      { reserveTitlebar: false, isCompactSidebarOverlayOpen: false },
-    ]) {
-      const { container, unmount } = renderStrip(state);
-      const els = dragEls(container);
-      expect(els.length).toBeGreaterThan(0);
-      for (const el of els) {
-        // `paddingLeft: 0` is fine and deliberate (it cancels .br-tabstrip's
-        // shorthand); anything non-zero would be a reserve inside a drag box.
-        const pad = el.style.paddingLeft;
-        expect(pad === '' || pad === '0' || pad === '0px').toBe(true);
-      }
-      unmount();
+  it.each([true, false])(
+    'keeps the entire band safe for pointer gestures (%s)',
+    (reserveTitlebar) => {
+      const { container } = renderStrip({ reserveTitlebar });
+      expect(dragEls(container)).toHaveLength(0);
     }
-  });
-
-  it('the outermost drag box is the wrap, and it is the one holding the reserve', () => {
-    // If a future change adds a drag rect ABOVE the wrap, it would start at the
-    // row's left edge with no reserve and reintroduce #74 — catch that here.
-    const { container, getByTestId } = renderStrip({ reserveTitlebar: true });
-    expect(dragEls(container)[0]).toBe(getByTestId('chat-tab-strip-reserve'));
-  });
+  );
 });

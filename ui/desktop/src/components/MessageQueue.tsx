@@ -71,7 +71,7 @@ interface MessageQueueProps {
   isPaused?: boolean;
 }
 
-/** A 24px ghost icon button whose name is also its tooltip, unless `tooltip` says more. */
+/** A 28px ghost icon button whose name is also its tooltip, unless `tooltip` says more. */
 function QueueAction({
   label,
   tooltip,
@@ -280,7 +280,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
               onSteerMessage?.(message.id);
             }}
           >
-            <MessageSquarePlus className="size-3.5" aria-hidden />
+            <MessageSquarePlus className="size-4" aria-hidden />
           </QueueAction>
         )}
         {onStopAndSend && (
@@ -293,7 +293,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
               onStopAndSend(message.id);
             }}
           >
-            <ArrowUp className="size-3.5" aria-hidden />
+            <ArrowUp className="size-4" aria-hidden />
           </QueueAction>
         )}
       </>
@@ -324,7 +324,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
                 setIsExpanded(true);
               }}
             >
-              <ChevronDown className="size-3.5" aria-hidden />
+              <ChevronDown className="size-4" aria-hidden />
             </QueueAction>
           </div>
         </div>
@@ -355,7 +355,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
             </Button>
           )}
           <QueueAction label={COPY.collapse} onClick={() => setIsExpanded(false)}>
-            <ChevronUp className="size-3.5" aria-hidden />
+            <ChevronUp className="size-4" aria-hidden />
           </QueueAction>
         </div>
       </div>
@@ -384,7 +384,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
               </span>
               {onReorderMessages && (
                 <span className="br-queue-grip" aria-label={COPY.dragToReorder} role="img">
-                  <GripVertical className="size-3.5" />
+                  <GripVertical className="size-4" />
                 </span>
               )}
             </span>
@@ -466,7 +466,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
             <div className="br-queue-actions">
               {turnActions(message, index === 0)}
               <QueueAction label={COPY.remove} danger onClick={() => onRemoveMessage(message.id)}>
-                <X className="size-3.5" aria-hidden />
+                <X className="size-4" aria-hidden />
               </QueueAction>
             </div>
           </li>

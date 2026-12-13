@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '../../api';
 import { SidebarProvider } from '../ui/sidebar';
-import RecentChats, { scrollRowIntoView } from './RecentChats';
+import RecentChats, { measuredLinePitch, scrollRowIntoView } from './RecentChats';
 import { SIDEBAR_RENDER_WINDOW, type SidebarChatView } from './sidebarChatView';
 
 /**
@@ -65,9 +65,7 @@ function renderList(count: number) {
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={BY_ACTIVITY}
-        onViewChange={vi.fn()}
         homeDir="/Users/x"
       />
     </SidebarProvider>
@@ -94,6 +92,16 @@ describe('the chat list draws the rows near the viewport (V1-R2-2, round 4)', ()
     expect(container.querySelector('.br-chat-row-gap')).toBeNull();
     // Each group says where its rows start, for the line math.
     expect(container.querySelector('section')?.getAttribute('data-rows-line')).toBe('0');
+  });
+
+  it('skips a shorter paging line when measuring virtual rows at larger text sizes', () => {
+    const container = document.createElement('div');
+    container.innerHTML =
+      '<section data-rows-line="0"><ul style="row-gap: 2.3px"><li data-row-item data-page></li><li data-row-item></li></ul></section>';
+    const [more, row] = container.querySelectorAll('li');
+    more.getBoundingClientRect = () => ({ height: 32.2 }) as DOMRect;
+    row.getBoundingClientRect = () => ({ height: 36.8 }) as DOMRect;
+    expect(measuredLinePitch(container)).toBeCloseTo(39.1);
   });
 
   it('shows a row’s header only when the row is its group’s first line, not its first drawn row', () => {

@@ -4,7 +4,7 @@
  * D-32 ladder: shrink, then scroll, then the ▾).
  *
  * The strip is `overflow-x: auto`, but every scroll was pulled back to the offset that shows the
- * active tab within a frame or two. The strip's own scroll re-renders it (the edge fade's flags
+ * active tab within a frame or two. The strip's own scroll re-renders it (the scrolled-edge flags
  * flip in `useTabStripScrolledEdges`), and `ChatTabStrip` revealed the active tab on EVERY render,
  * so the reveal undid the scroll that caused the render: 10 tabs read back scrollLeft 451 50 ms
  * after being set to 0, and a strip 34px too wide shook between its two ends for as long as the
@@ -12,138 +12,12 @@
  * real strip is bundled with esbuild, `styles/main.css` is compiled by Tailwind with the classes
  * the bundle uses (plus `chat-tabs.css`, which the strip imports), and Chromium scrolls it.
  */
-import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
-import { chromium, type Browser, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-
-const here = dirname(fileURLToPath(import.meta.url));
-const STYLES = resolve(here, '../../styles');
-const requireFromDesktop = createRequire(resolve(here, '../../../package.json'));
-
-/**
- * The strip as ChatGroupsShell mounts it, bare (it is pure props): `window.__TABS` tabs, the last
- * one active, in a band `window.__WIDTH` wide. `__select` makes another tab active and
- * `__rerender` re-renders the parent without moving any tab (a running dot comes and goes), the
- * way a streaming reply re-renders the shell.
- */
-const ENTRY = `
-import * as React from 'react';
-import { createRoot } from 'react-dom/client';
-import { ChatTabStrip } from './ChatTabStrip';
-
-const w = window as unknown as Record<string, unknown>;
-const count = (w.__TABS as number) ?? 10;
-const tabs = Array.from({ length: count }, (_, i) => ({
-  tabId: 'tab-' + i,
-  sessionId: 's' + i,
-  title: 'A fairly long chat title ' + i,
-  userSetName: false,
-}));
-
-function Harness() {
-  const [active, setActive] = React.useState(tabs[count - 1].tabId);
-  const [tick, setTick] = React.useState(0);
-  w.__select = setActive;
-  w.__rerender = () => setTick((t) => t + 1);
-  return (
-    <div id="band" style={{ display: 'flex', height: 44, width: 'var(--band-width)' }}>
-      <ChatTabStrip
-        tabs={tabs}
-        activeTabId={active}
-        runningSessionIds={tick % 2 === 1 ? ['s0'] : []}
-        onSelect={setActive}
-        onClose={() => {}}
-        onReorder={() => {}}
-        reserveTitlebar={false}
-        isCompactSidebarOverlayOpen={false}
-      />
-    </div>
-  );
-}
-
-createRoot(document.getElementById('root')!).render(<Harness />);
-`;
-
-const launchChromium = async (): Promise<Browser | null> => {
-  for (const options of [{}, { channel: 'chromium' }, { channel: 'chrome' }] as const) {
-    try {
-      return await chromium.launch(options);
-    } catch {
-      // try the next build
-    }
-  }
-  return null;
-};
-
-const STRIP = '[role="tablist"]';
+import type { Page } from 'playwright';
+import { describe, expect, it } from 'vitest';
+import { STRIP, installStripBrowser } from './tabStrip.browser.fixture';
 
 describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1)', () => {
-  let browser: Browser | null = null;
-  let script = '';
-  let css = '';
-
-  beforeAll(async () => {
-    browser = await launchChromium();
-    if (!browser) {
-      console.warn('No Chromium found: skipping the tab strip scroll tests.');
-      return;
-    }
-    const bundle = await build({
-      stdin: { contents: ENTRY, loader: 'tsx', resolveDir: here, sourcefile: 'entry.tsx' },
-      bundle: true,
-      write: false,
-      format: 'iife',
-      jsx: 'automatic',
-      platform: 'browser',
-      define: { 'process.env.NODE_ENV': '"production"' },
-      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
-      logLevel: 'silent',
-    });
-    script = bundle.outputFiles[0].text;
-    const { compile } = await import(requireFromDesktop.resolve('@tailwindcss/node'));
-    const { Scanner } = requireFromDesktop('@tailwindcss/oxide');
-    const compiler = await compile(readFileSync(resolve(STYLES, 'main.css'), 'utf8'), {
-      base: STYLES,
-      onDependency() {},
-    });
-    css =
-      compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])) +
-      '\n' +
-      readFileSync(resolve(here, 'chat-tabs.css'), 'utf8');
-  }, 180_000);
-
-  afterAll(async () => {
-    await browser?.close();
-  }, 120_000);
-
-  async function open(tabs: number, width: number): Promise<Page> {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 300 } });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.setContent(
-      `<!doctype html><html><head><style>${css}</style>` +
-        `<style>:root { --band-width: ${width}px; }</style></head>` +
-        `<body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
-    );
-    await page.addScriptTag({ content: `window.__TABS = ${tabs};` });
-    await page.addScriptTag({ content: script });
-    await page.waitForSelector(`${STRIP} [data-tab-id]`);
-    await settle(page);
-    return page;
-  }
-
-  /** Two frames and a pause: whatever a render or a scroll schedules has run. */
-  const settle = (page: Page, ms = 150) =>
-    page.evaluate(
-      (wait) =>
-        new Promise<void>((done) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, wait)))
-        ),
-      ms
-    );
+  const { open, available, settle } = installStripBrowser();
 
   const geometry = (page: Page) =>
     page.evaluate((s) => {
@@ -186,103 +60,91 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
       ([s, id]) => {
         const strip = document.querySelector<HTMLElement>(s)!.getBoundingClientRect();
         const tab = document.querySelector(`[data-tab-id="${id}"]`)!.getBoundingClientRect();
-        return tab.left >= strip.left - 0.5 && tab.right <= strip.right + 0.5;
+        return tab.left >= strip.left + 7.5 && tab.right <= strip.right + 0.5;
       },
       [STRIP, tabId] as const
     );
 
-  /** Where a tab sits against the strip's box, and the fade the strip declares and wears. */
-  const placement = (page: Page, tabId: string) =>
-    page.evaluate(
-      ([s, id]) => {
-        const el = document.querySelector<HTMLElement>(s)!;
-        const strip = el.getBoundingClientRect();
-        const tab = document.querySelector(`[data-tab-id="${id}"]`)!.getBoundingClientRect();
-        return {
-          fade: parseFloat(getComputedStyle(el).getPropertyValue('--tab-edge-fade')),
-          start: el.hasAttribute('data-scrolled-start'),
-          end: el.hasAttribute('data-scrolled-end'),
-          fromStart: tab.left - strip.left,
-          toEnd: strip.right - tab.right,
-        };
-      },
-      [STRIP, tabId] as const
-    );
+  /** Ignore the clipped leading 8px when counting visible tabs. Probe the
+   * inset itself to catch a hit target leaking in from the previous tab. */
+  const visible = (page: Page) =>
+    page.locator(STRIP).evaluate((el) => {
+      const { left, right, top } = el.getBoundingClientRect();
+      const tabs = Array.from(el.querySelectorAll<HTMLElement>('[data-tab-id]'));
+      const boxes = tabs
+        .map((tab) => ({ id: tab.dataset.tabId, box: tab.getBoundingClientRect() }))
+        .filter(({ box }) => box.right > left + 8 && box.left < right);
+      return {
+        ids: boxes.map(({ id }) => id),
+        leftGap: boxes[0].box.left - left,
+        rightGap: right - boxes[boxes.length - 1].box.right,
+        clippedHit: Boolean(
+          document.elementFromPoint(left + 1, top + 20)?.closest('[data-tab-id]')
+        ),
+        mask: getComputedStyle(el).maskImage,
+        snap: getComputedStyle(el).scrollSnapType,
+        padding: getComputedStyle(el).scrollPaddingInlineStart,
+      };
+    });
 
-  /** The tab an edge of the strip cuts through as it sits now, and the middle of its visible part. */
-  const cutBy = (page: Page, edge: 'start' | 'end') =>
-    page.evaluate(
-      ([s, side]) => {
-        const strip = document.querySelector<HTMLElement>(s)!.getBoundingClientRect();
-        const line = side === 'end' ? strip.right : strip.left;
-        for (const el of document.querySelectorAll<HTMLElement>(`${s} [data-tab-id]`)) {
-          const tab = el.getBoundingClientRect();
-          if (tab.left < line - 4 && tab.right > line + 4) {
-            const from = Math.max(tab.left, strip.left);
-            const to = Math.min(tab.right, strip.right);
-            return { id: el.dataset.tabId!, x: (from + to) / 2, y: tab.top + tab.height / 2 };
-          }
-        }
-        return null;
-      },
-      [STRIP, edge] as const
-    );
-
-  // Vision V2-R4-4: selecting a tab the strip's end cut through revealed it to 8px from the end,
-  // inside the 32px end fade, so its last 24px, the close slot and the end of its accent strip
-  // were faded out (1100x760, 15 tabs).
-  it('a tab selected where an end cuts it is revealed clear of that end fade', async (ctx) => {
-    if (!browser) return ctx.skip();
+  it('reveals a whole tab at either edge on keyboard navigation, with no clipped neighbor', async (ctx) => {
+    if (!available()) return ctx.skip();
     const page = await open(15, 830);
     try {
-      await page.evaluate((s) => (document.querySelector<HTMLElement>(s)!.scrollLeft = 0), STRIP);
-      await settle(page);
-      const cut = await cutBy(page, 'end');
-      expect(cut, 'the strip end cuts through a tab').not.toBeNull();
-      await page.mouse.click(cut!.x, cut!.y);
-      await settle(page);
-      const shown = await placement(page, cut!.id);
-      expect(shown.fade, 'the strip fades its ends over 32px').toBe(32);
-      expect(shown.end, 'tabs remain past the end, so the end still fades').toBe(true);
-      expect(shown.toEnd, 'the tab ends at the fade, not inside it').toBeGreaterThanOrEqual(31.5);
-      expect(shown.toEnd, 'and no further than it needs to').toBeLessThanOrEqual(32.5);
-      expect(shown.fromStart, 'its start is clear of the start fade').toBeGreaterThanOrEqual(31.5);
+      const check = async (first: number) => {
+        expect(await visible(page)).toEqual({
+          ids: Array.from({ length: 5 }, (_, i) => 'tab-' + (first + i)),
+          leftGap: 8,
+          rightGap: 0,
+          clippedHit: false,
+          mask: 'none',
+          snap: 'x mandatory',
+          padding: '8px',
+        });
+      };
+      await check(10);
+      for (const [index, key, first, selected] of [
+        [10, 'ArrowLeft', 9, 9],
+        [13, 'ArrowRight', 10, 14],
+      ] as const) {
+        const tab = page.locator(`[data-tab-id="tab-${index}"] [role=tab]`);
+        await tab.click();
+        await tab.press(key);
+        await settle(page);
+        await check(first);
+        expect(await page.locator('[role=tab][aria-selected=true]:focus').count()).toBe(1);
+        expect(
+          await page.locator('[data-active=true][data-tab-id]').getAttribute('data-tab-id')
+        ).toBe('tab-' + selected);
+      }
     } finally {
       await page.close();
     }
   });
 
-  it('a tab selected where the start cuts it is revealed clear of the start fade', async (ctx) => {
-    if (!browser) return ctx.skip();
+  it('keeps the first visible index when the pitch changes and the active tab still fits', async (ctx) => {
+    if (!available()) return ctx.skip();
     const page = await open(15, 830);
     try {
-      // Opened at the end (the last tab is active); scroll back until the start cuts a tab.
-      await page.evaluate(
-        (s) => (document.querySelector<HTMLElement>(s)!.scrollLeft -= 300),
-        STRIP
+      await page.locator(STRIP).evaluate((el) => {
+        el.scrollLeft = 4 * 150 + 22;
+      });
+      await settle(page);
+      expect((await geometry(page)).scrollLeft).toBe(4 * 150);
+      await page.locator('[data-tab-id="tab-6"] [role=tab]').click();
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty('--band-width', '860px')
       );
       await settle(page);
-      const cut = await cutBy(page, 'start');
-      expect(cut, 'the strip start cuts through a tab').not.toBeNull();
-      await page.evaluate(
-        (id) => (window as unknown as { __select: (id: string) => void }).__select(id),
-        cut!.id
-      );
-      await settle(page);
-      const shown = await placement(page, cut!.id);
-      expect(shown.start).toBe(true);
-      expect(shown.fromStart, 'the tab starts at the fade, not inside it').toBeGreaterThanOrEqual(
-        31.5
-      );
-      expect(shown.fromStart).toBeLessThanOrEqual(32.5);
-      expect(shown.toEnd, 'its end is clear of the end fade').toBeGreaterThanOrEqual(31.5);
+      expect((await geometry(page)).scrollLeft).toBe(4 * 156);
+      expect((await visible(page)).ids).toEqual(['tab-4', 'tab-5', 'tab-6', 'tab-7', 'tab-8']);
     } finally {
       await page.close();
     }
   });
 
-  it('the last tab is revealed at the end, where the strip stops fading', async (ctx) => {
-    if (!browser) return ctx.skip();
+  it('the last selected tab ends flush with the scroll box', async (ctx) => {
+    if (!available()) return ctx.skip();
     const page = await open(15, 830);
     try {
       await page.evaluate((s) => (document.querySelector<HTMLElement>(s)!.scrollLeft = 0), STRIP);
@@ -297,16 +159,16 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
       await settle(page);
       const { scrollLeft, overflow } = await geometry(page);
       expect(scrollLeft).toBe(overflow);
-      const shown = await placement(page, 'tab-14');
-      expect(shown.end, 'nothing past the end, so it does not fade').toBe(false);
-      expect(shown.toEnd).toBeGreaterThanOrEqual(-0.5);
+      expect((await visible(page)).rightGap).toBe(0);
+      expect((await geometry(page)).end).toBe(false);
+      expect(await inView(page, 'tab-14')).toBe(true);
     } finally {
       await page.close();
     }
   });
 
   it('reveals the active tab on open, then holds a scroll set on the strip', async (ctx) => {
-    if (!browser) return ctx.skip();
+    if (!available()) return ctx.skip();
     const page = await open(10, 1100);
     try {
       const opened = await geometry(page);
@@ -329,7 +191,7 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
   });
 
   it('scrolls with the wheel and stays put', async (ctx) => {
-    if (!browser) return ctx.skip();
+    if (!available()) return ctx.skip();
     const page = await open(10, 1100);
     try {
       const box = (await page.locator(STRIP).boundingBox())!;
@@ -343,6 +205,7 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
       const scrolled = (await geometry(page)).scrollLeft;
       expect(scrolled, 'six ticks of -60px moved the strip left').toBeLessThan(before - 200);
       const { frames } = await sample(page, 400);
+      expect(await visible(page)).toMatchObject({ leftGap: 8, rightGap: 0, clippedHit: false });
       expect(new Set(frames), 'and it stays where the wheel left it').toEqual(new Set([scrolled]));
     } finally {
       await page.close();
@@ -350,25 +213,23 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
   });
 
   it('does not shake when the overflow is small', async (ctx) => {
-    if (!browser) return ctx.skip();
+    if (!available()) return ctx.skip();
     const page = await open(7, 700);
     try {
-      // Widen the band until the strip overflows by 34px, as measured in the running app. Every
-      // tab is at its floor while the strip overflows, so the overflow falls 1:1 with the width.
-      const { overflow } = await geometry(page);
-      expect(overflow, '7 tabs overflow a 700px band').toBeGreaterThan(34);
-      await page.addStyleTag({
-        content: `:root { --band-width: ${700 + overflow - 34}px !important; }`,
-      });
+      // One pixel short of fitting seven tabs. The last page now differs
+      // from the first by exactly one tab plus the 4px gap.
+      await page.evaluate(() =>
+        document.documentElement.style.setProperty('--band-width', '1027px')
+      );
       await settle(page);
       const small = await geometry(page);
-      expect(Math.abs(small.overflow - 34)).toBeLessThanOrEqual(1);
+      expect(small.overflow).toBe(157);
       expect(small.scrollLeft, 'the active tab is revealed after the resize').toBe(small.overflow);
 
       const box = (await page.locator(STRIP).boundingBox())!;
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       for (let i = 0; i < 3; i += 1) {
-        await page.mouse.wheel(-40, 0);
+        await page.mouse.wheel(-85, 0);
         await page.waitForTimeout(120);
       }
       await settle(page, 300);
@@ -381,7 +242,7 @@ describe('a chat tab strip that overflows scrolls, and the scroll holds (V1-R5-1
   });
 
   it('a parent re-render keeps the scroll; selecting a hidden tab still reveals it', async (ctx) => {
-    if (!browser) return ctx.skip();
+    if (!available()) return ctx.skip();
     const page = await open(10, 1100);
     try {
       await page.evaluate((s) => (document.querySelector<HTMLElement>(s)!.scrollLeft = 0), STRIP);

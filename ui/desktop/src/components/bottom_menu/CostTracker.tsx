@@ -340,6 +340,7 @@ function CostFigure({
         card={card}
         cardId={cardId}
         data-testid={summary ? 'chat-cost' : 'chat-usage'}
+        data-card="cost"
         data-limit-state={limit}
         aria-label={costTriggerLabel(summary, limit)}
       >
