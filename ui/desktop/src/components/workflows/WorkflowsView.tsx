@@ -123,7 +123,7 @@ export default function WorkflowsView() {
   useEffect(() => {
     void loadSavedWorkflows();
     return () => {
-      loadGeneration.current++;
+      loadGeneration.current += 1;
     };
   }, []);
 

@@ -54,12 +54,12 @@ function useModeSettings() {
   const { read, upsert } = useConfig();
 
   const handleModeChange = async (newMode: string) => {
-    currentRead.current++;
+    currentRead.current += 1;
     setSavingMode(true);
     setModeError(undefined);
     try {
       await upsert(APPROVAL_MODE_KEY, newMode, false);
-      currentRead.current++;
+      currentRead.current += 1;
       setCurrentMode(newMode);
     } catch (error) {
       setModeError(error instanceof Error ? error.message : 'Could not save the approval mode.');
@@ -124,7 +124,7 @@ function useModeSettings() {
   useEffect(() => {
     void fetchCurrentMode();
     return () => {
-      currentRead.current++;
+      currentRead.current += 1;
     };
   }, [fetchCurrentMode, modeRevision]);
 
