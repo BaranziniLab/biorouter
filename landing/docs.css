@@ -231,6 +231,14 @@ html:not(.js) .docs-search, html:not(.js) .docs-toc { display: none; }
 .doc-page .tl-cmd--block > .copy-btn { margin-top: -1px; }
 
 @media (min-width: 641px) {
+  /* The same command can be a few pixels wider with a different font rasterizer.
+     Give Copy its own line before making an otherwise fitting command scroll. */
+  .doc-page .tl-cmd.tl-cmd--block {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .doc-page .tl-cmd--block > pre { flex-basis: max-content; max-width: 100%; }
+  .doc-page .tl-cmd--block > .copy-btn { margin-left: auto; }
   .doc-page .tl-cmd.tl-cmd--block.tl-cmd--corner {
     position: relative; display: block;
   }

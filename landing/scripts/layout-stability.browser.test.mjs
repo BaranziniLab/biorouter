@@ -802,6 +802,22 @@ if (!existsSync(PLAYWRIGHT)) {
     await page.waitForFunction(() => !document.querySelector('#doc-getstarted [data-tl-scroll]'));
     assert.equal(await command.getAttribute('tabindex'), null);
     assert.equal(await command.getAttribute('role'), null);
+
+    // The longest line is within one pixel of the available space on macOS.
+    // A slightly wider monospace advance must still leave the whole command visible.
+    await page.addStyleTag({ content: '#doc-getstarted .tl-cmd pre code { letter-spacing: .5px; }' });
+    const fit = await command.evaluate(async pre => {
+      await document.fonts.ready;
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const button = pre.parentElement.querySelector('.copy-btn').getBoundingClientRect();
+      const area = pre.getBoundingClientRect();
+      return {
+        overflow: Math.max(0, pre.scrollWidth - pre.clientWidth),
+        overlap: button.top < area.bottom && button.left < area.right,
+        reachable: pre.hasAttribute('tabindex'),
+      };
+    });
+    assert.deepEqual(fit, { overflow: 0, overlap: false, reachable: false });
   });
 
   // download.html hides the installer offer until download.js has picked one. download.js has
