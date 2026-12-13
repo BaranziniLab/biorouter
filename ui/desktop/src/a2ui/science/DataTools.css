@@ -128,7 +128,7 @@
 }
 
 .br-data-tools__field code,
-.br-data-tools__range {
+.br-data-tools__hint {
   display: block;
   color: var(--text-muted);
   font-size: var(--text-supporting);

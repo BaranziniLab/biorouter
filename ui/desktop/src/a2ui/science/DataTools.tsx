@@ -438,6 +438,7 @@ function ParameterEditor({
   const id = useId();
   const [values, setValues] = useState(() => fields.map(({ value }) => String(value ?? '')));
   const [review, setReview] = useState(false);
+  const labels = fields.map(({ label }) => label.trim().toLowerCase());
   const errors = fields.map((field, i) => fieldError(field, values[i]));
   const parameters = Object.fromEntries(
     fields.flatMap((field, i) => {
@@ -463,12 +464,17 @@ function ParameterEditor({
     <div className="br-data-tools" role="group" aria-label="Parameters">
       {request && (
         <p>
-          Suggested request <bdi>{request}</bdi>
+          <span className="br-data-tools__hint">Suggested request</span>
+          <bdi>{request}</bdi>
         </p>
       )}
       {fields.map((field, i) => {
         const key = `${id}-${i}`;
         const error = review && errors[i];
+        const showName =
+          labels[i] !== field.name.toLowerCase() ||
+          labels.indexOf(labels[i]) !== labels.lastIndexOf(labels[i]);
+        const hasRange = field.min !== undefined || field.max !== undefined;
         const options = field.type === 'boolean' ? ['true', 'false'] : field.options;
         const props = {
           id: key,
@@ -477,7 +483,10 @@ function ParameterEditor({
           autoComplete: 'off',
           'aria-invalid': !!error,
           'aria-required': !!field.required,
-          'aria-describedby': error ? key + '-error' : undefined,
+          'aria-describedby':
+            [showName && key + '-name', hasRange && key + '-range', error && key + '-error']
+              .filter(Boolean)
+              .join(' ') || undefined,
           onChange: (
             e: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>
           ) => {
@@ -493,11 +502,14 @@ function ParameterEditor({
                 <bdi>{field.label}</bdi>
                 {field.required && ' *'}
               </label>
-              {field.label !== field.name && <code>{field.name}</code>}
-              {(field.min !== undefined || field.max !== undefined) && (
-                <span className="br-data-tools__range">
-                  {field.min !== undefined && `Min ${field.min} `}
-                  {field.max !== undefined && `Max ${field.max}`}
+              {showName && <code id={key + '-name'}>{field.name}</code>}
+              {hasRange && (
+                <span className="br-data-tools__hint" id={key + '-range'}>
+                  {field.min !== undefined && field.max !== undefined
+                    ? `${field.min} to ${field.max}`
+                    : field.min !== undefined
+                      ? `Minimum ${field.min}`
+                      : `Maximum ${field.max}`}
                 </span>
               )}
             </div>

@@ -210,6 +210,18 @@ describe('DataFrameViewer', () => {
 });
 
 describe('ParameterForm', () => {
+  it('explains bounds once and preserves field names that distinguish similar labels', () => {
+    const { rerender } = render(<ParameterForm component={form} ask={vi.fn()} readOnly={false} />);
+    expect(screen.queryByText('limit')).toBeNull();
+    expect(screen.getByRole('textbox', { name: /Limit/ })).toHaveAccessibleDescription('-1 to 10');
+    expect(screen.getByRole('combobox', { name: 'Grouping' })).toHaveAccessibleDescription('group');
+    const fields = ['rate', 'Rate'].map((name) => ({ name, label: 'Rate', type: 'number' }));
+    rerender(<ParameterForm component={{ ...form, fields }} ask={vi.fn()} readOnly={false} />);
+    const rates = screen.getAllByRole('textbox', { name: 'Rate' });
+    expect(rates[0]).toHaveAccessibleDescription('rate');
+    expect(rates[1]).toHaveAccessibleDescription('Rate');
+  });
+
   it('validates edits, preserves false and zero, and requires the explicit draft button', async () => {
     const ask = vi.fn();
     const user = userEvent.setup();
