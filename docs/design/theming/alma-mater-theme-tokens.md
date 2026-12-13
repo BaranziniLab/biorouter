@@ -1,55 +1,85 @@
 # Alma Mater theme tokens
 
-> **What this is.** The colour-token reference for Alma Mater, BioRouter's UCSF-brand theme
-> family: the UCSF palette it draws from, the accent decision, a complete token-by-token light
-> and dark mapping, and the verified WCAG contrast ratios behind every value.
-> **Status:** Current. Approved with the UCSF Teal accent, implemented, and reconciled against
-> the shipped code on 2026-07-18 (light-theme revision the same day; originally implemented
-> 2026-07-10). **Revised 2026-08-08: the neutrals are no longer Alma Mater's own** — see the
-> banner below. §9 records what was actually built. **Revised 2026-10-10: nav icons wear the
-> label ink**; teal stays on the active rail, the lock badge and the other accent roles (redesign
-> principle 7, vision finding V1-M3). **Revised 2026-10-11:** that ink is the resting one,
-> `--sidebar-icon` = `--text-muted` (`#506380` light), so icons match their muted labels (V1-R2-5).
-> **Audience:** developers adding a component that reads colour tokens, and anyone proposing a
-> new theme family.
+> **What this is.** The current palette, typography and contrast decisions for Biorouter's UCSF-inspired theme.
+> **Status:** Current for the December 2026 redesign. The numbered sections below the current reference preserve the earlier design record.
+> **Audience:** Developers working on appearance, controls, previews, graphs and window backgrounds.
 
-> ## ⚠ Neutrals are shared infrastructure (2026-08-08)
->
-> Alma Mater used to carry its own **cool blue-grey** neutral ramp (`#F2F3F4` / `#E1E3E5` /
-> `#D1D3D3`) and a navy dark mode all the way down to the page ground. It no longer does. Every
-> background, grey, border, focus surface, elevation and scrim is now **one shared set**,
-> byte-identical across Parchment, Alma Mater and Roche Limit in both modes, taken from Roche
-> Limit's warm-neutral values.
->
-> **What the family still owns is what makes it Alma Mater: UCSF Navy as the ink, UCSF Teal as
-> the accent, and the UCSF status hues.** The rule and its reasoning are in
-> [Theme system architecture §8](theme-system-architecture.md#8--shared-neutrals--one-scaffolding-three-inks).
->
-> Every table below has been updated to the shipped values. Where a passage argues *for* a cool
-> neutral bias, it is preserved as the record of the original design and marked — it is no longer
-> what runs. **Do not reintroduce a per-family grey**; if navy ink fails on a shared ground, retune
-> the ink.
+Select **Alma Mater** in Appearance. The palette follows the existing light, dark or system choice. The family draws on UCSF colors and type. The mark remains Biorouter's.
 
-Sections are numbered and cited by number from the other theme documents, so the numbering is a
-stable reference scheme rather than decoration.
+## Current reference
 
-**Owner:** Baranzini Lab, UCSF.
-**Companion mockups:** [`alma-mater-light-theme-studio.html`](alma-mater-light-theme-studio.html) (the 2026-07-18 revision — live contrast validation + exportable setup) · [`alma-mater-theme-studio.html`](alma-mater-theme-studio.html) — renders this palette on real BioRouter chrome, in **light + dark**, with a live accent picker that was used to compare the "elegant twist" options before the build. Both are kept as the decision record; the shipped values are in the theme file, not in them.
+Edit [the family definition](../../../ui/desktop/themes/alma-mater.theme.mjs) and run `npm run themes` in `ui/desktop`. Keep the generated portions of `src/styles/main.css`, `src/styles/themes.generated.ts` and `index.html` together. [The family stylesheet](../../../ui/desktop/src/styles/alma-mater.css) handles type, rail inversion and component states. Use [the architecture guide](theme-system-architecture.md) for the generation contract. This reference takes precedence over the archived tables and interactive studios.
 
-> This document names the palette, maps every token, and proves the contrast.
-> It was written as the pre-build spec and has since been **reconciled against the
-> shipped code** — every value below was re-read from the source of truth and every
-> ratio recomputed from the hex. The theme-family toggle it proposed is built and
-> wired into Appearance settings; see **§9 · as built**.
->
-> **Where the theme actually lives now:** one file — [`ui/desktop/themes/alma-mater.theme.mjs`](../../../ui/desktop/themes/alma-mater.theme.mjs).
-> The CSS token blocks, the syntax and terminal palettes, the picker entry and the
-> boot-splash CSS are all *generated* from it by `npm run themes`, into
-> marker-delimited regions of `main.css`, `themes.generated.ts` and `index.html`.
-> Do not hand-edit those regions. The re-architecture is described in
-> [`theme-system-architecture.md`](theme-system-architecture.md).
+| Role | Light | Dark |
+|---|---|---|
+| Window and conversations | `#f2f3f4` | `#0a1327` |
+| Panel and paper | `#ffffff` | `#052049` |
+| Fill, hover | `#f2f3f4`, `#e6e9ed` | `#0d2954`, `#16325e` |
+| Text, focus border and current item indicator | `#052049` | `#f2f3f4` |
+| Secondary text and sidebar icons | `#506380` | `#b4b9bf` |
+| Action, hover | `#006be9`, `#0f388a` | `#5dafdb`, `#a2d1ea` |
+| Action label | `#ffffff` | `#052049` |
+| Link | `#08608e` | `#b8e6fa` with full underline |
+| Selection at 18% | `#16a0ac` | `#5dbfc5` |
+| Composer edge | `#6e7787` | `#8a93a6` |
 
----
+In light mode only the rail card is navy by default. The comparison harness sets
+`data-ucsf-rail` on the document root. `card` preserves this default, `light`
+uses a white card and `navy` extends the navy treatment to the frame and
+conversations column, with a light hover label. Dark mode always uses navy cards,
+a one-pixel inset edge and a darker frame. Other families ignore this attribute.
+
+Use Helvetica Neue with system fallbacks for the interface and reading text.
+The Home and empty-chat greeting alone uses EB Garamond 500 at 34/40. Markdown
+headings use the system sans bold face. The seven local WOFF2 subsets come from
+`@fontsource/eb-garamond@5.3.1`, weight 500 normal. The [OFL license](../../../ui/desktop/public/fonts/licenses/eb-garamond/OFL.txt)
+ships with the app. No external font request is needed.
+
+### Differences from the approved v16 colors
+
+The adjustments below keep the existing contrast and color-distance thresholds.
+Ratios use sRGB relative luminance. The badge uses 16% of the action color and
+the critical button uses 14% of its own fill. Ordinary danger text stays in ink.
+
+| Token and mode | v16 | Delivered | Reason |
+|---|---|---|---|
+| Light subtle border | `#e1e3e5` | `#d9dade` | 1.26 against the light frame, above 1.25 |
+| Light strong border | `#d1d3d3` | `#ced0d0` | 1.11 against the revised subtle border, above 1.10 |
+| Light focus fill | `#e1e3e5` | `#dcdee0` | 1.11 against medium, above 1.10 |
+| Dark focus fill | `#1a3763` | `#1c3965` | 1.103 against medium, above 1.10 |
+| Light accent text | `#086290` | `#08608e` | 4.55 on a 16% badge over medium |
+| Dark success text | `#80c033` | `#84c534` | 4.55 on its 22% wash over muted |
+
+Avatar initials retain their foregrounds and the same stable account mapping.
+These fill changes keep the eight tiles at least 8 apart in CIEDE2000 color
+difference and each tile at least 1.10 from its page grounds. Initials retain a
+4.5 minimum against their tile. The username remains the identity cue.
+
+| Slot | Light, v16 → delivered | Dark, v16 → delivered |
+|---|---|---|
+| 1 | `#e6e9ed` → `#e8e7ec` | `#16325e` → `#1f2f5d` |
+| 2 | Unchanged | Unchanged |
+| 3 | `#e2f4fc` → `#d6eaf9` | `#0f388a` → `#103691` |
+| 4 | `#a2d1ea` → `#9dcce7` | Unchanged |
+| 5 | `#e8f6f7` → `#deebe8` | Unchanged |
+| 6 | `#a3dade` → `#9adee1` | Unchanged |
+| 7 | `#b8e6fa` → `#b8ecff` | `#263e61` → `#22405d` |
+| 8 | `#b4e2e8` → `#b7d5d8` | Unchanged |
+
+### Verification
+
+Run `npm run check:themes`, `npm run check:contrast` and `npm run test:run`
+in `ui/desktop`. Include Chromium for the rail and theme-switch cases. Check
+the preview, terminal, knowledge graph, native resize backdrop and boot screen
+when switching families without changing mode. The generated graph palette
+resolves credibility colors on the family's actual muted ground. Standalone
+figures can carry a separate palette. The app preserves their content and labels.
+
+## Earlier design record
+
+The following numbered sections describe the July to November 2026 implementation.
+They retain the original links, palette comparisons and historical measurements.
+Use the current reference above for new changes.
 
 ## 1 · The theme families
 

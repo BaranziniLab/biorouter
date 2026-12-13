@@ -1,21 +1,12 @@
 # The settings visual vocabulary
 
-> **What this is.** The thirteen rules that govern how the desktop Settings view (Models, Chat, App) — and, since 2026-09-07, the chat-history surfaces (`components/sessions/`), the Scheduler (`components/schedule/`) and the four component views Workflows / Extensions / Skills / Applications — are built, and the primitives they lean on — a living reference for anyone adding or changing a control there.
+> **What this is.** Rules for the Settings page and for controls shared with History, Scheduler, application and library views.
 > **Status:** Current.
 > **Audience:** contributors working on the desktop renderer.
 
-Settings is a column of labelled rows. Almost everything in it is a section header over a
-list of flat rows, a row with one control on its trailing edge, or an in-place note. Since the
-Codex simplicity redesign (2026-10-09, `docs/design/codex-simplicity-redesign/`) a row
-carries no paragraph: its explanation is an InfoTip. Every rule below exists because a call site painted one of
-those four things itself instead of reaching for the shared one, and the drift became
-visible the moment two of them sat on screen together.
+[Settings](v16-design.md#settings-and-models) is a single scrolling column. Use **Appearance**, **Chats** and **Privacy** for everyday choices. Desktop adds **On this Mac** or **On this computer**. **Show** beside **Advanced** reveals the rest, including **New chats start with**. **Reset** stays outside it. The installed version follows Reset.
 
-Nothing here is a new visual language. Each rule is derived from a document already in the
-repo — [`design.md`](../../design.md) (the Parchment design system),
-[`docs/design/astryx-adoption/astryx-ui-adoption-design.md`](../design/astryx-adoption/astryx-ui-adoption-design.md)
-(the design of record for the token and primitive layer), and the settings block in
-`ui/desktop/src/styles/main.css` with its own comments.
+Ordinary rows use a label, optional help and a control. Keep privacy consequences, errors, refusals and status in view. `components/settings/settings.css` scopes the layout to `.br-settings-page`. Below 640px of column width the theme tiles stack. Below 480px wide controls such as the segmented selector and max-turn fields follow their labels on another line.
 
 Eight of the rules are enforced at the source by
 `ui/desktop/src/components/settings/settingsVocabulary.test.ts`, which walks a
@@ -32,11 +23,7 @@ appears in the cascade — see rule 1.
 
 ### 1. A row's fill never depends on its state
 
-`.biorouter-settings-row` owns its background, and it owns it for one purpose: the
-hover/`focus-within` wash. A component may not paint a second fill on top to say "this one
-is on" or "this one is selected". The switch, the radio dot or the checkbox states the
-state; a fill restates it in a weaker language and turns a list of rows into a striped
-one.
+The control communicates selection. On the Settings page, a control responds to hover and keeps its own keyboard focus indicator. An ordinary `.br-setting-row` stays clear under the pointer. Shared lists outside this page can also use a neutral row wash.
 
 > design.md **P3** — "no coloured hover fills, no accent-tinted card backgrounds. Hover is
 > a **neutral** tint"; astryx **§2.6 / A-06** — "selection is achromatic so theme accents
@@ -67,8 +54,8 @@ by hand any more.
 ```
 
 ```
-biorouter-settings-row  (min-height var(--row-height) = 40px, padding 10px 12px, gap 12px)
-  ├ <label htmlFor={controlId}>Label</label>   text-label, truncated
+biorouter-settings-row  (ordinary Settings row, 40px minimum, 24px column gap)
+  ├ <label htmlFor={controlId}>Label</label>   text-label, wraps
   ├ InfoTip                                    the label's SIBLING, never inside it
   ├ status line (optional)                     text-supporting muted, transient state only
   ├ value (optional)                           text-secondary muted, mono for versions and ids
@@ -82,10 +69,7 @@ biorouter-settings-row  (min-height var(--row-height) = 40px, padding 10px 12px,
   names. A button whose visible words differ from the row label ("Edit…", "Check for updates")
   names itself with those words (`aria-label="Edit tool permissions"`), so the visible text
   stays inside the name.
-- **No description paragraph.** The explanation goes in `help`, an InfoTip (rule 12). A
-  visible line under the label is allowed only as `status`, for transient state the person
-  must see without hovering: "Restart to apply" after a change, "Up to date", a field's
-  validation message.
+- **Keep help proportional.** Use `help` for an explanation, `status` for transient state and validation. Preserve visible help where a choice needs context and keep the full daemon privacy disclosure in both states.
 - **One control per row.** A second control is a second row. Two related buttons (Feedback's
   "Report a bug" and "Request a feature") sit in one `role="group"` that the row names.
 - **A control that leaves the app says so.** A button or link that opens the default browser
@@ -118,39 +102,15 @@ biorouter-settings-row  (min-height var(--row-height) = 40px, padding 10px 12px,
   read that still runs on every mount. A key nothing has read stays `undefined` and the control
   holds its place as before (`StoredSwitch`, `SettingSelect value={null}`, `MaxTurnsRow
   loaded={false}`); a placeholder is never a guess. `SettingsView` calls `useWarmSettings()`, so
-  the first visit has an answer too: Settings opens on Models, which shows none of them, and the
-  reads (`warmSettings.ts`) only fill a key nothing has answered, so a switch flipped while one
-  was in flight is not set back. New rows that read a setting from outside the renderer add a
-  `LastKnownKey` and a line in `warmSettings.ts`. `tabSwitchFrames.browser.test.tsx` clicks the
-  real tabs in Chromium with the daemon and the main process 600 ms late and reads every commit
-  and frame. The one App control still held on a visit is the Privacy tiers switch: its
-  panel is frozen privacy UI and reads the daemon on each mount, so it is not seeded from this store.
-- No `min-h-*`, no `py-2`, no `py-3`, no `items-start`, no per-row measure fork. A hand-built
-  row is still 40px, and the padding that makes it so is not `px-3 py-2.5`: that is 10 above, 10
-  below, a 20px line and the 1px transparent edge, which is 41px, and 45px around a 24px
-  checkbox target (measured, vision V4-22). A row that is itself a button (Tool permissions'
-  extension list) takes `br-setting-row` with the `biorouter-settings-row` class: 10, a 20px
-  line, 9 and the edge, 40px exactly, with a name and a chevron and nothing else. A checkbox
-  list row (Reset data) takes `br-reset-option`, which is `8px 12px 7px` around the 24px target,
-  also 40px. `settings/dialogRowsGeometry.browser.test.tsx` measures both in Chromium.
-- **Text that frames a checkbox list starts where the boxes do.** The dialog body is 16px in
-  and the rows start at its content edge, so the box's visible edge is 16px past that edge (12px
-  of row padding, and the 24px target has 4px of air). The count above the list and the
-  permanence line below it take `pl-4`, so the three share one left edge (measured in Chromium,
-  all at 16px from the content edge).
-- **Rows draw no hairline between them, and a hovered row is a fill.** Spacing separates 40px
-  rows, and the pointer's row is washed (owner message 13, R-27). The line is switched off by
-  `.br-rows-flat`, which `main.css` defines once (`@ws WS-PRIMITIVES begin: rows`) and which
-  gives the line back under forced colours, where every fill is gone. The Settings reading column
-  carries it, and so does each list a Settings dialog draws in a portal outside that column
-  (Reset data, the two Tool permissions lists). Settings repeats none of it: a copy of the rule
-  in `settings.css`, which loads after `main.css` at the same specificity, beat the
-  forced-colours half and left every row with no separator. The one thing `settings.css` adds is
-  the hovered row's paint, the card fill `--background-fill` and not the shared wash. On the
-  canvas in dark the wash alone lands a stepped-back control 1.03:1 off its row, so the control
-  loses its box while the pointer is on the row; the fill leaves it 1.10:1.
-  `settings/settingsRowsFlat.browser.test.tsx` measures the line, the forced-colours restore and
-  the control's box in Chromium, light and dark, and fails for each rule removed.
+  uninitialized keys can be filled without overriding a later choice. A new row backed by
+  a remote setting can add a `LastKnownKey` and an entry in `warmSettings.ts`. Privacy
+  reads the daemon on mount and must never guess from a local placeholder.
+- **Use the row's own spacing.** Settings places ordinary controls in a trailing column
+  with a 28px minimum target. Use `br-reset-option` for Reset data choices and check
+  label alignment against the visible checkbox, including at larger text sizes.
+- **Shared lists** use `.br-rows-flat` to remove inter-row hairlines. Keep the forced-color
+  separators in `main.css`. Where the row itself is actionable, preserve its own keyboard
+  focus indication.
 
 Rows are **direct children** of `.biorouter-settings-list`. This is not tidiness: the row's
 hairline (where a list keeps it: the default, and forced colours) is drawn by `::after` and
@@ -170,26 +130,9 @@ Every section is `SettingSection`:
 </SettingSection>
 ```
 
-It renders a `text-caps` muted label (12px, the one caps style left in the app), an optional
-InfoTip beside it, an optional action at the header's end inset like the rows, and the rows
-inside `.biorouter-settings-list`. **No `<p>` under the header**: a section's explanation is
-its `help`. A section never exists to hold one row; merge it into a neighbour (the old
-one-row Workspace and Editor sections are rows of General and Display now).
+Use `SettingSection` for a heading, optional help and an optional action. Let `.br-settings-page` space its direct sections. Keep Advanced's summary visible when collapsed, and keep the hidden body inert. Respect reduced motion and remember the user's disclosure choice.
 
-**Deep links scroll to a section `id`.** `components/settings/settingsSections.ts` names every
-section a link can land on (`SETTINGS_SECTION_IDS`) and the keys callers already pass
-(`update`, `models`, `modes`, `styles`, `tools`, `app`, `chat`, `privacy`); `SettingsView`
-selects the tab (a different tab starts at the top of the one scroller), scrolls the section
-into view (smoothly only without reduced motion) and gives the section's first row the
-`.br-highlight` wash, the control the link names; a section that holds no row is washed whole.
-The wash ends with its own `animationend`, with a timer behind it. A section another
-workstream renders puts the id on its own root. Never rename or drop a deep-link key: four files outside Settings pass them.
-
-Sections are **siblings under one tab wrapper**, so
-`.biorouter-settings-section + .biorouter-settings-section` actually fires. Only the tab's
-outermost wrapper carries the tail `pb-8`. A bare `<div>` between two sections breaks that
-adjacency exactly as a classed one does, so an intermediate wrapper must be deleted rather
-than declassed.
+**Deep links** resolve through `components/settings/settingsSections.ts`. Preserve `update`, `models`, `modes`, `styles`, `tools`, `app`, `chat`, `privacy` and the individual row keys. The legacy tab names are routing metadata. `SettingsView` opens Advanced for its targets and scrolls to the requested section. `settingsPageRedirect` hands model sections and page-specific capability links to the right page. Include a stable target ID and update the [settings registry](../../CLAUDE.md#settings-registry-changing-settings-from-a-chat) with the destination.
 
 ### 4. One note
 
@@ -212,9 +155,10 @@ never wrapped around a whole multi-row panel, which shrink-wraps it to content w
 
 | Where | Class |
 |---|---|
-| Section label | `text-caps text-text-muted` |
+| Section label | `text-section text-text-default` |
 | Row title, every control's text, field label | `text-label` |
-| Description, metadata, note body, caption, count, status line | `text-supporting` |
+| Settings summary, inline help, links and installed version | `text-secondary` |
+| Metadata, note body, caption, count, status line | `text-supporting` |
 | Inside a `Badge` | `text-chip` (supplied by the primitive) |
 | A control inside a ≤36px dense strip | `text-secondary` — the one sanctioned exception |
 | Filesystem paths, ids, versions | add `font-mono`, keep the role |
@@ -234,7 +178,7 @@ is how three line-heights ended up on one 12px role.
 | Row-trailing action that opens a dialog | `variant="secondary" size="sm"`, a verb with an ellipsis ("Edit…", "Reset…") |
 | Row-trailing action that does the thing | `variant="secondary" size="sm"`, its own words ("Check for updates") |
 | Row-trailing glyph-only action | `variant="ghost" shape="round"` (32×32) with a Tooltip |
-| Destructive row action (Danger zone) | `variant="destructive" size="sm"`, always behind a confirmation |
+| Reset | Reserved critical treatment with a separate confirmation for each action |
 | Quiet secondary links in a row (Feedback) | `variant="ghost" size="sm"` |
 | Dialog footer | `variant="secondary"` dismiss (Cancel), `default` or `destructive` confirm |
 | Inline text link | `variant="link"` on a real `<Button>` |
@@ -242,15 +186,9 @@ is how three line-heights ended up on one 12px role.
 `secondary` is the one secondary action, on a page and in a dialog footer alike: Crew's dialogs
 and `ui/ConfirmationModal` dismiss with it, and spec 2.6 retires `outline` wherever it stood in
 for a secondary. A footer's confirm keeps its own word ("Reset", "Save changes"), and a
-destructive confirm says "… everything" only when it really is everything. Each tab that
-has destructive work ends in one **Danger zone** section (Crew's wording) holding one
-`destructive sm` button per row, and the consequence is stated in the dialog that opens, at
-the moment of decision, never as a paragraph beside the button. The page never shows two red
-buttons side by side.
+destructive confirm says "… everything" only when it really is everything. On Settings, **Reset** separates resetting the provider from resetting selected data. Keep confirmation and scope visible at the decision, and preserve the refusal for a browser without host authority.
 
-`size="xs"` is the 24px compact tier and is for a **glyph-only** control in an already-dense
-cluster; `--control-compact`'s own comment says "a control carrying a label never uses it".
-Nothing in these tabs is that control.
+`size="xs"` and `size="sm"` use the 28px tier. Use the [shared controls](shared-controls.md) for focus, disabled and press states.
 
 A Button never carries `flex items-center gap-2`: the cva base already emits `inline-flex
 items-center justify-center gap-2`, and a bare `flex` **flips that `inline-flex` through
@@ -300,8 +238,8 @@ of it moves for a style change:
 ### 10. One page header
 
 Every top-level view's header is `components/Layout/PageHeader.tsx`, and no view writes its
-own. Since 2026-10-09 it is a **44px band** (`--chrome-height`, Crew's channel header): a 14px
-`<h1>`, the page's help in an InfoTip (never a paragraph), the actions on the right, and the
+own. Since 2026-10-09 it is a **44px band** (`--chrome-height`, Crew's channel header): a 17px
+`text-band` heading, the page's help in an InfoTip (never a paragraph), the actions on the right, and the
 band's own hairline running edge to edge. The band is a window-drag region whose controls are
 `no-drag`. This reverses the 2026-09-07 "actions on their own line" decision; the reversal is
 recorded in astryx §4.2.
@@ -311,13 +249,9 @@ copies had already drifted in four ways (hairline, description role, padding, ac
 placement). `styles/measures.test.ts` asserts **at the source** that each of those views
 imports `PageHeader`, so a ninth view cannot quietly grow a ninth copy.
 
-**Settings puts its tabs in the band** (`PageHeader`'s `tabs` slot): Models, Chat and App, text
-only, with the active underline landing on the band's hairline. The tab names are pinned by
-daemon copy ("Settings > App > Privacy", "Settings > App > Usage") and must not change. The body
-under the band is one reading column on the chat measure, and a tab change starts the next
-tab at its top.
+**Settings has a plain page band.** The provider catalog and Knowledge still use inline tabs. Keep keyboard focus visible on their active underline.
 
-**A tab in that strip takes no focus fill (2026-09-08).** D-15 makes focus a surface shift, and
+D-15 makes focus a surface shift, and
 `ui/desktop/src/components/ui/tabs.tsx` renders a `<button role="tab">` that Radix activates on
 focus — so the focused tab is always the _active_ tab and `--background-focus` parked itself on it
 permanently, a grey box around the accent underline. Measured in Parchment light: a mouse click read
@@ -375,11 +309,11 @@ words are a name — not a preference for how a sentence reads.
 
 See [`design.md` §3.10](../../design.md#310--spelling) for the decision record.
 
-### 12. Help is an InfoTip, never a paragraph
+### 12. Help and disclosures
 
 **Added 2026-10-09** (owner, message 5: "hover-and-show helper text instead of showing that
 text verbatim up front"). An explanation, a definition or a hint is `InfoTip`
-(`components/ui/info-tip.tsx`): a visible 14px glyph in subtle ink after the label that opens
+(`components/ui/info-tip.tsx`): a visible 16px glyph in a 28px target, in subtle ink after the label that opens
 on hover (200ms), on Tab focus and on click, and whose text is always in the accessibility
 tree through `aria-describedby`. `SettingRow help` and `SettingSection help` mount it for you.
 
@@ -486,21 +420,7 @@ exactly the shape both of these rules and that measure assume.
 sharing and leaves chat history uncovered, which is the opposite of what it looks like it
 does. The exclusions are per root for exactly this reason.
 
-**The component views** (`components/workflows/`, `components/extensions/`,
-`components/skills/`, `components/applications/`, `components/apps/`) joined on 2026-09-07,
-in the pass that also gave them the 760px chat measure and rule 10's shared header. The two
-belong together: the vocabulary assumes a column of labelled rows, and the measure is the
-width that shape reads at. Before the sweep these five views were the app's largest reservoir
-of the constructions the rules ban — a `flex items-center gap-2` on every header button, a
-bare "No extensions available" line for an empty state, a hand-rolled centred block with a
-Retry button for another, `text-caps … uppercase` group headers where `text-caps` already
-uppercases, and an accent-filled Run button living inside a workflow row.
-
-⚠ **`components/settings/extensions/` is governed through the settings root, not through this
-one.** That directory holds the extension ROWS, which `components/extensions/` merely lays out,
-so the two are different trees with different roots. Its name left the settings root's
-out-of-scope list on 2026-10-10, once the rows sat on the shared row anatomy; losing either
-root, or putting the name back, is caught by the test that names one file in each tree.
+**Skills, Extensions and Workflows** use [shared library rows](v16-design.md#skills-extensions-and-workflows) and detail cards. Their content can span 960px, with two columns from 752px of content width. Settings rules still apply to the controls and configuration dialogs. Keep `components/settings/extensions/` and `components/extensions/` in scope.
 
 **The Scheduler** (`components/schedule/`) was swept onto it on 2026-09-07 as well. Two of its
 constructions are worth naming because they are what the vocabulary looks like on a surface

@@ -83,7 +83,7 @@ Every tool below is documented in isolation, but they are meant to compose. This
 }
 ```
 
-Every spawn from the agent loop runs in the background and returns immediately with a handle message naming the child's **session id**. That is the id every subsequent call takes, not the handle id. Without `placement` (or `visible: true`) no tab opens: the child is listed in the chat's side panel, unless "Open subagent tabs automatically" is on.
+Every spawn from the agent loop runs in the background and returns immediately with a handle message naming the child's **session id**. That is the id every subsequent call takes, not the handle id. Without `placement` (or `visible: true`) no tab opens: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always.
 
 **3. Park until it finishes**, instead of polling:
 
@@ -538,7 +538,7 @@ Headless: `Session {id} ready (gui_attached: false — no tab opened; the sessio
 
 ### With announce-only on
 
-`WORKSPACE_ANNOUNCE_ONLY` (Settings → App → General → "Never open tabs automatically", default **off**) downgrades `open_tab`, `open_window` and `activate_tab` to a `notify` frame. The model-facing text changes with it: it names the right noun (window vs tab), says no such thing was opened, and instructs the model not to claim otherwise. If the *notification* is itself refused by the renderer, the text says the conversation is waiting in History rather than that the user was told.
+`WORKSPACE_ANNOUNCE_ONLY` (Settings → Chats → Open tabs automatically → Never, default **off**) downgrades `open_tab`, `open_window` and `activate_tab` to a `notify` frame. The model-facing text changes with it: it names the right noun (window vs tab), says no such thing was opened, and instructs the model not to claim otherwise. If the *notification* is itself refused by the renderer, the text says the conversation is waiting in History rather than that the user was told.
 
 ### When to reach for it
 
@@ -695,7 +695,7 @@ This is also why `subagent` works in a terminal `biorouter session` with no `wor
 | `remove_skills` | string[] | — | Skills or Contexts to turn off for this child. An unknown skill name in either field refuses the spawn and lists the names that work. |
 | `settings` | object | — | `{ provider, model, temperature }` overrides. |
 | `summary` | bool | `true` | Return only the child's final summary. |
-| `visible` | bool | unset | `true` asks for a tab. Unset means no tab: the child is listed in the chat's side panel, unless "Open subagent tabs automatically" (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`) is on. `false` runs it with no tab and no badge. With "Never open tabs automatically" on, no tab opens even for `true`: the user gets a notification instead. |
+| `visible` | bool | unset | `true` asks for a tab. Unset means no tab: the child is listed in the chat's side panel, unless Open tabs automatically is set to Always (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`). `false` runs it with no tab and no badge. With Open tabs automatically set to Never, no tab opens even for `true`: the user gets a notification instead. |
 | `placement` | string | `"tab"` | `tab` \| `split` \| `window`, validated before a session is created. Passing it with `visible` unset asks for a tab. |
 | `phase` | string | — | A phase id from the chat's `workspace_orchestrate` plan. Checked before a child session exists; an unknown or closed phase, or a chat with no plan, is refused. Checked again when the child is recorded into the phase, before it runs: a phase closed or dropped in between, or a plan that has meanwhile reached its 64 subagents, refuses the spawn and deletes the new child session. The child receives the hand-offs that phase depends on. See [Orchestration phases](orchestration-phases.md). |
 | `role` | string | — | A short label for what the child does, shown beside it on every surface. Control characters are dropped and it is cut at 40 characters. |

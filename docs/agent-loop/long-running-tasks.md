@@ -8,7 +8,7 @@ Ordinary chats continue until the task finishes, you press Stop, or a real limit
 
 ## Choosing a limit
 
-In **Settings > Chat > Approvals > Max turns**, choose **Unlimited**, or choose **Set a
+In **Settings > Advanced > Max turns**, choose **Unlimited**, or choose **Set a
 limit** and enter a positive whole number. Clearing the field or entering an invalid
 value does not change the saved setting. A positive limit already saved in an earlier
 version remains in effect; it is never silently removed.
@@ -65,7 +65,7 @@ A short, bounded `code_execution__wait_for` keeps the turn open and is reserved 
 
 ### Automatic compaction
 
-When the conversation reaches its threshold, Biorouter summarizes the older part and keeps the most recent turns word for word. Set the default in **Settings > Chat > Contexts**. Use the context card in a chat to set a different threshold or return to the default.
+When the conversation reaches its threshold, Biorouter summarizes the older part and keeps the most recent turns word for word. Set the default in **Settings > Advanced > Contexts**. Use the context card in a chat to set a different threshold or return to the default.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |

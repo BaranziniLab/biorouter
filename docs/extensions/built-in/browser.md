@@ -14,7 +14,7 @@ action happens in the visible panel, in the chat's own tab, and the person allow
 
 ## Turning it on
 
-The capability is on by default in **Settings > Chat > Capabilities > Biorouter Browser**. Being
+The capability is on by default in **Settings > Advanced > New chats start with > Biorouter Browser**. Being
 on only offers the tools. The agent cannot use them until the person allows it in the chat.
 
 It exists only in the desktop app, and only in a person's own chat. In `biorouter serve`, in the

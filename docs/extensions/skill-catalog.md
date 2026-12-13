@@ -429,9 +429,7 @@ would break browser access outright, since `biorouter serve` installs no digest
 `CatalogBundle.baam` carry a summary for a folder in Biorouter's own root that
 holds a BAAM receipt: its registry id, shape, installed version, whether
 automatic updates are on, and the last update run's state and available version
-(`skill_package::update::summaries`, read during the scan). Browse skills
-matches installed rows by that registry id, and Settings shows the version and
-state from it. A bundle member's summary is on its bundle. The update routes
+(`skill_package::update::summaries`, read during the scan). The Skills page uses that registry ID to match installed rows to marketplace listings and display their versions and state. A bundle member's summary is on its bundle. The update routes
 themselves (`/skills/updates/*`) and the person gate some of them carry are in
 [Automatic updates for BAAM skills](skill-updates.md#the-http-routes). An update
 run invalidates the catalog and publishes a skill change, so every window reads
@@ -453,14 +451,9 @@ in hook state, because a caller reading it from hook state reads its own stale
 render closure — which is how every failure once reported "The change was not
 saved." with the reason dropped.
 
-## What Settings shows, and what it will not delete
+## What the Skills page shows and protects
 
-Rows are grouped by where the skill came from: **Biorouter Skills**, one group
-per installed extension (**From BiorOffice**), **Skills From Other Agents**, and
-**From This Project**.
-
-A package is one expandable row carrying its display name, version and entry
-point, opening to its components with their groups — not N unrelated rows.
+The **Skills** page groups owned items under **Yours**. Personal includes your own skills. Expand **Local** for installed items, extension sources and **Built into Biorouter**. Open a bundle's details to see its members. Keep the source visible when an item comes from a project or another agent.
 
 ⚠ **Two kinds of skill have no Delete control.** One Biorouter ships and
 re-seeds on every start, and one an installed extension supplies. In both cases
@@ -618,15 +611,7 @@ skill (three of the four words), the R-scripting skill (two), then any skill
 matching one. Add a catalog search by calling `rank` with that catalog's fields,
 never by writing another matcher.
 
-The Skills page filter reads the same rules with one addition that the model's
-search does not have. A filter is typed into, so the last word, while nothing
-follows it, also matches the start of a word in a skill's name (or in a package's
-member names), ranked below the whole word. `gg` finds `ggplot`, `r` lists
-`r-scripting` first and `ralph` after it, and `gg ` with a space holds the word
-to whole words again. Descriptions are never read by prefix. The composer's skill
-picker keeps the whole-word floor, because its Enable all button writes every row
-the filter leaves on screen. The rule lives in `typeahead` of `baam/search.ts`
-and is asked for by `skills/SkillsView.tsx` alone.
+The **Skills page** uses the library's local typeahead search (`components/library/search.ts`). Every typed term must match. A name prefix ranks first, then a word in the name, keywords or tags, category and description. Bundle member names are keywords. Yours and Marketplace are ranked separately. The composer's skill picker retains its own matching rules because Enable all writes every row it leaves visible.
 
 ## Debugging a skill that is installed but not usable
 

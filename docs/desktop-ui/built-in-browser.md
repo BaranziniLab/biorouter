@@ -756,7 +756,7 @@ The import is something only the person can start, and only in the desktop app.
   Windows when one is found for bookmarks and history), a card replaces the page slot: "Use your
   Chrome logins and bookmarks here?" with **Import from Chrome…** and **Not now**. **Not now**
   dismisses it for good.
-- Later, from **Settings > App > Browser > Import from Chrome…** and from the browser's `⋯` menu.
+- Later, from **Settings > Advanced > Browser > Import from Chrome…** and from the browser's `⋯` menu.
 
 The import runs in Electron main behind IPC handlers that accept calls only from the app's own
 windows (`biorouter-browser-import:*`). There is no daemon route, no workspace command and no tool
@@ -916,7 +916,7 @@ Allow** in the prompt, macOS remembers the choice for the requesting program. Fo
 
 ### Showing and removing imported data (BB-25)
 
-**Settings > App > Browser** shows one line per import, for example "Imported from Chrome (Work) on
+**Settings > Advanced > Browser** shows one line per import, for example "Imported from Chrome (Work) on
 Nov 19: logins for 96 sites, 412 bookmarks, 8,900 history entries, search engine", and one control,
 **Remove imported data**. The same control sits in the summary at the end of an import. Both ask
 first, in the app's confirmation dialog ("Remove data imported from Chrome (Work)?", with **Remove**
@@ -1333,7 +1333,7 @@ renderer; the daemon gains only the key helper.
 | Where the import reads from | `chromeImport/appSource.ts` | Chrome's data folder for the system, and the helper. Under the Electron test hooks (unpackaged, `BIOROUTER_E2E=1`) only `BIOROUTER_BROWSER_TEST_CHROME_DIR`, a synthetic profile, with keys derived from `BIOROUTER_BROWSER_TEST_CHROME_PASSWORD`; with the variable unset no Chrome is found at all. |
 | IPC | `main.ts` (`biorouter-browser-import:status`, `profiles`, `sites`, `run`, `remove`, `dismiss`), `preload.ts` (`window.electron.browserImport`) | Each handler first checks the sender is the main frame of one of the app's own windows on the app's origin. No route, workspace frame or tool names the import. |
 | Store and settings | `browser/store.ts` (`imported.json`), `browser/preferences.ts` (`preferences.json`), `utils/embeddedBrowser.ts` | An import's bookmarks and history kept apart from the person's own, so removal takes exactly them; suggestions and the Bookmarks menu read both. The search engine reaches the address field (`embedded-browser:search-engine`), the languages the partition's `Accept-Language`, and the default zoom new tabs the person opens. |
-| Interface | `components/browser/chromeImport/` (`ChromeImportDialog.tsx`, `ChromeImportOffer.tsx`, `copy.ts`, `useChromeImportStatus.ts`), `WebPagePreview.tsx`, `settings/app/BrowserSettingsSection.tsx` | The first use card in the page slot, **Import from Chrome…** in the ⋯ menu, and **Settings > App > Browser**, all opening one dialog: profile, Logins, Bookmarks, History, Settings, what is not imported, **Choose sites** behind a disclosure, the macOS line, then the summary with **Remove imported data**. The native page is hidden while the card or the dialog is up. |
+| Interface | `components/browser/chromeImport/` (`ChromeImportDialog.tsx`, `ChromeImportOffer.tsx`, `copy.ts`, `useChromeImportStatus.ts`), `WebPagePreview.tsx`, `settings/app/BrowserSettingsSection.tsx` | The first use card in the page slot, **Import from Chrome…** in the ⋯ menu, and **Settings > Advanced > Browser**, all opening one dialog: profile, Logins, Bookmarks, History, Settings, what is not imported, **Choose sites** behind a disclosure, the macOS line, then the summary with **Remove imported data**. The native page is hidden while the card or the dialog is up. |
 | Secret guard | `crates/biorouter-mcp/src/secret_guard.rs` | Chrome's `Cookies`, `Login Data`, `Login Data For Account` and `Web Data`, and the browser partition's `Cookies`, are on the floor. |
 
 What the build measured on Electron 39.8.10:

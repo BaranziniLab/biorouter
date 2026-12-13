@@ -248,13 +248,12 @@ The app shows the same card line, word for word, on every row it draws for a BAA
 
 | Surface | What it shows | Code |
 | --- | --- | --- |
-| Browse skills and Browse extensions | An InfoTip on the name's line, after the meta: the line and the curator line. In Browse skills a press anywhere else on the row toggles its checkbox | `components/baam/MarketplaceDialog.tsx` |
-| Browse extensions: the install dialog Add opens | The line at the top of the dialog, the curator in an InfoTip beside it, from the download through configuration; a line that loads late appears in place. A file added from disk shows none | `components/BrxtInstallModal.tsx`, `components/baam/BrowseExtensionsModal.tsx` |
-| The Skills page: a skill row | An InfoTip after the name; "Show provenance" in its menu when the folder holds a `PROVENANCE.md`, which opens it in the side panel | `components/skills/SkillItem.tsx`, `SkillsView.tsx` |
-| The Skills page: a package row | An InfoTip after the name, as on a skill row, with the row closed or open; "Show provenance" in its menu for the package's `PROVENANCE.md` | `components/skills/SkillsView.tsx` |
-| Settings, Extensions: a row | An InfoTip after the badges: the line and the curator line | `components/settings/extensions/subcomponents/ExtensionItem.tsx` |
+| Skills and Extensions marketplace listings | A credit tip in the list and the credit line in details when available | `components/library/LibraryRow.tsx` and `LibraryCard.tsx` |
+| Extension installer | The marketplace credit follows the download and configuration. A local file has no marketplace credit. | `components/BrxtInstallModal.tsx` |
+| A skill or package in Yours | Credit tip where available. **Show provenance** opens the folder's `PROVENANCE.md` when present. | `components/skills/SkillsView.tsx` |
+| An extension in Yours | A credit tip with the badges where available | `components/extensions/extensionLibrary.tsx` |
 | The Configure dialog | The line under the name fields, the curator in an InfoTip | `components/settings/extensions/modal/ExtensionModal.tsx` |
-| Settings, Chat, Contexts (the built-in skills) | The line as the second sentence of the row's InfoTip, read from the skill's own front matter. The curator line, which would be a third sentence there, is named once for the shelf as the second sentence of the section header's InfoTip | `components/settings/contexts/ContextsSection.tsx`, `components/settings/chat/copy.ts` |
+| Settings, Advanced, Contexts (the built-in skills) | The line as the second sentence of the row's InfoTip, read from the skill's own front matter. The curator line, which would be a third sentence there, is named once for the shelf as the second sentence of the section header's InfoTip | `components/settings/contexts/ContextsSection.tsx`, `components/settings/chat/copy.ts` |
 
 Every surface asks the one formatter in `components/baam/credits.ts`, and every value reaches the page as text: an InfoTip's help or a text node, never markup, and no link is built from a credit value. Search does not read credit text, in the app as on the page.
 

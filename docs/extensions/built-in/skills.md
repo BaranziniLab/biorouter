@@ -12,7 +12,7 @@ Skills are read from `.agents/skills/` in your project directory and `~/.config/
 
 ## Built-in office contexts
 
-Settings → Chat → Contexts includes Word documents (`office-word`), PowerPoint
+Settings → Advanced → Contexts includes Word documents (`office-word`), PowerPoint
 (`office-powerpoint`), Excel spreadsheets (`office-excel`), and PDF documents
 (`office-pdf`). They ship in the binary and are restored at startup. They do not
 require installing a vendor skill package or the BiorOffice extension. Those
@@ -67,7 +67,7 @@ scope, portability decisions, and verification commands.
 
 ## Where skills come from
 
-You can write skills yourself, or install ready-made ones. Most users do the latter: BioRouter's marketplace, **BAAM**, publishes a catalogue of installable extensions and skills that the app can install in one click, and the skills themselves live in the `BaranziniLab/biorouter-skills` repository — 132 of them, grouped into core, developer and biomedical categories (the 63 biomedical ones are packages of 570 skills) (single-cell, variant calling, differential expression, pathway analysis, clinical biostatistics, and so on). Browse them on the [BAAM skills gallery](http://biorouter.ucsf.edu/skills.html).
+Open **Skills** and search **Marketplace** for a published skill or bundle. Select its name for details and installation options. To import a repository or archive, choose **Add skill → From a repository or .zip…**. Use **Write a skill…** for your own instructions. The **New chats** switch controls the Skills capability for future chats. See [the user guide](../extensions-and-skills-guide.md#installing-from-the-baam-marketplace) for marketplace actions and the [BAAM skills gallery](https://biorouter.ucsf.edu/skills.html) for the published catalog.
 
 > **Note.** A skill's identity comes from the `name` in its frontmatter, not from its directory name. BioRouter parses each `SKILL.md` and keys the skill by `metadata.name`, so a skill stored in `run-gwas/` but declaring `name: gwas-pipeline` is known to BioRouter as `gwas-pipeline`. Keeping the two the same avoids confusion, but the frontmatter is what wins.
 

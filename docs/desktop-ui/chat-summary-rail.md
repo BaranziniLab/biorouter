@@ -5,68 +5,39 @@
 > the header button when it does not. Covers the width rule (rung 0 of the yield ladder), what
 > decides whether the rail is shown, the header button's two modes, the content, the motion, and
 > the tests that hold each part.
-> **Status:** Current. Built in the Codex simplicity redesign (WS-SUMMARY, October 2026); the
-> content was made calmer after the live QA of 2026-11-10 (collapsed sections, the subagent
-> peek), then divided into labelled sections with the agent grid on 2026-11-11, and made
-> sections without boxes (headings and hairlines, no phase cards) on 2026-11-12, with no red
-> and a flag for a phase gate later that day.
+> **Status:** Current for v16, December 2026
 > **Audience:** developers working on the chat pane's layout, the summary, the artifact preview
 > or the yield ladder.
 
 The Chat summary holds a chat's to-do list, its subagents and phase plan, its decision-model
 activity, the chat's own figures (model, privacy, tool calls, tokens, artifacts, code delta, in a
-This chat section) and two actions (Make workflow and Diagnostics), in labelled sections. It used to live only in a 360px popover
-behind a header button. Now, once a chat has had a turn and the window is wide enough, it docks
-as a 240px to 280px card to the right of the conversation, under the chat header, and the
-conversation moves left by half the rail's width. The column never gets narrower than 760px to
-make room: where both do not fit, the rail folds away and the same content opens from the
-header button.
+This chat section) and two actions (Make workflow and Diagnostics), in labelled sections. Use **Show summary** to keep it beside an active chat where space allows. The rail starts closed. In a narrower pane, choose **Chat summary** for a temporary popover.
 
 ## The width rule (rung 0)
 
-The decision is a pure function, `summaryRailFit` in `components/Layout/yieldLadder.ts`. Rung 0
-yields first: the rail goes before the sidebar, the preview or a split give up anything.
+Measure the **pane**, after subtracting any side preview. A stacked preview rules out docking. Use `summaryRailFit` in `Layout/yieldLadder.ts` with a single threshold for both directions.
 
-| Quantity | Value | Where it comes from |
-|---|---|---|
-| Column chrome | 56px | The transcript's ScrollArea root `px-1` (2 × 4) plus its viewport `paddingX={6}` (2 × 24), both in `BaseChat.tsx`. The composer bar takes the same 28px a side (`paddingInline: CHAT_COLUMN_CHROME / 2`), and a subagent's line the same (a `px-1` wrapper around its own `px-6`), so all three share the column's left edge below the full measure too |
-| Full-measure cell | 816px | 760 (`--measure-chat`) + 56 |
-| Rail width | 240px to 280px | `clamp(available − 816, 240, 280)` |
-| Show threshold | 1056px | 816 + 240 |
-| Return threshold | 1068px | 1056 + the same 12px return buffer as rung 2, applied after a measured hide |
+| Space | Width |
+|---|---|
+| Centered conversation | 760px |
+| Room around the conversation | 163px each side |
+| Required transcript cell | 1086px |
+| Docked summary | 280px |
+| Minimum available width | **1366px** |
 
-`available` is the pane's width (the split box, measured with a `ResizeObserver`) minus the side
-preview's width. A stacked preview hides the rail. An unmeasured pane keeps the previous answer,
-so a first paint never flashes the rail away and back.
-
-What that means for a window:
-
-| Window | Sidebar | Pane | Rail |
-|---|---|---|---|
-| 1100 | Overlay (below 1120) | 1100 | 280 |
-| 1280 | Open, 288 | 992 | None; the button opens the popover |
-| 1344 | Open, 288 | 1056 | 240 |
-| 1440 | Open, 288 | 1152 | 280 |
-| 1920 | Open, 288 | 1632 | 280 |
-| 1440 with a side preview | Open, 288 | 1152 | None |
-| 2264 with a side preview | Open, 288 | 1976 | 240, beside a 920px preview |
-
-Narrowing a 1300px window to 1100px makes the rail appear, because below 1120px the sidebar turns
-into an overlay and the pane gets the whole window. Beside a default-width side preview the rail
-needs a 1976px pane, so on most screens opening a preview hides the rail and the header button
-reaches the summary instead.
+At 1365px the button opens a popover. At 1366px it can toggle the rail. With a 400px side preview the pane needs 1766px. The window's width alone cannot tell you the result, since the [sidebar](narrow-windows.md) and splits also take space. Keep the last measured answer through a transient zero-width measurement. A narrowing hides the rail immediately and a widening allows it back after 160ms at a stable width.
 
 ## When the rail is shown
 
 `shown = preference is open AND the chat is active AND it fits AND this is not a phone-width
 browser` (`summaryRailVisible`).
 
-- **Preference** is per viewer, not per chat: `biorouter:summary-rail` in local storage, `open` by
-  default (`Layout/summaryRailPreference.ts`). Every mounted chat reads one store through
+- **Preference** is per viewer, not per chat: `biorouter:summary-rail` in local storage, `closed` by
+  default (also for invalid or inaccessible storage) (`Layout/summaryRailPreference.ts`). Every mounted chat reads one store through
   `useSyncExternalStore`, and the `storage` event carries a change to a second window. A person
   who closed the rail is never overridden, and a new to-do item does not reopen it.
 - **Active** means the chat is not the empty new-chat screen and has a message or a running turn
-  (`summaryRailChat`). An empty chat shows no rail; the rail arrives with the first turn. A new
+  (`summaryRailChat`). An empty chat shows no rail; an opted-in rail can appear with the first turn. A new
   chat's first turn counts from the commit that starts creating the chat, which is the commit in
   which the composer leaves the empty state; the message and the running stream arrive about
   300ms later. Waiting for them made the composer move twice: to the centre, then 140px left.
@@ -139,9 +110,7 @@ One `PanelRight` button in the chat header's actions
 | Does not fit | Opens the summary in a 280px popover anchored to the button | `aria-haspopup="dialog"`, `aria-expanded`, `aria-controls` naming the popover; tooltip "Chat summary" |
 
 The popover is anchored with `PopoverAnchor` rather than triggered, because a Radix trigger would
-stamp its own `aria-expanded` and open the popover in rail mode too. If the window widens while
-the popover is open, the rail replaces it and the popover closes, and so does a popover left open
-when the button turns into the rail's (the rail was closed, then the window widened).
+stamp its own `aria-expanded` and open the popover in rail mode too. When the button changes modes, close the popover. Widening the pane can restore a previously opened rail. It leaves a closed preference alone.
 
 The anchor is the band's bottom line at the button's right edge, not the button itself, and the
 popover hangs 4px below that line and stays 8px off the window's edges (vision V2-R4-2). The
@@ -242,11 +211,9 @@ mounted for the chat.
   `summary/agentGrid.ts` and `summary/AgentMark.tsx`, styled by `summary/summaryAgents.css` and
   `summary/summaryAgentGrid.css`), when the chat has started any subagent or declared a phase
   plan. Subagents run in the background by default, so this section is where a person finds them.
-  Settings > App > General > "Open subagent tabs automatically"
-  (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default, read by the daemon) brings back a
-  tab for every new subagent; a spawn that asks for a tab gets one either way. "Never open tabs
-  automatically" wins over both on the daemon, so with it on no subagent tab opens at spawn; the
-  switch is not disabled for it, and its help says so.
+  **Settings → Chats → Open tabs automatically** defaults to **Not for subagents**.
+  Explicit tab requests still work. **Always** requests a background tab for each
+  new subagent. **Never** sends a notification even for an explicit request.
   - **The notation.** One small mark per piece of work. Its shape says what kind of model did
     it: a **square** for a language-model agent, a **circle** for decision-model work (a
     subagent whose own model is a decision model, and every Decisions row). A phase gate is a
@@ -317,7 +284,7 @@ mounted for the chat.
   - **The key.** While decision-model subagents (circles) mix with language-model ones
     (squares), one muted 12px line under the section's heading, before the grid it explains,
     says which is which: "Models:", a solid square, "language", a solid circle, "decision", in
-    the muted ink (the shapes say kind here, not status). It fits one line in the 240px rail;
+    the muted ink (the shapes say kind here, not status). It fits one line in the 280px rail;
     "Language model" and "Decision model" took two, and at the roster's foot the key read as part
     of the last phase. A roster of one kind draws none. It is hidden from assistive technology,
     because every square and row already says "decision model" in its name. The terminal's pane
@@ -439,7 +406,7 @@ where they were until a reload. A refresh keeps the answer it has until a new on
 does a refresh that fails; only a chat's first read settles with no rows. A read that a newer one
 has superseded never lands. The footer's cost card lists every token bucket the ledger recorded
 (input, output, cache read and cache write), so on the ledger its figures add up to the Tokens
-value here and to Settings > App > Usage.
+value here and to Settings > Advanced > Usage.
 
 A side call made after the turn's last frame moves no live counter: the chat's title is the
 common one (`side:session_name`, which the daemon writes in a task it starts as the turn ends).
@@ -574,7 +541,7 @@ or the pointer is over the summary.
 
 | Test | Holds |
 |---|---|
-| `components/Layout/yieldLadder.test.ts` | Each seam one pixel apart (1055/1056, 1067/1068), the width steps (1056 → 240, 1076 → 260, 1096 → 280), the full measure across every pane width, the side-preview subtraction (1975/1976 at the default preview), a stacked preview, an unmeasured pane, and the window table |
+| `components/Layout/yieldLadder.test.ts` | The 1365/1366 boundary in both directions, fixed 280px width, preview subtraction, stacked preview and visibility gates. |
 | `hooks/useSummaryRail.test.tsx` | No hidden-then-shown flash on mount, a narrowing hides at once, a widening shows after 160ms, a mount does not animate, the first turn enters (from the commit that creates a new chat, once) but a loaded history (fetched, cached or rejoining a turn) does not, a loading chat known to have messages holds the rail at rest from its first frame with no glide when it lands, the toggle's entrance, exit and glide, and one live observer under StrictMode |
 | `components/summary/ChatSummaryRail.test.tsx` | The card mounts entered when geometry showed it, plays its entrance once, ignores its children's animations, reports its exit (or its cancelled exit) and re-arms the entrance when reopened mid-exit |
 | `Layout/summaryRailPreference.test.ts` | The per-viewer store, its default and the `storage` event |
@@ -599,9 +566,8 @@ or the pointer is over the summary.
 | `components/summary/agentGrid.test.ts` | The notation without rendering: the size tiers (rows to 4, a grid to 99, a dense block from 100; 14, 10 and 7px), the grid drawn for an open group of two or more and for a folded group while an agent in it is unfinished, every run status's mark and a quiet child read as waiting, the pulse only on a running child, a decision-model subagent and every Decisions row as circles with their fills, a gate's state for its flag, the monitors that watch subagents, the head order and the five with kept rows past them, and the groups by phase in plan order with Other last |
 | `components/summary/summaryAgentGrid.browser.test.tsx` | In Chromium, in the rail at 240px: one agent as a 44px row led by a 14px square and no grid; eight as one line of 10px squares 4px apart and five 28px rows with 10px marks; 150 as 7px squares in lines 9px apart, all inside the card, nothing sideways; a square's hover card, once Radix has placed it, 8px clear of the rail's edge with its name, model and tier, status, Open in a tab and "Watched by", the square at rest until a click keeps it; each kind drawn by its own parts and ink, nothing in the Plan or Decisions section in a danger or warning hue and the failed mark in the muted ink, gates as flags named "Gate …" and Decisions rows as circles; the owner's sections rule in the real cascade (the first section with no line and each later one a 1px hairline across the card, each phase after the first an inset one, every element between a square and the card transparent with no radius or side border, the gate's flag unfilled, the key on one line under the Plan heading and above the first phase, a phase with no subagents ending its one-line title's line with "Pending" on the rows' right edge, every phase title one 18px line with its tooltip and its count and gate on that line, the long one cut, and the held line "Waits for the gate after Draft the dosing tables"). With `SUMMARY_GRID_SHOTS=<dir>` it saves the review screenshots in light and dark: three agents, a 20-agent plan with gates, monitors and a decision-model subagent (a failed, a stalled, a queued and a running agent among them), 150 agents across three phases with decision-model subagents among them, and a failed square's card saying "Failed" |
 | `components/subagent/subagentStatus.test.ts` | Every run status has a glyph and a word, and a stopped run is never the running glyph |
-| `components/settings/app/OpenSubagentTabsRow.test.tsx` | "Open subagent tabs automatically": the key `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default, written on toggle and rolled back on a failed write, held unpainted until read, a later visit painted from the last answer (the `openSubagentTabs` key of `settings/lastKnown.ts`), and help that names "Never open tabs automatically" as the setting that wins |
-| `components/settings/app/AppSettingsSection.test.tsx`, `components/settings/warmSettings.test.ts`, `components/settings/tabSwitchFrames.browser.test.tsx` | The switch named by its label, its place right after "Never open tabs automatically" and before Show costs, held with the other four until read; its key warmed while Settings opens; and in Chromium, painted with its saved value in the first commit and every frame of a visit to the App tab |
-| `components/ToolCallWithResponse.subagentCopy.test.ts` | The delegation row naming the role, each `workspace_orchestrate` action's label and its done form, and no row claiming a tab |
+| `components/settings/app/OpenSubagentTabsRow.test.tsx` | The three choices for automatic tabs, backed by `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS` and `WORKSPACE_ANNOUNCE_ONLY`. |
+| `components/ToolCallWithResponse.subagentCopy.test.ts` | Delegation and orchestrator labels without a claim that a tab opened. |
 | `components/summary/summaryPopover.browser.test.tsx` | In Chromium, with the whole stylesheet, in a band shaped like BaseChat's header: the old wiring landing on the band line and past the window (the instrument); the popover 4px below the band line and 8px above the window's bottom with its body scrolling, at 1300x900, beside a side preview, at a device pixel ratio of 2 and in a 600px window; a short list at its natural height |
 | `components/alerts/toastClearance.test.ts` (WS-MOTION's) | The two class names the toast stack steps aside for, each held at the component that renders it; the stack joining the docked card's column (as wide as the card, right edges aligned, 8px under it, or at the rail top over a card that fills the rail), never left of it over the conversation; and 16px left of the popover |
 | `styles/summaryRail.test.ts` | The exact grid templates, the `:not([data-preview-layout])` key, unlayered rules, no condition, transition or animation in the geometry, the card's motion, one rail in BaseChat, the `paddingX={6}` and `const contentClassName = 'px-1';` literals the 56px comes from, and the fill: the card's fill and transparent border, one hairline in the content (the section divider, across the card) and no other line, fill or radius, the track's ground, the scroll-edge fades, the pressed fill and the dot's ring; and for `summaryAgents.css`, the same two sizes, one line (the inset hairline between two phases; every other border a reset), 28px rows, no section spacing of its own, a phase with no fill, radius or padding and no container of a phase, grid or row with a fill or radius, the caps section label, the restated focus fill, and no `Button` in `SummarySubagents.tsx`; a phase title on one line cut with an ellipsis, names and titles in the default ink at every status, secondary text on `--text-muted` itself, and every text ink in the rail one of the default, the muted and the accent; no danger or warning token anywhere in the summary's four stylesheets, a gate wanting a look in the default ink and one needing the person in the accent, and the refresh error in the default ink; and for `summaryAgentGrid.css`, the status inks from tokens (waiting the default ink, failed the muted), the failed cross stroked like the ring, no type of its own, the system ink in forced colours, and the opacity-only pulse that stops under reduced motion |
@@ -612,7 +578,7 @@ or the pointer is over the summary.
 | `components/summary/useLateRowHold.test.tsx` | Which rows are held: the open's own `session` error at or after the 250ms grace (the measured 6.5 s case held), not inside it, not in the transcript's first frame, not after a turn ran, not of another scope, not a Retry's second row; released when the row goes, decided once per row, started over for another chat |
 | `components/summary/lateRowHold.browser.test.tsx` | In Chromium, on the real `ProgressiveMessageList`, `ScrollArea` (with its `followGrowth`), follow, settle and hold hooks: the old wiring moving every row 62px up when the row lands (the instrument); the last message's top the same in every frame after it, also while older batches still land above, with the row 62px below the fold; followed again once the reader reaches it, after a send, for a row inside the grace, and for a short chat whose row lands in view and whose later messages are followed |
 | `components/summary/transcriptFollow.browser.test.tsx` | In Chromium, on the real `ScrollArea`: the old stacked-only wiring ending 32px short when the subagent line mounts (the instrument); the end kept through that line mounting, a shorter window, a shorter and narrower one, and a narrower one that wraps the text taller (also with the layout read in the same task); a reader who scrolled up left where they are; a reader 100px up not pulled down by a width change and keeping their bottom line through a height change; a clicked card's place winning for one width change; a stacked preview still anchoring a reader who scrolled up |
-| `components/summary/summaryRailGeometry.browser.test.ts` | In Chromium: the grid at 1055/1056 and 1067/1068, the 760px column on both sides of each seam, the composer's edges on the column's (also in cells under 816px, with and without a side preview), the subagent line on the column's left edge (with the rail, without it, beside a preview), the column moving by half the rail, 28px rows, the long list scrolling inside the card, the card's fill with no visible edge, the This chat section's hairline across the card under the To do section (which draws none), and the scroll-edge fades at rest, mid-way and at the end, and the header button's `data-still` beating the Button's layered transition with its clearing starting none |
+| `components/summary/summaryRailGeometry.browser.test.ts` | The grid across the fit threshold, centered measure and fixed rail, with and without a side preview. |
 
 ## Related documentation
 

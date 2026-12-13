@@ -16,8 +16,8 @@ used.
 | Limit | Where it is set | What it counts |
 | --- | --- | --- |
 | Chat limit | The cost at the lower right of the composer | This chat and every subagent it started |
-| Default per-chat limit | Settings > App > Usage | The same, for every chat that has no limit of its own |
-| Monthly limit | Settings > App > Usage | Every chat, deleted chats included, in the current LOCAL calendar month |
+| Default per-chat limit | Settings > Advanced > Usage | The same, for every chat that has no limit of its own |
+| Monthly limit | Settings > Advanced > Usage | Every chat, deleted chats included, in the current LOCAL calendar month |
 
 A deleted chat still counts, in tokens and in dollars, but its dollars are priced again at
 the model's base rate. Deleting a chat folds its usage into one total per day and model,
@@ -32,7 +32,7 @@ can lift a monthly dollar limit that had been reached. Token figures do not chan
 
 Each limit can be in dollars, in tokens, or both. The editors start in dollars whenever
 the chat's model (or, in Settings, the current model) has a price, and in tokens when it
-has none, saying that a dollar limit cannot stop an unpriced model. Settings > App > Show
+has none, saying that a dollar limit cannot stop an unpriced model. Settings > Chats > Show
 costs hides the running cost, not the limit: a dollar limit can be set and is shown with
 that switch off. Dollars are priced the same way the Usage panel prices them, cache
 included. Tokens are the billed total of every request: fresh input, output, cache reads
@@ -88,7 +88,7 @@ estimate of the request about to be sent, with the limits in force.
   request either, because that would spend past the limit too. The chat stores a notice
   that names the limit, the limit's size and, for a chat limit, the amount used, and says
   where to raise or lift it in the Biorouter app: the cost in the composer for a chat
-  limit, Settings > App > Usage for the default or the monthly limit. The notice is the
+  limit, Settings > Advanced > Usage for the default or the monthly limit. The notice is the
   same wherever the turn ran, and the terminal has no command that sets a limit, so a
   chat stopped in the terminal reads, for example, "To continue, raise or lift the limit
   in the Biorouter app, from the cost at the lower right of the composer."
@@ -96,7 +96,7 @@ estimate of the request about to be sent, with the limits in force.
   every chat, private and deleted ones included, and the notice is stored in whichever
   chat reached the limit, which may be a public one. So it says the monthly limit is near
   (at least 80%) or used up, or that the next request is estimated past what is left, but
-  not how much was used, a percent of it or how much is left. Settings > App > Usage shows
+  not how much was used, a percent of it or how much is left. Settings > Advanced > Usage shows
   the exact figures, and the routes give them only to a request that carries the
   user-action proof.
 - **When a turn ends having reached a limit** (a request billed more than its estimate),
@@ -250,7 +250,7 @@ gate is the whole gate, as for every other per-chat setting.
 
 The month's figures and the default and monthly limits are read only with the proof too
 (`GET /usage/summary`, `GET /usage/report`), so a browser opened with `biorouter serve`
-can never read them. There Settings > App > Usage reads nothing and says in one line that
+can never read them. There Settings > Advanced > Usage reads nothing and says in one line that
 this month's usage and limits are in the Biorouter desktop app, with the reason in its
 info tip, rather than failing and offering a Retry that could only fail again (SD-8).
 
@@ -274,7 +274,7 @@ dollars.
 **Upgrading.** Before usage limits, `monthly_token_limit` and `monthly_dollar_limit` only
 drew the Usage panel's gauge. They are now enforced: a `usage:` section you already had
 pauses every chat once the month reaches it. To keep using the app past it, raise or lift
-the limit in Settings > App > Usage, or remove the keys from `config.yaml`.
+the limit in Settings > Advanced > Usage, or remove the keys from `config.yaml`.
 
 `config.yaml` can still be edited by
 anything with a shell on this machine, the agent's own shell included (DR-17), so these
@@ -300,7 +300,7 @@ The renderer recognises the stored notices by their prefixes, which are mirrored
 `ui/desktop/src/components/conversation/usageLimitNotice.ts`; a Rust test reads that file.
 
 In the desktop app a chat's own limit is set from the cost under its composer (the cost
-card's Limit section), and the monthly and default limits in Settings > App > Usage; see
+card's Limit section), and the monthly and default limits in Settings > Advanced > Usage; see
 [Shared controls](../desktop-ui/shared-controls.md#the-cost-cards-limit-section). The
 composer reads the chat's limit when it opens, after every turn, when a stored limit
 notice lands and whenever the chat's recorded usage moves (a title's side call lands after
