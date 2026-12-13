@@ -734,7 +734,7 @@ pub fn routes(state: Arc<AppState>) -> Router {
 }
 
 #[cfg(test)]
-#[path = "action_required/stale_card.rs"]
+#[path = "action_required/stale_card_tests.rs"]
 mod stale_card;
 
 #[cfg(test)]
