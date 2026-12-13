@@ -362,6 +362,9 @@
       '.figure-description{color:var(--muted);overflow-wrap:anywhere;}' +
       'svg{display:block;}svg text{fill:var(--text);font-size:14px;}' +
       '.figure-scroll{max-width:100%;overflow:auto;}' +
+      '.figure-size{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:4px;min-height:32px;padding:4px 10px;margin:0 0 8px;cursor:pointer;}' +
+      '.figure-size:hover{border-color:var(--muted);}' +
+      '.figure-size:focus-visible{outline:2px solid var(--text);outline-offset:3px;}' +
       '.figure-data{margin:16px auto 0;max-width:1200px;border-top:1px solid var(--border);padding-top:10px;}' +
       'summary{width:fit-content;color:var(--muted);cursor:pointer;}' +
       '.table-scroll{max-height:360px;overflow:auto;margin-top:10px;}' +
@@ -452,6 +455,50 @@
         layout();
       });
     }).observe(element);
+  }
+
+  // Recompute geometry in CSS pixels so labels and pointer targets stay at
+  // reading size. An explicit actual-size view keeps the native scroll region.
+  function responsiveFigure(svg, nativeWidth, draw) {
+    var region = svg.parentElement;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'figure-size';
+    button.hidden = true;
+    button.setAttribute('aria-controls', svg.id);
+    region.before(button);
+    var actual = false;
+    var available;
+
+    function layout() {
+      button.hidden = available >= nativeWidth;
+      button.textContent = actual ? 'Fit to width' : 'Actual size';
+      region.scrollLeft = 0;
+      region.scrollTop = 0;
+      draw(actual ? nativeWidth : available);
+      reportSize();
+      var hint = region.previousElementSibling;
+      if (hint.hidden) region.removeAttribute('aria-describedby');
+      else {
+        hint.id = svg.id + '-scroll-hint';
+        region.setAttribute('aria-describedby', hint.id);
+      }
+    }
+
+    function reset() {
+      if (!region.clientWidth || available === region.clientWidth) return;
+      available = region.clientWidth;
+      actual = false;
+      layout();
+    }
+
+    button.addEventListener('click', function () {
+      actual = !actual;
+      layout();
+    });
+    reset();
+    if (typeof ResizeObserver !== 'undefined') observeChartWidth(region, reset);
+    else window.addEventListener('resize', reset);
   }
 
   function fitSvgLabel(element, value, maxWidth) {
@@ -604,5 +651,6 @@
     renderChartLegend: renderChartLegend,
     wrapChartAxisLabel: wrapChartAxisLabel,
     observeChartWidth: observeChartWidth,
+    responsiveFigure: responsiveFigure,
   };
 })();

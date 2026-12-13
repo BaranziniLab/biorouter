@@ -583,11 +583,77 @@ if (process.argv.includes('--browser')) {
                   );
               }
             });
+            if (name === 'network' || name === 'kaplan_meier') {
+              const region = page.getByRole('region', { name: 'Scientific figure', exact: true });
+              const overview = await region.evaluate((node) => {
+                const frame = node.getBoundingClientRect();
+                const marks = [...node.querySelectorAll('circle, .survival-curve, .censor')];
+                return {
+                  fits: node.scrollLeft === 0 && node.scrollWidth <= node.clientWidth,
+                  visible: marks.every((mark) => {
+                    const box = mark.getBoundingClientRect();
+                    return (
+                      box.left >= frame.left &&
+                      box.right <= frame.right &&
+                      box.top >= frame.top &&
+                      box.bottom <= frame.bottom
+                    );
+                  }),
+                  circles: [...node.querySelectorAll('circle')].map((circle) => {
+                    const box = circle.getBoundingClientRect();
+                    return (
+                      document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) ===
+                      circle
+                    );
+                  }),
+                  drops: [...node.querySelectorAll('.survival-curve')].map(
+                    (curve) => curve.getBBox().height
+                  ),
+                  censors: node.querySelectorAll('.censor').length,
+                  button: document.querySelector('.figure-size').hidden,
+                };
+              });
+              check(`${name}/${theme}/${width}: overview fits all data before scrolling`, () => {
+                assert.ok(overview.fits && overview.visible);
+                assert.equal(overview.button, width === 1200);
+                if (name === 'network') {
+                  assert.equal(overview.circles.length, 4);
+                  assert.ok(overview.circles.every(Boolean), 'Each node is hit at its center');
+                } else {
+                  assert.equal(overview.drops.length, 2);
+                  assert.ok(overview.drops.every((drop) => drop > 0));
+                  assert.equal(overview.censors, 2);
+                  assert.ok(metrics.labels.some((label) => label.text === '12'));
+                }
+              });
+            }
             if (process.env.AUTOVIS_SCREENSHOT_DIR)
               await page.screenshot({
                 path: `${process.env.AUTOVIS_SCREENSHOT_DIR}/scientific-${name}-${theme}-${width}.png`,
                 fullPage: true,
               });
+            if ((name === 'network' || name === 'kaplan_meier') && width === 320) {
+              await page
+                .getByRole('button', { name: 'Actual size' })
+                .press('Enter', { timeout: 3000 });
+              await page.keyboard.press('Tab');
+              await page.keyboard.press('ArrowRight');
+              await page.waitForFunction(
+                () => document.querySelector('.figure-scroll').scrollLeft > 0,
+                null,
+                { timeout: 3000 }
+              );
+              const actual = await page.locator('.figure-scroll').evaluate((node) => ({
+                width: node.querySelector('svg').clientWidth,
+                focused: node === document.activeElement,
+                hint: !node.previousElementSibling.hidden,
+              }));
+              check(`${name}/${theme}: actual size supports horizontal keyboard scrolling`, () => {
+                assert.equal(actual.width, name === 'network' ? 720 : 800);
+                assert.ok(actual.focused && actual.hint);
+              });
+              // Leave actual size active. The next resize must reset the view and its scroll offset.
+            }
           }
           const data = await page.evaluate((kind) => {
             const attrs = (node, fields) =>

@@ -28,33 +28,55 @@
             if (kmData.title) document.getElementById('title').textContent = kmData.title;
 
             const margin = { top: 24, right: 24, bottom: 72, left: 76 };
-            const innerW = 700, innerH = 420;
-            const svg = d3.select('#chart').attr('width', margin.left + innerW + margin.right).attr('height', margin.top + innerH + margin.bottom);
+            const svg = d3.select('#chart');
             const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
 
             let maxT = 0;
             kmData.groups.forEach(function (grp) { grp.points.forEach(function (p) { if (p.time > maxT) maxT = p.time; }); });
-            const x = d3.scaleLinear().domain([0, maxT || 1]).range([0, innerW]);
-            const y = d3.scaleLinear().domain([0, 1]).range([innerH, 0]);
-
-            g.append('g').attr('transform', 'translate(0,' + innerH + ')').call(d3.axisBottom(x));
-            g.append('g').call(d3.axisLeft(y).tickFormat(d3.format('.0%')));
-            g.append('text').attr('x', innerW / 2).attr('y', innerH + 52).attr('text-anchor', 'middle')
-                .each(function () { BioRouterViz.fitSvgLabel(this, kmData.xAxisLabel || 'Time', innerW); });
-            g.append('text').attr('transform', 'rotate(-90)').attr('x', -innerH / 2).attr('y', -54).attr('text-anchor', 'middle')
-                .each(function () { BioRouterViz.fitSvgLabel(this, kmData.yAxisLabel || 'Survival probability', innerH); });
+            const x = d3.scaleLinear().domain([0, maxT || 1]);
+            const y = d3.scaleLinear().domain([0, 1]);
+            const timeAxis = g.append('g'), survivalAxis = g.append('g');
+            const timeLabel = g.append('text').attr('text-anchor', 'middle');
+            const survivalLabel = g.append('text').attr('transform', 'rotate(-90)').attr('y', -54).attr('text-anchor', 'middle');
 
             const step = d3.line().curve(d3.curveStepAfter).x(function (d) { return x(d.time); }).y(function (d) { return y(d.survival); });
 
             kmData.groups.forEach(function (grp, i) {
                 const col = d3.color(grp.color) ? grp.color : BioRouterViz.palette[i % BioRouterViz.palette.length];
                 const pts = grp.points.slice().sort(function (a, b) { return a.time - b.time; });
-                g.append('path').datum(pts).attr('fill', 'none').attr('stroke', col).attr('stroke-width', 2)
-                    .attr('stroke-dasharray', i % 2 ? '6,3' : null).attr('d', step);
+                g.append('path').datum(pts).attr('class', 'survival-curve').attr('fill', 'none').attr('stroke', col).attr('stroke-width', 2)
+                    .attr('stroke-dasharray', i % 2 ? '6,3' : null);
                 // Censoring ticks.
                 pts.filter(function (p) { return p.censored; }).forEach(function (p) {
-                    g.append('line').attr('x1', x(p.time)).attr('x2', x(p.time)).attr('y1', y(p.survival) - 5).attr('y2', y(p.survival) + 5).attr('stroke', col).attr('stroke-width', 1.5);
+                    g.append('line').datum(p).attr('class', 'censor').attr('stroke', col).attr('stroke-width', 1.5);
                 });
+            });
+            BioRouterViz.responsiveFigure(svg.node(), 800, function (width) {
+                const innerW = Math.max(1, Math.min(width, 800) - margin.left - margin.right);
+                const innerH = Math.min(420, Math.max(240, innerW * 0.7));
+                svg.attr('width', margin.left + innerW + margin.right).attr('height', margin.top + innerH + margin.bottom);
+                x.range([0, innerW]);
+                y.range([innerH, 0]);
+
+                const times = x.ticks(Math.max(2, Math.floor(innerW / 52))).filter(function (time) { return x(time) < innerW - 40; });
+                times.push(maxT || 1);
+                const labels = BioRouterViz.formatScaleValues(times);
+                timeAxis.attr('transform', 'translate(0,' + innerH + ')')
+                    .call(d3.axisBottom(x).tickValues(times).tickFormat(function (_, i) { return labels[i]; }));
+                timeAxis.selectAll('.tick text').attr('text-anchor', function (_, i) {
+                    return i === times.length - 1 && this.getComputedTextLength() > 2 * margin.right ? 'end' : 'middle';
+                });
+                survivalAxis.call(d3.axisLeft(y).ticks(innerH < 320 ? 5 : 10).tickFormat(d3.format('.0%')));
+                timeLabel.attr('x', innerW / 2).attr('y', innerH + 52);
+                survivalLabel.attr('x', -innerH / 2);
+                BioRouterViz.fitSvgLabel(timeLabel.node(), kmData.xAxisLabel || 'Time', innerW);
+                BioRouterViz.fitSvgLabel(survivalLabel.node(), kmData.yAxisLabel || 'Survival probability', innerH);
+                BioRouterViz.hideOverlappingSvgLabels(svg.node(), 'text');
+
+                g.selectAll('.survival-curve').attr('d', step);
+                g.selectAll('.censor')
+                    .attr('x1', function (p) { return x(p.time); }).attr('x2', function (p) { return x(p.time); })
+                    .attr('y1', function (p) { return y(p.survival) - 5; }).attr('y2', function (p) { return y(p.survival) + 5; });
             });
             BioRouterViz.renderFigureLegend(document.getElementById('groupLegend'), kmData.groups.map((group, index) => ({
                 label: group.label, color: d3.color(group.color) ? group.color : BioRouterViz.palette[index % BioRouterViz.palette.length], dashed: Boolean(index % 2)
