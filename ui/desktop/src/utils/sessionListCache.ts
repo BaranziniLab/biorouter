@@ -416,17 +416,22 @@ function settleHead(
   acp: SessionListResponse | undefined
 ): SessionListHead {
   const keep = new Set(namesPublishedDuringFetch.keys());
+  const separatePages = regular.total != null;
   // Each origin has its own keyset boundary. Applying one merged boundary
   // would drop older ACP chats whenever the regular head spans more time.
   const overlay = (page: SessionListResponse, isAcp: boolean) => {
     if (!page.has_more || !cachedSessions) return page.sessions;
-    const cached = acp
+    const cached = separatePages
       ? cachedSessions.filter((row) => Boolean(row.acp) === isAcp)
       : cachedSessions;
     return mergeSessionListHead(cached, page.sessions, keep);
   };
   const ordinary = overlay(regular, false);
-  const clients = acp ? overlay(acp, true) : [];
+  // If the second read failed, keep the last known ACP rows in the preview
+  // while a full read repairs it. Never publish the missing page as empty.
+  const missingAcp = separatePages && !acp;
+  const previousAcp = missingAcp ? cachedSessions?.filter((row) => row.acp) : [];
+  const clients = acp ? overlay(acp, true) : (previousAcp ?? []);
   const merged = clients.length ? sortByActivity([...ordinary, ...clients]) : ordinary;
   const rows = settleRowsReadDuringFetch(
     applyNamesPublishedDuringFetch(merged),
@@ -436,6 +441,7 @@ function settleHead(
   // A burst larger than one page can leave a gap even with a warm cache.
   // Show the preview immediately, but never publish it as a complete list.
   const partial =
+    missingAcp ||
     (!cachedSessions && (regular.has_more || acp?.has_more)) ||
     (regular.total != null && ordinary.length !== regular.total) ||
     (acp?.total != null && clients.length !== acp.total);
@@ -491,11 +497,11 @@ export async function refreshSessionListHead(includeSubagents?: boolean): Promis
       const regular = await read('regular');
       // Older daemons ignore origin, omit the filtered count and already
       // return both kinds in the first response.
-      const acp = regular.total == null ? undefined : await read('acp');
+      const acp = regular.total == null ? undefined : await read('acp').catch(() => undefined);
       if (generation !== requestGeneration) {
         return {
           sessions: [...regular.sessions, ...(acp?.sessions ?? [])],
-          partial: Boolean(regular.has_more || acp?.has_more),
+          partial: Boolean(regular.has_more || acp?.has_more || (regular.total != null && !acp)),
         };
       }
       return settleHead(regular, acp);

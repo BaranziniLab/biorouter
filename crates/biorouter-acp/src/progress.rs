@@ -204,7 +204,9 @@ mod tests {
             unreachable!()
         };
         let wire = serde_json::to_value(pending(&req)).unwrap();
-        assert_eq!(wire["status"], "pending");
+        // The schema omits the default pending status on the wire.
+        let received: ToolCall = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(received.status, ToolCallStatus::Pending);
         assert_eq!(
             wire["rawInput"],
             json!({"query": "human genome", "limit": 10})

@@ -3007,6 +3007,8 @@ const ATTACH_CALLS: &[&str] = &[
     ".add_extension(",
     ".add_extension_auto_injected(",
     ".add_extension_with_origin(",
+    ".add_client_extension(",
+    ".add_placed(",
     ".add_client(",
     ".add_inprocess_server(",
 ];
@@ -3028,6 +3030,21 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
          only at the doors counted here and loses when the chat is imported \
          (`person_tools::drop_from_imported_chat`); and `Agent::add_extension` itself, which hands \
          its caller's config to the manager",
+    ),
+    (
+        ".add_client_extension(",
+        "crates/biorouter/src/agents/agent.rs",
+        1,
+        "Agent forwards the supplied config to the manager's client-only registration path. \
+         The manager accepts only external stdio and HTTP servers, never a platform client",
+    ),
+    (
+        ".add_placed(",
+        "crates/biorouter/src/agents/extension_manager.rs",
+        3,
+        "The two profile placements in place_and_add keep the caller's config identity through \
+         renames. add_client_extension validates the external transport and reserved names, \
+         then places the literal client name without replacing an existing profile extension",
     ),
     (
         ".add_extension_auto_injected(",
@@ -3131,12 +3148,18 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
     (
         ".add_extension(",
         "crates/biorouter-acp/src/server.rs",
-        3,
-        "`add_builtins`, the `--with-builtin` names of whoever started the server, which \
-         `run_ws` refuses for the capabilities' own clients before an agent is built (a row of \
-         DICTIONARY_DOORS); `with_config`, the person's enabled extensions, which the WebSocket \
-         server never loads; and `on_new_session`, a client's own stdio or http servers, never a \
-         platform client",
+        2,
+        "add_builtins loads --with-builtin names, which run_ws checks by capability identity \
+         before building the agent (DICTIONARY_DOORS). profile_agent loads the person's enabled \
+         extensions unchanged. The WebSocket server never loads the profile",
+    ),
+    (
+        ".add_client_extension(",
+        "crates/biorouter-acp/src/server.rs",
+        1,
+        "session_agent handles both new and load. It converts only external MCP transports \
+         and rejects name conflicts with the profile. WebSocket clients cannot launch stdio \
+         servers. The manager refuses platform clients independently of their supplied name",
     ),
     // -- biorouter-cli ------------------------------------------------------
     (

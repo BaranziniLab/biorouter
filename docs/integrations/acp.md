@@ -24,7 +24,7 @@ Check the returned `protocolVersion` and `agentCapabilities`. Record `agentInfo.
 | `loadSession` | Use `session/load` with the saved `sessionId`, `cwd` and current `mcpServers`. |
 | `mcpCapabilities.http` | Streamable HTTP is available in addition to stdio MCP. Legacy SSE is unsupported. |
 | `promptCapabilities.image`, `promptCapabilities.embeddedContext` | Send text, images or embedded resources. Audio is unsupported. |
-| `sessionCapabilities.title` | When present, offer `session/set_title`. |
+| `sessionCapabilities.title` | When present, offer `session/set_title` for chats created through ACP. |
 | `configOptions` in the new or load result | Offer a model selector only when the session returns a model option. |
 
 Replace the example directory and endpoint with an existing absolute project directory and a running server. An invalid working directory on creation falls back to the process directory.
@@ -51,7 +51,7 @@ Supply `org.biorouter/topic` on creation or the first prompt for a short suggest
 {"jsonrpc":"2.0","id":4,"method":"session/set_title","params":{"sessionId":"s1","title":"Connections in the demo graph"}}
 ```
 
-Use the returned `title`. Biorouter normalizes whitespace, limits explicit titles to 80 Unicode characters and rejects blank titles and invisible control characters. Keep credentials out of titles.
+Only chats with a recorded ACP origin can be renamed over ACP. Loading an ordinary chat or a legacy chat with unknown origin does not grant rename access. If the request is declined, keep the client label local. On success, use the returned `title`. Biorouter normalizes whitespace, limits explicit titles to 80 Unicode characters and rejects blank titles and invisible control characters. Keep credentials out of titles.
 
 A successful explicit rename also sends `session/update` with `update.sessionUpdate` set to `session_info_update` and the saved `update.title`. Automatic title changes send this notification only if the client opted in at initialization.
 
@@ -69,7 +69,8 @@ A switch requested mid-turn waits for the turn to finish. Continue servicing per
 
 Keep reading while a prompt is pending. Route `session/update` by session and merge `tool_call` and `tool_call_update` by `toolCallId`.
 
-- Treat missing status as `pending`. The optional `rawInput` preview can omit or redact values. Handle `session/request_permission` separately using its actual arguments and offered choices. Never infer consent from a preview.
+- Treat missing status as `pending`. The optional `rawInput` preview can show short search terms, paths, labels and paging values. It omits other fields and masks recognized credentials. A query can still contain private text or an unmarked secret. Keep previews in the trusted chat and out of logs and analytics.
+- Handle `session/request_permission` separately using its actual arguments and offered choices. Never infer consent from a preview.
 - Start live activity on `in_progress` after approval when required. Nested Code Execution work may change the enclosing call's title. Clear activity on `completed`, `failed` or turn termination. During `session/load`, render replayed events as history.
 - To stop a turn, send a `session/cancel` notification with `params` equal to `{"sessionId":"s1"}` and no request ID. Await the original prompt response with `stopReason: "cancelled"`.
 
@@ -77,7 +78,7 @@ Malformed parameters on a recognized request return `-32602` with the request ID
 
 ## Compatibility and migration
 
-For planned breaking changes to this documented ACP v1 stdio interface, Biorouter gives **at least 90 days’ notice** in both [GitHub Releases](https://github.com/BaranziniLab/biorouter/releases) and this guide. Each notice identifies the affected clients and deprecated behavior, gives a migration example and names the earliest removal date. Count from the later publication. Urgent security, privacy or data-loss fixes may require shorter notice. Document the reason, affected versions, effective date and mitigation in both places as soon as safe.
+The proposed policy is pending maintainer approval. For planned breaking changes to this documented ACP v1 stdio interface, Biorouter would give **at least 90 days’ notice** in both [GitHub Releases](https://github.com/BaranziniLab/biorouter/releases) and this guide. Each notice identifies the affected clients and deprecated behavior, gives a migration example and names the earliest removal date. Count from the later publication. Urgent security, privacy or data-loss fixes may require shorter notice. Document the reason, affected versions, effective date and mitigation in both places as soon as safe.
 
 Clients should ignore unknown optional fields and check capabilities on every launch. New optional fields, additional methods and corrections to behavior outside this contract can ship without a deprecation window.
 

@@ -11641,13 +11641,15 @@ impl Agent {
             }
         }
         let tool_name = tool_call.name.to_string();
-        let (request_id, result) = Box::pin(self.dispatch_tool_call_after_sidecar(
-            tool_call,
-            request_id,
-            cancellation_token,
-            session,
-            capability,
-        ))
+        let (request_id, result) = boxed_off_frame(|| {
+            self.dispatch_tool_call_after_sidecar(
+                tool_call,
+                request_id,
+                cancellation_token,
+                session,
+                capability,
+            )
+        })
         .await;
         let Some(sidecar) = sidecar else {
             return (request_id, result);
@@ -12082,15 +12084,15 @@ impl Agent {
             };
 
             // Clone the result to ensure no references to extension_manager are returned
-            let result = self
-                .extension_manager
-                .dispatch_tool_call(
+            let result = boxed_off_frame(|| {
+                self.extension_manager.dispatch_tool_call(
                     &session.id,
                     tool_call.clone(),
                     cap,
                     cancellation_token.unwrap_or_default(),
                 )
-                .await;
+            })
+            .await;
             result.unwrap_or_else(|e| {
                 admitted = false;
                 // Try to downcast to ErrorData to avoid double wrapping
@@ -17533,17 +17535,21 @@ impl Agent {
                                     ) = {
                                         let live = self.extension_manager.get_extension_configs().await;
                                         let identities = crate::config::extension_renames::approval_identities(&session, &live);
-                                        let gate = crate::config::extension_renames::APPROVAL_IDENTITIES.scope(identities, self.inspect_and_gate_tool_requests(
-                                            &mut remaining_requests,
-                                            admission_denials,
-                                            &conversation,
-                                            biorouter_mode,
-                                            &session,
-                                            &request_to_response_map,
-                                            cancel_token.clone(),
-                                            &turn_guard,
-                                        ));
-                                        futures::pin_mut!(gate);
+                                        let mut gate = boxed_off_frame(|| {
+                                            crate::config::extension_renames::APPROVAL_IDENTITIES.scope(
+                                                identities,
+                                                self.inspect_and_gate_tool_requests(
+                                                    &mut remaining_requests,
+                                                    admission_denials,
+                                                    &conversation,
+                                                    biorouter_mode,
+                                                    &session,
+                                                    &request_to_response_map,
+                                                    cancel_token.clone(),
+                                                    &turn_guard,
+                                                ),
+                                            )
+                                        });
                                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Gating);
                                         loop {
                                             match next_gate_wake(&mut gate, &session_config.id, Some(self))

@@ -834,11 +834,14 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       if (!browser) return ctx.skip();
       const TOTAL = 60;
       const now = oneDayEnd((TOTAL - 1) * 60_000);
-      const requested: string[] = [];
+      const requested: URLSearchParams[] = [];
       // The default view pages by 10 from an opaque cursor, as the daemon does.
       const serve = (url: string) => {
-        requested.push(url);
         const query = new URL(url).searchParams;
+        requested.push(query);
+        if (query.get('origin') === 'acp') {
+          return { sessions: [], total: 0, has_more: false, next_cursor: null };
+        }
         const from = Number(query.get('cursor') ?? 0);
         const limit = Number(query.get('limit') ?? 10);
         const rows = Array.from({ length: Math.min(limit, TOTAL - from) }, (_, i) => ({
@@ -854,6 +857,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         const next = from + rows.length;
         return {
           sessions: rows,
+          total: TOTAL,
           has_more: next < TOTAL,
           next_cursor: next < TOTAL ? String(next) : null,
         };
@@ -863,11 +867,18 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         await settle(tab);
         const short = await scrollBox(tab);
         expect(short.scroll, 'ten rows overflow the short list').toBeGreaterThan(short.client);
-        expect(requested).toHaveLength(1);
+        expect(requested.map((q) => q.get('origin')).sort()).toEqual(['acp', 'regular']);
+        expect(requested.every((q) => !q.has('cursor'))).toBe(true);
 
         // The window grows: the same ten rows now leave room, and nothing scrolls.
         await tab.setViewportSize({ width: 1200, height: 1400 });
-        await expect.poll(() => requested.length, { timeout: 5_000 }).toBeGreaterThan(1);
+        await expect
+          .poll(
+            () => requested.some((q) => q.get('origin') === 'regular' && q.get('cursor') === '10'),
+            { timeout: 5_000 }
+          )
+          .toBe(true);
+        expect(requested.filter((q) => q.get('origin') === 'acp')).toHaveLength(1);
         await expect
           .poll(
             async () => {

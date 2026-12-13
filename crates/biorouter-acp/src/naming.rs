@@ -72,6 +72,15 @@ pub(crate) fn client_name(request: &InitializeRequest) -> String {
         .unwrap_or_else(|| "ACP".to_owned())
 }
 
+/// A failed lookup has not established that its input is a session ID.
+/// Only repeat the date, allocated-store and ephemeral formats we issue.
+pub(crate) fn displayable_session_id(id: &str) -> bool {
+    static ISSUED_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:[0-9]{8}|s[0-9a-f]{7}|e[0-9a-z]{7})_[1-9][0-9]{0,18}$").unwrap()
+    });
+    ISSUED_ID.is_match(id)
+}
+
 pub(crate) fn origin(client: &str, request: &NewSessionRequest) -> AcpOrigin {
     let project = request
         .meta

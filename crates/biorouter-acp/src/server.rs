@@ -1142,10 +1142,14 @@ impl BioRouterAcpAgent {
     ) -> Result<LoadSessionResponse, sacp::Error> {
         let session_id = args.session_id.to_string();
         let manager = &self.factory.config.session_manager;
-        let chat = manager
-            .get_session(&session_id, true)
-            .await
-            .map_err(|_| sacp::Error::invalid_params().data("Failed to load session"))?;
+        let chat = manager.get_session(&session_id, true).await.map_err(|_| {
+            let error = sacp::Error::invalid_params();
+            if crate::naming::displayable_session_id(&session_id) {
+                error.data(format!("Failed to load session {session_id}"))
+            } else {
+                error.data("Failed to load session")
+            }
+        })?;
         let cwd = if chat.message_count == 0 {
             &args.cwd
         } else {

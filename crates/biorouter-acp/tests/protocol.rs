@@ -158,6 +158,21 @@ async fn invalid_parameters_are_answered_without_echoing_input_or_closing_the_co
         reply["result"]["agentCapabilities"]["sessionCapabilities"]["title"],
         json!({})
     );
+    for (id, untrusted) in [
+        (13, "token-PRIVATE"),
+        (14, "abc123xyz"),
+        (15, "no-such-chat"),
+    ] {
+        let reply = client
+            .request(
+                json!(id),
+                "session/load",
+                json!({"sessionId":untrusted, "cwd":client.dir.path(), "mcpServers":[]}),
+            )
+            .await;
+        assert_eq!(reply["error"]["code"], -32602);
+        assert!(!reply.to_string().contains(untrusted));
+    }
     client.close().await;
 }
 

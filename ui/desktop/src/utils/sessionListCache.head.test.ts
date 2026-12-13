@@ -154,6 +154,30 @@ describe('refreshSessionListHead', () => {
     await vi.waitFor(() => expect(getCachedSessionList()).toEqual([...acp, ...regular]));
   });
 
+  it.each([false, true])(
+    'keeps regular chats visible if the ACP preview fails (warm cache %s)',
+    async (warm) => {
+      const regular = chat('fresh', 20);
+      const acp = chat('client', 30, { acp: { client: 'Explorer' } });
+      const full = deferred<unknown>();
+      if (warm) {
+        mocks.listSessions.mockResolvedValueOnce(page([acp, chat('old', 10)], false));
+        await refreshSessionList();
+      }
+      mocks.listSessions
+        .mockResolvedValueOnce({ data: { sessions: [regular], total: 1 } })
+        .mockRejectedValueOnce(new Error('ACP page unavailable'))
+        .mockReturnValueOnce(full.promise);
+
+      const head = await refreshSessionListHead();
+      expect(head.partial).toBe(true);
+      expect(ids(head.sessions)).toEqual(warm ? ['client', 'fresh'] : ['fresh']);
+      expect(ids(getCachedSessionList())).toEqual(warm ? ['client', 'old'] : []);
+      full.resolve(page([acp, regular], false));
+      await vi.waitFor(() => expect(getCachedSessionList()).toEqual([acp, regular]));
+    }
+  );
+
   it('merges each origin against its own boundary and drops deleted ACP rows', async () => {
     const acp = (id: string, n: number) => chat(id, n, { acp: { client: 'Explorer' } });
     mocks.listSessions

@@ -4185,8 +4185,7 @@ impl ExtensionManager {
     /// tools/list match even for a forged call, failing closed on discovery errors.
     pub(super) async fn client_tool_allowed(&self, name: &str) -> bool {
         !self.client_extensions_only
-            || self
-                .get_all_tools_cached()
+            || super::agent::boxed_off_frame(|| self.get_all_tools_cached())
                 .await
                 .is_ok_and(|snapshot| snapshot.tools.iter().any(|tool| tool.name == name))
     }
@@ -5232,12 +5231,9 @@ impl ExtensionManager {
             .split_once("__")
             .is_some_and(|(id, _)| crate::config::extension_renames::rename_touching(id).is_some());
         if !is_renamed {
-            return Box::pin(self.dispatch_resolved_tool_call(
-                session_id,
-                tool_call,
-                cap,
-                cancellation_token,
-            ))
+            return super::agent::boxed_off_frame(|| {
+                self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
+            })
             .await;
         }
         let identities = match self
@@ -5255,12 +5251,9 @@ impl ExtensionManager {
         crate::config::extension_renames::APPROVAL_IDENTITIES
             .scope(
                 identities,
-                Box::pin(self.dispatch_resolved_tool_call(
-                    session_id,
-                    tool_call,
-                    cap,
-                    cancellation_token,
-                )),
+                super::agent::boxed_off_frame(|| {
+                    self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
+                }),
             )
             .await
     }
