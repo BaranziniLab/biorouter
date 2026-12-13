@@ -181,7 +181,7 @@ instructions: |
   - Enable/disable extensions
   - Test extension interactions
   - Verify isolation between extensions
-  - In the desktop, verify Crew appears in Settings > Chat > Capabilities and is absent from the Extensions page and the composer's Tools popover. Preserve the fixture's existing Crew on/off choice.
+  - In the desktop, open Settings > Advanced > New chats start with > Crew. Verify the new-chat switch is on the Crew page and absent from the Extensions page and the composer's Tools popover. Preserve the fixture's existing Crew on/off choice.
   - In a disposable chat, browse `/` and `/ext:` and confirm current capability labels including Biorouter Copilot. Select a session-only extension and verify its exact reference identity.
   - Submit `/extend Biorouter Copilot` and verify guidance names `/ext:BiorouterCopilot` without model execution or a permission grant.
   - Verify `/effort` and a harmless configured workflow in the desktop, TUI, and classic CLI. A missing workflow must report its problem instead of falling through to the model.
@@ -232,7 +232,7 @@ instructions: |
   fixture or desktop leaves GUI evidence unavailable; never claim a skipped action passed.
 
   For a Crew-enabled fixture, additionally:
-  - Toggle Crew in Settings > Chat > Capabilities, reload the disposable fixture, and verify the choice persists; restore its original value.
+  - Toggle the new-chat switch on the Crew page, reload the disposable fixture, and verify the choice persists; restore its original value.
   - Confirm the empty `/crew` view identifies the isolated profile and does not imply authentication success when no workspace exists
   - Exercise the workspace form's required connection, invitation, and pinned-key validation using synthetic values only
   - Verify first-host preparation is explicit, host-key trust is visible, and no private key or provider credential is entered into the fixture
@@ -583,6 +583,14 @@ prompt: |
      the user's normal profile, credentials, or installed packages for these tests.
   7. Verify the marketplace lists ChemoinformaticsAgent as `chemoinformatics-tools` and the
      separate skill as `chemoinformatics`. Use the catalog metadata only.
+  8. In the approved disposable desktop fixture, open Skills, Extensions and Workflows.
+     Check that Yours and Marketplace show the corresponding items. Search by name, open
+     a result, and use Escape to return to the same list and filter. Repeat at 800 pixels.
+     Verify that Settings > Advanced links to the new-chat defaults on their own pages.
+  9. With a local fixture catalog and two disposable tracked skills, request an update for
+     one skill. Verify that only its installation ID was checked, that the other skill is
+     unchanged, and that a modified package still needs its usual review. Do not install
+     remote packages or use a real profile. Record unavailable fixture checks as NOT OBSERVABLE.
   
   Log results to: {{ workspace_dir }}/phase2_extensions.md
   {% endif %}
