@@ -162,6 +162,33 @@ for line in sys.stdin:
         }
     }
 
+    /// Exercise the installed CLI through the same provider used by the picker.
+    /// This only lists models and never starts a thread or turn.
+    #[tokio::test]
+    #[ignore = "requires a signed-in Codex CLI"]
+    async fn installed_codex_lists_the_signed_in_accounts_models() {
+        use biorouter::providers::coding_agent::catalog::{with_forced_refresh, CatalogSource};
+
+        let root = tempfile::tempdir().unwrap();
+        let _guard = env_lock::lock_env([("BIOROUTER_PATH_ROOT", root.path().to_str())]);
+        let provider = CodexProvider::from_env(ModelConfig::new_or_fail(CODEX_DEFAULT_MODEL))
+            .await
+            .unwrap();
+        let live = with_forced_refresh(provider.read_catalog()).await;
+        assert_eq!(live.source, CatalogSource::Live);
+        assert_eq!(live.signed_in, Some(true));
+        let ids = live.ids();
+        assert!(!ids.is_empty());
+        if let Some(default) = live.cli_default {
+            assert!(ids.contains(&default));
+        }
+        assert_eq!(
+            provider.fetch_recommended_models().await.unwrap(),
+            Some(ids.clone())
+        );
+        println!("Signed-in Codex picker models {ids:?}");
+    }
+
     #[tokio::test]
     async fn codex_model_refresh_uses_account_catalog_before_static_and_canonical_models() {
         let fixture = FakeCodex::new(
