@@ -1,3 +1,8 @@
+import { useLayoutEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useSidebar } from '../ui/sidebar';
+import { useCrewColumn } from './CrewColumnSlot';
+import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { isBrowserSurface } from '../../utils/surface';
 import { CrewNeedsDesktop } from './CrewNeedsDesktop';
 import { CrewLayout } from './layout/CrewLayout';
@@ -26,20 +31,37 @@ export const CREW_APP_OPTIONS: Readonly<CrewControllerOptions> = {
  * `integration/legacyStylesheet.test.ts` keeps them that way: it fails if either path exists
  * again or if any source file imports or mocks them.
  *
- * In a browser opened with `biorouter serve` it shows only why Crew needs the desktop app
+ * In a browser opened with `biorouter serve` it shows the new-chat setting and why Crew needs the desktop app
  * (`CrewNeedsDesktop`, CROSSCUT-5): the daemon there refuses every Crew request, so the controller
  * is not mounted and nothing asks it.
  */
 export default function CrewApp() {
-  if (isBrowserSurface()) return <CrewNeedsDesktop />;
+  if (isBrowserSurface())
+    return <CrewNeedsDesktop action={<CapabilityDefault capability="crew" />} />;
   return <CrewDesktopApp />;
 }
 
+function RevealCrewDefault() {
+  const { setOpen } = useSidebar();
+  const revealed = useRef(false);
+  useLayoutEffect(() => {
+    if (revealed.current) return;
+    revealed.current = true;
+    setOpen(true);
+  }, [setOpen]);
+  return null;
+}
+
 function CrewDesktopApp() {
+  const [params] = useSearchParams();
+  const column = useCrewColumn();
   const controller = useCrewController(CREW_APP_OPTIONS);
   return (
     <CrewControllerProvider controller={controller}>
-      <CrewLayout />
+      {column && controller.connection && params.get('section') === 'crewCapability' && (
+        <RevealCrewDefault />
+      )}
+      <CrewLayout action={<CapabilityDefault capability="crew" />} />
     </CrewControllerProvider>
   );
 }

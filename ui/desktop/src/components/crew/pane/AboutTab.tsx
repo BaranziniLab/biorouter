@@ -3,6 +3,7 @@ import { Button } from '../../ui/button';
 import { Disclosure } from '../../ui/disclosure';
 import { InfoTip } from '../../ui/info-tip';
 import { cn } from '../../../utils';
+import { ArchiveChannel, DeleteChannel } from '../dialogs/confirmations';
 import { managesChannel, mayDeleteChannel } from '../dialogs/governance';
 import { channelName, PersonName, teamName } from '../identity';
 import { aboutCopy } from './copy';
@@ -26,8 +27,8 @@ function Row({
   return (
     <div className="biorouter-settings-row flex min-w-0 items-start justify-between gap-3 px-1 py-2.5">
       <dl className="min-w-0 flex-1">
-        <dt className="text-supporting text-text-muted">{label}</dt>
-        <dd className="mt-0.5 min-w-0 break-words text-label text-text-default">{children}</dd>
+        <dt className="text-label text-text-default">{label}</dt>
+        <dd className="mt-0.5 min-w-0 break-words text-secondary text-text-muted">{children}</dd>
       </dl>
       {action ? <div className="flex shrink-0 items-center">{action}</div> : null}
     </div>
@@ -49,7 +50,7 @@ function Row({
  * Transfer for the owner, Delete channel… where `mayDeleteChannel` says so. The broker decides.
  */
 export function AboutTab({ canRename = false, className }: AboutTabProps) {
-  const { crew, channel, team, dir, isOwner, snapshot } = usePanePresentation();
+  const { crew, channel, team, dir, isOwner, snapshot, verified } = usePanePresentation();
   const dangerId = useId();
   const [copyOutcome, setCopyOutcome] = useState<'copied' | 'failed' | null>(null);
   const timer = useRef<number | null>(null);
@@ -59,7 +60,44 @@ export function AboutTab({ canRename = false, className }: AboutTabProps) {
     },
     []
   );
+  const archive = useRef<HTMLButtonElement>(null);
+  const remove = useRef<HTMLButtonElement>(null);
+  const pane = crew.ui.pane;
+  const decision = pane?.mode === 'details' ? pane.decision : null;
+  const current = useRef(decision);
+  const manageTools = !!channel && managesChannel(snapshot, channel) && !channel.archived;
+  const canDelete =
+    !!channel &&
+    mayDeleteChannel(snapshot, channel, {
+      capabilities: crew.capabilities,
+      viewerIsHost: crew.isHost,
+    });
+  const valid =
+    decision &&
+    verified &&
+    decision.channelId === channel?.id &&
+    decision.expectedName === channel.name &&
+    (decision.action === 'archive' ? manageTools : canDelete);
+  const { openPane } = crew;
+  useEffect(() => {
+    current.current = decision;
+    if (decision && !valid) openPane({ mode: 'details', tab: 'about' });
+    return () => {
+      current.current = null;
+    };
+  }, [decision, valid, openPane]);
   if (!channel) return null;
+  const ask = (action: 'archive' | 'delete') =>
+    openPane({
+      mode: 'details',
+      tab: 'about',
+      decision: { action, channelId: channel.id, expectedName: channel.name },
+    });
+  const close = () => {
+    if (!decision || current.current !== decision) return;
+    openPane({ mode: 'details', tab: 'about' });
+    (decision.action === 'archive' ? archive : remove).current?.focus();
+  };
 
   const copyId = async () => {
     const copied = await copyText(channel.id);
@@ -76,12 +114,7 @@ export function AboutTab({ canRename = false, className }: AboutTabProps) {
       : copyOutcome === 'failed'
         ? aboutCopy.copyFailed
         : null;
-  const manageTools = managesChannel(snapshot, channel) && !channel.archived;
   const ownerTools = isOwner && !channel.archived;
-  const canDelete = mayDeleteChannel(snapshot, channel, {
-    capabilities: crew.capabilities,
-    viewerIsHost: crew.isHost,
-  });
   const restricted = channel.classification !== 'public_safe';
 
   return (
@@ -178,14 +211,12 @@ export function AboutTab({ canRename = false, className }: AboutTabProps) {
             {manageTools && (
               <Button
                 type="button"
-                variant="critical"
+                variant="ghost"
                 size="sm"
-                onClick={() =>
-                  crew.openDialog({
-                    kind: 'confirm',
-                    confirm: { action: 'archive-channel', channelId: channel.id },
-                  })
-                }
+                ref={archive}
+                disabled={!verified}
+                aria-expanded={decision?.action === 'archive'}
+                onClick={() => ask('archive')}
               >
                 {aboutCopy.archive}
               </Button>
@@ -193,19 +224,23 @@ export function AboutTab({ canRename = false, className }: AboutTabProps) {
             {canDelete && (
               <Button
                 type="button"
-                variant="critical"
+                variant="ghost"
                 size="sm"
-                onClick={() =>
-                  crew.openDialog({
-                    kind: 'confirm',
-                    confirm: { action: 'delete-channel', channelId: channel.id },
-                  })
-                }
+                ref={remove}
+                disabled={!verified}
+                aria-expanded={decision?.action === 'delete'}
+                onClick={() => ask('delete')}
               >
                 {aboutCopy.delete}
               </Button>
             )}
           </div>
+          {valid && decision?.action === 'archive' && (
+            <ArchiveChannel channelId={channel.id} onClose={close} inline />
+          )}
+          {valid && decision?.action === 'delete' && (
+            <DeleteChannel channelId={channel.id} onClose={close} inline />
+          )}
         </section>
       )}
     </div>

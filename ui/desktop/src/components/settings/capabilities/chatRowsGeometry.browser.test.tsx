@@ -29,6 +29,8 @@ const MEMORY_CSS = readFileSync(resolve(here, '../memory/memory.css'), 'utf8');
 const TOKEN_NAMES = [
   '--control-md',
   '--control-sm',
+  '--shape-control',
+  '--shape-inner',
   '--radius-full',
   '--radius-element',
   '--radius-inner',
@@ -72,13 +74,14 @@ svg { display: block; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
   clip: rect(0, 0, 0, 0); white-space: nowrap; border-width: 0; }
 .text-label { font-size: 14px; line-height: 20px; font-weight: 500; }
-.text-secondary { font-size: 13px; line-height: 18px; }
+.text-secondary { font-size: 14px; line-height: 20px; }
+.text-section { font-size: 17px; line-height: 24px; font-weight: 600; }
 .text-supporting, .text-caps { font-size: 12px; line-height: 16px; }
 .flex { display: flex; } .items-center { align-items: center; } .items-start { align-items: flex-start; }
 .flex-1 { flex: 1 1 0%; } .min-w-0 { min-width: 0; } .gap-1 { gap: 4px; } .gap-2 { gap: 8px; }
 .gap-3 { gap: 12px; } .flex-wrap { flex-wrap: wrap; } .px-3 { padding-inline: 12px; }
 .py-2\\.5 { padding-block: 10px; } .mx-3 { margin-inline: 12px; } .mt-1 { margin-top: 4px; }
-.mb-1 { margin-bottom: 4px; } .mb-2 { margin-bottom: 8px; } .rounded-element { border-radius: 8px; }
+.mb-1 { margin-bottom: 4px; } .mb-2 { margin-bottom: 8px; } .rounded-element { border-radius: 4px; }
 .biorouter-settings-list { display: flex; flex-direction: column; }
 .biorouter-settings-section-header { margin-bottom: 8px; }
 .br-switch { flex: none; }
@@ -97,7 +100,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
     contents: `
       const names = ['developer','computercontroller','webdocuments','autovisualiser','code_execution',
         'extensionmanager','skills','todo','memory','knowledge','agent_drafter','chatrecall','workspace',
-        'models'];
+        'models', 'settings', 'browser'];
       const extensionsList = names.map((name) => ({ type: 'platform', name, description: name, enabled: true }));
       export const useConfig = () => ({ extensionsList, addExtension: async () => {}, getExtensions: async () => [], config: {}, upsert: async () => {} });
     `,
@@ -260,7 +263,7 @@ describe('the Chat tab rows in a real layout engine (spec 3.14, 5.7)', () => {
           (row) => row.getBoundingClientRect().height
         )
       );
-      expect(heights).toHaveLength(18);
+      expect(heights).toHaveLength(11);
       for (const height of heights) near(height, 40, 'capability row');
     } finally {
       await tab.close();
@@ -380,7 +383,7 @@ describe('the Chat tab rows in a real layout engine (spec 3.14, 5.7)', () => {
         };
       });
       near(m.toggle.height, 28, 'focus box height');
-      expect(m.radius, 'focus box radius').toBe('8px');
+      expect(m.radius, 'focus box radius').toBe('4px');
       near(m.row.height, 40, 'category row');
       // The box reaches 8px past the chevron; the chevron and name keep the old positions.
       near(m.chevron.left - m.toggle.left, 8, 'room left of the chevron');

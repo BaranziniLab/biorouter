@@ -79,7 +79,7 @@ export function SettingSelect<T extends string>({
         <Button
           variant="secondary"
           size="sm"
-          className={cn('justify-between', triggerClassName)}
+          className={cn('br-settings-select justify-between', triggerClassName)}
           aria-busy={pending || undefined}
           aria-labelledby={ariaLabelledBy ? `${ariaLabelledBy} ${valueId}` : undefined}
           aria-label={ariaLabelledBy ? undefined : ariaLabel}

@@ -49,7 +49,7 @@ export const PRIVACY_CONFIG_KEYS: readonly string[] = [
 ];
 
 /** Where the privacy switch lives, as every surface names it. */
-export const PRIVACY_SETTINGS_PATH = 'Settings > App > Privacy';
+export const PRIVACY_SETTINGS_PATH = 'Settings > Privacy';
 
 /**
  * How the cross-institution mixing policy is changed today: it is not, from the app. Privacy

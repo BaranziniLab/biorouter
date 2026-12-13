@@ -100,7 +100,7 @@ describe('the connection bar beside a covering pane', () => {
     // And the shape says what it must: the bar is the channel's own row, between band and body.
     expect(stageShape(stage!)).toEqual([
       'section.crew-channel',
-      'section.crew-channel > header',
+      'section.crew-channel > header.crew-channel-band',
       'section.crew-channel > div.crew-channel-bar.crew-connection-bar',
       'section.crew-channel > div.crew-channel-body',
       'aside.crew-pane',

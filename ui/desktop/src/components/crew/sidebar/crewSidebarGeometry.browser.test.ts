@@ -57,9 +57,9 @@ body { margin: 0; font: 14px/20px sans-serif; }
 * { box-sizing: border-box; }`;
 
 /** The default window, and the app sidebar's width when it is open. */
-const WINDOW = { width: 1048, height: 760 };
-const APP_SIDEBAR = 288;
-const CREW_COLUMN = 240;
+const WINDOW = { width: 1440, height: 900 };
+const APP_SIDEBAR = 84;
+const CREW_COLUMN = 260;
 const PANE_WIDTH = 360;
 const PUSH_MIN = 800;
 
@@ -74,9 +74,9 @@ const launchChromium = async (): Promise<Browser | null> => {
   return null;
 };
 
-/** The page: the app sidebar (collapsed: 0px; open: 288px) beside its inset, which holds Crew. */
+/** The 84px rail and either the 260px docked column or its overlay. */
 function page(css: string, appSidebar: 'collapsed' | 'expanded', pane: 'open' | 'closed') {
-  const sidebarWidth = appSidebar === 'collapsed' ? 0 : APP_SIDEBAR;
+  const sidebarWidth = APP_SIDEBAR;
   return (
     '<!doctype html><html><head><style>' +
     TOKENS +
@@ -84,8 +84,7 @@ function page(css: string, appSidebar: 'collapsed' | 'expanded', pane: 'open' | 
     '</style></head><body>' +
     `<div style="display: flex; width: ${WINDOW.width}px; height: ${WINDOW.height}px">` +
     `<div data-slot="sidebar" data-state="${appSidebar}" style="flex: none; width: ${sidebarWidth}px"></div>` +
-    '<div data-slot="sidebar-inset" style="flex: 1 1 auto; min-width: 0; height: 100%">' +
-    '<div class="crew-app" id="app"><div class="crew-sidebar" id="column">' +
+    `<div id="column" style="flex:none;width:${CREW_COLUMN}px;padding-top:10px;${appSidebar === 'collapsed' ? 'position:absolute;left:84px;' : ''}">` +
     '<nav class="crew-sidebar-nav">' +
     '<div class="crew-sidebar-band" id="band">' +
     '<button type="button" class="crew-sidebar-switcher" id="switcher">' +
@@ -94,7 +93,7 @@ function page(css: string, appSidebar: 'collapsed' | 'expanded', pane: 'open' | 
     '</button></div>' +
     '<div class="crew-sidebar-status" id="status"><div class="crew-sidebar-status-word">Connected</div></div>' +
     '</nav></div>' +
-    '<div class="crew-main" id="main">' +
+    '<div data-slot="sidebar-inset" style="flex:1 1 auto;min-width:0;padding:10px 10px 10px 0"><div class="crew-app" id="app"><div class="crew-main" id="main">' +
     stageSkeleton({ note: false, pane }) +
     '</div></div></div></div></body></html>'
   );
@@ -166,65 +165,28 @@ describe('the Crew column in a real layout engine', () => {
       };
     });
 
-  it('keeps the column 240px and gives the channel room to push at 1048px, sidebar collapsed (Q2-39)', async (ctx) => {
-    if (!browser) return ctx.skip();
-    const tab = await open('collapsed', 'open');
-    try {
-      const m = await measure(tab);
-      near(m.column.width, CREW_COLUMN, 'Crew column');
-      near(m.main.width, WINDOW.width - CREW_COLUMN, 'channel + pane region');
-      expect(m.main.width).toBeGreaterThanOrEqual(PUSH_MIN);
-      // The pane PUSHES: beside the channel, full height, never over it.
-      near(m.pane.width, PANE_WIDTH, 'pane width');
-      near(m.pane.top, m.main.top, 'pane top');
-      near(m.body.right, m.pane.left, 'channel ends where the pane starts');
-    } finally {
-      await tab.close();
-    }
-  });
-
-  it('moves the switcher into its own row below the band, and shows "chen-lab" whole', async (ctx) => {
-    if (!browser) return ctx.skip();
-    const tab = await open('collapsed', 'closed');
-    try {
-      const m = await measure(tab);
-      // The band keeps the 44px titlebar reserve and nothing of Crew's under the controls…
-      near(m.band.top, 0, 'band top');
-      near(m.band.height, 44 + 36, 'band plus the switcher row');
-      expect(m.switcher.top).toBeGreaterThanOrEqual(44);
-      // …the switcher is centred in the 36px row under it, at the band's own inset, not pushed
-      // right by a margin…
-      near(m.switcher.top + m.switcher.height / 2, 44 + 18, 'switcher centre');
-      near(m.switcher.left, m.column.left + 8, 'switcher left');
-      // …the name is not cut…
-      expect(m.nameCut).toBe(false);
-      // …the status row follows the switcher's row…
-      near(m.status.top, m.band.bottom, 'status row top');
-      // …and the band's hairline stays at y=44, the channel header's bottom edge.
-      expect(m.bandBorder).toBe('0px');
-      expect(m.bandLine).toBe('43px 100% 1px');
-      expect(m.bandLineDrawn).toBe(true);
-      near(m.header.bottom, 44, 'channel header bottom');
-    } finally {
-      await tab.close();
-    }
-  });
-
-  it('keeps the switcher in the 44px band when the app sidebar is open', async (ctx) => {
-    if (!browser) return ctx.skip();
-    const tab = await open('expanded', 'closed');
-    try {
-      const m = await measure(tab);
-      near(m.column.width, CREW_COLUMN, 'Crew column');
-      near(m.band.height, 44, 'band');
-      expect(m.switcher.bottom).toBeLessThanOrEqual(44);
-      near(m.switcher.left, m.column.left + 8, 'switcher left');
-      expect(m.bandBorder).toBe('1px');
-      near(m.status.top, 44, 'status row top');
-    } finally {
-      await tab.close();
-    }
-  });
+  for (const state of ['expanded', 'collapsed'] as const) {
+    it('shares the shell column when ' + state, async (ctx) => {
+      if (!browser) return ctx.skip();
+      const tab = await open(state, 'open');
+      try {
+        const layout = await measure(tab);
+        const mainWidth =
+          WINDOW.width - APP_SIDEBAR - 10 - (state === 'expanded' ? CREW_COLUMN : 0);
+        near(layout.column.width, CREW_COLUMN, 'column width');
+        near(layout.main.width, mainWidth, 'panel width');
+        expect(mainWidth).toBeGreaterThanOrEqual(PUSH_MIN);
+        near(layout.body.width, mainWidth - PANE_WIDTH, 'timeline area');
+        near(layout.pane.width, PANE_WIDTH, 'pushed pane');
+        near(layout.switcher.top + layout.switcher.height / 2, 32, 'switcher centre');
+        near(layout.status.top + layout.status.height / 2, 76, 'connection centre');
+        expect(layout.nameCut).toBe(false);
+        expect(layout.bandBorder).toBe('0px');
+      } finally {
+        await tab.close();
+      }
+    });
+  }
 
   /**
    * Q2-40 read "the grid snaps while the aside slides". It does not: column 2 is `auto`, so it
@@ -253,7 +215,7 @@ describe('the Crew column in a real layout engine', () => {
         }
         return out;
       });
-      const region = WINDOW.width - CREW_COLUMN;
+      const region = WINDOW.width - APP_SIDEBAR - 10;
       // Every frame, the two share the region exactly: the grid follows the aside.
       for (const sample of samples) near(sample.channel + sample.pane, region, 'channel + pane');
       // And there ARE frames between: the channel passes through widths it would skip if it
@@ -270,7 +232,7 @@ describe('the Crew column in a real layout engine', () => {
    * Redesign spec 3.2, D3: a team header's chevron and its name sit 8px apart, the app's default
    * gap (it was 4px, tighter than every other glyph-and-label pair in the column).
    */
-  it('spaces a team header’s chevron 8px from its name (D3)', async (ctx) => {
+  it('spaces a team header’s chevron 12px from its name (D3)', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await browser!.newPage({ viewport: WINDOW });
     try {
@@ -290,7 +252,7 @@ describe('the Crew column in a real layout engine', () => {
           document.getElementById('team')!.getBoundingClientRect().left -
           document.getElementById('chevron')!.getBoundingClientRect().right
       );
-      near(gap, 8, 'chevron to team name');
+      near(gap, 12, 'chevron to team name');
     } finally {
       await tab.close();
     }

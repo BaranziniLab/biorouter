@@ -239,15 +239,15 @@ describe('team sections', () => {
     expect(channelRow('old-notes')).toHaveAttribute('data-archived', 'true');
   });
 
-  it('opens Create channel from the header + and the quiet row, and Create team from + Add team', () => {
+  it('opens Create channel only from each header +, and Create team from + Add team', () => {
     const view = renderTeams();
     fireEvent.click(screen.getByRole('button', { name: 'Create channel in Analysis Lab' }));
     expect(view.controller.openDialog).toHaveBeenLastCalledWith({
       kind: 'create-channel',
       teamId: TEAM_LAB,
     });
-    const addChannel = screen.getAllByRole('button', { name: sidebarCopy.channel.add });
-    fireEvent.click(addChannel[1]);
+    expect(screen.queryByRole('button', { name: sidebarCopy.channel.add })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create channel in single-cell' }));
     expect(view.controller.openDialog).toHaveBeenLastCalledWith({
       kind: 'create-channel',
       teamId: TEAM_SC,
@@ -717,8 +717,6 @@ describe('keyboard', () => {
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'End' });
     expect(screen.getByRole('button', { name: sidebarCopy.team.add })).toHaveFocus();
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' });
-    expect(screen.getAllByRole('button', { name: sidebarCopy.channel.add })[1]).toHaveFocus();
-    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'ArrowUp' });
     expect(channelRow('intro')).toHaveFocus();
     fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Home' });
     expect(header('Analysis Lab, 4 channels')).toHaveFocus();
@@ -747,18 +745,18 @@ describe('keyboard', () => {
 
   it('hands the tab stop back to the current channel once focus leaves the rail (Q2-46)', () => {
     renderTeams();
-    const addChannel = screen.getAllByRole('button', { name: sidebarCopy.channel.add })[0];
-    act(() => addChannel.focus());
+    const teamHeader = header('single-cell, 1 channel');
+    act(() => teamHeader.focus());
     // While focus is inside, the stop follows it…
-    expect(addChannel.tabIndex).toBe(0);
+    expect(teamHeader.tabIndex).toBe(0);
     expect(channelRow('methods').tabIndex).toBe(-1);
     // …and once it leaves, Tab or Shift+Tab back in lands on the channel the person is in, never
-    // on "+ Add channel", one Enter away from a duplicate channel.
+    // on a different team.
     const outside = document.createElement('button');
     document.body.appendChild(outside);
     act(() => outside.focus());
     expect(channelRow('methods').tabIndex).toBe(0);
-    expect(addChannel.tabIndex).toBe(-1);
+    expect(teamHeader.tabIndex).toBe(-1);
     outside.remove();
   });
 

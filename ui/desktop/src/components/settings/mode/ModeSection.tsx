@@ -1,7 +1,15 @@
-import { useEffect, useState, useCallback } from 'react';
+import {
+  createContext,
+  useContext,
+  type ReactNode,
+  useEffect,
+  useState,
+  useRef,
+  useCallback,
+} from 'react';
 import { useConfig } from '../../ConfigContext';
 import { Button } from '../../ui/button';
-import { SettingRow, SettingSection } from '../../ui/setting-row';
+import { SettingRow } from '../../ui/setting-row';
 import PermissionRulesModal from '../permission/PermissionRulesModal';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { approvalsCopy } from '../chat/copy';
@@ -25,14 +33,7 @@ const MODES_WITH_TOOL_PERMISSIONS = new Set(['approve', 'smart_approve']);
 let pendingMaxTurnsSave = Promise.resolve();
 let pendingMaxTurnsSaveCount = 0;
 
-/**
- * Settings > Chat > Approvals (renamed from "Mode", which collided with the light and dark
- * theme). Three rows, one control each (spec §3.13):
- * - Approval mode: a select menu, each mode's one-line description inside its item;
- * - Tool permissions: `Edit…`, enabled in Manual and Smart, the two modes it shapes;
- * - Max turns: Unlimited or an explicitly chosen positive limit.
- */
-export const ModeSection = () => {
+function useModeSettings() {
   // `undefined` until the daemon has answered, and only the first time this window asks: each
   // visit then starts from what the last answer was and replaces it when the new one lands (V4-R7-2).
   // The select stays blank and disabled while nothing is known: showing "Autonomous" first and
@@ -47,22 +48,33 @@ export const ModeSection = () => {
   // An earlier visit can still be changing the cached answer. Let those saves and the fresh
   // read finish before accepting a draft that their answers would otherwise replace.
   const [maxTurnsReady, setMaxTurnsReady] = useState(() => pendingMaxTurnsSaveCount === 0);
-  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  const currentRead = useRef(0);
+  const [modeError, setModeError] = useState<string>();
+  const [savingMode, setSavingMode] = useState(false);
   const { read, upsert } = useConfig();
 
   const handleModeChange = async (newMode: string) => {
+    currentRead.current++;
+    setSavingMode(true);
+    setModeError(undefined);
     try {
       await upsert(APPROVAL_MODE_KEY, newMode, false);
+      currentRead.current++;
       setCurrentMode(newMode);
     } catch (error) {
-      console.error('Error updating biorouter mode:', error);
+      setModeError(error instanceof Error ? error.message : 'Could not save the approval mode.');
+    } finally {
+      setSavingMode(false);
     }
   };
 
   const fetchCurrentMode = useCallback(async () => {
+    const request = ++currentRead.current;
     try {
-      setCurrentMode(approvalModeFromConfig(await read(APPROVAL_MODE_KEY, false)));
+      const stored = approvalModeFromConfig(await read(APPROVAL_MODE_KEY, false));
+      if (request === currentRead.current) setCurrentMode(stored);
     } catch (error) {
+      if (request !== currentRead.current) return;
       console.error('Error fetching current mode:', error);
       // A failed read keeps what the last one said, and with none the daemon's default.
       if (recall('approvalMode') === undefined) setCurrentMode(DEFAULT_MODE);
@@ -111,49 +123,105 @@ export const ModeSection = () => {
 
   useEffect(() => {
     void fetchCurrentMode();
+    return () => {
+      currentRead.current++;
+    };
   }, [fetchCurrentMode, modeRevision]);
 
   useEffect(() => {
     void fetchMaxTurns();
   }, [fetchMaxTurns, maxTurnsRevision]);
 
+  return {
+    currentMode,
+    savingMode,
+    modeError,
+    handleModeChange,
+    maxTurns,
+    maxTurnsReady,
+    handleMaxTurnsChange,
+  };
+}
+
+const ModeContext = createContext<ReturnType<typeof useModeSettings> | null>(null);
+
+export function ModeSettingsProvider({ children }: { children: ReactNode }) {
+  const settings = useModeSettings();
+  return <ModeContext.Provider value={settings}>{children}</ModeContext.Provider>;
+}
+
+export function ModeSection({ advanced = false }: { advanced?: boolean }) {
+  const settings = useContext(ModeContext);
+  const [permissionsOpen, setPermissionsOpen] = useState(false);
+  if (!settings) {
+    return (
+      <ModeSettingsProvider>
+        <ModeSection />
+        <ModeSection advanced />
+      </ModeSettingsProvider>
+    );
+  }
+  const {
+    currentMode,
+    savingMode,
+    modeError,
+    handleModeChange,
+    maxTurns,
+    maxTurnsReady,
+    handleMaxTurnsChange,
+  } = settings;
+  if (!advanced) {
+    return (
+      <div id={SETTINGS_SECTION_IDS.approvals}>
+        <SettingRow
+          data-setting-id="approvals.mode"
+          label={approvalsCopy.mode}
+          help={approvalsCopy.modeHelp}
+          helpDisplay="inline"
+          status={modeError && <span role="alert">{modeError}</span>}
+        >
+          <ApprovalModeSelect
+            disabled={savingMode}
+            value={currentMode ?? null}
+            onValueChange={handleModeChange}
+          />
+        </SettingRow>
+      </div>
+    );
+  }
+
   const permissionsApply =
     currentMode !== undefined && MODES_WITH_TOOL_PERMISSIONS.has(currentMode);
 
   return (
-    <SettingSection id={SETTINGS_SECTION_IDS.approvals} title={approvalsCopy.section}>
-      <SettingRow
-        data-setting-id="approvals.mode"
-        label={approvalsCopy.mode}
-        help={approvalsCopy.modeHelp}
-      >
-        <ApprovalModeSelect value={currentMode ?? null} onValueChange={handleModeChange} />
-      </SettingRow>
-
-      <SettingRow
-        data-setting-id="approvals.tool_permission"
-        label={approvalsCopy.toolPermissions}
-        help={approvalsCopy.toolPermissionsHelp}
-      >
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          disabled={!permissionsApply}
-          aria-label={approvalsCopy.editToolPermissions}
-          onClick={() => setPermissionsOpen(true)}
+    <>
+      <div id={SETTINGS_SECTION_IDS.maxTurns}>
+        <MaxTurnsRow
+          maxTurns={maxTurns ?? null}
+          onMaxTurnsChange={handleMaxTurnsChange}
+          loaded={maxTurnsReady && maxTurns !== undefined}
+        />
+      </div>
+      <div id={SETTINGS_SECTION_IDS.toolPermissions}>
+        <SettingRow
+          data-setting-id="approvals.tool_permission"
+          label={approvalsCopy.toolPermissions}
+          help={approvalsCopy.toolPermissionsHelp}
         >
-          {approvalsCopy.edit}
-        </Button>
-      </SettingRow>
-
-      <MaxTurnsRow
-        maxTurns={maxTurns ?? null}
-        onMaxTurnsChange={handleMaxTurnsChange}
-        loaded={maxTurnsReady && maxTurns !== undefined}
-      />
-
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="br-settings-edit"
+            disabled={!permissionsApply || savingMode}
+            aria-label={approvalsCopy.editToolPermissions}
+            onClick={() => setPermissionsOpen(true)}
+          >
+            {approvalsCopy.edit}
+          </Button>
+        </SettingRow>
+      </div>
       <PermissionRulesModal isOpen={permissionsOpen} onClose={() => setPermissionsOpen(false)} />
-    </SettingSection>
+    </>
   );
-};
+}

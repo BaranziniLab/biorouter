@@ -1,7 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { copilotSetupCopy } from '../../copilot/copy';
-import { CapabilitiesSection } from './CapabilitiesSection';
+import { MemoryRouter } from 'react-router-dom';
+import {
+  CapabilitiesSection,
+  CapabilityDefault,
+  PAGE_CAPABILITIES,
+  ADVANCED_CAPABILITIES,
+} from './CapabilitiesSection';
 import { CAPABILITIES } from './capabilities';
 
 const mocks = vi.hoisted(() => ({
@@ -37,18 +43,69 @@ describe('CapabilitiesSection', () => {
     Object.assign(window, { electron: { platform: 'darwin', getConfig: () => ({}) } });
   });
 
-  it('shows all capabilities and uses their declared defaults while config loads', () => {
+  it('shows only Advanced capabilities and uses their declared defaults while config loads', () => {
     render(<CapabilitiesSection />);
 
-    expect(screen.getAllByRole('switch')).toHaveLength(19);
+    expect(screen.getAllByRole('switch')).toHaveLength(11);
     expect(screen.getByRole('switch', { name: 'Auto Visualiser' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Code Execution' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Biorouter Copilot' })).toBeChecked();
-    expect(screen.getByRole('switch', { name: 'Application Drafter' })).toBeChecked();
+    expect(screen.queryByRole('switch', { name: 'Application Drafter' })).toBeNull();
     expect(screen.getByRole('switch', { name: 'Chat Recall' })).not.toBeChecked();
-    expect(screen.getByRole('switch', { name: 'Crew' })).toBeChecked();
-    expect(screen.getByRole('switch', { name: 'Decisions' })).toBeChecked();
+    expect(screen.queryByRole('switch', { name: 'Crew' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: 'Decisions' })).toBeNull();
     expect(screen.getByRole('switch', { name: 'Settings' })).toBeChecked();
+  });
+
+  it('gives every default one home, leaving dictionary to its policy-gated row', () => {
+    expect(
+      [...ADVANCED_CAPABILITIES.map(({ key }) => key), ...PAGE_CAPABILITIES, 'dictionary'].sort()
+    ).toEqual(CAPABILITIES.map(({ key }) => key).sort());
+    expect(ADVANCED_CAPABILITIES.map(({ key }) => key)).toEqual([
+      'developer',
+      'computercontroller',
+      'browser',
+      'webdocuments',
+      'autovisualiser',
+      'code_execution',
+      'todo',
+      'memory',
+      'chatrecall',
+      'workspace',
+      'settings',
+    ]);
+  });
+
+  it.each(PAGE_CAPABILITIES)('shows the %s default disabled until loaded', (capability) => {
+    render(<CapabilityDefault capability={capability} />, { wrapper: MemoryRouter });
+    const control = screen.getByRole('switch');
+    expect(control).toBeDisabled();
+    expect(control).toBeChecked();
+    expect(control).toHaveAccessibleDescription(expect.stringContaining(helpOf(capability)));
+    expect(control.closest('[data-setting-id]')).toHaveAttribute(
+      'data-setting-id',
+      `capabilities.${capability}`
+    );
+  });
+
+  it('waits for a deep-linked switch and refreshes after a refused write', async () => {
+    const view = () => (
+      <MemoryRouter initialEntries={['/skills?section=skillsCapability']}>
+        <CapabilityDefault capability="skills" />
+      </MemoryRouter>
+    );
+    const { rerender } = render(view());
+    expect(screen.getByRole('switch')).toBeDisabled();
+    mocks.extensionsList = [{ type: 'platform', name: 'skills', enabled: true }];
+    mocks.toggleExtensionDefault.mockRejectedValueOnce(new Error('refused'));
+    rerender(view());
+    const control = screen.getByRole('switch');
+    expect(control).toHaveFocus();
+    fireEvent.click(control);
+    expect(control).toBeDisabled();
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(mocks.getExtensions).toHaveBeenCalledWith(true);
+    expect(control).toBeChecked();
   });
 
   it('has no Model setup switch while the person’s own extension is named models', () => {
@@ -64,16 +121,28 @@ describe('CapabilitiesSection', () => {
       // Settings keeps its own entry, so only Model setup's row is given up.
       { type: 'platform', name: 'settings', description: '', bundled: true, enabled: true },
     ];
-    const { unmount } = render(<CapabilitiesSection />);
-    expect(screen.getAllByRole('switch')).toHaveLength(CAPABILITIES.length - 1);
-    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    const { unmount } = render(
+      <>
+        <CapabilitiesSection />
+        <CapabilityDefault capability="models" />
+      </>
+    );
+    expect(screen.getAllByRole('switch')).toHaveLength(ADVANCED_CAPABILITIES.length);
+    expect(
+      screen.queryByRole('switch', { name: 'Model setup for new chats' })
+    ).not.toBeInTheDocument();
     unmount();
 
     mocks.extensionsList = [
       { type: 'platform', name: 'models', description: '', bundled: true, enabled: true },
     ];
-    render(<CapabilitiesSection />);
-    expect(screen.getByRole('switch', { name: labelOf('models') })).toBeEnabled();
+    render(
+      <>
+        <CapabilitiesSection />
+        <CapabilityDefault capability="models" />
+      </>
+    );
+    expect(screen.getByRole('switch', { name: 'Model setup for new chats' })).toBeEnabled();
   });
 
   // Theirs may be stored under the key with a name of its own, which no name in the list shows.
@@ -83,18 +152,25 @@ describe('CapabilitiesSection', () => {
       { type: 'platform', name: 'developer', description: '', bundled: true, enabled: true },
       { type: 'stdio', name: 'My Models', description: 'Their own', cmd: 'node', enabled: true },
     ];
-    render(<CapabilitiesSection />);
-    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    render(
+      <>
+        <CapabilitiesSection />
+        <CapabilityDefault capability="models" />
+      </>
+    );
+    expect(
+      screen.queryByRole('switch', { name: 'Model setup for new chats' })
+    ).not.toBeInTheDocument();
     expect(screen.getByRole('switch', { name: labelOf('developer') })).toBeEnabled();
   });
 
   // Spec 2.6: a switch is named by its row's visible label, never by "Toggle …" and never by its
-  // state. The explanation is not a line under the label: it is the row's InfoTip, which the
+  // state. The explanation is not a line under the label: it is the row's help, which the
   // switch hears through aria-describedby.
   it('names every switch by its row label and describes it with the row help', () => {
     render(<CapabilitiesSection />);
 
-    for (const capability of CAPABILITIES) {
+    for (const capability of ADVANCED_CAPABILITIES) {
       const control = screen.getByRole('switch', { name: capability.label });
       expect(control).toHaveAccessibleDescription(capability.description);
     }
@@ -104,10 +180,9 @@ describe('CapabilitiesSection', () => {
   it('prints one line per row: the description is help, not a paragraph', () => {
     const { container } = render(<CapabilitiesSection />);
 
-    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(19);
+    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(11);
     expect(container.querySelectorAll('p')).toHaveLength(0);
-    // Each row carries its explanation as an InfoTip, named after the row.
-    expect(screen.getByRole('button', { name: 'About Developer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'About Biorouter Copilot' })).toBeInTheDocument();
   });
 
   it('toggles the persisted capability state through the shared extension flow', async () => {
@@ -136,9 +211,6 @@ describe('CapabilitiesSection', () => {
     expect(mocks.getExtensions).toHaveBeenCalledWith(true);
   });
 
-  // Crew left the Extensions page for this list. Its switch reads and writes the same `crew`
-  // entry the Extensions page did, so a person who had switched it off finds it off here, and
-  // turning it back on is the same config write.
   it('keeps a saved Crew off and turns it on through the same config entry', async () => {
     mocks.extensionsList = [
       {
@@ -149,12 +221,12 @@ describe('CapabilitiesSection', () => {
         enabled: false,
       },
     ];
-    render(<CapabilitiesSection />);
+    render(<CapabilityDefault capability="crew" />, { wrapper: MemoryRouter });
 
-    const crew = screen.getByRole('switch', { name: 'Crew' });
+    const crew = screen.getByRole('switch', { name: 'New chats with Crew' });
     expect(crew).not.toBeChecked();
     expect(crew).toBeEnabled();
-    expect(crew).toHaveAccessibleDescription(helpOf('crew'));
+    expect(crew).toHaveAccessibleDescription(expect.stringContaining(helpOf('crew')));
 
     fireEvent.click(crew);
     await waitFor(() =>
@@ -204,7 +276,7 @@ describe('Biorouter Copilot row', () => {
     // The bare verb is still tied to its row for assistive technology.
     expect(check).toHaveAccessibleDescription(labelOf('computercontroller'));
     // No other capability row has a button besides its InfoTip.
-    for (const other of CAPABILITIES.filter((c) => c.key !== 'computercontroller')) {
+    for (const other of ADVANCED_CAPABILITIES.filter((c) => c.key !== 'computercontroller')) {
       const otherRow = screen
         .getByRole('switch', { name: other.label })
         .closest('.biorouter-settings-row') as HTMLElement;

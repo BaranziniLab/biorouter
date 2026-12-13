@@ -34,6 +34,8 @@ export const EXEMPT_STORE_KEYS: Readonly<Record<string, string>> = {
   use_system_theme: 'part of appearance.theme (System)',
   app_font_size: 'the retired name of appearance.text_size, migrated on read',
   // View state.
+  'biorouter:library-folds': VIEW,
+  'biorouter:settings-advanced': VIEW,
   'biorouter:sidebar-components-expanded': VIEW,
   'biorouter:sidebar-collapsed-folders': VIEW,
   'biorouter:sidebar-recents-expanded': VIEW,
@@ -54,6 +56,7 @@ export const EXEMPT_STORE_KEYS: Readonly<Record<string, string>> = {
   'biorouter.extensions.loadFailures': CACHE,
   'biorouter.baam.privateExtensionKeys': CACHE,
   // Notice memory.
+  'biorouter:settings-kept-icon': NOTICE,
   seenAnnouncementIds: NOTICE,
   'cli-install-dismissed': NOTICE,
   'biorouter:update-modal-dismissed-version': NOTICE,

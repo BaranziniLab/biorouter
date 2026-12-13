@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import { previewReset, resetAppData } from '../../../api';
 import type { ResetCategory, ResetCounts } from '../../../api';
 import { toastService } from '../../../toasts';
@@ -14,6 +14,7 @@ import { SettingRow, SettingSection } from '../../ui/setting-row';
 import { ModalShell } from '../../ModalShell';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { RESET_NEEDS_HOST_LABEL, RESET_NEEDS_HOST_WHY, resetBrowserReason } from './resetOnBrowser';
+import ResetProviderSection, { ResetQuestion } from '../reset_provider/ResetProviderSection';
 import { resetCopy } from './copy';
 
 type ResetPanelProps = {
@@ -139,16 +140,12 @@ function countText(category: CategoryDefinition, counts: ResetCounts | null): st
   return `${count.toLocaleString()} ${noun}`;
 }
 
-/**
- * Settings > App > Danger zone (spec §3.13): ONE row, "Reset data", whose `Reset…` button opens
- * the dialog that holds the whole decision: the seven categories as checkboxes (each one's
- * meaning in an InfoTip), Select all, the permanence line, and the one destructive button,
- * which reads "Reset everything" when every box is checked.
- *
- * Crew's pattern (`crew/pane/AboutTab.tsx`): a page never shows the checklist or a red button
- * beside a paragraph; the consequence is stated in the dialog, at the moment of decision.
- */
 export default function ResetPanel({ onReset }: ResetPanelProps) {
+  const [choosing, setChoosing] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [providerBusy, setProviderBusy] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const previewGeneration = useRef(0);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<ResetCategory>>(new Set());
   const [counts, setCounts] = useState<ResetCounts | null>(null);
@@ -165,11 +162,10 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
   const hostOnly = resetBrowserReason();
 
   const loadCounts = useCallback(async () => {
+    const generation = ++previewGeneration.current;
+    setCounts(null);
     // The preview is refused on that surface for the same reason as the reset.
-    if (resetBrowserReason()) {
-      setCounts(null);
-      return;
-    }
+    if (resetBrowserReason()) return;
     try {
       // ⚠ The proof on BOTH calls. The daemon answers the preview and the reset
       // only for a request that proves the person at the keyboard sent it: the
@@ -178,15 +174,22 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
         headers: await userActionHeaders(),
         throwOnError: true,
       });
-      setCounts(response.data.counts);
+      if (generation === previewGeneration.current) setCounts(response.data.counts);
     } catch (loadError) {
-      console.error('Failed to inspect reset data:', loadError);
-      setCounts(null);
+      if (generation === previewGeneration.current) {
+        setError(resetErrorMessage(loadError, 'Could not load reset counts.'));
+      }
     }
   }, []);
 
+  const cancelChoosing = () => {
+    setChoosing(false);
+    opener.current?.focus();
+  };
+
   const openDialog = () => {
-    if (resetBrowserReason()) return;
+    setChoosing(false);
+    if (resetBrowserReason() || providerBusy) return;
     setSelected(new Set());
     setError(null);
     setCompleted(false);
@@ -210,7 +213,7 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
   const everything = selectedCategories.length === ALL_CATEGORIES.length;
 
   const handleReset = async () => {
-    if (selectedCategories.length === 0 || resetBrowserReason()) return;
+    if (resetting || selectedCategories.length === 0 || resetBrowserReason()) return;
     const categories = selectedCategories;
     setResetting(true);
     setError(null);
@@ -243,41 +246,89 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
   };
 
   return (
-    <SettingSection
-      id={SETTINGS_SECTION_IDS.appDangerZone}
-      title={resetCopy.section}
-      data-testid="reset-panel"
-    >
-      <SettingRow
+    <SettingSection title="Reset" data-testid="reset-panel">
+      <div id={SETTINGS_SECTION_IDS.modelsDangerZone}>
+        <ResetProviderSection
+          reviewingData={choosing || open}
+          onOpen={() => setChoosing(false)}
+          onBusyChange={setProviderBusy}
+        />
+      </div>
+      <div
+        id={SETTINGS_SECTION_IDS.appDangerZone}
         data-setting-id="elsewhere.reset_data"
-        label={resetCopy.row}
-        help={resetCopy.rowHelp}
-        status={completed ? resetCopy.complete : undefined}
+        onKeyDown={(event) => {
+          if (
+            event.key !== 'Escape' ||
+            !choosing ||
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          cancelChoosing();
+        }}
       >
-        <Button
-          type="button"
-          variant="critical"
-          size="sm"
-          disabled={hostOnly !== null}
-          onClick={openDialog}
+        <SettingRow
+          data-setting-id="elsewhere.reset_data"
+          label={resetCopy.row}
+          help={resetCopy.rowHelp}
+          status={completed ? resetCopy.complete : undefined}
         >
-          {resetCopy.open}
-        </Button>
-      </SettingRow>
+          <Button
+            type="button"
+            variant="critical"
+            size="sm"
+            disabled={hostOnly !== null || providerBusy}
+            ref={opener}
+            aria-expanded={choosing}
+            aria-controls={choosing ? idPrefix : undefined}
+            onClick={() => (choosing ? cancelChoosing() : setChoosing(true))}
+          >
+            {resetCopy.open}
+          </Button>
+        </SettingRow>
+        {choosing && hostOnly === null && (
+          <ResetQuestion
+            id={idPrefix}
+            question="Reset data?"
+            consequence={resetCopy.rowHelp}
+            onCancel={cancelChoosing}
+          >
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-haspopup="dialog"
+              onClick={openDialog}
+            >
+              Choose data…
+            </Button>
+          </ResetQuestion>
+        )}
 
-      {hostOnly !== null && (
-        // The refusal, beside the control it disables, so the person reads it
-        // before reaching for the control rather than after. Why, and the
-        // terminal alternative, are the InfoTip beside it (owner, 2026-11-13).
-        <Note tone="neutral" testId="reset-needs-host-note" className="mt-2">
-          {hostOnly} <InfoTip label={RESET_NEEDS_HOST_LABEL} help={RESET_NEEDS_HOST_WHY} />
-        </Note>
-      )}
-
+        {hostOnly !== null && (
+          // The refusal, beside the control it disables, so the person reads it
+          // before reaching for the control rather than after. Why, and the
+          // terminal alternative, are the InfoTip beside it (owner, 2026-11-13).
+          <Note tone="neutral" testId="reset-needs-host-note" className="mt-2">
+            {hostOnly} <InfoTip label={RESET_NEEDS_HOST_LABEL} help={RESET_NEEDS_HOST_WHY} />
+          </Note>
+        )}
+      </div>
       <ModalShell
         data-setting-id="elsewhere.reset_data"
         open={open}
         onOpenChange={(next) => !next && !resetting && setOpen(false)}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          opener.current?.focus();
+        }}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancel.current?.focus();
+        }}
         size="md"
         purpose={resetting ? 'required' : 'form'}
         title={resetCopy.dialogTitle}
@@ -286,6 +337,8 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
           <>
             <Button
               type="button"
+              ref={cancel}
+              size="sm"
               variant="secondary"
               disabled={resetting}
               onClick={() => setOpen(false)}
@@ -294,7 +347,8 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
             </Button>
             <Button
               type="button"
-              variant="critical"
+              variant="criticalFinal"
+              size="sm"
               disabled={resetting || selectedCategories.length === 0}
               onClick={handleReset}
             >
@@ -341,6 +395,7 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
               >
                 <Checkbox
                   id={checkboxId}
+                  aria-describedby={`${checkboxId}-description`}
                   checked={selected.has(category.id)}
                   disabled={resetting}
                   onChange={() => toggleCategory(category.id)}
@@ -351,7 +406,11 @@ export default function ResetPanel({ onReset }: ResetPanelProps) {
                 >
                   {category.title}
                 </label>
-                <InfoTip label={category.title} help={category.description} />
+                <InfoTip
+                  id={`${checkboxId}-description`}
+                  label={category.title}
+                  help={category.description}
+                />
                 {count && (
                   <span className="ml-auto shrink-0 text-supporting tabular-nums text-text-muted">
                     {count}

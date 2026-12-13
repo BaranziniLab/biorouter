@@ -101,15 +101,15 @@ export function MemberStack({
       onClick={onOpen}
     >
       {people.length > 0 && (
-        <span className="flex items-center" aria-hidden="true">
+        <span className="crew-member-faces flex items-center" aria-hidden="true">
           {people.map(({ id, person }, index) => (
             <span
               key={id}
-              className={cn('crew-member-stack-avatar', index > 0 && '-ml-1')}
+              className={cn('crew-member-stack-avatar', index > 0 && '-ml-0.5')}
               data-crew-online={online?.has(id) ? '' : undefined}
             >
               <Avatar
-                size={20}
+                size={24}
                 ring
                 fallback={person?.avatar}
                 name={person?.displayName}

@@ -108,7 +108,7 @@ knowledge base marked private.";
 /// never about the model or chat on screen (W2-PRV-14).
 pub const COPY_SETTINGS_TITLE: &str = "About non-private models";
 
-/// The long form as Settings > App > Privacy shows it: the same three
+/// The long form as Settings > Privacy shows it: the same three
 /// paragraphs as [`COPY_LONG`], in the same order and with the same emphasis,
 /// written about the CLASS.
 ///

@@ -1,3 +1,4 @@
+import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { ModelRow, ProviderDetails } from '../../api';
@@ -256,6 +257,7 @@ export default function ModelsView() {
                 </Note>
               ) : null}
               <InUseSection setView={setView} />
+              <CapabilityDefault capability="models" />
               <ChatModelsSection
                 setView={setView}
                 decorateRow={decorateRow}
@@ -272,6 +274,7 @@ export default function ModelsView() {
                 onCancelConfirm={onCancelConfirm}
                 onInstalled={() => void checks.refresh()}
               />
+              <CapabilityDefault capability="decisions" />
               {/* Local dictation's speech models, moved from Settings' Models tab, with their link
                   to the Dictionary page; an installed model's row carries its chip and Check. */}
               <SpeechModelSection rowSlot={speechSlot} />

@@ -1,4 +1,7 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { InfoTip, useInfoTipId } from '../../ui/info-tip';
+import { toastError } from '../../../toasts';
 import { Switch, type SwitchProps } from '../../ui/switch';
 import { SettingRow, settingLabelId } from '../../ui/setting-row';
 import {
@@ -10,7 +13,7 @@ import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
 import { nameToKey } from '../extensions/utils';
 import { toggleExtensionDefault } from '../extensions';
 import { CAPABILITIES, CapabilityMeta, yieldsToPersonsOwn } from './capabilities';
-import { settingIdForCapability } from '../../../settings/registry.generated';
+import { SETTINGS_REGISTRY, settingIdForCapability } from '../../../settings/registry.generated';
 
 /** The extension key Biorouter Copilot kept for config compatibility. */
 const COPILOT_KEY = 'computercontroller';
@@ -60,7 +63,7 @@ function useCapabilityToggle(
 // row dropped its fill from 70% to 38% and the row visibly LIGHTENED. The
 // switch states the state.
 //
-// The row is a `SettingRow`: the capability's name, an InfoTip carrying what it
+// The row is a `SettingRow`: the capability's name, help describing what it
 // does, and the switch, which the row names (`aria-labelledby`) and describes
 // (`aria-describedby`), so the name never reads "Toggle …".
 function CapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
@@ -72,6 +75,7 @@ function CapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
       data-setting-id={settingIdForCapability(meta.key)}
       label={meta.label}
       help={meta.description}
+      helpDisplay={meta.key === 'models' || meta.key === 'decisions' ? 'tip' : 'hidden'}
       controlId={`capability-${meta.key}`}
     >
       <Switch checked={enabled} onCheckedChange={handleToggle} disabled={!entry || isToggling} />
@@ -110,7 +114,7 @@ function CopilotCapabilityItem({ meta, entry, onToggle }: CapabilityItemProps) {
   );
 }
 
-export const CapabilitiesSection = () => {
+function useCapabilityDefaults() {
   const { extensionsList, addExtension, getExtensions } = useConfig();
 
   const entriesByKey = useMemo(() => {
@@ -123,17 +127,87 @@ export const CapabilitiesSection = () => {
 
   const handleToggle = useCallback(
     async (entry: FixedExtensionEntry) => {
-      await toggleExtensionDefault({
-        toggle: entry.enabled ? 'toggleOff' : 'toggleOn',
-        extensionConfig: entry,
-        addToConfig: addExtension,
-        itemKind: 'capability',
-      });
-      await getExtensions(true);
+      try {
+        await toggleExtensionDefault({
+          toggle: entry.enabled ? 'toggleOff' : 'toggleOn',
+          extensionConfig: entry,
+          addToConfig: addExtension,
+          itemKind: 'capability',
+        });
+      } catch {
+        // The extension writer reports refusals. Refresh even if the write was interrupted.
+      }
+      try {
+        await getExtensions(true);
+      } catch {
+        toastError({ title: entry.name, msg: 'Could not refresh the settings for new chats.' });
+      }
     },
     [addExtension, getExtensions]
   );
 
+  return { extensionsList, entriesByKey, handleToggle };
+}
+
+export const PAGE_CAPABILITIES = [
+  'skills',
+  'knowledge',
+  'agent_drafter',
+  'extensionmanager',
+  'crew',
+  'models',
+  'decisions',
+] as const;
+type PageCapability = (typeof PAGE_CAPABILITIES)[number];
+
+// Dictionary has a separate, policy-gated writer in DictionarySettingsRows.
+export const ADVANCED_CAPABILITIES = CAPABILITIES.filter(
+  ({ key }) => key !== 'dictionary' && !PAGE_CAPABILITIES.some((name) => name === key)
+);
+
+function PageSwitch({ meta, entry, onToggle }: CapabilityItemProps) {
+  const { isToggling, handleToggle } = useCapabilityToggle(entry, onToggle);
+  const helpId = useInfoTipId();
+  const id = settingIdForCapability(meta.key)!;
+  const controlId = `capability-${meta.key}`;
+  const button = useRef<HTMLButtonElement>(null);
+  const [params] = useSearchParams();
+  const requested = params.get('section') === SETTINGS_REGISTRY[id].section;
+  const loaded = Boolean(entry);
+  useEffect(() => {
+    if (requested && loaded) button.current?.focus();
+  }, [requested, loaded]);
+  const help = `${meta.label} for new chats. ${meta.description}`;
+  return (
+    <div data-setting-id={id} className="flex shrink-0 items-center gap-1 text-sm">
+      <label htmlFor={controlId}>New chats</label>
+      <InfoTip id={helpId} label={`${meta.label} for new chats`} help={help} side="bottom" />
+      <Switch
+        ref={button}
+        id={controlId}
+        aria-label={`New chats with ${meta.label}`}
+        aria-describedby={helpId}
+        checked={entry?.enabled ?? meta.defaultEnabled}
+        onCheckedChange={handleToggle}
+        disabled={!entry || isToggling}
+      />
+    </div>
+  );
+}
+
+export function CapabilityDefault({ capability }: { capability: PageCapability }) {
+  const { extensionsList, entriesByKey, handleToggle } = useCapabilityDefaults();
+  const meta = CAPABILITIES.find((item) => item.key === capability)!;
+  if (yieldsToPersonsOwn(meta, extensionsList, extensionsList)) return null;
+  const props = { meta, entry: entriesByKey.get(meta.key), onToggle: handleToggle };
+  if (capability === 'models' || capability === 'decisions') {
+    return <CapabilityItem {...props} meta={{ ...meta, label: `${meta.label} for new chats` }} />;
+  }
+  return <PageSwitch {...props} />;
+}
+
+export const CapabilitiesSection = () => {
+  const { extensionsList, entriesByKey, handleToggle } = useCapabilityDefaults();
   // A fragment, not a `space-y-1` wrapper: the rows belong directly to the
   // `.biorouter-settings-list` this section mounts into, so they abut and
   // `:last-child` selects the real last row instead of the last row of a nested
@@ -141,19 +215,19 @@ export const CapabilitiesSection = () => {
   // scope (R-27), and a row is told apart by its rhythm and its hover fill.
   return (
     <>
-      {CAPABILITIES.filter((meta) => !yieldsToPersonsOwn(meta, extensionsList, extensionsList)).map(
-        (meta) => {
-          const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
-          return (
-            <Item
-              key={meta.key}
-              meta={meta}
-              entry={entriesByKey.get(meta.key)}
-              onToggle={handleToggle}
-            />
-          );
-        }
-      )}
+      {ADVANCED_CAPABILITIES.filter(
+        (meta) => !yieldsToPersonsOwn(meta, extensionsList, extensionsList)
+      ).map((meta) => {
+        const Item = meta.key === COPILOT_KEY ? CopilotCapabilityItem : CapabilityItem;
+        return (
+          <Item
+            key={meta.key}
+            meta={meta}
+            entry={entriesByKey.get(meta.key)}
+            onToggle={handleToggle}
+          />
+        );
+      })}
     </>
   );
 };

@@ -11,9 +11,8 @@
  * root up to 1,600px of overflow. A wheel cannot scroll a hidden box; `scrollIntoView` can, and
  * Settings calls it to open at a section (the update notice's "update", "usage", "project", and by
  * the 10px of scroll padding even "privacy"). The root scrolled with the viewport, the wheel
- * brought only the viewport back to 0, and the page's first lines stayed under the band, on every
- * tab, until Settings was reopened. Wheel scrolling alone never showed it, which is why it read
- * as "sometimes".
+ * brought only the viewport back to 0, and the page's first lines stayed under the band until
+ * Settings was reopened. Wheel scrolling alone never showed it.
  *
  * **What holds it now.** `.br-scroll-viewport` is `position: relative` (`main.css`), so those
  * boxes are the viewport's and the root has nothing to scroll, and `ui/scroll-area.tsx` puts the
@@ -22,10 +21,10 @@
  * gone. The page's first row then sits `--page-headroom` (24px) under the band, one value for
  * Settings and the setup page (`.br-page-headroom`), where Settings used to keep 20px of its own.
  *
- * **What is real.** `SettingsView` (its band, tabs, scroller, reading column and deep-link
+ * **What is real.** `SettingsView` (its band, scroller, reading column and deep-link
  * scrolling) and `ProviderGuard`'s first-run page are bundled with esbuild and rendered by React
  * in Chromium, styled by `styles/main.css` compiled by Tailwind with the classes the bundle uses,
- * plus the component stylesheets they import. The Settings tabs' sections are stubbed with the real
+ * plus the component stylesheets they import. The Settings sections are stubbed with the real
  * `SettingSection` and `SettingRow` (every row has help, so every row has the InfoTip span that
  * escaped), and the provider catalog with a list of rows behind real InfoTips; the daemon, the
  * router state and the privacy notice are stubbed because a bare page has none.
@@ -61,49 +60,35 @@ const SIZES = [
   { width: WINDOW_MIN_WIDTH, height: 600 },
 ] as const;
 
-/** A Settings tab's sections: [DOM id, title, rows]. Every row carries help (an InfoTip). */
-type Sections = Array<[string, string, number]>;
-const MODELS: Sections = [
-  ['settings-default-model', 'Default model', 8],
-  ['settings-local-models', 'Local models', 8],
-  ['settings-models-danger-zone', 'Danger zone', 3],
-];
-const CHAT: Sections = [
-  ['settings-approvals', 'Approvals', 6],
-  ['settings-display', 'Display', 6],
+/** A long Settings page, with an InfoTip on every row to exercise clipped descriptions. */
+const SECTIONS = [
+  ['settings-appearance', 'Appearance', 2],
+  ['settings-chats', 'Chats', 5],
+  ['settings-privacy', 'Privacy', 2],
+  ['settings-general', 'On this Mac', 3],
+  ['settings-advanced', 'Advanced', 2],
+  ['settings-project', 'Project', 1],
   ['settings-capabilities', 'Capabilities', 6],
   ['settings-memory', 'Memory', 5],
   ['settings-contexts', 'Contexts', 5],
   ['settings-app-sdk', 'App SDK', 4],
-  ['settings-project', 'Project', 3],
-];
-const APP_TAIL: Sections = [
-  ['settings-general', 'General', 6],
-  ['settings-appearance', 'Appearance', 4],
+  ['settings-configuration', 'Configuration', 1],
   ['settings-usage', 'Usage', 4],
   ['settings-about', 'About', 3],
-  ['settings-app-danger-zone', 'Danger zone', 2],
-];
-
-const tabStub = (sections: Sections, wrap?: string) => `
-  import * as React from 'react';
-  import { Sections } from 'stub:sections';
-  export default function Stub() {
-    const body = React.createElement(Sections, { sections: ${JSON.stringify(sections)} });
-    return ${wrap ? `React.createElement('div', { className: '${wrap}' }, body)` : 'body'};
-  }
-`;
+  ['settings-app-danger-zone', 'Reset', 2],
+] as const;
 
 /** Modules the bundle takes from here instead of the app, by import specifier. */
 const STUBS: Array<{ filter: RegExp; contents: string }> = [
   {
-    filter: /^stub:sections$/,
+    filter: /\/app\/AppSettingsSection$/,
     contents: `
       import * as React from 'react';
       import { SettingSection, SettingRow } from '${COMPONENTS}/ui/setting-row';
       import { Switch } from '${COMPONENTS}/ui/switch';
       const h = React.createElement;
-      export function Sections({ sections }) {
+      const sections = ${JSON.stringify(SECTIONS)};
+      export default function Sections() {
         return h(React.Fragment, null, sections.map(([id, title, rows]) =>
           h(SettingSection, { key: id, id, title, help: 'What the ' + title + ' section holds.' },
             Array.from({ length: rows }, (_, i) =>
@@ -116,15 +101,6 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
       }
     `,
   },
-  // Settings: the five sections components, and what Settings warms while it opens.
-  { filter: /\/models\/ModelsSection$/, contents: tabStub(MODELS) },
-  { filter: /\/chat\/ChatSettingsSection$/, contents: tabStub(CHAT, 'pb-8') },
-  {
-    filter: /\/config\/ConfigSettings$/,
-    contents: tabStub([['settings-configuration', 'Configuration', 1]]),
-  },
-  { filter: /\/privacy\/PrivacyPanel$/, contents: tabStub([['settings-privacy', 'Privacy', 2]]) },
-  { filter: /\/app\/AppSettingsSection$/, contents: tabStub(APP_TAIL) },
   {
     filter: /\/disclosureCopy$/,
     contents: `export const readDisclosureAcknowledgement = async () => null;`,
@@ -327,6 +303,7 @@ type Measure = {
   mask: string;
   headroomToken: string;
   rowClearance: number;
+  headingInset: number | null;
   textClearance: number;
   textBottom: number;
   textHit: boolean;
@@ -345,6 +322,7 @@ const measure = (tab: Page): Promise<Measure> =>
     const root = document.querySelector<HTMLElement>('.br-scroll-root')!;
     const viewport = root.querySelector<HTMLElement>(':scope > [data-radix-scroll-area-viewport]')!;
     const row = viewport.querySelector('.biorouter-settings-section, [data-first-row]')!;
+    const heading = row.querySelector('.br-setting-section-header');
     const walker = document.createTreeWalker(viewport, NodeFilter.SHOW_TEXT);
     let text: { rect: DOMRect; el: Element } | null = null;
     while (!text && walker.nextNode()) {
@@ -378,6 +356,9 @@ const measure = (tab: Page): Promise<Measure> =>
         .getPropertyValue('--page-headroom')
         .trim(),
       rowClearance: row.getBoundingClientRect().top - bandBottom,
+      headingInset: heading
+        ? heading.getBoundingClientRect().top - row.getBoundingClientRect().top
+        : null,
       textClearance: rect.top - bandBottom,
       textBottom: rect.bottom,
       textHit: Boolean(hit && (hit === text.el || text.el.contains(hit) || hit.contains(text.el))),
@@ -529,25 +510,34 @@ describe('the top of Settings and the setup page', () => {
   for (const size of SIZES) {
     const at = `${size.width}x${size.height}`;
 
-    it(`Settings: every tab, wheeled down and back to the top, at ${at}`, async (ctx) => {
+    it(`Settings keeps its headroom through wheel, fling and keyboard focus at ${at}`, async (ctx) => {
       if (!browser) return ctx.skip();
       const tab = await open(real, { surface: 'settings', size });
       try {
-        await check(tab, `settings-${at}-models-open`);
-        for (const name of ['models', 'chat', 'app'] as const) {
-          if (name !== 'models') {
-            await tab.click(`[data-testid="settings-${name}-tab"]`);
-            await settle(tab);
-            await check(tab, `settings-${at}-${name}-open`);
-          }
+        expect(await tab.locator('header[data-band] h1').allTextContents()).toEqual(['Settings']);
+        expect(await tab.getByRole('tablist').count()).toBe(0);
+        const opened = await check(tab, `settings-${at}-open`);
+        expect(opened.text).toBe('Appearance');
+        expect(opened.headingInset).toBeCloseTo(14, 1);
+        for (const gesture of ['wheel', 'fling']) {
           await wheel(tab, 300, 4);
           const down = await measure(tab);
-          expect(down.viewportScrollTop, `${name} scrolled`).toBeGreaterThan(0);
-          expect(down.scrolled, `${name} scrolled`).toBe('true');
-          if (name === 'app') await fling(tab);
+          expect(down.viewportScrollTop, gesture).toBeGreaterThan(0);
+          expect(down.scrolled, gesture).toBe('true');
+          if (gesture === 'fling') await fling(tab);
           else await wheelToTop(tab);
-          await check(tab, `settings-${at}-${name}-back-at-top`);
+          await check(tab, `settings-${at}-${gesture}-back-at-top`);
         }
+
+        const last = tab.getByRole('switch').last();
+        await last.focus();
+        await settle(tab);
+        const focused = await measure(tab);
+        expect(focused.viewportScrollTop).toBeGreaterThan(0);
+        expect(focused.rootScrollTop).toBe(0);
+        await wheelToTop(tab);
+        await check(tab, `settings-${at}-focused-back-at-top`);
+        expect(await last.evaluate((el) => el === document.activeElement)).toBe(true);
       } finally {
         await tab.close();
       }
@@ -555,24 +545,23 @@ describe('the top of Settings and the setup page', () => {
 
     it(`Settings opened at a section, then wheeled back to the top, at ${at}`, async (ctx) => {
       if (!browser) return ctx.skip();
-      // `update` is the update notice's key (the About section, near the App tab's end), `project`
-      // the last section of Chat, and `privacy` a section near the top, which shortchanged the top
-      // by the viewport's 10px scroll padding alone.
-      for (const section of ['update', 'project', 'privacy']) {
+      for (const [section, id] of [
+        ['update', 'settings-about'],
+        ['project', 'settings-project'],
+        ['privacy', 'settings-privacy'],
+        ['usage', 'settings-usage'],
+      ]) {
         const tab = await open(real, { surface: 'settings', section, size });
         try {
           const landed = await measure(tab);
           expect(landed.viewportScrollTop, `${section} landed`).toBeGreaterThan(0);
           expect(landed.rootScrollTop, `${section} landed`).toBe(0);
+          const heading = await tab.locator(`#${id} h2`).boundingBox();
+          expect(heading!.y, section).toBeGreaterThanOrEqual(landed.viewportTop);
+          expect(heading!.y + heading!.height, section).toBeLessThanOrEqual(landed.viewportBottom);
           await shot(tab, `settings-${at}-${section}-landed`);
           await wheelToTop(tab);
           await check(tab, `settings-${at}-${section}-back-at-top`);
-          // Changing tab afterwards starts each tab at its top, with nothing left under the band.
-          for (const name of ['models', 'chat', 'app'] as const) {
-            await tab.click(`[data-testid="settings-${name}-tab"]`);
-            await settle(tab);
-            await check(tab, `settings-${at}-${section}-then-${name}`);
-          }
         } finally {
           await tab.close();
         }

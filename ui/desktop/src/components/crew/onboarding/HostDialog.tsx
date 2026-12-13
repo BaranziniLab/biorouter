@@ -72,7 +72,7 @@ import {
   workspaceSlug,
   type StartOutput,
 } from './joinText';
-import { EmbeddedTerminal, Spinner, TerminalToggle } from './parts';
+import { EmbeddedTerminal, SetupMark, TerminalToggle } from './parts';
 
 type Step = 'name' | 'start' | 'create' | 'label';
 type Mode = 'private' | 'public';
@@ -1513,7 +1513,7 @@ function HostDialogView({ open, onClose }: { open: boolean; onClose: () => void 
                     <p className="crew-onboard-row text-supporting text-text-muted" role="status">
                       {startActive ? (
                         <>
-                          <Spinner />
+                          <SetupMark />
                           {run.phase === 'reading'
                             ? hostCopy.startReading
                             : hostCopy.startRunning(server)}

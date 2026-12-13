@@ -179,7 +179,8 @@ export function forgetRememberedView(connectionId: string): void {
  */
 export function rememberPaneIntent(connectionId: string, intent: PaneIntent | null): void {
   if (!connectionId) return;
-  if (intent?.mode === 'details') paneIntents.set(connectionId, { ...intent });
+  if (intent?.mode === 'details')
+    paneIntents.set(connectionId, { mode: 'details', tab: intent.tab });
   else paneIntents.delete(connectionId);
 }
 

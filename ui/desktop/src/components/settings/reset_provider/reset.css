@@ -1,0 +1,27 @@
+.br-reset-confirm {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px 24px;
+  padding: 2px 12px 6px;
+  overflow-wrap: anywhere;
+}
+
+@container (width < 480px) {
+  .br-reset-confirm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion]) .br-reset-confirm {
+    animation: br-reset-confirm-in var(--dur-fast-max) var(--ease-out);
+  }
+}
+
+@keyframes br-reset-confirm-in {
+  from {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+}

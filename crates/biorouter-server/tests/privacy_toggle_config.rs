@@ -1294,7 +1294,7 @@ fn written(key: &str, value: Value, is_secret: bool, confirm: Option<&str>) -> U
 fn master_switch_refusal_words() -> String {
     format!(
         "'{}' is the master privacy switch. It cannot be written or removed as an ordinary \
-         configuration value: change it in Settings > App > Privacy, which asks the user to type \
+         configuration value: change it in Settings > Privacy, which asks the user to type \
          the confirmation phrase and explains what turning it off exposes.",
         biorouter::privacy::PRIVACY_TIERS_CONFIG_KEY
     )
@@ -1303,7 +1303,7 @@ fn master_switch_refusal_words() -> String {
 const S2_USAGE_WORDS: &str = "Biorouter's usage limits are a setting only the person at the \
      keyboard may change, and this request carried no proof it came from them. Nothing was \
      changed. Do not retry; the same call will be refused again. Tell the user the limit was \
-     reached and let them raise it from the chat's cost card or Settings > Usage.";
+     reached and let them raise it from the chat's cost card or Settings > Advanced > Usage.";
 
 const S2_MIXING_NEEDS_USER_WORDS: &str = "Biorouter's cross-institution mixing policy is a \
      setting only the person at the keyboard may change, and this request carried no proof it \
@@ -1545,7 +1545,7 @@ async fn s2_every_config_refusal_keeps_its_order_status_and_words() {
             format!(
                 "'{mixing}' is the cross-institution mixing policy and cannot be removed as an \
                  ordinary configuration value: set it to 'open', 'standard' or 'strict' from \
-                 Settings > App > Privacy, which is the one door that proves a human and asks \
+                 Settings > Privacy, which is the one door that proves a human and asks \
                  the operating system before it relaxes anything."
             ),
         ),

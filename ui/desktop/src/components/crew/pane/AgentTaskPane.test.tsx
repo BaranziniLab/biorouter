@@ -536,7 +536,7 @@ describe('AgentTaskPane', () => {
       await openAgent(user);
       expect(await screen.findByText(agentCopy.noModels)).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: agentCopy.openSettings }));
-      expect(mocks.navigate).toHaveBeenCalledWith('/settings', { state: { section: 'models' } });
+      expect(mocks.navigate).toHaveBeenCalledWith('/models');
       expect(startButton()).toBeDisabled();
     });
 
@@ -901,7 +901,7 @@ describe('AgentTaskPane', () => {
   });
 
   describe('Start (Q2-67)', () => {
-    it('reads "Starting…" beside a spinner from the click until the pane closes', async () => {
+    it('reads "Starting…" without a spinner from the click until the pane closes', async () => {
       const user = userEvent.setup();
       let accept: (value: unknown) => void = () => undefined;
       mocks.crewHttp.mockImplementation(async (path: string, method = 'GET') => {
@@ -922,7 +922,7 @@ describe('AgentTaskPane', () => {
 
       await waitFor(() => expect(start).toHaveTextContent(agentCopy.starting));
       expect(start).toBeDisabled();
-      expect(start.querySelector('.crew-agent-start-spinner')).not.toBeNull();
+      expect(start.querySelector('.crew-agent-start-spinner')).toBeNull();
       expect(within(start).queryByText(agentCopy.start)).toBeNull();
       // Disabling Start takes focus off it, so the words are also spoken.
       const spoken = document.querySelector('[data-crew-agent-start-status]');
@@ -955,11 +955,8 @@ describe('AgentTaskPane', () => {
       expect(start.querySelector('.crew-agent-start-spinner')).toBeNull();
     });
 
-    it('authors the spinner’s motion in pane.css, with a still rest under reduced motion', () => {
-      expect(cssRule('.crew-agent-start-spinner')).toMatch(/animation:\s*crew-pane-spin\b/);
-      expect(paneCss).toMatch(
-        /prefers-reduced-motion:\s*reduce[\s\S]*\.crew-agent-start-spinner\s*\{\s*animation:\s*none;/
-      );
+    it('keeps the task pane still while starting', () => {
+      expect(paneCss).not.toContain('crew-pane-spin');
     });
   });
 

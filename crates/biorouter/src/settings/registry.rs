@@ -1138,7 +1138,7 @@ impl Registry {
             .map(|info| info.label.as_str())
     }
 
-    /// "Settings > Chat > Approvals" for an entry shown in Settings, else its `place`.
+    /// "Settings > Chats > Approval mode" for an entry shown in Settings, else its `place`.
     pub fn place_of<'a>(&'a self, entry: &'a Entry) -> Option<&'a str> {
         entry
             .ui

@@ -312,7 +312,7 @@ async function stored(page: Page, frame: Frame, id: SettingId): Promise<unknown>
     case 'layout.sidebar_width':
       return raw === null ? null : Number(raw);
     case 'layout.summary_panel':
-      return raw === null ? null : raw !== 'closed';
+      return raw === null ? null : raw === 'open';
     case 'display.show_costs':
       return raw === null ? null : raw !== 'false';
     case 'dictation.microphone': {
@@ -528,7 +528,7 @@ describe('window and main settings applied live in two windows (agent-settings S
         delta('layout.sidebar_open', false),
         delta('layout.chat_list_group', 'folder'),
         delta('layout.chat_list_sort', 'name'),
-        delta('layout.summary_panel', false),
+        delta('layout.summary_panel', true),
         delta('layout.home_usage_range', '7d'),
       ];
       await Promise.all([deliver(a, rows), deliver(b, rows)]);
@@ -540,7 +540,7 @@ describe('window and main settings applied live in two windows (agent-settings S
             sidebar: 'collapsed',
             group: 'folder',
             sort: 'name',
-            rail: 'closed',
+            rail: 'open',
             range: '7d',
             marker: 'loaded once',
           });

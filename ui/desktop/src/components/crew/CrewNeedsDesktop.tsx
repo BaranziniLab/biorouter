@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Users } from '../icons/app-icons';
 import { EmptyState } from '../ui/empty-state';
 import { InfoTip } from '../ui/info-tip';
@@ -15,7 +16,7 @@ import { SetupScreen } from './onboarding/parts';
  *   closed), so it answers every Crew request `crew_human_authority_unavailable`.
  * - And `userActionHeaders()` sends no proof from a browser surface anyway.
  *
- * So the route mounts nothing that talks to the daemon here. It used to mount the whole Crew
+ * So the route mounts nothing that talks to the Crew API here. It used to mount the whole Crew
  * controller, which asked for the saved connections and failed, and every control after that
  * failed the same way, with the daemon's sentence telling the reader to start a desktop launcher
  * on a computer the browser may not even be on.
@@ -36,9 +37,10 @@ export const crewNeedsDesktopCopy = {
     'that you, not an AI agent, asked for it, and a browser has no way to give that proof.',
 } as const;
 
-export function CrewNeedsDesktop() {
+export function CrewNeedsDesktop({ action }: { action?: ReactNode }) {
   return (
-    <div className="h-full min-h-0 overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col overflow-y-auto">
+      <div className="flex h-chrome shrink-0 items-center justify-end pr-3">{action}</div>
       <SetupScreen>
         <EmptyState
           icon={Users}

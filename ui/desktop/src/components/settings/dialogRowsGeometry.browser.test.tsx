@@ -335,6 +335,7 @@ describe('Settings dialog rows and the settings select in a real layout engine',
     const tab = await open('reset');
     try {
       await tab.getByRole('button', { name: 'Reset data', exact: true }).click();
+      await tab.getByRole('button', { name: 'Choose data…', exact: true }).click();
       await tab.waitForSelector('[role="dialog"] [data-testid="reset-option-applications"]');
       await settle(tab);
       const m = await tab.evaluate(() => {

@@ -166,7 +166,7 @@ const READERS: &[Reader] = &[
         file: "ui/desktop/src/components/settings/mode/storedSettings.ts",
         function: "APPROVAL_MODE_KEY",
         reads: Reads::Display,
-        effect: "Settings > Chat > Approvals reads and saves the mode under this key name \
+        effect: "Settings > Chats > Approval mode reads and saves the mode under this key name \
                  (`ModeSection`, `warmSettings`): it shows the saved mode, the one new \
                  chats take, not the mode an open chat keeps.",
     },

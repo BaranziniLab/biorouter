@@ -304,7 +304,7 @@ pub async fn config_guard_refusal(
                     format!(
                         "'{key}' is the cross-institution mixing policy and cannot be removed as \
                          an ordinary configuration value: set it to 'open', 'standard' or \
-                         'strict' from Settings > App > Privacy, which is the one door that \
+                         'strict' from Settings > Privacy, which is the one door that \
                          proves a human and asks the operating system before it relaxes \
                          anything."
                     ),
@@ -428,7 +428,7 @@ pub const USAGE_LIMITS_NEED_USER: &str =
     "Biorouter's usage limits are a setting only the person at the keyboard may change, and this \
      request carried no proof it came from them. Nothing was changed. Do not retry; the same \
      call will be refused again. Tell the user the limit was reached and let them raise it from \
-     the chat's cost card or Settings > Usage.";
+     the chat's cost card or Settings > Advanced > Usage.";
 
 /// The refusal for a write or delete of the usage-limits section that carries no user-action
 /// proof, or `None` when the key is another one or the proof is there. Independent of the
@@ -468,7 +468,7 @@ pub fn moved_setting_refusal(
 pub fn master_switch_refusal(key: &str) -> String {
     format!(
         "'{key}' is the master privacy switch. It cannot be written or removed as an ordinary \
-         configuration value: change it in Settings > App > Privacy, which asks the user to type \
+         configuration value: change it in Settings > Privacy, which asks the user to type \
          the confirmation phrase and explains what turning it off exposes."
     )
 }
@@ -584,14 +584,14 @@ mod tests {
         WriteStanding::from_request_proofs(user_action, refused_for)
     }
 
-    /// W2-PRV-8. Privacy is a section of Settings > App, not a tab of its own, so
-    /// a refusal that sends the person to "Settings > Privacy" names a place
+    /// W2-PRV-8. Privacy is a section of Settings, not a tab of its own, so
+    /// a refusal that sends the person to "Settings > App > Privacy" names a place
     /// that does not exist.
     #[test]
     fn the_master_switch_refusal_names_the_real_place() {
         let refusal = master_switch_refusal("BIOROUTER_PRIVACY_TIERS");
-        assert!(refusal.contains("Settings > App > Privacy"), "{refusal}");
-        assert!(!refusal.contains("Settings > Privacy"), "{refusal}");
+        assert!(refusal.contains("Settings > Privacy"), "{refusal}");
+        assert!(!refusal.contains("Settings > App > Privacy"), "{refusal}");
     }
 
     /// Explicit zero removes the limit; malformed or empty entries do not.

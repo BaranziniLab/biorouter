@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { ModeSection } from './ModeSection';
+import { ModeSettingsProvider, ModeSection } from './ModeSection';
 import { approvalsCopy } from '../chat/copy';
 import { announceSettingChanges } from '../../../settings/useSettingValue';
 
@@ -68,8 +68,7 @@ describe('Settings > Chat > Approvals', () => {
     expect(
       await screen.findByRole('button', { name: `${approvalsCopy.mode} Smart` })
     ).toBeInTheDocument();
-    expect(screen.getAllByRole('radio')).toHaveLength(2);
-    expect(screen.getByRole('radiogroup', { name: approvalsCopy.maxTurns })).toBeInTheDocument();
+    expect(screen.getByTestId('max-turns-trigger')).toHaveAccessibleName(/^Max turns/);
   });
 
   /**
@@ -98,15 +97,15 @@ describe('Settings > Chat > Approvals', () => {
     expect(select).not.toHaveTextContent(/Autonomous|Manual|Smart|Chat only/);
     expect(screen.getByRole('button', { name: approvalsCopy.editToolPermissions })).toBeDisabled();
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeDisabled();
-    expect(screen.getByRole('radio', { name: 'Set a limit' })).toBeDisabled();
+    expect(screen.getByTestId('max-turns-trigger')).toBeDisabled();
+    expect(screen.getByTestId('max-turns-trigger')).toHaveAttribute('aria-busy', 'true');
 
     release();
     expect(
       await screen.findByRole('button', { name: `${approvalsCopy.mode} Manual` })
     ).toBeEnabled();
-    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Turns' })).toHaveValue(25));
-    expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('25'));
+    expect(screen.getByTestId('max-turns-trigger')).toBeEnabled();
   });
 
   it('treats a mode that was never saved as Autonomous, the daemon’s default', async () => {
@@ -115,6 +114,27 @@ describe('Settings > Chat > Approvals', () => {
     expect(
       await screen.findByRole('button', { name: `${approvalsCopy.mode} Autonomous` })
     ).toBeEnabled();
+  });
+
+  it('shares one controller across Chats and Advanced and keeps unknown modes independent of menu order', async () => {
+    storedMode('unknown');
+    const user = userEvent.setup();
+    render(
+      <ModeSettingsProvider>
+        <ModeSection />
+        <ModeSection advanced />
+      </ModeSettingsProvider>
+    );
+    const trigger = await screen.findByRole('button', { name: 'Approval mode Autonomous' });
+    expect(config.read.mock.calls.filter(([key]) => key === 'BIOROUTER_MODE')).toHaveLength(1);
+    expect(trigger).toHaveAccessibleDescription(approvalsCopy.modeHelp);
+    const edit = screen.getByRole('button', { name: approvalsCopy.editToolPermissions });
+    expect(edit).toBeDisabled();
+    await user.click(trigger);
+    expect(screen.getAllByRole('menuitemradio')[0]).toHaveTextContent('Smart');
+    await user.click(screen.getByRole('menuitemradio', { name: /Smart/ }));
+    await waitFor(() => expect(edit).toBeEnabled());
+    expect(config.upsert).toHaveBeenCalledExactlyOnceWith('BIOROUTER_MODE', 'smart_approve', false);
   });
 
   it('keeps each mode’s explanation inside its menu item, and saves the choice', async () => {
@@ -167,8 +187,10 @@ describe('Settings > Chat > Approvals', () => {
   it('shows Max turns without a disclosure', async () => {
     storedMode('auto');
     render(<ModeSection />);
-    expect(await screen.findByRole('radiogroup', { name: approvalsCopy.maxTurns })).toBeVisible();
-    await waitFor(() => expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeChecked());
+    expect(await screen.findByTestId('max-turns-trigger')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('Unlimited')
+    );
     expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /chat limits/i })).toBeNull();
   });
@@ -188,9 +210,7 @@ describe('Settings > Chat > Approvals', () => {
       config.read.mockImplementation(async (key: string) => answers(key));
       const visit = render(<ModeSection />);
       await screen.findByRole('button', { name: `${approvalsCopy.mode} Manual` });
-      await waitFor(() =>
-        expect(screen.getByRole('spinbutton', { name: 'Turns' })).toHaveValue(25)
-      );
+      await waitFor(() => expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('25'));
       visit.unmount();
     }
 
@@ -209,10 +229,10 @@ describe('Settings > Chat > Approvals', () => {
       expect(select).not.toHaveAttribute('aria-busy');
       // Manual is a mode the tool permissions shape, so that row is live too.
       expect(screen.getByRole('button', { name: approvalsCopy.editToolPermissions })).toBeEnabled();
-      const turns = screen.getByRole('spinbutton', { name: 'Turns' });
+      const turns = screen.getByTestId('max-turns-trigger');
       expect(turns).toBeEnabled();
       expect(turns).not.toHaveAttribute('aria-busy');
-      expect(turns).toHaveValue(25);
+      expect(turns).toHaveTextContent('25');
     });
 
     it('still asks the daemon, and shows what it says when it differs', async () => {
@@ -252,13 +272,13 @@ describe('Settings > Chat > Approvals', () => {
       config.read.mockImplementation(async () => undefined);
       const visit = render(<ModeSection />);
       await screen.findByRole('button', { name: `${approvalsCopy.mode} Autonomous` });
-      await waitFor(() => expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeEnabled());
+      await waitFor(() => expect(screen.getByTestId('max-turns-trigger')).toBeEnabled());
       visit.unmount();
 
       daemonHangs();
       render(<ModeSection />);
-      expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeEnabled();
-      expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeChecked();
+      expect(screen.getByTestId('max-turns-trigger')).toBeEnabled();
+      expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('Unlimited');
       expect(screen.queryByRole('spinbutton')).not.toBeInTheDocument();
     });
 
@@ -271,7 +291,7 @@ describe('Settings > Chat > Approvals', () => {
       render(<ModeSection />);
       await waitFor(() => expect(logged).toHaveBeenCalledTimes(2));
       expect(screen.getByRole('button', { name: `${approvalsCopy.mode} Manual` })).toBeEnabled();
-      expect(screen.getByRole('spinbutton', { name: 'Turns' })).toHaveValue(25);
+      expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('25');
       logged.mockRestore();
     });
 
@@ -284,7 +304,9 @@ describe('Settings > Chat > Approvals', () => {
       expect(
         await screen.findByRole('button', { name: `${approvalsCopy.mode} Autonomous` })
       ).toBeEnabled();
-      await waitFor(() => expect(screen.getByRole('radio', { name: 'Unlimited' })).toBeChecked());
+      await waitFor(() =>
+        expect(screen.getByTestId('max-turns-trigger')).toHaveTextContent('Unlimited')
+      );
       logged.mockRestore();
     });
   });

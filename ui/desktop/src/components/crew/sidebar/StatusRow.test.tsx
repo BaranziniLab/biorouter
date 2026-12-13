@@ -30,7 +30,7 @@ function statusRegion() {
 }
 
 describe('StatusRow', () => {
-  it.each(STATUS_KEYS)('shows the word for %s beside its dot or spinner', (status) => {
+  it.each(STATUS_KEYS)('shows the word for %s beside its still status dot', (status) => {
     const presentation = CONNECTION_STATUS[status];
     const { container } = renderWithCrew(<StatusRow />, makeController({ status }));
     const region = statusRegion();
@@ -42,17 +42,10 @@ describe('StatusRow', () => {
     );
     const dot = region.querySelector('[data-slot="status-dot"]');
     const spinner = region.querySelector('.crew-sidebar-spinner');
-    if (presentation.spinner) {
-      expect(spinner).not.toBeNull();
-      expect(dot).toBeNull();
-    } else {
-      expect(spinner).toBeNull();
-      // The dot sits beside a word, so it is hidden from assistive technology.
-      expect(dot).toHaveAttribute('data-tone', presentation.tone);
-      expect(dot).toHaveAttribute('aria-hidden', 'true');
-      // It carries the class `crew-sidebar.css` keeps visible in forced colours (Q4-52).
-      expect(dot).toHaveClass('crew-sidebar-status-dot');
-    }
+    expect(spinner).toBeNull();
+    expect(dot).toHaveAttribute('data-tone', presentation.tone);
+    expect(dot).toHaveAttribute('aria-hidden', 'true');
+    expect(dot).toHaveClass('crew-sidebar-status-dot');
   });
 
   it('reads the pinned verified sentence to a screen reader when connected, once', () => {

@@ -11,9 +11,9 @@
  * compiled by Tailwind with the classes the bundle uses, `pickers.css` and `composer.css` are
  * appended as written, and Chromium lays it out in panes of 760, 440 and 360px:
  *
- *  - at rest the microphone is the 28px ghost round button, immediately left of Send on the
+ *  - at rest the microphone is the 32px square ghost button, immediately left of Send on the
  *    text's centre line, and Send still ends the row on the card's inner right edge;
- *  - recording, it is a 28px pill with five level bars and the `m:ss` timer, inside the card, on
+ *  - recording, it is a 32px control with five level bars and the `m:ss` timer, inside the card, on
  *    the same line, the text giving way to it, with the timer dropped in a pane narrower than
  *    440px;
  *  - the bars follow the level through one custom property, and stand still under
@@ -277,7 +277,7 @@ describe('the microphone in a real layout engine', () => {
     });
 
   it.for([760, 440, CHAT_MIN_WIDTH])(
-    'rests as the 28px round button left of Send, and records as a 28px pill in a %ipx pane',
+    'rests as the 32px square button left of Send, and records as a 32px control in a %ipx pane',
     async (width, ctx) => {
       if (!browser) return ctx.skip();
       const tab = await open(width);
@@ -286,7 +286,7 @@ describe('the microphone in a real layout engine', () => {
         const rest = await geometry(tab);
         expect(rest.card.width).toBe(width - CHAT_COLUMN_CHROME);
         expect(rest.row.height).toBe(32);
-        expect([rest.mic.width, rest.mic.height]).toEqual([28, 28]);
+        expect([rest.mic.width, rest.mic.height]).toEqual([32, 32]);
         expect(rest.mic.right).toBeLessThanOrEqual(rest.send.left);
         expect(rest.send.left - rest.mic.right).toBe(4);
         // On the text's line: one centre for the text, the microphone and Send.
@@ -301,7 +301,7 @@ describe('the microphone in a real layout engine', () => {
 
         await record(tab);
         const pill = await geometry(tab);
-        expect(pill.mic.height).toBe(28);
+        expect(pill.mic.height).toBe(32);
         expect(pill.bars).toBe(5);
         expect(pill.mic.left).toBeGreaterThanOrEqual(pill.card.left);
         expect(pill.send.right).toBeLessThanOrEqual(pill.innerRight + 0.5);
@@ -446,7 +446,7 @@ describe('the microphone in a real layout engine', () => {
         tab.waitForSelector(`[data-testid="dictation-button"][data-dictation-phase="${phase}"]`)
       );
 
-  it('draws the install ring round the microphone, both centred in the 28px button', async (ctx) => {
+  it('draws the install ring round the microphone, both centred in the 32px button', async (ctx) => {
     // The owner's report (2026-11-19): while the speech model installed, the glyph sat squeezed
     // into the button's top left corner. A descendant `svg` rule for the ring also caught the
     // microphone, pinning it to the corner and turning it a quarter, and the button's own 16px
@@ -476,7 +476,7 @@ describe('the microphone in a real layout engine', () => {
         r.left + r.width / 2,
         r.top + r.height / 2,
       ];
-      expect([measured.button.width, measured.button.height]).toEqual([28, 28]);
+      expect([measured.button.width, measured.button.height]).toEqual([32, 32]);
       // The ring fills the button, edge to edge, rather than a 16px circle in its corner.
       expect(measured.ring).toEqual(measured.button);
       // The microphone keeps its 16px glyph, upright, on the button's centre.

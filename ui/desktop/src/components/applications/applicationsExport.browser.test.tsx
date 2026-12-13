@@ -25,6 +25,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applicationConfig } from './applicationConfig.fixture';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -156,6 +157,7 @@ describe('Applications and its export dialog, in Chromium', () => {
     }
     const bundle = await build({
       stdin: { contents: ENTRY, loader: 'tsx', resolveDir: here, sourcefile: 'entry.tsx' },
+      plugins: [applicationConfig],
       bundle: true,
       write: false,
       format: 'iife',

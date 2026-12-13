@@ -20,7 +20,7 @@
 .crew-timeline {
   /* The avatar column plus its gap: 32 + 12 = 44px, the gutter a continuation
      row shows its time in. */
-  --crew-message-gutter: calc(var(--crew-avatar, 32px) + 12px);
+  --crew-message-gutter: calc(var(--crew-avatar, 28px) + 10px);
   /* The day band's line: the 28px that carries the day's name. The band and the
      scroller's scroll padding both read it, so the stop can never drift from
      the band it clears. */
@@ -64,6 +64,7 @@
 }
 
 .crew-timeline-column {
+  max-width: calc(var(--measure-chat) + 32px);
   padding-inline: 16px;
 }
 
@@ -101,7 +102,7 @@
    that the scroller's top fade may take (`.biorouter-scroll-fade-top`), so the
    28px that carries the name is never faded. It does not move by itself.
 
-   The ground is `--background-canvas`, the one `.crew-app` paints under the
+   The ground is `--background-default`, the one `.crew-app` paints under the
    conversation (`crew-app.css`) and nothing between repaints. Not
    `--background-default`: the two are equal in light, but in dark default is a
    step lighter (neutral-900 on neutral-950, #1b1b19 on #131312), which drew
@@ -129,7 +130,7 @@
   padding: var(--scroll-fade-top) 16px 0;
   box-sizing: content-box;
   border-bottom: 1px solid var(--border-subtle);
-  background-color: var(--background-canvas);
+  background-color: var(--background-default);
 }
 
 .crew-day-pill {
@@ -208,17 +209,19 @@
   animation: biorouter-tool-enter 160ms var(--ease-out) both;
 }
 
-/* A message that mentions you (QA M2): an accent edge and a faint wash, from
-   the mention chip its body marks. A background image, not a colour, so the
-   hover and focus fills above still show through it. */
-.crew-message-row:has(.crew-md-mention[data-mention='you']) {
-  background-image: linear-gradient(
-    color-mix(in srgb, var(--accent-bar) 8%, transparent),
-    color-mix(in srgb, var(--accent-bar) 8%, transparent)
-  );
-  box-shadow: inset 2px 0 0 var(--accent-bar);
+.crew-message-row:has(.crew-md-mention[data-mention='you'])::before {
+  content: '';
+  position: absolute;
+  inset-block: 4px;
+  inset-inline-start: 0;
+  width: 2px;
+  background-color: var(--crew-mark);
 }
 
+.crew-message-gutter [data-slot='avatar'][data-size='32'] {
+  width: 28px;
+  height: 28px;
+}
 .crew-message-gutter {
   display: flex;
   align-items: flex-start;
@@ -666,12 +669,6 @@
   margin: 2px 0 0;
 }
 
-.crew-pending-spinner {
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-}
-
 /* ── The viewer's task rows ──────────────────────────────────────────────── */
 .crew-task-row {
   display: grid;
@@ -709,19 +706,9 @@
   margin-left: 8px;
 }
 
-/* The running word pulses gently, like a running tool call (design.md §4.19). */
-.crew-task-running {
-  animation: crew-task-pulse 2.4s var(--ease-out) infinite;
-}
-
-@keyframes crew-task-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.7;
-  }
+.crew-task-confirm {
+  grid-column: 2 / -1;
+  margin-block: 8px;
 }
 
 /* ── The channel's start ─────────────────────────────────────────────────── */
@@ -730,7 +717,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  padding-block: 24px 8px;
+  padding-block: 24px 16px;
 }
 
 /* Its place kept while the live tail streams in (Timeline): laid out, never
@@ -757,60 +744,6 @@
   display: flex;
   justify-content: center;
   padding-block: 8px;
-}
-
-/* ── Loading ─────────────────────────────────────────────────────────────── */
-.crew-timeline-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  padding-top: 24px;
-}
-
-.crew-skeleton-row {
-  display: grid;
-  grid-template-columns: var(--crew-message-gutter) minmax(0, 1fr);
-}
-
-.crew-skeleton-avatar {
-  width: var(--crew-avatar, 32px);
-  height: var(--crew-avatar, 32px);
-  border-radius: var(--radius-full);
-}
-
-.crew-skeleton-text {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 2px;
-}
-
-.crew-skeleton-name-short,
-.crew-skeleton-name-long,
-.crew-skeleton-line-long,
-.crew-skeleton-line-mid,
-.crew-skeleton-line-short {
-  height: 12px;
-}
-
-.crew-skeleton-name-short {
-  width: 96px;
-}
-
-.crew-skeleton-name-long {
-  width: 144px;
-}
-
-.crew-skeleton-line-long {
-  width: 80%;
-}
-
-.crew-skeleton-line-mid {
-  width: 60%;
-}
-
-.crew-skeleton-line-short {
-  width: 36%;
 }
 
 /* ── The pill above the composer ─────────────────────────────────────────── */
@@ -883,7 +816,7 @@
 }
 
 /* ── Reduced motion: every animated rule's rest ──────────────────────────────
-   An arrival appears in place, the running word holds still, the pills keep
+   An arrival appears in place, the pills keep
    only their fade, and fades and the dim are instant. */
 @media (prefers-reduced-motion: reduce) {
   .crew-timeline,
@@ -895,10 +828,6 @@
   }
 
   .crew-message-row[data-arriving='true'] {
-    animation: none;
-  }
-
-  .crew-task-running {
     animation: none;
   }
 

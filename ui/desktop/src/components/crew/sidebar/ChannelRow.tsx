@@ -1,6 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent } from 'react';
 import { Hash, Pencil } from '../../icons/app-icons';
-import { Badge } from '../../ui/badge';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -116,9 +115,9 @@ export function ChannelRow({ row, rowKey, tabIndex, onRowFocus }: ChannelRowProp
               {row.name}
             </span>
             {unread > 0 ? (
-              <Badge tone="neutral" className="tabular-nums" aria-hidden="true">
+              <span className="crew-sidebar-row-count tabular-nums" aria-hidden="true">
                 {unreadBadgeText(unread)}
-              </Badge>
+              </span>
             ) : hasDraft ? (
               <Pencil
                 width={14}

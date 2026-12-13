@@ -295,45 +295,45 @@ describe('the workspace menu’s fingerprint Copy (Q4-49)', () => {
     'is not where the keyboard lands: %s on the switcher focuses the host’s first action',
     async (_, key) => {
       const { menu, copyItem } = await openFromKeyboard(key);
-      const invite = within(menu).getByRole('menuitem', { name: wm.invite('Fixture') });
-      await waitFor(() => expect(invite).toHaveFocus());
+      const general = within(menu).getByRole('menuitem', { name: wm.general });
+      await waitFor(() => expect(general).toHaveFocus());
       expect(copyItem).not.toHaveFocus();
       expect(copyItem).not.toHaveAttribute('data-highlighted');
     }
   );
 
-  it('lands a member on People…, their first action', async () => {
+  it('lands a member on Workspace settings…, their first action', async () => {
     const { menu } = await openFromKeyboard('{Enter}', { isHost: false });
     await waitFor(() =>
-      expect(within(menu).getByRole('menuitem', { name: wm.people })).toHaveFocus()
+      expect(within(menu).getByRole('menuitem', { name: wm.general })).toHaveFocus()
     );
   });
 
   it('is reached with ArrowUp from the first action, where it is drawn, and left with ArrowDown', async () => {
     const { user, menu, copyItem } = await openFromKeyboard('{Enter}');
-    const invite = within(menu).getByRole('menuitem', { name: wm.invite('Fixture') });
-    await waitFor(() => expect(invite).toHaveFocus());
+    const general = within(menu).getByRole('menuitem', { name: wm.general });
+    await waitFor(() => expect(general).toHaveFocus());
     await user.keyboard('{ArrowUp}');
     await waitFor(() => expect(copyItem).toHaveFocus());
     await user.keyboard('{ArrowDown}');
-    await waitFor(() => expect(invite).toHaveFocus());
+    await waitFor(() => expect(general).toHaveFocus());
   });
 
   it.each(['{Home}', '{PageUp}'])('%s goes to the first action, not to the Copy', async (key) => {
     const { user, menu, copyItem } = await openFromKeyboard('{Enter}');
-    const invite = within(menu).getByRole('menuitem', { name: wm.invite('Fixture') });
-    await waitFor(() => expect(invite).toHaveFocus());
-    await user.keyboard('{ArrowDown}{ArrowDown}');
+    const general = within(menu).getByRole('menuitem', { name: wm.general });
+    await waitFor(() => expect(general).toHaveFocus());
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}');
     await waitFor(() =>
       expect(within(menu).getByRole('menuitem', { name: wm.privacy })).toHaveFocus()
     );
     await user.keyboard(key);
-    await waitFor(() => expect(invite).toHaveFocus());
+    await waitFor(() => expect(general).toHaveFocus());
     // From the Copy itself, too.
     await user.keyboard('{ArrowUp}');
     await waitFor(() => expect(copyItem).toHaveFocus());
     await user.keyboard(key);
-    await waitFor(() => expect(invite).toHaveFocus());
+    await waitFor(() => expect(general).toHaveFocus());
   });
 
   it('sends ArrowDown in a pointer-opened menu to the first action, and lets the pointer rest on the Copy', async () => {
@@ -341,8 +341,8 @@ describe('the workspace menu’s fingerprint Copy (Q4-49)', () => {
     // A pointer-opened menu focuses no item.
     expect(menu).toHaveFocus();
     await user.keyboard('{ArrowDown}');
-    const invite = within(menu).getByRole('menuitem', { name: wm.invite('Fixture') });
-    await waitFor(() => expect(invite).toHaveFocus());
+    const general = within(menu).getByRole('menuitem', { name: wm.general });
+    await waitFor(() => expect(general).toHaveFocus());
     // The pointer, though, goes where it is put.
     await user.hover(item);
     await waitFor(() => expect(item).toHaveFocus());
@@ -360,7 +360,7 @@ describe('the workspace menu’s fingerprint Copy (Q4-49)', () => {
     const menu = await screen.findByRole('menu');
     expect(within(menu).queryByRole('menuitem', { name: wm.copyFingerprintLabel })).toBeNull();
     await waitFor(() =>
-      expect(within(menu).getByRole('menuitem', { name: wm.invite('Fixture') })).toHaveFocus()
+      expect(within(menu).getByRole('menuitem', { name: wm.general })).toHaveFocus()
     );
   });
 });
@@ -385,43 +385,14 @@ describe('crew-sidebar.css', () => {
       .map(([, , body]) => body);
   }
 
-  const COLLAPSED = "[data-slot='sidebar'][data-state='collapsed'] ~ [data-slot='sidebar-inset']";
-
-  /**
-   * Q2-39: the switcher leaves the band for its own 36px row while the app sidebar is collapsed,
-   * so nothing of Crew's sits under the titlebar controls — and it is never pushed right by a
-   * margin, which in a 240px column left it 51px ("c.").
-   */
-  it('moves the switcher below the band while the app sidebar is collapsed, never beside it', () => {
-    const [band] = bodiesOf(css, `${COLLAPSED} .crew-sidebar-band`);
-    expect(band).toBeDefined();
-    expect(band).toMatch(/grid-template-rows:\s*var\(--chrome-height\) 36px/);
-    expect(band).toMatch(/height:\s*calc\(var\(--chrome-height\) \+ 36px\)/);
-    // The band's hairline stays at y=44, the channel header's: one continuous top edge.
-    expect(band).toMatch(/background-position:\s*0 calc\(var\(--chrome-height\) - 1px\)/);
-    expect(bodiesOf(css, `${COLLAPSED} .crew-sidebar-switcher`)[0]).toMatch(/grid-row:\s*2/);
-    // At rest the band is the 44px band, and the switcher sits in it.
-    expect(bodiesOf(css, '.crew-sidebar-band')[0]).toMatch(/height:\s*var\(--chrome-height\)/);
-    // No margin reserve anywhere: the switcher keeps the band's whole width.
-    expect(css).not.toMatch(/margin-left\s*:\s*var\(--biorouter-titlebar-control-reserve\)/);
-  });
-
-  it('declares no -webkit-app-region at all', () => {
+  it('uses the shared shell column and leaves the compact titlebar clear', () => {
     expect(css).not.toMatch(/app-region/);
-  });
-
-  /**
-   * Q2-39: round 1 widened the column by the reserve (T-21) to 396px, which left the channel 652px
-   * at a 1048px window, so the details pane covered it. The column is 240px in every state.
-   */
-  it('keeps the Crew column 240px whether or not the app sidebar is collapsed', () => {
-    expect(bodiesOf(appCss, `${COLLAPSED} .crew-app`)).toEqual([]);
-    expect(appCss).not.toMatch(/--crew-sidebar-width\s*:\s*calc\(/);
-    expect(bodiesOf(appCss, '.crew-app')[0]).toMatch(/--crew-sidebar-width:\s*240px/);
-    expect(bodiesOf(appCss, '.crew-app')[0]).toMatch(
-      /grid-template-columns:\s*var\(--crew-sidebar-width\)/
+    expect(css).toMatch(
+      /@media \(width < 815px\)[\s\S]*?\.crew-sidebar-band[\s\S]*?--biorouter-titlebar-control-reserve/
     );
-    expect(bodiesOf(css, '.crew-sidebar-switcher-name')[0]).toMatch(/min-width:\s*10ch/);
+    expect(appCss).not.toMatch(/--crew-sidebar-width/);
+    expect(bodiesOf(appCss, '.crew-app')[0]).toContain('grid-template-columns: minmax(0, 1fr)');
+    expect(bodiesOf(css, '.crew-sidebar-band')[0]).toMatch(/height:\s*var\(--chrome-height\)/);
   });
 
   /**
@@ -491,22 +462,19 @@ describe('crew-sidebar.css', () => {
     expect(name).toMatch(/max-width:\s*100%/);
   });
 
-  // Redesign D5: a section label takes the caps role's 500, so every caps label has one weight.
-  it('leaves the section label’s weight to the caps role (D5)', () => {
-    const [label] = bodiesOf(css, '.crew-sidebar-section-label');
-    expect(label).not.toMatch(/font-weight/);
-    // Redesign D3: 8px between a team header's chevron and its name.
-    expect(bodiesOf(css, '.crew-sidebar-team-toggle')[0]).toMatch(/gap:\s*8px/);
+  it('keeps the header and channel on the shared text edge', () => {
+    expect(bodiesOf(css, '.crew-sidebar-section-label')[0]).toMatch(/font-weight:\s*600/);
+    expect(bodiesOf(css, '.crew-sidebar-team-toggle')[0]).toMatch(/gap:\s*12px/);
   });
 
   it('matches the app sidebar’s rhythm and tints the whole team header (T-62)', () => {
     const [row] = bodiesOf(css, '.crew-sidebar-row');
-    expect(row).toMatch(/font-size:\s*var\(--text-body\)/);
+    expect(row).toMatch(/font-size:\s*var\(--text-secondary\)/);
     expect(bodiesOf(css, ".crew-sidebar-row[aria-current='page']")[0]).toMatch(
-      /font-weight:\s*500/
+      /font-weight:\s*400/
     );
     const [list] = bodiesOf(css, '.crew-sidebar-list');
-    expect(list).toMatch(/padding:\s*0 8px/);
+    expect(list).toMatch(/padding:\s*0;/);
     expect(list).toMatch(/gap:\s*2px/);
     expect(bodiesOf(css, '.crew-sidebar-team-header:hover')[0]).toMatch(/background-color/);
     expect(bodiesOf(css, '.crew-sidebar-team-toggle:hover')).toEqual([]);

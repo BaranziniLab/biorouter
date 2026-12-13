@@ -17,7 +17,7 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { ModeSection } from './ModeSection';
 createRoot(document.getElementById('root')!).render(
-  <main style={{ padding: 16 }}><ModeSection /></main>
+  <main className="br-settings-page" style={{ padding: 16 }}><ModeSection /></main>
 );
 `;
 const fixtureConfig: Plugin = {
@@ -85,12 +85,13 @@ describe('Max turns in the production settings layout', () => {
       base: styles,
       onDependency() {},
     });
-    css = (
-      await postcss([fontScale()]).process(
-        compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])),
-        { from: undefined }
-      )
-    ).css;
+    css =
+      (
+        await postcss([fontScale()]).process(
+          compiler.build(new Scanner({}).scanFiles([{ content: script, extension: 'js' }])),
+          { from: undefined }
+        )
+      ).css + readFileSync(resolve(here, '../settings.css'), 'utf8');
   }, 180_000);
 
   afterAll(async () => {
@@ -103,7 +104,7 @@ describe('Max turns in the production settings layout', () => {
       `<!doctype html><html style="zoom:${zoom}"><head><style>${css}</style></head><body style="margin:0;background:var(--background-default)"><div id="root"></div></body></html>`
     );
     await page.addScriptTag({ content: script });
-    await page.getByRole('radio', { name: 'Unlimited', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Max turns Unlimited', exact: true }).waitFor();
     return page;
   }
 
@@ -123,7 +124,7 @@ describe('Max turns in the production settings layout', () => {
       return {
         row: rect(row),
         label: rect(row.querySelector('.br-setting-row-label')!),
-        selector: rect(row.querySelector('[role="radiogroup"]')!),
+        selector: rect(row.querySelector('[data-testid="max-turns-trigger"]')!),
         input: row.querySelector('input[type="number"]')
           ? rect(row.querySelector('input[type="number"]')!)
           : null,
@@ -145,11 +146,13 @@ describe('Max turns in the production settings layout', () => {
         expect(unlimited.valueSlots).toBe(0);
         expect(unlimited.input).toBeNull();
         expect(unlimited.selector.mid).toBeCloseTo(unlimited.label.mid, 1);
-        await page.getByRole('radio', { name: 'Set a limit' }).click();
+        await page.getByTestId('max-turns-trigger').click();
+        await page.getByRole('menuitemradio', { name: 'Custom…' }).click();
         await page.getByRole('spinbutton', { name: 'Turns' }).fill('40');
         const finite = await geometry(page);
         expect(finite.input!.height).toBeCloseTo(finite.selector.height, 1);
-        expect(finite.input!.mid).toBeCloseTo(finite.selector.mid, 1);
+        expect(finite.input!.top).toBeGreaterThanOrEqual(finite.selector.bottom);
+        expect(finite.input!.right).toBeCloseTo(finite.selector.right, 1);
         expect(finite.turnsLabel!.mid).toBeCloseTo(finite.input!.mid, 1);
         expect(finite.label.mid).toBeCloseTo(finite.selector.mid, 1);
         await page.getByRole('spinbutton', { name: 'Turns' }).fill('');
@@ -173,7 +176,8 @@ describe('Max turns in the production settings layout', () => {
     ]) {
       const page = await open(width, zoom);
       try {
-        await page.getByRole('radio', { name: 'Set a limit' }).click();
+        await page.getByTestId('max-turns-trigger').click();
+        await page.getByRole('menuitemradio', { name: 'Custom…' }).click();
         await page.getByRole('alert').waitFor();
         const boxes = await geometry(page);
         expect(boxes.horizontalOverflow).toBe(false);
@@ -185,11 +189,10 @@ describe('Max turns in the production settings layout', () => {
         }
         expect(boxes.label.bottom).toBeLessThanOrEqual(boxes.selector.top);
         await page.getByRole('spinbutton', { name: 'Turns' }).fill('4294967295');
-        await page.getByRole('radio', { name: 'Unlimited', exact: true }).click();
+        await page.getByTestId('max-turns-trigger').click();
+        await page.getByRole('menuitemradio', { name: 'Unlimited' }).click();
         await page.getByRole('spinbutton').waitFor({ state: 'detached' });
-        await expect(
-          page.getByRole('radio', { name: 'Unlimited', exact: true }).getAttribute('aria-checked')
-        ).resolves.toBe('true');
+        await page.getByRole('button', { name: 'Max turns Unlimited', exact: true }).waitFor();
       } finally {
         await page.close();
       }

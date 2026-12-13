@@ -49,10 +49,10 @@
   white-space: nowrap;
 }
 
-/* The member stack: up to three 20px avatars overlapping by 4px. Each avatar's
+/* The member stack: up to three 24px avatars overlapping by 2px. Each avatar's
    2px ring paints the band's own ground, so the overlap reads as a cut. */
 .crew-member-stack {
-  --biorouter-avatar-ring: var(--sidebar);
+  --biorouter-avatar-ring: var(--background-default);
 }
 
 /* The connection bar sits under the header, above the timeline. Empty when
@@ -72,5 +72,35 @@
   .crew-channel-chevron,
   .crew-channel-title[data-state='open'] .crew-channel-chevron {
     transition: none;
+  }
+}
+
+.crew-channel-band {
+  container: crew-band / inline-size;
+  padding-inline-start: 8px;
+  box-shadow: inset 0 -1px var(--border-subtle);
+}
+.crew-channel-title {
+  font-weight: 600;
+}
+.crew-channel-classification {
+  height: 22px;
+}
+.crew-details-toggle {
+  width: 30px;
+}
+.crew-details-toggle,
+.crew-channel-agent-chip,
+.crew-member-stack {
+  height: 30px;
+}
+@media (width < 815px) {
+  .crew-channel-band {
+    padding-inline-start: max(8px, calc(var(--biorouter-titlebar-control-reserve, 112px) - 8px));
+  }
+}
+@container crew-band (width < 560px) {
+  .crew-member-faces {
+    display: none;
   }
 }

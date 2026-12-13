@@ -1,5 +1,17 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertTriangle } from '../../icons/app-icons';
+import {
+  useLayoutEffect,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useCrewColumn } from '../CrewColumnSlot';
+import { channelLabels } from '../access/accessRows';
+import { chatRoute } from '../access/useAccessActions';
+import { AlertTriangle, Bot } from '../../icons/app-icons';
 import { Button } from '../../ui/button';
 import {
   DropdownMenu,
@@ -333,11 +345,21 @@ export function AttentionSections() {
       .filter((section) => directAdd || (me !== undefined && creators.get(section.id) === me))
       .map((section) => ({ id: section.id, name: section.name }));
   }, [snapshot, directAdd]);
-  if (invitations.length === 0 && waiting.length === 0 && joined.length === 0 && !storage)
-    return null;
+  const reviews = verified ? crew.runs.filter((run) => run.status === 'waiting_for_approval') : [];
+  const count =
+    invitations.length + waiting.length + joined.length + Number(Boolean(storage)) + reviews.length;
+  const setBadge = useCrewColumn()?.setBadge;
+  useLayoutEffect(() => {
+    setBadge?.(count);
+    return () => setBadge?.(null);
+  }, [setBadge, count]);
+
+  if (count === 0) return null;
+  const channels = channelLabels(snapshot);
 
   const letIn = (username: string, describedBy?: string) => (
     <Button
+      data-sidebar-keep-open=""
       variant="secondary"
       size="xs"
       className="no-drag shrink-0"
@@ -351,7 +373,21 @@ export function AttentionSections() {
   );
 
   return (
-    <>
+    <section aria-label={copy.section.needs} className="crew-sidebar-needs">
+      <h2 className="crew-sidebar-section-label">
+        {copy.section.needs} <span className="tabular-nums">{count}</span>
+      </h2>
+      {reviews.length > 0 && (
+        <Section label={copy.section.approval} attention="approvals">
+          {reviews.map((run) => (
+            <ReviewTask
+              key={run.run_id}
+              channel={channels.get(run.channel_id)}
+              sessionId={run.session_id}
+            />
+          ))}
+        </Section>
+      )}
       {storage && (
         <Section label={copy.section.storage} attention="storage">
           <StorageItem fullness={storage} workspace={title} />
@@ -383,7 +419,24 @@ export function AttentionSections() {
           ))}
         </Section>
       )}
-    </>
+    </section>
+  );
+}
+
+function ReviewTask({ channel, sessionId }: { channel?: string; sessionId: string }) {
+  const navigate = useNavigate();
+  return (
+    <li>
+      <button
+        type="button"
+        className="crew-sidebar-row crew-sidebar-review no-drag"
+        onClick={() => navigate(chatRoute(sessionId))}
+      >
+        <Bot className="crew-sidebar-row-icon" aria-hidden />
+        <span className="crew-sidebar-row-name">{channel ?? copy.section.approval}</span>
+        <span className="crew-sidebar-review-action">{copy.section.review}</span>
+      </button>
+    </li>
   );
 }
 
@@ -429,6 +482,7 @@ function JoinedItem({
       </span>
       {only ? (
         <Button
+          data-sidebar-keep-open=""
           variant="secondary"
           size="xs"
           className="no-drag"
@@ -442,6 +496,7 @@ function JoinedItem({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
+              data-sidebar-keep-open=""
               variant="secondary"
               size="xs"
               className="no-drag"
@@ -495,6 +550,7 @@ function WaitingRows({
       {(hidden > 0 || all) && waiting.length > WAITING_ROWS_SHOWN && (
         <li className="px-2 py-1" data-crew-waiting-more="">
           <Button
+            data-sidebar-keep-open=""
             variant="ghost"
             size="xs"
             className="no-drag text-text-muted"
@@ -539,6 +595,7 @@ function WaitingItem({
   // a different code was tried, so a typo can be fixed.
   const action = join.expired ? (
     <Button
+      data-sidebar-keep-open=""
       variant="ghost"
       size="xs"
       className="no-drag"
@@ -631,7 +688,7 @@ function Section({
   const id = useId();
   return (
     <div className="crew-sidebar-section" data-crew-attention={attention}>
-      <h2 id={id} className="crew-sidebar-section-label text-caps">
+      <h2 id={id} className="sr-only">
         {label}
       </h2>
       <ul role="list" aria-labelledby={id} className="crew-sidebar-list">
@@ -669,6 +726,7 @@ function InvitationItem({
         </span>
       </div>
       <Button
+        data-sidebar-keep-open=""
         variant="secondary"
         size="sm"
         className="no-drag shrink-0"

@@ -147,39 +147,21 @@ const CREW_APP = 'components/crew/crew-app.css';
 const CREW_DIALOGS = 'components/crew/dialogs/dialogs.css';
 const CREW_PANE = 'components/crew/pane/pane.css';
 
-const DENSITY =
-  'Owner decision 6.1: the app sidebar is 28px rows at 13px; Crew keeps 32px at 14px.';
-
 const PAIRS: Pair[] = [
   {
     name: 'the nav row',
     crew: { file: CREW_SIDEBAR, selector: '.crew-sidebar-row' },
     app: { file: NAV, selector: '.br-nav-row' },
-    changed: {
-      height: DENSITY,
-      'font-size': DENSITY,
-      'line-height': DENSITY,
-      transition:
-        'The app row also turns its ink to default on hover (spec 3.4), so colour eases with the ground.',
-    },
-    added: {
-      overflow: 'A 28px row clips its label rather than growing (spec 3.4).',
-      'font-weight': 'States the 400 a nav row keeps; Arial draws 500 as 400 anyway (spec 0).',
-      'background-color': 'A resting ground the hover and the current row replace.',
-    },
+    changed: { height: 'Crew pins the rail rhythm independently of compact control sizes.' },
   },
   {
     name: 'the group header',
     crew: { file: CREW_SIDEBAR, selector: '.crew-sidebar-team-toggle' },
     app: { file: NAV, selector: '.br-sidebar-folder-toggle' },
     changed: {
-      height: 'The folder header fills its 28px row (owner decision 6.1).',
-      'font-size': DENSITY,
-      'line-height': DENSITY,
-      'font-weight':
-        'Left at 400: Arial draws 500 as 400 (spec 0), and a folder header is a 13px row like the chats under it.',
+      height: 'A team header has its own 28px target.',
+      'font-size': 'Crew scales its 13px headings between the supporting and secondary roles.',
     },
-    added: {},
   },
   {
     name: 'the row-action reveal',

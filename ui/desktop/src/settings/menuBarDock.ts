@@ -48,7 +48,8 @@ export async function setMenuBarIcon(
   const bridge = bridgeOf(options);
   let next = { ...state };
   if (!show && state.dock === false && options.isMacOS) {
-    if (await bridge.setDockIcon(true)) next = { ...next, dock: true };
+    if (!(await bridge.setDockIcon(true))) return state;
+    next = { ...next, dock: true };
   }
   if (await bridge.setMenuBarIcon(show)) next = { ...next, menuBar: show };
   noteWindowSettingChanged();
@@ -64,7 +65,8 @@ export async function setDockIcon(
   const bridge = bridgeOf(options);
   let next = { ...state };
   if (!show && state.menuBar === false) {
-    if (await bridge.setMenuBarIcon(true)) next = { ...next, menuBar: true };
+    if (!(await bridge.setMenuBarIcon(true))) return state;
+    next = { ...next, menuBar: true };
   }
   if (await bridge.setDockIcon(show)) next = { ...next, dock: show };
   noteWindowSettingChanged();
