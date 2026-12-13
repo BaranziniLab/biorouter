@@ -146,14 +146,9 @@
     return String(detail);
   }
 
-  // The desktop app inlines a CDN-mode figure's libraries before showing it
-  // (ui/desktop/src/utils/artifactCdnAssets.ts). A library it could not download
-  // is recorded here in place of its tag. Whatever then fails is that missing
-  // library, so the card says so plainly instead of "d3 is not defined", and the
-  // error carries a reason the panel does not turn into a repair turn: no edit
-  // to the figure can bring the library back.
+  // A missing local library cannot be repaired by changing the figure.
   var LIBRARY_UNAVAILABLE_MESSAGE =
-    'This figure needs a chart library that could not be downloaded. Check the connection, then open the figure again.';
+    'A local chart library is unavailable. Reopen the figure in an updated Biorouter app.';
 
   function unavailableLibraries() {
     try {
@@ -201,7 +196,7 @@
       reportSize();
       reportRenderError(
         LIBRARY_UNAVAILABLE_MESSAGE,
-        'Not downloaded: ' + missing.join(', '),
+        'Unavailable locally: ' + missing.join(', '),
         'library-unavailable'
       );
       return;

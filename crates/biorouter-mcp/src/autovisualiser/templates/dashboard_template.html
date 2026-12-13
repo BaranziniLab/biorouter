@@ -192,17 +192,12 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
-  // Only http(s)/mailto links survive; everything else stays literal text. The
-  // input is already HTML-escaped, so the tags below are the only markup added.
+  // Keep citations inert even when the report opens as a standalone file.
   function inlineMd(escaped) {
     return escaped
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
-      .replace(
-        /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>'
-      );
+      .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   }
 
   // Render a block of prose: blank-line paragraphs plus "- " bullet lists.
@@ -415,6 +410,7 @@
       } else {
         var initialHeight = panel.height || 420;
         var frame = document.createElement('iframe');
+        frame.setAttribute('sandbox', 'allow-scripts');
         frame.setAttribute('title', panel.title || 'Figure ' + num);
         frame.setAttribute('loading', 'lazy');
         frame.setAttribute('scrolling', 'auto');

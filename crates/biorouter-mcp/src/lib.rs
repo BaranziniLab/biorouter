@@ -13,6 +13,7 @@ pub static APP_STRATEGY: Lazy<AppStrategyArgs> = Lazy::new(|| AppStrategyArgs {
     app_name: app_folder::APP_NAME.to_string(),
 });
 
+pub mod a2ui;
 pub mod active_work;
 pub mod agent_drafter;
 pub mod app_folder;
@@ -55,6 +56,7 @@ pub use biorouter_sandbox::shell_sandbox::run_helper_if_invoked as run_shell_san
 pub use biorouter_sandbox::shell_sandbox;
 
 pub use agent_drafter::AgentDrafterServer;
+pub use a2ui::A2uiRouter;
 pub use autovisualiser::AutoVisualiserRouter;
 pub use computercontroller::ComputerControllerServer;
 pub use developer::rmcp_developer::DeveloperServer;
@@ -160,7 +162,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
                 },
             },
         ),
-        builtin!(autovisualiser, AutoVisualiserRouter),
+        builtin!(a2ui, A2uiRouter),
         builtin!(computercontroller, ComputerControllerServer),
         (
             "webdocuments",
@@ -222,3 +224,15 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
         ),
     ])
 });
+
+pub fn canonical_builtin_name(name: &str) -> &str {
+    match name {
+        "autovisualiser" | "autovisualizer" => "a2ui",
+        other => other,
+    }
+}
+
+/// Old profiles can open their figure tools without advertising another capability.
+pub fn builtin_server(name: &str) -> Option<&'static BuiltinDef> {
+    BUILTIN_EXTENSIONS.get(canonical_builtin_name(name))
+}

@@ -1,4 +1,4 @@
-//! Shared infrastructure for every Auto Visualiser tool.
+//! Shared infrastructure for the A2UI figure renderers.
 //!
 //! The render pipeline is deliberately uniform: each tool validates its input,
 //! turns it into a JSON string, and hands a template + the libraries it needs to
@@ -108,9 +108,7 @@ pub fn html_escape(s: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Assets — the libraries each template needs, injected as either inlined
-// `<script>`/`<style>` (default: fully offline & self-contained) or pinned CDN
-// tags (BIOROUTER_AUTOVIS_CDN=1: tiny persisted blobs, the size fix).
+// Assets — both standalone figures and dashboards use the same local bytes.
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,18 +134,17 @@ impl Asset {
 
     /// The raw library sources this asset injects, in load order.
     ///
-    /// `(kind, source)` where kind is `"js"` or `"css"`. Only used by the
-    /// dashboard, which stores each source once and re-inlines it into every
-    /// panel iframe at render time (instead of duplicating megabytes per panel).
+    /// Dashboards store each source once, then inline it in every panel that uses it.
     pub fn sources(&self) -> Vec<(&'static str, &'static str)> {
         match self {
             Asset::D3 => vec![("js", D3_MIN)],
             Asset::D3Sankey => vec![("js", D3_SANKEY)],
             Asset::ChartJs => vec![("js", CHART_MIN)],
             Asset::Leaflet => vec![
-                ("css", LEAFLET_CSS),
+                ("css", leaflet_css()),
                 ("js", LEAFLET_JS),
                 ("js", MARKERCLUSTER_JS),
+                ("js", OFFLINE_MAP),
             ],
             Asset::Mermaid => vec![("js", MERMAID_MIN)],
         }
@@ -158,9 +155,16 @@ impl Asset {
 const D3_MIN: &str = include_str!("templates/assets/d3.min.js");
 const D3_SANKEY: &str = include_str!("templates/assets/d3.sankey.min.js");
 const CHART_MIN: &str = include_str!("templates/assets/chart.min.js");
-const LEAFLET_JS: &str = include_str!("templates/assets/leaflet.min.js");
-const LEAFLET_CSS: &str = include_str!("templates/assets/leaflet.min.css");
-const MARKERCLUSTER_JS: &str = include_str!("templates/assets/leaflet.markercluster.min.js");
+pub(super) const LEAFLET_JS: &str = include_str!("templates/assets/leaflet.min.js");
+pub(super) const OFFLINE_MAP: &str = concat!(
+    "const offlineLand = ",
+    include_str!("templates/assets/ne_110m_land.geojson"),
+    ";\n",
+    include_str!("templates/_map.js"),
+);
+pub(super) const LEAFLET_CSS: &str = include_str!("templates/assets/leaflet.min.css");
+pub(super) const MARKERCLUSTER_JS: &str =
+    include_str!("templates/assets/leaflet.markercluster.min.js");
 const MERMAID_MIN: &str = include_str!("templates/assets/mermaid.min.js");
 
 /// Path (relative to the repository root) of the file holding the copyright
@@ -191,31 +195,15 @@ pub const ATTRIBUTION_COMMENT: &str = concat!(
     "    Chart.js 4.5.0 (MIT), D3 7.9.0 (ISC), d3-sankey 0.12.3 (BSD-3-Clause),\n",
     "    Leaflet 1.9.4 (BSD-2-Clause), Leaflet.markercluster 1.5.3 (MIT),\n",
     "    Mermaid 11.17.2 (MIT).\n",
+    "    Maps use Natural Earth 1:110m land v5.1.2 (public domain).\n",
     "  Copyright lines and the full licence texts ship with the BioRouter source at\n",
     "  crates/biorouter-mcp/src/autovisualiser/templates/assets/LICENSES.md\n",
     "-->\n"
 );
 
 // ---------------------------------------------------------------------------
-// Pinned CDN URLs (used only when BIOROUTER_AUTOVIS_CDN is enabled).
-//
-// Every one of these pins an exact `major.minor.patch`, matching the vendored
-// file beside it byte for byte, and `vendored_and_cdn_pins_are_the_same_version`
-// in `tests.rs` fails on any pin that does not.
-//
-// A floating pin is not a convenience here, it is a second version of the
-// library with no commit behind it. The desktop sets `BIOROUTER_AUTOVIS_CDN=1`
-// by default, so a standalone figure loads these URLs while a dashboard always
-// inlines the vendored bytes: the same chart is then drawn by two different
-// releases inside one app, and `ATTRIBUTION_COMMENT` states a version the CDN
-// figure does not contain. That was measurable, not hypothetical, while
-// `chart.js@4` floated: it resolved to 4.5.1 against a vendored 4.5.0.
-//
-// ⚠ Bumping a pin does not break figures already stored in a session. The
-// desktop rewriter matches the jsdelivr package and path with the version
-// segment left free, so an old tag is recognised and gets today's bytes
-// (`ui/desktop/src/utils/artifactCdnAssets.ts`). Before that it matched the
-// whole URL as a string, and a bump blanked every figure in every history.
+// Historical figures referenced these pins. Rehydrate from local assets only.
+// The desktop rewriter also recognizes older versions of these package paths.
 // ---------------------------------------------------------------------------
 pub(crate) const CDN_D3: &str = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js";
 pub(crate) const CDN_D3_SANKEY: &str =
@@ -228,20 +216,6 @@ pub(crate) const CDN_LEAFLET_CSS: &str =
     "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css";
 pub(crate) const CDN_MARKERCLUSTER_JS: &str =
     "https://cdn.jsdelivr.net/npm/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js";
-// Mermaid must be the *classic* (non-module) bundle, not jsdelivr's `/+esm`
-// transform. Every desktop artifact is displayed under a `default-src 'none'`
-// CSP, so no remote URL is ever fetched by the page itself: the Electron main
-// process pre-fetches each URL below and splices the source into the document
-// as an inline `<script>` (`ui/desktop/src/utils/artifactCdnAssets.ts`). That
-// rewriter only recognises `<script src=…></script>`, and the tag it produces
-// is a classic script, so an ESM `import` would neither be rewritten nor run.
-// `dist/mermaid.min.js` is an esbuild IIFE ending in `globalThis["mermaid"] =
-// …`, which is the shape the vendored offline copy has, and that is what lets
-// both modes reach the same runtime state.
-//
-// The version is pinned exactly, for the reason given above the other pins.
-// Mermaid is where the cost was largest: a floating `@11` sat against a
-// vendored 10.9.0, so the same diagram really did render two ways.
 pub(crate) const CDN_MERMAID: &str =
     "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
 
@@ -253,15 +227,15 @@ pub(crate) const CDN_MERMAID: &str =
 pub(crate) struct PinnedLibrary {
     /// File name inside `templates/assets/`, which is also its `LICENSES.md` key.
     pub file: &'static str,
-    /// The bytes inlined into a figure when CDN mode is off.
+    /// Locally bundled source before any offline adaptation.
     pub vendored: &'static str,
-    /// The URL referenced instead when CDN mode is on.
+    /// The historical URL for this version.
     pub cdn_url: &'static str,
     /// How [`ATTRIBUTION_COMMENT`] names the library.
     pub notice_name: &'static str,
 }
 
-/// Every library BioRouter ships two ways, so every pair that can drift apart.
+/// Keep local assets and their historical references in sync.
 ///
 /// Adding a library to `Asset::sources` and `asset_html` without adding it here
 /// fails `every_shipped_library_has_a_pinned_cdn_row`, which walks the assets
@@ -312,58 +286,23 @@ pub(crate) const PINNED_LIBRARIES: &[PinnedLibrary] = &[
     },
 ];
 
-/// Whether to reference libraries from a pinned CDN instead of inlining them.
-///
-/// CDN mode shrinks the persisted/transported HTML blob from megabytes (Mermaid
-/// alone is ~3 MB) to a few KB, which is the recommended mitigation for the
-/// "visualization cannot be generated on reopen" issue with very large diagrams.
-/// It requires network access at render time. Inlining (the default) keeps the
-/// figure fully self-contained and offline.
-///
-/// A caller can force inlining regardless of the env flag via
-/// [`with_inline_assets`] — that short-circuits here, before the env read, so a
-/// figure that must be self-contained (the standalone embedding path, and the
-/// dashboard) never emits a CDN `<script src=…>`.
-pub fn use_cdn() -> bool {
-    if force_inline() {
-        return false;
-    }
-    matches!(
-        std::env::var("BIOROUTER_AUTOVIS_CDN").ok().as_deref(),
-        Some("1") | Some("true") | Some("TRUE") | Some("yes")
-    )
-}
-
-tokio::task_local! {
-    /// Set while assets must be inlined regardless of `BIOROUTER_AUTOVIS_CDN`.
-    static FORCE_INLINE: ();
-}
-
-/// True while running inside [`with_inline_assets`].
-fn force_inline() -> bool {
-    FORCE_INLINE.try_with(|_| ()).is_ok()
-}
-
-/// Render `fut` with asset inlining forced on (CDN mode disabled for its span),
-/// regardless of `BIOROUTER_AUTOVIS_CDN`.
-///
-/// The `render_standalone_figure` embedding path uses this: its HTML lands in a
-/// `srcdoc` iframe the Electron CDN→inline rewriter cannot reach, so a remote
-/// `<script src=…>` would be blocked by the renderer CSP and render blank — the
-/// same reasoning that makes a dashboard always inline its libraries. Because the
-/// override is a task-local checked *before* the env read, it holds even when the
-/// desktop app has set `BIOROUTER_AUTOVIS_CDN=1`.
-pub async fn with_inline_assets<F, T>(fut: F) -> T
-where
-    F: std::future::Future<Output = T>,
-{
-    FORCE_INLINE.scope((), fut).await
+// Leaflet's default sprite and icon paths are relative to its stylesheet.
+// We draw our own marker and have no remote tile or layer picker.
+pub(super) fn leaflet_css() -> &'static str {
+    static CSS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        LEAFLET_CSS
+            .replace("url(images/layers.png)", "none")
+            .replace("url(images/layers-2x.png)", "none")
+            .replace("url(images/marker-icon.png)", "none")
+    });
+    CSS.as_str()
 }
 
 fn script_inline(src: &str) -> String {
     format!("<script>{src}</script>\n")
 }
 
+#[cfg(test)]
 fn script_src(url: &str) -> String {
     format!("<script src=\"{url}\" crossorigin=\"anonymous\"></script>\n")
 }
@@ -430,77 +369,137 @@ pub fn asset_html(assets: &[Asset]) -> String {
         return ASSET_PLACEHOLDER.to_string();
     }
 
-    let cdn = use_cdn();
     let mut out = String::new();
-    for a in assets {
-        match a {
-            Asset::D3 => out.push_str(&if cdn {
-                script_src(CDN_D3)
+    for asset in assets {
+        for (kind, source) in asset.sources() {
+            if kind == "css" {
+                out.push_str(&format!("<style>{source}</style>\n"));
             } else {
-                script_inline(D3_MIN)
-            }),
-            Asset::D3Sankey => out.push_str(&if cdn {
-                script_src(CDN_D3_SANKEY)
-            } else {
-                script_inline(D3_SANKEY)
-            }),
-            Asset::ChartJs => out.push_str(&if cdn {
-                script_src(CDN_CHART)
-            } else {
-                script_inline(CHART_MIN)
-            }),
-            Asset::Leaflet => {
-                if cdn {
-                    out.push_str(&format!(
-                        "<link rel=\"stylesheet\" href=\"{CDN_LEAFLET_CSS}\"/>\n"
-                    ));
-                    out.push_str(&script_src(CDN_LEAFLET_JS));
-                    out.push_str(&script_src(CDN_MARKERCLUSTER_JS));
-                } else {
-                    out.push_str(&format!("<style>{LEAFLET_CSS}</style>\n"));
-                    out.push_str(&script_inline(LEAFLET_JS));
-                    out.push_str(&script_inline(MARKERCLUSTER_JS));
-                }
+                out.push_str(&script_inline(source));
             }
-            Asset::Mermaid => out.push_str(&if cdn {
-                script_src(CDN_MERMAID)
-            } else {
-                script_inline(MERMAID_MIN)
-            }),
         }
     }
     out
 }
 
-/// `html` with every library tag CDN mode emits replaced by the vendored copy
-/// it stands in for, so the document runs with no network at all.
-///
-/// The Rust twin of the desktop's `artifactCdnAssets.ts`, for a figure that
-/// was rendered in CDN mode and is about to be shown where no rewriter runs: an
-/// application's figure frame, whose policy allows inline scripts and no
-/// remote host (`routes::apps::FIGURE_FRAME_CSP` in `biorouter-server`). A
-/// figure rendered in this process matches the tags [`asset_html`] writes byte
-/// for byte; anything else is left as it is.
-pub fn inline_pinned_cdn_assets(html: &str) -> String {
-    let leaflet_css_link = format!("<link rel=\"stylesheet\" href=\"{CDN_LEAFLET_CSS}\"/>\n");
-    if !html.contains("https://cdn.jsdelivr.net/npm/") {
-        return html.to_string();
+// A saved file can also be opened outside the host sandbox. The dashboard's
+// child frames are all srcdoc. Data URIs are reserved for local marker icons.
+const OFFLINE_POLICY: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about:; connect-src 'none'; base-uri 'none'; form-action 'none'">"#;
+
+// Old sessions pinned different releases, including a single known ESM
+// bootstrap for Mermaid. Match only generated tags and known package paths.
+// Neither markup nor asset content is ever taken from the URL.
+fn historical_tag_pattern(url: &str) -> regex::Regex {
+    let (package, release) = url.split_once('@').expect("versioned pin");
+    let (_, path) = release.split_once('/').expect("asset path");
+    let package = regex::escape(package);
+    let path = regex::escape(path);
+    let pin = format!(r"{package}@[a-zA-Z0-9_.-]{{1,48}}/{path}");
+    let mut pattern = if url == CDN_LEAFLET_CSS {
+        format!(r#"<link rel="stylesheet" href="{pin}"\s*/?>"#)
+    } else {
+        format!(r#"<script src="{pin}"(?: crossorigin="anonymous")?>\s*</script>"#)
+    };
+    if url == CDN_MERMAID {
+        pattern.push_str(&format!(
+            r#"|<script type="module">import mermaid from '{package}@[a-zA-Z0-9_.-]{{1,48}}/(?:{path}/)?\+esm';window\.mermaid=mermaid;</script>"#
+        ));
     }
-    let mut out = html.replace(
-        &leaflet_css_link,
-        &format!("<style>{LEAFLET_CSS}</style>\n"),
-    );
-    for (url, source) in [
-        (CDN_D3, D3_MIN),
-        (CDN_D3_SANKEY, D3_SANKEY),
-        (CDN_CHART, CHART_MIN),
-        (CDN_LEAFLET_JS, LEAFLET_JS),
-        (CDN_MARKERCLUSTER_JS, MARKERCLUSTER_JS),
-        (CDN_MERMAID, MERMAID_MIN),
-    ] {
-        let tag = script_src(url);
-        if out.contains(&tag) {
-            out = out.replace(&tag, &script_inline(source));
+    regex::Regex::new(&pattern).expect("asset tag")
+}
+
+fn historical_tags() -> &'static [(regex::Regex, &'static str)] {
+    static TAGS: std::sync::LazyLock<Vec<(regex::Regex, &'static str)>> =
+        std::sync::LazyLock::new(|| {
+            [
+                (CDN_D3, D3_MIN),
+                (CDN_D3_SANKEY, D3_SANKEY),
+                (CDN_CHART, CHART_MIN),
+                (CDN_LEAFLET_JS, LEAFLET_JS),
+                (CDN_MARKERCLUSTER_JS, MARKERCLUSTER_JS),
+                (CDN_MERMAID, MERMAID_MIN),
+                (CDN_LEAFLET_CSS, leaflet_css()),
+            ]
+            .into_iter()
+            .map(|(url, source)| (historical_tag_pattern(url), source))
+            .collect()
+        });
+    &TAGS
+}
+
+// The standalone repair only recognizes generated map initialization blocks.
+fn restore_basemap(html: &mut String) {
+    if !html.contains("BioRouterViz.") || !html.contains("tile.openstreetmap.org") {
+        return;
+    }
+    const MARKERS: &str = "map = L.map('map').setView([initialLat, initialLng], initialZoom);";
+    const REGIONS: &str = "const map = L.map('map');";
+    const REGION_TILES: &str = "L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap', maxZoom: 18 }).addTo(map);";
+    let (view, tiles, last) = if html.contains(MARKERS) {
+        (
+            MARKERS,
+            "const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {",
+            "L.control.layers(baseLayers).addTo(map);",
+        )
+    } else {
+        (REGIONS, REGION_TILES, REGION_TILES)
+    };
+    let Some(start) = html.find(view) else { return };
+    let Some(offset) = html[start..].find(tiles).filter(|i| *i < 256) else {
+        return;
+    };
+    let Some(length) = html[start + offset..].find(last).filter(|i| *i < 2048) else {
+        return;
+    };
+    let end = start + offset + length + last.len();
+    if html[start..end].contains("</script") {
+        return;
+    }
+    let local = format!("(() => {{ {OFFLINE_MAP}\nreturn offlineMap(); }})()");
+    html.replace_range(start..end, &view.replace("L.map('map')", &local));
+    const POPUP: &str = "marker.bindPopup(point.popup);";
+    if let Some(start) = html.find(POPUP) {
+        html.replace_range(start..start + POPUP.len(),
+            "marker.bindPopup(Object.assign(document.createElement('div'), { textContent: point.popup }));");
+    }
+}
+
+/// Rehydrate known historical library references without connecting to a CDN.
+/// Replace each library at most once even in an untrusted, repeated-tag input.
+pub fn inline_pinned_cdn_assets(html: &str) -> String {
+    let mut out = html.to_owned();
+    let mut recognized = html.contains("Third-party libraries bundled in this figure");
+    if html.contains("https://cdn.jsdelivr.net/npm/") {
+        for (pattern, source) in historical_tags() {
+            if !pattern.is_match(&out) {
+                continue;
+            }
+            let mut first = true;
+            out = pattern
+                .replace_all(&out, |tag: &regex::Captures<'_>| {
+                    if !std::mem::take(&mut first) {
+                        return String::new();
+                    }
+                    if tag[0].starts_with("<link") {
+                        format!("<style>{source}</style>")
+                    } else {
+                        format!("<script>{source}</script>")
+                    }
+                })
+                .into_owned();
+            recognized = true;
+        }
+    }
+    if recognized {
+        if out.contains("id=\"autovis-panel-0\"") {
+            if let Some(repaired) = super::legacy_dashboard::restore(&out) {
+                out = repaired;
+            }
+        } else {
+            restore_basemap(&mut out);
+        }
+        if !out.contains(OFFLINE_POLICY) {
+            out = out.replacen("<head>", &format!("<head>{OFFLINE_POLICY}\n"), 1);
         }
     }
     out
@@ -538,6 +537,8 @@ fn with_attribution(template: &str) -> String {
             out.push_str(HEAD);
             out.push('\n');
             out.push_str(ATTRIBUTION_COMMENT);
+            out.push_str(OFFLINE_POLICY);
+            out.push('\n');
             out.push_str(after);
         }
         None => {
@@ -563,7 +564,7 @@ pub fn assemble(template: &str, assets: &[Asset], subs: &[(&str, &str)]) -> Stri
 
 /// Optionally dump the generated HTML to the cache dir for debugging.
 ///
-/// Only runs when `BIOROUTER_AUTOVIS_DEBUG` is set (or in debug builds), writes to
+/// Only runs when `BIOROUTER_AUTOVIS_DEBUG` is explicitly set. Writes to
 /// a per-process unique file in the app cache dir (never the world-writable,
 /// race-prone, Windows-nonexistent `/tmp`).
 pub fn debug_dump(name: &str, html: &str) {
@@ -572,11 +573,10 @@ pub fn debug_dump(name: &str, html: &str) {
     if fragment_mode() {
         return;
     }
-    let enabled = cfg!(debug_assertions)
-        || matches!(
-            std::env::var("BIOROUTER_AUTOVIS_DEBUG").ok().as_deref(),
-            Some("1") | Some("true")
-        );
+    let enabled = matches!(
+        std::env::var("BIOROUTER_AUTOVIS_DEBUG").ok().as_deref(),
+        Some("1") | Some("true")
+    );
     if !enabled {
         return;
     }
@@ -588,9 +588,8 @@ pub fn debug_dump(name: &str, html: &str) {
         return;
     }
     let file = dir.join(format!("{}-{}.html", name, std::process::id()));
-    match std::fs::write(&file, html) {
-        Ok(_) => tracing::info!("Auto Visualiser debug HTML saved to {}", file.display()),
-        Err(e) => tracing::warn!("Failed to write Auto Visualiser debug HTML: {e}"),
+    if std::fs::write(&file, html).is_err() {
+        tracing::warn!("Failed to save figure debug output");
     }
 }
 
@@ -706,6 +705,41 @@ mod inline_cdn_tests {
     /// reference at all, and with the vendored bytes in its place: an app's
     /// figure frame allows no remote host, so a tag left behind is a blank chart.
     #[test]
+    fn repeated_historical_tags_are_bounded_and_old_pins_stay_offline() {
+        let old = script_src(&CDN_CHART.replace("@4.5.0/", "@4/"));
+        let page = format!("<html><head>{}</head></html>", old.repeat(128));
+        let output = inline_pinned_cdn_assets(&page);
+        assert_eq!(output.matches(CHART_MIN).count(), 1);
+        assert!(!output.contains("cdn.jsdelivr.net"));
+        assert!(output.contains(OFFLINE_POLICY));
+        let foreign = old.replace("cdn.jsdelivr.net", "example.invalid");
+        assert_eq!(inline_pinned_cdn_assets(&foreign), foreign);
+        let esm = r#"<head><script type="module">import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/+esm';window.mermaid=mermaid;</script></head>"#;
+        let output = inline_pinned_cdn_assets(esm);
+        assert!(output.contains(MERMAID_MIN));
+        assert!(!output.contains("cdn.jsdelivr.net"));
+    }
+
+    #[test]
+    fn known_legacy_map_gets_a_local_basemap_and_inert_popups() {
+        let page = format!(
+            r#"<head>{}</head><script>
+        BioRouterViz.autoResize();
+        map = L.map('map').setView([initialLat, initialLng], initialZoom);
+        const osmLayer = L.tileLayer('https://{{s}}.tile.openstreetmap.org/{{z}}/{{x}}/{{y}}.png', {{ attribution: '© OpenStreetMap' }});
+        L.control.layers(baseLayers).addTo(map);
+        marker.bindPopup(point.popup);
+        </script>"#,
+            script_src(CDN_LEAFLET_JS)
+        );
+        let output = inline_pinned_cdn_assets(&page);
+        assert!(output.contains(OFFLINE_MAP));
+        assert!(output.contains("textContent: point.popup"));
+        assert!(!output.contains("openstreetmap.org"));
+        assert!(!output.contains("L.tileLayer("));
+    }
+
+    #[test]
     fn every_cdn_tag_becomes_its_vendored_copy() {
         let cdn_page = format!(
             "<html><head>{}{}{}{}<link rel=\"stylesheet\" href=\"{CDN_LEAFLET_CSS}\"/>\n{}{}{}</head>\
@@ -737,7 +771,9 @@ mod inline_cdn_tests {
         ] {
             assert!(inlined.contains(&script_inline(source)));
         }
-        assert!(inlined.contains(&format!("<style>{LEAFLET_CSS}</style>")));
+        assert!(inlined.contains(&format!("<style>{}</style>", leaflet_css())));
+        assert!(inlined.contains(OFFLINE_POLICY));
+        assert_eq!(inline_pinned_cdn_assets(&inlined), inlined);
         assert!(inlined.contains("<script>draw()</script>"));
 
         // A document with nothing to inline comes back unchanged.

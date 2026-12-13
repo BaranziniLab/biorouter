@@ -1,0 +1,1177 @@
+{
+  "valid": [
+    {
+      "name": "volcano",
+      "source": "root = VolcanoPlot(points=[{label:\"A\",log2FoldChange:-1.25,pValue:.125},{label:\"B\",log2FoldChange:+2.5,pValue:2.5e-2}],pThreshold=.05)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "VolcanoPlot",
+                "points": [
+                  {
+                    "label": "A",
+                    "log2FoldChange": -1.25,
+                    "pValue": 0.125
+                  },
+                  {
+                    "label": "B",
+                    "log2FoldChange": 2.5,
+                    "pValue": 0.025
+                  }
+                ],
+                "pThreshold": 0.05
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "manhattan",
+      "source": "root = ManhattanPlot(\"Positions\", _, [{label:\"A\",chromosome:\"1\",position:25,pValue:.5},{label:\"B\",chromosome:\"2\",position:84,pValue:1E-3}], .01)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "ManhattanPlot",
+                "title": "Positions",
+                "points": [
+                  {
+                    "label": "A",
+                    "chromosome": "1",
+                    "position": 25,
+                    "pValue": 0.5
+                  },
+                  {
+                    "label": "B",
+                    "chromosome": "2",
+                    "position": 84,
+                    "pValue": 0.001
+                  }
+                ],
+                "threshold": 0.01
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "kaplan-meier",
+      "source": "root = KaplanMeierPlot(series=[{label:\"A\",points:[{time:0,survival:1,atRisk:8},{time:1,survival:.875,atRisk:7},{time:2,survival:.875,censored:true}]}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "KaplanMeierPlot",
+                "series": [
+                  {
+                    "label": "A",
+                    "points": [
+                      {
+                        "time": 0,
+                        "survival": 1,
+                        "atRisk": 8
+                      },
+                      {
+                        "time": 1,
+                        "survival": 0.875,
+                        "atRisk": 7
+                      },
+                      {
+                        "time": 2,
+                        "survival": 0.875,
+                        "censored": true
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "heatmap",
+      "source": "root = Heatmap(\"Scores\", \"Blank cells are missing.\", [\"A\",\"B\"], [\"Q1\",\"Q2\"], [[1,null],[-2,3]])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Heatmap",
+                "title": "Scores",
+                "caption": "Blank cells are missing.",
+                "rows": [
+                  "A",
+                  "B"
+                ],
+                "columns": [
+                  "Q1",
+                  "Q2"
+                ],
+                "values": [
+                  [
+                    1,
+                    null
+                  ],
+                  [
+                    -2,
+                    3
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "network",
+      "source": "root = NetworkGraph(nodes=[{id:\"a\",label:\"East\",group:\"I\"},{id:\"b\",label:\"West\",group:\"II\"}],edges=[{source:\"a\",target:\"b\",weight:.5}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "NetworkGraph",
+                "nodes": [
+                  {
+                    "id": "a",
+                    "label": "East",
+                    "group": "I"
+                  },
+                  {
+                    "id": "b",
+                    "label": "West",
+                    "group": "II"
+                  }
+                ],
+                "edges": [
+                  {
+                    "source": "a",
+                    "target": "b",
+                    "weight": 0.5
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "pipeline",
+      "source": "root = PipelineGraph(\n  nodes=[{id:\"a\",label:\"Read\"},{id:\"b\",label:\"Count\"}],\n  edges=[{source:\"a\",target:\"b\",label:\"rows\"}],\n)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "PipelineGraph",
+                "nodes": [
+                  {
+                    "id": "a",
+                    "label": "Read"
+                  },
+                  {
+                    "id": "b",
+                    "label": "Count"
+                  }
+                ],
+                "edges": [
+                  {
+                    "source": "a",
+                    "target": "b",
+                    "label": "rows"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "data-frame",
+      "source": "root = DataFrameViewer(columns=[\"Name\",\"Count\",\"Ready\"],rows=[[\"A\",3,true],[\"B\",null,false]])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "DataFrameViewer",
+                "columns": [
+                  "Name",
+                  "Count",
+                  "Ready"
+                ],
+                "rows": [
+                  [
+                    "A",
+                    3,
+                    true
+                  ],
+                  [
+                    "B",
+                    null,
+                    false
+                  ]
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "parameters",
+      "source": "root = ParameterForm(fields=[{name:\"bins\",label:\"Bins\",type:\"number\",min:2,max:12,value:4,required:true},{name:\"center\",label:\"Center\",type:\"select\",options:[\"mean\",\"median\"],value:\"median\"}],submitLabel=\"Review settings\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "ParameterForm",
+                "fields": [
+                  {
+                    "name": "bins",
+                    "label": "Bins",
+                    "type": "number",
+                    "min": 2,
+                    "max": 12,
+                    "value": 4,
+                    "required": true
+                  },
+                  {
+                    "name": "center",
+                    "label": "Center",
+                    "type": "select",
+                    "options": [
+                      "mean",
+                      "median"
+                    ],
+                    "value": "median"
+                  }
+                ],
+                "submitLabel": "Review settings"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "code-preview",
+      "source": "root = CodePreview(language=\"python\",code=\"\"\"values = [2, 3, 5]\nprint(sum(values))\"\"\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "CodePreview",
+                "language": "python",
+                "code": "values = [2, 3, 5]\nprint(sum(values))"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "artifact",
+      "source": "root = ArtifactViewer(name=\"notes.txt\",mediaType=\"text/plain\",content=r\"\"\"A\\B\nC\\D\"\"\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "ArtifactViewer",
+                "name": "notes.txt",
+                "mediaType": "text/plain",
+                "content": "A\\B\nC\\D"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "line",
+      "source": "root = LineChart(points=[{x:1,y:2},{x:2,y:4}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "LineChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2
+                  },
+                  {
+                    "x": 2,
+                    "y": 4
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "bar",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:3,label:\"B\"}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 3,
+                    "label": "B"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "scatter",
+      "source": "root = ScatterPlot(points=[{x:-.5,y:1.5,series:\"A\"},{x:2,y:3,series:\"A\"}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "ScatterPlot",
+                "points": [
+                  {
+                    "x": -0.5,
+                    "y": 1.5,
+                    "series": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 3,
+                    "series": "A"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "histogram",
+      "source": "root = Histogram(values=[1,2,2,4],bins=3)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Histogram",
+                "values": [
+                  1,
+                  2,
+                  2,
+                  4
+                ],
+                "bins": 3
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "figure",
+      "source": "root = Figure(kind=\"chart\",summary=\"B is highest.\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Figure",
+                "kind": "chart",
+                "summary": "B is highest."
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "decision",
+      "source": "root = Decision(\"Which display?\",[{label:\"Bars\",value:\"bar\"},{label:\"Table\",value:\"table\"}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Decision",
+                "question": "Which display?",
+                "choices": [
+                  {
+                    "label": "Bars",
+                    "value": "bar"
+                  },
+                  {
+                    "label": "Table",
+                    "value": "table"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "quoted-text",
+      "source": "root = Text(\"Résumé\\n\\t\\\"A\\\" and B\\\\C\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Text",
+                "text": "Résumé\n\t\"A\" and B\\C"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "raw-text",
+      "source": "root = Text(r\"Seen\\nas written\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Text",
+                "text": "Seen\\nas written"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "nested-forward",
+      "source": "root = Card(Column([heading, Divider(), Row([Text(\"One\"), Text(\"Two\")])]))\nheading = Notice(\"Readings\", id=\"intro\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "root_child"
+              },
+              {
+                "id": "root_child",
+                "component": "Column",
+                "children": [
+                  "intro",
+                  "root_child_children_1",
+                  "root_child_children_2"
+                ]
+              },
+              {
+                "id": "root_child_children_1",
+                "component": "Divider"
+              },
+              {
+                "id": "root_child_children_2",
+                "component": "Row",
+                "children": [
+                  "root_child_children_2_children_0",
+                  "root_child_children_2_children_1"
+                ]
+              },
+              {
+                "id": "root_child_children_2_children_0",
+                "component": "Text",
+                "text": "One"
+              },
+              {
+                "id": "root_child_children_2_children_1",
+                "component": "Text",
+                "text": "Two"
+              },
+              {
+                "id": "intro",
+                "component": "Notice",
+                "text": "Readings"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "local-controls",
+      "source": "surface(\"prefs\",\"biorouter:science:v1\",sendDataModel=false)\n$/prefs = {labels:true,method:\"mean\",\"note\":\"Sample\"}\nnote = TextField(\"Notes\",$/prefs/note)\nroot = Column([note,labels,method,review])\nlabels = CheckBox(\"Show labels\",$/prefs/labels)\nmethod = ChoicePicker(\"Center\",[{label:\"Mean\",value:\"mean\"},{label:\"Median\",value:\"median\"}],$/prefs/method)\nreview = Button(Text(\"Compare\"),Event(\"compare\",context={center:$/prefs/method,labels:$/prefs/labels}))",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "prefs",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "note",
+                "component": "TextField",
+                "label": "Notes",
+                "value": {
+                  "@path": "/prefs/note"
+                }
+              },
+              {
+                "id": "root",
+                "component": "Column",
+                "children": [
+                  "note",
+                  "labels",
+                  "method",
+                  "review"
+                ]
+              },
+              {
+                "id": "labels",
+                "component": "CheckBox",
+                "label": "Show labels",
+                "value": {
+                  "@path": "/prefs/labels"
+                }
+              },
+              {
+                "id": "method",
+                "component": "ChoicePicker",
+                "label": "Center",
+                "options": [
+                  {
+                    "label": "Mean",
+                    "value": "mean"
+                  },
+                  {
+                    "label": "Median",
+                    "value": "median"
+                  }
+                ],
+                "value": {
+                  "@path": "/prefs/method"
+                }
+              },
+              {
+                "id": "review",
+                "component": "Button",
+                "child": "review_child",
+                "action": {
+                  "event": {
+                    "name": "compare",
+                    "context": {
+                      "center": {
+                        "@path": "/prefs/method"
+                      },
+                      "labels": {
+                        "@path": "/prefs/labels"
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "id": "review_child",
+                "component": "Text",
+                "text": "Compare"
+              }
+            ],
+            "dataModel": {
+              "prefs": {
+                "labels": true,
+                "method": "mean",
+                "note": "Sample"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "event-default",
+      "source": "root = Button(child=Text(\"Compare\"),action=Event(\"compare\"))",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Button",
+                "child": "root_child",
+                "action": {
+                  "event": {
+                    "name": "compare",
+                    "context": {}
+                  }
+                }
+              },
+              {
+                "id": "root_child",
+                "component": "Text",
+                "text": "Compare"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "data-and-arrays",
+      "source": "$/items = [{label:\"First\"},{label:\"Draft\"}]\n$/items/1/label = \"Second\"\n$/summary/title = \"Range\"\nroot = Row([Text($/summary/title),Text($/items/1/label)])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Row",
+                "children": [
+                  "root_children_0",
+                  "root_children_1"
+                ]
+              },
+              {
+                "id": "root_children_0",
+                "component": "Text",
+                "text": {
+                  "@path": "/summary/title"
+                }
+              },
+              {
+                "id": "root_children_1",
+                "component": "Text",
+                "text": {
+                  "@path": "/items/1/label"
+                }
+              }
+            ],
+            "dataModel": {
+              "items": [
+                {
+                  "label": "First"
+                },
+                {
+                  "label": "Second"
+                }
+              ],
+              "summary": {
+                "title": "Range"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "padded-array",
+      "source": "$/items/2 = \"Third\"\nroot = Text($/items/2)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Text",
+                "text": {
+                  "@path": "/items/2"
+                }
+              }
+            ],
+            "dataModel": {
+              "items": [
+                null,
+                null,
+                "Third"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "lifecycle",
+      "source": "surface(\"live\")\n$/score = \"Three\"\nroot = Card(label)\nlabel = Text($/score)\nsurface(\"live\")\nlabel = Notice($/score)\n$/score = \"Four\"\nsurface(\"live\",update=true)\nroot = Column([label])\nsurface(\"other\")\nroot = Text(\"Temporary\")\ndeleteSurface(\"other\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "live",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Card",
+                "child": "label"
+              },
+              {
+                "id": "label",
+                "component": "Text",
+                "text": {
+                  "@path": "/score"
+                }
+              }
+            ],
+            "dataModel": {
+              "score": "Three"
+            }
+          }
+        },
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "live",
+            "components": [
+              {
+                "id": "label",
+                "component": "Notice",
+                "text": {
+                  "@path": "/score"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "version": "1.0",
+          "updateDataModel": {
+            "surfaceId": "live",
+            "path": "/score",
+            "value": "Four"
+          }
+        },
+        {
+          "version": "1.0",
+          "updateComponents": {
+            "surfaceId": "live",
+            "components": [
+              {
+                "id": "root",
+                "component": "Column",
+                "children": [
+                  "label"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "other",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Text",
+                "text": "Temporary"
+              }
+            ]
+          }
+        },
+        {
+          "version": "1.0",
+          "deleteSurface": {
+            "surfaceId": "other"
+          }
+        }
+      ]
+    },
+    {
+      "name": "root-data",
+      "source": "surface(surfaceId=\"view\")\n$/ = {title:\"Old\"}\nroot = Text($/title)\nsurface(\"view\")\n$/ = {title:\"New\"}\n$/status = \"Ready\"",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "view",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "Text",
+                "text": {
+                  "@path": "/title"
+                }
+              }
+            ],
+            "dataModel": {
+              "title": "Old"
+            }
+          }
+        },
+        {
+          "version": "1.0",
+          "updateDataModel": {
+            "surfaceId": "view",
+            "path": "/",
+            "value": {
+              "title": "New"
+            }
+          }
+        },
+        {
+          "version": "1.0",
+          "updateDataModel": {
+            "surfaceId": "view",
+            "path": "/status",
+            "value": "Ready"
+          }
+        }
+      ]
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unfinished-string",
+      "source": "root = Text(\"Unfinished)"
+    },
+    {
+      "name": "unfinished-list",
+      "source": "root = Row([Text(\"A\"))"
+    },
+    {
+      "name": "unfinished-map",
+      "source": "$/x = {a:1\nroot = Text(\"A\")"
+    },
+    {
+      "name": "duplicate-variable",
+      "source": "root = Text(\"First\")\nroot = Text(\"Second\")"
+    },
+    {
+      "name": "duplicate-id",
+      "source": "root = Row([a,b])\na = Text(\"First\",id=\"v\")\nb = Text(\"Second\",id=\"v\")"
+    },
+    {
+      "name": "nested-id-collision",
+      "source": "root = Row([Text(\"First\"),root_children_0])\nroot_children_0 = Text(\"Second\")"
+    },
+    {
+      "name": "duplicate-keyword",
+      "source": "root = Text(text=\"First\",text=\"Second\")"
+    },
+    {
+      "name": "duplicate-map-key",
+      "source": "$/v = {a:1,\"a\":2}\nroot = Text(\"Readings\")"
+    },
+    {
+      "name": "duplicate-path",
+      "source": "$/v = \"One\"\n$/v = \"Two\"\nroot = Text($/v)"
+    },
+    {
+      "name": "extra-argument",
+      "source": "root = Text(\"First\",\"Second\")"
+    },
+    {
+      "name": "unknown-keyword",
+      "source": "root = Text(\"Sample\",font=\"custom\")"
+    },
+    {
+      "name": "unregistered-component",
+      "source": "root = UnknownWidget(\"Sample\")"
+    },
+    {
+      "name": "reserved-variable",
+      "source": "true = Text(\"A\")\nroot = Card(true)"
+    },
+    {
+      "name": "invalid-id-start",
+      "source": "3a = Text(\"A\")\nroot = Card(3a)"
+    },
+    {
+      "name": "nonfinite-number",
+      "source": "root = Histogram(values=[1e999])"
+    },
+    {
+      "name": "bad-exponent",
+      "source": "root = Histogram(values=[2e+])"
+    },
+    {
+      "name": "foreign-catalog",
+      "source": "surface(\"s\",\"other:catalog\")\nroot = Text(\"Sample\")"
+    },
+    {
+      "name": "send-data",
+      "source": "surface(\"s\",sendDataModel=true)\nroot = Text(\"Sample\")"
+    },
+    {
+      "name": "unknown-event-field",
+      "source": "root = Button(Text(\"Select\"),Event(\"select\",extra=\"other\"))"
+    },
+    {
+      "name": "spoofed-user-message",
+      "source": "root = Button(Text(\"Select\"),Event(\"select\",userMessage=\"Extra words\"))"
+    },
+    {
+      "name": "system-call",
+      "source": "root = Text(@index())"
+    },
+    {
+      "name": "standalone-rpc",
+      "source": "doSomething(\"Sample\")"
+    },
+    {
+      "name": "dynamic-template",
+      "source": "root = Row(_template($/items,row))\nrow = Text(\"Value\")"
+    },
+    {
+      "name": "constructor-in-data",
+      "source": "$/x = Text(\"A\")\nroot = Text(\"Sample\")"
+    },
+    {
+      "name": "trailing-junk",
+      "source": "root = Text(\"Sample\") ???"
+    },
+    {
+      "name": "nested-depth",
+      "source": "root = Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Card(Text(\"Too deep\")))))))))))))))))))))))))))))))))))))"
+    }
+  ],
+  "invalidProtocol": [
+    {
+      "name": "missing-root",
+      "source": "label = Text(\"Value\")"
+    },
+    {
+      "name": "missing-child",
+      "source": "root = Card(missing)"
+    },
+    {
+      "name": "unreachable",
+      "source": "root = Text(\"A\")\nextra = Text(\"B\")"
+    },
+    {
+      "name": "cyclic",
+      "source": "root = Card(child)\nchild = Card(root)"
+    },
+    {
+      "name": "repeated-child",
+      "source": "root = Row([label,label])\nlabel = Text(\"Sample\")"
+    },
+    {
+      "name": "lost-surface",
+      "source": "deleteSurface(\"missing\")"
+    },
+    {
+      "name": "duplicate-surface",
+      "source": "surface(\"s\")\nroot = Text(\"A\")\nsurface(\"s\")\nroot = Text(\"B\")"
+    },
+    {
+      "name": "after-delete",
+      "source": "surface(\"s\")\nroot = Text(\"Sample\")\ndeleteSurface(\"s\")\nsurface(\"s\")\n$/v = \"Updated\""
+    },
+    {
+      "name": "unresolved-path",
+      "source": "root = Text($/missing)"
+    },
+    {
+      "name": "unsafe-key",
+      "source": "$/value = {\"__proto__\":\"A\"}\nroot = Text(\"Value\")"
+    },
+    {
+      "name": "unsafe-path",
+      "source": "$/constructor/name = \"Sample\"\nroot = Text(\"Value\")"
+    },
+    {
+      "name": "unknown-operation",
+      "source": "root = Text({\"@call\":\"unknown\"})"
+    },
+    {
+      "name": "invalid-root-value",
+      "source": "$/ = [1,2,3]\nroot = Text(\"Value\")"
+    },
+    {
+      "name": "bad-text",
+      "source": "root = Text(\"<b>Test</b>\")"
+    },
+    {
+      "name": "credential-field",
+      "source": "root = TextField(\"Password\")"
+    },
+    {
+      "name": "credential-parameter",
+      "source": "root = ParameterForm(fields=[{type:\"text\",label:\"API key\",name:\"input\"}])"
+    },
+    {
+      "name": "invalid-action-child",
+      "source": "root = Button(Divider(),Event(\"compare\"))"
+    },
+    {
+      "name": "misaligned-table",
+      "source": "root = DataFrameViewer(columns=[\"A\",\"B\"],rows=[[1]])"
+    },
+    {
+      "name": "unresolved-edge",
+      "source": "root = NetworkGraph(nodes=[{id:\"a\",label:\"A\"}],edges=[{source:\"a\",target:\"b\"}])"
+    },
+    {
+      "name": "invalid-probability",
+      "source": "root = VolcanoPlot(points=[{label:\"A\",log2FoldChange:2,pValue:1.5}])"
+    },
+    {
+      "name": "bad-bins",
+      "source": "root = Histogram(values=[1,2],bins=0)"
+    }
+  ],
+  "markup": [
+    {
+      "name": "prose-with-view",
+      "text": "Synthetic readings\n\n<a2ui>\nroot = Heatmap(\"Scores\", \"Blank cells are missing.\", [\"A\",\"B\"], [\"Q1\",\"Q2\"], [[1,null],[-2,3]])\n</a2ui>\n\nOne score is missing.",
+      "views": [
+        "heatmap"
+      ]
+    },
+    {
+      "name": "consecutive-scopes",
+      "text": "<a2ui>\nroot = LineChart(points=[{x:1,y:2},{x:2,y:4}])\n</a2ui>\n<a2ui>\nroot = Histogram(values=[1,2,2,4],bins=3)\n</a2ui>",
+      "views": [
+        "line",
+        "histogram"
+      ]
+    },
+    {
+      "name": "multiline",
+      "text": "<a2ui>\nroot = CodePreview(language=\"python\",code=\"\"\"values = [2, 3, 5]\nprint(sum(values))\"\"\")\n</a2ui>",
+      "views": [
+        "code-preview"
+      ]
+    },
+    {
+      "name": "crlf",
+      "text": "<a2ui>\r\nroot = Button(child=Text(\"Compare\"),action=Event(\"compare\"))\r\n</a2ui>",
+      "views": [
+        "event-default"
+      ]
+    },
+    {
+      "name": "quoted",
+      "text": "> <a2ui>\n> root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:3,label:\"B\"}])\n> </a2ui>",
+      "views": []
+    },
+    {
+      "name": "inline",
+      "text": "An example is <a2ui>root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:3,label:\"B\"}])</a2ui>.",
+      "views": []
+    },
+    {
+      "name": "code-fence",
+      "text": "```text\n<a2ui>\nroot = NetworkGraph(nodes=[{id:\"a\",label:\"East\",group:\"I\"},{id:\"b\",label:\"West\",group:\"II\"}],edges=[{source:\"a\",target:\"b\",weight:.5}])\n</a2ui>\n```",
+      "views": []
+    }
+  ]
+}

@@ -106,7 +106,10 @@ check('choropleth: names and legend titles do not enter HTML', () => {
   );
 });
 check('KM preserves explicit group colors and step-after curves', () => {
-  assert.match(sources.get('kaplan_meier'), /grp\.color \|\| BioRouterViz\.palette/);
+  assert.match(
+    sources.get('kaplan_meier'),
+    /d3\.color\(grp\.color\) \? grp\.color : BioRouterViz\.palette/
+  );
   assert.match(sources.get('kaplan_meier'), /curveStepAfter/);
   assert.match(sources.get('kaplan_meier'), /p\.censored/);
 });
@@ -432,7 +435,7 @@ const fixtures = {
   },
   choropleth: {
     token: 'CHOROPLETH_DATA',
-    assets: ['leaflet.min.css', 'leaflet.min.js'],
+    assets: ['leaflet.min.css', 'leaflet.min.js', '_map.js'],
     rows: 4,
     data: {
       title: 'Synthetic regional rates',
@@ -462,6 +465,14 @@ if (process.argv.includes('--browser')) {
       ])
     )
   );
+
+  const land = await readFile(new URL('assets/ne_110m_land.geojson', templates), 'utf8');
+  const mapScript = await readFile(new URL('_map.js', templates), 'utf8');
+  assets['_map.js'] = 'const offlineLand = ' + land + ';\n' + mapScript;
+  assets['leaflet.min.css'] = assets['leaflet.min.css'].replace(
+    /url\(images\/(?:layers(?:-2x)?|marker-icon)\.png\)/g,
+    'none'
+  );
   const only = process.argv.find((argument) => argument.startsWith('--only='))?.slice(7);
   assert.ok(!only || names.includes(only), `Unknown renderer ${only}`);
   const browser = await chromium.launch({ headless: true });
@@ -481,20 +492,8 @@ if (process.argv.includes('--browser')) {
           await dialog.dismiss();
         });
         await page.route('**/*', async (route) => {
-          if (/https:\/\/[^/]*tile\.openstreetmap\.org\//.test(route.request().url())) {
-            await route.fulfill({
-              contentType: 'image/png',
-              body: Buffer.from(
-                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l9sAAAAASUVORK5CYII=',
-                'base64'
-              ),
-            });
-          } else {
-            errors.push(
-              `Blocked synthetic external request: ${new URL(route.request().url()).hostname}`
-            );
-            await route.abort();
-          }
+          errors.push('Unexpected request for ' + route.request().resourceType());
+          await route.abort();
         });
         try {
           const instrumentation =
@@ -519,6 +518,10 @@ if (process.argv.includes('--browser')) {
               JSON.stringify(fixture.data).replaceAll('<', '\\u003c')
             );
           await page.setContent(html, { waitUntil: 'load' });
+          if (name === 'choropleth') {
+            assert.equal(await page.locator('img.leaflet-tile').count(), 0);
+            assert.ok((await page.locator('.leaflet-coast-pane path').count()) > 0);
+          }
           await page.waitForTimeout(name === 'network' ? 600 : 200);
           await page.locator('.figure-data > summary').click();
           for (const width of [320, 1200, 480]) {
@@ -663,7 +666,7 @@ if (process.argv.includes('--browser')) {
             if (kind === 'choropleth') {
               const regions = [];
               window.__scientificMap.eachLayer((layer) => {
-                if (layer.feature)
+                if (layer.feature && layer.options.pane !== 'coast')
                   regions.push({
                     id: layer.feature.properties.id,
                     fill: layer.options.fillColor,
@@ -952,6 +955,7 @@ if (process.argv.includes('--browser')) {
             throw error;
           });
         } finally {
+          check(name + '/' + theme + ' completes offline', () => assert.deepEqual(errors, []));
           await page.close();
         }
       }

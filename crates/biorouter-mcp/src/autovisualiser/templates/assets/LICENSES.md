@@ -1,9 +1,8 @@
-# Third-party licences for the vendored Auto Visualiser assets
+# Third-party licences for the bundled figure assets
 
-Every file in this directory is a third-party library. Each one is compiled into
+These local libraries and geographic data are compiled into
 the BioRouter binary with `include_str!` (see `../../common.rs`) and inlined into
-the HTML of every figure the Auto Visualiser generates, so BioRouter redistributes
-all of them to every user. MIT, BSD and ISC each require the copyright notice and
+the HTML of the figures that use them. MIT, BSD and ISC each require the copyright notice and
 the licence text to travel with a redistributed copy. This file is that notice.
 
 Generated figures carry a short HTML comment naming these libraries and pointing
@@ -30,6 +29,7 @@ differ from it only in leading indentation.
 | `leaflet.min.css` | Leaflet | 1.9.4 | BSD-2-Clause |
 | `leaflet.markercluster.min.js` | Leaflet.markercluster | 1.5.3 | MIT |
 | `mermaid.min.js` | Mermaid | 11.17.2 | MIT |
+| `ne_110m_land.geojson` | Natural Earth land | 5.1.2 | Public domain |
 
 ---
 
@@ -271,4 +271,23 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## `ne_110m_land.geojson`
+
+- **Dataset:** Natural Earth 1:110m land
+- **Version:** 5.1.2 (Natural Earth vector repository release)
+- **Licence:** Public domain
+- **Copyright:** Public domain dedication by Tom Patterson, Nathaniel Vaughn Kelso and contributors
+- **Source:** https://github.com/nvkelso/natural-earth-vector/blob/f1890d9f152c896d250a77557a5751a93d494776/geojson/ne_110m_land.geojson
+- **SHA-256:** `9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`
+- **Terms:** https://www.naturalearthdata.com/about/terms-of-use/
+
+```
+Made with Natural Earth. The authors dedicate this raster and vector map
+collection to the public domain. The data may be edited and redistributed,
+including for commercial purposes, without requesting permission or providing
+credit. The source file ships unchanged. It supplies generalized outlines for
+the two offline Leaflet maps. The outlines are for global orientation only
+and have no political borders, street information or navigational precision.
 ```

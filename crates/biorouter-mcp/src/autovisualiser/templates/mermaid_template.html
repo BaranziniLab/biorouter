@@ -50,13 +50,27 @@
 
         BioRouterViz.autoResize();
 
-        // The library tag above is parser-blocking in both asset modes (an
-        // inlined vendored copy offline, an inlined CDN copy after the desktop
-        // rewriter), so `mermaid` is normally already defined here. Waiting
-        // anyway costs one microtask and keeps this template correct for any
-        // deferred delivery — and, more usefully, it separates "the library
-        // never arrived" from "the diagram is invalid", which used to be
-        // reported with the same message.
+        // Parse in an inert template. Keep local SVG references for markers,
+        // but strip links, handlers and embedded content before attaching it.
+        function displayDiagram(source) {
+            const template = document.createElement('template');
+            template.innerHTML = source;
+            const fragment = template.content;
+            fragment.querySelectorAll('script,image,img,iframe,object,embed,link,base,meta,form,audio,video,animate,animateMotion,animateTransform,set')
+                .forEach(node => node.remove());
+            fragment.querySelectorAll('a').forEach(link => link.replaceWith(...link.childNodes));
+            for (const node of fragment.querySelectorAll('*')) {
+                for (const attr of Array.from(node.attributes)) {
+                    const key = attr.localName.toLowerCase();
+                    if (key.startsWith('on') || key === 'src' || key === 'srcset' ||
+                        (key === 'href' && !attr.value.startsWith('#'))) {
+                        node.removeAttributeNode(attr);
+                    }
+                }
+            }
+            document.getElementById('mermaidTarget').replaceChildren(fragment);
+        }
+
         function waitForMermaid(timeoutMs) {
             if (typeof mermaid !== 'undefined') return Promise.resolve(mermaid);
             return new Promise(function (resolve, reject) {
@@ -74,6 +88,10 @@
         }
 
         BioRouterViz.guard(function () {
+            if (/<\/?(?:img|script|iframe|object|embed|svg|link|a)\b/i.test(mermaidCode)) {
+                BioRouterViz.showError('Diagram markup is unavailable. View the plain source below.');
+                return;
+            }
             waitForMermaid(5000).then(
                 function (mermaidLib) {
                     mermaidLib.initialize({
@@ -100,7 +118,7 @@
                     });
                     return mermaidLib.render('biorouterMermaidSvg', mermaidCode)
                         .then(function (res) {
-                            document.getElementById('mermaidTarget').innerHTML = res.svg;
+                            displayDiagram(res.svg);
                             const svg = document.getElementById('mermaidTarget').querySelector('svg');
                             const bounds = svg && svg.viewBox && svg.viewBox.baseVal;
                             if (bounds && bounds.width > 0 && bounds.height > 0) {
@@ -110,7 +128,6 @@
                                 svg.setAttribute('height', bounds.height);
                             }
                             if (svg) BioRouterViz.hideOverlappingSvgLabels(svg, '.grid .tick text');
-                            if (res.bindFunctions) res.bindFunctions(document.getElementById('mermaidTarget'));
                             BioRouterViz.reportSize();
                         })
                         .catch(function (err) {

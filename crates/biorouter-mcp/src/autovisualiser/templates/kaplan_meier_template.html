@@ -47,7 +47,7 @@
             const step = d3.line().curve(d3.curveStepAfter).x(function (d) { return x(d.time); }).y(function (d) { return y(d.survival); });
 
             kmData.groups.forEach(function (grp, i) {
-                const col = grp.color || BioRouterViz.palette[i % BioRouterViz.palette.length];
+                const col = d3.color(grp.color) ? grp.color : BioRouterViz.palette[i % BioRouterViz.palette.length];
                 const pts = grp.points.slice().sort(function (a, b) { return a.time - b.time; });
                 g.append('path').datum(pts).attr('fill', 'none').attr('stroke', col).attr('stroke-width', 2)
                     .attr('stroke-dasharray', i % 2 ? '6,3' : null).attr('d', step);
@@ -57,7 +57,7 @@
                 });
             });
             BioRouterViz.renderFigureLegend(document.getElementById('groupLegend'), kmData.groups.map((group, index) => ({
-                label: group.label, color: group.color || BioRouterViz.palette[index % BioRouterViz.palette.length], dashed: Boolean(index % 2)
+                label: group.label, color: d3.color(group.color) ? group.color : BioRouterViz.palette[index % BioRouterViz.palette.length], dashed: Boolean(index % 2)
             })));
             const rows = kmData.groups.flatMap((group) => group.points.slice().sort((a, b) => a.time - b.time)
                 .map((point) => [group.label, point.time, point.survival, point.censored ? 'Yes' : 'No']));
