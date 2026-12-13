@@ -130,7 +130,10 @@ export default function BioRouterMessage({
   // reads, so the two can never disagree about whether a message starts with
   // prose.
   const { visibleText, cotText } = splitAssistantText(message);
-  const toolRequests = message.role === 'assistant' ? getToolRequests(message) : [];
+  const toolRequests = useMemo(
+    () => (message.role === 'assistant' ? getToolRequests(message) : []),
+    [message]
+  );
   const toolConfirmationContent = getToolConfirmationContent(message);
   const elicitationContent = getElicitationContent(message);
   const secretRequestContent = getSecretRequestContent(message);
