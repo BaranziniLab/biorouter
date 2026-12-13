@@ -61,7 +61,7 @@ describe('SessionInsights', () => {
 
     expect(screen.queryByText(/UCSF Biorouter/i)).not.toBeInTheDocument();
     const greeting = screen.getByRole('heading', { name: 'Greeting' });
-    expect(greeting).toHaveClass('text-title');
+    expect(greeting).toHaveClass('text-greeting');
     expect(greeting).not.toHaveClass('text-2xl', 'font-semibold');
   });
 

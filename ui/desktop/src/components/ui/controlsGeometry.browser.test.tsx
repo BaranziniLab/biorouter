@@ -4,8 +4,8 @@
  *
  * jsdom lays nothing out, runs no CSS and fires no ResizeObserver, so the component tests can only
  * pin class names and rules at the source. The acceptance numbers are geometry: the Switch is
- * 32×20 with a 16px knob inset 2px in both states, a menu row is 32px, the segmented thumb sits
- * under the selected segment and its first placement does not animate, and an InfoTip adds 14px
+ * 36×20 with a 14px knob inset 3px in both states, a menu row is 32px, the segmented thumb sits
+ * under the selected segment and its first placement does not animate, and an InfoTip adds 16px
  * to the line. So the real components are bundled with esbuild, rendered by React in Chromium,
  * and styled by the authored `@ws WS-PRIMITIVES` blocks of `styles/main.css` with the token
  * values read from that file.
@@ -24,6 +24,8 @@ const MAIN_CSS = readFileSync(resolve(here, '../../styles/main.css'), 'utf8');
 const TOKEN_NAMES = [
   '--control-md',
   '--control-sm',
+  '--shape-inner',
+  '--shape-control',
   '--radius-full',
   '--radius-element',
   '--radius-inner',
@@ -313,7 +315,7 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
     return tab;
   }
 
-  it('draws the Switch 32×20 with a 16px knob inset 2px, off and on', async (ctx) => {
+  it('draws the Switch 36×20 with a 14px knob inset 3px, off and on', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
@@ -328,15 +330,15 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
       });
       for (const state of ['off', 'on'] as const) {
         const { track, knob } = m[state];
-        near(track.width, 32, `${state} track width`);
+        near(track.width, 36, `${state} track width`);
         near(track.height, 20, `${state} track height`);
-        near(knob.width, 16, `${state} knob width`);
-        near(knob.height, 16, `${state} knob height`);
-        near(knob.top - track.top, 2, `${state} knob top inset`);
-        near(track.bottom - knob.bottom, 2, `${state} knob bottom inset`);
+        near(knob.width, 14, `${state} knob width`);
+        near(knob.height, 14, `${state} knob height`);
+        near(knob.top - track.top, 3, `${state} knob top inset`);
+        near(track.bottom - knob.bottom, 3, `${state} knob bottom inset`);
       }
-      near(m.off.knob.left - m.off.track.left, 2, 'off knob start inset');
-      near(m.on.track.right - m.on.knob.right, 2, 'on knob end inset');
+      near(m.off.knob.left - m.off.track.left, 3, 'off knob start inset');
+      near(m.on.track.right - m.on.knob.right, 3, 'on knob end inset');
     } finally {
       await tab.close();
     }
@@ -376,7 +378,7 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
       const arrived = await sample();
       expect(arrived.still, 'the commit that shows it carries the flag').toBe(true);
       expect(arrived.running, 'no transition runs on the knob').toBe(0);
-      near(arrived.x, 2, 'the knob is already at rest');
+      near(arrived.x, 3, 'the knob is already at rest');
       await tab.waitForTimeout(100);
       const released = await sample();
       expect(released.still, 'the flag is released').toBe(false);
@@ -493,7 +495,7 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
     }
   });
 
-  it('sets the InfoTip glyph 4px after its label and adds 14px to the line', async (ctx) => {
+  it('sets the InfoTip glyph 4px after its label and adds 16px to the line', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open();
     try {
@@ -512,12 +514,12 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
           inline: document.getElementById('inline')!.getBoundingClientRect().height,
         };
       });
-      near(m.glyph, 14, 'glyph size');
-      near(m.hit.width, 24, 'hit box width');
-      near(m.hit.height, 24, 'hit box height');
+      near(m.glyph, 16, 'glyph size');
+      near(m.hit.width, 28, 'hit box width');
+      near(m.hit.height, 28, 'hit box height');
       near(m.gap, 4, 'label to glyph');
-      near(m.marginBox, 14, 'what the hit box adds to the line');
-      // In running text the 24px target does not grow the 20px line.
+      near(m.marginBox, 16, 'what the hit box adds to the line');
+      // In running text the 28px target does not grow the 20px line.
       near(m.inline, m.bare, 'a line with an InfoTip');
     } finally {
       await tab.close();
@@ -1018,9 +1020,9 @@ describe('the shared controls in a real layout engine (spec 5.7)', () => {
       expect(m.offTrack, 'an off switch is hollow').toBe(m.canvas);
       expect(m.offEdge, 'an off switch has an edge').not.toBe(m.canvas);
       expect(m.onKnob, 'the knob changes with the state').not.toBe(m.offKnob);
-      near(m.offInset, 2, 'off knob start inset');
-      near(m.onInset, 2, 'on knob end inset');
-      near(m.switchSize[0], 32, 'switch width');
+      near(m.offInset, 3, 'off knob start inset');
+      near(m.onInset, 3, 'on knob end inset');
+      near(m.switchSize[0], 36, 'switch width');
       near(m.switchSize[1], 20, 'switch height');
       expect(m.thumbShown, 'the thumb stands down').toBe('none');
       expect(m.segOutline).toBe('solid 2px');

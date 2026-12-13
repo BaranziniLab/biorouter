@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { AlertTriangle, KeyRound, LoaderCircle, X } from '../../icons/app-icons';
+import { AlertTriangle, KeyRound, X } from '../../icons/app-icons';
 import { Button } from '../../ui/button';
 import { InfoTip } from '../../ui/info-tip';
 import { Note } from '../../ui/note';
@@ -741,10 +741,7 @@ export function ConnectionBar({ className }: ConnectionBarProps) {
       {need === 'unreachable' && unreachableNote('status')}
       {need === 'reconnecting' && (
         <Note tone="neutral" role="status">
-          <p className="flex items-center gap-2">
-            <LoaderCircle aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin" />
-            {connectionBarCopy.reconnecting(workspace)}
-          </p>
+          <p className="flex items-center gap-2">{connectionBarCopy.reconnecting(workspace)}</p>
         </Note>
       )}
 

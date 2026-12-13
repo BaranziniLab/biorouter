@@ -53,7 +53,14 @@ class FakeHelper extends EventEmitter implements HelperProcess {
 const WINDOW = 1;
 const KEY = 'tab:a';
 // Version 4 reports interruptions even between two taps.
-const READY = JSON.stringify({ type: 'ready', v: FN_PROTOCOL_VERSION, permission: 'granted', listening: true, fnUsage: 0, t: 0 });
+const READY = JSON.stringify({
+  type: 'ready',
+  v: FN_PROTOCOL_VERSION,
+  permission: 'granted',
+  listening: true,
+  fnUsage: 0,
+  t: 0,
+});
 /** What the helper reports when Wispr Flow runs: a listed app beside one Biorouter ignores. */
 const WISPR_RUNS =
   '{"type":"listeners","apps":["com.example.hotkeys","com.electron.wispr-flow"],"t":0}';
@@ -239,16 +246,19 @@ describe('fn from the helper to the composer', () => {
     expect(intents[2]).toEqual({ intent: 'prime', gesture: intents[0].gesture + 1 });
   });
 
-  it.each(['between taps', 'during the second press'])('resets an interrupted gesture %s', async (when) => {
-    await fn(1000, true);
-    await fn(1080, false);
-    if (when === 'between taps') await line(1100, '{"type":"reset"}');
-    await fn(1200, true);
-    if (when === 'during the second press') await line(1240, '{"type":"reset"}');
-    await fn(1280, false);
-    expect(intents.map((step) => step.intent)).not.toContain('toggle');
-    expect(isDictationRunning()).toBe(false);
-  });
+  it.each(['between taps', 'during the second press'])(
+    'resets an interrupted gesture %s',
+    async (when) => {
+      await fn(1000, true);
+      await fn(1080, false);
+      if (when === 'between taps') await line(1100, '{"type":"reset"}');
+      await fn(1200, true);
+      if (when === 'during the second press') await line(1240, '{"type":"reset"}');
+      await fn(1280, false);
+      expect(intents.map((step) => step.intent)).not.toContain('toggle');
+      expect(isDictationRunning()).toBe(false);
+    }
+  );
 
   it('ends a confirmed hold once across a tap interruption', async () => {
     await fn(1000, true);

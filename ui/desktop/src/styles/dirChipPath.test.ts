@@ -130,7 +130,7 @@ describe('the folder chip in the composer footer', () => {
     const rule = PICKERS_CSS_CODE.match(/\.br-footer-card__row-action\s*\{([^}]*)\}/)?.[1];
     expect(rule).toBeTruthy();
     expect(rule).toMatch(
-      /margin-top:\s*calc\(\(var\(--text-secondary--line-height\) - var\(--control-compact\)\) \/ 2\)/
+      /margin-top:\s*calc\(\(var\(--text-secondary--line-height\) - var\(--control-sm\)\) \/ 2\)/
     );
   });
 

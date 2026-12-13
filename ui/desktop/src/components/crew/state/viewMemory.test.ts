@@ -272,6 +272,15 @@ describe('the view kept across leaving Crew', () => {
 });
 
 describe('the details pane kept across leaving Crew', () => {
+  it('does not reopen pending confirmations after leaving Crew', () => {
+    rememberPaneIntent('conn-1', {
+      mode: 'details',
+      tab: 'about',
+      decision: { action: 'archive', channelId: 'id-1', expectedName: 'methods' },
+    });
+    expect(rememberedPaneIntent('conn-1')).toEqual({ mode: 'details', tab: 'about' });
+  });
+
   it('keeps only a details pane, per connection, until the person closes it', () => {
     rememberPaneIntent('conn-1', { mode: 'details', tab: 'members' });
     expect(rememberedPaneIntent('conn-1')).toEqual({ mode: 'details', tab: 'members' });

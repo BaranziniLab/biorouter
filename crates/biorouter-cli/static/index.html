@@ -3,20 +3,20 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>biorouter chat</title>
+    <title>Biorouter chat</title>
     <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
     <div class="container">
         <header>
-            <h1 id="session-title">biorouter chat</h1>
-            <div class="status" id="connection-status">Connecting...</div>
+            <h1 id="session-title">Biorouter chat</h1>
+            <div class="status" id="connection-status" role="status">Connecting…</div>
         </header>
 
         <div class="chat-container">
             <div class="messages" id="messages">
                 <div class="welcome-message">
-                    <h2>Welcome to biorouter!</h2>
+                    <h2>Welcome to Biorouter</h2>
                     <p>I'm your AI assistant. How can I help you today?</p>
 
                     <!--
@@ -27,11 +27,11 @@
                         script.js binds these by their `data-suggestion`.
                     -->
                     <div class="suggestion-pills">
-                        <div class="suggestion-pill" data-suggestion="What can you do?">What can you do?</div>
-                        <div class="suggestion-pill" data-suggestion="Demo writing and reading files">Demo writing and reading files</div>
-                        <div class="suggestion-pill" data-suggestion="Make a snake game in a new folder">Make a snake game in a new folder</div>
-                        <div class="suggestion-pill" data-suggestion="List files in my current directory">List files in my current directory</div>
-                        <div class="suggestion-pill" data-suggestion="Take a screenshot and summarize">Take a screenshot and summarize</div>
+                        <button type="button" class="suggestion-pill" data-suggestion="What can you do?">What can you do?</button>
+                        <button type="button" class="suggestion-pill" data-suggestion="Demo writing and reading files">Demo writing and reading files</button>
+                        <button type="button" class="suggestion-pill" data-suggestion="Make a snake game in a new folder">Make a snake game in a new folder</button>
+                        <button type="button" class="suggestion-pill" data-suggestion="List files in my current directory">List files in my current directory</button>
+                        <button type="button" class="suggestion-pill" data-suggestion="Take a screenshot and summarize">Take a screenshot and summarize</button>
                     </div>
                 </div>
             </div>
@@ -39,6 +39,7 @@
             <div class="input-container">
                 <textarea
                     id="message-input"
+                    aria-label="Message"
                     placeholder="Type your message here..."
                     rows="3"
                     autofocus

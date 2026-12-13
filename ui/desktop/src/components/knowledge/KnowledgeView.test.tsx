@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import KnowledgeView from './KnowledgeView';
 import { knowledgeCopy } from './copy';
 import { LEGACY_FORMAT_TITLE } from './kbFormat';
@@ -24,6 +25,8 @@ const state = vi.hoisted(() => ({
   bases: [] as { id: string }[],
   graphLoading: false,
 }));
+
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ extensionsList: [] }) }));
 
 vi.mock('./KnowledgeContext', () => ({
   useKnowledge: () => ({
@@ -125,7 +128,7 @@ describe('KnowledgeView compact workspace', () => {
   // `<Tabs>` primitive — which is where role="tablist", the roving focus and
   // ←/→/Home/End come from. Both `data-testid`s survive; §9 requires it.
   it('lets compact windows give the sources rail and graph their own workspace', async () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
 
     const sourcesTab = screen.getByRole('tab', { name: 'Sources' });
     const graphTab = screen.getByRole('tab', { name: 'Graph' });
@@ -153,7 +156,7 @@ describe('KnowledgeView compact workspace', () => {
   // (the 860px step), and the browser would replay the fade then, so `data-entering` is what the
   // animation rule in `main.css` keys on (`knowledgeBand.browser.test.tsx` measures the rule).
   it('marks a panel as entering only for a tab a person picked, until its own animation ends', async () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const digestPanel = screen.getByTestId('knowledge-digest-panel');
     const graphPanel = screen.getByTestId('knowledge-graph-panel');
     expect(digestPanel).not.toHaveAttribute('data-entering');
@@ -180,7 +183,7 @@ describe('KnowledgeView compact workspace', () => {
   // links them by generated id — two roots would render two working tab strips
   // whose `aria-controls` pointed at nothing, which no visual check would show.
   it('links each trigger to the panel it actually controls', () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
 
     const pairs: [HTMLElement, HTMLElement][] = [
       [screen.getByRole('tab', { name: 'Sources' }), screen.getByTestId('knowledge-digest-panel')],
@@ -200,7 +203,7 @@ describe('KnowledgeView compact workspace', () => {
 // it lives: read-only, so NOT behind the `⋯` with the destructive actions.
 describe('KnowledgeView lint affordance', () => {
   it('offers a way to run the check, and opens it', async () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
 
     const check = screen.getByRole('button', { name: 'Check for problems' });
     expect(check).toBeEnabled();
@@ -213,7 +216,7 @@ describe('KnowledgeView lint affordance', () => {
   it('does not offer a check when there is no base to check', () => {
     state.primaryKb = null;
     state.bases = [{ id: 'omop' }];
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     expect(screen.getByRole('button', { name: 'Check for problems' })).toBeDisabled();
   });
 });
@@ -223,7 +226,7 @@ describe('KnowledgeView lint affordance', () => {
 describe('KnowledgeView refresh while the graph loads', () => {
   it('stays enabled and focusable while loading, says it is busy, and ignores the press', async () => {
     state.graphLoading = true;
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const refresh = screen.getByRole('button', { name: knowledgeCopy.actions.refresh });
     expect(refresh).toBeEnabled();
     expect(refresh).toHaveAttribute('aria-disabled', 'true');
@@ -235,7 +238,7 @@ describe('KnowledgeView refresh while the graph loads', () => {
   });
 
   it('refreshes when it is not loading', async () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const refresh = screen.getByRole('button', { name: knowledgeCopy.actions.refresh });
     expect(refresh).not.toHaveAttribute('aria-busy');
     await userEvent.click(refresh);
@@ -244,7 +247,7 @@ describe('KnowledgeView refresh while the graph loads', () => {
 
   it('is still disabled when there is no base to refresh', () => {
     state.primaryKb = null;
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     expect(screen.getByRole('button', { name: knowledgeCopy.actions.refresh })).toBeDisabled();
   });
 });
@@ -256,7 +259,7 @@ describe('KnowledgeView refresh while the graph loads', () => {
 // screen on a narrow pane. In the band it is outside both tab panels.
 describe('KnowledgeView tier control', () => {
   it('offers the tier control for the base the view is showing, in the band', () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const band = screen.getByTestId('page-header');
     expect(within(band).getByText(/tier control for omop/)).toBeInTheDocument();
     expect(
@@ -269,7 +272,7 @@ describe('KnowledgeView tier control', () => {
 
   it('offers nothing when there is no base to act on', () => {
     state.primaryKb = null;
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     expect(screen.queryByText(/tier control for/)).toBeNull();
   });
 });
@@ -279,7 +282,7 @@ describe('KnowledgeView tier control', () => {
 // InfoTip rather than a visible line, and the counts are sans tabular figures.
 describe('KnowledgeView band', () => {
   it('is the one page band, with the title, its help, the subject and the actions', () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const band = screen.getByTestId('page-header');
     expect(
       within(band).getByRole('heading', { level: 1, name: knowledgeCopy.title })
@@ -295,7 +298,7 @@ describe('KnowledgeView band', () => {
   });
 
   it('draws the counts in the sans face and the format in sentence case', () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const summary = screen.getByTestId('knowledge-graph-summary');
     expect(summary).toHaveTextContent(knowledgeCopy.summary(0, 0));
     expect(summary.className).not.toMatch(/font-mono/);
@@ -306,7 +309,7 @@ describe('KnowledgeView band', () => {
 
   it('explains a legacy base in an InfoTip on the badge, not a native title', () => {
     state.primaryKb = { id: 'omop', name: 'OMOP', tier: 'private', schema_version: 1 };
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const format = screen.getByTestId('knowledge-format-badge');
     expect(format).toHaveTextContent('Legacy');
     expect(format).not.toHaveAttribute('title');
@@ -314,7 +317,7 @@ describe('KnowledgeView band', () => {
   });
 
   it('puts help in tooltips, never in a native title', () => {
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const band = screen.getByTestId('page-header');
     expect(band.querySelectorAll('[title]')).toHaveLength(0);
   });
@@ -327,7 +330,8 @@ describe('KnowledgeView empty states', () => {
   it('offers a way to make the first base when there are none', () => {
     state.primaryKb = null;
     state.bases = [];
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
+    expect(screen.getByRole('switch', { name: 'New chats with Knowledge' })).toBeVisible();
     expect(screen.getByRole('heading', { name: 'No knowledge bases yet' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Create knowledge base' })).toBeInTheDocument();
   });
@@ -335,7 +339,7 @@ describe('KnowledgeView empty states', () => {
   it('opens the manager when a chat has bases but no primary', async () => {
     state.primaryKb = null;
     state.bases = [{ id: 'omop' }];
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     // The band names the same absence, so scope to the EmptyState's own
     // heading rather than to the words.
     expect(screen.getByRole('heading', { name: 'No primary knowledge base' })).toBeInTheDocument();

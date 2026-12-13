@@ -51,15 +51,47 @@ describe('ResetProviderSection', () => {
 
     await user.click(screen.getByRole('button', { name: modelsDangerCopy.row }));
     expect(remove).not.toHaveBeenCalled();
-    const dialog = await screen.findByRole('dialog');
+    const dialog = await screen.findByRole('group', { name: modelsDangerCopy.confirmTitle });
     expect(dialog).toHaveTextContent(modelsDangerCopy.confirmTitle);
-    // The consequence is the one line at the decision; the welcome-screen fallback is the row's tip.
-    expect(dialog).toHaveAccessibleDescription(modelsDangerCopy.confirmMessage);
+    expect(dialog).toHaveAccessibleDescription(modelsDangerCopy.rowHelp);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus();
     expect(modelsDangerCopy.rowHelp).toMatch(/welcome screen/);
 
     await user.click(screen.getByRole('button', { name: modelsDangerCopy.cancel }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('group', { name: modelsDangerCopy.confirmTitle })
+      ).not.toBeInTheDocument()
+    );
     expect(remove).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('restores focus after Escape or a repeated opener', async () => {
+    const user = userEvent.setup();
+    render(<ResetProviderSection />);
+    const button = screen.getByRole('button', { name: modelsDangerCopy.row });
+    await user.click(button);
+    await user.keyboard('{Escape}');
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    await user.click(button);
+    await user.click(button);
+    expect(button).toHaveAttribute('aria-expanded', 'false');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('explains a partial failure and does not reload', async () => {
+    const user = userEvent.setup();
+    remove.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Refused'));
+    render(<ResetProviderSection />);
+    await user.click(screen.getByRole('button', { name: modelsDangerCopy.row }));
+    await user.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/provider was cleared.*Refused/);
+    expect(remove.mock.calls).toEqual([
+      ['BIOROUTER_PROVIDER', false],
+      ['BIOROUTER_MODEL', false],
+    ]);
     expect(reload).not.toHaveBeenCalled();
   });
 

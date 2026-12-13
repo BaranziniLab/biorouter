@@ -114,7 +114,7 @@
   overflow-y: auto;
   padding: 8px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-element);
+  border-radius: var(--radius-container);
   background-color: var(--background-fill);
 }
 /* A row never shrinks to fit the cap, so a long list scrolls. Each row truncates its text, and

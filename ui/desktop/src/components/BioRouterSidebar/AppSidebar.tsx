@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronRight, Home, NewChat, Settings } from '../icons/app-icons';
+import { ChevronRight, History, Home, NewChat, Settings } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { announceSameRouteReset } from '../../hooks/useSameRouteReset';
 import {
+  Sidebar,
+  useSidebar,
+  SIDEBAR_OVERLAY_BODY_CLASS,
   SidebarContent,
   SidebarFooter,
   SidebarMenu,
@@ -12,7 +15,9 @@ import {
   SidebarGroup,
   SidebarGroupContent,
 } from '../ui/sidebar';
-import { BioRouterWordmark } from '../icons/BioRouterWordmark';
+import { ShellRail, type RailItem } from './ShellRail';
+import { useCrewColumn } from '../crew/CrewColumnSlot';
+import SidebarViewMenu from './SidebarViewMenu';
 import { ViewOptions, View, navigateToRoute } from '../../utils/navigationUtils';
 import { useChatContext } from '../../contexts/ChatContext';
 import { DEFAULT_CHAT_TITLE } from '../../contexts/ChatContext';
@@ -66,22 +71,6 @@ const settingsItem: NavigationItem = {
   icon: Settings,
 };
 
-/**
- * THE RAIL CARRIES ONE DESTINATION AND ONE ACTION (Astryx §4.1.3, decision A-08).
- *
- * The audit measured ~462px of fixed chrome above the first recent chat, of
- * which 288px was nine nav rows. On a 720p window more than half the rail was
- * spent before any history showed.
- *
- * **Home** is first, because it is where the rail RETURNS you; **New chat** is
- * beneath it, because it is the one thing the rail DOES. Everything else is a
- * place you go occasionally, and those live behind one `Components` disclosure —
- * one click away, keeping their real icons, indented rather than shrunk.
- *
- * Order is load-bearing and was reversed from what shipped: New chat used to
- * sit above Home, which put an action in the position the eye reads as "the top
- * of the map".
- */
 const primaryItems: NavigationItem[] = [
   {
     type: 'item',
@@ -101,14 +90,18 @@ const primaryItems: NavigationItem[] = [
     label: 'Crew',
     icon: ENTITY_ICONS.crew,
   },
+  {
+    type: 'item',
+    path: '/sessions',
+    label: 'History',
+    icon: History,
+  },
 ];
 
 const DICTIONARY_PATH = '/dictionary';
 
 /**
- * The eight destinations behind the `Components` disclosure. **Dictionary**
- * (DD-67) sits after Knowledge and before Applications; it is hidden on a `serve`
- * browser until PR-21 and wherever managed policy turns the dictionary off.
+ * The eight component destinations. Dictionary can be hidden by managed policy.
  * **Models** is last (models page design, decision 2): the page where every model
  * Biorouter uses is set up and checked, drawn with the one model glyph every model
  * chip uses (`ENTITY_ICONS.model`).
@@ -188,13 +181,6 @@ function readDictionaryRevealed(): boolean {
   }
 }
 
-/**
- * Collapsed by DEFAULT — that is where the 192px comes from (nine 32px nav rows
- * become three). Remembered, so a user who wants the seven open never reopens
- * them. Storage failures (private mode, a sandboxed frame) fall back to
- * collapsed rather than throwing, matching what the Chats list already does one file
- * over.
- */
 function readStoredComponentsExpanded(): boolean {
   try {
     return window.localStorage.getItem(COMPONENTS_EXPANDED_STORAGE_KEY) === 'true';
@@ -205,6 +191,9 @@ function readStoredComponentsExpanded(): boolean {
 
 const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
   const navigate = useNavigate();
+  const { showRail, open, setOpen } = useSidebar();
+  const crewColumn = useCrewColumn();
+  const showCrew = currentPath === '/crew' && !isBrowserSurface();
   const [searchParams] = useSearchParams();
   const chatContext = useChatContext();
   const runningChats = useRunningChats();
@@ -273,11 +262,11 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
     document.title = titleBits.join(sidebarCopy.documentTitle.separator);
   }, [currentPath, chatContext?.chat?.name]);
 
-  const isActivePath = (path: string) => {
-    return currentPath === path;
-  };
-
   const handleNavigation = (path: string) => {
+    // A rail action lives outside the column's own choice handler.
+    if (showRail && open && document.body.classList.contains(SIDEBAR_OVERLAY_BODY_CLASS)) {
+      setOpen(false);
+    }
     if (path === '/pair') {
       chatContext?.resetChat();
       navigateToRoute(navigate, '/pair', { newChat: true });
@@ -332,87 +321,61 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
     );
   };
 
-  /**
-   * NEW SESSION IS AN ACTION, AND ACTIONS DO NOT STAY LIT (Astryx §4.1.3).
-   *
-   * A destination keeps the selected wash and the accent rail because you are
-   * still THERE. New chat fires and the view moves on — leaving a lit row
-   * behind claims a location that is no longer true, and it is the reason a rail
-   * with one action and one destination read as a rail with two selected states.
-   */
-  const isDestinationActive = (entry: NavigationItem) =>
-    entry.path === '/pair' ? false : isActivePath(entry.path);
-
-  /**
-   * Drop focus after a POINTER activation only.
-   *
-   * `event.detail > 0` is the mouse/touch test: a keyboard `Enter` or `Space`
-   * reports 0. Blurring blindly would strand a Tab user mid-rail with no visible
-   * focus and nowhere obvious to resume from, so the row that must not stay lit
-   * for a mouse must still keep focus for a keyboard.
-   */
-  const blurAfterPointerActivation = useCallback((event: React.MouseEvent<HTMLElement>) => {
-    if (event.detail > 0) event.currentTarget.blur();
-  }, []);
-
-  /**
-   * One row recipe for every destination (`.br-nav-row`, `sidebar.css`): 28px,
-   * 13px, a 16px icon at x=16 and the label at x=40, muted at rest, the accent
-   * rail on the current one. The Components children are NOT indented: the
-   * chevron above marks the group, as Crew's team headers do (F-11).
-   */
-  const renderMenuItem = (entry: NavigationItem) => {
-    const IconComponent = entry.icon;
-    const isActive = isDestinationActive(entry);
-    const isAction = entry.path === '/pair';
+  const crewCount = showCrew ? (crewColumn?.badge ?? crewUnread) : crewUnread;
+  const destination = (entry: NavigationItem): RailItem => {
     const unread =
-      entry.path === '/crew' ? crewUnread : entry.path === DICTIONARY_PATH ? dictionaryWaiting : 0;
-    const unreadLabel =
-      entry.path === DICTIONARY_PATH
-        ? `${entry.label}, ${DICTIONARY_LABELS.waiting(unread)}`
-        : `${entry.label}, ${unread} unread`;
+      entry.path === '/crew' ? crewCount : entry.path === DICTIONARY_PATH ? dictionaryWaiting : 0;
+    const isAction = entry.path === '/pair';
+    return {
+      ...entry,
+      active: !isAction && entry.path === currentPath,
+      unread,
+      accessibleLabel:
+        unread === 0
+          ? entry.label
+          : entry.path === DICTIONARY_PATH
+            ? `${entry.label}, ${DICTIONARY_LABELS.waiting(unread)}`
+            : `${entry.label}, ${unread} unread`,
+      testId: `sidebar-${entry.label.toLowerCase().replace(/\s+/g, '-')}-button`,
+      shortcut: isAction && showShortcutHint ? sidebarCopy.shortcut.newChat(isMac) : undefined,
+      onSelect: () => handleNavigation(entry.path),
+      onPreload: entry.path === '/' ? preloadHome : undefined,
+    };
+  };
+  const primary = primaryItems.map(destination);
+  const components = visibleComponentItems.map(destination);
+  const settings = destination(settingsItem);
 
+  const renderMenuItem = (entry: RailItem) => {
+    const Icon = entry.icon;
+    const newChat = entry.path === '/pair';
     return (
       <SidebarMenuItem key={entry.path}>
         <SidebarMenuButton
-          data-testid={`sidebar-${entry.label.toLowerCase().replace(/\s+/g, '-')}-button`}
+          data-testid={newChat && showRail ? 'sidebar-new-chat-row' : entry.testId}
           onClick={(event) => {
-            handleNavigation(entry.path);
-            if (isAction) blurAfterPointerActivation(event);
+            entry.onSelect();
+            if (newChat && event.detail > 0) event.currentTarget.blur();
           }}
-          aria-label={unread > 0 ? unreadLabel : undefined}
-          aria-current={isActive ? 'page' : undefined}
-          onFocus={entry.path === '/' ? preloadHome : undefined}
-          onPointerEnter={entry.path === '/' ? preloadHome : undefined}
-          isActive={isActive}
+          aria-label={entry.accessibleLabel}
+          aria-current={entry.active ? 'page' : undefined}
+          onFocus={entry.onPreload}
+          onPointerEnter={entry.onPreload}
+          isActive={entry.active}
           className="br-nav-row no-drag"
         >
-          {/* At rest an icon takes --sidebar-icon, which every family points
-              at its muted label ink (the accent is held for the active rail);
-              hovered, focused or current, the row decides and the icon wears
-              the label's ink (sidebar.css). The token stays per family so
-              check-contrast.mjs can assert it on every row fill. */}
-          <IconComponent className="br-nav-row-icon" />
+          <Icon className="br-nav-row-icon" />
           <span className="br-nav-row-label">{entry.label}</span>
-          {/* The shortcut is the Electron menu's accelerator, which a page
-              served by `biorouter serve` never receives (and in a Windows or
-              Linux browser Ctrl+T is the browser's own new tab), so the
-              browser surface draws no hint rather than one that does nothing
-              (SD-8). */}
-          {isAction && showShortcutHint ? (
+          {entry.shortcut && (
             <span className="br-nav-row-hint" aria-hidden="true">
-              {sidebarCopy.shortcut.newChat(isMac)}
+              {entry.shortcut}
             </span>
-          ) : null}
-          {/* The neutral badge is the strong fill. On a row that is lit
-              (hovered, current, focused) the row IS that fill, so there the
-              badge steps back to the page ground (`.br-nav-row-badge`,
-              sidebar.css): a fill never sits on a fill (R-27). */}
-          {unread > 0 ? (
+          )}
+          {entry.unread > 0 && (
             <Badge tone="neutral" className="br-nav-row-badge tabular-nums" aria-hidden="true">
-              {attentionBadgeText(unread)}
+              {attentionBadgeText(entry.unread)}
             </Badge>
-          ) : null}
+          )}
         </SidebarMenuButton>
       </SidebarMenuItem>
     );
@@ -457,125 +420,96 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
 
   return (
     <>
-      <SidebarContent className="gap-0 overflow-hidden">
-        {/* The titlebar band: traffic lights and the floating TitlebarControls
-            strip live over this space, so the sidebar only reserves it. Its
-            bottom hairline continues the chat and preview header hairline at
-            y=44 and runs the sidebar's full width (the container has no padding
-            of its own), giving the window one continuous top edge. `h-chrome`:
-            this band, BaseChat's header and the artifact strip read
-            `--chrome-height` and move together or not at all. The hairline is
-            `--border-subtle`, the chat header's own token, so the edge does not
-            step in colour where the two meet at x=288 (vision V1-L8). */}
-        <div
-          data-testid="sidebar-titlebar-band"
-          aria-hidden="true"
-          className="h-chrome shrink-0 border-b border-border-subtle"
-        />
+      {showRail ? (
+        <ShellRail primary={primary} components={components} settings={settings} />
+      ) : (
+        <span role="img" aria-label="Biorouter" className="sr-only" />
+      )}
+      <Sidebar id="conversations-column" variant="inset" collapsible="offcanvas">
+        <SidebarContent className="gap-0 overflow-hidden">
+          {(!showRail || !showCrew) && (
+            <div className="br-sidebar-brand" data-testid="sidebar-titlebar-band">
+              {!showCrew && <SidebarViewMenu view={chatView} onViewChange={setChatView} />}
+            </div>
+          )}
+          {(!showRail || !showCrew) && (
+            <SidebarGroup className="br-nav-group">
+              <SidebarGroupContent>
+                <SidebarMenu className="br-nav-list">
+                  {primary
+                    .filter((entry) => !showRail || entry.path === '/pair')
+                    .map(renderMenuItem)}
+                  {!showRail && (
+                    <>
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          data-testid="sidebar-components-disclosure"
+                          aria-expanded={showComponentChildren}
+                          aria-controls="sidebar-components-group"
+                          aria-label={
+                            componentsDot
+                              ? `${sidebarCopy.components}, ${DICTIONARY_LABELS.waiting(dictionaryWaiting)}`
+                              : undefined
+                          }
+                          onClick={toggleComponents}
+                          className="br-nav-row no-drag"
+                        >
+                          <ChevronRight aria-hidden="true" className="br-nav-chevron" />
+                          <span className="br-nav-row-label">{sidebarCopy.components}</span>
+                          {componentsDot ? (
+                            <StatusDot tone="warning" className="mr-1 shrink-0" />
+                          ) : null}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
 
-        {/* Brand row: 8px above and 4px below a 32px row, the wordmark 20px
-            tall at the icon column (x=16). The wordmark IS the lockup — "Bio"
-            navy + "Router" coral over the split underline (D-39) — and recolours
-            navy -> UCSF teal on a dark surface on its own. */}
-        <div className="br-sidebar-brand">
-          <div data-testid="sidebar-biorouter-wordmark" className="br-sidebar-brand-row">
-            <BioRouterWordmark
-              data-testid="sidebar-biorouter-mark"
-              className="br-sidebar-wordmark"
+                      {showComponentChildren && (
+                        <SidebarMenuItem>
+                          <ul
+                            id="sidebar-components-group"
+                            data-testid="sidebar-components-group"
+                            className="br-nav-list"
+                          >
+                            {components.map(renderMenuItem)}
+                          </ul>
+                        </SidebarMenuItem>
+                      )}
+                    </>
+                  )}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          )}
+          {showCrew ? (
+            <div ref={crewColumn?.setHost} className="br-crew-column-host" />
+          ) : (
+            <RecentChats
+              sessions={sessions}
+              acpSessions={acp.sessions}
+              acpTotal={acp.total}
+              acpHasMore={acp.hasMore}
+              acpIsLoading={acp.isLoading}
+              onLoadMoreAcp={acp.loadMore}
+              activeSessionId={currentSessionId}
+              runningSessionIds={runningSessionIds}
+              hasMore={hasMore}
+              isLoadingMore={isLoading}
+              isLoadingAll={isLoadingAll}
+              onLoadMore={loadMore}
+              onOpen={handleOpenChat}
+              view={chatView}
+              homeDir={homeDir}
             />
-            <EnvironmentBadge />
-          </div>
-        </div>
-
-        {/* NO "MENU" HEADER (§4.1.2): a vertical list of destinations at the top
-            of a rail does not need to be told apart from anything. */}
-        <SidebarGroup className="br-nav-group">
-          <SidebarGroupContent>
-            <SidebarMenu className="br-nav-list">
-              {primaryItems.map((entry) => renderMenuItem(entry))}
-
-              {/* The disclosure row: a group header in Crew's team-toggle recipe,
-                  a 16px chevron that turns 90°. It is a control, not a
-                  destination, so it never takes the selected wash — even when one
-                  of its children is the current route. Collapse is instant. */}
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  data-testid="sidebar-components-disclosure"
-                  aria-expanded={showComponentChildren}
-                  aria-controls="sidebar-components-group"
-                  aria-label={
-                    componentsDot
-                      ? `${sidebarCopy.components}, ${DICTIONARY_LABELS.waiting(dictionaryWaiting)}`
-                      : undefined
-                  }
-                  onClick={toggleComponents}
-                  className="br-nav-row no-drag"
-                >
-                  <ChevronRight aria-hidden="true" className="br-nav-chevron" />
-                  <span className="br-nav-row-label">{sidebarCopy.components}</span>
-                  {componentsDot ? <StatusDot tone="warning" className="mr-1 shrink-0" /> : null}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-
-              {/* A nested list inside its own item, so the children are list items
-                  of a list (a bare div inside the menu's <ul> is not valid and
-                  loses the list for a screen reader). */}
-              {showComponentChildren && (
-                <SidebarMenuItem>
-                  <ul
-                    id="sidebar-components-group"
-                    data-testid="sidebar-components-group"
-                    className="br-nav-list"
-                  >
-                    {visibleComponentItems.map((entry) => renderMenuItem(entry))}
-                  </ul>
-                </SidebarMenuItem>
-              )}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-
-        <RecentChats
-          sessions={sessions}
-          acpSessions={acp.sessions}
-          acpTotal={acp.total}
-          acpHasMore={acp.hasMore}
-          acpIsLoading={acp.isLoading}
-          onLoadMoreAcp={acp.loadMore}
-          activeSessionId={currentSessionId}
-          runningSessionIds={runningSessionIds}
-          hasMore={hasMore}
-          isLoadingMore={isLoading}
-          isLoadingAll={isLoadingAll}
-          onLoadMore={loadMore}
-          onOpen={handleOpenChat}
-          onViewAll={() => navigateToRoute(navigate, '/sessions')}
-          view={chatView}
-          onViewChange={setChatView}
-          homeDir={homeDir}
-        />
-      </SidebarContent>
-
-      {/* The rail's ONE rule: a full-bleed hairline over the fixed footer
-          (Crew's `.crew-sidebar-you`), replacing the inset `mx-3.5 my-1` rule. */}
-      <SidebarFooter data-testid="sidebar-footer" className="br-sidebar-footer">
-        <DaemonRestartNotice />
-        <SidebarMenu className="br-nav-list">
-          <SidebarUpdateButton />
-          <SidebarMenuItem>
-            <SidebarMenuButton
-              data-testid="sidebar-settings-button"
-              onClick={() => handleNavigation(settingsItem.path)}
-              isActive={isActivePath(settingsItem.path)}
-              aria-current={isActivePath(settingsItem.path) ? 'page' : undefined}
-              className="br-nav-row no-drag"
-            >
-              <Settings className="br-nav-row-icon" />
-              <span className="br-nav-row-label">{settingsItem.label}</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
+          )}
+        </SidebarContent>
+        <SidebarFooter data-testid="sidebar-footer" className="br-sidebar-footer">
+          <DaemonRestartNotice detached={!open} />
+          <SidebarMenu className="br-nav-list">
+            <SidebarUpdateButton />
+            {!showRail && renderMenuItem(settings)}
+          </SidebarMenu>
+          {!showRail && <EnvironmentBadge />}
+        </SidebarFooter>
+      </Sidebar>
     </>
   );
 };

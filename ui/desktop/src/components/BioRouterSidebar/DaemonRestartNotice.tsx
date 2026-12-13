@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { InfoTip } from '../ui/info-tip';
@@ -31,7 +32,7 @@ export const daemonNoticeCopy = {
  * Renders nothing while attached or while the app reconnects by itself, and nothing on a surface
  * with no shared daemon (a browser, an external backend), which has no `getDaemonConnection`.
  */
-export default function DaemonRestartNotice() {
+export default function DaemonRestartNotice({ detached = false }: { detached?: boolean }) {
   const [state, setState] = useState<DaemonConnectionState>('attached');
   // Shown from the first failure until the app is attached again, including while a Try again
   // runs; hidden during the automatic reconnect that comes before any failure.
@@ -62,8 +63,14 @@ export default function DaemonRestartNotice() {
 
   if (state === 'attached' || !failed) return null;
   const reconnecting = state === 'reconnecting';
-  return (
-    <Note tone="warning" role="status" icon={AlertTriangle} testId="daemon-restart-notice">
+  const notice = (
+    <Note
+      unclamped
+      tone="warning"
+      role="status"
+      icon={AlertTriangle}
+      testId="daemon-restart-notice"
+    >
       <p>
         {daemonNoticeCopy.failed}{' '}
         <InfoTip
@@ -93,5 +100,15 @@ export default function DaemonRestartNotice() {
         </Button>
       </div>
     </Note>
+  );
+
+  // A collapsed column is inert. Move the existing recovery controls outside
+  // that subtree without remounting the subscription during a manual retry.
+  if (!detached) return notice;
+  return createPortal(
+    <div className="no-drag fixed top-14 right-4 z-[var(--z-sticky)] max-h-[calc(100dvh-5rem)] w-[min(22rem,calc(100vw-2rem))] overflow-auto rounded-container bg-background-default shadow-popover">
+      {notice}
+    </div>,
+    document.body
   );
 }

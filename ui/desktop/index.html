@@ -122,6 +122,7 @@
         }
       })();
     </script>
+    <link href="/fonts/Field.css" rel="stylesheet"/>
     <link href="./src/styles/main.css" rel="stylesheet"/>
     <style id="br-boot-splash-style">
       /* ═══════════════════════════════════════════════════════════════════
@@ -138,46 +139,10 @@
          Spec: docs/superpowers/specs/2026-07-18-boot-splash-design.md
          ═══════════════════════════════════════════════════════════════════ */
       #br-boot {
-        /* The page ground, light.
-
-           These are LITERAL values, not var(--background-canvas) and friends,
-           for a reason of TIMING: this splash paints before the stylesheet has
-           been applied (in dev, Vite injects main.css via JS after first
-           paint), so a var() here would resolve to its fallback during exactly
-           the window the splash exists to fill. The tokens themselves are
-           ordinary custom properties; only their availability at this moment is
-           the problem. (An earlier version of this comment blamed Tailwind's
-           `@theme inline` for compiling them away. That is false.)
-
-           THE GROUND IS THE PAGE'S. `--br-bg` is `--background-canvas`, the
-           ground the first-run page, Home and the loader between them all paint.
-           It used to be `--background-muted`, a grey one step off that ground,
-           so a launch that crossed the threshold flashed grey before it faded
-           onto white (vision FR-R1-7, R-34). `--background-app`, the window
-           behind everything, is the same value today; the canvas is the one a
-           person is looking at when this fades out.
-
-           THE INKS ARE THE WORDMARK'S, AND THEY DO NOT FOLLOW THE FAMILY. What
-           is drawn below is the Biorouter wordmark (R-29: the text logo is the
-           logo), and `icons/BioRouterWordmark.tsx` is deliberately fixed to the
-           brand colours in every family, so a splash that took Alma Mater's
-           teal or Roche Limit's orange would hand off to a differently coloured
-           logo one frame later. `npm run themes` writes every rule inside the
-           THEMES:GENERATED:SPLASH region below: each family's own canvas, and
-           the BASE family's mark inks for all of them. Edit the theme
-           definitions, not that region.
-
-           THIS BLOCK IS THE EXCEPTION. These four values are the base family,
-           light, and they are hand-written because this `#br-boot` rule is also
-           the base every other rule cascades from: emitting a generated
-           `html #br-boot` duplicate would give one ground two rules. They are
-           pinned to parchment.theme.mjs, and the inks to the wordmark's own
-           constants, by boot-splash.test.ts, so they cannot drift.
-
-           EVERY theme family needs a light and a dark rule below.
-           boot-splash.test.ts cross-checks this list against THEME_FAMILIES in
-           src/contexts/ThemeContext.tsx and fails if one is missing, so adding
-           a family cannot silently regress this screen. */
+        /* This markup can paint before main.css is available. Use the page
+           canvas even when the native window has a different background.
+           The base light values are pinned to Parchment by boot-splash.test.ts.
+           npm run themes writes the other modes and families below. */
         --br-bg: #ffffff;
         --br-navy: #052049;
         --br-coral: #b85a32;
@@ -190,9 +155,6 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        /* NO `gap`, and the sweep is NOT in this flow, see .br-sweep below. The
-           wordmark must be the ONLY in-flow child so that centring this column
-           centres the WORDMARK, not the wordmark-plus-sweep stack. */
         background: var(--br-bg);
         opacity: 1;
         transition: opacity 260ms cubic-bezier(0.2, 0, 0, 1);
@@ -204,21 +166,21 @@
       /* THEMES:GENERATED:SPLASH:START */
       html.dark #br-boot {
         --br-bg: #131312;
-        --br-navy: #18a3ac;
-        --br-coral: #b85a32;
+        --br-navy: #7697c9;
+        --br-coral: #d47a54;
         --br-track: #302f2c;
       }
       html[data-theme='alma-mater'] #br-boot {
         --br-bg: #ffffff;
         --br-navy: #052049;
         --br-coral: #b85a32;
-        --br-track: #e4e4e0;
+        --br-track: #d9dade;
       }
       html.dark[data-theme='alma-mater'] #br-boot {
-        --br-bg: #131312;
+        --br-bg: #0a1327;
         --br-navy: #18a3ac;
-        --br-coral: #b85a32;
-        --br-track: #302f2c;
+        --br-coral: #d47a54;
+        --br-track: #1f3760;
       }
       html[data-theme='roche-limit'] #br-boot {
         --br-bg: #ffffff;
@@ -228,59 +190,24 @@
       }
       html.dark[data-theme='roche-limit'] #br-boot {
         --br-bg: #131312;
-        --br-navy: #18a3ac;
-        --br-coral: #b85a32;
+        --br-navy: #7697c9;
+        --br-coral: #d47a54;
         --br-track: #302f2c;
       }
 /* THEMES:GENERATED:SPLASH:END */
 
-      /* The wordmark is drawn AT REST: no entrance, no stagger, no blur. A launch
-         surface appears whole (spec principle 9), and the only thing that moves
-         on this screen is the sweep below, a progress cue that stays inside
-         `transform`. The box is the viewBox's own ratio (486.55 x 149.05).
-
-         The `margin-top` centres the INK, not the box. The viewBox is padded
-         around the text's line box, which carries ascender room above the
-         capitals, so the lockup's ink (capital tops to the underline's bottom)
-         sits 4px BELOW the box centre. Measured in Chromium at 2x; -8px on the
-         only in-flow child lifts the box 4px, which puts the ink centre on the
-         window's centre. bootSplash.browser.test.ts holds it to 1px. */
-      #br-boot .br-wordmark { width: 160px; height: 49px; display: block; margin-top: -8px; }
-      /* Set in Inter (bundled @font-face in main.css), like the in-app wordmark
-         (`icons/brandFont.ts`), never the native UI stack. */
-      #br-boot .br-wordmark text {
-        font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto,
-          'Helvetica Neue', Arial, sans-serif;
-        font-weight: 600;
-        letter-spacing: 0;
-      }
+      /* Keep the mark centred independently of the sweep. */
+      #br-boot .br-mark { width: 44px; height: 40px; display: block; }
       #br-boot .br-navy { fill: var(--br-navy); }
       #br-boot .br-coral { fill: var(--br-coral); }
-
-      /* The sweep is taken OUT OF THE FLEX FLOW on purpose, and anchored to the
-         viewport centre rather than to the wordmark.
-
-         It used to be a second in-flow child with a `gap` on the container. That
-         made the centred column taller than its logo, so the logo sat ABOVE the
-         true viewport centre while the very next screen (ProviderGuard's
-         loader) centred exactly, and handing off jumped the logo down 14px.
-         Measured, not guessed: ink centre y was 447.59 on the splash against
-         461.49 on the loader, in a 923px-tall viewport.
-
-         Anchoring here keeps the sweep a fixed distance BELOW the wordmark, but
-         it can no longer push the wordmark around. `#br-boot` is `position:
-         fixed`, so it is the containing block. Keep these numbers in sync with
-         `.br-wordmark`'s 49px height and -8px margin, and this rule's own
-         120px width. */
       #br-boot .br-sweep {
         position: absolute;
         top: 50%;
         left: 50%;
-        margin-top: 42px; /* the ink's lower half (about 18px) + a 24px gap */
+        margin-top: 44px; /* half the mark's height (20px) + a 24px gap */
         margin-left: -60px; /* half of the 120px width */
         width: 120px;
         height: 2px;
-        border-radius: 2px;
         background: var(--br-track);
         overflow: hidden;
       }
@@ -288,14 +215,13 @@
         position: absolute;
         inset: 0;
         display: block;
-        border-radius: 2px;
         background: linear-gradient(90deg, transparent, var(--br-navy), transparent);
         transform: translateX(-100%);
         animation: br-boot-sweep 1150ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       @keyframes br-boot-sweep { to { transform: translateX(100%); } }
 
-      /* The wordmark is `aria-hidden`, so this line is the only thing announcing
+      /* The mark is `aria-hidden`, so this line is the only thing announcing
          the wait. Without it a slow boot is silent to a screen reader. */
       #br-boot .br-sr {
         position: absolute;
@@ -313,12 +239,7 @@
         #br-boot .br-sweep i { animation: none; }
       }
 
-      /* Chromium does not force an SVG `fill` it was given as a colour, so under
-         forced colours the navy half of the wordmark keeps its authored ink on
-         whatever canvas the person chose (measured on the in-app wordmark at
-         about 1.3:1). `CanvasText` is the one ink their palette guarantees. This
-         mirrors main.css's "wordmark forced colours" rule, restated here because
-         this block cannot wait for the stylesheet. */
+      /* SVG fills need an explicit system ink before main.css arrives. */
       @media (forced-colors: active) {
         #br-boot .br-navy,
         #br-boot .br-coral { fill: CanvasText; }
@@ -329,25 +250,12 @@
     <!-- br-boot:start -->
     <div id="br-boot" hidden>
       <span class="br-sr" role="status">Loading Biorouter…</span>
-      <!--
-        The Biorouter wordmark (R-29: the text logo is the logo), emitted as
-        static geometry rather than measured at runtime like
-        icons/BioRouterWordmark.tsx does. On the boot path there is no time to
-        wait for fonts before a getBBox() pass, and the numbers are deterministic
-        for Inter 600 anyway. To regenerate after a brand change, render
-        <BioRouterWordmark/> in a browser at 160 by 49 (the component's own
-        measurement moves by a few hundredths with its rendered size, so measure
-        it at the size drawn here) and copy the resulting viewBox, the two rects
-        and the text's size and weight. The navy rect is the WHOLE bar and
-        the coral one is drawn over its right half, as in the component, so no
-        anti-aliased seam can show between two rects that meet at a fraction.
-        `aria-hidden`: the status line above names the wait once; the lockup
-        would only read it a second time.
-      -->
-      <svg class="br-wordmark" viewBox="-7.21 -103.38 486.55 149.05" aria-hidden="true" focusable="false">
-        <text x="0" y="0" font-size="100"><tspan class="br-navy">Bio</tspan><tspan class="br-coral">Router</tspan></text>
-        <rect class="br-navy" x="92.03" y="26.44" width="124.85" height="12.02"/>
-        <rect class="br-coral" x="152.93" y="26.44" width="63.95" height="12.02"/>
+      <!-- B1 b32, as in BioRouterMark.tsx. Sora 720 / 800 © The Sora Project Authors (SIL OFL 1.1). -->
+      <svg class="br-mark" viewBox="5 6 22 20" aria-hidden="true" focusable="false">
+        <path class="br-navy" transform="matrix(0.018888291 0 0 -0.018888291 3.4814 19.8942)" d="M223.9993896484375 -5.5999755859375V125.1993408203125H393.59991455078125Q438.20013427734375 125.1993408203125 460.7002868652344 148.69949340820312Q483.200439453125 172.19964599609375 483.200439453125 215.39984130859375Q483.200439453125 258.800048828125 460.80029296875 281.7001953125Q438.400146484375 304.600341796875 393.59991455078125 304.600341796875H223.9993896484375V405.3997802734375H385.99981689453125Q461.5997314453125 405.3997802734375 521.0996398925781 387.1997985839844Q580.5995483398438 368.99981689453125 614.6994934082031 327.4998474121094Q648.7994384765625 285.9998779296875 648.7994384765625 216.39990234375V202.39990234375Q648.7994384765625 136.7999267578125 618.7994995117188 90.29995727539062Q588.799560546875 43.79998779296875 530.1996459960938 19.100006103515625Q471.5997314453125 -5.5999755859375 385.99981689453125 -5.5999755859375ZM80.400390625 -5.5999755859375V735.5999755859375H243.9993896484375V-5.5999755859375ZM223.9993896484375 330.6002197265625V431.399658203125H366.59991455078125Q411.8001708984375 431.399658203125 432.50030517578125 454.49981689453125Q453.200439453125 477.5999755859375 453.200439453125 517.6001586914062Q453.200439453125 558.600341796875 432.50030517578125 581.7005004882812Q411.8001708984375 604.8006591796875 366.59991455078125 604.8006591796875H223.9993896484375V735.5999755859375H356.7998046875Q483.19970703125 735.5999755859375 550.9995727539062 682.7000122070312Q618.7994384765625 629.800048828125 618.7994384765625 531.60009765625V516.8001098632812Q618.7994384765625 448.20013427734375 584.3995056152344 407.10015869140625Q549.9995727539062 366.00018310546875 490.899658203125 348.3002014160156Q431.79974365234375 330.6002197265625 356.7998046875 330.6002197265625Z"/>
+        <path class="br-coral" transform="matrix(0.013761468 0 0 -0.014945652 16.9817 20)" d="M74 0V736H260V0ZM514 0 309 310H511L728 0ZM213 224V367H388Q421 367 445.0 380.0Q469 393 482.5 417.0Q496 441 496 473Q496 506 482.5 530.0Q469 554 445.0 567.0Q421 580 388 580H213V736H377Q472 736 541.0 707.5Q610 679 647.0 623.5Q684 568 684 486V470Q684 388 646.5 333.5Q609 279 540.5 251.5Q472 224 377 224Z"/>
+        <rect class="br-navy" x="5" y="23" width="12" height="3" shape-rendering="crispEdges"/>
+        <rect class="br-coral" x="17" y="23" width="10" height="3" shape-rendering="crispEdges"/>
       </svg>
       <div class="br-sweep"><i></i></div>
     </div>
@@ -358,12 +266,11 @@
          and runs this exact source, so it is the tested artefact. */
       (function () {
         var THRESHOLD_MS = 400; // below this, a boot is fast enough to show nothing
-        var FONT_WAIT_MS = 250; // the longest the first frame waits for the brand face
         var FADE_OUT_MS = 260;
         // Dispatched on `window` once, when the splash is no longer on screen. The app reads it
         // (`components/privacy/firstRunNoticeHandoff.ts` keeps the same spelling and
         // boot-splash.test.ts pins the two together) so a dialog never opens under, or through,
-        // the fading wordmark (vision FR-R5-1).
+        // the fading mark (vision FR-R5-1).
         var GONE_EVENT = 'br-boot-splash-gone';
 
         var el = document.getElementById('br-boot');
@@ -376,7 +283,7 @@
         var gone = false;
 
         // The splash appears at REST (spec principle 9, vision FR-R1-7): the
-        // wordmark is drawn whole in the first frame, so there is nothing to
+        // mark is drawn whole in the first frame, so there is nothing to
         // animate from script. The one moving part, the sweep, is a CSS
         // animation that starts when `hidden` comes off and stops with
         // `prefers-reduced-motion`; it dies with the element, so teardown has
@@ -386,36 +293,6 @@
           shown = true;
           showTimer = null;
           el.hidden = false;
-        }
-
-        // Inter is `font-display: block` and is not requested until something
-        // paints with it, so a splash that came off `hidden` at once drew the
-        // bars of the lockup first and its letters a frame or more later
-        // (measured in Chromium: the face reads `unloaded` at the moment the
-        // splash is shown and `loaded` 10 to 20 ms after). Load it first, so
-        // the first frame is the whole logo. A face that is slow or missing
-        // never holds the splash past FONT_WAIT_MS, and no `document.fonts`
-        // (jsdom) shows it at once.
-        function showWhenFontReady() {
-          showTimer = null;
-          var fonts = document.fonts;
-          if (finished || !fonts || typeof fonts.load !== 'function') {
-            show();
-            return;
-          }
-          var released = false;
-          function release() {
-            if (released) return;
-            released = true;
-            show();
-          }
-          try {
-            fonts.load('600 100px Inter', 'BioRouter').then(release, release);
-          } catch (e) {
-            release();
-            return;
-          }
-          setTimeout(release, FONT_WAIT_MS);
         }
 
         function teardown() {
@@ -451,7 +328,7 @@
           el.addEventListener('transitionend', teardown, { once: true });
         }
 
-        showTimer = setTimeout(showWhenFontReady, THRESHOLD_MS);
+        showTimer = setTimeout(show, THRESHOLD_MS);
 
         window.__brBootSplash = {
           dismiss: dismiss,

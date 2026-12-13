@@ -42,6 +42,13 @@ describe('compact chat summary', () => {
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   });
 
+  it('keeps mixed model names proportional and marks measured counts as numbers', () => {
+    render(<ChatSummary {...props} chatModel="Qwen3.8" />);
+    openDetails();
+    expect(screen.getByText('Qwen3.8')).not.toHaveAttribute('data-numeric');
+    expect(screen.getByText('6')).toHaveAttribute('data-numeric', 'true');
+  });
+
   it('draws the statistics as label and value rows, and hides absent progress', () => {
     render(<ChatSummary {...props} />);
     openDetails();
@@ -74,8 +81,8 @@ describe('compact chat summary', () => {
     render(<ChatSummary {...props} codeDelta={{ added: 120, removed: 8 }} />);
     openDetails();
     expect(screen.getByText(summaryCopy.codeDelta(120, 8))).toHaveClass('sr-only');
-    expect(screen.getByText('−8')).toHaveClass('text-text-danger');
-    expect(screen.getByText('+120')).toHaveClass('text-text-success');
+    expect(screen.getByText('−8')).toHaveClass('text-text-default');
+    expect(screen.getByText('+120')).toHaveClass('text-text-default');
   });
 
   it('mutes a count that is not a change, so a chat that touched no code shows no red', () => {
@@ -85,7 +92,7 @@ describe('compact chat summary', () => {
     expect(screen.getByText('−0')).toHaveClass('text-text-muted');
     rerender(<ChatSummary {...props} codeDelta={{ added: 0, removed: 4 }} />);
     expect(screen.getByText('+0')).toHaveClass('text-text-muted');
-    expect(screen.getByText('−4')).toHaveClass('text-text-danger');
+    expect(screen.getByText('−4')).toHaveClass('text-text-default');
   });
 
   it('leaves a figure it does not know yet empty, in a row that keeps its place (V2-R5-5, V2-R5-6)', () => {
@@ -293,6 +300,10 @@ describe('compact chat summary', () => {
       'pending',
       'in_progress',
     ]);
+    for (const row of rows()) {
+      expect(row.querySelector('[aria-hidden="true"] > .br-summary__square')).toBeInTheDocument();
+      expect(within(row).queryByRole('checkbox')).toBeNull();
+    }
     expect(rows().some((row) => row.hasAttribute('data-derived'))).toBe(false);
   });
 

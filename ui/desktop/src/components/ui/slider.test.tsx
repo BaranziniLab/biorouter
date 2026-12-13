@@ -461,7 +461,7 @@ describe('Slider', () => {
       );
       const sliderBlock = MAIN_CSS.slice(
         MAIN_CSS.indexOf('\n.br-slider {'),
-        MAIN_CSS.indexOf('/* Switch (`ui/switch.tsx`)')
+        MAIN_CSS.indexOf('\n.br-switch {')
       );
       const transitions = [...sliderBlock.matchAll(/transition:\s*([^;]+);/g)].map((m) => m[1]);
       for (const value of transitions) {

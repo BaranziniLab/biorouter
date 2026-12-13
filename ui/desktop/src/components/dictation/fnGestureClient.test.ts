@@ -21,7 +21,8 @@ const session = vi.hoisted(() => ({
 vi.mock('./dictationSession', () => ({
   getDictationSnapshot: () => session.snapshot,
   activeDictationToken: () => session.token,
-  pendingDictationKey: (token = session.token) => token === session.token ? session.pendingKey : null,
+  pendingDictationKey: (token = session.token) =>
+    token === session.token ? session.pendingKey : null,
   isDictationInserting: () => false,
   noteDictationEdit: vi.fn(),
   canStartDictationQuietly: () => session.quiet,

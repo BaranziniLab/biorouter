@@ -32,7 +32,7 @@ import { forgetJoinClaim, readJoinClaim, updateJoinClaim, useJoinClaim } from '.
 import { readJoinContext, updateJoinContext, useJoinContext } from './joinContext';
 import { firstName, invitationExpiry, membershipEnded, sshUsername } from './joinText';
 import { LegacyJoinForm, useTokenJoin } from './LegacyJoinForm';
-import { SetupCard, SetupScreen, Spinner } from './parts';
+import { SetupCard, SetupScreen, SetupMark } from './parts';
 
 /** How often the join screen asks where this computer's join stands, while it is visible. */
 export const JOIN_POLL_INTERVAL_MS = 5000;
@@ -483,7 +483,7 @@ export function JoinStatusCard() {
   } else if (state.kind === 'checking') {
     card = (
       <SetupCard key="checking" title={joinStateCopy.checking}>
-        <Spinner />
+        <SetupMark />
       </SetupCard>
     );
   } else if (status?.status === 'invited' || status?.status === 'code_mismatch') {
@@ -557,7 +557,7 @@ export function JoinStatusCard() {
             {claim.error}
           </Note>
         ) : (
-          <Spinner />
+          <SetupMark />
         )}
       </SetupCard>
     );
@@ -578,7 +578,7 @@ export function JoinStatusCard() {
             {claim.error}
           </Note>
         ) : (
-          <Spinner />
+          <SetupMark />
         )}
       </SetupCard>
     ) : (

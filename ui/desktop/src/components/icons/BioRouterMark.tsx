@@ -1,213 +1,62 @@
-import { useEffect, useLayoutEffect, useRef, useState, type SVGProps } from 'react';
+import type { SVGProps } from 'react';
 import { useResolvedTheme, useThemeFamily } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES } from '../../styles/themes.generated';
 
-/**
- * The BioRouter square MARK — the "BR" monogram, for the spots too small for the
- * full wordmark (a collapsed sidebar, a message avatar, a loader).
- *
- * Same brand as the app icon (logo-icon-studio.html, D-38): a heavy navy "B",
- * a smaller coral "R", over a split navy/coral underline, centered as one body
- * (letters + underline). Navy becomes UCSF teal on a dark surface. `plate` adds
- * the cream rounded square (the app-icon look); without it the mark is
- * transparent and drops onto whatever surface it sits on.
- *
- * Geometry is measured at runtime (getBBox), like the wordmark, so it stays
- * correct in any font and re-centers once webfonts settle.
- */
-
-/**
- * The mark's inks are PER FAMILY, read from the generated theme data — the same
- * source the pre-React boot splash paints from. They used to be fixed module
- * constants, which is why Roche Limit flashed an orange mark on the splash and
- * then hydrated a Parchment coral/navy one: the splash was family-aware and the
- * component was not.
- *
- * `dark` swaps the primary ink for the family's own dark-mode value (Parchment
- * and Alma Mater lift to a teal; Roche lifts to its light ink), which is what
- * the splash's `--br-navy` does too.
- */
-/**
- * The plate is deliberately NOT themed. `plate` renders the OS app-icon variant
- * — fixed brand artwork that should not shift with whatever palette the app is
- * wearing — and it is not used anywhere in-app (only the icon-generation path).
- * The letters stay navy on it for the same reason: on a cream plate they sit on
- * a light ground regardless of the app's mode.
- */
-const PLATE = '#faf8f3';
-
-const WEIGHT = 800;
-const R_RATIO = 0.74; // "R" cap height relative to "B"
-const TRACK = 0.03; // gap between the letters, in em of the B size
-const GAP_K = 0.02; // letters -> underline, fraction of cap height
-const THICK_K = 0.15; // underline thickness, fraction of cap height
-const WORK_SIZE = 100;
-
-import { BRAND_SANS as SANS } from './brandFont';
-
-type Geo = {
-  vb: string;
-  rx: number; // R x position
-  sR: number; // R font-size
-  barLeft: number;
-  splitX: number;
-  barRight: number;
-  ulTop: number;
-  thick: number;
-};
-
-interface BioRouterMarkProps extends Omit<SVGProps<SVGSVGElement>, 'ref' | 'title'> {
-  dark?: boolean;
-  plate?: boolean;
-  title?: string;
+interface BioRouterMarkProps extends Omit<SVGProps<SVGSVGElement>, 'ref'> {
+  variant?: 'rail' | 'compact';
 }
 
-export function BioRouterMark({
-  className,
-  style,
-  dark: darkProp,
-  plate = false,
-  // The accessible name mirrors the wordmark this monogram stands in for, whose
-  // glyphs read "BioRouter". Lowercasing this alone would give one control two
-  // names, and recasing the glyphs is a brand call. Left as-is by BR-TEXT-2 (#83).
-  title = 'BioRouter',
-  ...rest
-}: BioRouterMarkProps) {
-  const bRef = useRef<SVGTextElement>(null);
-  const rRef = useRef<SVGTextElement>(null);
-  const [geo, setGeo] = useState<Geo | null>(null);
-  const resolved = useResolvedTheme();
+/**
+ * B1 b32 master. Sora 720 / 800 outlines © The Sora Project Authors (SIL OFL 1.1).
+ * The rail keeps the master's clear space. Setup and the inline boot SVG use its ink box.
+ */
+export function BioRouterMark({ variant = 'rail', ...props }: BioRouterMarkProps) {
   const family = useThemeFamily();
-  const marks = GENERATED_THEMES[family] ?? GENERATED_THEMES.parchment;
-  const dark = darkProp ?? resolved === 'dark';
-  // Teal only replaces navy when the mark drops onto a dark surface. On the
-  // cream `plate` the letters always sit on a light ground, so they stay navy
-  // regardless of the app theme.
-  const navy = dark && !plate ? marks.dark.mark.navy : marks.light.mark.navy;
-
-  const measure = () => {
-    const b = bRef.current;
-    const r = rRef.current;
-    // jsdom has no getBBox (see BioRouterWordmark) — stay unmeasured under tests.
-    if (!b || !r || typeof b.getBBox !== 'function' || typeof r.getBBox !== 'function') return;
-    const bb = b.getBBox();
-    if (bb.width === 0 || bb.height === 0) return;
-    const rb = r.getBBox();
-
-    const left = Math.min(bb.x, rb.x);
-    const right = Math.max(bb.x + bb.width, rb.x + rb.width);
-    const lettersBottom = Math.max(bb.y + bb.height, rb.y + rb.height);
-    const top = Math.min(bb.y, rb.y);
-    const cap = bb.height;
-
-    const gap = cap * GAP_K;
-    const thick = cap * THICK_K;
-    const ulTop = lettersBottom + gap;
-    const ulBottom = ulTop + thick;
-    const splitX = bb.x + bb.width + (WORK_SIZE * TRACK) / 2;
-
-    const unionTop = top;
-    const unionBottom = ulBottom;
-    const unionW = right - left;
-    const unionH = unionBottom - unionTop;
-    // Square viewBox centered on the union, with even breathing room. On the
-    // plate the union fills 60% of the icon (studio-approved), so side = union /
-    // 0.60 ≈ ×1.667; the transparent mark sits a touch tighter.
-    const side = Math.max(unionW, unionH) * (plate ? 1.667 : 1.2);
-    const cx = (left + right) / 2;
-    const cy = (unionTop + unionBottom) / 2;
-    const next: Geo = {
-      vb: `${(cx - side / 2).toFixed(2)} ${(cy - side / 2).toFixed(2)} ${side.toFixed(2)} ${side.toFixed(2)}`,
-      rx: bb.x + bb.width + WORK_SIZE * TRACK,
-      sR: WORK_SIZE * R_RATIO,
-      barLeft: left,
-      splitX,
-      barRight: right,
-      ulTop,
-      thick,
-    };
-    // Bail if unchanged, so the every-render measure() can't loop (see wordmark).
-    setGeo((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-  };
-
-  const measureRef = useRef(measure);
-  measureRef.current = measure;
-
-  // Measure on mount and when `plate` changes (it affects the viewBox padding),
-  // plus once webfonts settle — never every render (see BioRouterWordmark: an
-  // unguarded per-render getBBox loops on sub-pixel jitter).
-  useLayoutEffect(() => {
-    measureRef.current();
-  }, [plate]);
-  useEffect(() => {
-    if (!document.fonts?.ready) return;
-    let alive = true;
-    document.fonts.ready.then(() => {
-      if (alive) measureRef.current();
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const side = geo ? parseFloat(geo.vb.split(' ')[2]) : WORK_SIZE * 1.2;
-  const plateX = geo ? parseFloat(geo.vb.split(' ')[0]) : 0;
-  const plateY = geo ? parseFloat(geo.vb.split(' ')[1]) : 0;
-
+  const mode = useResolvedTheme();
+  const palette = GENERATED_THEMES[family][mode].mark;
+  const navy = `var(--brl-b, ${palette.navy})`;
+  const coral = `var(--brl-r, ${palette.coral})`;
+  const compact = variant === 'compact';
   return (
     <svg
-      {...rest}
-      className={className}
-      style={style}
-      viewBox={geo ? geo.vb : `0 -${WORK_SIZE} ${WORK_SIZE * 1.2} ${WORK_SIZE * 1.2}`}
       role="img"
-      aria-label={title}
-      opacity={geo ? 1 : 0}
+      aria-label="Biorouter"
+      focusable="false"
+      viewBox={compact ? '5 6 22 20' : '-4 -4 40 40'}
+      width={compact ? 22 : 40}
+      height={compact ? 20 : 40}
+      {...props}
     >
-      <title>{title}</title>
-      {plate && geo && (
-        <rect x={plateX} y={plateY} width={side} height={side} rx={side * 0.225} fill={PLATE} />
-      )}
-      <text
-        ref={bRef}
-        x={0}
-        y={0}
-        fontFamily={SANS}
-        fontWeight={WEIGHT}
-        fontSize={WORK_SIZE}
+      <path
+        className="br-mark-ink"
         fill={navy}
-      >
-        B
-      </text>
-      <text
-        ref={rRef}
-        x={geo ? geo.rx : WORK_SIZE * 0.7}
-        y={0}
-        fontFamily={SANS}
-        fontWeight={WEIGHT}
-        fontSize={geo ? geo.sR : WORK_SIZE * R_RATIO}
-        fill={marks[dark && !plate ? 'dark' : 'light'].mark.coral}
-      >
-        R
-      </text>
-      {geo && (
-        <>
-          <rect
-            x={geo.barLeft}
-            y={geo.ulTop}
-            width={Math.max(0, geo.splitX - geo.barLeft)}
-            height={geo.thick}
-            fill={navy}
-          />
-          <rect
-            x={geo.splitX}
-            y={geo.ulTop}
-            width={Math.max(0, geo.barRight - geo.splitX)}
-            height={geo.thick}
-            fill={marks[dark && !plate ? 'dark' : 'light'].mark.coral}
-          />
-        </>
-      )}
+        transform="matrix(0.018888291 0 0 -0.018888291 3.4814 19.8942)"
+        d="M223.9993896484375 -5.5999755859375V125.1993408203125H393.59991455078125Q438.20013427734375 125.1993408203125 460.7002868652344 148.69949340820312Q483.200439453125 172.19964599609375 483.200439453125 215.39984130859375Q483.200439453125 258.800048828125 460.80029296875 281.7001953125Q438.400146484375 304.600341796875 393.59991455078125 304.600341796875H223.9993896484375V405.3997802734375H385.99981689453125Q461.5997314453125 405.3997802734375 521.0996398925781 387.1997985839844Q580.5995483398438 368.99981689453125 614.6994934082031 327.4998474121094Q648.7994384765625 285.9998779296875 648.7994384765625 216.39990234375V202.39990234375Q648.7994384765625 136.7999267578125 618.7994995117188 90.29995727539062Q588.799560546875 43.79998779296875 530.1996459960938 19.100006103515625Q471.5997314453125 -5.5999755859375 385.99981689453125 -5.5999755859375ZM80.400390625 -5.5999755859375V735.5999755859375H243.9993896484375V-5.5999755859375ZM223.9993896484375 330.6002197265625V431.399658203125H366.59991455078125Q411.8001708984375 431.399658203125 432.50030517578125 454.49981689453125Q453.200439453125 477.5999755859375 453.200439453125 517.6001586914062Q453.200439453125 558.600341796875 432.50030517578125 581.7005004882812Q411.8001708984375 604.8006591796875 366.59991455078125 604.8006591796875H223.9993896484375V735.5999755859375H356.7998046875Q483.19970703125 735.5999755859375 550.9995727539062 682.7000122070312Q618.7994384765625 629.800048828125 618.7994384765625 531.60009765625V516.8001098632812Q618.7994384765625 448.20013427734375 584.3995056152344 407.10015869140625Q549.9995727539062 366.00018310546875 490.899658203125 348.3002014160156Q431.79974365234375 330.6002197265625 356.7998046875 330.6002197265625Z"
+      />
+      <path
+        className="br-mark-ink"
+        fill={coral}
+        transform="matrix(0.013761468 0 0 -0.014945652 16.9817 20)"
+        d="M74 0V736H260V0ZM514 0 309 310H511L728 0ZM213 224V367H388Q421 367 445.0 380.0Q469 393 482.5 417.0Q496 441 496 473Q496 506 482.5 530.0Q469 554 445.0 567.0Q421 580 388 580H213V736H377Q472 736 541.0 707.5Q610 679 647.0 623.5Q684 568 684 486V470Q684 388 646.5 333.5Q609 279 540.5 251.5Q472 224 377 224Z"
+      />
+      <rect
+        className="br-mark-ink"
+        fill={navy}
+        x="5"
+        y="23"
+        width="12"
+        height="3"
+        shapeRendering="crispEdges"
+      />
+      <rect
+        className="br-mark-ink"
+        fill={coral}
+        x="17"
+        y="23"
+        width="10"
+        height="3"
+        shapeRendering="crispEdges"
+      />
     </svg>
   );
 }

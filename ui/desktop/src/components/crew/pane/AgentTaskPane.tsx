@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { CrewDictationButton } from '../../dictation/CrewDictationButton';
 import { DictationNotices } from '../../dictation/DictationButton';
 import { dictationContext, useDictationComposer } from '../../dictation/useDictationComposer';
-import { AlertTriangle, Info, LoaderCircle } from '../../icons/app-icons';
+import { AlertTriangle, Info } from '../../icons/app-icons';
 import { Button } from '../../ui/button';
 import { Checkbox } from '../../ui/Checkbox';
 import { Disclosure } from '../../ui/disclosure';
@@ -237,7 +237,7 @@ export interface AgentTaskPaneProps {
  *   a refusal does not reappear in the connection bar for a drawer that is gone (T-48).
  * - **Start my agent and allow posting here** is rendered unconditionally with a stable key, and
  *   its errors render in a fixed slot above it, so the node never remounts (C11). From the click
- *   until the pane closes it reads "Starting…" beside a spinner (Q2-67).
+ *   until the pane closes it reads "Starting…" (Q2-67).
  * - After `crew_start_outcome_unknown` the gate asks the person to inspect the previous task
  *   first. Start stays rendered and disabled (C12); **Start a new task** is enabled by the one
  *   checkbox and runs `form.reportValidity()` before a deliberate restart, which rotates the
@@ -689,7 +689,7 @@ export function AgentTaskPane({ onShowTask, className }: AgentTaskPaneProps) {
                   type="button"
                   variant="link"
                   className="h-auto p-0 text-supporting"
-                  onClick={() => navigate('/settings', { state: { section: 'models' } })}
+                  onClick={() => navigate('/models')}
                 >
                   {agentCopy.openSettings}
                 </Button>
@@ -897,14 +897,7 @@ export function AgentTaskPane({ onShowTask, className }: AgentTaskPaneProps) {
                 .join(' ') || undefined
             }
           >
-            {submitting ? (
-              <>
-                <LoaderCircle className="crew-agent-start-spinner" aria-hidden="true" />
-                {agentCopy.starting}
-              </>
-            ) : (
-              agentCopy.start
-            )}
+            {submitting ? agentCopy.starting : agentCopy.start}
           </Button>
         </div>
       </div>

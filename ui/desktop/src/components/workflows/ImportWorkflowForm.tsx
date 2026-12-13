@@ -4,9 +4,7 @@ import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
 import { ModalShell } from '../ModalShell';
 import { toastSuccess } from '../../toasts';
-import { saveWorkflow } from '../../workflow/workflow_management';
-import { parseWorkflow } from '../../api';
-import type { Workflow } from '../../workflow';
+import { parseWorkflowFromFile, saveWorkflow } from '../../workflow/workflow_management';
 import { workflowsCopy } from './copy';
 import './workflows.css';
 
@@ -16,22 +14,6 @@ interface ImportWorkflowFormProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
-}
-
-async function parseWorkflowFromFile(fileContent: string): Promise<Workflow> {
-  try {
-    const response = await parseWorkflow({
-      body: { content: fileContent },
-      throwOnError: true,
-    });
-    return response.data.workflow;
-  } catch (error) {
-    const msg =
-      typeof error === 'object' && error !== null && 'message' in error
-        ? (error as { message: string }).message
-        : 'Unknown error';
-    throw new Error(msg);
-  }
 }
 
 export default function ImportWorkflowForm({
@@ -59,18 +41,17 @@ export default function ImportWorkflowForm({
     if (!isSubmitting) fileInputRef.current?.click();
   };
 
-  const processContent = useCallback(
-    async (content: string, filename: string) => {
-      const isYaml = /\.(ya?ml)$/i.test(filename);
-      const isJson = /\.json$/i.test(filename);
-      if (!isYaml && !isJson) {
+  const processFile = useCallback(
+    async (file: File) => {
+      if (isSubmitting) return;
+      if (!/\.(ya?ml|json)$/i.test(file.name)) {
         setError(copy.wrongType);
         return;
       }
       setError('');
       setIsSubmitting(true);
       try {
-        const workflow = await parseWorkflowFromFile(content);
+        const workflow = await parseWorkflowFromFile(await file.text());
         await saveWorkflow(workflow, null);
         reset();
         onClose();
@@ -81,15 +62,7 @@ export default function ImportWorkflowForm({
         setIsSubmitting(false);
       }
     },
-    [onClose, onSuccess]
-  );
-
-  const processFile = useCallback(
-    async (file: File) => {
-      const content = await file.text();
-      await processContent(content, file.name);
-    },
-    [processContent]
+    [isSubmitting, onClose, onSuccess]
   );
 
   const handleDrop = useCallback(

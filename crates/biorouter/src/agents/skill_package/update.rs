@@ -566,7 +566,26 @@ pub async fn check_now(
     wait: Option<Duration>,
     sessions: Option<&crate::session::SessionManager>,
 ) -> Result<RunReport> {
-    check_with(env, load, mode, wait, sessions, None).await
+    check_with(env, load, Check::All(mode), wait, sessions, None).await
+}
+
+/// A person's request for ordinary updates by install id. Like a full check,
+/// it waits for leases and never grants permission to replace local edits.
+pub async fn check_selected_now(
+    env: &UpdateEnv,
+    load: &DeclarationsLoad,
+    ids: &[String],
+    sessions: Option<&crate::session::SessionManager>,
+) -> Result<RunReport> {
+    check_with(
+        env,
+        load,
+        Check::Selected(ids),
+        Some(Duration::from_secs(30)),
+        sessions,
+        None,
+    )
+    .await
 }
 
 /// A run nobody asked for ([`RunMode::SCHEDULED`]), which looks at `turns`
@@ -579,13 +598,26 @@ pub async fn check_between_turns(
     sessions: Option<&crate::session::SessionManager>,
     turns: &Turns,
 ) -> Result<RunReport> {
-    check_with(env, load, RunMode::SCHEDULED, wait, sessions, Some(turns)).await
+    check_with(
+        env,
+        load,
+        Check::All(RunMode::SCHEDULED),
+        wait,
+        sessions,
+        Some(turns),
+    )
+    .await
+}
+
+enum Check<'a> {
+    All(RunMode),
+    Selected(&'a [String]),
 }
 
 async fn check_with(
     env: &UpdateEnv,
     load: &DeclarationsLoad,
-    mode: RunMode,
+    check: Check<'_>,
     wait: Option<Duration>,
     sessions: Option<&crate::session::SessionManager>,
     turns: Option<&Turns>,
@@ -599,7 +631,7 @@ async fn check_with(
         sessions,
         turns: turns.cloned(),
     };
-    let report = engine.run(load, mode).await?;
+    let report = engine.check(load, check).await?;
     announce(&report);
     Ok(report)
 }
@@ -929,6 +961,8 @@ struct RunCtx<'d> {
     /// person's "Check now" ([`RunMode::PERSON`]) waits for leases and holds
     /// edited copies exactly as a scheduled run does.
     approved: bool,
+    /// A selected check cannot create a replacement or a new sibling install.
+    selected_only: bool,
     downloads: usize,
     /// The last release downloaded, by registry id: components of one bundle
     /// share one download, and only one archive is held at a time.
@@ -995,13 +1029,43 @@ impl Engine<'_> {
     /// [`RunMode::SCHEDULED`], or [`RunMode::DISPLAY`] while deferring for a
     /// turn in progress.
     pub async fn run(&self, load: &DeclarationsLoad, mode: RunMode) -> Result<RunReport> {
+        self.check(load, Check::All(mode)).await
+    }
+
+    async fn check(&self, load: &DeclarationsLoad, check: Check<'_>) -> Result<RunReport> {
         let live = load.is_live_within(LIVE_WITHIN);
         let previous = read_state(&self.env);
+        // Re-read eligibility under the run lock. The page may have been open
+        // since another run held an edit or the person stopped an update.
+        let (mode, selected) = match check {
+            Check::All(mode) => (mode, None),
+            Check::Selected([]) => bail!("Select at least one skill to update."),
+            Check::Selected(ids) => {
+                let ids = ids
+                    .iter()
+                    .filter_map(|id| {
+                        let item = previous.items.get(id)?.item.as_ref()?;
+                        if !item.managed
+                            || item.updates != Some(UpdatesMode::Auto)
+                            || !matches!(
+                                item.state,
+                                UpdateState::UpdateListed | UpdateState::Failed
+                            )
+                        {
+                            return None;
+                        }
+                        Some((id.clone(), (item.registry_id.clone()?, item.shape?)))
+                    })
+                    .collect();
+                (RunMode::PERSON, Some(ids))
+            }
+        };
         let mut ctx = RunCtx {
             decl: &load.declarations,
             live,
             mode,
             approved: false,
+            selected_only: selected.is_some(),
             downloads: 0,
             cached: None,
             report: RunReport {
@@ -1018,7 +1082,7 @@ impl Engine<'_> {
 
         let root = self.env.root.clone();
         let published: BTreeSet<String> = load.declarations.skills.keys().cloned().collect();
-        let found = blocking(move || survey(&root, &published)).await?;
+        let found = blocking(move || survey(&root, &published, selected.as_ref())).await?;
         // Components of one bundle share one download, so they are visited
         // together, after the whole releases.
         let mut components: BTreeMap<String, Vec<(String, Receipt, FolderState)>> = BTreeMap::new();
@@ -1044,8 +1108,9 @@ impl Engine<'_> {
             self.component_group(&mut ctx, &registry_id, members).await;
         }
 
-        let report = self.finish(ctx, Some(source_name(load)))?;
-        Ok(report)
+        // Only a full survey can prune unseen rows or advance the cadence.
+        let source = (!ctx.selected_only).then(|| source_name(load));
+        self.finish(ctx, source)
     }
 
     fn finish(&self, ctx: RunCtx<'_>, source: Option<&str>) -> Result<RunReport> {
@@ -1610,7 +1675,7 @@ impl Engine<'_> {
             let Some(replacement) = release.replacement.clone() else {
                 return;
             };
-            if !(ctx.live && ctx.mode.apply) {
+            if ctx.selected_only || !ctx.live || !ctx.mode.apply {
                 // A copy the person changed is held as a run that acts would
                 // hold it, and nothing is changed.
                 let dir = self.env.root.join(id);
@@ -2501,6 +2566,23 @@ impl Engine<'_> {
         // for a turn after one would never add the rest. Once all are in, each
         // lists the whole release too, so one the person removes stays removed.
         if all_mode && effective_status(&release) == SkillReleaseStatus::Active {
+            // Marking new siblings as known without installing them would
+            // prevent the next full run from honoring the person's All choice.
+            if ctx.selected_only && release_components.iter().any(|name| !known.contains(name)) {
+                for (_, receipt, state, mut item) in due {
+                    if receipt.archive_sha256.is_none()
+                        || !state.scan.edits(&receipt.files).is_empty()
+                    {
+                        self.held_changed(ctx, item, &release, PersonAction::Update);
+                    } else {
+                        item.state = UpdateState::UpdateListed;
+                        item.reason =
+                            Some("Check for updates to include new bundle members.".to_owned());
+                        self.record(ctx, item);
+                    }
+                }
+                return;
+            }
             for name in &release_components {
                 if known.contains(name) {
                     continue;
@@ -2721,6 +2803,12 @@ impl Engine<'_> {
             Some(PlanStub::MovedTo(target)) if !already_stub => {
                 if edited && !ctx.approved {
                     self.held_changed(ctx, item, release, PersonAction::Switch);
+                    return;
+                }
+                if ctx.selected_only {
+                    item.state = UpdateState::Superseded;
+                    item.reason = Some("Check for updates to install the replacement.".to_owned());
+                    self.record(ctx, item);
                     return;
                 }
                 let backup = if edited {
@@ -3091,6 +3179,7 @@ impl Engine<'_> {
             live: true,
             mode: RunMode::PERSON,
             approved: true,
+            selected_only: false,
             downloads: 0,
             cached: None,
             report: RunReport {
@@ -3576,7 +3665,11 @@ fn component_plan(
 /// symbolic links), not dot folders, not shipped names. A folder without a
 /// receipt is read only when its name is a skill BAAM publishes (`published`):
 /// any other one is a person's own, and its files are never opened.
-fn survey(root: &Path, published: &BTreeSet<String>) -> Vec<(String, Found)> {
+fn survey(
+    root: &Path,
+    published: &BTreeSet<String>,
+    selected: Option<&BTreeMap<String, (String, ReceiptShape)>>,
+) -> Vec<(String, Found)> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -3587,7 +3680,21 @@ fn survey(root: &Path, published: &BTreeSet<String>) -> Vec<(String, Found)> {
             if name.starts_with('.') || is_shipped_entry_name(&name) {
                 return None;
             }
-            let found = inspect_where(&entry.path(), published.contains(&name))?;
+            // Match an actual directory entry, never a path supplied by a caller.
+            // A reinstall or missing receipt must not turn this into an adoption.
+            let found = if let Some(selected) = selected {
+                let (registry_id, shape) = selected.get(&name)?;
+                let found = inspect_where(&entry.path(), false)?;
+                let Found::Receipt(receipt, _) = &found else {
+                    return None;
+                };
+                if &receipt.registry_id != registry_id || receipt.shape != *shape {
+                    return None;
+                }
+                found
+            } else {
+                inspect_where(&entry.path(), published.contains(&name))?
+            };
             Some((name, found))
         })
         .collect();

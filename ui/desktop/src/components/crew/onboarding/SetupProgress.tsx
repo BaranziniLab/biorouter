@@ -11,7 +11,7 @@ import { SignInDialog } from '../auth/SignInDialog';
 import { sanitizeDisplayText } from '../identity';
 import { hostCopy, setupCopy } from './copy';
 import { useMounted } from './fields';
-import { Spinner } from './parts';
+import { SetupMark } from './parts';
 import {
   HOST_KEY_CODES,
   SetupHostKeyHelp,
@@ -426,7 +426,7 @@ export function SetupProgress({
                 {state === 'done' ? (
                   <Check className="h-3 w-3" />
                 ) : state === 'current' && stage !== 'ready' ? (
-                  <Spinner />
+                  <SetupMark />
                 ) : null}
               </span>
               <span

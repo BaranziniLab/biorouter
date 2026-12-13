@@ -99,7 +99,7 @@
 .crew-settings-panel .crew-settings-row::after {
   content: '';
   position: absolute;
-  inset-inline: var(--radius-md);
+  inset-inline: 8px;
   bottom: -1px;
   height: 1px;
   border-top: 1px solid var(--border-subtle);

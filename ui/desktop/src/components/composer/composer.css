@@ -16,6 +16,7 @@
    the control tokens. On the chat composer's own class: Crew's card shares
    `.biorouter-composer-card` and does not transition. */
 .br-composer-card {
+  border-radius: var(--shape-block);
   transition:
     border-color var(--dur-fast) var(--ease-out),
     background-color var(--dur-fast) var(--ease-out),
@@ -53,7 +54,7 @@
 
 .br-queue-arrow {
   flex: none;
-  width: 14px;
+  width: var(--shape-icon);
   text-align: center;
   color: var(--text-muted);
 }
@@ -116,7 +117,7 @@
   position: relative;
   display: inline-flex;
   flex: none;
-  width: 14px;
+  width: var(--shape-icon);
   justify-content: center;
 }
 
@@ -201,8 +202,8 @@
 
 .br-composer-notice__icon {
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: var(--shape-icon);
+  height: var(--shape-icon);
 }
 
 /* ── What goes with the message, above the text ─────────────────────────── */
@@ -243,7 +244,7 @@
   height: 48px;
   overflow: hidden;
   border: 1px solid transparent;
-  border-radius: var(--radius-element);
+  border-radius: var(--shape-block);
   background: var(--background-fill);
 }
 
@@ -312,7 +313,7 @@
   width: 16px;
   height: 16px;
   margin-right: -2px;
-  border-radius: var(--radius-inner);
+  border-radius: var(--shape-inner);
   color: var(--text-muted);
   cursor: pointer;
   transition:
@@ -410,9 +411,8 @@
 
 /* ONE ROW: [+] [text …] [mic] [Send]. The controls keep to the LAST line: the
    text grows upward with what is typed and the buttons stay where the thumb and
-   the pointer left them. Each control sits in a 32px slot, centred, so the 28px
-   microphone and the 32px buttons share one centre line with a single line of
-   text. */
+   the pointer left them. All three controls share one centre line with
+   a single line of text. */
 .br-composer-row {
   display: flex;
   align-items: flex-end;
@@ -456,6 +456,12 @@
 
 .br-composer-plus[aria-expanded='true'] .br-composer-plus__glyph {
   rotate: 45deg;
+}
+
+.br-composer-send:disabled:not([aria-busy='true']) {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-muted);
 }
 
 /* Send, empty to written: as it turns accent the arrow settles in from a little
@@ -528,12 +534,9 @@
   width: var(--composer-popover-width);
 }
 
-/* Four segments that keep their whole words at that width. Each is its label
-   plus at least 4px a side, and the track's leftover room is shared out
-   equally, so the gaps between the four labels are equal and the whole track
-   answers a click. Equal columns would leave "Knowledge" (64px in the body face
-   at 13px) 59px. So the control runs in `fit` mode, which measures the chosen
-   segment for its thumb; the thumb and the spring are the primitive's. */
+/* Keep each label at its natural width, then divide the rest of the track
+   equally. Fixed side padding scales with Text size and squeezes Knowledge
+   at Large. The whole segment remains clickable and the thumb follows it. */
 .br-plus-popover .br-segmented {
   display: flex;
   inline-size: 100%;
@@ -541,7 +544,7 @@
 
 .br-plus-popover .br-segmented-item {
   flex: 1 1 auto;
-  padding-inline: 4px;
+  padding-inline: 0;
 }
 
 /* The Add list: the menu recipe's rows (32px, 13/18, a muted hint on the right)
@@ -593,16 +596,14 @@
   color: var(--text-muted);
 }
 
-/* The recording pill: 28px high like the round button, as wide as its bars
-   and timer. Authored widths win over the round button's `w-control-sm`
-   utility, which is layered. */
+/* Recording expands the square button just enough for the bars and timer. */
 .br-dictation-button[data-dictation-phase='recording'],
 .br-dictation-button[data-dictation-phase='transcribing'] {
   width: auto;
-  min-width: var(--control-sm, 28px);
-  height: var(--control-sm, 28px);
+  min-width: var(--control-md);
+  height: var(--control-md);
   padding: 0 8px;
-  border-radius: var(--radius-full);
+  border-radius: var(--shape-control);
   color: var(--text-accent);
   background-color: color-mix(in srgb, var(--accent-muted) 45%, transparent);
 }
@@ -627,7 +628,7 @@
   display: block;
   width: 2px;
   height: 14px;
-  border-radius: 1px;
+  border-radius: 0;
   background-color: currentColor;
   transform-origin: center;
   transform: scaleY(calc(0.2 + 0.8 * var(--br-dictation-level, 0) * var(--br-bar-weight, 1)));
@@ -701,7 +702,7 @@
   }
 }
 
-/* Installing: a progress ring around the glyph, both centred in the 28px button.
+/* Installing: a progress ring around the glyph, both centred in the 32px button.
    The ring is named by its own class, never by `svg`: the microphone inside is an
    `svg` too, and a descendant `svg` rule turned it a quarter and pinned it to the
    top left corner. The ring's size is authored here because the button's
@@ -713,8 +714,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--control-md);
+  height: var(--control-md);
 }
 
 .br-dictation-ring__svg {
@@ -822,22 +823,20 @@
   gap: 4px;
 }
 
-/* The dictionary choice: one line in the popover's own 12px, the box's square on the text
-   column (the 24px hit target insets its 16px square by 4px), the label 8px from the square,
-   and the InfoTip's glyph 4px after the words (its 24px target carries the rest of the gap),
-   never pushed to the far edge by a label that wrapped. */
+/* The 28px hit targets inset each 16px glyph by 6px. Align the box to the
+   text column and leave 8px between its visible edge and the words. */
 .br-dictation-setup__choice {
   display: flex;
   min-width: 0;
   align-items: center;
-  margin-inline-start: -4px;
+  margin-inline-start: -6px;
 }
 
 .br-dictation-setup__choice-label {
   display: inline-flex;
   min-width: 0;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   cursor: pointer;
   font-size: var(--text-supporting);
   line-height: var(--text-supporting--line-height);
@@ -891,7 +890,7 @@
    (`.br-picker-chip[aria-expanded='true']`, pickers.css). */
 .br-footline__model {
   display: flex;
-  min-width: 0;
+  min-width: var(--control-sm);
   flex: 0 1 auto;
 }
 
@@ -905,6 +904,18 @@
 
 .br-footline__model .br-picker-chip[data-kind='model'] {
   max-width: 240px;
+}
+
+/* Suppress only a duplicate mark, and only while the active tab's lock is
+   fully visible in this same pane. The model's accessible name retains its tier. */
+[data-preview-area='body']:has(
+    .br-tabstrip--inline
+      > .br-tab[data-active='true']
+      .br-chat-kind-icon[data-privacy='private'][data-lock-visible='true']
+  )
+  .br-footline__model
+  .br-picker-chip__badge[data-both-private='true'] {
+  display: none;
 }
 
 .br-footline__model .br-picker-chip__chevron {

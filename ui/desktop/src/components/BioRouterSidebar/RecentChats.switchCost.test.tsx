@@ -108,9 +108,7 @@ function list(view: SidebarChatView, onOpen = vi.fn()) {
         onLoadMore={vi.fn()}
         // A new closure on every render, as the sidebar passes it.
         onOpen={(...args) => onOpen(...args)}
-        onViewAll={vi.fn()}
         view={view}
-        onViewChange={vi.fn()}
         homeDir="/Users/x"
       />
     </SidebarProvider>

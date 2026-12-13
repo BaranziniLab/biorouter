@@ -113,7 +113,7 @@ The automatic path never touches an edited skill. It becomes `changedLocally`, t
 
 A run that cannot act (`biorouter skill update --check`, a check deferred while a chat's turn runs, or one without a live copy) says the same about a changed copy, and changes nothing: it records `changedLocally` and leaves the history line and the notice to the run that holds the copy.
 
-⚠ **Asking for a check is not approving an overwrite.** A person's **Check for updates** (the Skills page, the desktop menu, `biorouter skill update`, resuming a skill) runs as `RunMode::PERSON`, which only waits for leases instead of skipping them. It holds an edited copy exactly as the schedule does, superseded or not, with a receipt or without one. Only an approval of the item itself replaces a copy that may hold the person's edits: **Update** or **Switch** in the row, a yes to `biorouter skill update`'s question (or `--yes`), and `POST /skills/updates/apply`, all of which reach `Engine::apply_waiting` (`RunCtx::approved`).
+**Checking for updates never authorizes replacement of an edited copy.** A global check from a person waits for leases and can apply clean changes. The ordinary Update and Update all controls check selected folders under the same edit protection. Even if the user edits a file after the page loads, the check must preserve that edit. Only a separate approval can replace it. On the **Edited copy** item, **Update** or **Switch** grants approval for that item. In the CLI a yes to the question or `--yes` grants approval. The HTTP approval path is `POST /skills/updates/apply`, which reaches `Engine::apply_waiting`.
 
 ## Skills installed before receipts
 
@@ -153,8 +153,8 @@ If the stub cannot be written after step 4 (another process holds the folder's l
 
 Every state reaches every surface. None shows a success toast.
 
-- **The Skills page** (`components/skills/SkillsView.tsx`, `SkillItem.tsx`, `SkillUpdateControls.tsx`). A BAAM item shows its version in quiet text and an InfoTip holding its state's one line and the latest history line. A waiting item shows one line, its action (**Update** or **Switch**) and **Keep my version**, and the page shows one strip, "2 skills need you.", whose **Review** narrows the list to them. The row menu holds **Check for updates**, **Stop** or **Resume automatic updates**, **Restore previous version** (each backup, newest first) with **Delete saved copies**, and, for an unmanaged folder named like a BAAM id, **Replace with the BAAM version**. A `notTracked` row shows only its InfoTip and Replace. The page's `⋯` menu holds **Check for skill updates** and **Update history**. The served page renders the same components against the same routes.
-- **BAAM Browse skills** (`components/baam/BrowseSkillsModal.tsx`) matches installed rows by the registry id the catalog reports (`CatalogSkill.baam`, `CatalogBundle.baam`), falling back to names for folders without a receipt, and shows **Update** on a row whose update waits.
+- **The Skills page** (`components/skills/SkillsView.tsx`, `SkillUpdateControls.tsx` and `components/library/`) shows installed items under **Yours**. Expand **Local** or search for an item. Open its details for version and state. **Update** on an ordinary row and **Update all** with a count request only eligible automatic updates. An edited copy requires a separate decision. Choose **Review**, then open the item to see what will happen to your edits. **Keep my version** stops automatic updates for that item. Use the row menu to stop or resume updates, restore a backup or delete saved copies where available.
+- **More skill actions** contains **Check for skill updates** for a global check and **Update history** for the machine's history. The served page uses the same daemon routes. The embedded **Marketplace** identifies installed packages by their catalog records.
 - **Notices, said once per surface.** `ExtensionUpdateReporter.tsx` claims this surface's notices (`desktop`, or `served` from a served page) through `POST /skills/updates/notices/claim` with the person's proof, on mount and whenever a catalog change carries an `updateAvailable` or `updateFailed` skill row, and shows only what comes back: a warning with **Review** for an edited skill, an error with **Debug with Biorouter** naming `biorouter skill update <id>` for a failure. The daemon records claims per surface in `<state>/skill-updates/state.json`, so a notice is shown at most once on the desktop, once in served browsers and once in the terminal. A caller with only the secret cannot claim, so it cannot use a notice up.
 - **Command line.** `biorouter skill update [ids...]` checks, applies clean updates at once, then asks per waiting item, defaulting to no. `--check` reports only and exits non-zero when an update failed; `--yes` answers yes; `--stop`, `--resume`, `--restore [--backup <name>]`, `--delete-backups <id> [--backup <name>]` and `--history [id]` mirror the Skills page. `biorouter skill list` shows each BAAM version and state; `--backups` lists backups. An interactive `biorouter session` prints at most one dim line before the first prompt about what the terminal has not been told.
 - **Agent.** `checkSkillUpdates` (read only) lists each skill's state and latest history line; `refresh: true` reads BAAM's listing again without applying anything. `updateSkills` (approval with proof of a person) takes `action` `update`, `switch`, `stop`, `resume` or `restore`, `ids`, and `includeChangedLocally`, which must be set to overwrite a person's changes. `removeSkillPackage`'s card and result say how many saved copies of the person's edits outlive the skill. On `biorouter serve` the roster withholds `updateSkills` with the other proof-backed skill mutations (SD-8).
@@ -168,9 +168,10 @@ All under the daemon secret, in `crates/biorouter-server/src/routes/skills.rs`, 
 | `GET /skills/updates` | Each tracked skill's last state, backups and latest history line. No network. | none |
 | `GET /skills/updates/history` | The history, newest first, optionally for one skill. | none |
 | `POST /skills/updates/check` | Check now and apply clean updates and switches. Without a person, applying defers while a turn runs. | a person only to skip the deferral |
+| `POST /skills/updates/check-selected` | Check ordinary automatic updates for a nonempty set of install folder IDs. Never approves replacement of edits. | a person |
 | `GET /skills/updates/notices` | Notices not yet shown on a surface, without marking them. | none |
 | `POST /skills/updates/notices/claim` | Notices not yet shown on `desktop` or `served`, marked shown there. | a person |
-| `POST /skills/updates/apply` | Apply named waiting items, keeping backups. | a person |
+| `POST /skills/updates/apply` | Approve waiting items and keep backups. An empty list means **all waiting items**. | a person |
 | `POST /skills/updates/settings` | Stop or resume one skill's automatic updates, or keep a person's copy. | a person |
 | `POST /skills/updates/restore` | Restore a backup (the newest by default) with updates off. | a person |
 | `POST /skills/updates/backups/delete` | Delete one saved copy, or all of a skill's, installed or removed. | a person |
@@ -180,11 +181,21 @@ All under the daemon secret, in `crates/biorouter-server/src/routes/skills.rs`, 
 
 A check, an approval, a stop or resume, a restore and a deletion of saved copies each run as a task of its own that the request waits for (`to_the_end` in `routes/skills.rs`), so a window closed in the middle of a run leaves the run to finish and write its history and rows.
 
+### Checking selected folders
+
+Send `{"ids":["folder-name"]}` to `POST /skills/updates/check-selected`. Use the install ID from the overview. A bundle is one folder. The daemon checks the person's proof, rejects an empty list and deduplicates IDs. Never retry against `/check` or `/apply` when this endpoint is unavailable. A legacy global check could ignore the body and a call to Apply could approve a local edit.
+
+Under the machine lock, the engine limits work to managed folders still set to automatic updates with state `updateListed` or `failed`. It verifies the receipt's registry identity and shape. It checks edits and intervening stop or keep decisions again under the installation lease. Untracked, edited, held and stopped copies remain untouched. Adoption, switches and changes requiring extra installations belong to the global flow. A stale selection can legitimately change nothing.
+
+The response contains the complete refreshed `overview` and a `report` scoped to this selection. Use `report.changed` for the actual changes. The check neither reuses a global report nor postpones the next scheduled check. Without live declarations it cannot install. The person gate applies even to a single retry. Handle invalid requests (400), refusal (403), unknown IDs (404) and a busy updater (409) without widening the selection.
+
 ## No off switch
 
 Extensions have no global switch, so skills have none. A person stops one skill's updates with **Stop automatic updates**.
 
 ## Tests
+
+For selected checks, cover empty and unknown IDs, missing proof, mixed eligible and held rows, duplicate IDs, a second eligible folder outside the selection, edited files and intervening stop or keep decisions. Confirm a selected run leaves the global schedule intact.
 
 - `cargo test -p biorouter --lib -- skill` covers the receipt, the lease, backups (on one file system and copied across two), adoption, edits, files tools make, switches, turns that start during a run, the claim, the history and the notices (`skill_package::update_tests`, `receipt_tests`, `baam_tests`, `tests`), with offline fetchers and negative controls. The switch tests that pin choices into a session store (`a_switch_carries_every_saved_choice_to_the_replacement`, `a_switch_that_stops_after_pinning_leaves_the_old_skill_working`) each run in a process of their own, against Biorouter's own skills root under a relocated path root, because the switch reads the process-wide catalog.
 - `cargo test -p biorouter-server --lib -- routes::skills skill_updates` covers the tokenless person gate, the registry id rule, the removal reply, the deferral and the schedule's timing.

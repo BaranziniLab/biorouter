@@ -1,5 +1,4 @@
 import type { ReactElement } from 'react';
-import { LoaderCircle } from '../../icons/app-icons';
 import { StatusDot } from '../../ui/status-dot';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
 import { useCrew } from '../state/CrewControllerContext';
@@ -32,7 +31,7 @@ export function statusHint(
  * Left, a `role="status"` region: the dot and the word the controller derived. When healthy the
  * word reads "Connected" and a visually hidden sentence carries the pinned **Connected · identity
  * verified**, so a screen reader hears the verified sentence once and never the short word too.
- * "Sign-in needed" is a button that opens Sign in; "Connecting…" carries the one spinner.
+ * "Sign-in needed" is a button that opens Sign in.
  *
  * Right, the privacy chip — which says nothing while nothing is verifying privacy (offline,
  * reconnecting, a join the host has not let in yet…), so the row never reads "Offline · Checking
@@ -90,12 +89,7 @@ export function StatusRow() {
   return (
     <div className="crew-sidebar-status" data-crew-status={status}>
       <div role="status" aria-label={sidebarCopy.statusLabel} className="crew-sidebar-status-word">
-        {presentation.spinner ? (
-          <LoaderCircle className="crew-sidebar-spinner" aria-hidden="true" />
-        ) : (
-          // Its own class for the forced-colours edge (Q4-52): the system paints the fill away.
-          <StatusDot tone={presentation.tone} className="crew-sidebar-status-dot" />
-        )}
+        <StatusDot tone={presentation.tone} className="crew-sidebar-status-dot" />
         {word}
       </div>
       <PrivacyChip />

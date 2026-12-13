@@ -6,7 +6,7 @@
  * tall they are, whether a long list scrolls inside the card, or whether a long name pushes the
  * card sideways. This file bundles the real `ChatSummaryRail` (with `ChatSummary` and
  * `SummarySubagents` inside it) with esbuild, mounts it in the rail's own grid at its narrowest,
- * a 240px column (a 228px card after the cell's 12px right padding), compiles `styles/main.css`
+ * a 280px column (a 255px card after the cell's padding and leading edge), compiles `styles/main.css`
  * with Tailwind over the classes the bundle uses, adds the summary's three stylesheets
  * unlayered as the app does, and measures.
  */
@@ -27,7 +27,7 @@ const SHEETS = ['chatSummary.css', 'summaryRail.css', 'summaryAgents.css']
   .map((name) => readFileSync(resolve(here, name), 'utf8'))
   .join('\n');
 
-const RAIL_WIDTH = 240;
+const RAIL_WIDTH = 280;
 const PANE_HEIGHT = 720;
 
 const ENTRY = `
@@ -113,7 +113,7 @@ function Page() {
       data-preview-split=""
       data-summary-rail=""
       id="split"
-      style={{ width: '1100px', height: '${PANE_HEIGHT}px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
+      style={{ width: '1366px', height: '${PANE_HEIGHT}px', ['--summary-rail-width']: '${RAIL_WIDTH}px' }}
     >
       <div data-preview-area="column">
         <div data-preview-area="body">
@@ -263,7 +263,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     tab: Page;
     measured: Measured;
   }> {
-    const tab = await browser!.newPage({ viewport: { width: 1100, height: PANE_HEIGHT } });
+    const tab = await browser!.newPage({ viewport: { width: 1366, height: PANE_HEIGHT } });
     tab.setDefaultTimeout(8000);
     await tab.setContent(
       `<!doctype html><html><head><style>${css}</style></head>` +
@@ -365,13 +365,13 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     return { tab, measured };
   }
 
-  it('lays 30 subagents out as 28px rows that scroll inside the card at 240px', async (ctx) => {
+  it('lays 30 subagents out as 28px rows that scroll inside the card at 280px', async (ctx) => {
     if (!browser) return ctx.skip();
     // Every row drawn (Show 25 more pressed), under the grid of 30 squares.
     const { tab, measured } = await mount({ agents: 30, expand: true });
     try {
-      // The narrowest real card: the 240px column less the cell's 12px right padding.
-      expect(measured.card.width).toBe(RAIL_WIDTH - 12);
+      // The narrowest real card: the 280px column less the cell's padding and leading edge.
+      expect(measured.card.width).toBe(RAIL_WIDTH - 25);
       expect(measured.dense.length).toBe(30);
       for (const height of measured.dense) expect(height).toBe(28);
       for (const height of measured.toggles) expect(height).toBe(28);
@@ -397,7 +397,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     try {
       expect(measured.dense).toEqual([]);
       expect(measured.comfortable).toHaveLength(3);
-      // An 18px name line over a 16px setup line, inside 5px of padding each side.
+      // A 20px name line over a 16px setup line, inside 4px of padding each side.
       for (const height of measured.comfortable) expect(height).toBe(44);
       expect(measured.body.scrollWidth).toBeLessThanOrEqual(measured.body.clientWidth);
       expect(measured.rightmost).toBeLessThanOrEqual(measured.card.right);
@@ -410,7 +410,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
     if (!browser) return ctx.skip();
     const { tab, measured } = await mount({ agents: 3 });
     try {
-      // An 18px name over one 16px line; no setup counts on the row (F-2).
+      // A 20px name over one 16px line; no setup counts on the row (F-2).
       for (const height of measured.comfortable) expect(height).toBe(44);
       expect(measured.counts).toEqual([]);
       expect(measured.lines).toHaveLength(3);
@@ -505,7 +505,7 @@ describe('the subagents in the summary card, in a real layout engine', () => {
       expect(phase.text).toBe('4 of 4');
       // The count never wraps, and the long title gives way on its one line, cut with an
       // ellipsis (vision review, 2026-11-12: a title on two lines pushed the count and the
-      // gate down): one 18px line inside the row's 5px padding.
+      // gate down): one 20px line inside the row's 4px padding.
       expect(phase.lines).toBe(1);
       expect(phase.height).toBe(28);
     } finally {

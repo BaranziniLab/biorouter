@@ -11,8 +11,8 @@ export const EXTENSIONS_COPY = {
   /** The band's InfoTip: what the page is for. The shortcut lives in the filter's tooltip. */
   info: 'Extensions add tools, prompts and resources. Enabled ones apply to every new chat.',
 
-  /** The band filter's name and the start of its tooltip ("Filter extensions · ⌘F"). */
-  filterLabel: 'Filter extensions',
+  /** The band filter's name and the start of its tooltip ("Search extensions and the marketplace · ⌘F"). */
+  filterLabel: 'Search extensions and the marketplace',
 
   /**
    * The band's one primary action and the three ways an extension arrives. Every band primary is
@@ -20,7 +20,7 @@ export const EXTENSIONS_COPY = {
    * <thing>" brings one in (Add extension, Add skill, Add terms).
    */
   add: 'Add extension',
-  browse: 'Browse marketplace',
+  browse: 'Browse the marketplace',
   fromFile: 'Install from file (.brxt)',
   custom: 'Custom extension…',
 

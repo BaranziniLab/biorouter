@@ -489,11 +489,17 @@ where
     Ok(saved)
 }
 
+/// Startup reads can create an empty config or recover a populated one from
+/// backup. Even a single saved preference belongs to the returning-user menu.
+pub(crate) fn needs_initial_setup(config: &Config) -> Result<bool, ConfigError> {
+    Ok(config.all_values()?.is_empty())
+}
+
 /// [`handle_configure`] over an explicit config, so the refusal can be pinned
 /// against a file a test owns rather than the process-global one.
 ///
 /// ⚠ **The terminal check is the first statement**, ahead of the
-/// `config.exists()` branch: both branches open with a cliclack prompt, and a
+/// setup check: both branches open with a cliclack prompt, and a
 /// command that is about to decline must not have read or written anything on
 /// the way there. Under a pipe this used to die inside the first prompt with
 /// cliclack's bare `Error: not connected`.
@@ -510,7 +516,7 @@ async fn configure(config: &Config, terminal: bool) -> anyhow::Result<()> {
         eprintln!("{warning}");
     }
 
-    if !config.exists() {
+    if needs_initial_setup(config)? {
         handle_first_time_setup(config).await
     } else {
         handle_existing_config().await
@@ -3491,7 +3497,7 @@ mod privacy_disclosure_tests {
 
 #[cfg(test)]
 mod needs_terminal_tests {
-    use super::{configure, CONFIGURE_NEEDS_A_TERMINAL};
+    use super::{configure, needs_initial_setup, CONFIGURE_NEEDS_A_TERMINAL};
     use crate::commands::needs_terminal::NeedsTerminal;
     use biorouter::config::Config;
     use std::ffi::OsString;
@@ -3503,6 +3509,37 @@ mod needs_terminal_tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn initial_setup_uses_settings_after_startup_reads_and_migration() {
+        for (contents, first_run) in [
+            (None, true),
+            (Some(""), true),
+            (Some("{}\n"), true),
+            (
+                Some("BIOROUTER_PROVIDER: ollama\nBIOROUTER_MODEL: local\n"),
+                false,
+            ),
+            (Some("extensions: {}\n"), false),
+            (Some("BIOROUTER_LEAD_MODEL: previous-model\n"), false),
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("config.yaml");
+            if let Some(contents) = contents {
+                std::fs::write(&path, contents).unwrap();
+            }
+            let config =
+                Config::new_with_file_secrets(&path, dir.path().join("secrets.yaml")).unwrap();
+            let _ = biorouter::config::retired_lead_worker::migrate(&config).unwrap();
+            let after_startup = std::fs::read(&path).unwrap();
+            assert_eq!(
+                needs_initial_setup(&config).unwrap(),
+                first_run,
+                "{contents:?}"
+            );
+            assert_eq!(std::fs::read(&path).unwrap(), after_startup);
+        }
     }
 
     /// QA-D F9: under a pipe, `configure` refuses with a sentence that names

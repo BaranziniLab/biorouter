@@ -107,7 +107,7 @@ export function ResourceRefChip({ refSpan, onRemove, className }: ResourceRefChi
       // it past the bubble it sits in.
       className={`max-w-full min-w-0 align-middle ${className ?? ''}`}
     >
-      <Icon className="size-3.5 shrink-0" aria-hidden />
+      <Icon className="size-4 shrink-0" aria-hidden />
       {/* The glyph carries the kind visually; a screen reader gets it in words,
           because "rna-qc" alone does not say what was attached. */}
       <span className="sr-only">{kindLabel}: </span>
@@ -122,7 +122,7 @@ export function ResourceRefChip({ refSpan, onRemove, className }: ResourceRefChi
           aria-label={`Remove ${kindLabel.toLowerCase()} ${name}`}
           className="br-composer-chip-action"
         >
-          <X className="size-3.5" aria-hidden />
+          <X className="size-4" aria-hidden />
         </button>
       )}
     </Badge>
@@ -148,7 +148,7 @@ interface CommandChipProps {
  *
  * Presentation only: the message still starts with `/bug ` on the wire, which
  * is where the daemon reads a command (`utils/composerCommand.ts`). It is the
- * same accent {@link Badge} as a reference chip, with the same 14px glyph, name
+ * same accent {@link Badge} as a reference chip, with the same 16px glyph, name
  * ink and 16px remove control (`.br-composer-chip-action`), so a command and a
  * reference read as one kind of attached object; `composer/commandChip.browser.test.tsx`
  * compares the two in Chromium. The command is said in words for a screen
@@ -167,7 +167,7 @@ export function CommandChip({ command, onRemove, className }: CommandChipProps) 
       title={title}
       className={`max-w-full min-w-0 align-middle ${className ?? ''}`}
     >
-      <Icon className="size-3.5 shrink-0" aria-hidden />
+      <Icon className="size-4 shrink-0" aria-hidden />
       <span className="sr-only">{COMPOSER_COPY.chipCommandSpoken(token)}</span>
       <span data-testid="command-chip-name" className="min-w-0 truncate text-text-default">
         {label}
@@ -180,7 +180,7 @@ export function CommandChip({ command, onRemove, className }: CommandChipProps) 
           aria-label={COMPOSER_COPY.removeChipCommand(token)}
           className="br-composer-chip-action"
         >
-          <X className="size-3.5" aria-hidden />
+          <X className="size-4" aria-hidden />
         </button>
       )}
     </Badge>

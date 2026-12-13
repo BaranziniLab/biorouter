@@ -17,7 +17,8 @@
  * gets it too, and the daemon remembers which notices each surface has shown.
  */
 import { useEffect } from 'react';
-import { toastError, toastService, toastWarning } from '../toasts';
+import { toastError, toastService } from '../toasts';
+import { reviewHeldUpdate } from './extensions/heldUpdate';
 import { useSkillUpdateNotices } from './skills/skillUpdateNotices';
 
 /**
@@ -46,20 +47,7 @@ export default function ExtensionUpdateReporter() {
       // of an install its author pinned. Only the person's answer sends it.
       if (event.type === 'update-held' && event.heldId) {
         const name = event.displayName || event.ext || 'An extension';
-        const heldId = event.heldId;
-        toastWarning({
-          title: `${name}${event.to ? ` ${event.to}` : ''} was not updated`,
-          msg: 'This version has no lock file, so updating would resolve its packages instead of installing the versions its author pinned.',
-          action: {
-            label: 'Update anyway',
-            onClick: async () => {
-              const answer = await window.electron?.acceptUnpinnedExtensionUpdate?.(heldId);
-              if (answer && 'error' in answer) {
-                toastError({ title: `Could not update ${name}`, msg: answer.error });
-              }
-            },
-          },
-        });
+        reviewHeldUpdate(event.heldId, name, event.to);
         return;
       }
 

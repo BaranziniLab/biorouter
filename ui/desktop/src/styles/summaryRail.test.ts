@@ -6,8 +6,7 @@ import {
   CHAT_FULL_MEASURE_WIDTH,
   CHAT_MEASURE,
   READABLE_CHAT_WIDTH,
-  SUMMARY_RAIL_MAX_WIDTH,
-  SUMMARY_RAIL_MIN_WIDTH,
+  SUMMARY_RAIL_WIDTH,
 } from '../components/Layout/yieldLadder';
 
 /**
@@ -71,11 +70,11 @@ function property(body: string, name: string): string | null {
 }
 
 /** Brace depth at an offset: 0 is a top-level, unlayered rule. */
-function depthAt(index: number): number {
+function depthAt(index: number, css = RAIL_CODE): number {
   let depth = 0;
   for (let i = 0; i < index; i += 1) {
-    if (RAIL_CODE[i] === '{') depth += 1;
-    else if (RAIL_CODE[i] === '}') depth -= 1;
+    if (css[i] === '{') depth += 1;
+    else if (css[i] === '}') depth -= 1;
   }
   return depth;
 }
@@ -155,13 +154,13 @@ describe('rung 0: the summary rail’s grid agrees with the ladder', () => {
     );
   });
 
-  it('pads the rail cell 12px except on the side the transcript’s gutter already holds', () => {
+  it('separates the dock with a leading edge and pads all four sides', () => {
     const cell = onlyRule(RAIL_CELL);
     expect(property(cell.body, 'grid-area')).toBe('rail');
-    expect(property(cell.body, 'padding')).toBe('12px 12px 12px 0');
+    expect(property(cell.body, 'padding')).toBe('12px');
+    expect(property(cell.body, 'border-inline-start')).toBe('1px solid var(--border-subtle)');
     expect(property(cell.body, 'min-width')).toBe('0');
-    expect(SUMMARY_RAIL_MIN_WIDTH).toBe(240);
-    expect(SUMMARY_RAIL_MAX_WIDTH).toBe(280);
+    expect(SUMMARY_RAIL_WIDTH).toBe(280);
   });
 
   it('is unlayered, so it beats the utilities on the same elements', () => {
@@ -176,7 +175,7 @@ describe('rung 0: the summary rail’s grid agrees with the ladder', () => {
 
   /**
    * The seam is decided in JS, once. A container or media condition here would
-   * be a second seam free to drift from 1056; a transition here would tween the
+   * be a second seam free to drift from 1366; a transition here would tween the
    * transcript's width, which re-lays out a transcript that is not virtualised
    * on every frame (Codex's pinned-summary jitter).
    */
@@ -257,7 +256,7 @@ describe('rung 0: BaseChat mounts one rail, statically', () => {
   });
 });
 
-describe('the summary’s type: two sizes only, 13 and 12', () => {
+describe('the summary’s type: two sizes only, 14 and 12', () => {
   const CONTENT_CSS = readFileSync(
     join(__dirname, '../components/summary/chatSummary.css'),
     'utf8'
@@ -266,7 +265,7 @@ describe('the summary’s type: two sizes only, 13 and 12', () => {
     readFileSync(join(__dirname, '../components/ChatSummary.tsx'), 'utf8')
   );
 
-  it('declares only the secondary (13) and supporting (12) roles', () => {
+  it('declares only the secondary (14) and supporting (12) roles', () => {
     const sizes = [...CONTENT_CSS.matchAll(/font-size:\s*([^;]+);/g)].map((match) =>
       match[1].trim()
     );
@@ -289,7 +288,7 @@ describe('the summary’s type: two sizes only, 13 and 12', () => {
   });
 });
 
-describe('the summary is filled, not outlined, and parted into sections by hairlines (R-27, owner direction 2026-11-12)', () => {
+describe('the clear summary is separated into sections with hairlines', () => {
   const CONTENT_CODE = readFileSync(
     join(__dirname, '../components/summary/chatSummary.css'),
     'utf8'
@@ -304,21 +303,24 @@ describe('the summary is filled, not outlined, and parted into sections by hairl
     const pattern = /([^{}]+)\{([^{}]*)\}/g;
     const found: string[] = [];
     for (let match = pattern.exec(CONTENT_CODE); match; match = pattern.exec(CONTENT_CODE)) {
-      if (match[1].replace(/\s+/g, ' ').trim() === wanted) found.push(match[2]);
+      if (
+        match[1].replace(/\s+/g, ' ').trim() === wanted &&
+        depthAt(match.index, CONTENT_CODE) === 0
+      ) {
+        found.push(match[2]);
+      }
     }
     if (found.length !== 1)
       throw new Error(`expected one rule for ${selector}, got ${found.length}`);
     return found[0];
   }
 
-  it('fills the rail card and keeps its 1px border, transparent', () => {
+  it('keeps the docked summary clear, square and borderless', () => {
     const card = onlyRule('.br-summary-card').body;
-    expect(property(card, 'background')).toBe('var(--background-fill)');
-    // Transparent, never removed: nothing moves, and forced colours still draw it.
-    expect(property(card, 'border')).toBe('1px solid transparent');
-    expect(property(card, 'border-radius')).toBe('var(--radius-container)');
-    // The card is a filled box, so a filled control inside steps back to the page.
-    expect(codeWithoutComments(RAIL_TSX)).toMatch(/className="br-summary-card br-fill-surface"/);
+    expect(property(card, 'background')).toBe('transparent');
+    expect(property(card, 'border')).toBe('0');
+    expect(property(card, 'border-radius')).toBe('0');
+    expect(codeWithoutComments(RAIL_TSX)).toContain('className="br-summary-card"');
   });
 
   /**
@@ -333,6 +335,7 @@ describe('the summary is filled, not outlined, and parted into sections by hairl
     ];
     expect(borders.map(([declaration]) => declaration)).toEqual([
       'border-top: 1px solid var(--border-subtle);',
+      'border: 1.5px solid currentColor;',
     ]);
     const divider = contentRule('.br-summary__body > * + .br-summary__section');
     expect(property(divider, 'border-top')).toBe('1px solid var(--border-subtle)');
@@ -343,24 +346,47 @@ describe('the summary is filled, not outlined, and parted into sections by hairl
     // The old per-section gaps are gone: the divider is the one rule that parts them.
     expect(CONTENT_CODE).not.toMatch(/\.br-summary__details\s*\{/);
     expect(CONTENT_CODE).not.toMatch(/data-after-todos/);
-    // No fill and no radius anywhere in the content but the popover's own surface.
+    // Only the progress bar and solid in-progress square have a fill.
     const filled = [...CONTENT_CODE.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, , body]) =>
       /(^|[;\s])(background(-color)?|border-radius):/.test(body)
     );
     expect(filled.map(([, selector]) => selector.replace(/\s+/g, ' ').trim())).toEqual([
       '.br-summary .br-summary__progress',
+      '.br-summary .br-summary__progress .br-progress__fill',
+      ".br-summary__todo[data-status='in_progress'] .br-summary__square",
     ]);
     expect(property(contentRule('.br-summary__footer'), 'padding')).toBe('4px');
   });
 
-  it('grounds the progress track one step off the card’s fill, where the primitive’s would vanish', () => {
-    // The primitive's track is --background-muted, which IS --background-fill.
-    expect(property(onlyRule('.br-summary-card').body, '--br-summary-track')).toBe(
-      'var(--background-fill-strong)'
-    );
+  it('uses default ink for progress and distinguishes pending and active steps by shape', () => {
     expect(property(contentRule('.br-summary .br-summary__progress'), 'background-color')).toBe(
-      'var(--br-summary-track, var(--background-muted))'
+      'var(--background-muted)'
     );
+    expect(
+      property(
+        contentRule('.br-summary .br-summary__progress .br-progress__fill'),
+        'background-color'
+      )
+    ).toBe('var(--text-default)');
+    const square = contentRule('.br-summary__square');
+    expect(property(square, 'width')).toBe('6px');
+    expect(property(square, 'height')).toBe('6px');
+    expect(property(square, 'border')).toBe('1.5px solid currentColor');
+    expect(CONTENT_CODE).toMatch(
+      /@media \(forced-colors: active\)\s*\{\s*\.br-summary__todo\[data-status='in_progress'\] \.br-summary__square\s*\{\s*border-width: 3px;/
+    );
+    expect(
+      property(
+        contentRule(".br-summary__todo[data-status='in_progress'] .br-summary__square"),
+        'background-color'
+      )
+    ).toBe('currentColor');
+    expect(
+      property(
+        contentRule(".br-summary__todo[data-status='in_progress'] > .br-summary__glyph"),
+        'color'
+      )
+    ).toBe('var(--text-default)');
   });
 
   it('fades a scroll edge only where rows are hidden, from the body’s own scroll position', () => {
@@ -383,7 +409,7 @@ describe('the summary is filled, not outlined, and parted into sections by hairl
     expect(CONTENT_CODE).toMatch(/\n\.br-summary__body \{[^}]*scroll-padding-block: 16px;/);
   });
 
-  it('presses the header button on the band’s fill step, and rings the dot in the ground under it', () => {
+  it('presses the header button on the band’s fill step, with no progress dot', () => {
     expect(BUTTON_TSX).toContain("expanded && 'bg-background-fill-strong text-text-default'");
     expect(BUTTON_TSX).not.toContain('bg-background-medium');
     const baseChatCode = codeWithoutComments(BASE_CHAT);
@@ -394,19 +420,15 @@ describe('the summary is filled, not outlined, and parted into sections by hairl
     expect(terminalButton).toContain("open && 'bg-background-fill-strong text-text-default'");
     expect(terminalButton).not.toContain('bg-background-medium');
     expect(baseChatCode).toMatch(/<InAppTerminalHeaderButton\s+open=\{isTerminalDockOpen\}/);
-    expect(property(onlyRule('.br-summary-dot').body, 'box-shadow')).toBe(
-      '0 0 0 2px var(--sidebar)'
-    );
-    expect(property(onlyRule("[aria-expanded='true'] > .br-summary-dot").body, 'box-shadow')).toBe(
-      '0 0 0 2px var(--background-fill-strong)'
-    );
+    expect(BUTTON_TSX).not.toContain('br-summary-dot');
+    expect(RAIL_CODE).not.toContain('.br-summary-dot');
   });
 });
 
 /**
  * The subagents and phases (`summary/SummarySubagents.tsx`) sit inside the same
  * card, so the card's rules bind their stylesheet too. Their real geometry (28px
- * rows, a 30-row list scrolling at 240px with no sideways overflow) is measured
+ * rows, a 30-row list scrolling at 280px with no sideways overflow) is measured
  * in `components/summary/summaryAgents.browser.test.tsx`.
  */
 describe('the subagents keep the summary’s rules', () => {
@@ -443,7 +465,7 @@ describe('the subagents keep the summary’s rules', () => {
     return found[0];
   }
 
-  it('declares only the secondary (13) and supporting (12) sizes', () => {
+  it('declares only the secondary (14) and supporting (12) sizes', () => {
     const sizes = [...AGENTS_CSS.matchAll(/font-size:\s*([^;]+);/g)].map((match) =>
       match[1].trim()
     );

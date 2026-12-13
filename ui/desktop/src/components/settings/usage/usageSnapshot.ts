@@ -1,7 +1,7 @@
 import type { UsageReportRow, UsageSummaryResponse } from '../../../api';
 
 /**
- * The last month-to-date report Settings > App > Usage read, kept for the life of the process.
+ * The last month-to-date report Settings > Advanced > Usage read, kept for the life of the process.
  *
  * The App tab unmounts when a person switches to another tab, so every return mounted the Usage
  * row with nothing to draw and showed a 712x40 pulsing skeleton for the 90 to 190 ms the daemon

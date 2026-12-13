@@ -49,7 +49,7 @@ export interface TranscriptRowProps {
    */
   children?: React.ReactNode;
   /**
-   * `well` (default) puts the body in one indented well on `--background-well`.
+   * `well` (default) puts the body in one indented well on `--background-fill`.
    * `plain` only indents it 24px, for prose such as the thinking text.
    */
   body?: 'well' | 'plain';

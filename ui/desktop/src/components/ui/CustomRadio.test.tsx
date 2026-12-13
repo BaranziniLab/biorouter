@@ -140,7 +140,7 @@ describe('CustomRadio', () => {
     expect(hooks(radio).box.querySelector('input:disabled ~ [data-radio-dot]')).not.toBeNull();
   });
 
-  /** Spec 2.6: a 16px ring in the checkbox's 24px box, a 6px dot scaling from 0.6 over 125ms. */
+  /** Spec 2.6: a 16px mark in a 24px slot, a 6px dot scaling from 0.6 over 125ms. */
   it('draws a 16px ring and a 6px dot that scales in, authored in main.css', () => {
     const css = readFileSync(resolve(__dirname, '../../styles/main.css'), 'utf8');
     const body = (selector: string) => {
@@ -148,6 +148,7 @@ describe('CustomRadio', () => {
       expect(at, `no rule for ${selector}`).toBeGreaterThanOrEqual(0);
       return css.slice(css.indexOf('{', at) + 1, css.indexOf('}', at));
     };
+    expect(body('.br-radio-ring')).toContain('border-radius: var(--shape-inner);');
     expect(body('.br-radio-ring')).toMatch(/inset:\s*4px/);
     const dot = body('.br-radio-dot');
     expect(dot).toMatch(/inline-size:\s*6px/);

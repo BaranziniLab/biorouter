@@ -8,7 +8,7 @@ import { GroupLayout } from '../chatGroups/chatGroupsTypes';
  *
  *   0. the docked Chat summary rail folds back into its header button before
  *      anything else gives up room — summaryRailFit
- *   1. the sidebar collapses to an overlay (< 1120px) — AppLayout.sidebarAutoCollapseAction
+ *   1. the conversations column collapses to an overlay (< 1170px) — AppLayout.sidebarAutoCollapseAction
  *   2. the preview panel narrows to its 360px floor, the conversation beside it
  *      narrows to its 440px floor, and below 800px the preview moves ABOVE the
  *      conversation and shares the pane's height — never covering it —
@@ -55,18 +55,10 @@ import { GroupLayout } from '../chatGroups/chatGroupsTypes';
  */
 export const CHAT_MIN_WIDTH = 360;
 
-/**
- * The width below which the sidebar stops holding a column of its own, so the
- * chat's own title/controls must reserve room for the titlebar instead.
- *
- * ONE home, because this number had THREE (`AppLayout`, `TitlebarControls`,
- * and a third copy re-declared inside `BaseChat`). Rung 1 of the ladder fires
- * on it and rungs 2–4 inherit the room it frees, so a copy that drifted would
- * desynchronise the ladder from the titlebar silently — the layout would simply
- * be wrong at one width, with nothing failing. The titlebar reserve had already
- * drifted once this way.
- */
-export const SIDEBAR_COMPACT_WIDTH = 1120;
+// Rail, gutters and a 260px conversations column leave 816px for the transcript.
+export const SIDEBAR_COMPACT_WIDTH = 1170;
+// Below this width the rail yields its 94px back to a two-pane split at the window floor.
+export const SIDEBAR_RAIL_MIN_WIDTH = 815;
 
 /**
  * The preview panel's own floor beside a conversation: its tab strip, its
@@ -110,28 +102,11 @@ export const CHAT_MEASURE = 760;
 /** The transcript cell width at which the column reaches its full measure. */
 export const CHAT_FULL_MEASURE_WIDTH = CHAT_MEASURE + CHAT_COLUMN_CHROME;
 
-/** Below this a 13px to-do line runs about 24 characters: a list of truncations. */
-export const SUMMARY_RAIL_MIN_WIDTH = 240;
+/** The docked rail leaves a 163px gutter on each side of the reading column. */
+export const SUMMARY_RAIL_WIDTH = 280;
+export const SUMMARY_RAIL_CHAT_FLOOR = CHAT_MEASURE + 2 * 163;
+export const SUMMARY_RAIL_SHOW_WIDTH = SUMMARY_RAIL_CHAT_FLOOR + SUMMARY_RAIL_WIDTH;
 
-/** Narrower than the 360px popover it replaces, as the owner asked. */
-export const SUMMARY_RAIL_MAX_WIDTH = 280;
-
-/**
- * Variant A (owner decision 6.3): the rail never costs the conversation its
- * measure. It folds away before the column would drop under 760px.
- */
-export const SUMMARY_RAIL_CHAT_FLOOR = CHAT_FULL_MEASURE_WIDTH;
-
-/** The available width at which the rail docks: 816 + 240 = 1056. */
-export const SUMMARY_RAIL_SHOW_WIDTH = SUMMARY_RAIL_CHAT_FLOOR + SUMMARY_RAIL_MIN_WIDTH;
-
-/** The same return buffer as rung 2: after a measured hide it comes back at 1068. */
-export const SUMMARY_RAIL_RETURN_BUFFER = 12;
-
-/**
- * One answer of rung 0. `measured` is false only for an answer that never saw a
- * real width, so the return buffer applies only after a hide that was measured.
- */
 export type SummaryRailFit = { fits: boolean; width: number; measured: boolean };
 
 export const SUMMARY_RAIL_HIDDEN: SummaryRailFit = { fits: false, width: 0, measured: false };
@@ -139,16 +114,9 @@ export const SUMMARY_RAIL_HIDDEN: SummaryRailFit = { fits: false, width: 0, meas
 export type SummaryRailPreference = 'open' | 'closed';
 
 /**
- * Whether the rail docks beside the conversation, and how wide.
- *
- *   available = pane − the side preview's width (a stacked sheet hides it)
- *   fits      = available ≥ 1056 (1068 after a measured hide)
- *   width     = clamp(available − 816, 240, 280)
- *
- * With the default 288px sidebar that is windows of 1344px and wider; below
- * 1120px the sidebar turns into an overlay, so from 1056px windows. Beside a
- * side preview at its default width (920px from a 1917px pane) it needs a pane
- * of 1976px (920 + 1056), a 2264px window with the sidebar open.
+ * A side preview reserves its resolved width first. A stacked preview always
+ * uses the popover. Resize settling belongs to useSummaryRail, so a given
+ * measured width always has the same answer.
  *
  * The pane is the split box, whose width does not depend on the rail, so the
  * answer cannot feed back into its own input. An unmeasured pane (0, NaN, a
@@ -168,14 +136,8 @@ export function summaryRailFit(opts: {
   if (opts.previewMode === 'stack') return { fits: false, width: 0, measured: true };
   const side = opts.previewMode === 'side' && measured(opts.previewWidth) ? opts.previewWidth : 0;
   const available = opts.paneWidth - side;
-  const returning = opts.previous?.measured === true && !opts.previous.fits;
-  const threshold = SUMMARY_RAIL_SHOW_WIDTH + (returning ? SUMMARY_RAIL_RETURN_BUFFER : 0);
-  if (available < threshold) return { fits: false, width: 0, measured: true };
-  const width = Math.min(
-    SUMMARY_RAIL_MAX_WIDTH,
-    Math.max(SUMMARY_RAIL_MIN_WIDTH, Math.floor(available - CHAT_FULL_MEASURE_WIDTH))
-  );
-  return { fits: true, width, measured: true };
+  if (available < SUMMARY_RAIL_SHOW_WIDTH) return { fits: false, width: 0, measured: true };
+  return { fits: true, width: SUMMARY_RAIL_WIDTH, measured: true };
 }
 
 /**
@@ -733,7 +695,7 @@ export function compactPaneDensity(width: number, height: number): CompactPaneDe
   return 'band';
 }
 
-/** A band button: 24px, plus the 4px gap to its neighbour. */
+/** A compact band button occupies 28px. */
 const COMPACT_BAND_CONTROL = 28;
 /** The band keeps 8px free at its inline end. */
 const COMPACT_BAND_END = 8;
@@ -745,7 +707,7 @@ const COMPACT_BAND_END = 8;
  */
 export function compactBandControls(opts: {
   width: number;
-  /** The titlebar reserve this pane's band must leave free (172 or 0). */
+  /** The titlebar reserve this pane's band must leave free, in CSS pixels. */
   insetStart: number;
   density: CompactPaneDensity;
   tabCount: number;
@@ -754,7 +716,7 @@ export function compactBandControls(opts: {
   const wantsMenu = opts.tabCount >= 2;
   if (opts.density === 'band') {
     const action = room >= COMPACT_BAND_CONTROL;
-    const menu = wantsMenu && room >= (action ? 2 * COMPACT_BAND_CONTROL : COMPACT_BAND_CONTROL);
+    const menu = wantsMenu && room >= 2 * COMPACT_BAND_CONTROL + 4;
     return { action, menu };
   }
   return { action: false, menu: wantsMenu && room >= COMPACT_BAND_CONTROL };

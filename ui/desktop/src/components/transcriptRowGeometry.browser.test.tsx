@@ -27,16 +27,20 @@ const COLUMN = 760;
 /** `main.css`'s values for the tokens the row reads. */
 const TOKENS = `:root {
   --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, sans-serif;
-  --text-secondary: 13px;
-  --text-secondary--line-height: 18px;
+  --text-secondary: 14px;
+  --text-secondary--line-height: 20px;
   --text-supporting: 12px;
   --text-supporting--line-height: 16px;
-  --text-prose: 14px;
-  --text-prose--line-height: 21px;
-  --text-code: 13px;
+  --text-prose: 15px;
+  --text-prose--line-height: 24px;
+  --text-code: 12px;
   --text-code--line-height: 20px;
   --font-mono: ui-monospace, Menlo, monospace;
-  --radius-element: 8px;
+  --radius-element: 4px;
+  --shape-control: 4px;
+  --shape-block: 6px;
+  --border-strong: #999999;
+  --border-subtle: #eeeeee;
   --text-muted: #635c54;
   --text-default: #1c1b19;
   --text-danger: #a51a14;
@@ -95,7 +99,12 @@ describe('TranscriptRow in a real layout engine', () => {
           'geometry tests. Run `npx playwright install chromium` to enable them.'
       );
     }
-    css = readFileSync(resolve(here, 'transcript-row.css'), 'utf8');
+    const main = readFileSync(resolve(here, '../styles/main.css'), 'utf8');
+    const recipes = main.slice(
+      main.indexOf('/* @ws WS-TRANSCRIPT begin: md recipes */'),
+      main.indexOf('/* @ws WS-TRANSCRIPT end: md recipes */')
+    );
+    css = recipes + readFileSync(resolve(here, 'transcript-row.css'), 'utf8');
   }, 120_000);
 
   afterAll(async () => {
@@ -167,7 +176,7 @@ describe('TranscriptRow in a real layout engine', () => {
     expect(g.head.left).toBe(-8);
     expect(g.glyph).toEqual({ left: 0, width: 16, height: 16 });
     expect(g.label.left).toBe(24);
-    expect(g.label.height).toBe(18);
+    expect(g.label.height).toBe(20);
     // The chevron trails the label, 8px after it, at the row's icon size.
     expect(g.chevron!.width).toBe(16);
     expect(g.chevron!.left).toBe(g.label.right + 8);
@@ -209,7 +218,7 @@ describe('TranscriptRow in a real layout engine', () => {
     expect(g.head.height).toBe(28);
     expect(g.head.right).toBeLessThanOrEqual(320 + 0.5);
     expect(g.label.clipped).toBe(true);
-    expect(g.label.height).toBe(18);
+    expect(g.label.height).toBe(20);
     expect(g.meta!.clipped).toBe(false);
   });
 
@@ -298,7 +307,12 @@ describe('TranscriptRow in a real layout engine', () => {
       return await tab.evaluate(() => ({
         chevrons: [...document.querySelectorAll('.br-transcript-row-chevron')].map((node) => {
           const style = getComputedStyle(node);
-          return { transform: style.transform, opacity: style.opacity };
+          return {
+            transform: style.transform,
+            opacity: style.opacity,
+            transition: style.transitionProperty,
+            duration: style.transitionDuration,
+          };
         }),
         labels: [...document.querySelectorAll('.br-transcript-row-label')].map(
           (node) => getComputedStyle(node).animationName
@@ -315,6 +329,42 @@ describe('TranscriptRow in a real layout engine', () => {
     }
   }
 
+  it('shows the chevron immediately on hover and keyboard focus', async () => {
+    if (!browser) return;
+    const html = renderToStaticMarkup(
+      <TranscriptRow icon={Terminal} label="Ran ls">
+        <p>ok</p>
+      </TranscriptRow>
+    );
+    const tab = await browser.newPage();
+    try {
+      await tab.setContent(
+        `<style>${TOKENS}${css}</style><main style="margin:60px">${html}</main>`
+      );
+      const head = tab.locator('button.br-transcript-row-head');
+      const opacity = () =>
+        head
+          .locator('.br-transcript-row-chevron')
+          .evaluate((node) => getComputedStyle(node).opacity);
+      expect(await head.evaluate((node) => getComputedStyle(node).transitionProperty)).toBe('none');
+      expect(await opacity()).toBe('0');
+      await head.hover();
+      expect(await opacity()).toBe('1');
+      await tab.mouse.move(0, 0);
+      expect(await opacity()).toBe('0');
+      await tab.keyboard.press('Tab');
+      expect(await opacity()).toBe('1');
+      await tab.emulateMedia({ reducedMotion: 'reduce' });
+      expect(
+        await head
+          .locator('.br-transcript-row-chevron')
+          .evaluate((node) => getComputedStyle(node).transitionProperty)
+      ).toBe('none');
+    } finally {
+      await tab.close();
+    }
+  });
+
   it("keeps a closed nested row's chevron at rest inside an open row", async () => {
     if (!browser) return;
     // Explored opens onto the calls themselves: the open row's rotated, full
@@ -327,8 +377,18 @@ describe('TranscriptRow in a real layout engine', () => {
       </TranscriptRow>
     );
     expect(p.chevrons).toHaveLength(2);
-    expect(p.chevrons[0]).toEqual({ transform: 'matrix(0, 1, -1, 0, 0, 0)', opacity: '1' });
-    expect(p.chevrons[1]).toEqual({ transform: 'none', opacity: '0.6' });
+    expect(p.chevrons[0]).toEqual({
+      transform: 'matrix(0, 1, -1, 0, 0, 0)',
+      opacity: '1',
+      transition: 'transform',
+      duration: '0.175s',
+    });
+    expect(p.chevrons[1]).toEqual({
+      transform: 'none',
+      opacity: '0',
+      transition: 'transform',
+      duration: '0.125s',
+    });
   });
 
   it("does not pass a running or failed row's state down to the rows in its body", async () => {
@@ -389,8 +449,8 @@ describe('TranscriptRow in a real layout engine', () => {
             mono: /monospace/.test(style.fontFamily),
           };
         }, id);
-      expect(await voice('in-well')).toEqual({ size: '13px', line: '20px', mono: true });
-      expect(await voice('in-plain')).toEqual({ size: '14px', line: '21px', mono: false });
+      expect(await voice('in-well')).toEqual({ size: '12px', line: '20px', mono: true });
+      expect(await voice('in-plain')).toEqual({ size: '15px', line: '24px', mono: false });
     } finally {
       await tab.close();
     }
@@ -437,7 +497,7 @@ describe('TranscriptRow in a real layout engine', () => {
     expect(well).toEqual({
       ground: 'rgb(244, 244, 242)',
       edge: '1px solid rgba(0, 0, 0, 0)',
-      radius: '8px',
+      radius: '6px',
       inset: [12, 12],
     });
   });
@@ -486,29 +546,80 @@ describe('TranscriptRow in a real layout engine', () => {
     expect(p).toEqual({ height: 40, space: 'pre-wrap' });
   });
 
-  it('steps a code block and a table in the output back to the page ground', async () => {
+  it('steps code to the page ground in tool output and leaves tables unfilled', async () => {
     if (!browser) return;
     const grounds = await measure(
       <TranscriptRow icon={Terminal} label="Queried" defaultOpen>
-        <div className="biorouter-markdown prose">
+        <div className="biorouter-markdown prose" data-variant="chat">
+          <code className="biorouter-inline-code" id="inline">
+            select
+          </code>
           <div className="br-md-code" id="code">
             <pre>select 1;</pre>
           </div>
-          <table className="br-md-table" id="table">
-            <tbody>
-              <tr>
-                <td>1</td>
-              </tr>
-            </tbody>
-          </table>
+          <div className="br-md-table-scroll" id="scroll">
+            <table className="br-md-table" id="table">
+              <thead>
+                <tr>
+                  <th id="head">Query</th>
+                  <th>Value</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td id="left">
+                    <code className="biorouter-inline-code" id="cell">
+                      count
+                    </code>
+                  </td>
+                  <td id="right">1</td>
+                </tr>
+                <tr>
+                  <td id="next">Name</td>
+                  <td>Test</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </TranscriptRow>,
-      () =>
-        ['code', 'table'].map(
-          (id) => getComputedStyle(document.getElementById(id)!).backgroundColor
-        )
+      () => {
+        const style = (id: string) => getComputedStyle(document.getElementById(id)!);
+        return {
+          code: style('code').backgroundColor,
+          inline: [
+            style('inline').backgroundColor,
+            style('inline').padding,
+            style('inline').borderRadius,
+          ],
+          scroll: [style('scroll').borderRadius, style('scroll').overflowX],
+          table: [
+            style('table').backgroundColor,
+            style('table').borderRadius,
+            style('table').borderTopWidth,
+          ],
+          head: [
+            style('head').backgroundColor,
+            style('head').fontWeight,
+            style('head').borderBottom,
+          ],
+          rules: [style('left').borderTopWidth, style('next').borderTopWidth],
+          edges: [style('left').paddingLeft, style('right').paddingRight],
+          cell: [style('cell').backgroundColor, style('cell').padding],
+        };
+      }
     );
-    expect(grounds).toEqual(['rgb(255, 255, 255)', 'rgb(255, 255, 255)']);
+    const clear = 'rgba(0, 0, 0, 0)';
+    expect(grounds).toEqual({
+      code: 'rgb(255, 255, 255)',
+      inline: ['rgb(255, 255, 255)', '1px 5px', '4px'],
+      scroll: ['0px', 'auto'],
+      table: [clear, '0px', '0px'],
+      head: [clear, '600', '1px solid rgb(153, 153, 153)'],
+      rules: ['0px', '1px'],
+      edges: ['0px', '0px'],
+      cell: [clear, '0px'],
+    });
   });
 
   it("nests rows on a plain body with their glyphs on the outer label's edge", async () => {

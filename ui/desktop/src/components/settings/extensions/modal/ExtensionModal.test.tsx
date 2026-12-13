@@ -218,7 +218,12 @@ it('discloses retained credentials and offers separate review before extension r
       modalType="edit"
     />
   );
+  // An unsaved rename must never retarget a destructive action or its confirmation.
+  const field = screen.getByLabelText(COPY.nameLabel);
+  await userEvent.clear(field);
+  await userEvent.type(field, 'other');
   await userEvent.click(screen.getByRole('button', { name: 'Remove extension' }));
+  expect(screen.getByRole('dialog')).toHaveAccessibleName(COPY.removeTitle('synthetic'));
   // The consequence is the question's description; reuse on reinstall is the InfoTip beside
   // Review saved credentials.
   expect(screen.getByRole('dialog')).toHaveAccessibleDescription(COPY.removeDescription);

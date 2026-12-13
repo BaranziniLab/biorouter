@@ -521,10 +521,10 @@ describe('windowSidebarRows: draw what can be seen (R-28)', () => {
 
   it('draws what the list shows plus the overscan, never more than the full window', () => {
     // The list heights a 700, 900, 1117 and 1440 px tall window gives the sidebar.
-    expect(sidebarRenderWindow(413)).toBe(14 + SIDEBAR_RENDER_OVERSCAN);
-    expect(sidebarRenderWindow(613)).toBe(21 + SIDEBAR_RENDER_OVERSCAN);
-    expect(sidebarRenderWindow(830)).toBe(28 + SIDEBAR_RENDER_OVERSCAN);
-    expect(sidebarRenderWindow(1153)).toBe(SIDEBAR_RENDER_WINDOW - 9);
+    expect(sidebarRenderWindow(413)).toBe(13 + SIDEBAR_RENDER_OVERSCAN);
+    expect(sidebarRenderWindow(613)).toBe(19 + SIDEBAR_RENDER_OVERSCAN);
+    expect(sidebarRenderWindow(830)).toBe(25 + SIDEBAR_RENDER_OVERSCAN);
+    expect(sidebarRenderWindow(1153)).toBe(34 + SIDEBAR_RENDER_OVERSCAN);
     expect(sidebarRenderWindow(5000)).toBe(SIDEBAR_RENDER_WINDOW);
     // Never more than the list drew before, and still more than it shows (a
     // list taller than the full window is filled by the list's own fill check).
@@ -650,12 +650,12 @@ describe('sidebarLinesInView: lines from the drawn groups (R-28)', () => {
   };
 
   it('reads a line on the row pitch below its group', () => {
-    expect(sidebarLinesInView(3, boxAt, 0, 600)).toEqual({ first: 0, last: 20 });
-    expect(sidebarLinesInView(3, boxAt, 30, 600)).toEqual({ first: 1, last: 20 });
-    expect(sidebarLinesInView(3, boxAt, 400, 1000)).toEqual({ first: 13, last: 33 });
+    expect(sidebarLinesInView(3, boxAt, 0, 600, 30)).toEqual({ first: 0, last: 20 });
+    expect(sidebarLinesInView(3, boxAt, 30, 600, 30)).toEqual({ first: 1, last: 20 });
+    expect(sidebarLinesInView(3, boxAt, 400, 1000, 30)).toEqual({ first: 13, last: 33 });
     // A y inside a header reads as the header's line.
-    expect(sidebarLinesInView(3, boxAt, 340, 3400)).toEqual({ first: 11, last: 112 });
-    expect(sidebarLinesInView(3, boxAt, 3500, 4000)).toEqual({ first: 115, last: 132 });
+    expect(sidebarLinesInView(3, boxAt, 340, 3400, 30)).toEqual({ first: 11, last: 112 });
+    expect(sidebarLinesInView(3, boxAt, 3500, 4000, 30)).toEqual({ first: 115, last: 132 });
   });
 
   it('reads only the boxes a binary search visits', () => {

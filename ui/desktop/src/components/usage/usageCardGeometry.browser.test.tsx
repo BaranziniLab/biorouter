@@ -36,13 +36,15 @@ const here = dirname(fileURLToPath(import.meta.url));
 
 /** `main.css`'s values for the tokens the card and the heatmap read. */
 const TOKENS = `:root {
-  --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, sans-serif;
+  --font-body: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
   --text-supporting: 12px;
   --text-supporting--line-height: 16px;
   --radius-inner: 4px;
-  --radius-element: 8px;
+  --radius-element: 4px;
+  --shape-inner: 2px;
+  --shape-control: 4px;
   --control-sm: 28px;
-  --radius-container: 12px;
+  --radius-container: 6px;
   --radius-full: 9999px;
   --dock-height: 36px;
   --border-subtle: #e5e3df;
@@ -130,7 +132,7 @@ const TILES: StatItem[] = [
   { key: 'tokens', label: 'Tokens', value: '87.9B' },
   { key: 'active', label: 'Active days', value: '60', suffix: '/365' },
   { key: 'streak', label: 'Streak', value: '3', suffix: 'days' },
-  { key: 'model', label: 'Favorite model', value: 'GPT-5.6 Sol' },
+  { key: 'model', valueKind: 'name', label: 'Favorite model', value: 'GPT-5.6 Sol' },
 ];
 
 /** The card's markup: its classes, a stand-in head, and the real grid and heatmap. */
@@ -214,6 +216,55 @@ describe('Home usage card in a real layout engine', () => {
     return tab;
   }
 
+  it('aligns digits without widening separators or model names', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open(760);
+    try {
+      const file = 'schibsted-grotesk-latin-wght-normal.woff2';
+      const bytes = readFileSync(resolve(here, '../../../public/fonts/files', file));
+      const data = 'data:font/woff2;base64,' + bytes.toString('base64');
+      const figures = readFileSync(resolve(here, '../../styles/figures.css'), 'utf8');
+      await tab.addStyleTag({
+        content:
+          '@font-face { font-family: "Schibsted Grotesk"; src: url("' +
+          data +
+          '"); }' +
+          figures.replace('/fonts/files/' + file, data),
+      });
+      const widths = await tab.evaluate(async () => {
+        await document.fonts.ready;
+        const width = (node: Element, text: string) => {
+          const probe = document.createElement('span');
+          probe.style.position = 'absolute';
+          probe.textContent = text;
+          node.append(probe);
+          const size = probe.getBoundingClientRect().width;
+          probe.remove();
+          return size;
+        };
+        const figure = document.querySelector('.br-stat-value[data-numeric]')!;
+        const model = document.querySelector('.br-stat-value:not([data-numeric])')!;
+        const result = {
+          one: width(figure, '1'),
+          eight: width(figure, '8'),
+          dot: width(figure, '.'),
+          comma: width(figure, ','),
+          nameOne: width(model, '1'),
+          nameEight: width(model, '8'),
+        };
+        document.documentElement.dataset.theme = 'alma-mater';
+        return { ...result, almaFamily: getComputedStyle(figure).fontFamily };
+      });
+      expect(widths.one).toBe(widths.eight);
+      expect(widths.dot).toBeLessThan(widths.one);
+      expect(widths.comma).toBeLessThan(widths.one);
+      expect(widths.nameOne).toBeLessThan(widths.nameEight);
+      expect(widths.almaFamily).not.toContain('Schibsted Grotesk Digits');
+    } finally {
+      await tab.close();
+    }
+  });
+
   it('is the chat measure, with a 36px head over a 1px hairline and the tabs on it', async (ctx) => {
     if (!browser) return ctx.skip();
     const tab = await open(760);
@@ -263,7 +314,7 @@ describe('Home usage card in a real layout engine', () => {
         // The 1px edge stays, transparent, so forced colours draw it and nothing moves.
         expect(m.edgeWidth).toBe('1px');
         expect(m.edgeColor).toBe('rgba(0, 0, 0, 0)');
-        expect(m.radius).toBe('12px');
+        expect(m.radius).toBe('6px');
         // A fill on the fill would be invisible: the track is the strong step.
         expect(m.track).toBe(mode === 'dark' ? 'rgb(44, 44, 41)' : 'rgb(234, 234, 230)');
         expect(m.track).not.toBe(m.fill);

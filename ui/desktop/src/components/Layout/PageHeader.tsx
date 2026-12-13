@@ -10,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { ReadableContent } from './ReadableContent';
 
 export type PageHeaderProps = {
-  /** The page title: the only `<h1>` on the page, drawn at `text-label` (14px). */
+  /** The page title: the only `<h1>` on the page, drawn at `text-band`. */
   title: string;
   /**
    * What the page is for, as hover and focus help (an InfoTip beside the title). Never a
@@ -55,18 +55,9 @@ export type PageHeaderProps = {
  * Extensions, Skills, Chat history, Settings, the not-found page, and the drill-ins that pass
  * `onBack`.
  *
- * **It is a 44px band**, the Crew channel header's geometry (`crew/channel/ChannelHeader.tsx`):
- * `--chrome-height`, the `--sidebar` ground, a bottom hairline, a 14px title on the left with
- * its help in an `InfoTip` (WS-PRIMITIVES' `ui/info-tip.tsx`), and the actions on the right. The band's hairline meets the sidebar's
- * titlebar band and the chat header at y=44: one continuous top edge. Every rule that makes it
- * so is authored in `main.css` (`.biorouter-page-header[data-band]`), not written as Tailwind
- * strings, because a newly written utility can silently fail to generate under
- * `BIOROUTER_NO_HMR`.
- *
- * **The band is a recessed ground** (fills before lines, R-27): it wears the sidebar's paint, on
- * which the rest fill is 1.03:1 off, so the `<header>` carries the shared `.br-ground-recessed`
- * and every filled control placed in `actions` (the `FilterInput`, a secondary button) rests one
- * step deeper and stays visible. Nothing here sets a ground by hand.
+ * The 44px chrome band holds the title, optional help, tabs and actions. Inside the
+ * shell it inherits its panel's ground. Keep `.br-ground-recessed` for the controls'
+ * fill treatment and the shared rules for setup pages outside the shell.
  *
  * ⚠ **This reverses the 2026-09-07 "actions on their own line" decision** (operator, recorded
  * as reversed on 2026-10-09 in `docs/design/astryx-adoption/astryx-ui-adoption-design.md`
@@ -119,7 +110,7 @@ export function PageHeader({
           <div className="biorouter-page-header-title">
             {/* The title names its own ink: Settings wraps the band in a Tabs root that is
                 `text-text-muted`, and an inherited ink read "Settings" as a fourth tab. */}
-            <h1 className="text-label text-text-default min-w-0 truncate">{title}</h1>
+            <h1 className="text-band text-text-default min-w-0 truncate">{title}</h1>
             {help ? (
               <InfoTip label={title} side="bottom" align="start">
                 {help}

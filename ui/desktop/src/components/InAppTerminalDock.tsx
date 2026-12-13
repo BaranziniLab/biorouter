@@ -14,7 +14,7 @@ import { GENERATED_THEMES } from '../styles/themes.generated';
 import { folderName, homeFolder } from '../utils/folderPath';
 import { TerminalCwd } from './TerminalCwd';
 import { TAB_CLOSE_CLASS, TAB_NEW_CLASS } from './chatGroups/tabClasses';
-import { isSystemMonoFontReady, loadSystemMonoFont } from '../utils/systemMonoFont';
+import { isCodeFontReady, loadCodeFont } from '../utils/codeFont';
 import { terminalLineHeight } from '../utils/terminalLineHeight';
 
 interface InAppTerminalDockProps {
@@ -94,8 +94,7 @@ function makePaneTitle(workingDir: string | undefined, index: number) {
 // This stack must stay the same list as --font-mono in styles/main.css, family
 // for family and in order, so a command pasted from a chat code block renders in
 // exactly the same face. `styles/fontStacks.test.ts` holds the two together.
-const TERMINAL_FONT =
-  'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace';
+const TERMINAL_FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
 const TERMINAL_FONT_SIZE = 12;
 
 /**
@@ -327,7 +326,7 @@ const TerminalPaneView: React.FC<{
     terminalRef.current = term;
     fitAddonRef.current = fitAddon;
     term.loadAddon(fitAddon);
-    const measuredBeforeCodeFace = !isSystemMonoFontReady();
+    const measuredBeforeCodeFace = !isCodeFontReady();
     term.open(host);
 
     const flushResize = () => {
@@ -344,11 +343,11 @@ const TerminalPaneView: React.FC<{
       }
     };
 
-    // The code face registers in the background (utils/systemMonoFont.ts). A terminal
+    // The code face registers in the background (utils/codeFont.ts). A terminal
     // opened before it lands measured the fallback's cells, so once it is ready the
-    // family is set again, which makes xterm measure SF Mono's cells, and the grid refits.
+    // family is set again, which makes xterm measure JetBrains Mono cells, and the grid refits.
     if (measuredBeforeCodeFace) {
-      void loadSystemMonoFont().then((registered) => {
+      void loadCodeFont().then((registered) => {
         if (!registered || disposed) return;
         // Deliberate, never rendered: xterm's options service fires a change (and re-measures
         // its cells) only when the value differs, so setting TERMINAL_FONT again alone would do

@@ -3,8 +3,7 @@
    Bound by the contract in `crew/crew-app.css` and enforced by
    `crew/crewCss.sourceGuard.test.ts`: `.crew-*` classes and `[data-*]` /
    `[aria-*]` hooks only, tokens only, and every `crew-*` keyframes restates a
-   rest under `prefers-reduced-motion`. `crew-app.css` owns the column's
-   geometry (`.crew-sidebar`, 240px); this file owns the skin inside it.
+   rest under `prefers-reduced-motion`. The shell owns the column geometry.
 
    Why authored rather than utilities at the call sites: a newly written
    Tailwind class can silently fail to generate under `BIOROUTER_NO_HMR`, and
@@ -42,9 +41,13 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  background-color: var(--sidebar);
   color: var(--sidebar-foreground);
-  border-inline-end: 1px solid var(--sidebar-border);
+}
+
+@media (width >= 1170px) {
+  .crew-sidebar-nav {
+    padding-inline-end: 10px;
+  }
 }
 
 /* ── The switcher band: one continuous top edge at y=44 ──────────────────── */
@@ -57,8 +60,7 @@
   justify-items: start;
   height: var(--chrome-height);
   min-width: 0;
-  padding-inline: 8px;
-  border-block-end: 1px solid var(--border-subtle);
+  padding-inline: 4px 0;
 }
 
 /* The `subject` look (the KBSelectorTrigger recipe): borderless at rest, the
@@ -70,53 +72,25 @@
   min-width: 0;
   max-width: 100%;
   height: var(--control-md);
-  padding-inline: 8px;
-  border: 1px solid transparent;
+  padding-inline: 6px;
+  border: 0;
   border-radius: var(--radius-element);
   font-size: var(--text-label);
   line-height: var(--text-label--line-height);
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-default);
   transition:
     background-color var(--dur-fast) var(--ease-out),
     border-color var(--dur-fast) var(--ease-out);
 }
 
-/* THE TITLEBAR RESERVE (issue #74, Q2-39). When the app sidebar is collapsed —
-   the default at a 1048px window — the floating titlebar controls (and on
-   macOS the traffic lights, 172px in all) sit over this band's left end. The
-   switcher then leaves the band for a 36px row of its own below it, and the
-   band keeps only the reserve: nothing of Crew's sits under those controls, so
-   a click aimed at them can never land on the switcher.
-
-   ⚠ **The column stays 240px.** Round 1 paid for the reserve by widening the
-   column (`240 + 172 - 16` = 396px, T-21), which left the channel 652px at a
-   1048px window — under `--crew-push-min` (800px), so the details pane covered
-   the conversation (Q2-39). A 288px column would still leave 760px. With the
-   switcher in its own row the column keeps 240px, the channel gets 808px, and
-   the pane pushes again. The switcher is never pushed right by a margin
-   either, so the name keeps the band's whole width (and 10ch at the least).
-
-   The band's hairline stays at y=44, where the channel header's is: one
-   continuous top edge. It is drawn at the foot of the band's first row rather
-   than as the box's border, which now sits under the switcher's row.
-
-   Keyed on the app sidebar's own `data-state`, the same peer relationship
-   `ui/sidebar.tsx`'s `SidebarInset` margins use, so it follows a collapse on
-   the same frame with no React read of the sidebar. A compact window with the
-   sidebar opened by hand needs none: the sidebar then overlays this band. */
-[data-slot='sidebar'][data-state='collapsed'] ~ [data-slot='sidebar-inset'] .crew-sidebar-band {
-  grid-template-rows: var(--chrome-height) 36px;
-  height: calc(var(--chrome-height) + 36px);
-  border-block-end: none;
-  background-image: linear-gradient(var(--border-subtle), var(--border-subtle));
-  background-repeat: no-repeat;
-  background-position: 0 calc(var(--chrome-height) - 1px);
-  background-size: 100% 1px;
-}
-
-[data-slot='sidebar'][data-state='collapsed'] ~ [data-slot='sidebar-inset'] .crew-sidebar-switcher {
-  grid-row: 2;
+/* The compact shell leaves its first band free above the destination list. */
+@media (width < 815px) {
+  .crew-sidebar-band {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: var(--biorouter-titlebar-control-reserve, 112px) 8px;
+  }
 }
 
 .crew-sidebar-switcher:hover {
@@ -168,8 +142,8 @@
   gap: 8px;
   height: var(--row-height-rail);
   min-width: 0;
-  padding-inline: 12px;
-  border-block-end: 1px solid var(--sidebar-border);
+  padding-inline: 14px 10px;
+  margin-top: 6px;
 }
 
 /* The status word keeps its width before the chip does (T-68): "Updates
@@ -179,7 +153,7 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   min-width: 0;
   max-width: 75%;
   font-size: var(--text-supporting);
@@ -199,18 +173,22 @@
   text-underline-offset: 2px;
 }
 
-/* The one spinner: a 700ms linear turn, and a still arc under reduced motion. */
-.crew-sidebar-spinner {
+.crew-sidebar-status-dot {
   flex: none;
-  width: 12px;
-  height: 12px;
-  animation: crew-sidebar-spin 700ms linear infinite;
+  width: 8px;
+  height: 8px;
+  border-radius: 0;
+  background-color: var(--text-muted);
 }
-
-@keyframes crew-sidebar-spin {
-  to {
-    transform: rotate(360deg);
-  }
+.crew-sidebar-status-dot[data-tone='idle'] {
+  background-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-muted);
+}
+.crew-sidebar-status-dot:is([data-tone='warning'], [data-tone='danger']) {
+  background-color: var(--text-warning);
+}
+.crew-sidebar-status-word:has([data-tone='warning'], [data-tone='danger']) {
+  color: var(--text-warning);
 }
 
 .crew-sidebar-chip-text {
@@ -241,7 +219,7 @@
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  height: 20px;
+  height: 24px;
   overflow: hidden;
   border-radius: var(--radius-inner);
   background-color: var(--background-muted);
@@ -283,50 +261,77 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-  padding-block: 8px;
+  margin-top: 12px;
+  padding-bottom: 10px;
+  scrollbar-width: none;
 }
 
 .crew-sidebar-section + .crew-sidebar-section {
   margin-block-start: 12px;
 }
 
-/* The section label: the caps role (12px at 500, redesign D5), so every caps label in the app
-   has one weight. */
 .crew-sidebar-section-label {
-  padding: 4px 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding-inline-start: 36px;
   color: var(--text-muted);
+  font-size: calc((var(--text-secondary) + var(--text-supporting)) / 2);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
 }
 
-/* The app sidebar's rhythm (T-62): an 8px inset and a 2px gap between rows.
-   The two sidebars sit side by side on one ground, so a different rhythm
-   reads as a bug. */
+.crew-sidebar-needs .crew-sidebar-section + .crew-sidebar-section {
+  margin-block-start: 2px;
+}
+.crew-sidebar-review-action {
+  padding: 0 8px;
+  border-radius: var(--shape-control);
+  background-color: var(--background-fill);
+  line-height: 24px;
+  font-size: var(--text-supporting);
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .crew-sidebar-review:not(:hover, :focus-within) .crew-sidebar-review-action {
+    position: absolute;
+    opacity: 0;
+  }
+}
+
+/* Same inset and pitch as the conversation rows in this column. */
 .crew-sidebar-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin: 0;
-  padding: 0 8px;
+  padding: 0;
   list-style: none;
 }
 
-/* A sidebar row: 32px, the app sidebar's type (14px, 500 when selected), its
-   hover and active grounds, and the 2px accent bar on the active one.
-   `aria-current` is the selection. */
+/* The current row keeps normal weight and a 2px bar. Unread rows take 600. */
 .crew-sidebar-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   width: 100%;
   min-width: 0;
   height: var(--row-height-rail);
-  padding-inline: 8px;
-  border-radius: var(--radius-element);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-  color: var(--text-muted);
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: var(--shape-control);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+  font-weight: 400;
+  color: var(--text-default);
   text-align: start;
-  transition: background-color var(--dur-fast-min) var(--ease-out);
+  background-color: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .crew-sidebar-row:hover {
@@ -334,17 +339,21 @@
 }
 
 .crew-sidebar-row[aria-current='page'] {
-  background-color: var(--sidebar-active);
+  background-color: var(--shell-active, var(--overlay-pressed));
   color: var(--text-default);
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .crew-sidebar-row[aria-current='page']::before {
   content: '';
   position: absolute;
-  inset-block: 8px;
+  inset-block: 7px;
   inset-inline-start: 0;
   width: 2px;
+  border-radius: 0;
+  background-color: var(--text-default);
+}
+[data-theme='alma-mater'] .crew-sidebar-row[aria-current='page']::before {
   background-color: var(--accent-bar);
 }
 
@@ -363,6 +372,7 @@
    It keeps its own fill, with a CanvasText edge that holds against any system
    ground; the word still says the state, so the dot is never the only signal. */
 @media (forced-colors: active) {
+  [data-theme='alma-mater'] .crew-sidebar-row[aria-current='page']::before,
   .crew-sidebar-row[aria-current='page']::before {
     background-color: Highlight;
     forced-color-adjust: none;
@@ -371,6 +381,7 @@
   .crew-sidebar-status-dot {
     forced-color-adjust: none;
     border: 1px solid CanvasText;
+    background-color: CanvasText;
   }
 }
 
@@ -381,10 +392,13 @@
 }
 
 .crew-sidebar-row[data-archived='true'] {
-  color: var(--text-subtle);
+  color: var(--text-muted);
+}
+.crew-sidebar-row[data-archived='true']:not([aria-current]) {
+  opacity: 0.7;
 }
 
-/* A quiet row: + Add channel, + Add team, Archived (n). */
+/* Auxiliary rows share the quieter ink. */
 .crew-sidebar-row[data-quiet='true'] {
   color: var(--text-subtle);
 }
@@ -425,8 +439,8 @@
   display: flex;
   align-items: center;
   min-width: 0;
-  margin-inline: 8px;
-  padding-inline-end: 4px;
+  margin-inline: 0;
+  padding-inline-end: 6px;
   border-radius: var(--radius-element);
   transition: background-color var(--dur-fast-min) var(--ease-out);
 }
@@ -439,17 +453,42 @@
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  /* 8px between the chevron and the name, the app's default gap (redesign D3). */
-  gap: 8px;
+  gap: 12px;
   min-width: 0;
-  height: var(--row-height-rail);
-  padding-inline: 8px;
-  border-radius: var(--radius-element);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-  font-weight: 500;
+  height: 28px;
+  padding-inline: 12px 10px;
+  border-radius: var(--shape-control);
+  font-size: calc((var(--text-secondary) + var(--text-supporting)) / 2);
+  line-height: var(--text-secondary--line-height);
+  font-weight: 600;
   color: var(--text-muted);
   text-align: start;
+}
+.crew-sidebar-team-toggle .crew-sidebar-chevron,
+.crew-sidebar-you-trigger .crew-sidebar-chevron {
+  width: 12px;
+  height: 12px;
+}
+[data-theme='alma-mater'] :is(.crew-sidebar-team-toggle, .crew-sidebar-section-label) {
+  font-weight: 500;
+}
+.crew-sidebar-row-icon {
+  width: 16px;
+  height: 16px;
+}
+.crew-sidebar-row-count {
+  display: inline-flex;
+  justify-content: center;
+  width: 24px;
+  margin-inline-end: -4px;
+  font-size: var(--text-supporting);
+  font-weight: 600;
+}
+.crew-sidebar-row[data-quiet='true'][aria-expanded] {
+  height: 28px;
+  padding-inline-start: 36px;
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
 }
 
 .crew-sidebar-team-toggle:focus-visible {
@@ -488,44 +527,27 @@
   opacity: 1;
 }
 
-/* ── The You row: the pinned footer, one band with the app sidebar's ──────
-   On `/crew` the app sidebar stands beside this column down to the window's
-   foot, so the two footers read as one band: Settings on the left, the You
-   row on the right. They used to disagree (owner, 2026-11-19): this footer
-   was 49px with one line and 53px with two, the app's is 45px, so Crew's
-   hairline sat 4 to 9px above the app's and the two rows had no common
-   centre line.
-
-   So this footer IS the app's footer box (`.br-sidebar-footer` in
-   `BioRouterSidebar/sidebar.css`): the same hairline, the same 8px padding,
-   and one row track of `--row-height-nav`, 45px in all, whatever the row
-   holds. The trigger reaches 4px into the padding above and below, so its
-   ground is 36px: room for my name over "on lab-server" (20px + 16px), and
-   centred on the Settings row's centre either way. The reach is scaled by
-   hand because the font-scale plugin leaves a negative length alone; the
-   padding and the track scale on their own, as the app footer's do.
-
-   The trigger's ground is inset 8px from the column like every row above
-   it, and with its 4px inline padding the avatar keeps x=12 and the text
-   x=40. `sidebarFooters.browser.test.tsx` measures the two footers side by
-   side at several widths, text sizes and both modes. */
-.crew-sidebar-you {
-  display: grid;
+.crew-sidebar-default {
+  display: flex;
+  align-items: center;
   flex: none;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: var(--row-height-nav);
-  padding: 8px;
-  border-block-start: 1px solid var(--sidebar-border);
+  min-height: 32px;
+  padding-inline: 10px;
 }
-
+.crew-sidebar-you {
+  flex: none;
+  --crew-fixed-end: 16px;
+  margin-block: 8px var(--crew-fixed-end);
+}
 .crew-sidebar-you-trigger {
   display: flex;
+  width: 100%;
+  height: 32px;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  margin-block: calc(-4px * var(--app-font-scale, 1));
-  padding: 0 4px;
-  border-radius: var(--radius-element);
+  padding: 0 12px 0 8px;
+  border-radius: var(--shape-control);
   text-align: start;
   transition: background-color var(--dur-fast-min) var(--ease-out);
 }
@@ -540,16 +562,17 @@
   box-shadow: inset 0 0 0 2px var(--border-focus);
 }
 
-/* The name's line is the label role's 20px, not the 21px a 14px line takes
-   from the page's `line-height: 1.5`, so the two lines are exactly the 36px
-   the trigger's ground holds. The place and the login carry their own roles. */
 .crew-sidebar-you-text {
   display: flex;
   flex: 1 1 auto;
-  flex-direction: column;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
-  font-size: var(--text-label);
-  line-height: var(--text-label--line-height);
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
+}
+.crew-sidebar-you-text > .crew-sidebar-truncate {
+  flex: 0 1 auto;
 }
 
 .crew-sidebar-truncate {
@@ -691,14 +714,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ── Reduced motion ─────────────────────────────────────────────────────────
-   The spinner rests as a still arc; chevrons and hover tints change
-   instantly. */
 @media (prefers-reduced-motion: reduce) {
-  .crew-sidebar-spinner {
-    animation: none;
-  }
-
   .crew-sidebar-chevron,
   .crew-sidebar-switcher,
   .crew-sidebar-row,

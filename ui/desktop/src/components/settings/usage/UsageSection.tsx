@@ -19,7 +19,7 @@ import { readUsageSnapshot } from './usageSnapshot';
 const LIMIT_SETTINGS = ['usage.monthly_limit', 'usage.chat_default_limit'] as const;
 
 /**
- * Settings > App > Usage: fetches the month-to-date summary and the matching
+ * Settings > Advanced > Usage: fetches the month-to-date summary and the matching
  * day- and model-grouped reports, and hands them to the pure
  * {@link UsagePanel}. Fetch failures remain visible and retryable instead of
  * making the entire settings section disappear. The section's explanation is

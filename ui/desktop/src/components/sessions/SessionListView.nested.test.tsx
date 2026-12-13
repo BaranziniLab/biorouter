@@ -11,7 +11,7 @@
  *   unfolds the rest in place and hands focus to the first run it revealed. A filter shows every
  *   matching run.
  *
- * jsdom lays nothing out; the geometry (the inset block, the 40px line, the 13px title, the rail
+ * jsdom lays nothing out; the geometry (the inset block, the 40px line, the 14px title, the rail
  * and its elbows) is measured in Chromium by `historyRow.browser.test.ts`.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -178,7 +178,7 @@ describe('a run nested under its parent reads as subordinate', () => {
     await screen.findByText('Run a');
 
     const withModel = rowOf('Run a')!;
-    // One line: the 13px title class (not the chat's `text-label`), then the meta.
+    // One line: the 14px title class (not the chat's `text-label`), then the meta.
     const title = within(withModel).getByText('Run a');
     expect(title).toHaveClass('br-history-row-title');
     expect(title).not.toHaveClass('text-label');

@@ -271,12 +271,6 @@ interface UpdaterEvent {
 }
 
 // Define the API types in a single place
-/** The installed SF Mono (regular, and italic when present), as raw font bytes. */
-export interface SystemMonoFont {
-  regular: Uint8Array;
-  italic: Uint8Array | null;
-}
-
 type ElectronAPI = {
   copyConversationId?: (id: string) => Promise<void>;
   copySelectedText?: (text: string) => Promise<void>;
@@ -343,8 +337,6 @@ type ElectronAPI = {
   deleteFile: (filePath: string) => Promise<boolean>;
   deleteDirectory: (dirPath: string) => Promise<boolean>;
   getAllowedExtensions: () => Promise<string[]>;
-  /** The installed SF Mono's bytes on macOS, else null (`utils/systemMonoFont.ts`). */
-  getSystemMonoFont?: () => Promise<SystemMonoFont | null>;
   getPathForFile: (file: File) => string;
   /**
    * The optional change id is a chat's change a window applies (agent-settings S4): main carries
@@ -922,16 +914,18 @@ type ElectronAPI = {
   onExtensionUpdateEvent: (
     callback: (event: import('./utils/extensionUpdater').ExtensionUpdateEvent) => void
   ) => () => void;
+  extensionUpdateInventory?: () => Promise<import('./utils/extensionUpdater').ExtensionUpdateRow[]>;
+  checkExtensionUpdates?: () => Promise<import('./utils/extensionUpdater').ExtensionUpdateRow[]>;
+  applyExtensionUpdates?: (keys: string[]) => Promise<void>;
   /**
    * OP-P0-11: the person accepted a held update (`update-held`) whose bundle
    * ships no `uv.lock`, so its packages are resolved during the update. Answers
-   * once the update finished or failed, which the update events report; an
-   * error here means it could not be sent at all, and `stopped` that the app is
-   * quitting, so nothing was applied and nothing is said.
+   * once the update finished or failed. A reported error already reached the
+   * window via update-error. A stopped update waits for another approval.
    */
   acceptUnpinnedExtensionUpdate: (
     heldId: string
-  ) => Promise<{ ok: true } | { stopped: true } | { error: string }>;
+  ) => Promise<import('./utils/extensionUpdater').AcceptUnpinnedResult>;
 
   // ── Tab tear-off and merge (docs/design/astryx-adoption/tab-tear-off-and-merge.md)
   //
@@ -1076,7 +1070,6 @@ const electronAPI: ElectronAPI = {
   deleteDirectory: (dirPath: string) => ipcRenderer.invoke('delete-directory', dirPath),
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getAllowedExtensions: () => ipcRenderer.invoke('get-allowed-extensions'),
-  getSystemMonoFont: () => ipcRenderer.invoke('get-system-mono-font'),
   setMenuBarIcon: (show: boolean, changeId?: string) =>
     ipcRenderer.invoke('set-menu-bar-icon', show, changeId),
   getMenuBarIconState: () => ipcRenderer.invoke('get-menu-bar-icon-state'),
@@ -1488,6 +1481,9 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('extension-update-event', listener);
     return () => ipcRenderer.removeListener('extension-update-event', listener);
   },
+  extensionUpdateInventory: () => ipcRenderer.invoke('extension-update:inventory'),
+  checkExtensionUpdates: () => ipcRenderer.invoke('extension-update:check'),
+  applyExtensionUpdates: (keys) => ipcRenderer.invoke('extension-update:apply', keys),
   acceptUnpinnedExtensionUpdate: (heldId) =>
     ipcRenderer.invoke('extension-update:accept-unpinned', heldId),
 

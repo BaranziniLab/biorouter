@@ -46,6 +46,7 @@ vi.mock('../../utils/userAction', () => ({ userActionHeaders: mocks.userActionHe
 
 vi.mock('../ConfigContext', () => ({
   useConfig: () => ({
+    extensionsList: [],
     read: vi.fn().mockResolvedValue('openai'),
     getProviders: vi.fn().mockResolvedValue(mocks.providers),
     providersList: mocks.providers,
@@ -245,10 +246,12 @@ describe('the Models page', () => {
     renderPage();
     expect(screen.getByRole('heading', { name: modelsPageCopy.title })).toBeInTheDocument();
     expect(await screen.findByTestId('model-chip-chat/openai')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Model setup for new chats' })).toBeVisible();
     expect(screen.getByText('IN-USE')).toBeInTheDocument();
     expect(screen.getByTestId('models-chat-models')).toBeInTheDocument();
     expect(screen.getByTestId('catalog')).toHaveAttribute('data-mode', 'page');
     expect(screen.getByTestId('models-decision-models')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Decisions for new chats' })).toBeVisible();
     expect(screen.getByText('SPEECH-MODELS')).toBeInTheDocument();
     // The downloaded local files sit behind a closed disclosure under the Local tab.
     expect(screen.getByRole('button', { name: /Downloaded models/ })).toBeInTheDocument();

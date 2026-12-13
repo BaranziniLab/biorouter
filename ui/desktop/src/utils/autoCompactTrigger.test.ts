@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  effectiveAutoCompactTrigger,
-  savedAutoCompactCeiling,
-} from './autoCompactTrigger';
+import { effectiveAutoCompactTrigger, savedAutoCompactCeiling } from './autoCompactTrigger';
 
 describe('the auto-compact ceiling, read the way the daemon reads it', () => {
   it.each([

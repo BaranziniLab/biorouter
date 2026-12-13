@@ -1,7 +1,7 @@
 // Regression gate for two rules about Electron draggable regions in the top
 // band, both of which jsdom is structurally incapable of checking.
 //
-//   #74 — the floating titlebar controls (sidebar toggle + New Window) must
+//   #74 — the conversations toggle in either the rail or the floor band must
 //         never fall inside a draggable region.
 //   the tab strip — NO point inside the strip's scroll box may resolve to
 //         `drag`, at any tab count. The strip used to be `drag` with a
@@ -39,7 +39,10 @@
 //
 // USAGE. Start the dev GUI with a CDP port (see
 // docs/desktop-ui/launching-the-dev-gui.md), drive it to a chat route with the
-// sidebar COLLAPSED — that is the only state where the rects overlap — then:
+// sidebar collapsed. Check the rail at 815px and above and the floating
+// disclosure below 815px. At the floor, repeat with the overlay open.
+//
+// (The disclosure keeps the same test id across this transition.)
 //
 //   node scripts/titlebar-appregion-check.mjs            # defaults to :9333
 //   node scripts/titlebar-appregion-check.mjs 9333 --json
@@ -111,7 +114,6 @@ const report = await page.evaluate(() => {
 
   const controls = [
     ['titlebar-sidebar-toggle', document.querySelector('[data-testid="titlebar-sidebar-toggle"]')],
-    ['titlebar-new-window', document.querySelector('[data-testid="titlebar-new-window"]')],
   ];
 
   const checked = [];
@@ -205,12 +207,6 @@ if (asJson) {
 if (!report.checked.length) {
   console.error('\nno titlebar controls rendered — drive the app to a route that shows them');
   process.exit(2);
-}
-if (report.sidebar !== 'collapsed') {
-  console.error(
-    `\nNOTE: sidebar is "${report.sidebar}", not "collapsed". The rects only overlap when it is ` +
-      'collapsed, so this run cannot detect the regression. Collapse it and re-run.'
-  );
 }
 const buried = report.checked.filter((c) => c.buried);
 if (buried.length) {

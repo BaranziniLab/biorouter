@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import {
   applySkillUpdates,
   checkSkillUpdates,
+  checkSelectedSkillUpdates,
   claimSkillUpdateNotices,
   deleteSkillBackups,
   restoreSkillBackup,
@@ -116,7 +117,20 @@ export async function checkForSkillUpdates(): Promise<SkillUpdateCheckResponse> 
   return response.data;
 }
 
+/** A stale row may have been edited since rendering. Only the daemon may decide to proceed. */
+export async function checkSelectedUpdates(ids: string[]): Promise<SkillUpdateCheckResponse> {
+  if (!ids.length) throw new Error('Choose at least one skill to update.');
+  const response = await checkSelectedSkillUpdates<true>({
+    body: { ids },
+    headers: await personHeaders(),
+    throwOnError: true,
+  });
+  return response.data;
+}
+
 export async function applyWaitingSkillUpdates(ids: string[]): Promise<SkillUpdatesOverview> {
+  // Empty ids approve ALL waiting edits on the daemon.
+  if (ids.length !== 1 || !ids[0]) throw new Error('Choose one skill to review.');
   const response = await applySkillUpdates<true>({
     body: { ids },
     headers: await personHeaders(),
@@ -225,10 +239,17 @@ export interface SkillUpdates {
  */
 export function useSkillUpdates(revision: number): SkillUpdates {
   const [overview, setOverview] = useState<SkillUpdatesOverview | null>(null);
+  const read = useRef(0);
+  const adopt = useCallback((value: SkillUpdatesOverview) => {
+    // A read started before the person's decision must never reinstate the old action.
+    ++read.current;
+    setOverview(value);
+  }, []);
   const reload = useCallback(async () => {
+    const request = ++read.current;
     try {
       const response = await skillUpdatesStatus<true>({ throwOnError: true });
-      setOverview(response.data);
+      if (request === read.current) setOverview(response.data);
     } catch {
       // Quiet: the rows keep their versions from the catalog and lose only the state line.
     }
@@ -244,7 +265,7 @@ export function useSkillUpdates(revision: number): SkillUpdates {
     () => (overview?.items ?? []).filter((item) => needsPerson(item.state)).map((i) => i.installId),
     [overview]
   );
-  return { byId, waiting, adopt: setOverview, reload };
+  return { byId, waiting, adopt, reload };
 }
 
 /** A catalog row's BAAM summary, if it has one. */

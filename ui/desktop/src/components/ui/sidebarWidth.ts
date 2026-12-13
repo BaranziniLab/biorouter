@@ -1,3 +1,5 @@
+import { SIDEBAR_COMPACT_WIDTH } from '../Layout/yieldLadder';
+
 /**
  * The left sidebar's width: its bounds, its clamp, and the stored preference.
  *
@@ -26,24 +28,15 @@
  */
 export const SIDEBAR_MIN_WIDTH = 216;
 
-/**
- * The default. 20% wider than the 240px that shipped, which is the point of the
- * change: at 240 a conversation title ran out of room mid-phrase, and the list
- * read as a column of prefixes.
- */
-export const SIDEBAR_DEFAULT_WIDTH = 288;
-
-/**
- * The ceiling — 25% over the default.
- *
- * Not an arbitrary stop. `SIDEBAR_MAX_WIDTH + 760` (the chat measure) is exactly
- * `SIDEBAR_COMPACT_WIDTH`, rung 1 of the yield ladder: at the narrowest window
- * that still gives the sidebar a column of its own, even a fully widened sidebar
- * leaves the reading column its whole measure. Below that width rung 1 has
- * already collapsed the sidebar to an overlay, where it costs the chat nothing.
- * So no sidebar width inside these bounds can starve the transcript.
- */
+export const SIDEBAR_DEFAULT_WIDTH = 260;
 export const SIDEBAR_MAX_WIDTH = 360;
+
+// A docked column may use only the space beyond the transcript's 816px.
+// Overlay width is independent of the preference and has no resize edge.
+export function sidebarWidthLimit(windowWidth: number): number {
+  if (windowWidth < SIDEBAR_COMPACT_WIDTH) return SIDEBAR_MAX_WIDTH;
+  return Math.min(SIDEBAR_MAX_WIDTH, SIDEBAR_DEFAULT_WIDTH + windowWidth - SIDEBAR_COMPACT_WIDTH);
+}
 
 /** Per-viewer convenience, so `localStorage` is the right home for it. */
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'biorouter:sidebar-width';

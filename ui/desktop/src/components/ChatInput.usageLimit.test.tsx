@@ -199,7 +199,7 @@ describe('the composer while a usage limit holds the chat', () => {
     expect(screen.getByTestId('footer-open-requests')).toHaveTextContent('1');
   });
 
-  it('opens Settings > App > Usage for the monthly limit', async () => {
+  it('opens Settings > Advanced > Usage for the monthly limit', async () => {
     api.getLimit.mockResolvedValue({ data: pausedBy('month') });
     render(composer());
     const notice = await screen.findByTestId('composer-usage-limit-notice');

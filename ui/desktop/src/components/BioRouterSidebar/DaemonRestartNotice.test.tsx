@@ -79,6 +79,25 @@ describe('DaemonRestartNotice (R-1)', () => {
     expect(screen.queryByTestId('daemon-restart-notice')).toBeNull();
   });
 
+  it('keeps one subscription and the retry state when the sidebar becomes inert', async () => {
+    const { bridge, emit } = installBridge('lost');
+    const { container, rerender } = render(<DaemonRestartNotice />);
+    const id = 'daemon-restart-notice';
+    expect(container).toContainElement(await screen.findByTestId(id));
+    rerender(<DaemonRestartNotice detached />);
+    expect(container).not.toContainElement(screen.getByTestId(id));
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(bridge.reconnectDaemon).toHaveBeenCalledTimes(1);
+    emit('reconnecting');
+    rerender(<DaemonRestartNotice />);
+    expect(container).toContainElement(screen.getByTestId(id));
+    expect(screen.getByRole('button', { name: 'Reconnecting…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Quit and reopen' })).toBeDisabled();
+    expect(bridge.onDaemonConnection).toHaveBeenCalledTimes(1);
+    emit('attached');
+    expect(screen.queryByTestId(id)).toBeNull();
+  });
+
   it('renders nothing on a surface with no shared daemon', async () => {
     Object.defineProperty(window, 'electron', { configurable: true, writable: true, value: {} });
     render(<DaemonRestartNotice />);

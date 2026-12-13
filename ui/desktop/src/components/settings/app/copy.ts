@@ -1,5 +1,5 @@
 /**
- * The words of the Settings shell and its App tab (codex simplicity redesign, spec §3.13).
+ * The words of the Settings page (codex simplicity redesign, spec §3.13).
  *
  * Tests import these instead of retyping them. A switch's accessible name IS its row label
  * (spec 2.6: names equal labels, so a person driving the app by voice says what they read), so a
@@ -11,14 +11,10 @@
 
 export const settingsShellCopy = {
   title: 'Settings',
-  /** Pinned by daemon copy ("Settings > App > Privacy", "Settings > App > Usage"); never rename. */
-  tabs: { models: 'Models', chat: 'Chat', app: 'App' },
-  /** The tab list's accessible name (the band's title names the page, not its switch). */
-  tabsLabel: 'Settings sections',
 } as const;
 
 export const generalCopy = {
-  section: 'General',
+  section: 'On this Mac',
   notifications: 'Notifications',
   notificationsHelp: 'Managed by your operating system.',
   /** macOS 13 renamed System Preferences to System Settings. */
@@ -46,9 +42,9 @@ export const generalCopy = {
 
 export const appearanceCopy = {
   section: 'Appearance',
-  theme: 'Theme',
+  theme: 'Mode',
   themeOptions: { light: 'Light', dark: 'Dark', system: 'System' },
-  palette: 'Color palette',
+  palette: 'Theme',
   textSize: 'Text size',
   textSizeOptions: { small: 'Small', standard: 'Standard', large: 'Large' },
 } as const;
@@ -82,18 +78,10 @@ export const aboutCopy = {
   opensInBrowser: 'Opens in your browser',
 } as const;
 
-/**
- * Server, between About and the Danger zone (PR-29, S17). The row label is pinned by copy that
- * points people at it ("Settings > App > Use external server": MSG-REMOTE-NO-KEY and the tray's
- * old backend card), so a rename changes those sentences too.
- */
 export const serverCopy = {
-  section: 'Server',
-  sectionHelp:
-    'Biorouter starts its own server on this computer unless you connect it to one running elsewhere.',
   useExternal: 'Use external server',
   useExternalHelp:
-    'Connect to a Biorouter server running elsewhere. New windows use it after you restart Biorouter.',
+    'Biorouter runs its own server unless you connect to one elsewhere. New windows use the external server after you restart Biorouter.',
   url: 'Server URL',
   urlPlaceholder: 'http://127.0.0.1:3000',
   urlWrongScheme: 'The address must start with http or https',

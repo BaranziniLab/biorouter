@@ -195,7 +195,7 @@ It cannot use other Biorouter tools (no shell, web or local files), post elsewhe
 
 For monitors and ad hoc decisions about your connected chat, choose a decision model whose affiliation says it runs on this computer, such as a local `tev1:0.8b`. Crew refuses one hosted elsewhere before sending anything to it. Your workspace grant (`run.create`) names only your chat's model. It does not name the decision model, which sends nothing off this computer. See [Decision models](../agent-loop/decision-models.md#privacy).
 
-The chat's Crew tools are one of Biorouter's capabilities, not an extension, so they are not on the **Extensions** page or in the **Tools** chip's list. The **Crew** switch in **Settings** > **Chat** > **Capabilities** sets whether new chats start with them, the tools of [Use Crew from a chat](#use-crew-from-a-chat) included. A chat you connect gets its channel tools with its access whatever the switch says. Turning the switch off does not end a chat's access; **Revoke access** does.
+The chat's Crew tools are one of Biorouter's capabilities, not an extension, so they are not on the **Extensions** page or in the **Tools** chip's list. The **New chats** switch on the **Crew** page sets whether new chats start with them, the tools of [Use Crew from a chat](#use-crew-from-a-chat) included. A chat you connect gets its channel tools with its access whatever the switch says. Turning the switch off does not end a chat's access; **Revoke access** does.
 
 ### A chat's fixed channel and model
 
@@ -255,7 +255,7 @@ A chat gets the two tools when all of these hold:
 
 - It is one of your own chats in the desktop app, or a terminal chat on the shared background service. A plain `biorouter session` in your terminal runs there whenever the background service is running, so it can use Crew as you ([Cards in a terminal chat](command-line.md#cards-in-a-terminal-chat)). An app's chat, a subagent, a scheduled run and a Crew task's chat do not get them.
 - It has no Crew access. A chat connected with `/crew` keeps only its channel tools, and cannot act as you.
-- The **Crew** switch in **Settings** > **Chat** > **Capabilities** was on when the chat started.
+- The **New chats** switch on the **Crew** page was on when the chat started.
 
 A chat on Claude Code or Codex gets both tools too, through the coding agent's tool bridge, and its changes ask you on the same cards. A change the coding agent sends again under the same call is applied once. Those two models are public, so such a chat reads only what a public model may read ([Privacy](#privacy-for-a-chat-that-reads-as-you)). Their tool bridge gives one call at most 10 minutes to wait for you, so there every card of one Crew request has to be answered within 9 and a half minutes of the request. A card still waiting then ends as if its time had run out, and nothing changes.
 

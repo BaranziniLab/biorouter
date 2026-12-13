@@ -34,6 +34,22 @@ beforeEach(() => resetAppliersForTests());
 afterEach(() => vi.unstubAllGlobals());
 
 describe('the page', () => {
+  it('leaves the remaining icon visible when the other cannot be restored', async () => {
+    const menuOnly = fakeMain({ menuBar: true, dock: false });
+    menuOnly.setDockIcon.mockResolvedValueOnce(false);
+    expect(
+      await setMenuBarIcon(false, menuOnly.state, { isMacOS: true, bridge: menuOnly })
+    ).toEqual({ menuBar: true, dock: false });
+    expect(menuOnly.setMenuBarIcon).not.toHaveBeenCalled();
+    const dockOnly = fakeMain({ menuBar: false, dock: true });
+    dockOnly.setMenuBarIcon.mockResolvedValueOnce(false);
+    expect(await setDockIcon(false, dockOnly.state, { isMacOS: true, bridge: dockOnly })).toEqual({
+      menuBar: false,
+      dock: true,
+    });
+    expect(dockOnly.setDockIcon).not.toHaveBeenCalled();
+  });
+
   it('hiding the menu bar icon while the Dock icon is hidden shows the Dock icon first', async () => {
     const main = fakeMain({ menuBar: true, dock: false });
     const next = await setMenuBarIcon(

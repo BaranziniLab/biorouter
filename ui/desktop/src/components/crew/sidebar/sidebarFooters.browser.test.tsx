@@ -1,30 +1,7 @@
 // @vitest-environment node
 /**
- * The two sidebar footers on `/crew`, measured side by side in a real layout engine.
- *
- * On `/crew` the app sidebar and the Crew sidebar stand next to each other down to the window's
- * foot, so their footers read as one band: the app sidebar's Settings row and Crew's You row. The
- * owner saw them disagree (2026-11-19): Crew's hairline sat several pixels above the app's, and
- * the two rows did not share a centre line. Nothing caught it, because each sidebar's own suite
- * measures only itself, and jsdom lays nothing out.
- *
- * This file paints the REAL `AppSidebar` inside the real `Sidebar` and `SidebarInset`, composed as
- * `AppLayout` composes them, and in the inset the Crew grid as `CrewLayout` composes it (`.crew-app`
- * holding `.crew-sidebar` around the real `CrewSidebar`), bundled with esbuild. The stylesheet is
- * `styles/main.css` compiled by Tailwind from the classes the bundle uses, followed by every
- * stylesheet the bundle imports (`sidebar.css`, `crew-app.css`, `crew-sidebar.css`, …), in the
- * order the app's bundler appends them. It then asserts, at several window sizes, app sidebar
- * widths and text sizes:
- *
- * - both footers end at the window's foot and draw their hairline at the same y, so the line runs
- *   on across the seam;
- * - the Settings row and the You row share one centre line, before a snapshot names me (one line,
- *   the SSH login) and after (my name, and "on {server}" under it);
- * - with one line, "Settings" and the login share a text baseline;
- * - the You row's text stays inside its own hover ground;
- * - the login is in the sidebar's sans, as every other line of chrome is (design.md D-33).
- *
- * Set `CREW_FOOTER_SHOTS_DIR` to also save light and dark screenshots of the two footers.
+ * Crew's You row occupies the conversations column. At full height it aligns
+ * with the rail toggle. A real updater notice takes space below the You row.
  */
 import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -49,7 +26,10 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { ChatProvider } from '../../../contexts/ChatContext';
 import { ConfigProvider } from '../../ConfigContext';
-import { Sidebar, SidebarInset, SidebarProvider } from '../../ui/sidebar';
+import { SidebarInset, SidebarProvider } from '../../ui/sidebar';
+import { createPortal } from 'react-dom';
+import { CrewColumnProvider, useCrewColumn } from '../CrewColumnSlot';
+import '../../Layout/shell.css';
 import AppSidebar from '../../BioRouterSidebar/AppSidebar';
 import { crewTestController } from '../files/crewTestController';
 import { CrewControllerProvider } from '../state/CrewControllerContext';
@@ -94,7 +74,7 @@ const snapshot = {
 };
 
 // 'login': no snapshot names me yet, so the You row is the SSH login alone (one line).
-// 'name': verified, so it is my name with "on hpc.ucsf.edu" under it (two lines).
+// Verified: the name and server label share a line.
 const named = window.__crewFooterState === 'name';
 const controller = crewTestController({
   connections: [connection],
@@ -110,23 +90,23 @@ const controller = crewTestController({
   status: named ? 'connected' : 'checking',
 });
 
+function CrewPortal() {
+  const host = useCrewColumn()?.host;
+  return host ? createPortal(<CrewSidebar />, host) : null;
+}
+
 function Shell() {
   const [chat, setChat] = React.useState({ sessionId: 's1', name: 'Survival analysis', messages: [], workflow: null });
   return (
     <ChatProvider chat={chat} setChat={setChat}>
       {/* AppLayout's own composition. */}
-      <div className="relative flex w-full flex-1" style={{ height: '100vh' }}>
-        <Sidebar variant="inset" collapsible="offcanvas">
+      <div className="biorouter-shell relative flex w-full flex-1" data-rail="visible">
           <AppSidebar onSelectSession={() => {}} currentPath="/crew" />
-        </Sidebar>
         <SidebarInset>
           <main className="route-container biorouter-route-surface relative z-[60] flex h-full min-h-0 min-w-0 flex-1 flex-col">
-            {/* CrewLayout's: the grid, the sidebar column, then the main area. */}
             <CrewControllerProvider controller={controller}>
               <div className="crew-app" data-crew-screen="channel">
-                <div className="crew-sidebar">
-                  <CrewSidebar />
-                </div>
+                <CrewPortal />
                 <div className="crew-main" />
               </div>
             </CrewControllerProvider>
@@ -141,7 +121,7 @@ createRoot(document.getElementById('root')).render(
   <MemoryRouter initialEntries={['/crew']}>
     <ConfigProvider>
       <SidebarProvider>
-        <Shell />
+        <CrewColumnProvider><Shell /></CrewColumnProvider>
       </SidebarProvider>
     </ConfigProvider>
   </MemoryRouter>
@@ -185,11 +165,12 @@ type State = 'login' | 'name';
 
 interface Measured {
   window: number;
-  app: { top: number; bottom: number; border: string };
-  crew: { top: number; bottom: number; border: string };
+  app: { top: number; bottom: number };
+  crew: { top: number; bottom: number };
   settings: { top: number; bottom: number };
   you: { top: number; bottom: number };
-  settingsBaseline: number;
+  toggle: { top: number; bottom: number };
+  inColumn: boolean;
   youLines: { top: number; bottom: number; baseline: number }[];
   settingsFont: string;
   youFonts: string[];
@@ -202,7 +183,7 @@ const near = (actual: number, expected: number, what: string) =>
   );
 const centre = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
 
-describe('the app sidebar’s footer and Crew’s You row, side by side', () => {
+describe('the rail and the Crew footer inside the shared column', () => {
   let browser: Browser | null = null;
   let script = '';
   let css = '';
@@ -357,43 +338,34 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
         probe.remove();
         return y;
       };
-      const hairline = (el: Element) => {
-        const cs = getComputedStyle(el);
-        return `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`;
-      };
       const appFooter = one('[data-testid="sidebar-footer"]');
       const crewFooter = one('[data-crew-you]');
-      const settingsLabel = one('[data-testid="sidebar-settings-button"] .br-nav-row-label');
+      const settings = one('[data-testid="sidebar-settings-button"]');
       // The You row's lines, top to bottom: my name (when a snapshot names me), then the place or
       // the login.
       const lines = Array.from(one('.crew-sidebar-you-text').children);
       return {
         window: window.innerHeight,
-        app: { ...box(appFooter), border: hairline(appFooter) },
-        crew: { ...box(crewFooter), border: hairline(crewFooter) },
-        settings: box(one('[data-testid="sidebar-settings-button"]')),
+        app: box(appFooter),
+        crew: box(crewFooter),
+        settings: box(settings),
         you: box(one('.crew-sidebar-you-trigger')),
-        settingsBaseline: baseline(settingsLabel),
+        toggle: box(one('[data-sidebar="trigger"]')),
+        inColumn: one('#conversations-column').contains(crewFooter),
         youLines: lines.map((line) => ({ ...box(line), baseline: baseline(line) })),
-        settingsFont: getComputedStyle(settingsLabel).fontFamily,
+        settingsFont: getComputedStyle(settings).fontFamily,
         youFonts: lines.map((line) => getComputedStyle(line).fontFamily),
       };
     });
 
   function expectAligned(m: Measured, state: State, what: string) {
-    // Both footers run to the window's foot…
-    near(m.app.bottom, m.window, `${what}: the app sidebar's footer ends at the window's foot`);
-    near(m.crew.bottom, m.window, `${what}: Crew's footer ends at the window's foot`);
-    // …and draw one hairline at one height, so the line runs on across the seam.
-    near(m.crew.top, m.app.top, `${what}: the two footers' hairlines`);
-    expect(m.crew.border, `${what}: the two hairlines are drawn alike`).toBe(m.app.border);
-    // The Settings row and the You row share one centre line.
-    near(centre(m.you), centre(m.settings), `${what}: the rows' centres`);
-    // The You row sits wholly under its hairline, and its text inside its own hover ground.
-    expect(m.you.top, `${what}: the You row starts under the hairline`).toBeGreaterThan(m.crew.top);
-    expect(m.you.bottom, `${what}: the You row ends inside the footer`).toBeLessThanOrEqual(
-      m.crew.bottom
-    );
+    expect(m.inColumn, what).toBe(true);
+    expect(m.app.bottom - m.app.top, 'the empty app footer takes no space').toBe(0);
+    near(centre(m.toggle), m.window - 42, `${what}: toggle`);
+    near(centre(m.settings), m.window - 86, `${what}: Settings`);
+    near(centre(m.you), centre(m.toggle), `${what}: Crew and Conversations`);
+    near(m.you.top, m.crew.top, `${what}: row inside Crew footer`);
+    near(m.you.bottom, m.crew.bottom, `${what}: row inside Crew footer`);
     const first = m.youLines[0];
     const last = m.youLines[m.youLines.length - 1];
     expect(first.top + EPSILON, `${what}: the text starts inside the row`).toBeGreaterThanOrEqual(
@@ -403,9 +375,8 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
       m.you.bottom
     );
     expect(m.youLines, `${what}: the You row's lines`).toHaveLength(state === 'name' ? 2 : 1);
-    if (state === 'login') {
-      // One line beside one line: "Settings" and the login sit on one baseline.
-      near(first.baseline, m.settingsBaseline, `${what}: "Settings" and the login's baselines`);
+    if (state === 'name') {
+      near(first.baseline, last.baseline, `${what}: name and server share a baseline`);
     }
     // Chrome is in the sans (design.md D-33): the login and the place included.
     for (const font of m.youFonts) {
@@ -417,11 +388,11 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
     { width: 1200, height: 800 },
     { width: 1600, height: 1000 },
   ] as const;
-  const SIDEBARS = [216, 288, 360] as const;
+  const SIDEBARS = [216, 260, 360] as const;
   const STATES: State[] = ['login', 'name'];
 
   it.each(STATES)(
-    'lines up the hairlines and the rows at every app sidebar width and window size (%s)',
+    'lines up the You row and the toggle at every sidebar width and window size (%s)',
     async (state) => {
       if (!browser) return;
       for (const size of WINDOWS) {
@@ -447,7 +418,7 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
     async (state) => {
       if (!browser) return;
       for (const scale of [1.15, 1.3]) {
-        const tab = await open({ width: 1440, height: 900, sidebar: 288, state, scale });
+        const tab = await open({ width: 1440, height: 900, sidebar: 260, state, scale });
         try {
           expectAligned(await measure(tab), state, `${state}, text ×${scale}`);
         } finally {
@@ -458,22 +429,17 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
     180_000
   );
 
-  // A ready update adds a row above Settings, so the app footer grows by that row and its rule
-  // rises above Crew's: a second row is a different footer, not a near miss. Settings stays the
-  // footer's last row, so the two rows keep their centre line.
   it.each(STATES)(
-    'keeps the rows on one centre line while the app footer also offers an update (%s)',
+    'fits an update below Crew without moving the rail (%s)',
     async (state) => {
       if (!browser) return;
-      const tab = await open({ width: 1440, height: 900, sidebar: 288, state, update: true });
+      const tab = await open({ width: 1440, height: 900, sidebar: 260, state, update: true });
       try {
         const m = await measure(tab);
-        near(centre(m.you), centre(m.settings), `${state}, update row: the rows' centres`);
-        near(m.app.bottom, m.window, `${state}, update row: the app footer's foot`);
-        near(m.crew.bottom, m.window, `${state}, update row: Crew's footer's foot`);
-        expect(m.app.top, `${state}, update row: the app footer grew by its row`).toBeLessThan(
-          m.crew.top
-        );
+        near(centre(m.toggle), m.window - 42, 'rail toggle');
+        near(m.app.bottom, m.window - 10, 'app footer clears the frame');
+        expect(m.crew.bottom).toBeLessThan(m.app.top);
+        expect(m.app.top).toBeLessThan(m.app.bottom);
       } finally {
         await tab.close();
       }
@@ -487,13 +453,13 @@ describe('the app sidebar’s footer and Crew’s You row, side by side', () => 
       if (!browser) return;
       const measured: [string, Measured][] = [];
       for (const mode of ['light', 'dark'] as const) {
-        const tab = await open({ width: 1440, height: 900, sidebar: 288, state, mode });
+        const tab = await open({ width: 1440, height: 900, sidebar: 260, state, mode });
         try {
           if (SHOTS) {
             // Both modes are saved before anything is asserted, so a failing layout is on
             // record too. Device pixels at 2x, so a 1px step between the hairlines shows.
             mkdirSync(SHOTS, { recursive: true });
-            const clip = { x: 0, y: 900 - 120, width: 288 + 240 + 160, height: 120 };
+            const clip = { x: 0, y: 900 - 120, width: 260 + 240 + 160, height: 120 };
             await tab.screenshot({
               path: resolve(SHOTS, `crew-footers-${state}-${mode}.png`),
               clip,

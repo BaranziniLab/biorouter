@@ -99,13 +99,14 @@ describe('the settings row hover wash', () => {
   /**
    * A bottom BORDER on a rounded row curls up at both ends (plainly in forced colours, which
    * paint every border in the text colour). The divider is a straight line under the row, inset
-   * by the corner radius, and the border stays only as 1px of transparent room so no row moves
+   * to the label, and the border stays only as 1px of transparent room so no row moves
    * (Crew's `dialogs/dialogs.css` recipe, QA Q4-25).
    */
-  it('draws a straight hairline inset by the row radius, not a curling border', () => {
+  it('draws a straight hairline aligned to each label', () => {
     expect(baseRule()).toMatch(/border-bottom:\s*1px solid transparent;/);
     const line = ruleFor(/\.biorouter-list-row::after,\s*\.biorouter-settings-row::after/);
-    expect(line).toMatch(/inset-inline:\s*var\(--radius-md\);/);
+    expect(line).toMatch(/inset-inline:\s*8px;/);
+    expect(CSS).toMatch(/\.biorouter-settings-row::after\s*\{\s*inset-inline:\s*12px;/);
     expect(line).toMatch(/bottom:\s*-1px;/);
     expect(line).toMatch(/border-top:\s*1px solid var\(--border-subtle\);/);
     expect(

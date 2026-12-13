@@ -69,9 +69,7 @@ function list(view: SidebarChatView) {
         isLoadingMore={false}
         onLoadMore={vi.fn()}
         onOpen={vi.fn()}
-        onViewAll={vi.fn()}
         view={view}
-        onViewChange={vi.fn()}
         homeDir="/Users/x"
       />
     </SidebarProvider>

@@ -796,7 +796,7 @@ describe('WorkspaceSettingsDialog, the seams (QA Q3-40, Q3-26, Q3-33)', () => {
     expect(row).toMatch(/margin-bottom:\s*1px;/);
     const line = cssRule('.crew-settings-panel .crew-settings-row::after');
     expect(line).toMatch(/position:\s*absolute;/);
-    expect(line).toMatch(/inset-inline:\s*var\(--radius-md\);/);
+    expect(line).toMatch(/inset-inline:\s*8px;/);
     // A border, which forced colours still draw; they drop background colours.
     expect(line).toMatch(/border-top:\s*1px solid var\(--border-subtle\);/);
     expect(line).not.toMatch(/background/);

@@ -11,7 +11,7 @@ import {
 } from './UsageLimitsRows';
 
 /**
- * Settings > App > Usage's Limits group (owner requirement 3): the monthly limit and the default
+ * Settings > Advanced > Usage's Limits group (owner requirement 3): the monthly limit and the default
  * limit per chat, "No limit" until set, in dollars (first, for a priced model) or tokens, whether
  * or not Show costs is on, saved through `PUT /usage/limits` with the person's proof. The monthly
  * row also says what the month used against its limit and whether it is near or reached.

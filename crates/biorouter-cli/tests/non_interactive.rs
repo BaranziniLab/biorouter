@@ -792,6 +792,7 @@ fn a_version_or_help_probe_names_the_program_and_writes_nothing() {
     for args in [
         &["--help"][..],
         &["session", "--help"],
+        &["configure", "--help"],
         &["help", "run"],
         &["-V"],
     ] {
@@ -812,6 +813,21 @@ fn a_version_or_help_probe_names_the_program_and_writes_nothing() {
         );
         let entries: Vec<_> = std::fs::read_dir(written).unwrap().collect();
         assert!(entries.is_empty(), "a probe created {entries:?}");
+    }
+}
+
+#[test]
+fn bare_command_routes_a_fresh_or_still_empty_profile_to_setup() {
+    let sandbox = Sandbox::new();
+    for _ in 0..2 {
+        let out = sandbox.run(&[], "");
+        let stderr = text(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("`biorouter configure` is interactive and needs a terminal"),
+            "{stderr}"
+        );
+        assert!(sandbox.config_yaml().is_file());
     }
 }
 

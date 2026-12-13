@@ -1,122 +1,142 @@
-/**
- * The two tab switches of Settings > App > General, both honoured by the DAEMON
- * and stored through the same `/config/upsert` route every other preference
- * uses, because the reader is the Rust side, not the renderer.
- *
- * - "Never open tabs automatically" (BR-71 §8.1, decision 7,
- *   `WORKSPACE_ANNOUNCE_ONLY`): when it is on, `workspace_open` and subagent
- *   spawns post a notification instead of opening a tab, and the tool result
- *   tells the model that no tab was opened.
- * - "Open subagent tabs automatically" (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`,
- *   default off): subagents run in the background and the chat summary lists
- *   them; turned on, each new subagent opens its own tab as it used to. A spawn
- *   that asks for a tab (`visible: true`, or a placement) gets one either way.
- *   "Never open tabs automatically" wins over both: with it on, the daemon
- *   posts a notification instead of any subagent tab (`resolve_visibility` in
- *   `agents/subagent_tool.rs`), so this switch then changes nothing, and its
- *   help says so rather than the switch being disabled.
- *
- * It used to be a whole "Workspace" section for one row. They are rows of
- * Settings > App > General now (spec §3.13), each named by its visible label
- * and mounted one after the other by `AppSettingsSection`.
- */
-import { useEffect } from 'react';
-import { StoredSwitch } from '../StoredSwitch';
-import { recall, useLastKnown } from '../lastKnown';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLastKnown } from '../lastKnown';
 import { useSettingRevision } from '../../../settings/useSettingValue';
 import { SettingRow } from '../../ui/setting-row';
 import { useConfig } from '../../ConfigContext';
-import { generalCopy } from './copy';
+import { SettingSelect } from '../SettingSelect';
+import { SETTINGS_SECTION_IDS } from '../settingsSections';
 
 export const ANNOUNCE_ONLY_KEY = 'WORKSPACE_ANNOUNCE_ONLY';
 export const OPEN_SUBAGENT_TABS_KEY = 'BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS';
 
-export function NeverOpenTabsRow() {
+const choices = [
+  { value: 'always', label: 'Always' },
+  { value: 'background', label: 'Not for subagents' },
+  { value: 'never', label: 'Never' },
+] as const;
+type Choice = (typeof choices)[number]['value'];
+
+// A remount during the two-key transition must wait for both writes before reading.
+let pending: Promise<void> | undefined;
+
+export function AutomaticTabsRow() {
   const { upsert, read } = useConfig();
-  // `undefined` until the daemon has answered, and only the first time this window asks: each
-  // visit starts from the last answer and replaces it when the new one lands (V4-R7-2). Until one
-  // is known the switch holds its place unpainted (`StoredSwitch`): a placeholder `false` drew
-  // the OFF knob for a person who had turned this on, and slid it across on every visit.
   const [announceOnly, setAnnounceOnly] = useLastKnown<boolean>('announceOnly');
-  // Read again when a chat or a hand edit changes it while the tab is open.
-  const revision = useSettingRevision('general.never_open_tabs');
-
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const value = await read(ANNOUNCE_ONLY_KEY, false);
-      if (!cancelled) setAnnounceOnly(value === true);
-    })().catch(() => {
-      /* unreadable config → the default (tabs open), same as the daemon's, unless a read said otherwise */
-      if (!cancelled && recall('announceOnly') === undefined) setAnnounceOnly(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [read, setAnnounceOnly, revision]);
-
-  const onToggle = async (next: boolean) => {
-    setAnnounceOnly(next);
-    try {
-      await upsert(ANNOUNCE_ONLY_KEY, next, false);
-    } catch {
-      setAnnounceOnly(!next); // roll the switch back if the write failed
-    }
-  };
-
-  return (
-    <SettingRow
-      data-setting-id="general.never_open_tabs"
-      label={generalCopy.announceOnly}
-      help={generalCopy.announceOnlyHelp}
-    >
-      <StoredSwitch
-        checked={announceOnly ?? null}
-        onCheckedChange={(next) => void onToggle(next)}
-      />
-    </SettingRow>
-  );
-}
-
-export function OpenSubagentTabsRow() {
-  const { upsert, read } = useConfig();
-  // The same contract as the row above (V4-R7-2): `undefined` until the daemon has answered, and
-  // only the first time this window asks, because each visit starts from the last answer and
-  // `warmSettings.ts` asks while Settings opens. Never a guess: the switch holds its place
-  // unpainted until it knows.
   const [openTabs, setOpenTabs] = useLastKnown<boolean>('openSubagentTabs');
-  const revision = useSettingRevision('general.open_subagent_tabs');
+  const [saving, setSaving] = useState(() => !!pending);
+  const [error, setError] = useState<string>();
+  const [readFailed, setReadFailed] = useState(false);
+  const generation = useRef(0);
+  const revision = useSettingRevision(['general.never_open_tabs', 'general.open_subagent_tabs']);
+
+  const readPair = useCallback(async () => {
+    const request = ++generation.current;
+    if (pending) await pending;
+    if (request !== generation.current) return;
+    try {
+      const [never, subagents] = await Promise.all([
+        read(ANNOUNCE_ONLY_KEY, false),
+        read(OPEN_SUBAGENT_TABS_KEY, false),
+      ]);
+      if (request !== generation.current) return;
+      setAnnounceOnly(never === true);
+      setOpenTabs(subagents === true);
+      setReadFailed(false);
+    } catch {
+      if (request === generation.current) setReadFailed(true);
+    } finally {
+      if (request === generation.current) setSaving(false);
+    }
+  }, [read, setAnnounceOnly, setOpenTabs]);
 
   useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const value = await read(OPEN_SUBAGENT_TABS_KEY, false);
-      if (!cancelled) setOpenTabs(value === true);
-    })().catch(() => {
-      /* unreadable config → the daemon's default (background, no tab), unless a read said otherwise */
-      if (!cancelled && recall('openSubagentTabs') === undefined) setOpenTabs(false);
-    });
+    void readPair();
     return () => {
-      cancelled = true;
+      generation.current += 1;
     };
-  }, [read, setOpenTabs, revision]);
+  }, [readPair, revision]);
 
-  const onToggle = async (next: boolean) => {
-    setOpenTabs(next);
-    try {
-      await upsert(OPEN_SUBAGENT_TABS_KEY, next, false);
-    } catch {
-      setOpenTabs(!next); // roll the switch back if the write failed
-    }
+  const value =
+    announceOnly === undefined || openTabs === undefined
+      ? null
+      : announceOnly
+        ? 'never'
+        : openTabs
+          ? 'always'
+          : 'background';
+
+  const choose = (next: Choice) => {
+    if (pending || value === null || next === value) return;
+    generation.current += 1;
+    setSaving(true);
+    setError(undefined);
+    let partial = false;
+    const save = async () => {
+      if (next === 'never') {
+        await upsert(ANNOUNCE_ONLY_KEY, true, false);
+        setAnnounceOnly(true);
+        return;
+      }
+      // Never overrides even explicit placement. Restore the preference before lifting it.
+      const subagents = next === 'always';
+      if (subagents !== openTabs) {
+        await upsert(OPEN_SUBAGENT_TABS_KEY, subagents, false);
+        setOpenTabs(subagents);
+        partial = true;
+      }
+      if (announceOnly) {
+        await upsert(ANNOUNCE_ONLY_KEY, false, false);
+        setAnnounceOnly(false);
+      }
+    };
+    pending = save().then(
+      () => {
+        pending = undefined;
+        setSaving(false);
+      },
+      () => {
+        pending = undefined;
+        setError(
+          partial
+            ? 'The subagent preference was saved, but Never could not be turned off.'
+            : 'Could not save how tabs open.'
+        );
+        void readPair();
+      }
+    );
   };
 
   return (
-    <SettingRow
-      data-setting-id="general.open_subagent_tabs"
-      label={generalCopy.openSubagentTabs}
-      help={generalCopy.openSubagentTabsHelp}
-    >
-      <StoredSwitch checked={openTabs ?? null} onCheckedChange={(next) => void onToggle(next)} />
-    </SettingRow>
+    <div id={SETTINGS_SECTION_IDS.automaticTabs} data-setting-id="general.open_subagent_tabs">
+      <SettingRow
+        data-setting-id="general.never_open_tabs"
+        label="Open tabs automatically"
+        help="Subagents can run in the background unless a tab is explicitly requested. Never sends a notification instead, even for requested tabs."
+        status={
+          error || readFailed ? (
+            <span role="alert">
+              {error}{' '}
+              {readFailed && (
+                <>
+                  Could not read tab preferences.{' '}
+                  <button type="button" className="underline" onClick={() => void readPair()}>
+                    Try again
+                  </button>
+                </>
+              )}
+            </span>
+          ) : undefined
+        }
+      >
+        <SettingSelect
+          options={choices}
+          value={value}
+          disabled={saving || readFailed}
+          onValueChange={choose}
+          data-testid="automatic-tabs-trigger"
+          triggerClassName="w-64"
+        />
+      </SettingRow>
+    </div>
   );
 }

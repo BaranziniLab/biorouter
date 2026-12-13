@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router-dom';
 import KnowledgeView from './KnowledgeView';
 import { knowledgeCopy } from './copy';
 
@@ -35,6 +36,8 @@ const mocks = vi.hoisted(() => ({
   setPrimaryKbId: vi.fn(),
   toggleKbHidden: vi.fn(),
 }));
+
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ extensionsList: [] }) }));
 
 vi.mock('./KnowledgeContext', () => ({
   useKnowledge: () => ({
@@ -132,7 +135,7 @@ describe('closing the knowledge-base manager', () => {
   // Escape. Focus was on <body> with no dialog open.
   it('gives focus back to the selector after a keyboard pick and Escape', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = await focusTrigger();
 
     await keyboardPick(user, 'Manage bases');
@@ -145,7 +148,7 @@ describe('closing the knowledge-base manager', () => {
 
   it('gives it back through the chooser: Escape returns to the manager, the next Escape to the selector', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = await focusTrigger();
 
     await keyboardPick(user, 'Create knowledge base');
@@ -165,7 +168,7 @@ describe('closing the knowledge-base manager', () => {
   // Escape: focus used to be left on <body> and the next Tab began at the top of the window.
   it('gives focus back to the selector after a pointer pick closed with Escape', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = screen.getByRole('button', { name: TRIGGER_NAME });
 
     await user.click(trigger);
@@ -179,7 +182,7 @@ describe('closing the knowledge-base manager', () => {
 
   it('gives it back through the chooser after a pointer pick: Escape, then Escape again', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = screen.getByRole('button', { name: TRIGGER_NAME });
 
     await user.click(trigger);
@@ -200,7 +203,7 @@ describe('closing the knowledge-base manager', () => {
   // a control the person clicked, so a pointer in, pointer out visit gives nothing back.
   it('does not move focus to the selector after a pointer pick closed with the pointer', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = screen.getByRole('button', { name: TRIGGER_NAME });
 
     await user.click(trigger);
@@ -216,7 +219,7 @@ describe('closing the knowledge-base manager', () => {
   // decides, as it does for a menu-opened dialog.
   it('does not move focus to the selector when the dialog is closed with the pointer', async () => {
     const user = userEvent.setup();
-    render(<KnowledgeView />);
+    render(<KnowledgeView />, { wrapper: MemoryRouter });
     const trigger = await focusTrigger();
 
     await keyboardPick(user, 'Manage bases');
@@ -234,7 +237,7 @@ describe('closing the knowledge-base manager', () => {
     state.bases = [];
     state.primaryKbId = null;
     try {
-      render(<KnowledgeView />);
+      render(<KnowledgeView />, { wrapper: MemoryRouter });
       const choose = screen.getByRole('button', { name: 'Import .brkb' });
       await act(async () => choose.focus());
       await user.keyboard('{Enter}');

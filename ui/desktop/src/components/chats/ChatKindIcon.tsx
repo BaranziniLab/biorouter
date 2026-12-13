@@ -1,9 +1,11 @@
+import type { Ref } from 'react';
 import { cn } from '../../utils';
 import { usePrivacyTiersEnabled } from '../ConfigContext';
 import type { SessionClassification } from '../../api/types.gen';
 import { chatIconFor, chatKindOf, chatPrivacyMark, type ChatKindSource } from './chatKind';
 
 interface ChatKindIconProps {
+  ref?: Ref<SVGSVGElement>;
   session: ChatKindSource;
   tier?: SessionClassification | null;
   className?: string;
@@ -14,12 +16,7 @@ interface ChatKindIconProps {
    * would take that away.
    */
   testId?: string;
-  /**
-   * This is the chat the user is currently in: the body takes the default
-   * ink instead of the muted one. The lock badge keeps the accent either way
-   * (it is authored CSS on `.br-icon-lock-badge`), so a private active row
-   * still shows the badge in colour.
-   */
+  /** The active chat uses default ink for the glyph and its lock. */
   isActive?: boolean;
 }
 
@@ -32,13 +29,7 @@ interface ChatKindIconProps {
  * all about what any row was. Folding the tier into the glyph frees the row and
  * removes a mark the eye had to learn separately.
  *
- * ⚠ **Private is the lock badge, a shape, on every kind.** The glyph no
- * longer carries a tier ink: the coral body made an all-private list a wall of
- * coral glyphs. The ink is applied here, not by each caller, so the surfaces
- * that draw chats cannot disagree: the body is muted at rest and default ink
- * on the active row, and only the badge wears the family accent (authored in
- * main.css, `.br-icon-lock-badge`). A caller's className still wins over the
- * body ink, because it comes last.
+ * A private chat carries a lock on the kind glyph, in that glyph's ink.
  *
  * ⚠ **It always draws in a 16px slot** (`--icon-row`, authored on
  * `.br-chat-kind-icon` in main.css), whatever size class a caller passes, so a
@@ -59,6 +50,7 @@ interface ChatKindIconProps {
  * never pass `'public'` to fill the gap.
  */
 export function ChatKindIcon({
+  ref,
   session,
   tier,
   className,
@@ -71,6 +63,7 @@ export function ChatKindIcon({
 
   return (
     <Icon
+      ref={ref}
       data-testid={testId ?? 'chat-kind-icon'}
       data-chat-kind={kind}
       // `private` | `public` | `unknown` | `off`. The dimming that makes

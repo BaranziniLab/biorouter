@@ -54,9 +54,7 @@ import {
   CHAT_MEASURE,
   SUMMARY_RAIL_CHAT_FLOOR,
   SUMMARY_RAIL_HIDDEN,
-  SUMMARY_RAIL_MAX_WIDTH,
-  SUMMARY_RAIL_MIN_WIDTH,
-  SUMMARY_RAIL_RETURN_BUFFER,
+  SUMMARY_RAIL_WIDTH,
   SUMMARY_RAIL_SHOW_WIDTH,
   type SummaryRailFit,
   summaryRailFit,
@@ -604,44 +602,23 @@ describe('summaryRailFit (rung 0: the summary rail yields first)', () => {
     previewWidth = 0
   ) => summaryRailFit({ paneWidth, previewMode, previewWidth, previous });
 
-  it('pins the arithmetic: 760 + 56 = 816, 816 + 240 = 1056', () => {
+  it('leaves 163px each side of the full transcript and a fixed 280px dock', () => {
     expect(CHAT_MEASURE).toBe(760);
     expect(CHAT_COLUMN_CHROME).toBe(56);
     expect(CHAT_FULL_MEASURE_WIDTH).toBe(816);
-    expect(SUMMARY_RAIL_MIN_WIDTH).toBe(240);
-    expect(SUMMARY_RAIL_MAX_WIDTH).toBe(280);
-    expect(SUMMARY_RAIL_CHAT_FLOOR).toBe(816);
-    expect(SUMMARY_RAIL_SHOW_WIDTH).toBe(1056);
-    expect(SUMMARY_RAIL_RETURN_BUFFER).toBe(12);
+    expect(SUMMARY_RAIL_WIDTH).toBe(280);
+    expect(SUMMARY_RAIL_CHAT_FLOOR).toBe(1086);
+    expect(SUMMARY_RAIL_SHOW_WIDTH).toBe(1366);
   });
 
-  it('shows at 1056 and not at 1055 while it is showing', () => {
-    expect(fit(1055, shown(240))).toEqual(measuredHidden);
-    expect(fit(1056, shown(240))).toEqual(shown(240));
-  });
-
-  it('comes back at 1068, not 1067, after a measured hide', () => {
-    expect(fit(1067, measuredHidden)).toEqual(measuredHidden);
-    expect(fit(1068, measuredHidden)).toEqual(shown(252));
-    for (let pane = 1056; pane < 1068; pane++) {
-      expect(fit(pane, measuredHidden).fits, String(pane)).toBe(false);
+  it('uses the same exact threshold on mount, hide and return', () => {
+    for (const previous of [null, SUMMARY_RAIL_HIDDEN, measuredHidden, shown(280)]) {
+      expect(fit(1365, previous)).toEqual(measuredHidden);
+      expect(fit(1365.9, previous)).toEqual(measuredHidden);
+      expect(fit(1366, previous)).toEqual(shown(280));
+      expect(fit(1367, previous)).toEqual(shown(280));
+      expect(fit(4000, previous)).toEqual(shown(280));
     }
-  });
-
-  it('uses the base threshold on the first sample of a mount', () => {
-    // A tab switch at 1060px keeps the rail the previous tab showed.
-    expect(fit(1056, null)).toEqual(shown(240));
-    expect(fit(1055, null)).toEqual(measuredHidden);
-    // An answer that never saw a width is not a measured hide either.
-    expect(fit(1056, SUMMARY_RAIL_HIDDEN)).toEqual(shown(240));
-  });
-
-  it('steps its width with the room: 1056 → 240, 1076 → 260, 1096 → 280, then holds', () => {
-    expect(fit(1056).width).toBe(240);
-    expect(fit(1076).width).toBe(260);
-    expect(fit(1096).width).toBe(280);
-    expect(fit(4000).width).toBe(280);
-    expect(fit(1076.6).width).toBe(260);
   });
 
   it('never costs the conversation its full measure', () => {
@@ -650,59 +627,47 @@ describe('summaryRailFit (rung 0: the summary rail yields first)', () => {
         const answer = fit(pane, previous);
         if (answer.fits) {
           expect(pane - answer.width, String(pane)).toBeGreaterThanOrEqual(SUMMARY_RAIL_CHAT_FLOOR);
-          expect(answer.width).toBeGreaterThanOrEqual(SUMMARY_RAIL_MIN_WIDTH);
-          expect(answer.width).toBeLessThanOrEqual(SUMMARY_RAIL_MAX_WIDTH);
+          expect(answer.width).toBe(SUMMARY_RAIL_WIDTH);
         }
       }
     }
   });
 
   it('subtracts a side preview and never docks beside a stacked one', () => {
-    expect(fit(2272, null, 'side', 920)).toEqual(shown(280));
+    expect(fit(2286, null, 'side', 920)).toEqual(shown(280));
     expect(fit(1632, null, 'side', 783)).toEqual(measuredHidden);
     expect(fit(1152, shown(280), 'side', 512)).toEqual(measuredHidden);
     for (const pane of [800, 1200, 4000]) {
       expect(fit(pane, shown(280), 'stack', 0)).toEqual(measuredHidden);
     }
     // A preview width that was never measured subtracts nothing.
-    expect(fit(1152, null, 'side', 0)).toEqual(shown(280));
+    expect(fit(1366, null, 'side', 0)).toEqual(shown(280));
   });
 
-  it('docks beside a default-width side preview from a 1976px pane, and not at 1975', () => {
+  it('docks beside a default-width side preview from a 2286px pane, and not at 2285', () => {
     // Rung 2 gives a default preview its 920px ceiling from a 1917px pane.
     const beside = (pane: number) =>
       fit(pane, null, 'side', previewSideWidth({ paneWidth: pane, userWidth: null }));
-    expect(previewSideWidth({ paneWidth: 1976, userWidth: null })).toBe(920);
-    expect(beside(1975)).toEqual(measuredHidden);
-    expect(beside(1976)).toEqual(shown(240));
-    for (let pane = 800; pane < 1976; pane++) expect(beside(pane).fits, String(pane)).toBe(false);
+    expect(previewSideWidth({ paneWidth: 2286, userWidth: null })).toBe(920);
+    expect(beside(2285)).toEqual(measuredHidden);
+    expect(beside(2286)).toEqual(shown(280));
+    for (let pane = 800; pane < 2286; pane++) expect(beside(pane).fits, String(pane)).toBe(false);
   });
 
   it('answers the previous result for a pane it has not measured', () => {
     for (const pane of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(fit(pane, shown(260))).toEqual(shown(260));
+      expect(fit(pane, shown(280))).toEqual(shown(280));
       expect(fit(pane, measuredHidden)).toEqual(measuredHidden);
       expect(fit(pane, null)).toEqual(SUMMARY_RAIL_HIDDEN);
     }
   });
 
-  it('matches the worked table at the default 288px sidebar', () => {
-    // window → pane (window − 288 with the sidebar open, the window itself under 1120)
-    const table: Array<[pane: number, width: number | null]> = [
-      [1048, null], // 1048 window, sidebar overlay
-      [1100, 280], // 1100 window, sidebar overlay
-      [832, null], // 1120 window
-      [992, null], // 1280 window
-      [1056, 240], // 1344 window
-      [1078, 262], // 1366 window
-      [1152, 280], // 1440 window
-      [1632, 280], // 1920 window
-    ];
-    for (const [pane, width] of table) {
-      const answer = fit(pane);
-      expect(answer.fits, String(pane)).toBe(width !== null);
-      if (width !== null) expect(answer.width, String(pane)).toBe(width);
-    }
+  it('uses the popover at 1440 and can dock at 1720 with the default column', () => {
+    const shell = 94 + 260;
+    expect(fit(1440 - shell)).toEqual(measuredHidden);
+    expect(fit(1719 - shell)).toEqual(measuredHidden);
+    expect(fit(1720 - shell)).toEqual(shown(280));
+    expect(fit(1920 - shell)).toEqual(shown(280));
   });
 });
 
@@ -878,9 +843,9 @@ describe('rung 5', () => {
       expect(controls(300, 'glyph', 1)).toEqual({ action: false, menu: false });
     });
 
-    it('fits the menu beside the band action from 56px of room', () => {
-      expect(controls(63, 'band', 2)).toEqual({ action: true, menu: false });
-      expect(controls(64, 'band', 2)).toEqual({ action: true, menu: true });
+    it('fits the menu beside the band action from 60px of room', () => {
+      expect(controls(67, 'band', 2)).toEqual({ action: true, menu: false });
+      expect(controls(68, 'band', 2)).toEqual({ action: true, menu: true });
     });
 
     it('fits the menu alone from 28px of room in card and glyph density', () => {
@@ -888,9 +853,9 @@ describe('rung 5', () => {
       expect(controls(36, 'glyph', 2)).toEqual({ action: false, menu: true });
     });
 
-    it('leaves the titlebar reserve free: no menu under a 208px first pane', () => {
-      expect(controls(207, 'card', 2, 172)).toEqual({ action: false, menu: false });
-      expect(controls(208, 'card', 2, 172)).toEqual({ action: false, menu: true });
+    it('leaves the titlebar reserve free: no menu under a 148px first pane', () => {
+      expect(controls(147, 'glyph', 2, 112)).toEqual({ action: false, menu: false });
+      expect(controls(148, 'glyph', 2, 112)).toEqual({ action: false, menu: true });
     });
   });
 });

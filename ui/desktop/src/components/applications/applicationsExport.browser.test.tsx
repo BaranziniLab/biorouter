@@ -17,7 +17,7 @@
  *   its last rows, which the shell's `overflow: hidden` used to do without a scrollbar;
  * - the app check's findings sit in a warning Note, the shell body is the one scroller, the Note's
  *   own ceiling folds a long list behind "Show more", and focus lands on the findings;
- * - every size in the view and the dialog is on the five-step scale.
+ * - rows and dialog content use supporting and body sizes, with a subheading for the dialog title.
  *
  * Set `VIEWS_A_SHOTS` to a directory to also write a screenshot of each state, light and dark.
  */
@@ -25,6 +25,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applicationConfig } from './applicationConfig.fixture';
 import { build } from 'esbuild';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -35,9 +36,6 @@ const STYLES = resolve(here, '../../styles');
 const requireFromDesktop = createRequire(resolve(here, '../../../package.json'));
 const SHOTS = process.env.VIEWS_A_SHOTS;
 const ORIGIN = 'http://harness.test';
-
-/** The type scale (spec 2.1): the only sizes a visible run of text may take. */
-const SCALE = [12, 13, 14, 17, 24];
 
 const ENTRY = `
 import * as React from 'react';
@@ -156,6 +154,7 @@ describe('Applications and its export dialog, in Chromium', () => {
     }
     const bundle = await build({
       stdin: { contents: ENTRY, loader: 'tsx', resolveDir: here, sourcefile: 'entry.tsx' },
+      plugins: [applicationConfig],
       bundle: true,
       write: false,
       format: 'iife',
@@ -259,10 +258,11 @@ describe('Applications and its export dialog, in Chromium', () => {
     await tab.screenshot({ path: resolve(SHOTS, `applications-${name}.png`) });
   }
 
-  /** Every distinct font size of a visible text run under `selector`. */
-  const textSizes = (tab: Page, selector: string) =>
-    tab.evaluate((root) => {
+  /** Keep the dialog's subheading size exclusive to the title on both faces. */
+  async function expectTypeSizes(tab: Page, selector: string, label: string) {
+    const visible = await tab.evaluate((root) => {
       const sizes = new Set<number>();
+      const titles = new Set<number>();
       const walker = document.createTreeWalker(document.querySelector(root)!, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const parent = node.parentElement;
@@ -271,10 +271,16 @@ describe('Applications and its export dialog, in Chromium', () => {
         const style = getComputedStyle(parent);
         // Visually hidden help (sr-only) is not a visible run.
         if (box.width <= 1 || box.height <= 1 || style.visibility === 'hidden') continue;
-        sizes.add(Number.parseFloat(style.fontSize));
+        const target = parent.closest('[data-slot="dialog-title"]') ? titles : sizes;
+        target.add(Number.parseFloat(style.fontSize));
       }
-      return [...sizes].sort((a, b) => a - b);
+      return { body: [...sizes].sort((a, b) => a - b), titles: [...titles] };
     }, selector);
+    expect(visible.body, `${label} supporting text and labels`).toEqual([12, 14]);
+    expect(visible.titles, `${label} dialog subheading`).toEqual(
+      selector === '[role="dialog"]' ? [19] : []
+    );
+  }
 
   /** Opens Cohort Explorer's export dialog from its row's ⋯ menu. */
   async function openExport(tab: Page) {
@@ -305,9 +311,7 @@ describe('Applications and its export dialog, in Chromium', () => {
         expect(await tab.getByTestId('app-build-chat-note').textContent()).toBe(
           'Build chat deleted'
         );
-        for (const size of await textSizes(tab, '.biorouter-list-shell')) {
-          expect(SCALE, `${mode} row text ${size}px`).toContain(size);
-        }
+        await expectTypeSizes(tab, '.biorouter-list-shell', mode);
         await shot(tab, `rows-${mode}`);
       } finally {
         await tab.close();
@@ -423,9 +427,7 @@ describe('Applications and its export dialog, in Chromium', () => {
           if (size.height === 600) {
             expect(geometry.overflows, `${label} the body is taller than its room`).toBe(true);
           }
-          for (const px of await textSizes(tab, '[role="dialog"]')) {
-            expect(SCALE, `${label} dialog text ${px}px`).toContain(px);
-          }
+          await expectTypeSizes(tab, '[role="dialog"]', label);
           await tab.evaluate(() => {
             const dialog = document.querySelector('[role="dialog"]')!;
             const body = [...dialog.querySelectorAll<HTMLElement>('*')].find(
@@ -478,9 +480,7 @@ describe('Applications and its export dialog, in Chromium', () => {
         expect(Number(read.titleWeight), `${mode} title weight`).toBeLessThanOrEqual(600);
         // Eleven findings pass the Note's eight-line ceiling: folded, with the control to open.
         expect(read.clamped, `${mode} the Note folds a long list`).toBe(true);
-        for (const px of await textSizes(tab, '[role="dialog"]')) {
-          expect(SCALE, `${mode} dialog text ${px}px`).toContain(px);
-        }
+        await expectTypeSizes(tab, '[role="dialog"]', mode);
         await shot(tab, `export-lint-${mode}`);
 
         await tab.getByRole('button', { name: 'Show more' }).click();

@@ -308,8 +308,8 @@ describe('a settings row under a keyboard and a pointer', () => {
           };
         }, TIP);
         expect(m.glyphGap).toBeCloseTo(4, 1);
-        expect(m.hitBox).toEqual([24, 24]);
-        expect(m.markStart).toBeGreaterThanOrEqual(1);
+        expect(m.hitBox).toEqual([28, 28]);
+        expect(m.markStart).toBeCloseTo(2, 1);
         expect(m.markSize).toEqual(['20px', '20px']);
         expect(m.markEdge).toMatch(/inset/);
         expect(m.ownShadow).toBe('none');

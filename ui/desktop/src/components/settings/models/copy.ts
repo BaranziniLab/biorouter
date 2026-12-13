@@ -22,18 +22,6 @@ export const defaultModelCopy = {
 } as const;
 
 /**
- * Settings' Models tab after the Models page (models page design PR 2, decision 3): one row that
- * opens the page, and the danger zone.
- */
-export const modelsPageLinkCopy = {
-  section: 'Models',
-  row: 'Models now have their own page',
-  open: 'Open Models',
-  /** The button's accessible name. */
-  openName: 'Open the Models page',
-} as const;
-
-/**
  * The Default model section's **Crew tasks** row (Crew design OW-11): the model Ask my agent and
  * `@agent` start a Crew task on, stored as `CREW_TASK_MODEL`.
  */

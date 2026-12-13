@@ -1,10 +1,10 @@
 # Getting started with Crew
 
 > **What this is.** The first page of the Crew user manual: what you need, the background service, the first screen, the parts of the Crew view, and the terms the manual uses.
-> **Status:** Current. Checked against the Crew code on 2026-11-06, after the account ownership change ([design](design/account-ownership.md)). Edited since for the account ownership follow-ups, last on 2026-11-12, without a fresh line-by-line check; its quoted strings, codes and data paths pass `node scripts/check-crew-manual.mjs` as of 2026-11-15.
+> **Status:** Current for v16, December 2026
 > **Audience:** Lab members who are new to Crew, including people who have never used SSH or a terminal.
 
-Crew is the part of the Biorouter desktop app where your lab chats, shares files and runs AI agents. Open it from **Crew** in the Biorouter sidebar, below **New chat**. As in Slack, a workspace holds channels where you post messages and files. Teams group channels, and agents read and post in a channel when you allow it. You see only the channels you are in. In an open workspace, **Browse channels** lists the others, and you join them yourself. In a managed workspace, ask a channel's owner to add you. The host can also add you, but only to a team or channel the host is in.
+Crew is the part of the Biorouter desktop app where your lab chats, shares files and runs AI agents. Choose **Crew** on the left rail. In a narrow window, open the sidebar to find **Crew**. As in Slack, a workspace holds channels where you post messages and files. Teams group channels, and agents read and post in a channel when you allow it. You see only the channels you are in. In an open workspace, **Browse channels** lists the others, and you join them yourself. In a managed workspace, ask a channel's owner to add you. The host can also add you, but only to a team or channel the host is in.
 
 One lab member, the host, runs the workspace on a shared Linux server. You connect with your own account on that server over SSH (Secure Shell, the standard way to sign in to a server), and Crew makes that connection for you. Crew also needs its server program, `biorouter-crew`, in your own server account, and Biorouter installs it there for you the first time you join or host. The desktop app and the `biorouter crew` [commands](command-line.md) share one background service, so they show the same workspaces.
 
@@ -43,7 +43,7 @@ If a "Biorouter Error" window appears when you open Biorouter, its message names
 
 ## The first screen
 
-The first time, Crew shows "Work together in Crew" with a **Join a workspace** button and two links, **Open a workspace on a server** and **Host a new workspace**. Most people join.
+The first time, Crew shows "Work together in Crew" with **Join a workspace**, **Host a new workspace** and a link to **Open a workspace on a server**. Most people join.
 
 - To join with an invitation, follow [Joining a workspace](joining-a-workspace.md).
 - To open a workspace your server account already has, such as on a new computer, follow [Open a workspace on a server](joining-a-workspace.md#open-a-workspace-on-a-server).
@@ -55,6 +55,8 @@ Crew knows you by your account on the lab server. Every computer that signs in t
 After that, the main area shows what to do next. [What each status means](connections-and-troubleshooting.md#what-each-status-means) explains each connection status, and [When joining does not work](joining-a-workspace.md#when-joining-does-not-work) covers the screens you may see while you join.
 
 ## A tour of the Crew view
+
+Your workspace takes the place of the chat list. Open the sidebar to see it if the column is hidden. Use the workspace name at the top to switch workspaces and the You row at the bottom to manage your profile. Choose Home or History to see your ordinary chats again. Leaving the page keeps your workspace connected.
 
 | Part | What it does |
 |---|---|
@@ -68,7 +70,7 @@ After that, the main area shows what to do next. [What each status means](connec
 | Connection bar | Under the channel header. It shows a problem with **Retry**, **Try again** or **Dismiss**, a locked vault with **Unlock**, a new computer on your account with **Review** and **Acknowledge**, or a lost key with **Add this computer again** ([Messages and what to do](connections-and-troubleshooting.md#messages-and-what-to-do)). |
 | Message box | Enter sends. Shift+Enter adds a line. **Attach** adds a file of up to 1 GB or a server path, shared when you press Send. **Ask my agent**, or a message that starts with `@agent`, `/agent` or `/task`, starts a task everyone in the channel sees ([Messages and files](messages-and-files.md), [Agents and chat access](agents-and-chat-access.md#start-a-task-from-the-message-box)). |
 
-Outside Crew, the **Crew** item in the app sidebar shows how many unread messages you have, and new messages raise a system notification ([Unread messages](messages-and-files.md#unread-messages)). A chat with access shows a **Crew · #{channel}** chip. Choose it to manage that access. A chat that may read a workspace as you shows "Reads {workspace} as you" with **Revoke** instead ([Use Crew from a chat](agents-and-chat-access.md#use-crew-from-a-chat)).
+Outside Crew, the **Crew** navigation item shows how many unread messages you have, and new messages raise a system notification ([Unread messages](messages-and-files.md#unread-messages)). A chat with access shows a **Crew · #{channel}** chip. Choose it to manage that access. A chat that may read a workspace as you shows "Reads {workspace} as you" with **Revoke** instead ([Use Crew from a chat](agents-and-chat-access.md#use-crew-from-a-chat)).
 
 ### The privacy chip
 

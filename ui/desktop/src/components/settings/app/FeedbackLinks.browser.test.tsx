@@ -1,12 +1,12 @@
 // @vitest-environment node
 /**
- * Settings > App > About > Feedback, in Chromium with the whole stylesheet (vision round 6,
+ * Settings > Advanced > About > Feedback, in Chromium with the whole stylesheet (vision round 6,
  * V4-R6-2).
  *
  * "Report a bug" and "Request a feature" open GitHub in the default browser, and were plain ghost
  * buttons: nothing said they leave the app, while the other exits in Settings (the Switch models
  * quick start guide, View info's official URL) carry the external-link glyph. Each now ends in the
- * same 14px glyph, in the muted ink, and is described "Opens in your browser".
+ * same 16px glyph, in the muted ink, and is described "Opens in your browser".
  *
  * jsdom lays nothing out and applies no Tailwind, so the REAL `FeedbackLinks` is bundled with
  * esbuild, `styles/main.css` is compiled by Tailwind over the classes the bundle uses (and then by
@@ -15,11 +15,8 @@
  * its ink against the muted token, the button's height, that the two buttons stay on one line and
  * inside the row at a narrow window, and the accessible description as the browser computes it.
  *
- * "The instrument" proves the cases can fail. Three mutated bundles: `h-3.5 w-3.5` in place of
- * `size-3.5` (the button primitive's own `[&_svg:not([class*='size-'])]:size-4` outranks a plain
- * height and width, so the glyph comes out 16px), the small button's own 6px gap kept (the
- * glyph hangs off its label), and no glyph at all. A mutation that matches
- * nothing throws, so a refactor cannot turn a case into a no-op.
+ * The instrument substitutes an oversized glyph, restores the small button's 6px gap,
+ * and removes the glyph. Each mutation must match the actual source.
  */
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -47,12 +44,14 @@ function App() {
   const width = (window as unknown as { __frameWidth?: number }).__frameWidth ?? 640;
   return (
     <div style={{ padding: 24, width }} data-testid="frame">
-      <SettingSection title="About">
-        <SettingRow label="Version" value="1.92.1" valueMono />
-        <SettingRow label="Feedback" data-testid="feedback">
-          <FeedbackLinks />
-        </SettingRow>
-      </SettingSection>
+      <div className="br-settings-page">
+        <SettingSection title="About">
+          <SettingRow label="Version" value="1.92.1" valueMono />
+          <SettingRow label="Feedback" data-testid="feedback">
+            <FeedbackLinks />
+          </SettingRow>
+        </SettingSection>
+      </div>
       {/* An exit the way the Switch models footer draws its own (SwitchModelModal). */}
       <a href="#guide" data-testid="reference"
         className="inline-flex items-center gap-1 text-secondary text-text-muted">
@@ -70,13 +69,16 @@ function App() {
 createRoot(document.getElementById('root')!).render(<App />);
 `;
 
-const GLYPH = '<ExternalLink aria-hidden="true" className="size-3.5 text-text-muted" />';
+const GLYPH = '<ExternalLink aria-hidden="true" className="size-4 text-text-muted" />';
 
-type Mutation = 'plain-height-width' | 'no-glyph' | 'button-gap';
+type Mutation = 'oversized' | 'no-glyph' | 'button-gap';
 
 /** The source with one defect put back. Must match, or throw. */
 const MUTATIONS: Record<Mutation, [string, string]> = {
-  'plain-height-width': [GLYPH, GLYPH.replace('size-3.5', 'h-3.5 w-3.5')],
+  oversized: [
+    GLYPH,
+    '<ExternalLink aria-hidden="true" size={20} className="size-5 text-text-muted" />',
+  ],
   'no-glyph': [GLYPH, '{null}'],
   'button-gap': ['className="gap-1"', 'className=""'],
 };
@@ -125,7 +127,8 @@ async function stylesheetFor(script: string): Promise<string> {
   const tailwind = compiler.build(
     new Scanner({}).scanFiles([{ content: script, extension: 'js' }])
   );
-  return (await postcss([fontScale()]).process(tailwind, { from: undefined })).css;
+  const css = (await postcss([fontScale()]).process(tailwind, { from: undefined })).css;
+  return css + readFileSync(resolve(here, '../settings.css'), 'utf8');
 }
 
 const launchChromium = async (): Promise<Browser | null> => {
@@ -187,7 +190,7 @@ describe('Feedback exits (V4-R6-2)', () => {
       console.warn('No Chromium found: skipping the feedback exit cases.');
       return;
     }
-    for (const key of ['fixed', 'plain-height-width', 'no-glyph', 'button-gap'] as const) {
+    for (const key of ['fixed', 'oversized', 'no-glyph', 'button-gap'] as const) {
       const script = await bundle(key === 'fixed' ? undefined : key);
       pages[key] = { script, css: await stylesheetFor(script) };
     }
@@ -314,8 +317,8 @@ describe('Feedback exits (V4-R6-2)', () => {
           const tag = `${mode} ${b.name}`;
           expect(b.glyphs, tag).toBe(1);
           const g = b.glyph!;
-          // The size of the reference exit's glyph, which is 14px.
-          expect(m.referenceGlyph.width, tag).toBeCloseTo(14, 1);
+          // The size of the reference exit's glyph, which the icon registry sizes to 16px.
+          expect(m.referenceGlyph.width, tag).toBeCloseTo(16, 1);
           expect(g.width, tag).toBeCloseTo(m.referenceGlyph.width, 1);
           expect(g.height, tag).toBeCloseTo(m.referenceGlyph.height, 1);
           // After the label, a gap apart, and last in the button.
@@ -389,13 +392,13 @@ describe('Feedback exits (V4-R6-2)', () => {
   });
 
   describe('the instrument', () => {
-    it('with a plain h-3.5 w-3.5 the button primitive draws the glyph at 16px', async (ctx) => {
+    it('detects a 20px glyph beside the standard settings exit', async (ctx) => {
       if (!browser) return ctx.skip();
-      const tab = await open('plain-height-width');
+      const tab = await open('oversized');
       try {
         const m = await measure(tab);
         for (const b of m.buttons) {
-          expect(b.glyph!.width, b.name).toBeCloseTo(16, 1);
+          expect(b.glyph!.width, b.name).toBeCloseTo(20, 1);
           expect(b.glyph!.width, b.name).not.toBeCloseTo(m.referenceGlyph.width, 1);
         }
       } finally {

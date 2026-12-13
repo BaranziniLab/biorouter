@@ -48,10 +48,10 @@ Everything else is in the subagent's **card**. Hover over a square or a row and 
 Three things open a tab when the subagent starts, instead of leaving it in the background:
 
 - **You ask for one.** Ask the agent to let you watch a subagent in its own tab, and it passes `visible: true` (or a `placement`) on the spawn.
-- **The "Open subagent tabs automatically" setting.** Turn it on in Settings > App > General (config key `BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default) and every new subagent opens in its own tab, as it did before the side panel.
+- Choose **Settings → Chats → Open tabs automatically → Always** to request a background tab for each new subagent (`BIOROUTER_WORKSPACE_OPEN_SUBAGENT_TABS`, off by default).
 - **A `placement`** on the spawn (`tab`, `split` or `window`) is itself a request for a tab.
 
-Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **"Never open tabs automatically"** setting described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
+Two things suppress a tab whatever was asked: no desktop window attached (a terminal session or a bare daemon), and the **Never** choice for **Open tabs automatically** described in the [Workspace Control guide](../extensions/built-in/workspace.md#focus-etiquette). A subagent still runs in either case, and the parent agent is told no tab opened, so it does not tell you one did.
 
 A background subagent still carries its `subagent` badge, so when you open it from the side panel or from History, its tab shows which chat it belongs to.
 

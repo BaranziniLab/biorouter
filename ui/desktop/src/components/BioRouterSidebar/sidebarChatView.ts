@@ -346,8 +346,8 @@ export function arrangeSidebarChatsCached(
 export const SIDEBAR_RENDER_WINDOW = 60;
 /** Lines added each time the list is scrolled near its end. */
 export const SIDEBAR_RENDER_WINDOW_STEP = 120;
-/** One drawn line: a 28px row and the 2px between rows (`.br-nav-list`). */
-export const SIDEBAR_LINE_HEIGHT_PX = 30;
+/** One drawn line: a 32px row and the 2px between rows (`.br-nav-list`). */
+export const SIDEBAR_LINE_HEIGHT_PX = 34;
 /** Lines drawn past the list's bottom edge, so a scroll has rows to show. */
 export const SIDEBAR_RENDER_OVERSCAN = 12;
 

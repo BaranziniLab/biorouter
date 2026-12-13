@@ -3,8 +3,8 @@ import { noteWindowSettingChanged } from '../../settings/windowSettingChanged';
 import type { SummaryRailPreference } from './yieldLadder';
 
 /**
- * Whether this viewer wants the docked Chat summary rail: `open` (the default)
- * or `closed`.
+ * Whether this viewer wants the docked Chat summary rail: `open` or `closed`
+ * (the default).
  *
  * ONE preference for the viewer, not one per chat, for two reasons. `BaseChat`
  * remounts on every tab switch, so component state would reset each time; and
@@ -21,7 +21,7 @@ import type { SummaryRailPreference } from './yieldLadder';
  */
 export const SUMMARY_RAIL_STORAGE_KEY = 'biorouter:summary-rail';
 
-export const SUMMARY_RAIL_DEFAULT_PREFERENCE: SummaryRailPreference = 'open';
+export const SUMMARY_RAIL_DEFAULT_PREFERENCE: SummaryRailPreference = 'closed';
 
 type PreferenceStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
@@ -35,7 +35,7 @@ function defaultStorage(): PreferenceStorage | null {
 }
 
 function parsePreference(value: string | null): SummaryRailPreference {
-  return value === 'closed' ? 'closed' : SUMMARY_RAIL_DEFAULT_PREFERENCE;
+  return value === 'open' || value === 'closed' ? value : SUMMARY_RAIL_DEFAULT_PREFERENCE;
 }
 
 export function readSummaryRailPreference(

@@ -1,0 +1,217 @@
+nav.shell-rail {
+  --shell-hover: color-mix(in oklab, var(--text-default) 9%, transparent);
+  --shell-active: color-mix(in oklab, var(--text-default) 14%, transparent);
+  --shell-press: color-mix(in oklab, var(--text-default) 18%, transparent);
+  --rail-square: 40px;
+  --rail-primary: 98px;
+  --rail-components: 290px;
+  --rail-bottom: 12px;
+  --rail-pitch: calc(var(--rail-square) + 4px);
+  position: absolute;
+  inset-inline-start: var(--shell-gutter);
+  inset-block: var(--shell-gutter);
+  width: var(--shell-rail-w);
+  border-radius: var(--shape-frame, 10px);
+  background: var(--shell-card);
+  box-shadow: var(--shell-card-ring);
+  z-index: var(--z-dropdown);
+  user-select: none;
+}
+.shell-rail:not([data-mode='normal']) {
+  --rail-square: 36px;
+  --rail-primary: 94px;
+  --rail-components: 266px;
+}
+.shell-rail .shell-mark {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 46px;
+  width: 40px;
+  height: 40px;
+  pointer-events: none;
+}
+.shell-rail [data-testid='environment-badge'] {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 44px;
+  -webkit-app-region: no-drag;
+}
+.shell-rail .shell-btn,
+.shell-rail .shell-hover {
+  position: absolute;
+  width: var(--rail-square);
+  height: var(--rail-square);
+  border-radius: var(--shape-control, 4px);
+}
+.shell-rail .shell-btn {
+  -webkit-app-region: no-drag;
+  display: grid;
+  place-items: center;
+  inset-inline-start: calc((var(--shell-rail-w) - var(--rail-square)) / 2);
+  color: var(--text-muted);
+  cursor: pointer;
+  background: transparent;
+  z-index: 1;
+  transition:
+    color var(--dur-fast-min) var(--ease-out),
+    background-color var(--dur-fast-min) var(--ease-out),
+    transform var(--dur-fast-min) var(--ease-out);
+}
+.shell-rail .shell-btn[data-group='primary'] {
+  top: calc(var(--rail-primary) + var(--rail-index) * var(--rail-pitch));
+}
+.shell-rail .shell-btn[data-group='components'] {
+  top: calc(var(--rail-components) + var(--rail-index) * var(--rail-pitch));
+}
+.shell-rail .shell-btn[data-group='settings'] {
+  bottom: calc(var(--rail-bottom) + var(--rail-pitch));
+}
+.shell-rail .shell-btn[data-group='toggle'] {
+  bottom: var(--rail-bottom);
+}
+.shell-rail .shell-btn .shell-ico {
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.shell-rail
+  .shell-btn:is(
+    :hover,
+    :focus-visible,
+    [aria-pressed='true'],
+    [aria-expanded='true'],
+    [aria-current='page']
+  ) {
+  color: var(--text-default);
+}
+.shell-rail .shell-btn[aria-current='page'] {
+  background-color: var(--shell-active);
+}
+.shell-rail .shell-btn[aria-current='page']::before {
+  content: '';
+  position: absolute;
+  inset-block: 25%;
+  inset-inline-start: 0;
+  width: 2px;
+  background-color: var(--text-default);
+  pointer-events: none;
+}
+html[data-theme='alma-mater'] .shell-rail .shell-btn[aria-current='page']::before {
+  background-color: var(--accent-bar);
+}
+.shell-rail .shell-btn:active {
+  transform: scale(var(--press-scale, 0.98));
+}
+.shell-rail .shell-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
+}
+.shell-rail .shell-badge {
+  position: absolute;
+  top: 3px;
+  inset-inline-end: 3px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--shape-control, 4px);
+  background: var(--background-fill-strong);
+  color: var(--text-default);
+  box-shadow: 0 0 0 2px var(--shell-card);
+  font-size: var(--text-chip);
+  line-height: var(--text-chip--line-height);
+  font-weight: var(--text-chip--font-weight);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+.shell-rail .shell-hover {
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  background: var(--shell-hover);
+  opacity: 0;
+  transition: opacity var(--dur-fast-min) var(--ease-out);
+}
+.shell-rail .shell-hover[data-open] {
+  opacity: 1;
+}
+.shell-rail .shell-hover[data-open][data-glide] {
+  transition:
+    transform var(--dur-fast-max) var(--ease-out),
+    opacity var(--dur-fast-min) var(--ease-out);
+}
+.shell-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: var(--z-modal-dropdown);
+  height: 28px;
+  overflow: hidden;
+  border-radius: var(--shape-control, 4px);
+  background: var(--background-inverse);
+  color: var(--text-inverse);
+  font-size: var(--text-secondary);
+  line-height: 28px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity var(--dur-fast-min) var(--ease-out),
+    visibility 0s linear var(--dur-fast-min);
+}
+.shell-tip[data-open] {
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+.shell-tip[data-open][data-glide] {
+  transition:
+    transform var(--dur-fast-max) var(--ease-out),
+    width var(--dur-fast-max) var(--ease-out);
+}
+.shell-tip[data-open][data-enter] {
+  animation: shell-tip-enter var(--dur-fast) var(--ease-out);
+}
+@keyframes shell-tip-enter {
+  from {
+    opacity: 0;
+    translate: -4px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+.shell-tip-face {
+  position: absolute;
+  left: 10px;
+  top: 0;
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  opacity: 0;
+  transition: opacity var(--dur-fast-min) var(--ease-out);
+}
+.shell-tip-face[data-on] {
+  opacity: 1;
+}
+.shell-tip-key {
+  color: color-mix(in oklab, var(--text-inverse) 62%, transparent);
+}
+.shell-tip-key:empty {
+  display: none;
+}
+@media (forced-colors: active) {
+  .shell-rail .shell-btn[aria-current='page']::before {
+    forced-color-adjust: none;
+    background-color: Highlight !important;
+  }
+  .shell-rail .shell-btn:focus-visible,
+  .shell-tip {
+    outline: 2px solid Highlight;
+  }
+}

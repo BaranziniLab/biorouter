@@ -663,10 +663,15 @@ describe('the ring and its card', () => {
     [10_000, false],
     [64_000, false],
     [65_000, true],
+    [95_000, true],
+    [95_500, true],
+    [96_000, true],
     [120_000, true],
   ])('with %i of 128k used, prints the figure: %s', (used, shown) => {
     render(ring({ totalTokens: used, showRemainingPercent: true }));
     const remaining = Math.round(((128_000 - used) / 128_000) * 100);
+    expect(ringButton()).toHaveAttribute('data-card', 'context');
+    expect(ringButton().hasAttribute('data-low')).toBe(remaining <= 25);
     const figure = screen.queryByText(FOOTER_COPY.contextLeft(remaining));
     if (shown) expect(figure).toBeInTheDocument();
     else expect(figure).toBeNull();

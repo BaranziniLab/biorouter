@@ -180,7 +180,7 @@ export function DetailsPane({ tabs = {}, agent, chatAccess, className }: Details
   useEffect(() => {
     if (!focusKey) return;
     const pane = aside.current;
-    if (!pane) return;
+    if (!pane || pane.querySelector('[data-crew-confirm]')) return;
     const mode = focusKey.split(':')[0];
     const target =
       mode === 'details'
@@ -253,10 +253,10 @@ export function DetailsPane({ tabs = {}, agent, chatAccess, className }: Details
         >
           <TabsList
             aria-label={paneCopy.tabsLabel}
-            className="sticky top-0 z-10 bg-background-default"
+            className="crew-tabs sticky top-0 z-10 bg-background-default"
           >
             {TABS.map((value) => (
-              <TabsTrigger key={value} value={value}>
+              <TabsTrigger className="crew-tab" key={value} value={value}>
                 {paneCopy.tabs[value]}
               </TabsTrigger>
             ))}
@@ -280,7 +280,7 @@ export function DetailsPane({ tabs = {}, agent, chatAccess, className }: Details
       );
     content = (
       <PaneMode key={shown.mode} animate={modeChanged}>
-        <div className="crew-pane-header flex shrink-0 items-center gap-1 border-b border-border-subtle bg-sidebar">
+        <div className="crew-pane-header flex shrink-0 items-center gap-1">
           {title && (
             <Button
               type="button"
@@ -296,7 +296,7 @@ export function DetailsPane({ tabs = {}, agent, chatAccess, className }: Details
           <h2
             ref={heading}
             tabIndex={-1}
-            className="min-w-0 flex-1 truncate px-2 text-label text-text-default"
+            className="min-w-0 flex-1 truncate px-2 font-heading text-band text-text-default"
           >
             {shown.mode === 'details' && title ? (
               <>

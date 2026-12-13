@@ -48,7 +48,7 @@ export interface CompactPaneInputs {
   };
   layout: GroupLayout;
   treeRef: React.RefObject<HTMLDivElement | null>;
-  /** 172 for the first leaf while reserveTitlebarControls is true, else 0. */
+  /** Control reserve on the first leaf below the rail threshold, else 0. */
   bandInsetStart: number;
   onGrow: (plan: PaneResize[]) => void;
   onMerge: () => void;

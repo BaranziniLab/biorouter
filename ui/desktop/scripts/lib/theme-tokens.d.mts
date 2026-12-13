@@ -28,3 +28,11 @@ export function hexToLab(hex: string): Lab;
 export function deltaE00Lab(labA: Lab, labB: Lab): number;
 export function deltaE00(a: string, b: string): number;
 export function simulateCvd(hex: string, kind: Dichromacy): string;
+
+export type ThemeScope = {
+  decls: Record<string, string>;
+  theme: Record<string, string>;
+};
+export function buildScopes(css: string): Record<string, ThemeScope>;
+export function resolveRaw(name: string, scope: ThemeScope): string | null;
+export function resolveHex(name: string, scope: ThemeScope): string | null;

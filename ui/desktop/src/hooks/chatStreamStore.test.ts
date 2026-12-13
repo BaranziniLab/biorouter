@@ -570,7 +570,9 @@ describe('ChatStreamRegistry', () => {
     expect(await controller.openHistoryEntry('dch_cold', () => true)).toBe(true);
     expect(await controller.handleSubmit('unsent fixture')).toBe(false);
     expect(resumeAgent).toHaveBeenCalledWith(
-      expect.objectContaining({ headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '7' }) })
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'x-biorouter-session-incarnation': '7' }),
+      })
     );
     expect(controller.getSnapshot().session?.provider_name).toBe('original-fixture');
     expect(reply).not.toHaveBeenCalled();
@@ -1133,10 +1135,12 @@ describe('ChatStreamRegistry', () => {
     const firstSubmit = firstController.handleSubmit('first');
     const secondSubmit = secondController.handleSubmit('second');
     await vi.waitFor(() =>
-      expect(vi.mocked(reply).mock.calls.map(([request]) => request.body.session_id).sort()).toEqual([
-        's1',
-        's2',
-      ])
+      expect(
+        vi
+          .mocked(reply)
+          .mock.calls.map(([request]) => request.body.session_id)
+          .sort()
+      ).toEqual(['s1', 's2'])
     );
 
     first.push({

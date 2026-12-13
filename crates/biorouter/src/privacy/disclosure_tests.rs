@@ -270,7 +270,7 @@ fn an_unreadable_record_reads_as_not_yet_acknowledged() {
     assert!(!disclosure::is_acknowledged_in(config_dir));
 }
 
-/// W2-PRV-14. Settings > App > Privacy shows the long form permanently, above
+/// W2-PRV-14. Settings > Privacy shows the long form permanently, above
 /// the switch, whatever model is bound, so its copy is written about the class:
 /// it keeps every property the dialog's copy states and never says "this
 /// model" or "this chat", which a person on a private model read as their own.

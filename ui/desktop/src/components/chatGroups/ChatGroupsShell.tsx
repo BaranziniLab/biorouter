@@ -16,7 +16,7 @@ import { useTerminalDock } from '../../contexts/TerminalDockContext';
 import { ChatTabStrip } from './ChatTabStrip';
 import { TAB_NEW_CLASS } from './tabClasses';
 import { forgetTabStripMemories, tabStripMemoryFor, type TabStripMemories } from './tabStripMemory';
-import { Plus } from '../icons/app-icons';
+import { NewChat } from '../icons/app-icons';
 import { ChatGroupSplitter } from './ChatGroupSplitter';
 import { ChatDropOverlay, ChatTabGhost } from './ChatDropOverlay';
 import { ChatPaneFrame } from './ChatPaneFrame';
@@ -39,11 +39,11 @@ import { DropTarget } from './dropZones';
 import { groupCountOf } from './chatGroupsLayout';
 import { DEFAULT_TAB_TITLE, GroupLayoutSnapshot, snapshotGroupLayout } from './chatGroupsReducer';
 import { firstLeaf, leafGroupIds, GroupLayout, ChatGroupId, ChatTab } from './chatGroupsTypes';
+import { isBrowserSurface } from '../../utils/surface';
 import { isDefaultSessionName } from '../../utils/sessionNameSync';
 import { splitSnapshotIsStale, splitYieldAction, splitYieldSample } from '../Layout/yieldLadder';
-import { useIsMobile } from '../../hooks/use-mobile';
-import { useSidebar } from '../ui/sidebar';
-import { SIDEBAR_COMPACT_TITLE_WIDTH, getTitlebarControlReserve } from '../Layout/TitlebarControls';
+import { useTitlebarReserve } from '../Layout/useTitlebarReserve';
+import { getTitlebarControlReserve } from '../Layout/TitlebarControls';
 import { setFocusedChatSession } from '../../utils/extensionErrorUtils';
 import {
   getCachedSessionList,
@@ -897,21 +897,8 @@ export function ChatGroupsShell({ onChatChange }: ChatGroupsShellProps) {
   const privacyTiers = useSessionPrivacyTiers(outsideListTiers);
   const sessionWorkingDirs = useSessionListWorkingDirs();
 
-  const isMobile = useIsMobile();
-  const { state: sidebarState } = useSidebar();
-  const [isSidebarCompact, setIsSidebarCompact] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < SIDEBAR_COMPACT_TITLE_WIDTH
-  );
-  useEffect(() => {
-    const update = () => setIsSidebarCompact(window.innerWidth < SIDEBAR_COMPACT_TITLE_WIDTH);
-    update();
-    window.addEventListener('resize', update);
-    return () => window.removeEventListener('resize', update);
-  }, []);
-
-  const isMacOS = (window?.electron?.platform || 'darwin') === 'darwin';
-  const isCompactSidebarOverlayOpen = isSidebarCompact && !isMobile && sidebarState !== 'collapsed';
-  const reserveTitlebarControls = isMobile || isSidebarCompact || sidebarState === 'collapsed';
+  const reserveTitlebarControls = useTitlebarReserve();
+  const isMacOS = !isBrowserSurface() && (window.electron?.platform || 'darwin') === 'darwin';
 
   // firstLeaf is a TREE WALK, never an array index. In a root `col` split both
   // strips sit at x=0 but only the TOP one collides with the traffic lights, so
@@ -1471,7 +1458,6 @@ export function ChatGroupsShell({ onChatChange }: ChatGroupsShellProps) {
         onCloseOthers={handleCloseOthers}
         onReorder={handleReorder}
         reserveTitlebar={reserveTitlebarControls && groupId === reservedGroupId}
-        isCompactSidebarOverlayOpen={isCompactSidebarOverlayOpen}
         endSlot={
           <button
             type="button"
@@ -1481,7 +1467,7 @@ export function ChatGroupsShell({ onChatChange }: ChatGroupsShellProps) {
             onClick={() => handleNewTab(groupId)}
             className={TAB_NEW_CLASS}
           >
-            <Plus className="h-4 w-4" />
+            <NewChat className="h-4 w-4" />
           </button>
         }
       />

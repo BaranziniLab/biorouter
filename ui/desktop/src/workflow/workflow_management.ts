@@ -1,12 +1,23 @@
-import { saveWorkflow as saveWorkflowApi, listWorkflows, WorkflowManifest } from '../api';
+import {
+  saveWorkflow as saveWorkflowApi,
+  listWorkflows,
+  parseWorkflow,
+  WorkflowManifest,
+} from '../api';
 import type { Workflow } from './index';
+import { errorMessage } from '../utils/conversionUtils';
+
+function workflowRequestError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  return new Error(typeof error === 'string' ? error : errorMessage(error, 'Unknown error'));
+}
 
 export const saveWorkflow = async (
   workflow: Workflow,
   workflowId?: string | null
 ): Promise<string> => {
   try {
-    let response = await saveWorkflowApi({
+    const response = await saveWorkflowApi({
       body: {
         workflow,
         id: workflowId,
@@ -15,23 +26,26 @@ export const saveWorkflow = async (
     });
     return response.data.id;
   } catch (error) {
-    let error_message = 'unknown error';
-    if (typeof error === 'object' && error !== null && 'message' in error) {
-      error_message = error.message as string;
-    }
-    throw new Error(error_message);
+    throw workflowRequestError(error);
   }
 };
 
 export const listSavedWorkflows = async (): Promise<WorkflowManifest[]> => {
-  try {
-    const listWorkflowResponse = await listWorkflows();
-    return listWorkflowResponse?.data?.manifests ?? [];
-  } catch (error) {
-    console.warn('Failed to list saved workflows:', error);
-    return [];
-  }
+  const { data } = await listWorkflows({ throwOnError: true });
+  return data.manifests;
 };
+
+export async function parseWorkflowFromFile(fileContent: string): Promise<Workflow> {
+  try {
+    const response = await parseWorkflow({
+      body: { content: fileContent },
+      throwOnError: true,
+    });
+    return response.data.workflow;
+  } catch (error) {
+    throw workflowRequestError(error);
+  }
+}
 
 const parseLastModified = (val: string | Date): Date => {
   return val instanceof Date ? val : new Date(val);

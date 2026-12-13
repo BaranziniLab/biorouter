@@ -46,8 +46,14 @@ describe('settings deep links', () => {
       tab: 'app',
       sectionId: 'settings-privacy',
     });
-    expect(resolveSettingsDeepLink('app')).toEqual({ tab: 'app' });
-    expect(resolveSettingsDeepLink('chat')).toEqual({ tab: 'chat' });
+    expect(resolveSettingsDeepLink('app')).toEqual({
+      tab: 'app',
+      sectionId: 'settings-appearance',
+    });
+    expect(resolveSettingsDeepLink('chat')).toEqual({
+      tab: 'chat',
+      sectionId: 'settings-approvals',
+    });
   });
 
   it('accepts any section key as well', () => {
@@ -91,7 +97,7 @@ describe('settings deep links', () => {
   it('ignores unknown, empty and prototype keys', () => {
     expect(resolveSettingsDeepLink(undefined)).toBeNull();
     expect(resolveSettingsDeepLink('')).toBeNull();
-    expect(resolveSettingsDeepLink('advanced')).toBeNull();
+    expect(resolveSettingsDeepLink('unrecognized')).toBeNull();
     expect(resolveSettingsDeepLink('toString')).toBeNull();
     expect(resolveSettingsDeepLink('__proto__')).toBeNull();
   });
@@ -101,7 +107,7 @@ describe('settings deep links', () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const section of Object.values(SETTINGS_SECTIONS)) {
       expect(SETTINGS_TABS).toContain(section.tab);
-      expect(section.id).toMatch(/^settings-[a-z-]+$/);
+      expect(section.id).toMatch(/^(settings-[a-z-]+|external-backend)$/);
     }
     expect(SETTINGS_SECTION_IDS.privacy).toBe('settings-privacy');
   });

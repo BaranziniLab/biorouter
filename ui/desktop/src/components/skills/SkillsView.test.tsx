@@ -1,3 +1,4 @@
+import { showLocal, openCard, rowOf } from './skillsViewTestHelpers';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +11,7 @@ import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 
 const mocks = vi.hoisted(() => ({
   skillCatalogHandler: vi.fn(),
+  upsert: vi.fn(),
   refreshSkillCatalog: vi.fn(),
   setSessionSkills: vi.fn(),
   removeSkillPackage: vi.fn(),
@@ -21,6 +23,17 @@ const mocks = vi.hoisted(() => ({
   toastInfo: vi.fn(),
 }));
 
+vi.mock('../ConfigContext', () => ({ useConfig: () => ({ config: {}, upsert: mocks.upsert }) }));
+vi.mock('../settings/capabilities/CapabilitiesSection', () => ({ CapabilityDefault: () => null }));
+
+vi.mock('../library/catalog', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../library/catalog')>()),
+  useLibraryRegistry: () => ({
+    load: { registry: { skills: [], extensions: [] }, live: true },
+    loading: false,
+    refresh: vi.fn(),
+  }),
+}));
 vi.mock('../../api', () => ({
   skillCatalogHandler: (...a: unknown[]) => mocks.skillCatalogHandler(...a),
   refreshSkillCatalog: (...a: unknown[]) => mocks.refreshSkillCatalog(...a),
@@ -113,14 +126,10 @@ function serve(view: Partial<CatalogView>) {
   mocks.refreshSkillCatalog.mockResolvedValue({ data: full });
 }
 
-/** A group's heading as it reads: the label, then its count (Crew's form, no parentheses). */
-function groupHeading(title: string, count: number) {
-  return screen.queryByRole('heading', { level: 2, name: `${title} ${count}` });
-}
-
-/** The row holding `name`. */
-async function rowOf(name: string): Promise<HTMLElement> {
-  return (await screen.findByText(name)).closest('.biorouter-list-row') as HTMLElement;
+function rowNames() {
+  return [...document.querySelectorAll('[data-skill-row]')].map((row) =>
+    row.querySelector('[data-library-open]')?.getAttribute('aria-label')
+  );
 }
 
 /** Open a row's `⋯` menu and return the names of its items. */
@@ -170,9 +179,10 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
+    await showLocal();
     await screen.findByText('word');
-    expect(groupHeading(SKILLS_COPY.groups.extension('BiorOffice'), 1)).toBeInTheDocument();
-    expect(groupHeading(SKILLS_COPY.groups.biorouter, 1)).toBeInTheDocument();
+    expect(screen.getByText(/From BiorOffice/)).toBeInTheDocument();
+    expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
   });
 
   /**
@@ -194,13 +204,11 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
+    await showLocal();
     await screen.findByText('cohorts');
-    const headings = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent);
-    expect(headings).toEqual([
-      `${SKILLS_COPY.groups.extension('BiorOffice')} 1`,
-      `${SKILLS_COPY.groups.extension('CodeGraph for Biorouter')} 1`,
-      `${SKILLS_COPY.groups.extension('UCSF Clinical Data Warehouse')} 1`,
-    ]);
+    for (const name of ['BiorOffice', 'CodeGraph for Biorouter', 'UCSF Clinical Data Warehouse']) {
+      expect(screen.getByText(new RegExp(SKILLS_COPY.groups.extension(name)))).toBeInTheDocument();
+    }
     // The heading's text is its accessible name, so none of the raw keys is what a reader hears.
     expect(screen.queryByText(/From (cdwagent|codegraphagent|bioroffice)\b/)).toBeNull();
   });
@@ -219,18 +227,27 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
+    await showLocal();
     const { items } = await openRowMenu('word');
-    expect(items).toEqual([SKILLS_COPY.openFolder, SKILLS_COPY.copySkillMd]);
+    expect(items).toEqual(
+      expect.arrayContaining(['Turn off', SKILLS_COPY.openFolder, SKILLS_COPY.copySkillMd])
+    );
+    expect(items).not.toContain(SKILLS_COPY.delete);
   });
 
-  /** One `⋯` menu holds the row's actions; the text block opens nothing. */
+  /** The row has a separate opener and a single menu. */
   it('puts a skill row’s actions in one menu, in a fixed order', async () => {
     render(<SkillsView />);
     const { items } = await openRowMenu('my-skill');
-    expect(items).toEqual([SKILLS_COPY.openFolder, SKILLS_COPY.copySkillMd, SKILLS_COPY.delete]);
-    // No duplicate open target: the name is text, not a button.
+    expect(items[0]).toBe('Turn off');
+    expect(items.filter((item) => item !== 'Show details').slice(1)).toEqual([
+      SKILLS_COPY.openFolder,
+      SKILLS_COPY.copySkillMd,
+      SKILLS_COPY.delete,
+    ]);
+    // One stretched opener for the whole row.
     const row = await rowOf('my-skill');
-    expect(within(row).queryByRole('button', { name: /Open skill/ })).not.toBeInTheDocument();
+    expect(row.querySelectorAll('[data-library-open]')).toHaveLength(1);
   });
 
   it('names each ⋯ button by its row, so a screen reader can tell them apart', async () => {
@@ -264,6 +281,7 @@ describe('SkillsView', () => {
   /** The switch is named by the row's title, the same in both states (spec 2.6). */
   it('names each switch by its row, whatever its state', async () => {
     render(<SkillsView />);
+    await openCard('my-skill');
     const toggle = await screen.findByRole('switch', { name: 'my-skill' });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
   });
@@ -278,11 +296,12 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
+    await showLocal();
     const row = await rowOf('word');
     expect(row).not.toHaveTextContent('/extensions/BiorOffice/skills');
   });
 
-  it('shows a package as one expandable row, and opens to its components', async () => {
+  it('opens one package card with its components', async () => {
     serve({
       skills: [
         skill('hyperframes', { bundle: 'hyperframes', slug: 'hyperframes/hyperframes' }),
@@ -309,22 +328,21 @@ describe('SkillsView', () => {
     render(<SkillsView />);
 
     expect(await screen.findByText('HyperFrames')).toBeInTheDocument();
-    expect(groupHeading(SKILLS_COPY.groups.biorouter, 1)).toBeInTheDocument();
+    expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
 
     // Collapsed, the row is the name and one line: no entry point, no members.
     expect(screen.getByText(SKILLS_COPY.bundleSummary(2, '0.8.12'))).toBeInTheDocument();
     expect(screen.queryByText(SKILLS_COPY.entryPoint('hyperframes'))).not.toBeInTheDocument();
-    expect(screen.queryByRole('list')).not.toBeInTheDocument();
+    expect(screen.queryByText('media-use')).not.toBeInTheDocument();
 
-    // Expanded, it details.
-    fireEvent.click(screen.getByLabelText('Expand HyperFrames'));
+    await openCard('HyperFrames');
     expect(screen.getByText(SKILLS_COPY.entryPoint('hyperframes'))).toBeInTheDocument();
-    const list = await screen.findByRole('list');
+    const list = await within(screen.getByRole('dialog')).findByRole('list');
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(2);
     expect(items[1]).toHaveTextContent('media-use');
     expect(items[1]).toHaveTextContent('· on-demand');
-    expect(screen.getByLabelText('Collapse HyperFrames')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('dialog')).toHaveTextContent('HyperFrames');
   });
 
   /// Skill names are PROSE and must be set in the body font.
@@ -364,8 +382,8 @@ describe('SkillsView', () => {
     });
     render(<SkillsView />);
 
-    fireEvent.click(await screen.findByLabelText('Expand HyperFrames'));
-    const members = within(await screen.findByRole('list')).getByText('media-use');
+    await openCard('HyperFrames');
+    const members = within(screen.getByRole('dialog')).getByText('media-use');
     // The same name, in the same row, is body font here too.
     expect(screen.getByText(SKILLS_COPY.entryPoint('hyperframes')).className).not.toMatch(
       /font-mono/
@@ -403,13 +421,13 @@ describe('SkillsView', () => {
     });
     render(<SkillsView />);
 
-    fireEvent.click(await screen.findByLabelText('Expand Installed Pack'));
-    const installed = screen.getByText('Installed Pack').closest('.biorouter-list-row')!;
+    const installed = await openCard('Installed Pack');
     expect(within(installed as HTMLElement).getByRole('list')).toHaveTextContent('alpha');
     expect(within(installed as HTMLElement).getByRole('list')).not.toHaveTextContent('beta');
 
-    fireEvent.click(screen.getByLabelText('Expand Project Pack'));
-    const project = screen.getByText('Project Pack').closest('.biorouter-list-row')!;
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    const project = await openCard('Project Pack');
     expect(within(project as HTMLElement).getByRole('list')).toHaveTextContent('beta');
     expect(within(project as HTMLElement).getByRole('list')).not.toHaveTextContent('alpha');
   });
@@ -458,7 +476,7 @@ describe('SkillsView', () => {
     expect(await screen.findByText(/Could not read the skill catalog/)).toBeInTheDocument();
     // The failure is the only thing said. An empty state beside it would be the
     // "there are no skills" claim this test is named for, in a second voice.
-    expect(screen.queryByRole('region', { name: 'No skills yet' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
   });
 
   /** The page title is the shared header's `<h1>`, not a heading of this view's own. */
@@ -474,7 +492,7 @@ describe('SkillsView', () => {
    */
   it('keeps the band outside the scroller, so a long list never scrolls it away', async () => {
     render(<SkillsView />);
-    const scroller = await screen.findByTestId('list-scroller');
+    const scroller = document.querySelector('[data-library-scroll]');
     const band = screen.getByTestId('page-header');
     expect(scroller).not.toContainElement(band);
     expect(scroller).toContainElement(await screen.findByText('my-skill'));
@@ -509,6 +527,7 @@ describe('SkillsView', () => {
       SKILLS_COPY.browse,
       SKILLS_COPY.fromSource,
       SKILLS_COPY.write,
+      SKILLS_COPY.bulk,
     ]);
   });
 });
@@ -532,8 +551,7 @@ describe('SkillsView empty and loading states', () => {
     serve({});
     render(<SkillsView />);
 
-    const empty = await screen.findByRole('region', { name: SKILLS_COPY.emptyTitle });
-    expect(within(empty).getByRole('button', { name: SKILLS_COPY.browse })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Write a skill/i })).toBeInTheDocument();
   });
 
   it('says a search matched nothing without claiming the catalog is empty', async () => {
@@ -543,8 +561,8 @@ describe('SkillsView empty and loading states', () => {
 
     fireEvent.change(filterField(), { target: { value: 'zzz' } });
 
-    expect(await screen.findByRole('region', { name: 'No matching skills' })).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'No skills yet' })).not.toBeInTheDocument();
+    expect(await screen.findByText(/Nothing matches “zzz”/)).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
   });
 
   it('shows rows in the shape of rows while the catalog first loads', async () => {
@@ -552,7 +570,7 @@ describe('SkillsView empty and loading states', () => {
     render(<SkillsView />);
 
     await waitFor(() => expect(skeletons().length).toBeGreaterThan(0));
-    expect(screen.queryByRole('region', { name: 'No skills yet' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
   });
 
   it('keeps the rows on screen while a rescan is in flight', async () => {
@@ -572,10 +590,8 @@ describe('SkillsView empty and loading states', () => {
 });
 
 /**
- * R-27 (owner message 13): row lists drop the line under each row where space and the hover wash
- * already tell the rows apart. `.br-rows-flat` is the shared opt-out (main.css) and it is scoped
- * to a list's own shell, so the page has to put it on every shell it draws, groups and loading
- * rows alike. jsdom runs no stylesheet; the paint is measured in `skillsFill.browser.test.tsx`.
+ * Library grids separate rows with space and hover. Legacy list hairlines must
+ * stay off both real rows and their loading placeholders.
  */
 describe('SkillsView rows: fills before lines', () => {
   it('opts every group’s rows out of the row hairline', async () => {
@@ -590,9 +606,10 @@ describe('SkillsView rows: fills before lines', () => {
     render(<SkillsView />);
     await screen.findByText('alpha');
 
-    const shells = document.querySelectorAll('section[aria-labelledby] > .biorouter-list-shell');
-    expect(shells).toHaveLength(2);
-    for (const shell of shells) expect(shell).toHaveClass('br-rows-flat');
+    await showLocal();
+    expect(await rowOf('word')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-skill-row]')).toHaveLength(2);
+    expect(document.querySelector('[data-skill-row].biorouter-list-row')).toBeNull();
   });
 
   it('opts the loading rows out too, so they do not show a line the loaded list will not', async () => {
@@ -600,10 +617,9 @@ describe('SkillsView rows: fills before lines', () => {
     render(<SkillsView />);
 
     await waitFor(() => expect(document.querySelector('[data-slot="skeleton"]')).not.toBeNull());
-    const shell = document
-      .querySelector('[data-slot="skeleton"]')!
-      .closest('.biorouter-list-shell')!;
-    expect(shell).toHaveClass('br-rows-flat');
+    expect(
+      document.querySelector('[data-slot="skeleton"]')!.closest('.biorouter-list-row')
+    ).toBeNull();
   });
 });
 
@@ -627,8 +643,8 @@ describe('SkillsView built-in bundles', () => {
     });
     render(<SkillsView />);
 
-    const row = await rowOf('shipped-bundle');
-    expect(within(row).getByText('Built-in')).toBeInTheDocument();
+    await showLocal(true);
+    expect(await rowOf('shipped-bundle')).toBeVisible();
     const { items } = await openRowMenu('shipped-bundle');
     expect(items).not.toContain(SKILLS_COPY.delete);
   });
@@ -637,6 +653,21 @@ describe('SkillsView built-in bundles', () => {
    * The control is present for an installed package, so the assertion above is
    * about built-in-ness and not about bundle rows in general.
    */
+  it('routes the Knowledge bundle through one Context config toggle, never machine overrides', async () => {
+    serve({
+      bundles: [bundle('knowledge-bases', ['update-soul'], { builtin: true })],
+      skills: [skill('update-soul', { builtin: true, bundle: 'knowledge-bases' })],
+    });
+    render(<SkillsView />);
+    await showLocal(true);
+    const card = await openCard('Knowledge');
+    fireEvent.click(within(card).getByRole('switch', { name: 'Knowledge' }));
+    await waitFor(() =>
+      expect(mocks.upsert).toHaveBeenCalledWith('context_knowledge_bases', false, false)
+    );
+    expect(mocks.saveSkillOverrides).not.toHaveBeenCalled();
+  });
+
   it('still offers Delete on an installed package', async () => {
     serve({
       skills: [skill('media-use', { bundle: 'hyperframes' })],
@@ -656,37 +687,27 @@ describe('SkillsView built-in bundles', () => {
  * field, so a phrase naming two installed skills matched neither of them, and
  * a one-letter query matched every skill whose prose contained that letter.
  * Both are measured below on the rows the daemon serves; the matcher they now
- * go through is `searchCatalog.ts`, which is `baam/search.ts` with this
- * catalog's fields.
+ * go through is shared with the other library pages.
  */
 describe('SkillsView search', () => {
   const search = (term: string) => fireEvent.change(filterField(), { target: { value: term } });
 
-  it('finds the skills a multi-word phrase names, best match first', async () => {
-    serve({ skills: [skill('ggplot'), skill('pdf'), skill('r-scripting')] });
+  it('requires every query word and ranks a name match above a description match', async () => {
+    serve({
+      skills: [
+        skill('ggplot', { description: 'R scripting visualization' }),
+        skill('pdf'),
+        skill('r-scripting', { description: 'ggplot visualization' }),
+      ],
+    });
     render(<SkillsView />);
     await screen.findByText('ggplot');
-
     search('R scripting ggplot visualization');
-
-    // Both are named by the query; before this change the whole phrase was
-    // looked for as a substring and neither row survived.
-    expect(await screen.findByText('r-scripting')).toBeInTheDocument();
-    expect(screen.getByText('ggplot')).toBeInTheDocument();
-    expect(screen.queryByText('pdf')).not.toBeInTheDocument();
-
-    // One ranked list under a query, not the provenance groups: `r-scripting`
-    // matches two of the query's terms and `ggplot` one, and a heading would
-    // have ordered them alphabetically instead.
-    const matches = groupHeading(SKILLS_COPY.groups.matches, 2)!.parentElement!;
-    const text = matches.textContent ?? '';
-    expect(text.indexOf('r-scripting')).toBeLessThan(text.indexOf('ggplot'));
-    expect(
-      screen.queryByRole('heading', {
-        level: 2,
-        name: new RegExp(`^${SKILLS_COPY.groups.biorouter}`),
-      })
-    ).not.toBeInTheDocument();
+    await waitFor(() => expect(document.querySelectorAll('[data-skill-row]')).toHaveLength(2));
+    const rows = document.querySelectorAll('[data-skill-row]');
+    expect(rows[0]).toHaveTextContent('r-scripting');
+    expect(rows[1]).toHaveTextContent('ggplot');
+    expect(screen.queryByText('pdf')).toBeNull();
   });
 
   /**
@@ -701,9 +722,8 @@ describe('SkillsView search', () => {
 
     search('gg');
 
-    await waitFor(() => expect(groupHeading(SKILLS_COPY.groups.matches, 1)).toBeInTheDocument());
-    expect(screen.getByText('ggplot')).toBeInTheDocument();
-    expect(screen.queryByText('No matching skills')).not.toBeInTheDocument();
+    expect(await rowOf('ggplot')).toBeInTheDocument();
+    expect(screen.queryByText(/Nothing matches/)).not.toBeInTheDocument();
     expect(screen.queryByText('bb-cli')).not.toBeInTheDocument();
     expect(screen.queryByText('pdf')).not.toBeInTheDocument();
   });
@@ -713,7 +733,7 @@ describe('SkillsView search', () => {
       skills: [
         skill('markdown-render'),
         skill('r-scripting'),
-        // `r` is inside this name and starts a word of this description: neither counts.
+        // A word start in the description counts. The middle of a name does not.
         skill('carbon'),
         skill('pdf', { description: 'Read documents' }),
       ],
@@ -723,12 +743,9 @@ describe('SkillsView search', () => {
 
     search('R');
 
-    await waitFor(() => expect(groupHeading(SKILLS_COPY.groups.matches, 2)).toBeInTheDocument());
-    const text = groupHeading(SKILLS_COPY.groups.matches, 2)!.parentElement!.textContent ?? '';
-    // The whole word `r` ranks above the start of `render`.
-    expect(text.indexOf('r-scripting')).toBeLessThan(text.indexOf('markdown-render'));
-    expect(screen.queryByText('carbon')).not.toBeInTheDocument();
-    expect(screen.queryByText('pdf')).not.toBeInTheDocument();
+    await waitFor(() => expect(rowNames().slice(0, 2)).toEqual(['r-scripting', 'markdown-render']));
+    expect(rowNames()).toContain('pdf');
+    expect(rowNames()).not.toContain('carbon');
   });
 
   /**
@@ -746,7 +763,7 @@ describe('SkillsView search', () => {
 
     search('z');
 
-    expect(await screen.findByText('No matching skills')).toBeInTheDocument();
+    expect(await screen.findByText(/Nothing matches “z”/)).toBeInTheDocument();
     expect(screen.queryByText('r-scripting')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('heading', {
@@ -768,9 +785,10 @@ describe('SkillsView search', () => {
     });
     render(<SkillsView />);
 
+    await showLocal();
     await screen.findByText('word');
-    expect(groupHeading(SKILLS_COPY.groups.biorouter, 1)).toBeInTheDocument();
-    expect(groupHeading(SKILLS_COPY.groups.extension('BiorOffice'), 1)).toBeInTheDocument();
+    expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
+    expect(screen.getByText(/From BiorOffice/)).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', {
         level: 2,
@@ -799,7 +817,7 @@ describe('SkillsView search', () => {
 
     search('R');
 
-    expect(await screen.findByText('r-plotting')).toBeInTheDocument();
+    expect(await rowOf('r-plotting')).toBeInTheDocument();
     expect((await openRowMenu('r-scripting')).items).toContain(SKILLS_COPY.delete);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
@@ -884,6 +902,7 @@ describe('SkillsView a skill an old bundle keeps off', () => {
   it('says why when its switch could not turn it on, and not as an error', async () => {
     serve(kept());
     render(<SkillsView />);
+    await openCard('ggplot-visualization');
     fireEvent.click(await screen.findByRole('switch', { name: 'ggplot-visualization' }));
 
     await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledTimes(1));
@@ -898,6 +917,7 @@ describe('SkillsView a skill an old bundle keeps off', () => {
   it('says nothing once the bundle no longer keeps it off', async () => {
     serve({ skills: [skill('ggplot-visualization', { state: off })] });
     render(<SkillsView />);
+    await openCard('ggplot-visualization');
     fireEvent.click(await screen.findByRole('switch', { name: 'ggplot-visualization' }));
     await waitFor(() => expect(mocks.saveSkillOverrides).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mocks.skillCatalogHandler).toHaveBeenCalledTimes(2));
@@ -928,9 +948,10 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
     expect(
       await screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel('single-cell')}` })
     ).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
-    // The credit is the row's glyph, as on a skill row; the open area does not say it again.
-    fireEvent.click(await screen.findByLabelText('Expand single-cell'));
-    expect(document.querySelector('[data-credit-line]')).toBeNull();
+    // The glyph's accessible description is the only copy of the credit on the row.
+    const row = within(await rowOf('single-cell'));
+    expect(row.getByText(FROM, { exact: false })).toHaveClass('sr-only');
+    expect(row.getByRole('button', { name: 'single-cell' })).not.toHaveTextContent(FROM);
 
     const { user } = await openRowMenu('single-cell');
     await user.click(screen.getByRole('menuitem', { name: CREDITS_COPY.showProvenance }));
@@ -1000,6 +1021,7 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
     expect(
       await screen.findByRole('button', { name: tipName('phi-deidentification') })
     ).toBeTruthy();
+    await showLocal();
     for (const name of ['skill-creator', 'python-scripting', 'r-scripting', 'frontend-design']) {
       expect(await screen.findByText(name)).toBeTruthy();
       expect(screen.queryByRole('button', { name: tipName(name) }), name).toBeNull();
@@ -1044,18 +1066,20 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
     const tip = await screen.findByRole('button', { name: tipName('single-cell') });
     expect(tip).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
     // Outside the disclosure (an InfoTip never sits inside a button), on the name's line.
-    const disclosure = screen.getByRole('button', { name: SKILLS_COPY.expand('single-cell') });
+    const disclosure = (await rowOf('single-cell')).querySelector<HTMLElement>(
+      '[data-library-open]'
+    )!;
     expect(disclosure.contains(tip)).toBe(false);
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
-    const nameLine = disclosure.parentElement as HTMLElement;
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const nameLine = await rowOf('single-cell');
     expect(nameLine.contains(tip)).toBe(true);
 
     // The glyph opens its tip and leaves the row as it was.
     const user = userEvent.setup();
     await user.click(tip);
-    expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('dialog')).toBeNull();
     // The text under the name still opens it, as the whole text block did.
-    await user.click(screen.getByText(SKILLS_COPY.bundleSummary(1, undefined)));
-    expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+    await user.click(disclosure);
+    expect(await screen.findByRole('dialog')).toHaveTextContent('single-cell');
   });
 });

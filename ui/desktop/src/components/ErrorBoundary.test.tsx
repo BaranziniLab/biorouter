@@ -27,7 +27,16 @@ describe('ErrorUI', () => {
     fireEvent.click(screen.getByRole('button', { name: ERROR_DETAILS_LABEL }));
     const full = screen.getByText(/at App \(App\.tsx/);
     expect(full.tagName).toBe('PRE');
-    expect(full).toHaveClass('font-mono', 'text-code');
+    expect(full).toHaveClass('font-mono', 'text-code', 'max-h-32', 'overflow-auto');
+  });
+
+  it('lets the page grow and scroll to Reload in a short window', () => {
+    const { container } = render(<ErrorUI error={'x'.repeat(250)} />);
+    const page = container.firstElementChild;
+    expect(page).toHaveClass('fixed', 'inset-0', 'overflow-auto');
+    expect(page?.firstElementChild).toHaveClass('min-h-full', 'max-w-[600px]');
+    expect(screen.getByRole('heading')).toHaveTextContent('Something went wrong');
+    expect(screen.getByTestId('error-first-line')).not.toHaveClass('text-text-danger');
   });
 
   it('folds a single line long enough to be clamped', () => {

@@ -1745,6 +1745,42 @@ describe('ArtifactViewer', { timeout: 20_000 }, () => {
     expect(container.querySelector('.br-paper-doc br')).toBeNull();
   });
 
+  it.each(['light', 'dark'] as const)(
+    'keeps full Alma Mater gutter ink in %s mode',
+    async (mode) => {
+      installElectronMock();
+      localStorage.setItem('theme_family', 'alma-mater');
+      localStorage.setItem('theme', mode);
+      try {
+        (window.electron.readArtifactFile as ReturnType<typeof vi.fn>).mockResolvedValue({
+          kind: 'text',
+          title: 'steps.py',
+          path: '/work/steps.py',
+          mimeType: 'text/x-python',
+          text: 'n = 1\nprint(n)\n',
+          size: 15,
+          found: true,
+        });
+        const { container } = render(
+          <ThemeProvider>
+            <ArtifactViewer
+              artifact={{ kind: 'file', title: 'steps.py', path: '/work/steps.py' }}
+              onClose={vi.fn()}
+              onOpenArtifact={vi.fn()}
+            />
+          </ThemeProvider>
+        );
+        await waitFor(() => expect(container.querySelectorAll('.linenumber')).toHaveLength(2));
+        const gutter = container.querySelector<HTMLElement>('.linenumber')!;
+        expect(gutter.style.color).toBe(hexToRgb(mode === 'light' ? '#586780' : '#8a93a6'));
+        expect(gutter.style.opacity).toBe('');
+      } finally {
+        localStorage.removeItem('theme_family');
+        localStorage.removeItem('theme');
+      }
+    }
+  );
+
   // The gutter sticks while long lines scroll under it, on an opaque paper
   // ground. An `opacity` on the number span faded that ground too, so the code
   // scrolled beneath showed through the numbers; the ink is faded instead.
@@ -2775,17 +2811,17 @@ describe('ArtifactViewer — strip icons stay on the icon scale', () => {
       expect(cls).not.toMatch(/[hw]-\[/);
       expect(ON_SCALE.some((size) => cls.includes(size))).toBe(true);
     }
-    // Inside a tab, 14px: the kind glyph and the close × yield to the label.
+    // Inside a tab the kind and close glyphs use the same 16px as the controls.
     const tabGlyphs = [...container.querySelectorAll('.br-tab svg')];
     expect(tabGlyphs.length).toBeGreaterThan(0);
-    for (const svg of tabGlyphs) expect(svg.getAttribute('class')).toContain('h-3.5 w-3.5');
+    for (const svg of tabGlyphs) expect(svg.getAttribute('class')).toContain('h-4 w-4');
     // The header's actions are 16px, the size of every band's actions.
     const actionGlyphs = [...container.querySelectorAll('.br-preview-actions svg')];
     expect(actionGlyphs.length).toBeGreaterThan(0);
     for (const svg of actionGlyphs) expect(svg.getAttribute('class')).toContain('h-4 w-4');
   });
 
-  it('draws every strip glyph at stroke 1.5, which is what app-icons guarantees', async () => {
+  it('draws every strip glyph at stroke 1.25, which is what app-icons guarantees', async () => {
     // Provenance check: a raw `lucide-react` import would default to stroke 2.
     installElectronMock();
     const { container } = render(viewer(file('chart-a.html')));
@@ -2795,7 +2831,7 @@ describe('ArtifactViewer — strip icons stay on the icon scale', () => {
     const svgs = [...strip!.querySelectorAll('svg')];
     expect(svgs.length).toBeGreaterThan(0);
     for (const svg of svgs) {
-      expect(svg.getAttribute('stroke-width')).toBe('1.5');
+      expect(svg.getAttribute('stroke-width')).toBe('1.25');
     }
   });
 });

@@ -77,9 +77,9 @@ export function SetupCard({
   );
 }
 
-/** The one spinner. It is decoration: the words beside it carry the state. */
-export function Spinner() {
-  return <span className="crew-onboard-spinner" aria-hidden="true" />;
+/** The words beside the mark carry the state. */
+export function SetupMark() {
+  return <span className="crew-onboard-mark" aria-hidden="true" />;
 }
 
 /**

@@ -28,7 +28,6 @@ const STYLESHEETS = ['crew-app.css', 'channel/channel.css', 'pane/pane.css', 'la
 
 /** The one token the stage's geometry reads; the rest only paint. */
 const CHROME_HEIGHT = 44;
-const SIDEBAR_WIDTH = 240;
 const PANE_WIDTH = 360;
 const HEIGHT = 600;
 /** Channel + pane regions either side of the 800px push/cover threshold. */
@@ -107,7 +106,7 @@ describe('the details pane over the channel, in a real layout engine', () => {
 
   const measure = async (region: number, options: StageSkeletonOptions): Promise<Measured> => {
     const page: Page = await browser!.newPage({
-      viewport: { width: SIDEBAR_WIDTH + region + 40, height: HEIGHT + 40 },
+      viewport: { width: region + 40, height: HEIGHT + 40 },
       reducedMotion: 'reduce',
     });
     try {
@@ -116,8 +115,8 @@ describe('the details pane over the channel, in a real layout engine', () => {
           `:root { --chrome-height: ${CHROME_HEIGHT}px; } body { margin: 0; font: 14px/20px sans-serif; }` +
           css +
           '</style></head><body>' +
-          `<div style="width: ${SIDEBAR_WIDTH + region}px; height: ${HEIGHT}px">` +
-          '<div class="crew-app"><div class="crew-sidebar"></div><div class="crew-main">' +
+          `<div style="width: ${region}px; height: ${HEIGHT}px">` +
+          '<div class="crew-app"><div class="crew-main">' +
           stageSkeleton(options) +
           '</div></div></div></body></html>'
       );

@@ -204,10 +204,17 @@ export function ChannelMenu({
               {manageTools && (
                 <DropdownMenuItem
                   variant="destructive"
-                  onSelect={openDialog({
-                    kind: 'confirm',
-                    confirm: { action: 'archive-channel', channelId: channel.id },
-                  })}
+                  onSelect={handOff(() =>
+                    crew.openPane({
+                      mode: 'details',
+                      tab: 'about',
+                      decision: {
+                        action: 'archive',
+                        channelId: channel.id,
+                        expectedName: channel.name,
+                      },
+                    })
+                  )}
                 >
                   {channelCopy.menu.archive}
                 </DropdownMenuItem>
@@ -215,10 +222,17 @@ export function ChannelMenu({
               {canDelete && (
                 <DropdownMenuItem
                   variant="destructive"
-                  onSelect={openDialog({
-                    kind: 'confirm',
-                    confirm: { action: 'delete-channel', channelId: channel.id },
-                  })}
+                  onSelect={handOff(() =>
+                    crew.openPane({
+                      mode: 'details',
+                      tab: 'about',
+                      decision: {
+                        action: 'delete',
+                        channelId: channel.id,
+                        expectedName: channel.name,
+                      },
+                    })
+                  )}
                 >
                   {channelCopy.menu.delete}
                 </DropdownMenuItem>

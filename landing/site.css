@@ -8,7 +8,11 @@
    styles live in art/*.css and use only the tokens below, so they turn dark
    with the page. */
 
+@import 'assets/fonts/Field.css';
+
 :root {
+  font-optical-sizing: auto;
+  font-variant-numeric: lining-nums;
   color-scheme: light dark;
 
   /* Grounds */
@@ -68,22 +72,18 @@
   /* The shade a table casts where it scrolls past its edge. */
   --shade: rgba(42, 37, 32, 0.14);
 
-  /* Type. The app's interface stack is Arial first. Inter is the brand face,
-     used only for the wordmark and the BR mark. */
-  --font: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font: 'Schibsted Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  --heading: 'Source Serif 4', Georgia, 'Times New Roman', serif;
   --brand-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --mono: ui-monospace, 'SF Mono', SFMono-Regular, 'Cascadia Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+  --mono: 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace;
 
-  /* Type scale: the app's steps (12, 13, 14, 17, 24) plus the web's 16px reading
-     size, then two clamps for titles. Weights are 400 everywhere; 700 only for
-     strong in the docs, because Arial draws nothing between. Code is --fs-sm
-     (--fs-xs in tables). Every size on every page comes from this list. */
   --fs-xs: 12px;     /* chips, tags, table heads, footer headings, legal */
   --fs-sm: 13px;     /* meta lines, counts, all code */
   --fs-md: 14px;     /* nav, buttons, table cells, captions */
   --fs-body: 16px;   /* page prose */
   --fs-h3: 17px;     /* feature and row titles, the wordmark */
-  --fs-h2: 24px;     /* section titles */
+  --fs-card: 18px;
+  --fs-h2: 26px;     /* section titles */
   --fs-title: clamp(28px, 3.2vw, 40px);
   --fs-display: clamp(40px, 5.2vw, 64px);
   --lh-xs: 16px;
@@ -92,10 +92,10 @@
   --lh-body: 26px;
   --lh-h3: 24px;
   --lh-h2: 32px;
-  /* Tracking takes three values besides none. */
   --tr-h: -0.01em;
-  --tr-title: -0.025em;
-  --tr-display: -0.035em;
+  --tr-card: -0.005em;
+  --tr-title: -0.02em;
+  --tr-display: -0.02em;
   /* Controls: 32 for small actions, 40 for the one call to action of a view. */
   --h-control: 32px;
   --h-cta: 40px;
@@ -103,10 +103,16 @@
   /* Geometry */
   --measure: 1240px;
   --gutter: max(20px, 5vw);
-  --r-inner: 4px;          /* chips, badges, inline code */
-  --r-element: 8px;        /* buttons, inputs, rows */
-  --r-container: 12px;     /* cards, composer, popovers */
-  --r-surface: 16px;       /* artifact frames */
+  --shape-inner: 2px;
+  --shape-control: 4px;
+  --shape-block: 6px;
+  --shape-surface: 10px;
+  --shape-frame: 10px;
+  --shape-icon-stroke: 1.25px;
+  --r-inner: var(--shape-control);
+  --r-element: var(--shape-control);
+  --r-container: var(--shape-block);
+  --r-surface: var(--shape-frame);
 
   /* Motion (the app's tokens: one curve, no bounce, no glow) */
   --ease: cubic-bezier(0.24, 1, 0.4, 1);
@@ -121,6 +127,13 @@
   --shadow-window: 0 1px 3px rgba(31, 30, 28, .05), 0 12px 32px rgba(31, 30, 28, .08), 0 0 1px rgba(31, 30, 28, .2);
 
   --lock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='11' width='16' height='10' rx='2'/%3E%3Cpath d='M8 11V7a4 4 0 0 1 8 0v4'/%3E%3C/svg%3E");
+}
+
+@supports (font-size: round(nearest, 1px, 1px)) {
+  :root {
+    --fs-title: round(nearest, clamp(28px, 3.2vw, 40px), 1px);
+    --fs-display: round(nearest, clamp(40px, 5.2vw, 64px), 1px);
+  }
 }
 
 /* Dark: the visitor's system asks for it (owner ruling, 2026-12-03). Each value
@@ -214,7 +227,7 @@ body {
 img, svg, video { display: block; max-width: 100%; }
 a { color: inherit; text-decoration: none; }
 a:hover { text-decoration: underline; text-decoration-color: var(--coral-bar); text-underline-offset: 5px; text-decoration-thickness: 1px; }
-:focus-visible { outline: 2px solid var(--coral-bar); outline-offset: 3px; border-radius: 2px; }
+:focus-visible { outline: 2px solid var(--coral-bar); outline-offset: 3px; }
 button { font: inherit; color: inherit; }
 ::selection { background: color-mix(in srgb, var(--coral-bar) 24%, transparent); }
 p { margin: 0 0 1em; }
@@ -246,7 +259,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .nav a { color: var(--muted); padding: 6px 0; position: relative; transition: color var(--dur-fast) var(--ease); }
 .nav a:hover { color: var(--ink); text-decoration: none; }
 .nav a[aria-current="page"] { color: var(--ink); }
-.nav a[aria-current="page"]::after { content: ''; position: absolute; left: 0; right: 0; bottom: -3px; height: 2px; border-radius: 2px; background: var(--coral-bar); }
+.nav a[aria-current="page"]::after { content: ''; position: absolute; left: 0; right: 0; bottom: -3px; height: 2px; border-radius: 0; background: var(--coral-bar); }
 .nav .gh { color: var(--ink); }
 .menu-btn { display: none; margin-left: auto; background: none; border: 0; width: 44px; height: 44px; flex: none; padding: 0; cursor: pointer; border-radius: var(--r-element); }
 .menu-btn span { display: block; width: 18px; height: 1.5px; background: var(--ink); margin: 4px auto; transition: transform var(--dur-med) var(--ease), opacity var(--dur-fast) var(--ease); }
@@ -263,7 +276,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .slack-link:hover { background: var(--coral); color: var(--on-coral) !important; text-decoration: none; }
-.slack-link svg { width: 14px; height: 14px; flex: none; }
+.slack-link svg { width: 16px; height: 16px; flex: none; }
 .nav .slack-link { padding: 0 12px; }
 .nav .slack-link::after { display: none; }
 .header-slack { display: none; }
@@ -310,7 +323,7 @@ code, kbd, pre, samp { font-family: var(--mono); }
 .eyebrow { font-size: var(--fs-sm); line-height: var(--lh-sm); color: var(--subtle); margin: 0 0 16px; }
 .display {
   font-size: var(--fs-display);
-  font-weight: 400; letter-spacing: var(--tr-display); line-height: 1.08;
+  font-weight: 400; letter-spacing: var(--tr-display); line-height: 1.06;
   margin: 0;
 }
 .display .soft, .title .soft { color: var(--faint); }
@@ -320,7 +333,25 @@ code, kbd, pre, samp { font-family: var(--mono); }
 @media (max-width: 760px) { .lede { font-size: var(--fs-body); } }
 .body-muted { color: var(--muted); font-size: var(--fs-body); line-height: 1.65; max-width: 560px; }
 .muted { color: var(--muted); }
-.num { font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: lining-nums tabular-nums; }
+.num .punctuation { font-variant-numeric: lining-nums proportional-nums; }
+
+:is(.display, .title, .subtitle, .community h2, .doc-page h1, .doc-page h2) {
+  font-family: var(--heading);
+  font-synthesis-weight: none;
+}
+:root :is(.feature, figcaption, .dl-steps, .dl-req, .person, .group, .news-body, .ext-card, .skill-card, .wf-card, .doc-page) h3 {
+  font-family: var(--heading);
+  font-size: var(--fs-card);
+  font-weight: 500;
+  line-height: var(--lh-h3);
+  letter-spacing: var(--tr-card);
+  font-synthesis-weight: none;
+}
+:is(.site-header, .btn, .slack-link, .icon-tile, .docs-nav, .chip) svg:not(.art svg) :is(path, circle, rect, line, polyline, polygon, ellipse):not(mask *) {
+  vector-effect: non-scaling-stroke;
+  stroke-width: var(--shape-icon-stroke);
+}
 
 /* A section heading line in the hshs style: a hairline with a coral lead. */
 .rule-line {
@@ -387,7 +418,7 @@ pre.code {
 }
 /* One inline-code rule for the whole site: 13px, 12px inside a table. A page
    that shows a command or a file name as plain text clears the chip itself. */
-:not(pre) > code { font-size: var(--fs-sm); color: var(--ink); background: var(--wash); padding: 1px 5px; border-radius: var(--r-inner); overflow-wrap: break-word; }
+:not(pre) > code { font-size: var(--fs-sm); color: var(--ink); background: var(--wash); padding: 1px 5px; border-radius: var(--shape-inner); overflow-wrap: break-word; }
 td code, th code { font-size: var(--fs-xs); }
 /* A text button with the small-control height: the click target is 32px tall
    although only its word shows. The negative margin gives the extra height
@@ -491,7 +522,7 @@ table.plain tr > :last-child { padding-right: 0; }
 /* ── Community (Slack) band, shared by pages ───────────────── */
 .community {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px 40px;
-  background: var(--fill); border-radius: var(--r-container);
+  background: var(--fill); border-radius: var(--shape-surface);
   padding: 28px 32px;
 }
 .community .label { font-size: var(--fs-sm); color: var(--coral-ink); margin: 0 0 8px; }

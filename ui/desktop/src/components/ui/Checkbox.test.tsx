@@ -55,7 +55,7 @@ describe('Checkbox', () => {
     render(<Checkbox aria-label="Include the vault" />);
     const input = screen.getByLabelText('Include the vault');
 
-    // Stretched over the whole 24px target, on top of the paint...
+    // Stretched over the whole 28px target, on top of the paint...
     expect(input).toHaveClass('absolute', 'inset-0', 'h-full', 'w-full');
     // ...and not tucked away where only a keyboard or a label can reach it.
     expect(input).not.toHaveClass('sr-only');
@@ -86,17 +86,17 @@ describe('Checkbox', () => {
   });
 
   /**
-   * Spec 2.6: a 16px box with a 1.5px `--border-control` edge and radius 4 inside the 24px
+   * Spec 2.6: a 16px box with a 1px `--border-control` edge and radius 2 inside the 28px
    * target; checked, the accent fill with a 10px check; indeterminate, an 8×2 bar; the fill
    * over `--dur-fast-min`. jsdom runs no CSS, so the recipe is pinned at the source and measured
    * in `controlsGeometry.browser.test.tsx`.
    */
   it('draws a 16px box with the control edge, an accent fill and a trailing 10px check', () => {
-    expect(rule('.br-checkbox')).toMatch(/inline-size:\s*24px/);
+    expect(rule('.br-checkbox')).toMatch(/inline-size:\s*28px/);
     const box = rule('.br-checkbox-box');
-    expect(box).toMatch(/inset:\s*4px/);
-    expect(box).toMatch(/border:\s*1\.5px solid var\(--border-control\)/);
-    expect(box).toMatch(/border-radius:\s*var\(--radius-inner\)/);
+    expect(box).toMatch(/inset:\s*6px/);
+    expect(box).toMatch(/border:\s*1px solid var\(--border-control\)/);
+    expect(box).toMatch(/border-radius:\s*var\(--shape-inner\)/);
     expect(box).toMatch(/background-color var\(--dur-fast-min\) var\(--ease-out\)/);
     expect(box).not.toMatch(/border-emphasized/);
     expect(

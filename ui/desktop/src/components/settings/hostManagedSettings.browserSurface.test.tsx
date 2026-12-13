@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ModelSettingsButtons from './models/subcomponents/ModelSettingsButtons';
-import ModelsSection from './models/ModelsSection';
+import CapabilityPageLinks from './CapabilityPageLinks';
 import ResetProviderSection from './reset_provider/ResetProviderSection';
 import { DefaultWorkerModelRow } from './models/subcomponents/DefaultWorkerModelRow';
-import { defaultWorkerModelCopy, modelsPageLinkCopy } from './models/copy';
+import { defaultWorkerModelCopy } from './models/copy';
 import ConfigSettings from './config/ConfigSettings';
 import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import {
@@ -129,12 +129,11 @@ describe('Models > In use — Switch models', () => {
    */
   it('leaves the way to the provider catalog reachable, because keys still save', () => {
     browser();
-    const setView = vi.fn();
-    render(<ModelsSection setView={setView} />);
-    const open = screen.getByRole('button', { name: modelsPageLinkCopy.openName });
-    expect(open).toBeEnabled();
-    fireEvent.click(open);
-    expect(setView).toHaveBeenCalledWith('models');
+    render(<CapabilityPageLinks />);
+    expect(screen.getByRole('link', { name: 'Models' })).toHaveAttribute(
+      'href',
+      '#/models?section=defaultModel'
+    );
   });
 
   /** The control: passes before and after. */

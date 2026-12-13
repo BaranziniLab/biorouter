@@ -46,6 +46,7 @@ export const SpellcheckRow = () => {
 
   return (
     <SettingRow
+      helpDisplay="hidden"
       data-setting-id="display.spellcheck"
       label={displayCopy.spellcheck}
       help={displayCopy.spellcheckHelp}

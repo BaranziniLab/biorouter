@@ -5,7 +5,7 @@
  *
  * Authored CSS, not new Tailwind strings, for the reason chatSummary.css gives.
  * The content's rules hold here too, and SummaryDecisions.test.tsx reads this
- * file to keep them: two type sizes only (13/18 `--text-secondary` for a row's
+ * file to keep them: two type sizes only (14/20 `--text-secondary` for a row's
  * name, 12/16 `--text-supporting` for counts and second lines), rows at least
  * 28px, no box and no line of its own. The section is parted from the one above
  * it by the summary's one section divider (chatSummary.css); a row answers the
@@ -38,7 +38,7 @@
   min-width: 0;
   min-height: 28px;
   margin: 0 -8px;
-  padding: 5px 8px;
+  padding: 4px 8px;
   gap: 8px;
   align-items: center;
   border: 0;
@@ -86,7 +86,7 @@
    an error (never the danger red: the row's word says "Error"), a muted success
    tint for a quiet monitor and for answers that landed. */
 
-/* THE MONITORS BUTTON (F-16): a 24px quiet icon button on the heading line,
+/* THE MONITORS BUTTON (F-16): a 28px quiet icon button on the heading line,
    after the toggle, whether the section is open or closed. The Button's own
    ghost recipe draws it; only its place on the 28px line is ours. */
 .br-decisions .br-decisions__monitors {

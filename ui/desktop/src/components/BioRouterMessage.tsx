@@ -415,11 +415,11 @@ export default function BioRouterMessage({
           </div>
         )}
 
-        {/* Tool rows are lines 4px apart (a 32px pitch for 28px rows), and the
+        {/* Tool rows are lines 2px apart (a 30px pitch for 28px rows), and the
             block sits 8px under any prose above it. A tool-only message keeps
             no time row of its own: the answer that ends the turn carries it. */}
         {toolRequests.length > 0 && (
-          <div className={cn('flex w-full flex-col gap-1', displayText && 'mt-2')}>
+          <div className={cn('flex w-full flex-col gap-0.5', displayText && 'mt-2')}>
             <ToolCallRows
               toolRequests={toolRequests}
               toolResponses={toolResponsesMap}

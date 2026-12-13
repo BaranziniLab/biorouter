@@ -28,12 +28,11 @@
  *   code ground (CODE_BG) = `--background-code`
  *   paper well (wellGround) = `--background-well`
  *   splash.bg             = `--background-canvas` (the page's own ground)
- *   splash inks           = the BASE family's `mark` inks, in every family: the
- *                           splash draws the wordmark, which is fixed to the brand
+ *   splash inks           = the same family and mode as the BR monogram
  *   surface.*             = the semantic tokens in SURFACE_TOKENS
- *   GRAPH_PALETTE.ground  = `--background-muted`, and with it all 35 solved
- *                           knowledge-graph hexes, which are contrast ratios
- *                           against that ground and nothing else
+ *   appGround             = the window's --background-app
+ *   graph ground          = --background-muted for this family and mode. Only
+ *                           credibility hues depend on it. Type fills are shared.
  */
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +43,7 @@ import { buildGraphPalette } from './lib/graph-palette.mjs';
 import * as graphSpec from '../themes/graph.mjs';
 import {
   SEMANTIC_TOKENS,
+  SURFACE_OVERRIDES,
   RAW_TOKENS,
   SYNTAX_STOPS,
   TERMINAL_STOPS,
@@ -94,10 +94,24 @@ function cssBlockFor(theme, mode) {
       '     that reach past the semantic layer. */'
     );
     for (const t of RAW_TOKENS) lines.push(decl(t, def.raw[t]));
+    // In light mode the rail may use the family's dark panel. Emit its
+    // non-neutral inks from the same source as the full dark theme.
+    for (const key of theme.invertedRail ?? []) {
+      const value = theme.dark.tokens[key];
+      if (!value) throw new Error(`${theme.id}: no dark rail token ${key}`);
+      lines.push(decl(`rail-${key}`, value));
+    }
+    if (theme.invertedRail) {
+      lines.push(decl('rail-mark-b', theme.dark.mark.navy));
+      lines.push(decl('rail-mark-r', theme.dark.mark.coral));
+    }
     lines.push('');
   }
   lines.push(`  /* Semantic tokens — ${theme.label} ${mode.toUpperCase()} */`);
   for (const t of SEMANTIC_TOKENS) lines.push(decl(t, def.tokens[t]));
+  for (const t of SURFACE_OVERRIDES) {
+    if (t in def.tokens) lines.push(decl(t, def.tokens[t]));
+  }
   return `${sel} {\n${lines.join('\n')}\n}`;
 }
 
@@ -170,6 +184,7 @@ const wellGround = (theme, mode) => resolveRaw('--background-well', scopeFor(the
  */
 const SURFACE_TOKENS = {
   background: '--background-default',
+  fill: '--background-fill',
   foreground: '--text-default',
   muted: '--text-muted',
   card: '--background-card',
@@ -202,6 +217,20 @@ const surface = (theme, mode) =>
     })
   );
 
+function requiredHex(token, theme, mode) {
+  const value = resolveHex(token, scopeFor(theme, mode));
+  if (!value) throw new Error(`${theme.id}.${mode}: ${token} must resolve to a hex`);
+  return value;
+}
+
+function selectionTint(theme, mode) {
+  const hue = requiredHex('--selection-hue', theme, mode);
+  const alpha = resolveRaw('--selection-alpha', scopeFor(theme, mode));
+  if (!/^[1-9]\d?%$/.test(alpha)) throw new Error(`${theme.id}.${mode}: invalid selection alpha`);
+  const rgb = [1, 3, 5].map((offset) => parseInt(hue.slice(offset, offset + 2), 16));
+  return `rgba(${rgb.join(',')},${parseFloat(alpha) / 100})`;
+}
+
 const obj = (o, indent = 4) =>
   Object.entries(o)
     .map(([k, v]) => `${' '.repeat(indent)}${/^[a-z]\w*$/i.test(k) ? k : `'${k}'`}: '${v}',`)
@@ -221,8 +250,10 @@ ${obj(d.syntax, 6)}
     },
     codeGround: '${codeGround(theme, mode)}',
     wellGround: '${wellGround(theme, mode)}',
+    appGround: '${requiredHex('--background-app', theme, mode)}',
     surface: {
 ${obj(surface(theme, mode), 6)}
+      selection: '${selectionTint(theme, mode)}',
     },
     terminalGround: '${theme.terminalGround[mode]}',
     terminal: {
@@ -238,51 +269,13 @@ ${parts.join('\n')}
   },`;
 }
 
-/* ── the knowledge-graph palette (ui-spec.md §5.1, §6.1) ──
-   Emitted at MODULE scope, not inside GENERATED_THEMES[family], because one
-   light/dark pair serves all three families. That is a measured fact about the
-   stylesheet, not an assumption, and the assertion below is what makes it one:
-   nothing else in the repo enforces the shared neutral set — check-contrast.mjs
-   audits each family independently, so a diverged `--background-muted` would
-   pass every existing assertion while silently invalidating 35 solved hexes.
-
-   The ground is RESOLVED here rather than authored anywhere. A canvas ground is
-   exactly the category listed at the top of this file as "derived, never
-   authored", and a single light value for a dual-mode quantity is the precise
-   shape of DR-61, where the boot mark measured 1.02:1 on every dark splash. */
-const GRAPH_GROUND = (() => {
-  const seen = { light: new Map(), dark: new Map() };
-  for (const id of themes.map((t) => t.id)) {
-    for (const mode of ['light', 'dark']) {
-      const scope = nextScopes[`${id}:${mode}`];
-      if (!scope) throw new Error(`no resolved scope for ${id}:${mode}`);
-      const hex = resolveHex('--background-muted', scope);
-      if (!hex) {
-        throw new Error(
-          `--background-muted does not resolve to a hex in ${id}:${mode}; the graph ` +
-            `palette is solved as contrast ratios against it and cannot be emitted`
-        );
-      }
-      const bucket = seen[mode];
-      bucket.set(hex, [...(bucket.get(hex) ?? []), id]);
-    }
-  }
-  for (const mode of ['light', 'dark']) {
-    if (seen[mode].size === 1) continue;
-    const detail = [...seen[mode]].map(([hex, ids]) => `    ${hex}  ${ids.join(', ')}`).join('\n');
-    console.error(
-      `graph palette is emitted once because the three families share --background-muted;\n` +
-        `they no longer do — move GRAPH_PALETTE per-family or re-derive it.\n\n` +
-        `  ${mode} --background-muted resolves to ${seen[mode].size} distinct values:\n${detail}`
-    );
-    process.exit(1);
-  }
-  return { light: [...seen.light.keys()][0], dark: [...seen.dark.keys()][0] };
-})();
-
+// Type families and lightness ladders depend only on mode. The seven
+// credibility hues are solved on the actual graph ground in each family.
+const graphFor = (theme, mode) =>
+  buildGraphPalette(graphSpec, requiredHex('--background-muted', theme, mode), mode);
 const GRAPH = {
-  light: buildGraphPalette(graphSpec, GRAPH_GROUND.light, 'light'),
-  dark: buildGraphPalette(graphSpec, GRAPH_GROUND.dark, 'dark'),
+  light: graphFor(base, 'light'),
+  dark: graphFor(base, 'dark'),
 };
 
 const union = (values) => values.map((v) => `'${v}'`).join(' | ');
@@ -327,6 +320,24 @@ ${arcMap(p.ringArcs, 6)}
   },`;
 };
 
+function graphFamilyTs(theme) {
+  const modes = ['light', 'dark'].map((mode) => {
+    const palette = graphFor(theme, mode);
+    const common = `GRAPH_PALETTE.${mode}`;
+    if (palette.ground === GRAPH[mode].ground) return `    ${mode}: ${common},`;
+    return `    ${mode}: {
+      ...${common},
+      ground: '${palette.ground}',
+      credibility: {
+${strMap(palette.credibility, 8)}
+      },
+    },`;
+  });
+  return `  '${theme.id}': {
+${modes.join('\n')}
+  },`;
+}
+
 const tsModule = `/**
  * GENERATED — do not edit. Run \`npm run themes\` after changing a theme
  * definition in themes/*.theme.mjs.
@@ -353,12 +364,7 @@ export type TerminalPalette = {
 };
 
 export type ThemeModeData = {
-  /**
-   * The BR monogram's two inks for this family and mode, read by BioRouterMark.
-   * The boot splash no longer paints the monogram: it draws the wordmark, which
-   * is fixed to the brand colours, so every family's splash takes the BASE
-   * family's inks and this family's own mark never reaches it.
-   */
+  /** The BR monogram and the pre-React splash share these inks. */
   mark: { navy: string; coral: string };
   syntax: SyntaxPalette;
   /** The surface the syntax palette is measured against (--background-code). */
@@ -368,6 +374,7 @@ export type ThemeModeData = {
    * held to AA here too, and on --background-default, by the generator.
    */
   wellGround: string;
+  appGround: string;
   /**
    * Resolved literal values for the semantic tokens a CSP-sandboxed surface
    * has to inline.
@@ -382,6 +389,8 @@ export type ThemeModeData = {
   surface: {
     /** --background-default — the document ground. */
     background: string;
+    fill: string;
+    selection: string;
     /** --text-default — body ink, held to 4.5:1 against \`background\`. */
     foreground: string;
     /** --text-muted — secondary ink. */
@@ -473,31 +482,13 @@ export type GraphPalette = {
   ground: string;
 };
 
-/**
- * The knowledge-graph node palette — 28 curated type fills, 7 credibility ring
- * hues, the shape map, and the DR-11 fallback parameters.
- *
- * ONE PAIR SERVES ALL THREE FAMILIES. That is not a simplification: the
- * generator resolves \`--background-muted\` in all six (family × mode) scopes
- * and refuses to emit unless the three light values are identical and the three
- * dark values are identical. If a family ever diverges, this constant moves
- * per-family — the generator will say so rather than letting the palette go
- * quietly wrong.
- *
- * These are NOT theme tokens and no CSS consumes them. A 2D canvas is the same
- * category of consumer as xterm and react-syntax-highlighter: it cannot read a
- * custom property, so the value has to arrive as a string. Adding them to
- * SEMANTIC_TOKENS would force every family to author 28 values it does not
- * need, and this design deliberately adds ZERO theme tokens.
- *
- * Every hex is a solved contrast ratio against \`ground\`, so the ladder
- * INVERTS between modes by construction: in light a higher rung is a darker
- * colour, in dark a lighter one. Same rung index, same relative position within
- * the family, opposite direction — which is what keeps a family readable in
- * both modes without a second authored table.
- */
+// The base palette owns the shared type ladders and ring shapes.
 export const GRAPH_PALETTE: { light: GraphPalette; dark: GraphPalette } = {
 ${['light', 'dark'].map(graphModeTs).join('\n')}
+};
+
+export const GRAPH_PALETTES: Record<ThemeFamilyId, typeof GRAPH_PALETTE> = {
+${themes.map(graphFamilyTs).join('\n')}
 };
 `;
 
@@ -520,14 +511,7 @@ const splashRules = themes
         : mode === 'light'
           ? `html[data-theme='${t.id}'] #br-boot`
           : `html.dark[data-theme='${t.id}'] #br-boot`;
-      // The inks are the WORDMARK's, and the wordmark does not follow the family
-      // (icons/BioRouterWordmark.tsx: fixed brand colours, navy lifting to teal
-      // on a dark ground). So every family's splash takes the BASE family's mark
-      // inks for its mode: the base family IS the brand colourway. A family's own
-      // `mark` still drives the in-app BR monogram; it no longer reaches the
-      // splash, which would otherwise hand a teal (Alma Mater) or orange (Roche
-      // Limit) logo off to the brand-coloured wordmark one frame later.
-      const ink = base[mode].mark;
+      const ink = t[mode].mark;
       out.push(
         `      ${sel} {\n` +
           `        --br-bg: ${bg};\n` +
@@ -576,6 +560,7 @@ const failures = [];
         ['code ground', '--background-code'],
         ['paper ground', '--background-default'],
         ['paper well', '--background-well'],
+        ['chat fill', '--background-fill'],
       ]) {
         const cg = resolveRaw(token, scope);
         for (const s of SYNTAX_STOPS) {
@@ -606,6 +591,7 @@ const failures = [];
           for (const [label, token] of [
             ['paper ground', '--background-default'],
             ['paper well', '--background-well'],
+            ['chat fill', '--background-fill'],
           ]) {
             const composite = blend(hue, alpha, resolveHex(token, scope));
             for (const s of SYNTAX_STOPS) {
@@ -683,27 +669,16 @@ const failures = [];
         }
       }
 
-      // The boot splash paints the wordmark before React exists. Its primary ink
-      // must be legible on the splash ground, which is NOT automatic: a
-      // regression once left every dark splash carrying the LIGHT navy, making
-      // the mark's navy half invisible (1.02:1) on all three families. The
-      // wordmark is a logotype, so it takes the 3:1 graphical floor rather
-      // than 4.5. The ink asserted is the one the splash is GIVEN (the base
-      // family's, see the splash rules above), on this family's own canvas.
-      // Only the PRIMARY ink is checked. WCAG exempts logotypes from contrast
-      // (SC 1.4.11), and the coral half is exactly that: a brand accent that
-      // is 2.84:1 (Alma) and 2.81:1 (Roche) on their light grounds by design.
-      // The navy half is different: it carries the lockup's readable
-      // structure, and a regression once left every dark splash using the
-      // LIGHT navy, rendering it invisible at 1.02:1 on all three families with
-      // nothing failing. That is the case this assertion exists to catch.
+      // The transparent mark has no plate to protect either letter on a dark canvas.
       const splashBg = resolveRaw('--background-canvas', scope);
-      const splashInk = base[mode].mark.navy;
-      const c = contrast(splashInk, splashBg);
-      if (c < 3) {
-        failures.push(
-          `${t.id}.${mode}: splash navy ${splashInk} on ${splashBg} = ${c.toFixed(2)}:1 (need 3)`
-        );
+      for (const part of ['navy', 'coral']) {
+        const splashInk = t[mode].mark[part];
+        const c = contrast(splashInk, splashBg);
+        if (c < 3) {
+          failures.push(
+            `${t.id}.${mode}: splash ${part} ${splashInk} on ${splashBg} = ${c.toFixed(2)}:1 (need 3)`
+          );
+        }
       }
     }
   }

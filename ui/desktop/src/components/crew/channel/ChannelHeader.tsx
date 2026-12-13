@@ -221,10 +221,7 @@ export function ChannelHeader({
 
   return (
     <header
-      className={cn(
-        'flex h-chrome shrink-0 items-center gap-2 border-b border-border-subtle bg-sidebar pl-2 pr-3',
-        className
-      )}
+      className={cn('crew-channel-band flex h-chrome shrink-0 items-center gap-2 pr-3', className)}
     >
       <h1 className="flex min-w-0 items-center text-label">
         <ChannelMenu canRename={canRename} onRefresh={refresh} onCopied={copyNotice.announce} />
@@ -253,6 +250,7 @@ export function ChannelHeader({
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <AgentAccessChip
+          className="crew-channel-agent-chip"
           chats={chats}
           tasks={tasks}
           onOpen={() => crew.openPane({ mode: 'details', tab: 'access' })}

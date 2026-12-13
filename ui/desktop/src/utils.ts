@@ -37,6 +37,12 @@ const twMerge = extendTailwindMerge({
       // are `subheading` and `title`.
       text: [
         'title',
+        'greeting',
+        'headline',
+        'band',
+        'section',
+        'card',
+        'preview',
         'subheading',
         'body',
         'prose',

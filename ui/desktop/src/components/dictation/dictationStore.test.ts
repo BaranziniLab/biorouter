@@ -320,7 +320,7 @@ describe('resolveDictationPhase: the phase table', () => {
     });
     const desktop = resolveDictationPhase(loaded(cpu), env);
     expect(desktop.reason).toContain('(AVX2, FMA)');
-    expect(desktop.reason).toContain('Settings > App > Use external server');
+    expect(desktop.reason).toContain('Settings > Advanced > Use external server');
     expect(resolveDictationPhase(loaded(cpu), { secure: true, surface: 'browser' })).toMatchObject({
       reasonId: 'MSG-CPU-SERVER',
     });
@@ -381,7 +381,7 @@ describe('resolveDictationPhase: the phase table', () => {
       { secure: true }
     );
     expect(old.reason).toBe(
-      `The Biorouter service on lab.example:8765 is a version without local dictation. Update it to ${BUNDLED_BIOROUTER_VERSION} or later, or turn off Use external server in Settings > App.`
+      `The Biorouter service on lab.example:8765 is a version without local dictation. Update it to ${BUNDLED_BIOROUTER_VERSION} or later, or turn off Use external server in the desktop app under Settings > Advanced.`
     );
     for (const decision of [insecure, old]) expect(decision.reason).not.toMatch(/<[^<>]+>/);
   });

@@ -2,13 +2,14 @@ import { useState, useEffect } from 'react';
 import { Switch } from '../../ui/switch';
 import { Input } from '../../ui/input';
 import { Note } from '../../ui/note';
-import { SettingRow, SettingSection } from '../../ui/setting-row';
+import { SettingRow } from '../../ui/setting-row';
+import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { dictationMessage } from '../../dictation/copy';
 import { serverCopy } from './copy';
 
 /**
  * The section's words, under the name its own tests and #488's read them by. The same object as
- * `serverCopy` (`./copy`), so Settings > App and this section can never name a field two ways.
+ * `serverCopy` (`./copy`), so Settings and this section can never name a field two ways.
  * The restart is said once, in the switch's help (owner, 2026-11-13).
  */
 export const externalBackendCopy = serverCopy;
@@ -72,10 +73,8 @@ function hostOf(url: string): string | null {
 }
 
 /**
- * Settings > App > Server (PR-29, S17): whether this app starts its own `biorouterd` or
- * connects to one running elsewhere. It sits after About and before the Danger zone, so the
- * App tab's order up to About stays the one spec §3.13 records. One `SettingRow` per field,
- * with each explanation behind its row's InfoTip; the sentences live in `serverCopy`.
+ * Settings > Advanced > Use external server controls whether this app starts its own
+ * `biorouterd` or connects to one running elsewhere.
  *
  * The two keys stay plain password fields rather than `SecretInput`: these fields load the
  * stored value back, and `SecretInput`'s reveal toggle is only for a value typed in this session.
@@ -150,7 +149,7 @@ export default function ExternalBackendSection() {
   const remoteHost = hostOf(config.url);
 
   return (
-    <SettingSection id="external-backend" title={serverCopy.section} help={serverCopy.sectionHelp}>
+    <div id={SETTINGS_SECTION_IDS.externalServer}>
       <SettingRow
         data-setting-id="general.external_server"
         label={serverCopy.useExternal}
@@ -232,6 +231,6 @@ export default function ExternalBackendSection() {
           )}
         </>
       )}
-    </SettingSection>
+    </div>
   );
 }

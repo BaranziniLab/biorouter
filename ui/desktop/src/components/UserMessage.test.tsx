@@ -27,10 +27,15 @@ describe('UserMessage edit actions', () => {
 
     const bubble = screen.getByTestId('user-message-bubble');
     expect(bubble).toHaveClass('w-fit', 'max-w-full', 'min-w-0', 'self-end');
-    expect(bubble.firstElementChild).toHaveClass('min-w-0', 'break-words');
+    expect(bubble).toHaveClass('rounded-container', 'bg-background-fill', 'px-[15px]', 'py-[11px]');
+    expect(bubble.firstElementChild).toHaveClass(
+      'min-w-0',
+      'break-words',
+      'leading-[calc(var(--text-body)+8px)]'
+    );
     expect(bubble.parentElement).toHaveClass('flex-col', 'min-w-0');
     expect(bubble.parentElement).not.toHaveClass('items-end');
-    expect(bubble.parentElement?.parentElement).toHaveClass('max-w-[85%]', 'w-fit', 'min-w-0');
+    expect(bubble.parentElement?.parentElement).toHaveClass('max-w-[78%]', 'w-fit', 'min-w-0');
     expect(bubble.closest('.message')?.querySelector('[data-message-meta="end"]')).not.toBeNull();
   });
 

@@ -93,10 +93,10 @@ describe('Progress', () => {
     const track = CSS.match(/\.br-progress\s*\{([^}]*)\}/)?.[1];
     const fill = CSS.match(/\.br-progress__fill\s*\{([^}]*)\}/)?.[1];
 
-    it('is an 8px pill track', () => {
+    it('is an 8px track with flat ends', () => {
       expect(track).toBeTruthy();
       expect(track).toMatch(/height:\s*8px/);
-      expect(track).toMatch(/border-radius:\s*var\(--radius-full\)/);
+      expect(track).toMatch(/border-radius:\s*0;/);
       expect(track).toMatch(/overflow:\s*hidden/);
     });
 

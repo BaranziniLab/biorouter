@@ -26,7 +26,7 @@ pub const MAX_CARD_VALUE: usize = 600;
 /// The most items of a list a card shows.
 pub const MAX_CARD_ITEMS: usize = 16;
 /// Said when a value is too long to read on a card.
-pub const TOO_LONG: &str = "That is too long to approve on a card; change it in Settings > App > Configuration > Edit\u{2026}";
+pub const TOO_LONG: &str = "That is too long to approve on a card; change it in Settings > Advanced > Configuration > Edit\u{2026}";
 /// The most characters of one value a card's sentence quotes; the arguments below it carry
 /// the value whole.
 pub const MAX_SENTENCE_VALUE: usize = 200;

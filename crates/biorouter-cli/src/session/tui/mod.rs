@@ -2794,9 +2794,7 @@ fn context_summary_spans(app: &App) -> Vec<Span<'static>> {
 }
 
 fn draw_hints(f: &mut Frame, app: &App, area: Rect) {
-    let dim = Style::new().add_modifier(Modifier::DIM);
-    let text = hint_text(app, area.width as usize);
-    f.render_widget(Paragraph::new(Line::from(Span::styled(text, dim))), area);
+    f.render_widget(Paragraph::new(hint_text(app, area.width as usize)), area);
 }
 
 /// The hints line: the longest candidate for what has focus that fits.
@@ -2985,13 +2983,8 @@ fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     if app.input.is_empty() {
         lines.push(Line::from(vec![
             Span::styled("❯ ", Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            // A clearly-greyed placeholder so it doesn't read as real input.
-            Span::styled(
-                "Send a message…",
-                Style::new()
-                    .fg(Color::Indexed(244))
-                    .add_modifier(Modifier::DIM),
-            ),
+            // DIM on top of the placeholder grey loses the prompt on dark terminals.
+            Span::styled("Send a message…", Style::new().fg(Color::Indexed(244))),
         ]));
     } else {
         for (idx, row) in input_visual_rows(&app.input, text_w)
@@ -5665,6 +5658,15 @@ mod tests {
             }
         }
         panic!("{needle:?} is not on screen");
+    }
+
+    #[test]
+    fn empty_composer_and_key_hints_stay_legible_at_each_width() {
+        let mut app = App::new(StatusInfo::default());
+        for width in [40, 80, 120] {
+            assert!(!cell_is_dim(&mut app, width, 30, "Send a message"));
+            assert!(!cell_is_dim(&mut app, width, 30, "send"));
+        }
     }
 
     #[test]

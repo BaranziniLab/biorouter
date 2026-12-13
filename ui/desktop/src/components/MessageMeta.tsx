@@ -5,7 +5,7 @@ import { cn } from '../utils';
 /**
  * A message's floating action cluster (Crew's row actions; `message-meta.css`).
  *
- * It holds 24px icon-only actions (`TranscriptIconButton`) and the message's
+ * It holds 28px icon-only actions (`TranscriptIconButton`) and the message's
  * time as a 12px muted label. It is absolutely positioned at the top right of
  * the nearest `.br-message-actions-anchor` (or scope), so nothing in the flow is
  * reserved for it, and it is revealed by hovering or focusing anything inside
@@ -45,7 +45,7 @@ export function MessageActions({
 /**
  * An action that stays in the flow under a message because it is about the
  * message's content, not an action on it: "Show more" on a long message, "Send
- * again" on a steer nobody read. A 12px label with a 14px glyph, muted at rest
+ * again" on a steer nobody read. A 12px label with a 16px glyph, muted at rest
  * and full ink on hover; nothing moves.
  */
 interface MessageMetaActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -62,7 +62,7 @@ export function MessageMetaAction({ icon, children, className, ...props }: Messa
         'flex items-center gap-1 rounded-inner text-supporting text-text-muted',
         'transition-colors hover:text-text-default hover:cursor-pointer',
         'disabled:cursor-default disabled:opacity-50 disabled:hover:text-text-muted',
-        '[&_svg]:size-3.5 [&_svg]:shrink-0',
+        '[&_svg]:size-4 [&_svg]:shrink-0',
         className
       )}
     >

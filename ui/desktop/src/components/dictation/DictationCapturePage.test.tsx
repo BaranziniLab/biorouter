@@ -173,7 +173,9 @@ describe('a clipboard dictation whose transcription failed', () => {
       expect(failed.retries).toHaveLength(0);
       expect(failed.cancelled).toBe(true);
       expect(lastReply()).toEqual({ type: 'failed', reason: 'engine-failed', generation: 7 });
-    } finally { clock.mockRestore(); }
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('drops the audio when the hold times out, and a later Retry has nothing to send', async () => {

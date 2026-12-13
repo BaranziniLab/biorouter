@@ -22,6 +22,82 @@
   overflow-y: auto;
 }
 
+.crew-onboard-screen[data-anchor='center'] > [aria-describedby] {
+  max-width: 440px;
+  padding: 0;
+}
+.crew-onboard-screen[data-anchor='center'] > [aria-describedby] > :first-child {
+  width: 40px;
+  height: 40px;
+}
+.crew-onboard-screen[data-anchor='center'] > [aria-describedby] > :nth-child(2),
+.crew-onboard-title {
+  font-family: var(--font-heading);
+  font-weight: var(--text-subheading--font-weight);
+}
+
+.crew-onboard-screen:has(> .crew-onboard-welcome) {
+  justify-content: safe center;
+}
+
+.crew-onboard-welcome {
+  flex: none;
+}
+
+.crew-onboard-welcome > :first-child {
+  margin-bottom: 16px;
+}
+
+.crew-onboard-welcome > :first-child > [aria-hidden='true'] {
+  width: var(--shape-icon-lg, 20px);
+  height: var(--shape-icon-lg, 20px);
+}
+
+.crew-onboard-welcome > :nth-child(2) {
+  font-variant-numeric: lining-nums;
+}
+
+/* The server link keeps its own line. The two workspace choices wrap only
+   when their labels no longer fit together at the viewer's text size. */
+.crew-onboard-welcome > :last-child {
+  width: 100%;
+}
+
+.crew-onboard-workspace-choices {
+  display: flex;
+  flex: 0 0 100%;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.crew-onboard-welcome [data-slot='button'] {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--control-md);
+  padding-block: calc((var(--control-md) - var(--text-label--line-height)) / 2);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.crew-onboard-welcome .crew-onboard-open-server {
+  padding-inline: 4px;
+  text-decoration-line: underline;
+  text-underline-offset: 3px;
+}
+
+@media (forced-colors: none) {
+  .crew-onboard-screen .crew-onboard-welcome .crew-onboard-open-server[data-slot='button'] {
+    color: var(--text-default);
+    text-decoration-color: color-mix(in oklab, var(--text-default) 35%, transparent);
+  }
+
+  .crew-onboard-welcome .crew-onboard-open-server[data-slot='button']:is(:hover, :focus-visible) {
+    text-decoration-color: currentColor;
+  }
+}
+
 /* A card that grows while it is read (the join states: "Having trouble
    joining?" opens under the code) sits at the top of the column, so it
    grows downward and the code stays under the pointer (Q3-48). Centred, it
@@ -31,7 +107,7 @@
    column, and nothing at all when there is no offer. */
 .crew-onboard-offer {
   width: 100%;
-  max-width: var(--dialog-md);
+  max-width: 440px;
 }
 
 .crew-onboard-offer:empty {
@@ -40,7 +116,7 @@
 
 .crew-onboard-screen[data-anchor='top'] {
   justify-content: flex-start;
-  padding-top: 48px;
+  padding-top: 72px;
 }
 
 /* The setup card: a form-width column on the card ground, one step up from
@@ -50,18 +126,17 @@
   flex-direction: column;
   gap: 12px;
   width: 100%;
-  max-width: var(--dialog-md);
+  max-width: 440px;
   margin-inline: auto;
   padding: 20px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-container);
-  background-color: var(--background-card);
+  border-radius: var(--shape-block);
+  background-color: var(--background-default);
 }
 
 .crew-onboard-card[data-tone='danger'] {
   /* A stronger neutral edge, not red (design.md 9.14, red is rare): the icon,
      the title and the words say the setup failed. */
-  border-color: var(--border-strong);
+  border: 1px solid var(--border-strong);
 }
 
 .crew-onboard-card-head {
@@ -75,8 +150,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-element);
   background-color: var(--background-muted);
   color: var(--text-muted);
@@ -472,32 +547,16 @@
   height: 440px;
 }
 
-/* The one spinner: a 700ms linear turn; a still arc under reduced motion. */
-.crew-onboard-spinner {
+.crew-onboard-mark {
   display: inline-block;
   flex: none;
-  width: 16px;
-  height: 16px;
-  border: 2px solid var(--border-emphasized);
-  border-top-color: var(--text-muted);
-  border-radius: var(--radius-full);
-  animation: crew-onboard-spin 700ms linear infinite;
-}
-
-@keyframes crew-onboard-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .crew-onboard-spinner {
-    animation: none;
-  }
+  width: 8px;
+  height: 8px;
+  background-color: var(--text-muted);
 }
 
 /* A setup job's steps (OW-9): one line each, in order — a tick once done, the
-   spinner on the one under way, an empty ring for the ones to come, a danger
+   square on the one under way, an empty ring for the ones to come, a danger
    ring where it stopped. The words carry the state; the marks only echo it. */
 .crew-setup-steps {
   display: flex;
