@@ -2920,7 +2920,11 @@ fn app_renderer_config(
         allowed.extend(["present_surface", "describe_catalog"]);
     }
     if !available_tools.is_empty() {
-        allowed.retain(|tool| available_tools.iter().any(|selected| selected.as_str() == *tool));
+        allowed.retain(|tool| {
+            available_tools
+                .iter()
+                .any(|selected| selected.as_str() == *tool)
+        });
     }
     // ExtensionConfig treats an empty list as unrestricted.
     if allowed.is_empty() {
@@ -12046,16 +12050,18 @@ mod tests {
                 meta: None,
             };
             data.content.push(Content::resource(surface));
-            data.content.push(Content::resource(ResourceContents::BlobResourceContents {
-                uri: "ui://figure/example".into(),
-                mime_type: Some(biorouter_mcp::a2ui::MIME.into()),
-                blob: "W10=".into(),
-                meta: None,
-            }));
+            data.content
+                .push(Content::resource(ResourceContents::BlobResourceContents {
+                    uri: "ui://figure/example".into(),
+                    mime_type: Some(biorouter_mcp::a2ui::MIME.into()),
+                    blob: "W10=".into(),
+                    meta: None,
+                }));
             assert!(ui_resource_html(&data).is_none());
 
             let html = "<html><body>Example counts</body></html>";
-            data.content.extend(ui_result("ui://bar/chart", html).content);
+            data.content
+                .extend(ui_result("ui://bar/chart", html).content);
             assert_eq!(ui_resource_html(&data).as_deref(), Some(html));
         }
 
@@ -13818,7 +13824,11 @@ mod tests {
 
             manifest.agent = None;
             configure_agent(&agent, &state, &session, &manifest, &bridge, false).await;
-            assert!(!agent.list_extensions().await.iter().any(|key| key == "a2ui"));
+            assert!(!agent
+                .list_extensions()
+                .await
+                .iter()
+                .any(|key| key == "a2ui"));
 
             let (worker_id, worker) = agent_for(&state, "app-renderer-worker", world.path()).await;
             for armed in [true, false] {
@@ -13831,7 +13841,11 @@ mod tests {
                 )
                 .await;
                 assert_eq!(
-                    worker.list_extensions().await.iter().any(|key| key == "a2ui"),
+                    worker
+                        .list_extensions()
+                        .await
+                        .iter()
+                        .any(|key| key == "a2ui"),
                     armed
                 );
                 if armed {
