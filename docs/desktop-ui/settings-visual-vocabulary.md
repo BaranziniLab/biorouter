@@ -287,8 +287,8 @@ renderer ships, plus the shipped skill text under
 `crates/biorouter/src/agents/builtin_skills/`. It is recorded here because rule 9 already
 governs words, and because this is where a contributor looks before writing a label.
 
-**Product names are proper nouns and are exempt.** **Auto Visualiser** keeps its British
-spelling; so do Biorouter, BAAM, Knowledge and every provider and vendor name. So do wire
+**Product names are proper nouns and are exempt.** Preserve the spelling of A2UI,
+Biorouter, BAAM, Knowledge and every provider and vendor name. So do wire
 values — the daemon's `cancelled` status is a value, not a word.
 
 The convention was measured before it was chosen, because a raw grep cannot decide it: over

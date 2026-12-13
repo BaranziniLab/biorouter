@@ -43,7 +43,7 @@ the directive is a **tier model** by simplicity, not by extension-vs-not:
   are the default, first-choice tools for anything "straightforward and easy."
 - **Tier 2 — specialized extensions.** Reach here only when a task genuinely needs a
   capability a primitive lacks: real computation / control flow / multi-call chaining
-  (`code_execution`), figures (`autovisualiser`), a knowledge base (`knowledge` /
+  (`code_execution`), interactive answers and figures (`a2ui`), a knowledge base (`knowledge` /
   `bokf`), browser automation (`playwright`), data queries, app building
   (`agent_drafter`), and so on.
 
@@ -60,7 +60,7 @@ edit files at all.
 | **1 — always-on platform** | `platform__ingest_conversation`, `platform__manage_schedule`, `platform__read_session_blob` | Saving a conversation to a knowledge base (KB); scheduling a workflow; re-reading a large externalized tool output. |
 | **1 — workspace control** | `workspace_list`, `workspace_open`, `workspace_read_conversation`, `workspace_send_prompt`, `workspace_set_tools`, `workspace_close`, `workspace_watch`, `subagent` | Operating the conversations themselves — inspecting, opening, steering, reconfiguring or closing another chat; waiting on background work; delegating a bounded sub-task. The user enables the `workspace` extension to get the whole set. Enabling delegation alone auto-injects only `subagent` plus child-scoped read/watch/close, so broad listing, steering, reconfiguration, and session creation still require Workspace Control. See the routing table below. |
 | **2 — computation / chaining** | `code_execution` (`execute_code`, `search_modules`, `read_module`) | Several **dependent** tool calls whose outputs feed each other in one round-trip, or real loops/aggregation/conditionals over their results. |
-| **2 — specialized domains** | `autovisualiser/*`, `knowledge`/`bokf_*`, `computercontroller/*`, `playwright/*`, `agent_drafter` (`files_server`, `compute_server`, `appcontrol`), data-query extensions | The task is squarely in that extension's domain (a figure, a knowledge base, GUI/browser automation, an app sandbox). |
+| **2 — specialized domains** | `a2ui/*`, `knowledge`/`bokf_*`, `computercontroller/*`, `playwright/*`, `agent_drafter` (`files_server`, `compute_server`, `appcontrol`), data-query extensions | The task is squarely in that extension's domain (a figure, a knowledge base, GUI/browser automation, an app sandbox). |
 
 ## Per-tool "when to use / when not to"
 

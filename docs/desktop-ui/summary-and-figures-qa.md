@@ -2,7 +2,7 @@
 
 > **What this is.** The acceptance contract for the Chat summary and for generated figures, followed by the dated development evidence gathered against it from August 30, 2026.
 > **Status:** Current. The contract is maintained (the rail-or-popover form since October 2026); the evidence sections below it are a dated record and are not re-run.
-> **Audience:** developers and QA working on the Chat summary, its to-do list, or Auto Visualiser figures.
+> **Audience:** developers and QA working on the Chat summary, its to-do list, or A2UI figures.
 
 > Computer-use references in historical investigations below are superseded by the [native Biorouter Copilot contract](../design/copilot-agent-desktop.md). Old script/control and Developer capture routes are removed; web/document tools now belong to `webdocuments`. Historical source paths and test receipts are not current executable guidance.
 

@@ -127,10 +127,11 @@ NotebookPreview.tsx:62, DocumentPreview.tsx:311-312.
 
 ### No displayed content has ever reached the network
 
-The app's answer to "this content needs a remote resource" is never "let it fetch". The main
-process fetches from a **seven-entry exact-URL allowlist**
-([artifactCdnAssets.ts:26-37](../../../ui/desktop/src/utils/artifactCdnAssets.ts), all
-`cdn.jsdelivr.net`), splices the bytes in, and *then* applies `connect-src 'none'`.
+New A2UI figures package their libraries locally. Older saved artifacts can contain
+pinned CDN references. The [asset handler](../../../ui/desktop/src/utils/artifactCdnAssets.ts)
+recognizes supported references for local replacement. The displayed frame remains
+under `connect-src 'none'`. The earlier survey measured a main-process download step
+that has since been retired.
 
 ### Frame navigation is a closed set of two literals
 
@@ -258,5 +259,5 @@ The holes that matter here:
 
 - [Preview panel expansion plan](expansion-plan.md) — what this survey was gathered for.
 - [Where a generated artifact is displayed](../artifact-display-surfaces.md) — the one-surface rule, and what the removed inline renderer cost.
-- [How an Auto Visualiser figure's libraries reach the renderer](../artifact-cdn-assets.md) — the CDN pre-fetch and inline mechanism.
+- [How A2UI figures work offline](../artifact-cdn-assets.md) — local libraries, older saved figures and the artifact sandbox.
 - [Renderer testing traps](../renderer-testing-traps.md) — why a frontend test passes while the code it covers is broken.

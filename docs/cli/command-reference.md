@@ -1916,9 +1916,9 @@ This is always the case next to the desktop app. The app's own daemon uses a ran
 
 ### mcp
 
-Run one of the MCP servers bundled with Biorouter as a subprocess speaking MCP over stdio. MCP is the Model Context Protocol, the standard biorouter extensions speak. `<name>` is not an arbitrary extension name: it must be one of the five bundled servers below, which `biorouter mcp --help` lists too. Any other value is refused with `Unknown server '<name>'. Choose one of: autovisualiser, computercontroller, webdocuments, developer, memory.`
+Run a bundled Model Context Protocol (MCP) server as a subprocess over stdio. Use `biorouter mcp --help` to list the names this version accepts.
 
-- `autovisualiser` (Auto Visualiser)
+- `a2ui` ([interactive answers and figures](../extensions/built-in/auto-visualiser.md), formerly `autovisualiser`)
 - `computercontroller` (the config key whose display name is "Biorouter Copilot"; the key kept its original spelling so existing configs and command lines keep working)
 - `webdocuments` (the config key whose display name is "Web & Documents")
 - `developer` (Developer)

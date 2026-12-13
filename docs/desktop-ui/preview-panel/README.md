@@ -6,7 +6,7 @@
 > `main`.
 > **Audience:** contributors changing the panel, and anyone reading the plan behind what shipped.
 
-The artifact side panel (`ui/desktop/src/components/artifacts/`) is the one place a generated
+The artifact side panel (`ui/desktop/src/components/artifacts/`) is the one place a standalone HTML
 figure, an app card, a written file or a directory is displayed. This folder holds the survey of
 what it does today and the plan to widen it along five axes: more image formats, Office documents
 it can already partly render, live websites, an annotation channel back into the chat, and a way
@@ -31,5 +31,5 @@ two diverge.
 ## Related documentation
 
 - [Where a generated artifact is displayed](../artifact-display-surfaces.md) — the one-surface rule this expansion must not break, and the record of what the removed inline renderer cost.
-- [How an Auto Visualiser figure's libraries reach the renderer](../artifact-cdn-assets.md) — the pre-fetch-and-inline mechanism that keeps displayed content off the network.
+- [How A2UI figures work offline](../artifact-cdn-assets.md) — local libraries, older saved figures and the artifact sandbox.
 - [Renderer testing traps](../renderer-testing-traps.md) — why a frontend test passes while the code it covers is broken.

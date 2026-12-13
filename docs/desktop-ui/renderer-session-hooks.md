@@ -133,6 +133,6 @@ an inline script.
 ## Related documentation
 
 - [Where a generated artifact is displayed](artifact-display-surfaces.md) — the panel these policies govern, and the second CSP that was removed with the inline renderer.
-- [How an Auto Visualiser figure's libraries reach the renderer](artifact-cdn-assets.md) — the other half of the artifact CSP story, where the main process inlines a pinned CDN script before the policy applies.
+- [How A2UI figures work offline](artifact-cdn-assets.md) — local libraries, older saved figures and the artifact sandbox.
 - [The preview panel](preview-panel/README.md) — where the "an unhandled session grants by default" measurement was first made, for the embedded browser's partition.
 - [Launching the dev GUI from a shell without a TTY](launching-the-dev-gui.md) — how to get a running app to re-measure any of this in.
