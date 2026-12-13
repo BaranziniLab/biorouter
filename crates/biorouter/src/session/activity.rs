@@ -224,7 +224,9 @@ mod tests {
             // Removing a skill's redirect stub pins, in every chat, the
             // choices it was carrying (J-P06).
             ("biorouter/src/agents/skill_redirects.rs", [0, 1]),
-            // ACP binds on new/load and applies the load-time directory.
+            // Only the initial stdio bind restores a model. An explicit switch is activity.
+            ("biorouter-acp/src/models.rs", [1, 0]),
+            // The WebSocket bind and the load-time directory.
             ("biorouter-acp/src/server.rs", [2, 0]),
             // The CLI resume's bind and its roster save.
             ("biorouter-cli/src/session/builder.rs", [2, 0]),

@@ -9,6 +9,8 @@ use biorouter::session::{
 };
 use chrono::Utc;
 
+biorouter::keep_this_test_binary_off_the_os_credential_store!();
+
 fn origin(project: &str) -> AcpOrigin {
     AcpOrigin {
         client: "Explorer".into(),
