@@ -21,7 +21,7 @@ import { selectionSort, sourceWithSort } from './tableSortSelection';
 
 export type SelectionSnapshot = PreviewSelection & { sort?: string };
 
-export function textSelectedInside(root: HTMLElement | null): string {
+export function textSelectedInside(root: HTMLElement | null, target?: Node): string {
   const selection = root?.ownerDocument.getSelection();
   if (
     !root ||
@@ -39,6 +39,7 @@ export function textSelectedInside(root: HTMLElement | null): string {
   for (let i = 0; i < selection.rangeCount; i++) {
     const range = selection.getRangeAt(i);
     if (!root.contains(range.commonAncestorContainer)) return '';
+    if (target && !range.intersectsNode(target)) return '';
     if (Array.from(protectedContent).some((node) => range.intersectsNode(node))) return '';
   }
   return selection.toString();

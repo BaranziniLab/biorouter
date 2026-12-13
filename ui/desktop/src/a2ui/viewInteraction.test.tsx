@@ -38,12 +38,67 @@ const data = foldMessages([
 ])[0];
 
 describe('inspect a response', () => {
+  it.each(['Ask about it', 'Copy'])(
+    'uses the current item for %s when the caption is still selected',
+    async (action) => {
+      const ask = vi.fn();
+      const copySelectedText = vi.fn();
+      vi.stubGlobal('electron', { ...window.electron, copySelectedText });
+      try {
+        render(
+          <ViewInteraction onAsk={ask}>
+            <figure>
+              <Mark zoom={125} />
+              <figcaption>
+                <span>Earlier caption</span>
+              </figcaption>
+            </figure>
+          </ViewInteraction>
+        );
+        window.getSelection()!.selectAllChildren(screen.getByText('Earlier caption'));
+        fireEvent.contextMenu(screen.getByText('Target'));
+        fireEvent.click(await screen.findByRole('menuitem', { name: action }));
+        if (action === 'Copy') {
+          expect(copySelectedText).toHaveBeenCalledExactlyOnceWith('Day 4');
+          expect(ask).not.toHaveBeenCalled();
+        } else {
+          expect(ask).toHaveBeenCalledExactlyOnceWith('Day 4', { Day: 4 }, { Zoom: '125%' });
+          expect(copySelectedText).not.toHaveBeenCalled();
+        }
+      } finally {
+        window.getSelection()?.removeAllRanges();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
+  it('keeps a selected phrase when the menu opens on that phrase', async () => {
+    const ask = vi.fn();
+    render(
+      <ViewInteraction onAsk={ask}>
+        <Mark zoom={125} />
+      </ViewInteraction>
+    );
+    const target = screen.getByText('Target');
+    const node = target.firstChild!;
+    const selection = window.getSelection()!;
+    try {
+      selection.setBaseAndExtent(node, 0, node, 3);
+      fireEvent.contextMenu(target);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+      expect(ask).toHaveBeenCalledExactlyOnceWith('Tar', { excerpt: 'Tar' }, { Zoom: '125%' });
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
   it.each(['touch', 'pen'])(
     'keeps the pressed cell and its sort order on %s long press',
     async (pointerType) => {
       const prompt = vi.fn<Prompt>();
       render(<SurfaceView surface={data} onPrompt={prompt} />);
       fireEvent.click(screen.getByRole('button', { name: 'Day' }));
+      window.getSelection()!.selectAllChildren(screen.getByText('North'));
       fireEvent(
         screen.getByText('South'),
         Object.assign(new Event('pointerdown', { bubbles: true }), {
