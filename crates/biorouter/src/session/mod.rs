@@ -19,8 +19,8 @@ pub use extension_data::{
 };
 pub use session_manager::deferred_writes::{DeferredWritesGuard, DeferredWritesStatus};
 pub use session_manager::{
-    ActivityWindow, DailyActivity, DecisionUsageSubtotal, ModelUsageRow, RequestUsage, Session,
-    SessionInsights, SessionManager, SessionSummary, SessionType, SessionUpdateBuilder,
-    SideUsageEntry, SpendSnapshot, UsageGroup, UsageReportRow, UsageSummary, UsageTotals,
-    WorkingDirUpdate, DEFAULT_SESSION_NAME,
+    AcpOrigin, ActivityWindow, DailyActivity, DecisionUsageSubtotal, ModelUsageRow, RequestUsage,
+    Session, SessionInsights, SessionManager, SessionOrigin, SessionSummary, SessionType,
+    SessionUpdateBuilder, SideUsageEntry, SpendSnapshot, UsageGroup, UsageReportRow, UsageSummary,
+    UsageTotals, WorkingDirUpdate, DEFAULT_SESSION_NAME,
 };

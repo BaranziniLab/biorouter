@@ -88,6 +88,15 @@ export type AcknowledgeDevicesRequest = {
 };
 
 /**
+ * Display metadata supplied when an ACP client creates a session.
+ */
+export type AcpOrigin = {
+    client: string;
+    project_id?: string | null;
+    project_name?: string | null;
+};
+
+/**
  * How long an act grant lasts.
  */
 export type ActLifetime = 'request' | 'chat';
@@ -8460,6 +8469,7 @@ export type Session = {
      * These counters grow without bound, so SQLite and Rust both use 64-bit.
      */
     accumulated_total_tokens?: number | null;
+    acp?: AcpOrigin | null;
     /**
      * The durable `msg_uid` of the exact parent message this session was
      * branched at — the divergence point (BR-45). Paired with `diverged_from`
@@ -8613,6 +8623,10 @@ export type SessionListResponse = {
      * List of available session information objects
      */
     sessions: Array<Session>;
+    /**
+     * Visible chats across all pages, present for regular and ACP filters.
+     */
+    total?: number | null;
 };
 
 /**
@@ -8684,6 +8698,8 @@ export type SessionModelUsageResponse = {
     models: Array<ModelUsageRow>;
 };
 
+export type SessionOrigin = 'all' | 'regular' | 'acp';
+
 /**
  * Add and remove are applied to **this** conversation only.
  */
@@ -8743,6 +8759,7 @@ export type SessionSubagents = {
 };
 
 export type SessionSummary = {
+    acp?: AcpOrigin | null;
     created_at: string;
     /**
      * BR-45: the session this one was branched from, or `None`.
@@ -9553,6 +9570,10 @@ export type SidebarSessionListResponse = {
      */
     next_cursor?: string | null;
     sessions: Array<SessionSummary>;
+    /**
+     * Visible chats across all pages, present for regular and ACP filters.
+     */
+    total?: number | null;
 };
 
 /**
@@ -18971,6 +18992,10 @@ export type ListSessionsData = {
     path?: never;
     query?: {
         /**
+         * Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total.
+         */
+        origin?: SessionOrigin | null;
+        /**
          * Include sub_agent sessions (grouped under parent_session_id); default false
          */
         include_subagents?: boolean | null;
@@ -19179,6 +19204,10 @@ export type ListSidebarSessionsData = {
          * The previous page's `next_cursor`, passed back unchanged. Omit for the first page; an unrecognised value is answered 400
          */
         cursor?: string | null;
+        /**
+         * Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total.
+         */
+        origin?: SessionOrigin | null;
         /**
          * Include sub_agent sessions (grouped under parent_session_id); default false
          */

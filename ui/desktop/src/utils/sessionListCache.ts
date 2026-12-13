@@ -1,4 +1,5 @@
-import { listSessions, type Session } from '../api';
+import { listSessions, type Session, type SessionListResponse } from '../api';
+import { sortByActivity } from '../components/sessions/sessionGrouping';
 import { userActionHeaders } from './userAction';
 import { laterActivity, subscribeSessionNameChanges } from './sessionNameSync';
 import {
@@ -355,11 +356,13 @@ export interface SessionListHead {
   /** The list to show now. */
   sessions: Session[];
   /**
-   * `true` when `sessions` is only the newest page: the cache was cold, so the
-   * page could not become it, and the full read that fills it has been started.
+   * `true` when the preview is incomplete, either on a cold cache or after
+   * more changes than one page could cover. A full read has been started.
    * Its arrival reaches the caller through {@link subscribeSessionList}.
    */
   partial: boolean;
+  /** Filtered count while a partial ACP preview awaits the full read. */
+  acpTotal?: number;
 }
 
 /**
@@ -408,30 +411,42 @@ function scheduleStaleRead(): void {
   }, STALE_READ_DELAY_MS);
 }
 
-/** Settle a head page against what was published while it was in flight. */
-function settleHead(page: Session[], more: boolean): SessionListHead {
-  const settle = (rows: Session[]) =>
-    settleRowsReadDuringFetch(applyNamesPublishedDuringFetch(rows), rowsReadDuringFetch, true);
-  if (!more) {
-    // The page IS the list: a short store, or a daemon that ignores `limit`.
-    cachedSessions = settle(page);
-    lastFullReadAt = Date.now();
-    emitChange();
-    return { sessions: cachedSessions, partial: false };
-  }
-  if (cachedSessions === null) {
-    // Cold (the first sidebar read has not landed, or the cache was cleared). A
-    // page of the newest rows cannot be the cache that Home, the tab strip and
-    // the sidebar read, so it is handed back alone and the full read is started.
-    const rows = settle(page);
-    void refreshSessionList().catch(() => undefined);
-    return { sessions: rows, partial: true };
-  }
-  cachedSessions = settle(
-    mergeSessionListHead(cachedSessions, page, new Set(namesPublishedDuringFetch.keys()))
+function settleHead(
+  regular: SessionListResponse,
+  acp: SessionListResponse | undefined
+): SessionListHead {
+  const keep = new Set(namesPublishedDuringFetch.keys());
+  // Each origin has its own keyset boundary. Applying one merged boundary
+  // would drop older ACP chats whenever the regular head spans more time.
+  const overlay = (page: SessionListResponse, isAcp: boolean) => {
+    if (!page.has_more || !cachedSessions) return page.sessions;
+    const cached = acp
+      ? cachedSessions.filter((row) => Boolean(row.acp) === isAcp)
+      : cachedSessions;
+    return mergeSessionListHead(cached, page.sessions, keep);
+  };
+  const ordinary = overlay(regular, false);
+  const clients = acp ? overlay(acp, true) : [];
+  const merged = clients.length ? sortByActivity([...ordinary, ...clients]) : ordinary;
+  const rows = settleRowsReadDuringFetch(
+    applyNamesPublishedDuringFetch(merged),
+    rowsReadDuringFetch,
+    true
   );
+  // A burst larger than one page can leave a gap even with a warm cache.
+  // Show the preview immediately, but never publish it as a complete list.
+  const partial =
+    (!cachedSessions && (regular.has_more || acp?.has_more)) ||
+    (regular.total != null && ordinary.length !== regular.total) ||
+    (acp?.total != null && clients.length !== acp.total);
+  if (partial) {
+    void refreshSessionList().catch(() => undefined);
+    return { sessions: rows, partial: true, acpTotal: acp?.total ?? undefined };
+  }
+  cachedSessions = rows;
+  if (!regular.has_more && !acp?.has_more) lastFullReadAt = Date.now();
+  else scheduleStaleRead();
   emitChange();
-  scheduleStaleRead();
   return { sessions: cachedSessions, partial: false };
 }
 
@@ -464,19 +479,26 @@ export async function refreshSessionListHead(includeSubagents?: boolean): Promis
   namesPublishedDuringFetch.clear();
   rowsReadDuringFetch.clear();
   const request: Promise<SessionListHead> = userActionHeaders()
-    .then((headers) =>
-      listSessions<true>({
-        throwOnError: true,
-        headers,
-        query: { include_subagents: false, limit: SESSION_LIST_HEAD_SIZE },
-      })
-    )
-    .then((response) => {
-      const page = response.data.sessions;
-      const more = response.data.has_more === true;
-      // Superseded while in flight: hand the page back, publish nothing.
-      if (generation !== requestGeneration) return { sessions: page, partial: more };
-      return settleHead(page, more);
+    .then(async (headers) => {
+      const read = async (origin: 'regular' | 'acp') => {
+        const response = await listSessions<true>({
+          throwOnError: true,
+          headers,
+          query: { include_subagents: false, origin, limit: SESSION_LIST_HEAD_SIZE },
+        });
+        return response.data;
+      };
+      const regular = await read('regular');
+      // Older daemons ignore origin, omit the filtered count and already
+      // return both kinds in the first response.
+      const acp = regular.total == null ? undefined : await read('acp');
+      if (generation !== requestGeneration) {
+        return {
+          sessions: [...regular.sessions, ...(acp?.sessions ?? [])],
+          partial: Boolean(regular.has_more || acp?.has_more),
+        };
+      }
+      return settleHead(regular, acp);
     })
     .finally(() => {
       if (inFlightHead === request) inFlightHead = null;

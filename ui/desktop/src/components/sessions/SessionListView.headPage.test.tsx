@@ -109,7 +109,11 @@ describe('History opens on the newest page', () => {
 
     await waitFor(() => expect(contentLayer().className).toContain('opacity-100'));
     expect(mocks.listSessions).toHaveBeenCalledTimes(1);
-    expect(queryOf(0)).toEqual({ include_subagents: false, limit: SESSION_LIST_HEAD_SIZE });
+    expect(queryOf(0)).toEqual({
+      include_subagents: false,
+      origin: 'regular',
+      limit: SESSION_LIST_HEAD_SIZE,
+    });
 
     // The page's rows first, then the cache's own, in one order; nothing re-sorts.
     const names = rowNames();
@@ -163,7 +167,11 @@ describe('History opens on the newest page', () => {
     mocks.listSessions.mockResolvedValue({ data: { sessions: range(0, 5) } });
     renderHistory();
     await waitFor(() => expect(contentLayer().className).toContain('opacity-100'));
-    expect(queryOf(0)).toEqual({ include_subagents: false, limit: SESSION_LIST_HEAD_SIZE });
+    expect(queryOf(0)).toEqual({
+      include_subagents: false,
+      origin: 'regular',
+      limit: SESSION_LIST_HEAD_SIZE,
+    });
 
     // Sub-agent runs nest under a parent that can sit anywhere in the order, so a
     // page of the newest rows is not enough to place them.

@@ -751,6 +751,25 @@ static SESSION_STORAGE: LazyLock<Arc<SessionStorage>> = LazyLock::new(|| {
 
 pub const DEFAULT_SESSION_NAME: &str = "New chat";
 
+/// Display metadata supplied when an ACP client creates a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct AcpOrigin {
+    pub client: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionOrigin {
+    #[default]
+    All,
+    Regular,
+    Acp,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Session {
     pub id: String,
@@ -760,6 +779,8 @@ pub struct Session {
     pub name: String,
     #[serde(default)]
     pub user_set_name: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<AcpOrigin>,
     #[serde(default)]
     pub session_type: SessionType,
     pub created_at: DateTime<Utc>,
@@ -854,6 +875,8 @@ pub struct SessionSummary {
     pub name: String,
     #[serde(default)]
     pub user_set_name: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp: Option<AcpOrigin>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub message_count: i64,
@@ -2427,6 +2450,28 @@ impl SessionManager {
             .await
     }
 
+    pub async fn create_acp_session(
+        &self,
+        working_dir: PathBuf,
+        name: String,
+        origin: AcpOrigin,
+    ) -> Result<Session> {
+        self.storage
+            .create_session_with_origin(working_dir, name, SessionType::User, Some(origin))
+            .await
+    }
+
+    pub async fn set_acp_title(&self, id: &str, name: &str) -> Result<String> {
+        self.storage
+            .write_acp_title(id, name, true)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("ACP session not found"))
+    }
+
+    pub async fn suggest_acp_title(&self, id: &str, name: &str) -> Result<Option<String>> {
+        self.storage.write_acp_title(id, name, false).await
+    }
+
     /// Record that this chat has reached an extension belonging to
     /// `institution` (issue #56, DR-26 / Task 50 Step 3).
     ///
@@ -3087,6 +3132,29 @@ impl SessionManager {
         public_only: bool,
         excluded_ids: &[String],
     ) -> Result<Vec<SidebarRow>> {
+        self.list_session_summaries_page_filtered(
+            limit,
+            after,
+            include_subagents,
+            include_empty,
+            public_only,
+            excluded_ids,
+            SessionOrigin::All,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_session_summaries_page_filtered(
+        &self,
+        limit: u32,
+        after: Option<&SidebarCursor>,
+        include_subagents: bool,
+        include_empty: bool,
+        public_only: bool,
+        excluded_ids: &[String],
+        origin: SessionOrigin,
+    ) -> Result<Vec<SidebarRow>> {
         self.storage
             .list_session_summaries_page(
                 limit,
@@ -3095,7 +3163,21 @@ impl SessionManager {
                 include_empty,
                 public_only,
                 excluded_ids,
+                origin,
             )
+            .await
+    }
+
+    pub async fn count_sessions_filtered(
+        &self,
+        types: &[SessionType],
+        include_empty: bool,
+        public_only: bool,
+        excluded_ids: &[String],
+        origin: SessionOrigin,
+    ) -> Result<u64> {
+        self.storage
+            .count_sessions_filtered(types, include_empty, public_only, excluded_ids, origin)
             .await
     }
 
@@ -3117,8 +3199,28 @@ impl SessionManager {
         public_only: bool,
         excluded_ids: &[String],
     ) -> Result<Vec<SessionPageRow>> {
+        self.list_sessions_page_filtered(
+            types,
+            limit,
+            after,
+            public_only,
+            excluded_ids,
+            SessionOrigin::All,
+        )
+        .await
+    }
+
+    pub async fn list_sessions_page_filtered(
+        &self,
+        types: &[SessionType],
+        limit: u32,
+        after: Option<&SidebarCursor>,
+        public_only: bool,
+        excluded_ids: &[String],
+        origin: SessionOrigin,
+    ) -> Result<Vec<SessionPageRow>> {
         self.storage
-            .list_sessions_page(types, limit, after, public_only, excluded_ids)
+            .list_sessions_page(types, limit, after, public_only, excluded_ids, origin)
             .await
     }
 
@@ -3856,8 +3958,9 @@ impl SessionManager {
     async fn update_name_with(&self, id: &str, provider: Option<Arc<dyn Provider>>) -> Result<()> {
         let session = self.get_session(id, true).await?;
 
-        // The user explicitly named the session — never override.
-        if session.user_set_name {
+        // ACP names are derived locally before client setup text and the
+        // question are combined in the transcript.
+        if session.user_set_name || session.acp.is_some() {
             return Ok(());
         }
 
@@ -4062,6 +4165,7 @@ impl Default for Session {
             working_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             name: String::new(),
             user_set_name: false,
+            acp: None,
             session_type: SessionType::default(),
             created_at: Default::default(),
             updated_at: Default::default(),
@@ -4441,6 +4545,9 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for SessionSummary {
             working_dir: row.try_get("working_dir")?,
             name,
             user_set_name,
+            acp: row
+                .try_get::<Option<sqlx::types::Json<AcpOrigin>>, _>("acp_origin")?
+                .map(|origin| origin.0),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
             message_count: row.try_get("message_count")?,
@@ -4535,6 +4642,9 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
             working_dir: PathBuf::from(row.try_get::<String, _>("working_dir")?),
             name,
             user_set_name,
+            acp: row
+                .try_get::<Option<sqlx::types::Json<AcpOrigin>>, _>("acp_origin")?
+                .map(|origin| origin.0),
             session_type,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -5126,7 +5236,8 @@ impl SessionStorage {
                 session_affiliations TEXT,
                 external_key TEXT,
                 branch_point_msg_uid TEXT,
-                incarnation INTEGER NOT NULL DEFAULT 0
+                incarnation INTEGER NOT NULL DEFAULT 0,
+                acp_origin TEXT
             )
         "#,
         )
@@ -6247,6 +6358,9 @@ impl SessionStorage {
             // store's affiliations map takes, and the same one the tier
             // migration took (AR-2).
             ("session_affiliations", "TEXT"),
+            // Also part of the dictionary privacy check. Older rows stay
+            // NULL: a title or a scan exclusion cannot establish origin.
+            ("acp_origin", "TEXT"),
         ] {
             let exists: i32 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = ?1",
@@ -7117,6 +7231,39 @@ impl SessionStorage {
         name: String,
         session_type: SessionType,
     ) -> Result<Session> {
+        self.create_session_with_origin(working_dir, name, session_type, None)
+            .await
+    }
+
+    async fn write_acp_title(
+        &self,
+        id: &str,
+        name: &str,
+        explicit: bool,
+    ) -> Result<Option<String>> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty(), "Title cannot be blank");
+        // Check the manual flag in the write: a rename can race a suggestion.
+        Ok(sqlx::query_scalar(
+            "UPDATE sessions SET name = ?1, user_set_name = ?2,
+                updated_at = CASE WHEN ?2 THEN datetime('now') ELSE updated_at END
+             WHERE id = ?3 AND acp_origin IS NOT NULL AND (?2 OR NOT user_set_name)
+             RETURNING name",
+        )
+        .bind(name)
+        .bind(explicit)
+        .bind(id)
+        .fetch_optional(self.pool().await?)
+        .await?)
+    }
+
+    async fn create_session_with_origin(
+        &self,
+        working_dir: PathBuf,
+        name: String,
+        session_type: SessionType,
+        origin: Option<AcpOrigin>,
+    ) -> Result<Session> {
         let pool = self.pool().await?;
         let mut tx = pool.begin().await?;
 
@@ -7140,8 +7287,8 @@ impl SessionStorage {
 
         let session = sqlx::query_as(
             r#"
-                INSERT INTO sessions (id, name, user_set_name, session_type, working_dir, extension_data, incarnation)
-                VALUES (?, ?, FALSE, ?, ?, '{}', random())
+                INSERT INTO sessions (id, name, user_set_name, session_type, working_dir, extension_data, incarnation, acp_origin)
+                VALUES (?, ?, FALSE, ?, ?, '{}', random(), ?)
                 RETURNING *
                 "#,
         )
@@ -7149,6 +7296,7 @@ impl SessionStorage {
             .bind(&name)
             .bind(session_type.to_string())
             .bind(working_dir.to_string_lossy().as_ref())
+            .bind(origin.map(sqlx::types::Json))
             .fetch_one(&mut *tx)
             .await?;
 
@@ -7218,7 +7366,7 @@ impl SessionStorage {
     ) -> Result<Session> {
         sqlx::query_as::<_, Session>(
             r#"
-        SELECT id, working_dir, name, description, user_set_name, session_type, created_at, updated_at, extension_data,
+        SELECT id, working_dir, name, description, user_set_name, acp_origin, session_type, created_at, updated_at, extension_data,
                total_tokens, input_tokens, output_tokens,
                accumulated_total_tokens, accumulated_input_tokens, accumulated_output_tokens,
                schedule_id, workflow_json, user_workflow_values_json,
@@ -7264,7 +7412,7 @@ impl SessionStorage {
         // precision, and a fan-out creates several siblings in the same second.
         let sessions = sqlx::query_as::<_, Session>(
             r#"
-        SELECT s.id, s.working_dir, s.name, s.description, s.user_set_name, s.session_type,
+        SELECT s.id, s.working_dir, s.name, s.description, s.user_set_name, s.acp_origin, s.session_type,
                s.created_at, s.updated_at, s.extension_data,
                s.total_tokens, s.input_tokens, s.output_tokens,
                s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
@@ -7716,8 +7864,17 @@ impl SessionStorage {
             };
         }
 
-        add_update!(builder.name, "name");
-        add_update!(builder.user_set_name, "user_set_name");
+        if builder.user_set_name == Some(false) {
+            // A late model result must not undo a manual title. Guard just
+            // these fields, since the same update can carry unrelated data.
+            updates.push("name");
+            query.push_str(
+                "name = CASE WHEN user_set_name OR acp_origin IS NOT NULL THEN name ELSE ? END",
+            );
+        } else {
+            add_update!(builder.name, "name");
+            add_update!(builder.user_set_name, "user_set_name");
+        }
         add_update!(builder.session_type, "session_type");
         add_update!(builder.working_dir, "working_dir");
         add_update!(builder.extension_data, "extension_data");
@@ -7848,14 +8005,18 @@ impl SessionStorage {
         } else {
             query.push_str(", updated_at = datetime('now') WHERE id = ?");
         }
+        if builder.user_set_name == Some(false) && updates.len() == 1 {
+            // A discarded suggestion alone is not activity.
+            query.push_str(" AND acp_origin IS NULL AND NOT IFNULL(user_set_name, FALSE)");
+        }
 
         let mut q = sqlx::query(&query);
 
         if let Some(name) = builder.name {
             q = q.bind(name);
         }
-        if let Some(user_set_name) = builder.user_set_name {
-            q = q.bind(user_set_name);
+        if builder.user_set_name == Some(true) {
+            q = q.bind(true);
         }
         if let Some(session_type) = builder.session_type {
             q = q.bind(session_type.to_string());
@@ -8898,14 +9059,10 @@ impl SessionStorage {
         // History hides message-less chats so "Untitled chat" placeholders never
         // appear; `biorouter session list --subagents` asks for them, because a
         // subagent that died before its first message exists nowhere else.
-        let non_empty = if include_empty {
-            ""
-        } else {
-            "AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)"
-        };
+        let non_empty = Self::non_empty_filter(include_empty);
         format!(
             r#"
-            SELECT s.id, s.working_dir, s.name, s.description, s.user_set_name, s.session_type, s.created_at, s.updated_at, s.extension_data,
+            SELECT s.id, s.working_dir, s.name, s.description, s.user_set_name, s.acp_origin, s.session_type, s.created_at, s.updated_at, s.extension_data,
                    s.total_tokens, s.input_tokens, s.output_tokens,
                    s.accumulated_total_tokens, s.accumulated_input_tokens, s.accumulated_output_tokens,
                    s.schedule_id, s.workflow_json, s.user_workflow_values_json,
@@ -8924,6 +9081,40 @@ impl SessionStorage {
         )
     }
 
+    fn non_empty_filter(include_empty: bool) -> &'static str {
+        if include_empty {
+            ""
+        } else {
+            "AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)"
+        }
+    }
+
+    async fn count_sessions_filtered(
+        &self,
+        types: &[SessionType],
+        include_empty: bool,
+        public_only: bool,
+        excluded_ids: &[String],
+        origin: SessionOrigin,
+    ) -> Result<u64> {
+        if types.is_empty() {
+            return Ok(0);
+        }
+        let placeholders = vec!["?"; types.len()].join(", ");
+        let non_empty = Self::non_empty_filter(include_empty);
+        let filters = Self::page_filters(public_only, false, origin);
+        let sql = format!("SELECT COUNT(*) FROM sessions s WHERE s.session_type IN ({placeholders}) {non_empty} {filters}");
+        let mut query = sqlx::query_scalar::<_, i64>(&sql);
+        for session_type in types {
+            query = query.bind(session_type.to_string());
+        }
+        let count = query
+            .bind(serde_json::to_string(excluded_ids)?)
+            .fetch_one(self.pool().await?)
+            .await?;
+        Ok(count as u64)
+    }
+
     /// The predicates every keyset listing shares, so there is ONE spelling of
     /// who may be shown a row and of where a page resumes.
     ///
@@ -8938,7 +9129,12 @@ impl SessionStorage {
     ///
     /// Binds, in text order: the exclusion array, then (with `keyset`) the cursor's
     /// `updated_at` twice and its id.
-    fn page_filters(public_only: bool, keyset: bool) -> String {
+    fn page_filters(public_only: bool, keyset: bool, origin: SessionOrigin) -> String {
+        let origin_filter = match origin {
+            SessionOrigin::All => "",
+            SessionOrigin::Regular => "AND s.acp_origin IS NULL",
+            SessionOrigin::Acp => "AND s.acp_origin IS NOT NULL",
+        };
         let tier_filter = if public_only {
             "AND s.privacy_tier = 'public'"
         } else {
@@ -8951,7 +9147,7 @@ impl SessionStorage {
             ""
         };
         format!(
-            "{tier_filter}\n            AND s.id NOT IN (SELECT value FROM json_each(?))\n            {keyset}"
+            "{tier_filter} {origin_filter}\n            AND s.id NOT IN (SELECT value FROM json_each(?))\n            {keyset}"
         )
     }
 
@@ -8973,12 +9169,13 @@ impl SessionStorage {
         after: Option<&SidebarCursor>,
         public_only: bool,
         excluded_ids: &[String],
+        origin: SessionOrigin,
     ) -> Result<Vec<SessionPageRow>> {
         if types.is_empty() {
             return Ok(Vec::new());
         }
 
-        let filters = Self::page_filters(public_only, after.is_some());
+        let filters = Self::page_filters(public_only, after.is_some(), origin);
         let query = Self::full_listing_page_sql(types.len(), false, &filters, "LIMIT ?");
         let mut q = sqlx::query_as::<_, SessionPageRow>(&query);
         for t in types {
@@ -9058,11 +9255,7 @@ impl SessionStorage {
         // chat" placeholders never appear in History. `workspace_list` needs the
         // opposite: a session `workspace_open` just created has no message yet
         // and must still be listable.
-        let non_empty = if include_empty {
-            ""
-        } else {
-            "AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id)"
-        };
+        let non_empty = Self::non_empty_filter(include_empty);
         let basis_key = Self::public_basis_key();
         format!(
             r#"
@@ -9070,6 +9263,7 @@ impl SessionStorage {
                    s.working_dir,
                    COALESCE(NULLIF(s.name, ''), NULLIF(s.description, ''), 'Untitled chat') AS name,
                    s.user_set_name,
+                   s.acp_origin,
                    s.created_at,
                    s.updated_at,
                    CAST(s.updated_at AS TEXT) AS cursor_updated_at,
@@ -9130,6 +9324,7 @@ impl SessionStorage {
     /// exactly: strictly older, or the same instant with a larger id. Both sides
     /// of the comparison are `CAST(... AS TEXT)` so the boundary is evaluated on
     /// the same bytes the cursor carries.
+    #[allow(clippy::too_many_arguments)]
     async fn list_session_summaries_page(
         &self,
         limit: u32,
@@ -9138,8 +9333,9 @@ impl SessionStorage {
         include_empty: bool,
         public_only: bool,
         excluded_ids: &[String],
+        origin: SessionOrigin,
     ) -> Result<Vec<SidebarRow>> {
-        let filters = Self::page_filters(public_only, after.is_some());
+        let filters = Self::page_filters(public_only, after.is_some(), origin);
         let query =
             Self::summary_listing_sql(include_subagents, include_empty, &filters, "LIMIT ?");
 
@@ -10032,6 +10228,19 @@ impl SessionStorage {
         serde_json::to_string_pretty(&session).map_err(Into::into)
     }
 
+    // A JSON export is editable. Even a well-formed label cannot attest that
+    // ACP created the new chat or grant the ACP title setter access to it.
+    // Copies likewise have a new origin, but still contain the client's text.
+    fn retain_acp_exclusion(extension_data: &mut ExtensionData) -> Result<()> {
+        use crate::dictation::suggestion_scan::{NotLearnable, NotLearnableReason};
+        use crate::session::extension_data::ExtensionState;
+
+        NotLearnable {
+            reason: NotLearnableReason::Acp,
+        }
+        .to_extension_data(extension_data)
+    }
+
     async fn import_session(
         &self,
         session_manager: &SessionManager,
@@ -10069,6 +10278,9 @@ impl SessionStorage {
         // Whether this new chat may be public by a decision model is the
         // person's choice for it, made by turning one back on.
         let mut extension_data = import.extension_data;
+        if import.acp.is_some() {
+            Self::retain_acp_exclusion(&mut extension_data)?;
+        }
         crate::privacy::decision_axes::turn_off_public_names(
             &mut extension_data,
             crate::privacy::decision_axes::DERIVED_NOTICE,
@@ -10182,6 +10394,9 @@ impl SessionStorage {
         // names without a basis (inert): its next turn ratchets it by that model
         // and the monitors are switched off then (§3.15).
         let mut extension_data = source.extension_data.clone();
+        if source.acp.is_some() {
+            Self::retain_acp_exclusion(&mut extension_data)?;
+        }
         let bound_public = crate::decision::save::row_bound_model_tier(source, true).await
             == Some(crate::privacy::ProviderTier::Public);
         if bound_public {
@@ -16336,7 +16551,7 @@ mod tests {
             for (public_only, keyset) in
                 [(false, false), (true, false), (false, true), (true, true)]
             {
-                let filters = SessionStorage::page_filters(public_only, keyset);
+                let filters = SessionStorage::page_filters(public_only, keyset, SessionOrigin::All);
                 let sql =
                     SessionStorage::full_listing_page_sql(types_len, false, &filters, "LIMIT ?");
                 let explain = format!("EXPLAIN QUERY PLAN {sql}");
@@ -17290,6 +17505,7 @@ mod tests {
             working_dir: PathBuf::from("/tmp/legacy"),
             name: "an old chat".into(),
             user_set_name: false,
+            acp: None,
             session_type: SessionType::User,
             created_at: historical,
             updated_at: historical,
@@ -19487,6 +19703,25 @@ mod tests {
         .unwrap();
         pool.close().await;
         db
+    }
+
+    #[tokio::test]
+    async fn acp_upgrade_preserves_unknown_origins_even_on_a_current_schema() -> Result<()> {
+        let temp = TempDir::new()?;
+        let sm = SessionManager::new(temp.path().into());
+        let old = sm
+            .create_session(temp.path().into(), "ACP Session".into(), SessionType::User)
+            .await?;
+        sqlx::query("ALTER TABLE sessions DROP COLUMN acp_origin")
+            .execute(sm.storage.pool().await?)
+            .await?;
+        sm.close().await;
+
+        let reopened = SessionManager::new(temp.path().into());
+        let chat = reopened.get_session(&old.id, false).await?;
+        assert_eq!(chat.name, old.name);
+        assert!(chat.acp.is_none());
+        Ok(())
     }
 
     #[tokio::test]
@@ -23297,6 +23532,37 @@ mod opening_is_not_activity_tests {
     }
 
     // ── what the scope must NOT reach ──────────────────────────────────────
+
+    #[tokio::test]
+    async fn acp_suggestions_keep_activity_order_but_an_explicit_rename_stamps() -> Result<()> {
+        let (dir, sm) = store().await;
+        let origin = AcpOrigin {
+            client: "Editor".into(),
+            project_id: None,
+            project_name: None,
+        };
+        let session = sm
+            .create_acp_session(dir.path().into(), "Editor".into(), origin)
+            .await?;
+        let id = &session.id;
+        sm.add_message(id, &Message::user().with_text("hello"))
+            .await?;
+        backdate(&sm, id, OLDEST).await;
+        assert_eq!(
+            sm.suggest_acp_title(id, "Topic").await?.as_deref(),
+            Some("Topic")
+        );
+        assert_eq!(stored_updated_at(&sm, id).await, OLDEST);
+        sm.update(id).system_generated_name("Late").apply().await?;
+        assert_eq!(stored_updated_at(&sm, id).await, OLDEST);
+
+        opening(sm.set_acp_title(id, "Renamed")).await?;
+        assert_ne!(stored_updated_at(&sm, id).await, OLDEST);
+        backdate(&sm, id, OLDEST).await;
+        assert!(sm.suggest_acp_title(id, "Late").await?.is_none());
+        assert_eq!(stored_updated_at(&sm, id).await, OLDEST);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_rename_is_activity_even_inside_an_opening_scope() {

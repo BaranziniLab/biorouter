@@ -24,7 +24,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
  */
 
 const dispatch = vi.fn();
-let cachedList: Array<{ id: string; name: string; privacy_tier?: string }> | null = null;
+type TestRow = {
+  id: string;
+  name: string;
+  privacy_tier?: string;
+  acp?: { client: string };
+  diverged_from?: string;
+};
+let cachedList: TestRow[] | null = null;
 
 vi.mock('../BaseChat', () => ({
   default: (props: { renderSessionTitle?: () => React.ReactNode }) => (
@@ -45,7 +52,7 @@ vi.mock('../../hooks/chatStreamStore', () => ({
 
 type PendingRead = {
   sessionId: string;
-  resolve: (row: { id: string; name: string; privacy_tier?: string }) => void;
+  resolve: (row: TestRow) => void;
   /**
    * The daemon's refusal as the client hands it over: the read passes no
    * `throwOnError`, so a 403 resolves with the status rather than throwing.
@@ -133,6 +140,38 @@ describe('ChatGroupsShell — a subagent tab whose tier is still being read', ()
       { id: 'parent', name: 'Delegation', privacy_tier: 'private' },
       { id: 'open-chat', name: 'Public notes', privacy_tier: 'public' },
     ];
+  });
+
+  it('restores private ACP and branch glyphs despite stale tab titles', async () => {
+    cachedList = [
+      { id: 'parent', name: 'New title', privacy_tier: 'private', acp: { client: 'Explorer' } },
+      { id: 'open-chat', name: 'New fork title', diverged_from: 'parent' },
+    ];
+    render(<ChatGroupsShell onChatChange={() => {}} />);
+    await flush();
+    const glyph = glyphOf('t-parent');
+    expect(glyph).toHaveAttribute('data-chat-kind', 'acp');
+    expect(glyph).toHaveAttribute('aria-label', 'ACP chat, private');
+    expect(glyph.querySelector('.br-icon-lock-badge')).not.toBeNull();
+    expect(glyphOf('t-open')).toHaveAttribute('data-chat-kind', 'branch');
+    expect(reads.map((read) => read.sessionId)).toEqual(['sub-alpha']);
+  });
+
+  it('recovers ACP origin from a metadata read for a tab outside the list', async () => {
+    cachedList = [];
+    render(<ChatGroupsShell onChatChange={() => {}} />);
+    await flush();
+    reads
+      .find((read) => read.sessionId === 'open-chat')!
+      .resolve({
+        id: 'open-chat',
+        name: 'New title',
+        privacy_tier: 'public',
+        acp: { client: 'Explorer' },
+      });
+    await flush();
+    expect(glyphOf('t-open')).toHaveAttribute('aria-label', 'ACP chat');
+    expect(glyphOf('t-open')).toHaveClass('lucide-plug');
   });
 
   it('is drawn as not-yet-known, never as public, until its row answers', async () => {

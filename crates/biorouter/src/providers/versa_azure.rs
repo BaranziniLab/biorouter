@@ -470,6 +470,15 @@ struct VersaAzureAuthProvider {
 
 #[async_trait]
 impl AuthProvider for VersaAzureAuthProvider {
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        match self.auth.credential_type() {
+            super::azureauth::AzureCredentials::ApiKey(key) => {
+                Some(super::api_client::SessionAccount::api_key("api-key", key))
+            }
+            super::azureauth::AzureCredentials::DefaultCredential => None,
+        }
+    }
+
     async fn get_auth_header(&self) -> Result<(String, String)> {
         let auth_token = self
             .auth
@@ -902,6 +911,10 @@ impl Provider for VersaAzureProvider {
 
     fn computer_use_destination(&self) -> Option<String> {
         super::base::computer_use_destination_origin(&self.resolved_endpoint)
+    }
+
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        self.api_client.session_account()
     }
 
     fn computer_use_destination_identity(&self) -> Option<String> {

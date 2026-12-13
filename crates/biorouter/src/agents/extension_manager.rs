@@ -191,6 +191,8 @@ pub enum ExtensionOrigin {
     Explicit,
     /// Loaded by the agent itself as a consequence of session state.
     AutoInjected,
+    /// Supplied for one connection. Never pool, persist, replay or delegate its credentials.
+    SessionClient,
 }
 
 struct Extension {
@@ -454,6 +456,7 @@ pub struct ExtensionsPromptView {
 }
 
 pub struct ExtensionManager {
+    client_extensions_only: bool,
     pub computer_use: Arc<crate::security::computer_use::ComputerUseConsent>,
     /// BB-17: the Biorouter Browser's two grants for this chat.
     pub browser_use: Arc<crate::security::browser_use::BrowserUseConsent>,
@@ -2150,6 +2153,7 @@ impl ExtensionManager {
         session_manager: Arc<crate::session::SessionManager>,
     ) -> Self {
         Self {
+            client_extensions_only: false,
             extensions: Mutex::new(HashMap::new()),
             context: PlatformExtensionContext {
                 extension_manager: None,
@@ -2169,6 +2173,15 @@ impl ExtensionManager {
             tool_clamp: std::sync::OnceLock::new(),
             install_retry_approvals: Default::default(),
         }
+    }
+
+    pub(super) fn client_extensions_only(&self) -> bool {
+        self.client_extensions_only
+    }
+
+    pub(super) fn with_client_extensions_only(mut self) -> Self {
+        self.client_extensions_only = true;
+        self
     }
 
     /// The chat's pinned install archives and allowed retries.
@@ -2533,6 +2546,36 @@ impl ExtensionManager {
             .await
     }
 
+    pub(super) async fn add_client_extension(
+        self: &Arc<Self>,
+        config: ExtensionConfig,
+    ) -> ExtensionResult<()> {
+        if !matches!(
+            config,
+            ExtensionConfig::Stdio { .. } | ExtensionConfig::StreamableHttp { .. }
+        ) {
+            return Err(ExtensionError::ConfigError(
+                "Expected a client MCP server".into(),
+            ));
+        }
+        let key = normalize(&config.key());
+        if key.is_empty()
+            || key.contains("__")
+            || super::subagent_presets::is_agent_owned_tool(&format!("{key}__"))
+            || PLATFORM_EXTENSIONS.contains_key(key.as_str())
+            || biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(key.as_str())
+            || resolve_bundled_extension(&key).is_some()
+        {
+            return Err(ExtensionError::ConfigError(
+                "Invalid or reserved client MCP server name".into(),
+            ));
+        }
+        // Client names are literal. Profile rename projection must never redirect a connection.
+        self.add_placed(config, None, ExtensionOrigin::SessionClient, None)
+            .await?;
+        Ok(())
+    }
+
     /// Load an extension the agent decided to load for itself (BR-71 decision
     /// 21). Never replaces or re-labels an entry that is already loaded, so an
     /// explicit enable that lands first always wins.
@@ -2590,6 +2633,11 @@ impl ExtensionManager {
         config: ExtensionConfig,
         origin: ExtensionOrigin,
     ) -> ExtensionResult<()> {
+        if self.client_extensions_only {
+            return Err(ExtensionError::ConfigError(
+                "Only client MCP servers are allowed".into(),
+            ));
+        }
         let incoming = config.key();
         // A worklist, not recursion: an add can evict entries of a renamed
         // extension that were loaded through the projection, and each is
@@ -2748,6 +2796,7 @@ impl ExtensionManager {
             }
             let rename = recheck.as_ref().map(|recheck| recheck.rename);
             if !Self::should_load_over(occupant(&extensions, &sanitized_name, held, rename), origin)
+                .map_err(ExtensionError::ConfigError)?
             {
                 return Ok(Placed::Done {
                     evicted: Vec::new(),
@@ -2769,7 +2818,7 @@ impl ExtensionManager {
         // spawn a private, unshared client (byte-identical to the old behavior).
         // A pooled (shared) client isolates notifications per dispatch
         // (`routed_only`); a private client keeps the legacy broadcast.
-        let pool_key = if SharedMcpPool::is_enabled() {
+        let pool_key = if origin != ExtensionOrigin::SessionClient && SharedMcpPool::is_enabled() {
             config.pool_key(&effective_working_dir)
         } else {
             None
@@ -3010,7 +3059,9 @@ impl ExtensionManager {
         // `entry` here is the correct outcome — the map already holds something
         // that outranks it.
         let rename = recheck.as_ref().map(|recheck| recheck.rename);
-        if !Self::should_load_over(occupant(&extensions, &final_name, held, rename), origin) {
+        if !Self::should_load_over(occupant(&extensions, &final_name, held, rename), origin)
+            .map_err(ExtensionError::ConfigError)?
+        {
             let changed = !evicted.is_empty();
             drop(extensions);
             if changed {
@@ -3072,15 +3123,19 @@ impl ExtensionManager {
     /// The provenance rule of [`Self::add_extension_with_origin`], as a pure
     /// function of the slot's current occupant and the incoming origin, so both
     /// checks in that method can never drift apart.
-    fn should_load_over(existing: Option<&Extension>, incoming: ExtensionOrigin) -> bool {
+    fn should_load_over(
+        existing: Option<&Extension>,
+        incoming: ExtensionOrigin,
+    ) -> Result<bool, String> {
         match existing {
-            None => true,
+            None => Ok(true),
+            Some(_) if incoming == ExtensionOrigin::SessionClient => {
+                Err("Duplicate client MCP server name".into())
+            }
             // The only overwrite there is: a user decision displacing a grant
             // the agent derived for itself.
-            Some(existing) => {
-                incoming == ExtensionOrigin::Explicit
-                    && existing.origin == ExtensionOrigin::AutoInjected
-            }
+            Some(existing) => Ok(incoming == ExtensionOrigin::Explicit
+                && existing.origin == ExtensionOrigin::AutoInjected),
         }
     }
 
@@ -3212,6 +3267,9 @@ impl ExtensionManager {
         // J-P03: asked under the lock the insert takes, so a seal set while
         // this call waited cannot be passed.
         let mut extensions = self.extensions.lock().await;
+        if self.client_extensions_only {
+            return;
+        }
         if self.is_sealed() {
             tracing::warn!("refused to add '{name}' to a sealed subagent's extensions");
             return;
@@ -3247,6 +3305,11 @@ impl ExtensionManager {
         S: rmcp::ServerHandler + Send + 'static,
     {
         use rmcp::ServiceExt;
+        if self.client_extensions_only {
+            return Err(ExtensionError::ConfigError(
+                "Only client MCP servers are allowed".into(),
+            ));
+        }
         // Idempotent: configure_agent re-runs on every (re)connect against the
         // same cached agent, so skip if this server is already injected (avoids
         // a redundant connect/handshake + a transient double-server).
@@ -3547,11 +3610,12 @@ impl ExtensionManager {
     /// The extension configs that are safe to write down: everything a user
     /// decision put here, and nothing this process derived for itself.
     ///
-    /// Two exclusions, for two different reasons, both about the same hazard —
+    /// Exclude transient entries —
     /// this snapshot is what gets persisted to the session row, replayed on
     /// resume, handed to a child agent's `TaskConfig`, and baked into a
     /// generated workflow file:
     ///
+    /// * session clients may contain connection secrets and must be supplied anew.
     /// * per-app in-process servers (`inprocess`): their config is a name-only
     ///   marker that no registry can re-spawn, so replaying it would simply
     ///   fail to load. They are re-injected per connect by `configure_agent`.
@@ -3563,11 +3627,26 @@ impl ExtensionManager {
     ///   live and callable), and it shows in Settings as though the user had
     ///   enabled Workspace Control.
     pub async fn get_extension_configs(&self) -> Vec<ExtensionConfig> {
+        self.extension_configs(false).await
+    }
+
+    pub(super) async fn bridge_extension_configs(&self) -> Vec<ExtensionConfig> {
+        self.extension_configs(true).await
+    }
+
+    async fn extension_configs(&self, include_session_clients: bool) -> Vec<ExtensionConfig> {
         self.extensions
             .lock()
             .await
             .values()
-            .filter(|ext| !ext.inprocess && ext.origin != ExtensionOrigin::AutoInjected)
+            .filter(|ext| {
+                !ext.inprocess
+                    && match ext.origin {
+                        ExtensionOrigin::Explicit => true,
+                        ExtensionOrigin::SessionClient => include_session_clients,
+                        ExtensionOrigin::AutoInjected => false,
+                    }
+            })
             .map(|ext| ext.config.clone())
             .collect()
     }
@@ -4100,6 +4179,16 @@ impl ExtensionManager {
             Ok(snapshot) => snapshot.tools.iter().any(|tool| tool.name == name),
             Err(_) => true,
         }
+    }
+
+    /// The registry of a client-only agent admits only session clients. Require an exact
+    /// tools/list match even for a forged call, failing closed on discovery errors.
+    pub(super) async fn client_tool_allowed(&self, name: &str) -> bool {
+        !self.client_extensions_only
+            || self
+                .get_all_tools_cached()
+                .await
+                .is_ok_and(|snapshot| snapshot.tools.iter().any(|tool| tool.name == name))
     }
 
     async fn invalidate_tools_cache_and_bump_version(&self) {
@@ -5080,6 +5169,10 @@ impl ExtensionManager {
         session_id: &str,
         tool_call: &CallToolRequestParams,
     ) -> Result<(String, Arc<crate::crew::CrewManager>)> {
+        anyhow::ensure!(
+            self.client_tool_allowed(&tool_call.name).await,
+            "Tool unavailable in client-only mode"
+        );
         // Some models strip the tool prefix, so auto-add it for known code_execution tools.
         let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
         // J-P03: a preset child's fixed tools. Here because this is the choke
@@ -7128,6 +7221,150 @@ mod tests {
         ));
         *em.spawn_stand_in.lock().unwrap() = Some(Arc::new(MockClient {}));
         em
+    }
+
+    #[tokio::test]
+    async fn client_extensions_cannot_claim_reserved_names() {
+        let manager = manager_with_stand_in();
+        let server = |name: &str| ExtensionConfig::stdio(name, "mock", "client", 30_u64);
+        for name in [
+            "",
+            "platform",
+            "workflow",
+            "workspace",
+            "code_execution",
+            "Developer",
+            "graph__nested",
+        ] {
+            assert!(
+                manager.add_client_extension(server(name)).await.is_err(),
+                "{name}"
+            );
+        }
+        assert!(manager.list_extensions().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn client_only_discovers_and_dispatches_just_the_session_clients_tools(
+    ) -> anyhow::Result<()> {
+        use crate::agents::{Agent, AgentConfig};
+        use crate::session::{SessionManager, SessionType};
+        let dir = tempfile::tempdir()?;
+        let sessions = Arc::new(SessionManager::new(dir.path().to_owned()));
+        let session = sessions
+            .create_session(dir.path().to_owned(), "ACP".into(), SessionType::User)
+            .await?;
+        let agent = Agent::with_client_extensions_only(AgentConfig::new(
+            sessions,
+            Arc::new(crate::config::permission::PermissionManager::new(
+                dir.path().to_owned(),
+            )),
+            None,
+            crate::config::BioRouterMode::Auto,
+        ));
+        let manager = &agent.extension_manager;
+        *manager.spawn_stand_in.lock().unwrap() = Some(Arc::new(MockClient {}));
+        assert!(agent.list_tools(&session.id, None).await.is_empty());
+        let server = |name: &str| ExtensionConfig::stdio(name, "mock", "client", 30_u64);
+        let executor = resolve_bundled_extension("code_execution")
+            .unwrap()
+            .into_config(String::new());
+        assert!(agent.add_client_extension(executor.clone()).await.is_err());
+        assert!(agent.add_extension(executor.clone()).await.is_err());
+        assert!(manager.add_extension_auto_injected(executor).await.is_err());
+        manager
+            .add_mock_extension("profile".into(), Arc::new(MockClient {}))
+            .await;
+        agent.add_client_extension(server("Graph")).await?;
+        assert!(agent.add_client_extension(server("g raph")).await.is_err());
+        assert!(!agent.subagents_enabled(&session.id).await);
+        let tools = agent.list_tools(&session.id, None).await;
+        assert_eq!(tools.len(), 3);
+        assert!(tools.iter().all(|tool| tool.name.starts_with("graph__")));
+        std::fs::write(dir.path().join("AGENTS.md"), "local-canary")?;
+        let provider = provider_at(crate::privacy::ProviderTier::Private);
+        let (surface, _, prompt, _) = agent
+            .prepare_tools_and_prompt_for_provider(&session.id, dir.path(), &provider)
+            .await?;
+        assert_eq!(surface.len(), tools.len());
+        assert!(!prompt.contains("local-canary"));
+        assert_eq!(agent.list_extensions().await, ["graph"]);
+        assert!(agent.get_extension_configs().await.is_empty());
+        assert_eq!(manager.bridge_extension_configs().await, [server("Graph")]);
+
+        let call = |name: &'static str| CallToolRequestParams {
+            name: name.into(),
+            arguments: None,
+            meta: None,
+            task: None,
+        };
+        for name in [
+            "platform__manage_workflow",
+            "workspace__subagent",
+            "execute_code",
+            "code_execution__execute_code",
+            "graph__unlisted",
+        ] {
+            assert!(
+                agent
+                    .dispatch_tool_call(call(name), "id".into(), None, &session)
+                    .await
+                    .1
+                    .is_err(),
+                "{name}"
+            );
+            assert!(
+                manager
+                    .dispatch_tool_call(
+                        &session.id,
+                        call(name),
+                        crate::privacy::CallCapability::for_test_restricted(),
+                        CancellationToken::new()
+                    )
+                    .await
+                    .is_err(),
+                "{name}"
+            );
+        }
+        let starts = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = Arc::clone(&starts);
+        let observer =
+            crate::agents::tool_progress::Observer::new(session.id.clone(), move |id, _| {
+                observed.lock().unwrap().push(id.to_owned());
+            });
+        observer
+            .scope(async {
+                let (_, result) = agent
+                    .dispatch_tool_call(call("graph__tool"), "id".into(), None, &session)
+                    .await;
+                assert!(starts.lock().unwrap().is_empty());
+                let result = result
+                    .expect("client tool")
+                    .result
+                    .await
+                    .expect("mock call");
+                assert_ne!(result.is_error, Some(true));
+                assert_eq!(starts.lock().unwrap().as_slice(), ["id"]);
+            })
+            .await;
+        agent.remove_extension("graph").await?;
+        assert!(agent.list_tools(&session.id, None).await.is_empty());
+        assert!(!manager.client_tool_allowed("graph__tool").await);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn client_extensions_are_transient_alongside_the_profile() {
+        let manager = manager_with_stand_in();
+        let profile = ExtensionConfig::stdio("profile", "mock", "profile", 30_u64);
+        manager.add_extension(profile.clone()).await.unwrap();
+        assert!(manager.add_client_extension(profile.clone()).await.is_err());
+        manager
+            .add_client_extension(ExtensionConfig::stdio("client", "mock", "client", 30_u64))
+            .await
+            .unwrap();
+        assert_eq!(manager.get_extension_configs().await, [profile]);
+        assert_eq!(manager.list_extensions().await.unwrap().len(), 2);
     }
 
     /// The fail-closed redesign's proof (DESIGN.md): a chat given both ids of a

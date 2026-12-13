@@ -27,7 +27,7 @@ import { attentionBadgeText } from '../crew/attention/crewAttention';
 import { useCrewAttention } from '../crew/attention/useCrewAttention';
 import { crewSelectRouteState } from '../crew/state/useCrewConnections';
 import RecentChats from './RecentChats';
-import useSidebarSessions, { sessionsInTurn } from './useSidebarSessions';
+import useSidebarSessions, { sessionsInTurn, useAcpSidebarSessions } from './useSidebarSessions';
 import { sidebarCopy } from './copy';
 import { isDefaultSidebarChatView } from './sidebarChatView';
 import { useSidebarChatView } from './useSidebarChatView';
@@ -220,6 +220,7 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
     openSessionId: currentSessionId,
     turnSessionIds,
   });
+  const acp = useAcpSidebarSessions({ openSessionId: currentSessionId, turnSessionIds });
   const runningSessionIds = useMemo(
     () =>
       new Set(runningChats.filter((entry) => !entry.completedAt).map((entry) => entry.sessionId)),
@@ -536,6 +537,11 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
 
         <RecentChats
           sessions={sessions}
+          acpSessions={acp.sessions}
+          acpTotal={acp.total}
+          acpHasMore={acp.hasMore}
+          acpIsLoading={acp.isLoading}
+          onLoadMoreAcp={acp.loadMore}
           activeSessionId={currentSessionId}
           runningSessionIds={runningSessionIds}
           hasMore={hasMore}

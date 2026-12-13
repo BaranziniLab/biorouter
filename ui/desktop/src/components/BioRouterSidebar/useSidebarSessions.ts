@@ -168,6 +168,7 @@ export function refreshSidebarChats(): void {
 }
 
 export interface SidebarSessionsState {
+  total: number;
   sessions: SessionSummary[];
   hasMore: boolean;
   isLoading: boolean;
@@ -237,6 +238,20 @@ export function applyNamesDuringLoad(
 export default function useSidebarSessions(
   options: SidebarSessionsOptions = {}
 ): SidebarSessionsState {
+  return useSidebarSessionPages('regular', options);
+}
+
+export function useAcpSidebarSessions(
+  options: Omit<SidebarSessionsOptions, 'loadAll'> = {}
+): SidebarSessionsState {
+  return useSidebarSessionPages('acp', options);
+}
+
+function useSidebarSessionPages(
+  origin: 'regular' | 'acp',
+  options: SidebarSessionsOptions
+): SidebarSessionsState {
+  const [total, setTotal] = useState<number | null>(null);
   const loadAll = options.loadAll ?? false;
   const openSessionId = options.openSessionId ?? null;
   const turnSessionIds = options.turnSessionIds ?? NO_TURNS;
@@ -293,67 +308,80 @@ export default function useSidebarSessions(
     };
   }, []);
 
-  const loadPage = useCallback(async (reset: boolean) => {
-    if (loadingRef.current) {
-      if (reset && drainingRef.current) refreshQueuedRef.current = true;
-      return;
-    }
-    if (!reset && !hasMoreRef.current) return;
+  const loadPage = useCallback(
+    async (reset: boolean) => {
+      if (loadingRef.current) {
+        if (reset && drainingRef.current) refreshQueuedRef.current = true;
+        return;
+      }
+      if (!reset && !hasMoreRef.current) return;
 
-    const cursor = reset ? null : nextCursorRef.current;
-    loadingRef.current = true;
-    rowsReadDuringLoadRef.current.clear();
-    namesDuringLoadRef.current.clear();
-    setIsLoading(true);
+      const cursor = reset ? null : nextCursorRef.current;
+      loadingRef.current = true;
+      rowsReadDuringLoadRef.current.clear();
+      namesDuringLoadRef.current.clear();
+      setIsLoading(true);
 
-    try {
-      // With the user's proof: without it the daemon pages a view with every
-      // private chat omitted (issue #56, QA 2026-09-10 M1). Every page carries
-      // it, the `loadAll` pages included: a page without it would read as the
-      // person's private chats vanishing when they changed the view.
-      const response = await listSidebarSessions<true>({
-        query: { limit: pageSizeRef.current, ...(cursor ? { cursor } : {}) },
-        headers: await userActionHeaders(),
-        throwOnError: true,
-      });
-      const page = response.data;
-      const mergedSessions = appendSessionPage(
-        sessionsRef.current,
-        applyTurnRaises(
-          applyNamesDuringLoad(
-            settleRowsReadDuringFetch(page.sessions, rowsReadDuringLoadRef.current, false),
-            namesDuringLoadRef.current
-          ),
-          turnRaisesRef.current
-        )
-      );
-      const pageHasMore =
-        reset && hasLoadedRef.current ? hasMoreRef.current || page.has_more : page.has_more;
+      try {
+        // With the user's proof: without it the daemon pages a view with every
+        // private chat omitted (issue #56, QA 2026-09-10 M1). Every page carries
+        // it, the `loadAll` pages included: a page without it would read as the
+        // person's private chats vanishing when they changed the view.
+        const response = await listSidebarSessions<true>({
+          query: { origin, limit: pageSizeRef.current, ...(cursor ? { cursor } : {}) },
+          headers: await userActionHeaders(),
+          throwOnError: true,
+        });
+        const page = response.data;
+        // Older daemons ignore origin and return the ordinary list for both requests.
+        if (origin === 'acp' && page.total == null) {
+          hasMoreRef.current = false;
+          setHasMore(false);
+          return;
+        }
+        setTotal(page.total ?? null);
+        const previous = sessionsRef.current;
+        const completeHead = reset && page.total != null && !page.has_more;
+        const mergedSessions = appendSessionPage(
+          completeHead ? [] : previous,
+          applyTurnRaises(
+            applyNamesDuringLoad(
+              settleRowsReadDuringFetch(page.sessions, rowsReadDuringLoadRef.current, false),
+              namesDuringLoadRef.current
+            ),
+            turnRaisesRef.current
+          )
+        );
+        const pageHasMore =
+          page.total == null
+            ? page.has_more || (reset && hasLoadedRef.current && hasMoreRef.current)
+            : page.has_more && mergedSessions.length < page.total;
 
-      sessionsRef.current = mergedSessions;
-      setSessions(mergedSessions);
-      // `next_cursor` is opaque and names the last row of the page that
-      // returned it, so — unlike the offset this replaced — it cannot be
-      // recomputed from the list we hold. A refresh re-reads the HEAD of the
-      // list; the tail we already paged through is still held, and the cursor we
-      // already have still points just past it. So a reset keeps it, and only a
-      // list that has none (first load, or one that had reached the end) adopts
-      // the one this page carries.
-      nextCursorRef.current = reset
-        ? (nextCursorRef.current ?? page.next_cursor ?? null)
-        : (page.next_cursor ?? null);
-      hasMoreRef.current = pageHasMore;
-      hasLoadedRef.current = true;
-      setHasMore(pageHasMore);
-      if (!pageHasMore) setReadToEnd(true);
-    } catch {
-      hasMoreRef.current = false;
-      setHasMore(false);
-    } finally {
-      loadingRef.current = false;
-      setIsLoading(false);
-    }
-  }, []);
+        sessionsRef.current = mergedSessions;
+        setSessions(mergedSessions);
+        // Keep the tail cursor across a head refresh unless an entire new
+        // page arrived. In that case resuming at the old cursor could skip
+        // chats between the new head and the old one.
+        const gap =
+          page.total != null && mergedSessions.length === previous.length + page.sessions.length;
+        if (!pageHasMore) nextCursorRef.current = null;
+        else if (!reset || gap || !nextCursorRef.current) {
+          nextCursorRef.current = page.next_cursor ?? null;
+        }
+        hasMoreRef.current = pageHasMore;
+        hasLoadedRef.current = true;
+        setHasMore(pageHasMore);
+        if (!pageHasMore) setReadToEnd(true);
+      } catch {
+        hasMoreRef.current = false;
+        setHasMore(false);
+      } finally {
+        loadingRef.current = false;
+        setIsLoading(false);
+      }
+    },
+    [origin]
+  );
 
   // The debounced head refresh, for the effects that are not the subscriptions
   // below (a change of the open chat).
@@ -440,6 +468,7 @@ export default function useSidebarSessions(
       if (remaining.length === sessionsRef.current.length) return;
       sessionsRef.current = remaining;
       setSessions(remaining);
+      setTotal((count) => (count === null ? null : Math.max(0, count - 1)));
     });
 
     // A chat's classification changed in place — a declassification, or a raise
@@ -589,6 +618,7 @@ export default function useSidebarSessions(
         // With the user's proof on every page, as `loadPage` sends it.
         const response = await listSidebarSessions<true>({
           query: {
+            origin,
             limit: room,
             ...(cursor ? { cursor } : {}),
           },
@@ -596,6 +626,7 @@ export default function useSidebarSessions(
           throwOnError: true,
         });
         const page = response.data;
+        setTotal(page.total ?? null);
         pendingAllRef.current = appendSessionPage(
           pendingAllRef.current ?? [],
           applyTurnRaises(
@@ -635,7 +666,7 @@ export default function useSidebarSessions(
         }
       }
     }
-  }, [loadPage]);
+  }, [loadPage, origin]);
 
   const wantsMoreForAll = loadAll && hasMore && sessions.length < SIDEBAR_SESSION_LOAD_ALL_CAP;
   useEffect(() => {
@@ -645,6 +676,7 @@ export default function useSidebarSessions(
 
   return {
     sessions,
+    total: total ?? sessions.length,
     hasMore,
     isLoading,
     isLoadingAll: wantsMoreForAll && !readToEnd,

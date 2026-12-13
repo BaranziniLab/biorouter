@@ -14,10 +14,11 @@ import {
   CrewChatPrivate,
   GitBranch,
   Pipeline,
+  Plug,
   Terminal,
   withPrivateBadge,
 } from '../icons/app-icons';
-import type { SessionClassification } from '../../api/types.gen';
+import type { Session, SessionClassification } from '../../api/types.gen';
 
 /**
  * What KIND of chat a row represents. One axis, decided from the session record.
@@ -29,6 +30,7 @@ import type { SessionClassification } from '../../api/types.gen';
  */
 export type ChatKind =
   | 'chat'
+  | 'acp'
   | 'crew'
   | 'branch'
   | 'subagent'
@@ -46,6 +48,7 @@ export type ChatKind =
  */
 export interface ChatKindSource {
   name?: string | null;
+  acp?: Session['acp'];
   /** BR-45: set by `diverge_session`. The durable mark of a user fork. */
   diverged_from?: string | null;
   /** BR-71: the delegating parent, set when this session is a sub-agent. */
@@ -89,14 +92,13 @@ export function isCrewTask(session: ChatKindSource): boolean {
  * ⚠ **Order matters, and it is not arbitrary.** A sub-agent that was itself
  * diverged carries both `parent_session_id` and `diverged_from`; the delegation
  * is the more consequential fact about it (it is not a chat the user is holding),
- * so it wins. `app` is checked first because an app's chat is not a chat the
- * user opens at all. A fork of a Crew task reads as a branch: it is the
- * person's own chat and no longer posts to the channel. A scheduled workflow
- * run reads as scheduled.
+ * so it wins. A client may choose any title, so ACP origin outranks every
+ * title heuristic, including `app:`. A fork belongs to the person who made
+ * it and keeps its branch glyph. A scheduled workflow run reads as scheduled.
  */
 export function chatKindOf(session: ChatKindSource): ChatKind {
   const name = (session.name ?? '').trim();
-  if (name.startsWith('app:')) return 'app';
+  if (!session.acp && name.startsWith('app:')) return 'app';
 
   const type = session.session_type ?? null;
   if (type === 'terminal') return 'terminal';
@@ -109,6 +111,7 @@ export function chatKindOf(session: ChatKindSource): ChatKind {
   // it is also defeated by anyone who renames a branch, which is precisely why
   // it stopped being the primary test.
   if (session.diverged_from) return 'branch';
+  if (session.acp) return 'acp';
   if (isCrewTask(session)) return 'crew';
   if (session.origin === 'workflow') return 'workflow';
   if (/\(branch \d+\)$/i.test(name)) return 'branch';
@@ -188,6 +191,7 @@ interface KindGlyph {
  */
 const KIND_GLYPHS: Record<ChatKind, KindGlyph> = {
   chat: { label: 'Chat', Icon: ChatBubble, Private: ChatBubblePrivate },
+  acp: { label: 'ACP chat', Icon: Plug, Private: withPrivateBadge(Plug, 'acp') },
   crew: { label: 'Crew task', Icon: CrewChat, Private: CrewChatPrivate },
   branch: {
     label: 'Diverged chat',

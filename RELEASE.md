@@ -102,6 +102,21 @@ After a keyword bump the script prints the resolved number to pass to the later 
 Per-version notes live at `docs/releases/notes/v<ver>.md`, one file per version. `draft` (which `all`
 runs) reads that exact path and aborts if it is missing, so write the notes before drafting.
 
+### ACP compatibility before publication
+
+Review the [ACP v1 stdio contract](docs/integrations/acp.md#compatibility-and-migration) when preparing the notes. For a planned breaking change, publish a deprecation notice in **both** the guide and [GitHub Releases](https://github.com/BaranziniLab/biorouter/releases) at least 90 days before removal. Include affected clients, old behavior, a working migration example and the earliest removal date. A draft does not start the clock. Confirm the full interval has elapsed since both notices went public before shipping the removal. For urgent security, privacy or data-loss exceptions, document the reason, affected versions, effective date and mitigation in both places as soon as safe.
+
+The required [release smoke workflow](.github/workflows/release-artifact-smoke.yml) checks Explorer and Jupyter stdio sessions against the packaged Windows CLI. A separate Linux job runs the Jupyter AI adapter tests with a mocked process launch. Record the commit, artifact and results. To reproduce the checks locally, use the release checkout on a POSIX host with an activated disposable Python 3.11+ virtual environment.
+
+```bash
+export BIOROUTER_EXECUTABLE=/absolute/path/to/candidate/biorouter
+python3 -I scripts/check-acp-compat.py "$BIOROUTER_EXECUTABLE"
+python3 -m pip install ./integrations/jupyter-ai
+python3 -m unittest discover -s integrations/jupyter-ai/tests
+```
+
+Resolve failures and missing coverage before publication. These fixture checks complement the artifact gates above. They do not exercise a live Explorer browser or JupyterLab session.
+
 ## After a release
 
 The Linux packaging phase leaves a Linux-flavored `node_modules`. Restore a mac-native tree before

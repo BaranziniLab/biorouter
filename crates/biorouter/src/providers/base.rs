@@ -891,6 +891,12 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// A live account check for API providers whose credentials are resolved
+    /// again on reconstruction, even when the destination stays the same.
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        None
+    }
+
     /// A secret-free recipe for reconstructing this exact resolved provider.
     /// Built-ins with mutable routes or commands override this; registry-backed
     /// providers retain their name and complete model configuration.

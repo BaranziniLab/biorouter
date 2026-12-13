@@ -6,6 +6,7 @@ author:
   
 activities:
   - Initialize test workspace and logging infrastructure
+  - Check ACP stdio compatibility with Explorer and Jupyter AI using synthetic fixtures
   - Verify dictation delivery and recovery using synthetic fixtures
   - Test file operations (create, read, update, delete, undo)
   - Validate shell command execution and error handling
@@ -43,13 +44,13 @@ parameters:
     input_type: string
     requirement: optional
     default: "all"
-    description: "Which test phases to run: all, basic, extensions, gptr, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
+    description: "Which test phases to run: all, basic, extensions, acp, gptr, computer_use, crew, apps, previews, subagents, knowledge, workflows, reset, providers, local_inference, agent_loop, operation_outcome, office, advanced, folder_access, dictation"
   
   - key: test_depth
     input_type: string
     requirement: optional
     default: "standard"
-    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures by default, or the selected gptr or dictation fixtures and a terminal report), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
+    description: "Testing depth: fixture_only (native Biorouter Copilot fixtures by default, or the selected acp, gptr or dictation fixtures and a terminal report), quick (smoke tests), standard (normal coverage), deep (exhaustive)"
   
   - key: workspace_dir
     input_type: string
@@ -143,6 +144,8 @@ instructions: |
   Execute only the selected phases ({{ test_phases }}). Unselected phases are not tasks.
   {% if test_phases == "gptr" %}
   Run only the named offline gptr fixtures in the dedicated checkout and report in the terminal.
+  {% elif test_phases == "acp" %}
+  Run only the ACP compatibility fixture and report observed results in the terminal.
   {% elif test_phases == "dictation" %}
   This run uses the named dictation fixtures and reports their results in the terminal.
   {% elif test_depth == "fixture_only" %}
@@ -351,6 +354,8 @@ instructions: |
   ### Phase 5: Report Generation
   {% if test_phases == "gptr" %}
   Report the commands and observed gptr fixture outcomes in the terminal.
+  {% elif test_phases == "acp" %}
+  Run only the ACP compatibility fixture and report observed results in the terminal.
   {% elif test_phases == "dictation" %}
   Report the commands and observed dictation fixture outcomes in the terminal.
   {% elif test_depth == "fixture_only" %}
@@ -372,14 +377,14 @@ instructions: |
   - Each test logs: setup → execute → validate → result → cleanup
 
 extensions:
-# {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" %}
+# {% if test_depth != "fixture_only" and test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and test_phases != "acp" %}
   - type: platform
     name: skills
     bundled: true
     description: Discover and load the built-in contexts under test
 
 # {% endif %}
-# {% if test_depth != "fixture_only" or test_phases == "gptr" or test_phases == "dictation" %}
+# {% if test_depth != "fixture_only" or test_phases == "gptr" or test_phases == "dictation" or test_phases == "acp" %}
   - type: builtin
     name: developer
     display_name: Developer
@@ -395,7 +400,7 @@ extensions:
 # {% endif %}
 
 # {% endif %}
-# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and test_phases != "acp" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: computercontroller
     display_name: Biorouter Copilot
@@ -405,7 +410,7 @@ extensions:
 
 # {% endif %}
 # {% if test_depth != "fixture_only" %}
-# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and not (test_phases == "providers" and test_depth == "quick") %}
+# {% if test_phases != "crew" and test_phases != "gptr" and test_phases != "dictation" and test_phases != "acp" and not (test_phases == "providers" and test_depth == "quick") %}
   - type: builtin
     name: webdocuments
     display_name: Web & Documents
@@ -452,7 +457,9 @@ prompt: |
   Never stage, commit, or push test artifacts or source changes. Leave every generated report
   untracked in the test workspace for the caller to inspect and remove.
   
-  {% if test_phases == "dictation" %}
+  {% if test_phases == "acp" %}
+  Run only the ACP stdio compatibility phase and report in the terminal.
+  {% elif test_phases == "dictation" %}
   Run only the dictation fixture phase and report in the terminal.
   {% elif test_depth == "fixture_only" %}
   Run only PHASE 2D below. Keep results in the terminal. Keep the workspace free of new files.
@@ -1146,6 +1153,17 @@ prompt: |
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}
 
+  {% if test_phases == "acp" or (test_depth != "fixture_only" and (test_phases == "all" or "acp" in test_phases)) %}
+  ## ACP stdio compatibility
+
+  From the checkout root on a POSIX host with Python 3.11 or newer, use the CLI built
+  from this checkout. Run `python3 -I scripts/check-acp-compat.py "${BIOROUTER_SELF_TEST_ACP_CLI:-${CARGO_TARGET_DIR:-target}/debug/biorouter}"`.
+  Use only the script's synthetic fixtures and disposable profiles. Leave real provider
+  accounts and graph services untouched. Record the CLI path, exit code and observed
+  Explorer and Jupyter outcomes. Report missing prerequisites as BLOCKED and failed
+  assertions as FAIL. Do not claim live browser, notebook or provider coverage.
+  {% endif %}
+
   {% if test_phases == "dictation" or (test_depth != "fixture_only" and (test_phases == "all" or "dictation" in test_phases)) %}
   ## Dictation fixtures
 
@@ -1168,7 +1186,9 @@ prompt: |
 
   ## 📊 PHASE 5: Final Report Generation
   
-  {% if test_phases == "dictation" %}
+  {% if test_phases == "acp" %}
+  Display the ACP fixture results in the terminal with the command and remaining gaps.
+  {% elif test_phases == "dictation" %}
   Display a terminal report for the selected fixture results, with the assertion outcomes,
   command exit codes and remaining physical verification.
   {% elif test_depth == "fixture_only" %}
@@ -1246,7 +1266,7 @@ prompt: |
   - The ability to complete this test IS itself a test
   - Document everything - your future self (or another BioRouter instance) will thank you
   
-  {% if test_depth != "fixture_only" and test_phases != "dictation" %}
+  {% if test_depth != "fixture_only" and test_phases != "dictation" and test_phases != "acp" %}
   Use your todo extension to track progress throughout.
   {% endif %}
   Handle errors gracefully - a failed test shouldn't crash the suite.

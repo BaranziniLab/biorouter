@@ -238,8 +238,19 @@ fn with_test_http_client(loader: aws_config::ConfigLoader) -> aws_config::Config
     loader.http_client(http_client)
 }
 
+// The SDK shares the static credentials via Arc, but its Debug prints the access key id.
+struct SigningCredentials(Credentials);
+
+impl std::fmt::Debug for SigningCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[redacted]")
+    }
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct VersaBedrockProvider {
+    #[serde(skip)]
+    signing: SigningCredentials,
     #[serde(skip)]
     client: Client,
     model: ModelConfig,
@@ -384,7 +395,7 @@ impl VersaBedrockProvider {
         }
         let sdk_config = loader.load().await;
 
-        sdk_config
+        let signing = sdk_config
             .credentials_provider()
             .ok_or_else(|| anyhow::anyhow!("No AWS credentials provider configured"))?
             .provide_credentials()
@@ -400,6 +411,7 @@ impl VersaBedrockProvider {
         };
 
         Ok(Self {
+            signing: SigningCredentials(signing),
             client,
             model,
             retry_config,
@@ -622,6 +634,13 @@ impl Provider for VersaBedrockProvider {
     fn computer_use_destination_identity(&self) -> Option<String> {
         Some(super::base::computer_use_destination_digest(
             &self.resolved_endpoint,
+        ))
+    }
+
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        Some(super::api_client::SessionAccount::bedrock(
+            self.signing.0.access_key_id(),
+            self.signing.0.secret_access_key(),
         ))
     }
 
@@ -1118,21 +1137,23 @@ mod tests {
     /// `aws_config` loader production uses so the struct literal cannot drift
     /// from a real one.
     async fn provider_at(endpoint: &str) -> VersaBedrockProvider {
+        let signing = Credentials::new(
+            "test-access-key",
+            "test-secret-key",
+            None,
+            None,
+            "VersaBedrockTest",
+        );
         let sdk_config =
             with_test_http_client(aws_config::defaults(aws_config::BehaviorVersion::latest()))
-                .credentials_provider(Credentials::new(
-                    "test-access-key",
-                    "test-secret-key",
-                    None,
-                    None,
-                    "VersaBedrockTest",
-                ))
+                .credentials_provider(signing.clone())
                 .region(aws_config::Region::new(VERSA_BEDROCK_DEFAULT_REGION))
                 .endpoint_url(endpoint.to_string())
                 .load()
                 .await;
 
         VersaBedrockProvider {
+            signing: SigningCredentials(signing),
             client: Client::new(&sdk_config),
             model: ModelConfig::new_or_fail(VERSA_BEDROCK_DEFAULT_MODEL),
             retry_config: RetryConfig::default(),
@@ -1152,14 +1173,15 @@ mod tests {
     ) {
         let (http_client, captured) = capture_request(None);
         let endpoint = "https://versa-bedrock.invalid";
+        let signing = Credentials::new(
+            "test-access-key",
+            "test-secret-key",
+            None,
+            None,
+            "VersaBedrockWireTest",
+        );
         let sdk_config = aws_config::defaults(aws_config::BehaviorVersion::latest())
-            .credentials_provider(Credentials::new(
-                "test-access-key",
-                "test-secret-key",
-                None,
-                None,
-                "VersaBedrockWireTest",
-            ))
+            .credentials_provider(signing.clone())
             .region(aws_config::Region::new(VERSA_BEDROCK_DEFAULT_REGION))
             .endpoint_url(endpoint)
             .http_client(http_client)
@@ -1167,6 +1189,7 @@ mod tests {
             .await;
         (
             VersaBedrockProvider {
+                signing: SigningCredentials(signing),
                 client: Client::new(&sdk_config),
                 model: ModelConfig::new_or_fail(VERSA_BEDROCK_DEFAULT_MODEL),
                 retry_config: RetryConfig::default(),

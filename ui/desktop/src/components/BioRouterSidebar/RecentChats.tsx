@@ -22,6 +22,13 @@ import { toastError, toastSuccess } from '../../toasts';
 import { deleteConversation } from '../../utils/deleteConversation';
 import { exportConversation } from '../../utils/exportConversation';
 import { normalizeSessionName, renameSessionOptimistically } from '../../utils/sessionNameSync';
+import {
+  ACP_CHATS,
+  acpGroupKey,
+  acpProjectLabel,
+  groupAcpChats,
+  useAcpExpansion,
+} from '../chats/acpGroups';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
 import { chatKindOf } from '../chats/chatKind';
 import {
@@ -61,6 +68,7 @@ import {
   sidebarRenderWindow,
   sidebarRowTitle,
   sliceSidebarLines,
+  sortSidebarChats,
   windowSidebarRows,
   tildePath,
   type HeldArrangement,
@@ -193,10 +201,11 @@ export function chatPublicNote(session: SessionSummary): string | null {
 }
 
 const chatKey = (sessionId: string) => `chat:${sessionId}`;
-const folderKey = (group: SidebarChatGroup) => `folder:${group.key}`;
+const headerKey = (group: SidebarChatGroup) =>
+  group.kind === 'folder' ? `folder:${group.key}` : `acp:${group.key}`;
 const moreKey = (group: SidebarChatGroup) => `more:${group.key}`;
 
-/** Lines a group's header draws: a date or folder header is one, the ungrouped list none. */
+/** Lines a group's header draws: a date or disclosure header is one, the ungrouped list none. */
 const headerLines = ({ group }: { group: SidebarChatGroup }) => (group.kind === 'all' ? 0 : 1);
 
 /**
@@ -676,7 +685,7 @@ function FolderHeader({
   onLineMenuChange,
   onToggle,
 }: FolderHeaderProps) {
-  const key = folderKey(group);
+  const key = headerKey(group);
   const [menuOpen, setMenuOpen] = useState(false);
   // The path tooltip and the + label are built when first shown; the ⋯ builds its own.
   const [built, buildOnOpen] = useBuiltOnOpen<'path' | 'newChatLabel'>();
@@ -847,7 +856,28 @@ export function markScrolledOffTop(container: HTMLElement): void {
 
 // ── The list ──────────────────────────────────────────────────────────────
 
+const NO_ACP_SESSIONS: SessionSummary[] = [];
+function AcpGroupLabel({ group }: { group: SidebarChatGroup }) {
+  const first = group.sessions[0];
+  const project = first && acpProjectLabel(first);
+  if (!project) return <span className="br-nav-row-label">{group.label}</span>;
+  return (
+    <span className="br-nav-row-label br-sidebar-acp-label" title={group.label}>
+      <bdi>{first.acp?.client}</bdi>
+      <span>·</span>
+      <bdi>{project}</bdi>
+    </span>
+  );
+}
+
+const ACP_SECTION: SidebarChatGroup = { key: 'acp', kind: 'acp', label: ACP_CHATS, sessions: [] };
+
 interface RecentChatsProps {
+  acpSessions?: SessionSummary[];
+  acpTotal?: number;
+  acpHasMore?: boolean;
+  acpIsLoading?: boolean;
+  onLoadMoreAcp?: () => void;
   sessions: SessionSummary[];
   activeSessionId?: string | null;
   runningSessionIds: ReadonlySet<string>;
@@ -868,7 +898,12 @@ interface RecentChatsProps {
 }
 
 export default function RecentChats({
-  sessions,
+  sessions: ordinarySessions,
+  acpSessions = NO_ACP_SESSIONS,
+  acpTotal = acpSessions.length,
+  acpHasMore = false,
+  acpIsLoading = false,
+  onLoadMoreAcp,
   activeSessionId,
   runningSessionIds,
   hasMore,
@@ -906,12 +941,32 @@ export default function RecentChats({
   }
   const shownView = viewReady ? view : lastReadyView;
 
-  // Kept per view while this list is held: switching back is a lookup (R-28).
-  const arranged = useMemo(
-    () =>
-      shownView ? arrangeSidebarChatsCached(sessions, shownView, Date.now(), { homeDir }) : [],
-    [sessions, shownView, homeDir]
+  const sessions = useMemo(
+    () => (acpSessions.length ? [...ordinarySessions, ...acpSessions] : ordinarySessions),
+    [ordinarySessions, acpSessions]
   );
+  const {
+    isExpanded: acpExpanded,
+    toggle: toggleAcp,
+    expandGroup,
+  } = useAcpExpansion('sidebar', '');
+  const showAcp = acpExpanded() && acpTotal > 0;
+  const projects = useMemo<SidebarChatGroup[]>(() => {
+    if (!shownView || !showAcp) return [];
+    return groupAcpChats(sortSidebarChats(acpSessions, shownView.sortBy)).map((group) => ({
+      ...group,
+      kind: 'acp-project' as const,
+    }));
+  }, [shownView, acpSessions, showAcp]);
+
+  // Kept per view while this list is held: switching back is a lookup (R-28).
+  const arranged = useMemo(() => {
+    if (!shownView) return [];
+    const ordinary = arrangeSidebarChatsCached(ordinarySessions, shownView, Date.now(), {
+      homeDir,
+    });
+    return projects.length ? [...projects, ...ordinary] : ordinary;
+  }, [ordinarySessions, shownView, homeDir, projects]);
 
   // Rename in place. The draft lives here, keyed by session id, so a head
   // refresh that moves or re-renders the row keeps what the person typed.
@@ -969,18 +1024,22 @@ export default function RecentChats({
   // while the list is empty either, so a first load's first page is held as
   // drawn rather than as "every row arrives below nothing", which held nothing.
   const [pointerInside, setPointerInside] = useState(false);
-  const [held, setHeld] = useState<HeldArrangement | null>(null);
+  // Opening ACP or paging it inserts rows ABOVE ordinary chats, so renew the
+  // hold then. Ordinary pagination appends below the hold as before.
+  const acpCount = showAcp ? acpSessions.length : 0;
+  const [held, setHeld] = useState<(HeldArrangement & { acpCount: number }) | null>(null);
   const holding = pointerInside || editing !== null || listMenuOpen;
   const heldApplies =
     holding &&
     held !== null &&
     shownView !== null &&
+    held.acpCount === acpCount &&
     held.view.groupBy === shownView.groupBy &&
     held.view.sortBy === shownView.sortBy;
-  const groups = useMemo(
-    () => (heldApplies && held ? applyHeldArrangement(held, arranged) : arranged),
-    [heldApplies, held, arranged]
-  );
+  const groups = useMemo(() => {
+    const rows = heldApplies && held ? applyHeldArrangement(held, arranged) : arranged;
+    return shownView && acpTotal > 0 ? [ACP_SECTION, ...rows] : rows;
+  }, [heldApplies, held, arranged, shownView, acpTotal]);
   // Take the hold from what is drawn: whenever the list is held and no hold
   // applies (none yet, or another view's), the rows on screen ARE the live
   // arrangement.
@@ -990,8 +1049,8 @@ export default function RecentChats({
       return;
     }
     if (heldApplies || !shownView || arranged.length === 0) return;
-    setHeld(holdArrangement(arranged, shownView));
-  }, [holding, heldApplies, arranged, shownView]);
+    setHeld({ ...holdArrangement(arranged, shownView), acpCount });
+  }, [holding, heldApplies, arranged, shownView, acpCount]);
 
   // The list's own height (a ResizeObserver below keeps it): how many lines a
   // view draws at first, and when the fill check runs again.
@@ -1076,7 +1135,21 @@ export default function RecentChats({
   // down) before "Show more".
   const shown = useMemo(
     () =>
-      groups.map((group) => {
+      groups.map((group, index) => {
+        if (group.kind === 'acp' || group.kind === 'acp-project') {
+          const collapsed = !acpExpanded(group.kind === 'acp' ? undefined : group.key);
+          return {
+            group,
+            collapsed,
+            holdsActive: false,
+            rows: collapsed ? [] : group.sessions,
+            more:
+              acpHasMore && showAcp && groups[index + 1]?.kind !== 'acp-project'
+                ? ('acp' as const)
+                : null,
+            firstRevealed: null,
+          };
+        }
         if (group.kind !== 'folder') {
           return {
             group,
@@ -1128,7 +1201,17 @@ export default function RecentChats({
             : null,
         };
       }),
-    [groups, collapsedFolders, expandedFolders, closedWithActive, activeSessionId, previewChats]
+    [
+      groups,
+      acpExpanded,
+      showAcp,
+      acpHasMore,
+      collapsedFolders,
+      expandedFolders,
+      closedWithActive,
+      activeSessionId,
+      previewChats,
+    ]
   );
 
   // A rename the person made: declared here because the row it names is always
@@ -1141,6 +1224,29 @@ export default function RecentChats({
   // keyboard (vision V1-R5-3): the first chat it showed, or the toggle itself.
   // Kept drawn until it has focus.
   const [focusAfterToggle, setFocusAfterToggle] = useState<string | null>(null);
+
+  // A page can end in a different project, removing the button that requested
+  // it. Keep keyboard focus in the list unless the person has moved on.
+  const acpPageFocus = useRef<{ trigger: HTMLButtonElement; previous: Set<string> } | null>(null);
+  useLayoutEffect(() => {
+    const pending = acpPageFocus.current;
+    if (!pending || acpIsLoading) return;
+    acpPageFocus.current = null;
+    if (
+      document.activeElement !== pending.trigger &&
+      (pending.trigger.isConnected || document.activeElement !== document.body)
+    ) {
+      return;
+    }
+    const first = acpSessions.find((session) => !pending.previous.has(session.id));
+    const needed = first && linesToDrawRow(shown, first.id, headerLines);
+    if (first && needed) {
+      setRenderBudget((budget) => Math.max(budget, needed));
+      setFocusAfterToggle(chatKey(first.id));
+    } else if (!pending.trigger.isConnected) {
+      setFocusAfterToggle(headerKey(ACP_SECTION));
+    }
+  }, [acpSessions, acpIsLoading, shown, setRenderBudget]);
 
   // R-28: the list reaches `renderBudget` lines down (the rest wait until it is
   // scrolled near its end), and of those it draws for real only the lines in
@@ -1182,7 +1288,7 @@ export default function RecentChats({
         drawRange,
         headerLines,
         (session) => keptLines.has(chatKey(session.id)),
-        ({ group }, line) => keptLines.has(line === 'header' ? folderKey(group) : moreKey(group))
+        ({ group }, line) => keptLines.has(line === 'header' ? headerKey(group) : moreKey(group))
       ),
     }),
     [extent, drawRange, keptLines]
@@ -1192,7 +1298,7 @@ export default function RecentChats({
   const rowKeys = useMemo(
     () =>
       windowed.entries.flatMap(({ group, rows, more, headerDrawn }) => [
-        ...(group.kind === 'folder' && headerDrawn ? [folderKey(group)] : []),
+        ...(group.kind !== 'date' && group.kind !== 'all' && headerDrawn ? [headerKey(group)] : []),
         ...rows.map((session) => chatKey(session.id)),
         ...(more ? [moreKey(group)] : []),
       ]),
@@ -1274,11 +1380,15 @@ export default function RecentChats({
       // up to it, or the list would hold still around an editor nobody can see.
       const needed = linesToDrawRow(shown, sessionId, headerLines);
       if (needed !== null) setRenderBudget((budget) => Math.max(budget, needed));
+      else if (session.acp) {
+        expandGroup(acpGroupKey(session));
+        setReveal({ sessionId });
+      }
       // The draft starts from the STORED name, not the shown one: a scheduled
       // run's editor reads "Scheduled job: <id>" (V1-R3-6, display only).
       setEditing({ sessionId, draft: storedTitle(session) });
     },
-    [sessions, shown, setRenderBudget]
+    [sessions, shown, setRenderBudget, expandGroup]
   );
 
   // A chat deleted (here or in another window) while it is being renamed leaves
@@ -1671,6 +1781,12 @@ export default function RecentChats({
     onCancelRename: finishRename,
   });
 
+  const acpCountLabel = (group: SidebarChatGroup) => {
+    if (group.kind === 'acp') return acpTotal;
+    const count = group.sessions.length;
+    return acpHasMore ? sidebarCopy.chats.loadedCount(count) : count;
+  };
+
   // The title the row showed, so the sentence names what the person clicked (V1-R3-6).
   const pendingTitle = pendingDelete ? shownTitle(pendingDelete) : '';
   const isEmpty = groups.length === 0;
@@ -1770,7 +1886,11 @@ export default function RecentChats({
                   }) => (
                     <section
                       key={group.key}
-                      className="br-sidebar-group"
+                      className={
+                        group.kind === 'acp-project'
+                          ? 'br-sidebar-group br-sidebar-acp-project'
+                          : 'br-sidebar-group'
+                      }
                       aria-label={group.label || sidebarCopy.chats.header}
                       // Where this group's rows start, for the line math (`syncDrawRange`).
                       data-rows-line={rowsLine}
@@ -1778,6 +1898,30 @@ export default function RecentChats({
                     >
                       {group.kind === 'date' ? (
                         <p className="br-sidebar-bucket">{group.label}</p>
+                      ) : null}
+                      {group.kind === 'acp' || group.kind === 'acp-project' ? (
+                        <div className="br-sidebar-folder" data-row-item="">
+                          {headerDrawn ? (
+                            <button
+                              type="button"
+                              className="br-sidebar-folder-toggle no-drag"
+                              data-row={headerKey(group)}
+                              tabIndex={roving.tabIndexFor(headerKey(group))}
+                              onFocus={() => onRowFocus(headerKey(group))}
+                              aria-expanded={!collapsed}
+                              aria-label={`${group.label} ${acpCountLabel(group)}`}
+                              onClick={() =>
+                                toggleAcp(group.kind === 'acp' ? undefined : group.key)
+                              }
+                            >
+                              <ChevronRight className="br-nav-chevron" aria-hidden />
+                              <AcpGroupLabel group={group} />
+                              {(group.kind === 'acp' || !acpHasMore) && (
+                                <span className="br-sidebar-acp-count">{acpCountLabel(group)}</span>
+                              )}
+                            </button>
+                          ) : null}
+                        </div>
                       ) : null}
                       {group.kind === 'folder' && !headerDrawn ? (
                         // A folder header far from the viewport: its box alone, so
@@ -1788,7 +1932,7 @@ export default function RecentChats({
                         <FolderHeader
                           group={group}
                           collapsed={collapsed}
-                          tabIndex={roving.tabIndexFor(folderKey(group))}
+                          tabIndex={roving.tabIndexFor(headerKey(group))}
                           onRowFocus={onRowFocus}
                           onLineMenuChange={onLineMenuChange}
                           onToggle={() => {
@@ -1833,6 +1977,37 @@ export default function RecentChats({
                                   aria-hidden="true"
                                   style={{ '--br-gap-lines': line.lines } as CSSProperties}
                                 />
+                              );
+                            }
+                            if (more === 'acp') {
+                              return (
+                                <li key="more" data-row-item="">
+                                  <button
+                                    type="button"
+                                    className="br-nav-row br-sidebar-quiet-row no-drag"
+                                    data-row={moreKey(group)}
+                                    aria-expanded="false"
+                                    aria-disabled={acpIsLoading}
+                                    tabIndex={roving.tabIndexFor(moreKey(group))}
+                                    onFocus={() => onRowFocus(moreKey(group))}
+                                    onClick={(event) => {
+                                      if (acpIsLoading) return;
+                                      if (event.detail === 0) {
+                                        acpPageFocus.current = {
+                                          trigger: event.currentTarget,
+                                          previous: new Set(
+                                            acpSessions.map((session) => session.id)
+                                          ),
+                                        };
+                                      }
+                                      onLoadMoreAcp?.();
+                                    }}
+                                  >
+                                    {acpIsLoading
+                                      ? sidebarCopy.chats.loadingMore
+                                      : sidebarCopy.chats.showMoreAcp}
+                                  </button>
+                                </li>
                               );
                             }
                             return (

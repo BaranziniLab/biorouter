@@ -263,6 +263,10 @@ impl Provider for AnthropicProvider {
         self.api_client.computer_use_destination("v1/messages")
     }
 
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        self.api_client.session_account()
+    }
+
     fn computer_use_destination_identity(&self) -> Option<String> {
         Some(
             self.api_client

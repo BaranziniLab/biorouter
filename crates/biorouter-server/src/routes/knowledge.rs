@@ -2582,6 +2582,7 @@ mod tests {
             working_dir: std::path::PathBuf::from("/tmp/x"),
             name: format!("chat {id}"),
             user_set_name: false,
+            acp: None,
             session_type: SessionType::User,
             created_at: chrono::Utc::now(),
             updated_at: chrono::Utc::now(),

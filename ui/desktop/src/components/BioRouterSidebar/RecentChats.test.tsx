@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatKindOf } from '../chats/chatKind';
@@ -684,5 +684,113 @@ describe('a scheduled run says its kind once, in the glyph', () => {
     expect(
       await screen.findByText(`Delete "daily-meditation"? This can't be undone.`)
     ).toBeInTheDocument();
+  });
+});
+
+describe('ACP chats', () => {
+  const acpSessions = ['SPOKEtest', 'SPOKEdev'].map((project_name, index) => ({
+    ...makeSession(index + 10),
+    working_dir: '/shared',
+    acp: { client: 'SPOKE Explorer', project_id: project_name, project_name },
+  }));
+
+  it('remembers the section and project disclosures without duplicating or hiding ordinary chats', () => {
+    const props = { acpSessions, acpTotal: 153, acpHasMore: true };
+    const first = renderRecentChats(props);
+    const section = screen.getByRole('button', { name: 'ACP chats 153' });
+    expect(section).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Chat 10')).toBeNull();
+    expect(screen.getByText('Chat 0')).toBeVisible();
+    fireEvent.click(section);
+    expect(screen.getByText('Chat 10')).toBeVisible();
+    expect(screen.getByText('Chat 11')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: /SPOKE Explorer · SPOKEtest/ }));
+    first.unmount();
+
+    renderRecentChats(props);
+    expect(screen.getByRole('button', { name: 'ACP chats 153' })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.queryByText('Chat 10')).toBeNull();
+    expect(screen.getByText('Chat 11')).toBeVisible();
+    expect(screen.getByText('Chat 0')).toBeVisible();
+  });
+
+  it('opens a collapsed project for the active chat rename shortcut and preserves privacy', async () => {
+    renderRecentChats({
+      activeSessionId: 'session-10',
+      acpSessions: [{ ...acpSessions[0], privacy_tier: 'private', name: 'app:review' }],
+    });
+    fireEvent.keyDown(window, { code: 'KeyR', altKey: true, metaKey: true, ctrlKey: true });
+    const editor = await screen.findByRole('textbox');
+    expect(editor).toHaveValue('app:review');
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(screen.getByText('app:review')).toBeVisible();
+    expect(screen.getByTestId('recent-chat-glyph-session-10')).toHaveAttribute(
+      'data-privacy',
+      'private'
+    );
+  });
+
+  it('keeps focus on the first new row when the last ACP page removes Show more', () => {
+    const page = (count: number) => (
+      <SidebarProvider>
+        <RecentChats
+          sessions={[makeSession(1)]}
+          acpSessions={acpSessions.slice(0, count)}
+          acpTotal={2}
+          acpHasMore={count < 2}
+          onLoadMoreAcp={vi.fn()}
+          runningSessionIds={new Set()}
+          hasMore={false}
+          isLoadingMore={false}
+          onLoadMore={vi.fn()}
+          onOpen={vi.fn()}
+          onViewAll={vi.fn()}
+          view={DEFAULT_SIDEBAR_CHAT_VIEW}
+          onViewChange={vi.fn()}
+        />
+      </SidebarProvider>
+    );
+    const { rerender } = render(page(1));
+    fireEvent.click(screen.getByRole('button', { name: 'ACP chats 2' }));
+    const more = screen.getByRole('button', { name: 'Show more ACP chats' });
+    act(() => more.focus());
+    fireEvent.click(more);
+    rerender(page(2));
+    expect(screen.getByTestId('recent-chat-session-11')).toHaveFocus();
+    expect(screen.queryByText('Show more ACP chats')).toBeNull();
+  });
+
+  it('includes ACP groups and rows in keyboard navigation and pages them independently', () => {
+    const onOpen = vi.fn();
+    const onLoadMore = vi.fn();
+    const onLoadMoreAcp = vi.fn();
+    renderRecentChats({
+      sessions: [],
+      acpSessions,
+      acpTotal: 10,
+      acpHasMore: true,
+      onLoadMoreAcp,
+      onLoadMore,
+      onOpen,
+    });
+    expect(screen.queryByText(sidebarCopy.chats.empty)).toBeNull();
+    const section = screen.getByRole('button', { name: 'ACP chats 10' });
+    fireEvent.click(section);
+    fireEvent.keyDown(section, { key: 'ArrowDown' });
+    const project = screen.getByRole('button', { name: /SPOKE Explorer · SPOKEtest/ });
+    expect(project).toHaveFocus();
+    expect(project).toHaveAccessibleName(/1 loaded$/);
+    expect(within(project).queryByText('1')).toBeNull();
+    fireEvent.keyDown(project, { key: 'ArrowDown' });
+    const row = screen.getByTestId('recent-chat-session-10');
+    expect(row).toHaveFocus();
+    fireEvent.click(row);
+    expect(onOpen).toHaveBeenCalledWith('session-10', 'Chat 10', false);
+    fireEvent.click(screen.getByRole('button', { name: 'Show more ACP chats' }));
+    expect(onLoadMoreAcp).toHaveBeenCalledOnce();
+    expect(onLoadMore).not.toHaveBeenCalled();
   });
 });
