@@ -22,9 +22,10 @@ import { textSelectedInside } from '../components/QuotedTextSelection';
 import { toastError } from '../toasts';
 
 type Details = Record<string, unknown>;
+type DetailSource = Details | (() => Details);
 type ItemMenu = (event: MouseEvent, text: string, selection?: Details) => void;
 interface ViewContext {
-  register: (details: Details) => () => void;
+  register: (details: DetailSource) => () => void;
   read: () => Details;
   item: ItemMenu;
 }
@@ -35,7 +36,7 @@ const empty = () => ({});
 
 // Inspecting a chart stays local. Read the small set of visible values only
 // on a deliberate action; pointer movement never sends data or updates a chat.
-export function useViewDetails(details: Details) {
+export function useViewDetails(details: DetailSource) {
   const context = useContext(Context);
   useLayoutEffect(() => context?.register(details), [context, details]);
 }
@@ -100,7 +101,7 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
   const current = useRef<Item | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const context = useMemo<ViewContext>(() => {
-    const details = new Map<symbol, Details>();
+    const details = new Map<symbol, DetailSource>();
     return {
       register(value) {
         const key = Symbol();
@@ -109,7 +110,12 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
           details.delete(key);
         };
       },
-      read: () => Object.fromEntries(Array.from(details.values()).flatMap(Object.entries)),
+      read: () =>
+        Object.fromEntries(
+          Array.from(details.values()).flatMap((entry) =>
+            Object.entries(typeof entry === 'function' ? entry() : entry)
+          )
+        ),
       item(event, text, selection) {
         // A descendant knows the exact point under the pointer. Associate it
         // with this event only, before it reaches the enclosing Radix trigger.

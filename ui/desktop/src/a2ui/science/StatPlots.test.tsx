@@ -107,6 +107,13 @@ describe('Statistical plots', () => {
       expect.objectContaining({ Feature: points[1].label, Chromosome: points[1].chromosome }),
       expect.objectContaining({ 'Sorted by': 'Chromosome (descending)' })
     );
+
+    fireEvent.click(screen.getByText('View figure data (2)'));
+    fireEvent.contextMenu(document.querySelector('.br-stat-note')!);
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+    expect(onAsk).toHaveBeenCalledTimes(2);
+    expect(onAsk.mock.calls[1][2]).not.toHaveProperty('Sorted by');
+    expect(onAsk.mock.calls[1][2]).not.toHaveProperty('Figure data');
   });
 
   it('uses the actual long-pressed location even when a different series is selected', async () => {

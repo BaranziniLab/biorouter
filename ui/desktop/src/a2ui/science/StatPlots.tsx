@@ -537,7 +537,7 @@ function FigureData({
   pick: (index: number) => void;
 }) {
   const itemMenu = useItemMenu();
-  const [open, setOpen] = useState(false);
+  const disclosure = useRef<HTMLDetailsElement>(null);
   const [sort, setSort] = useState<Sort>();
   const [start, setStart] = useState(0);
   const [filter, setFilter] = useState('');
@@ -555,8 +555,10 @@ function FigureData({
   const range = indices.length
     ? `${offset + 1}–${offset + page.length} of ${indices.length}`
     : 'No matches';
-  useViewDetails(
-    open
+  // The browser queues toggle events. Read the live disclosure state when
+  // the user asks, including in the same task as opening or closing the table.
+  useViewDetails(() =>
+    disclosure.current?.open
       ? {
           'Figure data': range,
           ...(filter.trim() && { 'Filtered by': 'Label' }),
@@ -565,7 +567,7 @@ function FigureData({
       : {}
   );
   return (
-    <details className="br-stat-data" onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="br-stat-data" ref={disclosure}>
       <summary>View figure data ({plot.points.length})</summary>
       <div className="br-stat-tools">
         <input
