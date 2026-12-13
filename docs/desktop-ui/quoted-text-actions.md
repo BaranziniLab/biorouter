@@ -7,9 +7,11 @@
 > **Audience:** Anyone working on the composer, the preview panel or the quote
 > wire format.
 
-Select text in an agent response, then right-click and choose **Ask about it** or **Quote it**. Both actions attach a removable, source-labelled quotation to that conversation’s composer and focus the question field. Neither sends a message. Existing draft text, attachments, resource references and queued messages stay intact.
+Select text in a reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
 
-Word, Markdown, plain text, source-code and rendered HTML previews support the same flow. The quote button beside the preview capture controls attaches the current selection. HTML selections cross the existing sandbox through a bounded data-only message; attaching still requires an action in the host UI. Canvas-only PDFs and live external browser views do not currently expose text selection to this control.
+You can also ask from a [plot or table](../extensions/built-in/auto-visualiser.md). Right-click a cell, point or caption, or press and hold it with a touch screen or pen. Choose **Ask about it** to review the selected value and relevant details such as the current sort order or zoom. Changing the view alone stays local. Edit the question, then choose **Add to draft** or **Send**. If a reply is still streaming, the composer can queue the question. If the composer already contains work or needs your attention, review the draft there before sending. Read-only copies offer **Copy** alone.
+
+Word, Markdown, plain text, source-code and rendered HTML previews support the same flow. Use **Ask about it** in the preview controls to attach the selection, even before the first message in that tab. HTML selections cross the existing sandbox through a bounded data-only message; attaching still requires an action in the host UI. Canvas-only PDFs and live external browser views do not currently expose text selection to this control.
 
 Quotes preserve the original selected text and source locator/revision when available. The composer accepts at most 16,000 UTF-16 code units per quotation and explains oversized selections instead of truncating them. Quotes remain editable as removable chips after tab-switch draft restoration and queue editing. Existing-chat drafts are owned by both tab and session, retained in renderer memory while that tab remains open, and discarded on close or reload; no unsent text is newly persisted to disk. In split layouts, the originating chat group determines the composer; ambiguous destinations fail visibly.
 
