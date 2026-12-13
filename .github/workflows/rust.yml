@@ -797,6 +797,14 @@ jobs:
             test -x "target/debug/$bin" || { echo "::error::target/debug/$bin was not built"; exit 1; }
           done
 
+      - name: ACP Explorer and Jupyter stdio compatibility
+        if: ${{ !cancelled() && (matrix.shard == 3 || github.event_name != 'pull_request') }}
+        timeout-minutes: 4
+        run: |
+          sudo unshare --net -- sh -c \
+            'ip link set lo up && exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"' sh \
+            python3 -I scripts/check-acp-compat.py target/debug/biorouter
+
       - name: Install the interface's dependencies
         if: ${{ !cancelled() && (matrix.shard == 3 || github.event_name != 'pull_request') }}
         working-directory: ui/desktop

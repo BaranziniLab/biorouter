@@ -141,6 +141,7 @@ pub(crate) use tool_execution::ToolCallResult;
 // to, so the model and the loop detectors can tell a retryable blip from a hard
 // failure.
 pub mod tool_errors;
+pub mod tool_progress;
 pub mod turn_abort;
 pub mod turn_guard;
 pub mod turn_stop_record;

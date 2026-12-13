@@ -124,7 +124,11 @@ async function openHistory() {
   );
   await screen.findByText('Cohort review');
   await waitFor(() => expect(contentLayer().className).toContain('opacity-100'));
-  expect(queryOf(0)).toEqual({ include_subagents: false, limit: SESSION_LIST_HEAD_SIZE });
+  expect(queryOf(0)).toEqual({
+    include_subagents: false,
+    origin: 'regular',
+    limit: SESSION_LIST_HEAD_SIZE,
+  });
 }
 
 beforeEach(() => {

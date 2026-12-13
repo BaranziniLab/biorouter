@@ -416,6 +416,74 @@ pub async fn create_with_named_model(
     create(provider_name, config).await
 }
 
+fn switch_without_api_key(provider: &dyn Provider) -> bool {
+    let binding = provider.restore_binding();
+    let inner = match &binding {
+        ProviderRestoreBinding::Profile { provider, .. } => provider.as_ref(),
+        other => other,
+    };
+    // Coding agents own their sign-in. Their restore binding pins the executable
+    // and any named account. A local Llama Server has no API credential.
+    match inner {
+        ProviderRestoreBinding::ClaudeCode { .. } | ProviderRestoreBinding::Codex { .. } => true,
+        ProviderRestoreBinding::Registry { provider_name, .. } => {
+            provider_name == "llamacpp" && provider.tier().is_private()
+        }
+        _ => false,
+    }
+}
+
+pub fn supports_session_model_change(provider: &dyn Provider) -> bool {
+    provider.as_lead_worker().is_none()
+        && ((provider.session_account().is_some() && destination_digest(provider).is_some())
+            || switch_without_api_key(provider))
+}
+
+/// Reuse a trusted provider's account, route, and call settings for a model
+/// selected from its catalogue. The caller must still bind through Agent::update_provider.
+pub async fn create_with_session_model(
+    current: &dyn Provider,
+    model_name: &str,
+) -> Result<Arc<dyn Provider>> {
+    anyhow::ensure!(
+        supports_session_model_change(current),
+        "Provider does not support changing this session's model"
+    );
+    let mut binding = current.restore_binding();
+    anyhow::ensure!(
+        binding.provider_name() == current.get_name(),
+        "Provider binding changed"
+    );
+    // As in ModelConfig::use_fast_model, the new model supplies its own
+    // context window and any predefined request parameters.
+    let next = ModelConfig::new(model_name)?;
+    ensure_no_restore_marker(&next)?;
+    let model = binding.model_mut();
+    model.model_name = next.model_name;
+    model.context_limit = next.context_limit;
+    if next.request_params.is_some() {
+        model.request_params = next.request_params;
+    }
+
+    let candidate = create_provider_from_binding(binding, get_registry().await).await?;
+    let same_account = match (current.session_account(), candidate.session_account()) {
+        (Some(bound), Some(next)) => bound.matches(&next),
+        (None, None) => {
+            switch_without_api_key(current) && switch_without_api_key(candidate.as_ref())
+        }
+        _ => false,
+    };
+    anyhow::ensure!(
+        same_account
+            && candidate.get_active_model_name() == model_name
+            && candidate.get_name() == current.get_name()
+            && destination_digest(candidate.as_ref()) == destination_digest(current)
+            && (!current.tier().is_private() || candidate.tier().is_private()),
+        "Session model change would alter the provider binding"
+    );
+    Ok(candidate)
+}
+
 async fn create_lead_worker_from_persisted(
     persisted: PersistedProviderConfig,
     registry: &RwLock<ProviderRegistry>,
@@ -1217,6 +1285,176 @@ pub(crate) mod tests {
             );
             assert_eq!(restored.get_settings(), (4, 3, 2));
         }
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_uses_the_bound_route_and_retains_call_settings() {
+        use crate::providers::provider_binding::{SecretFreeEndpoint, VersaAzureCredentialSource};
+        use crate::providers::versa_azure::VERSA_AZURE_DEPLOYMENTS;
+
+        let (initial, route) = VERSA_AZURE_DEPLOYMENTS[0];
+        let (next, next_route) = VERSA_AZURE_DEPLOYMENTS[1];
+        let endpoint = "https://fixture.invalid/locked";
+        crate::config::with_config_overrides(
+            std::collections::HashMap::from([
+                ("VERSA_AZURE_API_KEY".into(), "test-key".into()),
+                (
+                    "VERSA_AZURE_ENDPOINT".into(),
+                    "https://changed.invalid".into(),
+                ),
+            ]),
+            async {
+                let original = VersaAzureProvider::from_resolved(
+                    restore_test_model(initial)
+                        .with_temperature(Some(0.4))
+                        .with_max_tokens(Some(1024))
+                        .with_fast("fast-fixture".into()),
+                    SecretFreeEndpoint::new(endpoint.into()).unwrap(),
+                    route.into(),
+                    "2025-01-01-preview".into(),
+                    VersaAzureCredentialSource::ApiKey,
+                )
+                .unwrap();
+                let changed = crate::config::with_config_overrides(
+                    std::collections::HashMap::from([(
+                        "VERSA_AZURE_API_KEY".into(),
+                        "replacement-key".into(),
+                    )]),
+                    create_with_session_model(&original, next),
+                )
+                .await;
+                assert!(changed.is_err());
+                let switched = create_with_session_model(&original, next).await.unwrap();
+                let ProviderRestoreBinding::VersaAzure {
+                    model,
+                    endpoint: resolved,
+                    deployment,
+                    ..
+                } = switched.restore_binding()
+                else {
+                    panic!("lost exact route")
+                };
+                assert_eq!(resolved.as_str(), endpoint);
+                assert_eq!(deployment, next_route);
+                assert_eq!(model.model_name, next);
+                assert_eq!(model.temperature, Some(0.4));
+                assert_eq!(model.max_tokens, Some(1024));
+                assert_eq!(model.fast_model.as_deref(), Some("fast-fixture"));
+                assert_eq!(original.get_active_model_name(), initial);
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_allows_the_same_local_ollama_route_only() {
+        crate::config::with_config_overrides(
+            std::collections::HashMap::from([("OLLAMA_HOST".into(), "http://127.0.0.1:1".into())]),
+            async {
+                let original = create_with_named_model("ollama", "fixture-a")
+                    .await
+                    .unwrap();
+                let same = create_with_session_model(original.as_ref(), "fixture-b")
+                    .await
+                    .unwrap();
+                assert_eq!(same.get_active_model_name(), "fixture-b");
+                assert!(
+                    create_with_session_model(original.as_ref(), "gpt-oss:120b-cloud")
+                        .await
+                        .is_err()
+                );
+            },
+        )
+        .await;
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    async fn session_model_switch_checks_both_versa_bedrock_keys() {
+        use crate::providers::versa_bedrock::VERSA_BEDROCK_KNOWN_MODELS;
+        let config = |id: &str, secret: &str| {
+            std::collections::HashMap::from([
+                ("VERSA_BEDROCK_ACCESS_KEY_ID".into(), id.to_owned()),
+                ("VERSA_BEDROCK_SECRET_ACCESS_KEY".into(), secret.to_owned()),
+                (
+                    "VERSA_BEDROCK_ENDPOINT".into(),
+                    "https://fixture.invalid".into(),
+                ),
+            ])
+        };
+        let initial = VERSA_BEDROCK_KNOWN_MODELS[0];
+        let next = VERSA_BEDROCK_KNOWN_MODELS[1];
+        let original = crate::config::with_config_overrides(
+            config("fixture-id", "fixture-secret"),
+            create_with_named_model("versa_bedrock", initial),
+        )
+        .await
+        .unwrap();
+        for (id, secret) in [("changed", "fixture-secret"), ("fixture-id", "changed")] {
+            let changed = crate::config::with_config_overrides(
+                config(id, secret),
+                create_with_session_model(original.as_ref(), next),
+            )
+            .await;
+            assert!(changed.is_err());
+            assert_eq!(original.get_active_model_name(), initial);
+        }
+        let same = crate::config::with_config_overrides(
+            config("fixture-id", "fixture-secret"),
+            create_with_session_model(original.as_ref(), next),
+        )
+        .await
+        .unwrap();
+        assert_eq!(same.get_active_model_name(), next);
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_refuses_a_different_key_at_the_same_endpoint() {
+        let config = |key: &str| {
+            std::collections::HashMap::from([
+                ("OPENAI_API_KEY".into(), key.to_owned()),
+                ("OPENAI_HOST".into(), "http://127.0.0.1:1".into()),
+            ])
+        };
+        let original = crate::config::with_config_overrides(
+            config("original-fixture"),
+            create_with_named_model("openai", "gpt-4.1"),
+        )
+        .await
+        .unwrap();
+        let switch = || create_with_session_model(original.as_ref(), "gpt-4.1-mini");
+        let changed =
+            crate::config::with_config_overrides(config("replacement-fixture"), switch()).await;
+        assert!(changed.is_err());
+        assert_eq!(original.get_active_model_name(), "gpt-4.1");
+        let same = crate::config::with_config_overrides(config("original-fixture"), switch())
+            .await
+            .unwrap();
+        assert_eq!(same.get_active_model_name(), "gpt-4.1-mini");
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_refuses_a_changed_registry_destination() {
+        use crate::providers::api_client::{ApiClient, AuthMethod};
+
+        let original = OpenAiProvider::new(
+            ApiClient::new(
+                "https://original.invalid".into(),
+                AuthMethod::BearerToken("test-key".into()),
+            )
+            .unwrap(),
+            restore_test_model("gpt-4.1"),
+        );
+        let result = crate::config::with_config_overrides(
+            std::collections::HashMap::from([
+                ("OPENAI_API_KEY".into(), "test-key".into()),
+                ("OPENAI_HOST".into(), "https://changed.invalid".into()),
+            ]),
+            create_with_session_model(&original, "gpt-4.1-mini"),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(original.get_active_model_name(), "gpt-4.1");
     }
 
     #[tokio::test]

@@ -1597,7 +1597,7 @@ impl Agent {
             .with_enable_subagents(enable_subagents)
             .with_prompt_variant(prompt_variant)
             .with_biorouter_mode(biorouter_mode);
-        let mut system_prompt = if crew_scoped {
+        let mut system_prompt = if crew_scoped || self.extension_manager.client_extensions_only() {
             builder.build()
         } else {
             builder.with_hints(working_dir).build()

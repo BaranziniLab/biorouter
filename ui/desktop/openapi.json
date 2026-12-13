@@ -11937,6 +11937,20 @@
         "operationId": "list_sessions",
         "parameters": [
           {
+            "name": "origin",
+            "in": "query",
+            "description": "Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total.",
+            "required": false,
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SessionOrigin"
+                }
+              ],
+              "nullable": true
+            }
+          },
+          {
             "name": "include_subagents",
             "in": "query",
             "description": "Include sub_agent sessions (grouped under parent_session_id); default false",
@@ -12225,6 +12239,20 @@
             "required": false,
             "schema": {
               "type": "string",
+              "nullable": true
+            }
+          },
+          {
+            "name": "origin",
+            "in": "query",
+            "description": "Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total.",
+            "required": false,
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/SessionOrigin"
+                }
+              ],
               "nullable": true
             }
           },
@@ -15592,6 +15620,26 @@
           }
         },
         "additionalProperties": false
+      },
+      "AcpOrigin": {
+        "type": "object",
+        "description": "Display metadata supplied when an ACP client creates a session.",
+        "required": [
+          "client"
+        ],
+        "properties": {
+          "client": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "project_name": {
+            "type": "string",
+            "nullable": true
+          }
+        }
       },
       "ActLifetime": {
         "type": "string",
@@ -31831,6 +31879,14 @@
             "description": "Lifetime totals. New usage writes use the four-bucket billed total;\ndatabases created before billed-bucket accounting may contain legacy\ncontext totals here, so reporting and budgets use `token_events` instead.\nThese counters grow without bound, so SQLite and Rust both use 64-bit.",
             "nullable": true
           },
+          "acp": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AcpOrigin"
+              }
+            ],
+            "nullable": true
+          },
           "branch_point_msg_uid": {
             "type": "string",
             "description": "The durable `msg_uid` of the exact parent message this session was\nbranched at — the divergence point (BR-45). Paired with `diverged_from`\n(parent session), it is the edge label of the branch forest. `None` for\nnormally-created sessions. Anchoring on this stable id instead of a\nwhole-second timestamp is what fixes the same-second over-truncation.",
@@ -32174,6 +32230,13 @@
               "$ref": "#/components/schemas/Session"
             },
             "description": "List of available session information objects"
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible chats across all pages, present for regular and ACP filters.",
+            "nullable": true,
+            "minimum": 0
           }
         }
       },
@@ -32259,6 +32322,14 @@
             "description": "One row per `(model, provider)` group; a `null` `modelId` is the\n\"unknown\" bucket (turns recorded before model attribution, or providers\nthat reported no model)."
           }
         }
+      },
+      "SessionOrigin": {
+        "type": "string",
+        "enum": [
+          "all",
+          "regular",
+          "acp"
+        ]
       },
       "SessionSkillsRequest": {
         "type": "object",
@@ -32368,6 +32439,14 @@
           "message_count"
         ],
         "properties": {
+          "acp": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AcpOrigin"
+              }
+            ],
+            "nullable": true
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -33840,6 +33919,13 @@
             "items": {
               "$ref": "#/components/schemas/SessionSummary"
             }
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Visible chats across all pages, present for regular and ACP filters.",
+            "nullable": true,
+            "minimum": 0
           }
         }
       },

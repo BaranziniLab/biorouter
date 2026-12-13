@@ -76,8 +76,8 @@ pub use factory::builtin_provider_metadata;
 pub(crate) use factory::create_from_persisted;
 pub use factory::{
     create, create_account_candidate, create_from_saved_session, create_with_default_model,
-    create_with_named_model, name_main_account_notice, provider_profile_metadata, providers,
-    refresh_custom_providers,
+    create_with_named_model, create_with_session_model, name_main_account_notice,
+    provider_profile_metadata, providers, refresh_custom_providers, supports_session_model_change,
 };
 pub use retry::{retry_operation, RetryConfig};
 

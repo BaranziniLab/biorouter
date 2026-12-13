@@ -6994,6 +6994,15 @@ impl Agent {
     }
 
     pub fn with_config(config: AgentConfig) -> Self {
+        Self::with_extension_policy(config, false)
+    }
+
+    /// Start with an empty registry that only accepts servers via `add_client_extension`.
+    pub fn with_client_extensions_only(config: AgentConfig) -> Self {
+        Self::with_extension_policy(config, true)
+    }
+
+    fn with_extension_policy(config: AgentConfig, client_extensions_only: bool) -> Self {
         // Create channels with buffer size 32 (adjust if needed)
         let (tool_tx, tool_rx) = mpsc::channel(32);
         let provider = Arc::new(Mutex::new(None));
@@ -7032,7 +7041,12 @@ impl Agent {
         // The store `WorkspaceMutationInspector`'s pre-flight resolves targets
         // in — this agent's own, which is the one its workspace handler reads.
         let inspector_sessions = Arc::clone(&config.session_manager);
-        let extension_manager = Arc::new(ExtensionManager::new(provider.clone(), session_manager));
+        let manager = ExtensionManager::new(provider.clone(), session_manager);
+        let extension_manager = Arc::new(if client_extensions_only {
+            manager.with_client_extensions_only()
+        } else {
+            manager
+        });
         let mode = config.biorouter_mode.get();
         extension_manager.computer_use.set_mode(mode);
         extension_manager.browser_use.set_mode(mode);
@@ -8672,6 +8686,9 @@ impl Agent {
         session_id: &str,
         messages: &[Message],
     ) -> Option<String> {
+        if self.extension_manager.client_extensions_only() {
+            return None;
+        }
         let latest_user_text = messages
             .iter()
             .rev()
@@ -10941,7 +10958,7 @@ impl Agent {
         tools: &[Tool],
     ) -> Vec<CodingAgentBridgeExtensionTarget> {
         self.extension_manager
-            .get_extension_configs()
+            .bridge_extension_configs()
             .await
             .into_iter()
             .filter(|config| {
@@ -10955,7 +10972,7 @@ impl Agent {
                 !shipped && !matches!(config, ExtensionConfig::Frontend { .. })
             })
             .filter_map(|config| {
-                let key = config.key();
+                let key = super::extension_manager::normalize(&config.key());
                 let prefix = format!("{key}__");
                 let granted_tools = tools
                     .iter()
@@ -11170,7 +11187,8 @@ impl Agent {
             return None;
         }
 
-        let background_incarnation = if crate::workspace_services::get().is_some() {
+        let client_only = self.extension_manager.client_extensions_only();
+        let background_incarnation = if !client_only && crate::workspace_services::get().is_some() {
             self.config
                 .session_manager
                 .session_incarnation(session_id)
@@ -11237,7 +11255,8 @@ impl Agent {
         // it. Push it as a candidate on the same condition the main roster uses,
         // and let `prepare_coding_agent_bridge_tools` make the final call —
         // ONE decision, in one place, rather than two that can disagree.
-        let bug_report_available = crate::pending_user_action::user_proof_available();
+        let bug_report_available =
+            !client_only && crate::pending_user_action::user_proof_available();
         if bug_report_available {
             bridge_candidates.push(platform_tools::report_bug_tool());
         }
@@ -11439,6 +11458,20 @@ impl Agent {
         cancellation_token: Option<CancellationToken>,
         session: &Session,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
+        if !self
+            .extension_manager
+            .client_tool_allowed(&tool_call.name)
+            .await
+        {
+            return (
+                request_id,
+                Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Tool unavailable in client-only mode",
+                    None,
+                )),
+            );
+        }
         match self.take_background_option(&mut tool_call, session).await {
             Ok(false) => {
                 return self
@@ -11608,13 +11641,15 @@ impl Agent {
             }
         }
         let tool_name = tool_call.name.to_string();
-        let (request_id, result) = Box::pin(self.dispatch_tool_call_after_sidecar(
-            tool_call,
-            request_id,
-            cancellation_token,
-            session,
-            capability,
-        ))
+        let (request_id, result) = boxed_off_frame(|| {
+            self.dispatch_tool_call_after_sidecar(
+                tool_call,
+                request_id,
+                cancellation_token,
+                session,
+                capability,
+            )
+        })
         .await;
         let Some(sidecar) = sidecar else {
             return (request_id, result);
@@ -11736,6 +11771,12 @@ impl Agent {
             );
         }
 
+        // Platform handlers run inline, before the deferred MCP execution path below.
+        if platform_tools::is_platform_tool_name(&tool_call.name)
+            && tool_call.name != PLATFORM_REPORT_BUG_TOOL_NAME
+        {
+            super::tool_progress::started(&session.id, &request_id);
+        }
         if tool_call.name == PLATFORM_MANAGE_SCHEDULE_TOOL_NAME {
             let arguments = tool_call
                 .arguments
@@ -11878,6 +11919,7 @@ impl Agent {
                 .arguments
                 .map(Value::Object)
                 .unwrap_or(Value::Object(serde_json::Map::new()));
+            super::tool_progress::started(&session.id, &request_id);
             let result = crate::agents::bug_report::handle_report_bug(
                 arguments,
                 session,
@@ -11896,6 +11938,7 @@ impl Agent {
 
         if tool_call.name == FINAL_OUTPUT_TOOL_NAME {
             return if let Some(final_output_tool) = self.final_output_tool.lock().await.as_mut() {
+                super::tool_progress::started(&session.id, &request_id);
                 let result = final_output_tool.execute_tool_call(tool_call.clone()).await;
                 (request_id, Ok(result))
             } else {
@@ -11911,6 +11954,7 @@ impl Agent {
         }
 
         debug!("WAITING_TOOL_START: {}", tool_call.name);
+        let mut admitted = true;
         let result: ToolCallResult = if is_spawn_tool_call(tool_call.name.as_ref()) {
             // Same gate `subagents_enabled` applies when advertising. The
             // extension advertises the tool; this is what stops a model that
@@ -12010,6 +12054,7 @@ impl Agent {
                 cancellation_token,
             )
         } else if self.is_frontend_tool(&tool_call.name).await {
+            admitted = false;
             // For frontend tools, return an error indicating we need frontend execution
             ToolCallResult::from(Err(ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
@@ -12039,16 +12084,17 @@ impl Agent {
             };
 
             // Clone the result to ensure no references to extension_manager are returned
-            let result = self
-                .extension_manager
-                .dispatch_tool_call(
+            let result = boxed_off_frame(|| {
+                self.extension_manager.dispatch_tool_call(
                     &session.id,
                     tool_call.clone(),
                     cap,
                     cancellation_token.unwrap_or_default(),
                 )
-                .await;
+            })
+            .await;
             result.unwrap_or_else(|e| {
+                admitted = false;
                 // Try to downcast to ErrorData to avoid double wrapping
                 let error_data = e.downcast::<ErrorData>().unwrap_or_else(|e| {
                     ErrorData::new(ErrorCode::INTERNAL_ERROR, e.to_string(), None)
@@ -12178,6 +12224,12 @@ impl Agent {
                     // is execution only and excludes time parked on the
                     // concurrency semaphore.
                     let exec_started = std::time::Instant::now();
+                    if admitted {
+                        super::tool_progress::started(
+                            &large_response_ctx.session_id,
+                            &exec_request_id,
+                        );
+                    }
                     debug!(
                         name = %exec_tool_name,
                         id = %exec_request_id,
@@ -12197,7 +12249,11 @@ impl Agent {
                                 gate.hold_dispatch_permit(_dispatch_guard.as_ref().map(
                                     super::tool_dispatch_limits::ToolDispatchGuard::parking_handle,
                                 ));
-                                super::script_call_gate::judging_script_calls(gate, inner).await
+                                super::tool_progress::within_script(
+                                    &exec_request_id,
+                                    super::script_call_gate::judging_script_calls(gate, inner),
+                                )
+                                .await
                             }
                             // A repeated status check of a running job is held
                             // inside the body (`tool_monitor::poll_pacing`), and
@@ -12339,6 +12395,9 @@ impl Agent {
             .set_working_dir(session.working_dir.clone())
             .await;
 
+        if self.extension_manager.client_extensions_only() {
+            return Vec::new();
+        }
         let session_extensions =
             EnabledExtensionsState::from_extension_data(&session.extension_data);
         let enabled_configs = match session_extensions {
@@ -12438,6 +12497,11 @@ impl Agent {
         results
     }
 
+    /// Register a connection-scoped client MCP server without saving its launch configuration.
+    pub async fn add_client_extension(&self, extension: ExtensionConfig) -> ExtensionResult<()> {
+        self.extension_manager.add_client_extension(extension).await
+    }
+
     /// Load an extension the user asked for.
     ///
     /// BR-71 decision 21: an explicit enable of a name the agent auto-injected
@@ -12447,6 +12511,11 @@ impl Agent {
     /// through this method, so a rule implemented at this level would simply
     /// not be on that path.
     pub async fn add_extension(&self, extension: ExtensionConfig) -> ExtensionResult<()> {
+        if self.extension_manager.client_extensions_only() {
+            return Err(crate::agents::extension::ExtensionError::ConfigError(
+                "Only client MCP servers are allowed".into(),
+            ));
+        }
         // J-P03: before the Frontend arm, which never reaches the (sealed)
         // extension manager.
         if self.spawn_tool_clamp().is_some() {
@@ -12555,7 +12624,9 @@ impl Agent {
     pub async fn subagents_enabled(&self, session_id: &str) -> bool {
         // An app that delegates through `consult(agent: …)` must not ALSO be
         // offered the generic `subagent` tool — see `subagent_tool_enabled`.
-        if !self.subagent_tool_enabled.load(Ordering::Relaxed) {
+        if self.extension_manager.client_extensions_only()
+            || !self.subagent_tool_enabled.load(Ordering::Relaxed)
+        {
             return false;
         }
         if self.config.biorouter_mode.get() != BioRouterMode::Auto {
@@ -12917,12 +12988,7 @@ impl Agent {
         .await
     }
 
-    async fn list_tools_for(
-        &self,
-        session_id: &str,
-        extension_name: Option<String>,
-        audience: ToolAudience,
-    ) -> Vec<Tool> {
+    async fn sync_spawn_extension(&self, session_id: &str) -> bool {
         // BR-71 decision 21: the workspace extension is the ONE spawn
         // implementation, so a session that may delegate must have it LOADED
         // before the tool list is read. When the user enabled `workspace`
@@ -12932,7 +12998,7 @@ impl Agent {
         // steering or reconfiguration powers.
         //
         // This MUST run before `get_prefixed_tools`: that call is the only read
-        // of the extension manager in this function, and `ensure_spawn_extension`
+        // of the extension manager in the caller, and `ensure_spawn_extension`
         // only *loads* the extension — it does not re-run the read. Injecting
         // after it would produce a tool list with no spawn tool on that turn,
         // i.e. "the first turn of every session cannot delegate", and for a
@@ -12947,7 +13013,16 @@ impl Agent {
         } else {
             self.revoke_spawn_extension().await;
         }
+        subagents_enabled
+    }
 
+    async fn list_tools_for(
+        &self,
+        session_id: &str,
+        extension_name: Option<String>,
+        audience: ToolAudience,
+    ) -> Vec<Tool> {
+        let subagents_enabled = self.sync_spawn_extension(session_id).await;
         let mut prefixed_tools = match audience {
             ToolAudience::Model => {
                 self.model_facing_tools(session_id, extension_name.as_deref())
@@ -13025,13 +13100,15 @@ impl Agent {
         // assembly itself lives in `platform_tools` so every other reader of
         // the same four tools gets the same answer instead of a hand-copied
         // list that drifts.
-        prefixed_tools.extend(
-            self.platform_tool_gates()
-                .await
-                .tools(extension_name.as_deref()),
-        );
+        if !self.extension_manager.client_extensions_only() {
+            prefixed_tools.extend(
+                self.platform_tool_gates()
+                    .await
+                    .tools(extension_name.as_deref()),
+            );
+        }
 
-        if extension_name.is_none() {
+        if extension_name.is_none() && !self.extension_manager.client_extensions_only() {
             if let Some(final_output_tool) = self.final_output_tool.lock().await.as_ref() {
                 prefixed_tools.push(final_output_tool.tool());
             }
@@ -17458,17 +17535,21 @@ impl Agent {
                                     ) = {
                                         let live = self.extension_manager.get_extension_configs().await;
                                         let identities = crate::config::extension_renames::approval_identities(&session, &live);
-                                        let gate = crate::config::extension_renames::APPROVAL_IDENTITIES.scope(identities, self.inspect_and_gate_tool_requests(
-                                            &mut remaining_requests,
-                                            admission_denials,
-                                            &conversation,
-                                            biorouter_mode,
-                                            &session,
-                                            &request_to_response_map,
-                                            cancel_token.clone(),
-                                            &turn_guard,
-                                        ));
-                                        futures::pin_mut!(gate);
+                                        let mut gate = boxed_off_frame(|| {
+                                            crate::config::extension_renames::APPROVAL_IDENTITIES.scope(
+                                                identities,
+                                                self.inspect_and_gate_tool_requests(
+                                                    &mut remaining_requests,
+                                                    admission_denials,
+                                                    &conversation,
+                                                    biorouter_mode,
+                                                    &session,
+                                                    &request_to_response_map,
+                                                    cancel_token.clone(),
+                                                    &turn_guard,
+                                                ),
+                                            )
+                                        });
                                         self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Gating);
                                         loop {
                                             match next_gate_wake(&mut gate, &session_config.id, Some(self))

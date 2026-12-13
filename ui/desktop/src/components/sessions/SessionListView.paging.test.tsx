@@ -114,3 +114,67 @@ describe('SessionListView paging', () => {
     expect(screen.queryByText(LOADING_MORE_CHATS)).not.toBeInTheDocument();
   });
 });
+
+describe('ACP chats in History', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    const acp = chats(25).map((chat, index) => ({
+      ...chat,
+      name: `Graph ${index}`,
+      acp: { client: 'Explorer', project_name: index === 0 ? 'Dev' : 'Test' },
+    }));
+    const regular = chats(50).slice(25);
+    regular[0].name = 'ACP Session';
+    mocks.listSessions.mockImplementation(async ({ query }) => {
+      const sessions =
+        query?.origin === 'regular'
+          ? regular
+          : query?.origin === 'acp'
+            ? acp
+            : [...acp, ...regular];
+      return { data: { sessions, total: sessions.length } };
+    });
+  });
+
+  const history = () =>
+    render(
+      <MemoryRouter>
+        <SessionListView onSelectSession={vi.fn()} />
+      </MemoryRouter>
+    );
+
+  it('keeps both pages independent and remembers the section and project choices', async () => {
+    const { unmount } = history();
+    const section = await screen.findByRole('button', { name: /ACP chats 25/, expanded: false });
+    expect(screen.getByText('ACP Session')).toBeInTheDocument();
+    expect(renderedRows()).toBe(FIRST_PAGE);
+    fireEvent.click(section);
+    expect(screen.getByText('Graph 0')).toBeInTheDocument();
+    expect(screen.queryByText('Graph 24')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Show more ACP chats/ }));
+    expect(screen.getByText('Graph 24')).toBeInTheDocument();
+    expect(renderedRows()).toBe(25 + FIRST_PAGE);
+    fireEvent.click(screen.getByRole('button', { name: /Explorer · Test/ }));
+    unmount();
+    history();
+    await screen.findByRole('button', { name: /Explorer · Test/, expanded: false });
+    expect(screen.getByText('Graph 0')).toBeInTheDocument();
+    expect(screen.queryByText('Graph 1')).not.toBeInTheDocument();
+  });
+
+  it('reveals matching projects and off-page titles, restoring the fold after search', async () => {
+    history();
+    await screen.findByText('ACP Session');
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'DEV' } });
+    await screen.findByText('Graph 0');
+    expect(renderedRows()).toBe(1);
+    fireEvent.change(search, { target: { value: 'Graph 24' } });
+    await screen.findByText('Graph 24');
+    expect(renderedRows()).toBe(1);
+    fireEvent.change(search, { target: { value: '' } });
+    await screen.findByRole('button', { name: /ACP chats 25/, expanded: false });
+    await screen.findByText('ACP Session');
+    expect(renderedRows()).toBe(FIRST_PAGE);
+  });
+});

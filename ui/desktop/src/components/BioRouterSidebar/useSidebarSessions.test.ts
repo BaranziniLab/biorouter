@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '../../api';
 import useSidebarSessions, {
   appendSessionPage,
+  useAcpSidebarSessions,
   SIDEBAR_SESSION_LOAD_ALL_CAP,
   SIDEBAR_SESSION_PAGE_SIZE,
 } from './useSidebarSessions';
@@ -55,6 +56,85 @@ describe('appendSessionPage', () => {
 });
 
 describe('useSidebarSessions', () => {
+  it('pages ACP independently and keeps the filtered total across a refresh', async () => {
+    const regular = Array.from({ length: 10 }, (_, i) => makeSummary(i + 1));
+    const explorer = (i: number) => ({ ...makeSummary(i), acp: { client: 'Explorer' } });
+    mocks.listSidebarSessions.mockImplementation(async ({ query }) => {
+      if (query.origin === 'regular') {
+        return { data: { sessions: regular, total: 11, has_more: true, next_cursor: 'regular-2' } };
+      }
+      return {
+        data: {
+          sessions: [explorer(query.cursor ? 22 : 21)],
+          total: 201,
+          has_more: true,
+          next_cursor: query.cursor ? 'acp-3' : 'acp-2',
+        },
+      };
+    });
+    const { result } = renderHook(() => ({
+      regular: useSidebarSessions(),
+      acp: useAcpSidebarSessions(),
+    }));
+    await waitFor(() => expect(result.current.acp.total).toBe(201));
+    expect(result.current.regular.sessions).toEqual(regular);
+    act(() => result.current.acp.loadMore());
+    await waitFor(() => expect(result.current.acp.sessions).toEqual([explorer(21), explorer(22)]));
+    expect(mocks.listSidebarSessions).toHaveBeenLastCalledWith({
+      query: { origin: 'acp', limit: 10, cursor: 'acp-2' },
+      headers: { 'X-User-Action': 'test-proof' },
+      throwOnError: true,
+    });
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(mocks.listSidebarSessions).toHaveBeenCalledTimes(5));
+    expect(result.current.acp.total).toBe(201);
+    expect(result.current.regular.sessions).toEqual(regular);
+    act(() => result.current.regular.loadMore());
+    await waitFor(() =>
+      expect(mocks.listSidebarSessions).toHaveBeenLastCalledWith(
+        expect.objectContaining({ query: { origin: 'regular', limit: 10, cursor: 'regular-2' } })
+      )
+    );
+  });
+
+  it('fills the gap when a burst of ACP activity overtakes the previous cursor', async () => {
+    const explorer = (i: number) => ({ ...makeSummary(i), acp: { client: 'Explorer' } });
+    const page = (from: number, count: number, total: number, next_cursor?: string) => ({
+      data: {
+        sessions: Array.from({ length: count }, (_, i) => explorer(from + i)),
+        total,
+        next_cursor,
+        has_more: Boolean(next_cursor),
+      },
+    });
+    mocks.listSidebarSessions
+      .mockResolvedValueOnce(page(11, 10, 11, 'old'))
+      .mockResolvedValueOnce(page(0, 10, 22, 'gap'))
+      .mockResolvedValueOnce(page(10, 10, 22, 'tail'))
+      .mockResolvedValueOnce(page(20, 2, 22));
+    const { result } = renderHook(() => useAcpSidebarSessions());
+    await waitFor(() => expect(result.current.total).toBe(11));
+    act(() => window.dispatchEvent(new Event('focus')));
+    await waitFor(() => expect(result.current.total).toBe(22));
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.sessions).toContainEqual(explorer(10)));
+    expect(mocks.listSidebarSessions.mock.calls[2][0].query.cursor).toBe('gap');
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(result.current.sessions).toHaveLength(22));
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  it('does not duplicate rows from a daemon that ignores the ACP filter', async () => {
+    mocks.listSidebarSessions.mockResolvedValueOnce({
+      data: { sessions: [makeSummary(1)], has_more: true, next_cursor: 'mixed' },
+    });
+    const { result } = renderHook(() => useAcpSidebarSessions());
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.sessions).toEqual([]);
+    expect(result.current.total).toBe(0);
+    expect(result.current.hasMore).toBe(false);
+  });
+
   it('loads lightweight session summaries one page at a time', async () => {
     const firstPage = Array.from({ length: SIDEBAR_SESSION_PAGE_SIZE }, (_, index) =>
       makeSummary(index)
@@ -73,7 +153,7 @@ describe('useSidebarSessions', () => {
     await waitFor(() => expect(result.current.sessions).toHaveLength(10));
     expect(result.current.hasMore).toBe(true);
     expect(mocks.listSidebarSessions).toHaveBeenNthCalledWith(1, {
-      query: { limit: 10 },
+      query: { origin: 'regular', limit: 10 },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });
@@ -83,7 +163,7 @@ describe('useSidebarSessions', () => {
     await waitFor(() => expect(result.current.sessions).toHaveLength(12));
     expect(result.current.hasMore).toBe(false);
     expect(mocks.listSidebarSessions).toHaveBeenNthCalledWith(2, {
-      query: { limit: 10, cursor: 'cursor-page-2' },
+      query: { origin: 'regular', limit: 10, cursor: 'cursor-page-2' },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });
@@ -128,7 +208,7 @@ describe('useSidebarSessions', () => {
 
     expect(result.current.sessions).toHaveLength(20);
     expect(mocks.listSidebarSessions).toHaveBeenNthCalledWith(3, {
-      query: { limit: 10 },
+      query: { origin: 'regular', limit: 10 },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });
@@ -141,7 +221,7 @@ describe('useSidebarSessions', () => {
     act(() => result.current.loadMore());
     await waitFor(() => expect(mocks.listSidebarSessions).toHaveBeenCalledTimes(4));
     expect(mocks.listSidebarSessions).toHaveBeenNthCalledWith(4, {
-      query: { limit: 10, cursor: 'cursor-page-3' },
+      query: { origin: 'regular', limit: 10, cursor: 'cursor-page-3' },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });
@@ -436,9 +516,13 @@ describe('loadAll pages through every chat', () => {
     await waitFor(() => expect(result.current.sessions).toHaveLength(1_250));
     await waitFor(() => expect(result.current.isLoadingAll).toBe(false));
     expect(mocks.listSidebarSessions.mock.calls.map(([request]) => request)).toEqual([
-      { query: { limit: 50 }, headers: { 'X-User-Action': 'test-proof' }, throwOnError: true },
       {
-        query: { limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 50, cursor: 'c2' },
+        query: { origin: 'regular', limit: 50 },
+        headers: { 'X-User-Action': 'test-proof' },
+        throwOnError: true,
+      },
+      {
+        query: { origin: 'regular', limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 50, cursor: 'c2' },
         headers: { 'X-User-Action': 'test-proof' },
         throwOnError: true,
       },
@@ -467,14 +551,18 @@ describe('loadAll pages through every chat', () => {
     // Each request asks for all the room the cap leaves; the short answer is
     // what makes the loop ask again, from the cursor that answer carried.
     expect(mocks.listSidebarSessions.mock.calls.map(([request]) => request)).toEqual([
-      { query: { limit: 50 }, headers: { 'X-User-Action': 'test-proof' }, throwOnError: true },
       {
-        query: { limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 50, cursor: 'c2' },
+        query: { origin: 'regular', limit: 50 },
         headers: { 'X-User-Action': 'test-proof' },
         throwOnError: true,
       },
       {
-        query: { limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 100, cursor: 'c3' },
+        query: { origin: 'regular', limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 50, cursor: 'c2' },
+        headers: { 'X-User-Action': 'test-proof' },
+        throwOnError: true,
+      },
+      {
+        query: { origin: 'regular', limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 100, cursor: 'c3' },
         headers: { 'X-User-Action': 'test-proof' },
         throwOnError: true,
       },
@@ -521,7 +609,7 @@ describe('loadAll pages through every chat', () => {
     rerender({ loadAll: true });
     await waitFor(() => expect(result.current.sessions).toHaveLength(11));
     expect(mocks.listSidebarSessions).toHaveBeenNthCalledWith(2, {
-      query: { limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 10, cursor: 'c2' },
+      query: { origin: 'regular', limit: SIDEBAR_SESSION_LOAD_ALL_CAP - 10, cursor: 'c2' },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });
@@ -637,7 +725,7 @@ describe('loadAll shows the whole list at once', () => {
     });
     await waitFor(() => expect(mocks.listSidebarSessions).toHaveBeenCalledTimes(3));
     expect(mocks.listSidebarSessions).toHaveBeenLastCalledWith({
-      query: { limit: 50 },
+      query: { origin: 'regular', limit: 50 },
       headers: { 'X-User-Action': 'test-proof' },
       throwOnError: true,
     });

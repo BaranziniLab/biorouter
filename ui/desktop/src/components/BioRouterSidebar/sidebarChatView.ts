@@ -36,9 +36,9 @@ export function isDefaultSidebarChatView(view: SidebarChatView): boolean {
 }
 
 export interface SidebarChatGroup {
-  /** Stable key: a date bucket key, `folder:<path>`, or `all`. */
+  /** Stable key: a date bucket key, folder, ACP section or project, or `all`. */
   key: string;
-  kind: 'date' | 'folder' | 'all';
+  kind: 'date' | 'folder' | 'all' | 'acp' | 'acp-project';
   /** The header text. Empty for the one ungrouped list, which has no header. */
   label: string;
   /** Folder groups: the full path with `~` for home, for the header's tooltip. */

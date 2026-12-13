@@ -1,0 +1,87 @@
+# Biorouter ACP v1 stdio contract
+
+Use [`biorouter acp`](../cli/command-reference.md#acp) to host a Biorouter agent in a trusted local client. Send one UTF-8 JSON-RPC 2.0 message per line on stdin and read replies, requests and notifications from stdout. Keep stderr separate. This contract covers stdio. WebSocket clients have separate restrictions and cannot launch local MCP processes.
+
+## Choose the tool source
+
+- Use `biorouter acp` for an editor or the [Jupyter AI persona](jupyter-ai-persona.md) that should inherit enabled profile extensions.
+- Use `biorouter acp --extensions client-only` when the host determines the tool set, for example a graph explorer. This skips profile extensions even when the host sends an empty list. It still uses the configured model provider and the usual permission checks. Only pass trusted server commands and endpoints. This mode also excludes Biorouter’s Code Execution wrapper and automatic helpers. It does not change features built into the selected model provider.
+
+Give each session the **complete** `mcpServers` list on both `session/new` and `session/load`. Use unique server names within a session, including profile extensions in the default mode. Resolve conflicts before retrying. Different sessions in the same process can reuse a name with different connections. Loading a chat restores history and uses the newly supplied servers. Previous messages and tool results may still describe the old graph. Start a new chat when switching projects.
+
+## Connect and start a chat
+
+Send `initialize` first. Include both name and version in `clientInfo`, or omit that object. The example opts in to automatic title notifications. Omit the `_meta` flag if the client cannot handle `session_info_update`.
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{},"_meta":{"org.biorouter/session-info-update":true},"clientInfo":{"name":"explorer","title":"Example Explorer","version":"1.0.0"}}}
+```
+
+Check the returned `protocolVersion` and `agentCapabilities`. Record `agentInfo.version` for diagnostics. Biorouter accepts `authenticate` but advertises no authentication methods. Configure provider access before launch.
+
+| Capability | Client behavior |
+| --- | --- |
+| `loadSession` | Use `session/load` with the saved `sessionId`, `cwd` and current `mcpServers`. |
+| `mcpCapabilities.http` | Streamable HTTP is available in addition to stdio MCP. Legacy SSE is unsupported. |
+| `promptCapabilities.image`, `promptCapabilities.embeddedContext` | Send text, images or embedded resources. Audio is unsupported. |
+| `sessionCapabilities.title` | When present, offer `session/set_title` for chats created through ACP. |
+| `configOptions` in the new or load result | Offer a model selector only when the session returns a model option. |
+
+Replace the example directory and endpoint with an existing absolute project directory and a running server. An invalid working directory on creation falls back to the process directory.
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/work/demo","mcpServers":[{"type":"http","name":"graph","url":"http://127.0.0.1:8080/mcp","headers":[]}],"_meta":{"org.biorouter/project":{"id":"demo-1","name":"Demo graph"},"org.biorouter/topic":"Connected records"}}}
+```
+
+Use the returned `sessionId` in place of `s1` below. Wait for each response before sending the next request in these examples.
+
+```json
+{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"Which records link to the selected node?"}]}}
+```
+
+Pass current graph, selection and mode on each turn as needed. MCP initialization instructions can be filtered or shortened. Keep credentials out of messages, labels, command arguments and logs. Supply connection secrets through dedicated server headers or environment fields on each connection.
+
+## Names and models
+
+The optional Biorouter `_meta` fields describe a chat. They do not select tools or authorize access. On creation, supply a stable nonsecret project `id` (1–64 ASCII letters, digits, dots, underscores or hyphens, with at least one letter or digit) and a short display `name`. Labels and IDs that resemble credentials may be discarded. Biorouter prefers a clean `clientInfo.title`, then `clientInfo.name`, then “ACP”. The desktop groups used ACP chats by client and project. Reopening an ordinary chat through ACP preserves its origin.
+
+Supply `org.biorouter/topic` on creation or the first prompt for a short suggested title. Biorouter can also use a clearly separated first question. Automatic naming filters out likely instructions, paths and sensitive text. The fallback combines the client label, UTC creation time and numeric session suffix, for example `Explorer · Dec 12, 20:31 UTC · 42`. An explicit title takes precedence over automatic naming.
+
+```json
+{"jsonrpc":"2.0","id":4,"method":"session/set_title","params":{"sessionId":"s1","title":"Connections in the demo graph"}}
+```
+
+Only chats with a recorded ACP origin can be renamed over ACP. Loading an ordinary chat or a legacy chat with unknown origin does not grant rename access. If the request is declined, keep the client label local. On success, use the returned `title`. Biorouter normalizes whitespace, limits explicit titles to 80 Unicode characters and rejects blank titles and invisible control characters. Keep credentials out of titles.
+
+A successful explicit rename also sends `session/update` with `update.sessionUpdate` set to `session_info_update` and the saved `update.title`. Automatic title changes send this notification only if the client opted in at initialization.
+
+For model selection, find the `select` option with `category: "model"` and `id: "model"`. Display its `currentValue` using the matching option name. Replace `example-model` with an exact advertised `options[].value` for the current provider and account.
+
+```json
+{"jsonrpc":"2.0","id":5,"method":"session/set_config_option","params":{"sessionId":"s1","configId":"model","value":"example-model"}}
+```
+
+Some providers return only the current model. Hide the selector when there is no alternative. If the account or destination changes during a live session, a switch can fail. Reconnect after confirming the intended account. External coding agents manage their own sign-in.
+
+A switch requested mid-turn waits for the turn to finish. Continue servicing permission requests while waiting for the response, then replace the entire option list with the returned `configOptions`. The choice survives reload without changing other chats or the global default. An invalid selection leaves the previous choice intact. Provider access and billing limits still apply.
+
+## Stream a turn
+
+Keep reading while a prompt is pending. Route `session/update` by session and merge `tool_call` and `tool_call_update` by `toolCallId`.
+
+- Treat missing status as `pending`. The optional `rawInput` preview can show short search terms, paths, labels and paging values. It omits other fields and masks recognized credentials. A query can still contain private text or an unmarked secret. Keep previews in the trusted chat and out of logs and analytics.
+- Handle `session/request_permission` separately using its actual arguments and offered choices. Never infer consent from a preview.
+- Start live activity on `in_progress` after approval when required. Nested Code Execution work may change the enclosing call's title. Clear activity on `completed`, `failed` or turn termination. During `session/load`, render replayed events as history.
+- To stop a turn, send a `session/cancel` notification with `params` equal to `{"sessionId":"s1"}` and no request ID. Await the original prompt response with `stopReason: "cancelled"`.
+
+Malformed parameters on a recognized request return `-32602` with the request ID. Use `error.data.field` when present to locate a bad field, correct it and retry on the same connection. Unknown methods return `-32601`.
+
+## Compatibility and migration
+
+The proposed policy is pending maintainer approval. For planned breaking changes to this documented ACP v1 stdio interface, Biorouter would give **at least 90 days’ notice** in both [GitHub Releases](https://github.com/BaranziniLab/biorouter/releases) and this guide. Each notice identifies the affected clients and deprecated behavior, gives a migration example and names the earliest removal date. Count from the later publication. Urgent security, privacy or data-loss fixes may require shorter notice. Document the reason, affected versions, effective date and mitigation in both places as soon as safe.
+
+Clients should ignore unknown optional fields and check capabilities on every launch. New optional fields, additional methods and corrections to behavior outside this contract can ship without a deprecation window.
+
+When upgrading a client built against Biorouter 1.95.0 or earlier, check `biorouter acp --help` for `client-only` before depending on it. On older builds, use a dedicated profile without overlapping extensions and a new process for each graph. If isolation is required, refuse to start on an unsupported build. Replace local model-file lookups with the returned model option. If absent, show “Biorouter default” and omit the selector. Keep titles local when the title capability is absent.
+
+There are no scheduled removals.

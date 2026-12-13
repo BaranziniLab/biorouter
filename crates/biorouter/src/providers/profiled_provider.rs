@@ -121,6 +121,10 @@ impl Provider for ProfiledProvider {
         self.inner.computer_use_destination()
     }
 
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        self.inner.session_account()
+    }
+
     fn computer_use_destination_identity(&self) -> Option<String> {
         self.inner.computer_use_destination_identity()
     }

@@ -57,6 +57,7 @@ body { margin: 0; padding: 16px; background: var(--background-default); color: v
 
 const KINDS: Array<[string, ChatKindSource]> = [
   ['Chat', { name: 'Cohort query' }],
+  ['ACP chat', { name: 'Renamed', acp: { client: 'Explorer' } }],
   ['Crew task', { name: 'Crew · #methods · Plot', working_dir: '/x/crew/tasks' }],
   ['Sub-agent', { name: 'Worker', session_type: 'sub_agent' }],
   ['Branch', { name: 'Fork', diverged_from: 's0' }],

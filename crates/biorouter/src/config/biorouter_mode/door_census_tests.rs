@@ -49,7 +49,7 @@ const MODE_DOORS: &[Site] = &[
     },
     Site {
         file: "crates/biorouter/src/agents/agent.rs",
-        function: "with_config",
+        function: "with_extension_policy",
         why: "a new agent tells its own Copilot and Browser the mode it was built with; no \
               running chat changes",
     },

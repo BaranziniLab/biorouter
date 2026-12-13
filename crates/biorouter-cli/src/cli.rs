@@ -2597,6 +2597,10 @@ enum Command {
     /// Run Biorouter as an ACP (Agent Client Protocol) agent
     #[command(about = "Run Biorouter as an ACP agent server (stdio by default, or a WebSocket)")]
     Acp {
+        /// Choose which extensions to load
+        #[arg(long, value_enum, default_value_t = AcpExtensions::Profile)]
+        extensions: AcpExtensions,
+
         /// Add builtin extensions by name
         #[arg(
             long = "with-builtin",
@@ -3118,6 +3122,14 @@ enum TermCommand {
                       Example output: ●○○○○ sonnet"
     )]
     Info,
+}
+
+#[derive(clap::ValueEnum, Clone, Debug)]
+enum AcpExtensions {
+    /// Load configured extensions and any requested builtins
+    Profile,
+    /// Load only client-supplied MCP servers (stdio ACP only, no --with-builtin)
+    ClientOnly,
 }
 
 #[derive(clap::ValueEnum, Clone, Debug)]
@@ -4690,12 +4702,29 @@ fn needs_tool_bridge(command: &Option<Command>) -> bool {
 /// The command line, read and checked.
 pub struct CommandLine(Cli);
 
+fn check_command_line(cli: Cli) -> Result<CommandLine, clap::Error> {
+    if matches!(
+        &cli.command,
+        Some(Command::Acp {
+            extensions: AcpExtensions::ClientOnly,
+            builtins,
+            ws,
+        }) if ws.is_some() || !builtins.is_empty()
+    ) {
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "--extensions client-only cannot be used with --ws or --with-builtin",
+        ));
+    }
+    Ok(CommandLine(cli))
+}
+
 /// Read the command line. `--help`, `--version` and a usage mistake are answered here and the
 /// process exits, so call this before anything writes to disk: a version probe is the first
 /// thing an install script runs, and it used to create `config.yaml`, stamp the privacy
 /// master-switch record and open a log directory in a home nobody had set up (SF-F8).
 pub fn read_command_line() -> CommandLine {
-    CommandLine(Cli::parse())
+    check_command_line(Cli::parse()).unwrap_or_else(|error| error.exit())
 }
 
 pub async fn cli(command_line: CommandLine) -> anyhow::Result<()> {
@@ -4732,6 +4761,22 @@ fn mark_cli_surface() {
     );
 }
 
+async fn handle_acp_command(command: Command) -> anyhow::Result<()> {
+    let Command::Acp {
+        extensions,
+        builtins,
+        ws,
+    } = command
+    else {
+        unreachable!("only ACP commands reach this handler")
+    };
+    match (extensions, ws) {
+        (AcpExtensions::ClientOnly, _) => biorouter_acp::server::run_client_only().await,
+        (AcpExtensions::Profile, Some(addr)) => biorouter_acp::server::run_ws(builtins, addr).await,
+        (AcpExtensions::Profile, None) => biorouter_acp::server::run(builtins).await,
+    }
+}
+
 /// Run the named command.
 ///
 /// Split out of [`cli`] so that adding a verb grows a function that is nothing
@@ -4753,10 +4798,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
         Some(Command::Configure { provider, .. }) => handle_configure_command(provider).await,
         Some(Command::Info { verbose }) => handle_info(verbose),
         Some(Command::Mcp { server }) => handle_mcp_command(server).await,
-        Some(Command::Acp { builtins, ws }) => match ws {
-            Some(addr) => biorouter_acp::server::run_ws(builtins, addr).await,
-            None => biorouter_acp::server::run(builtins).await,
-        },
+        Some(command @ Command::Acp { .. }) => handle_acp_command(command).await,
         Some(Command::Session {
             command,
             identifier,
@@ -4878,6 +4920,70 @@ mod cli_tests {
         root.build();
         walk(&mut root, "biorouter", &mut leaks);
         assert!(leaks.is_empty(), "internal notes in --help: {leaks:#?}");
+    }
+
+    #[test]
+    fn acp_extension_modes_preserve_profile_launches() {
+        for args in [
+            &["biorouter", "acp"][..],
+            &["biorouter", "acp", "--extensions", "profile"],
+        ] {
+            let CommandLine(cli) = check_command_line(Cli::try_parse_from(args).unwrap()).unwrap();
+            assert!(matches!(
+                cli.command,
+                Some(Command::Acp {
+                    extensions: AcpExtensions::Profile,
+                    builtins,
+                    ws: None,
+                }) if builtins.is_empty()
+            ));
+        }
+
+        let parsed = Cli::try_parse_from([
+            "biorouter",
+            "acp",
+            "--extensions",
+            "profile",
+            "--with-builtin",
+            "developer,memory",
+            "--ws",
+        ])
+        .unwrap();
+        let CommandLine(cli) = check_command_line(parsed).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Acp {
+                extensions: AcpExtensions::Profile,
+                builtins,
+                ws: Some(addr),
+            }) if builtins == ["developer", "memory"] && addr == biorouter_acp::server::DEFAULT_WS_ADDR
+        ));
+    }
+
+    #[test]
+    fn acp_client_only_requires_stdio_without_builtins() {
+        let launch = ["biorouter", "acp", "--extensions", "client-only"];
+        let CommandLine(cli) = check_command_line(Cli::try_parse_from(launch).unwrap()).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Acp {
+                extensions: AcpExtensions::ClientOnly,
+                ..
+            })
+        ));
+        for extra in [
+            &["--ws"][..],
+            &["--ws", "127.0.0.1:5555"],
+            &["--with-builtin", "developer"],
+        ] {
+            let error = Cli::try_parse_from(launch.iter().chain(extra))
+                .and_then(check_command_line)
+                .err()
+                .expect("client-only must reject incompatible launch flags");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+            assert!(error.to_string().contains(extra[0]));
+        }
+        assert!(Cli::try_parse_from(["biorouter", "acp", "--extensions", "unknown"]).is_err());
     }
 
     /// W1-13: `biorouter mcp --help` names the five servers it can run, and an unknown name

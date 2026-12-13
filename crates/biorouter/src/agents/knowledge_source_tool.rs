@@ -500,6 +500,7 @@ mod tests {
             id: id.to_string(),
             working_dir: PathBuf::from("."),
             name: "Gate H".to_string(),
+            acp: None,
             user_set_name: false,
             session_type: SessionType::User,
             created_at: chrono::Utc::now(),

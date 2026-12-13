@@ -109,6 +109,7 @@ import {
   PictureInPicture2 as _PictureInPicture2,
   Pill as _Pill,
   Play as _Play,
+  Plug as _Plug,
   Plus as _Plus,
   Puzzle as _Puzzle,
   QrCode as _QrCode,
@@ -344,6 +345,7 @@ export const PauseCircle = light(_PauseCircle);
 export const Pencil = light(_Pencil);
 export const Pill = light(_Pill);
 export const Play = light(_Play);
+export const Plug = light(_Plug);
 // `Plus` means *add*: a provider, an extension, a variable, a schedule, a
 // terminal. A new chat is `NewChat` (the compose mark) and a new window is
 // `NewWindow`, so neither borrows the add mark (DR-53: one glyph, one meaning).

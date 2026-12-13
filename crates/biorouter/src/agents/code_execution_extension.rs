@@ -3383,6 +3383,7 @@ impl CodeExecutionClient {
             cancellation_token.clone(),
             Some(watch::host_for(session_id, &self.context.session_manager)),
         );
+        let handler = super::tool_progress::carry_script(handler);
         let tool_handler = tokio::spawn(crate::native_client::carry(async move {
             if no_human_surface {
                 crate::user_surface::without_human_surface(handler).await;
@@ -4011,8 +4012,12 @@ impl CodeExecutionClient {
         {
             // Awaited on this task, so the pacing mode scopes the dispatch's
             // own future (a task-local does not cross a spawn).
-            Ok(dispatch_result) => match poll_pacing::with_mode(pacing, dispatch_result.result)
-                .await
+            Ok(dispatch_result) => match super::tool_progress::nested(
+                session_id,
+                tool_name,
+                poll_pacing::with_mode(pacing, dispatch_result.result),
+            )
+            .await
             {
                 Ok(result) => {
                     let (operation, reading) = Self::read_sub_call_status(tool_name, &result);

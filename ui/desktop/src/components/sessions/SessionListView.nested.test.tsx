@@ -110,6 +110,24 @@ const rowOf = (title: string) =>
     .closest('[data-session-id]') as HTMLElement | null;
 
 describe('a run nested under its parent reads as subordinate', () => {
+  it('keeps delegated runs under a collapsed ACP parent and out of its chat count', async () => {
+    window.localStorage.clear();
+    await renderRuns(
+      [{ ...parent, acp: { client: 'Explorer' } }, run('a', 10), session('r', 'Regular')],
+      'Regular'
+    );
+    const section = await screen.findByRole('button', { name: /ACP chats 1/, expanded: false });
+    expect(screen.queryByText('Run a')).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    section.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByText('Run a');
+    expect(rowOf('Run a')?.closest('[data-parent-session-id]')).toHaveAttribute(
+      'data-parent-session-id',
+      'p1'
+    );
+  });
+
   it('marks a nested run data-depth="1", and neither the parent nor an orphan', async () => {
     await renderRuns([
       parent,

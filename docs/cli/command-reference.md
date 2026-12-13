@@ -1932,17 +1932,19 @@ biorouter mcp developer
 
 ### acp
 
-Run biorouter as an Agent Client Protocol (ACP) agent server over stdio. This enables biorouter to work with ACP-compatible clients like Zed.
-
-ACP is an emerging protocol specification that standardizes communication between AI agents and client applications, making it easier for clients to integrate with various AI agents.
-
-**Usage:**
+Launch Biorouter as an Agent Client Protocol (ACP) server. The client normally starts the process, exchanges newline-delimited JSON-RPC over stdio and closes it when done.
 
 ```bash
-biorouter acp
+biorouter acp                              # default profile extensions
+biorouter acp --with-builtin developer     # add a named builtin
+biorouter acp --extensions client-only     # use the client's MCP servers only
 ```
 
-> **Note.** This command is automatically invoked by ACP-compatible clients and is not typically run directly by users. The client manages the lifecycle of the `biorouter acp` process.
+- `--extensions profile` (default over stdio) loads enabled profile extensions. Supply additional builtin names as a comma-separated list with `--with-builtin`.
+- `--extensions client-only` skips profile extensions. Supply the full MCP server list on each `session/new` and `session/load`. An empty list requests no tools. This mode conflicts with `--with-builtin` and `--ws`.
+- `--ws [ADDR]` selects the separate WebSocket transport (default address `127.0.0.1:11577`). WebSocket restrictions still apply, including the ban on client-supplied stdio MCP servers.
+
+See the [ACP v1 stdio contract](../integrations/acp.md) for request examples, capability checks and migration guidance.
 
 Editors that connect over ACP do not send audio, so there is no microphone button in their chat. To dictate with Biorouter's speech model and dictionary, use Dictate to clipboard in the Biorouter app, or run `biorouter dictate --copy` in a terminal, then paste. Your system's own dictation also works, without your Biorouter dictionary.
 

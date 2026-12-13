@@ -700,6 +700,7 @@ fn test_acp_load_session_is_not_activity() {
 /// A `session/new` on the same connection afterwards shows it is still open.
 #[test]
 fn test_acp_failed_load_is_answered_and_the_connection_stays_open() {
+    const MISSING: &str = "20000101_9999";
     run_async_test(async {
         let data_dir = tempfile::tempdir().unwrap();
         let work_dir = tempfile::tempdir().unwrap();
@@ -716,7 +717,7 @@ fn test_acp_failed_load_is_answered_and_the_connection_stays_open() {
                 move |cx, updates| async move {
                     let error = bounded(
                         "session/load of a chat that does not exist",
-                        cx.send_request(LoadSessionRequest::new("no-such-chat", cwd.clone()))
+                        cx.send_request(LoadSessionRequest::new(MISSING, cwd.clone()))
                             .block_task(),
                     )
                     .await
@@ -725,7 +726,7 @@ fn test_acp_failed_load_is_answered_and_the_connection_stays_open() {
                     assert!(
                         error
                             .to_string()
-                            .contains("Failed to load session no-such-chat"),
+                            .contains(&format!("Failed to load session {MISSING}")),
                         "the error names the chat it could not load: {error}"
                     );
 
@@ -741,7 +742,7 @@ fn test_acp_failed_load_is_answered_and_the_connection_stays_open() {
                             .lock()
                             .unwrap()
                             .iter()
-                            .any(|notification| &*notification.session_id.0 == "no-such-chat"),
+                            .any(|notification| &*notification.session_id.0 == MISSING),
                         "a load that failed announced nothing for its chat"
                     );
                     assert!(!session.session_id.0.is_empty());

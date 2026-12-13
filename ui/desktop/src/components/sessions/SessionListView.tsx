@@ -52,6 +52,7 @@ import {
   ChatRowDropdownMenuContent,
   type ChatRowMenuHandlers,
 } from '../chats/ChatRowContextMenu';
+import { ACP_CHATS, acpGroupLabel, groupAcpChats, useAcpExpansion } from '../chats/acpGroups';
 import { chatRowCopy } from '../chats/copy';
 import { returnFocusAfterKeyClose } from '../chats/menuFocusReturn';
 import { Skeleton } from '../ui/skeleton';
@@ -141,6 +142,7 @@ import {
   RUN_STATUS_STAT,
   RUN_STATUS_WORDS,
   SAVE,
+  SHOW_MORE_ACP_CHATS,
   SHOW_SUBAGENT_RUNS,
   START_A_CHAT,
   TRY_AGAIN,
@@ -798,12 +800,55 @@ const HistoryRow = React.memo(function HistoryRow({
 // "~/desktop" finds what the tooltip calls `~/Desktop`.
 function matchesFilter(session: Session, needle: string): boolean {
   return (
+    (session.acp &&
+      `${ACP_CHATS} ${acpGroupLabel(session)} ${session.name}`.toLowerCase().includes(needle)) ||
     session.name.toLowerCase().includes(needle) ||
     historyRowTitle(session).toLowerCase().includes(needle) ||
     (subagentRoleOf(session.extension_data)?.toLowerCase().includes(needle) ?? false) ||
     session.id.toLowerCase().includes(needle) ||
     session.working_dir.toLowerCase().includes(needle) ||
     tildePath(session.working_dir, homeFolder()).toLowerCase().includes(needle)
+  );
+}
+
+function AcpDisclosure({
+  label,
+  count,
+  expanded,
+  onToggle,
+  nested = false,
+  children,
+}: {
+  label: string;
+  count: number;
+  expanded: boolean;
+  onToggle: () => void;
+  nested?: boolean;
+  children: React.ReactNode;
+}) {
+  const id = React.useId();
+  const Heading = nested ? 'h3' : 'h2';
+  return (
+    <section>
+      <Heading className={nested ? 'pl-5' : undefined}>
+        <Button
+          type="button"
+          variant="ghost"
+          className="w-full justify-start text-supporting text-text-muted"
+          aria-label={`${label} ${count}`}
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={onToggle}
+        >
+          <ChevronDown className={expanded ? undefined : '-rotate-90'} aria-hidden="true" />
+          <bdi className="truncate">{label}</bdi>
+          <span className="text-text-subtle">{count}</span>
+        </Button>
+      </Heading>
+      <div id={id} hidden={!expanded}>
+        {expanded && children}
+      </div>
+    </section>
   );
 }
 
@@ -842,6 +887,9 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   const [error, setError] = useState<string | null>(null);
 
   const [visibleSessionCount, setVisibleSessionCount] = useState(INITIAL_VISIBLE_SESSIONS);
+
+  const [visibleAcpCount, setVisibleAcpCount] = useState(INITIAL_VISIBLE_SESSIONS);
+  const [acpTotal, setAcpTotal] = useState<number>();
 
   // BR-71: subagent transcripts are hidden by default — they are machinery,
   // not chats the person started. Turning this on refetches with
@@ -912,7 +960,9 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   // `rowsReadWithSubagents` changes when those rows land, which takes the hold
   // again from them. Turning the toggle off needs no read to hide the runs
   // (`visibleSessions`), so `showSubagents` stays in the scope as well.
-  const holdScope = `${debouncedFilter}\u0000${showSubagents}\u0000${rowsReadWithSubagents}`;
+  // Independent head pages can cover different dates. The completed read
+  // fills gaps between them and must be allowed to place those older rows.
+  const holdScope = `${debouncedFilter}\u0000${showSubagents}\u0000${rowsReadWithSubagents}\u0000${acpTotal}`;
   const [pointerInside, setPointerInside] = useState(false);
   const [held, setHeld] = useState<{ scope: string; order: HeldHistory } | null>(null);
   // A person's own saved rename is the one move the hold lets through (R-30, ruling 16): they
@@ -958,7 +1008,22 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
         : { groups: liveDateGroups, children: liveChildrenByParentId },
     [pointerInside, held, holdScope, liveDateGroups, liveChildrenByParentId]
   );
-  const dateGroups = arranged.groups;
+  // Partition after nesting and the pointer hold so a delegated run follows its
+  // parent, and a saved rename can lift a chat without changing its section.
+  const { dateGroups, acpGroups, acpCount } = useMemo(() => {
+    const acp: Session[] = [];
+    const dateGroups: DateGroup[] = [];
+    for (const group of arranged.groups) {
+      const regular: Session[] = [];
+      for (const session of group.sessions) {
+        if (session.acp) acp.push(session);
+        else regular.push(session);
+      }
+      if (regular.length) dateGroups.push({ ...group, sessions: regular });
+    }
+    return { dateGroups, acpGroups: groupAcpChats(acp), acpCount: acp.length };
+  }, [arranged.groups]);
+  const { isExpanded, toggle } = useAcpExpansion('history', debouncedFilter);
   const childrenByParentId = arranged.children;
   const topLevelCount = useMemo(
     () => dateGroups.reduce((count, group) => count + group.sessions.length, 0),
@@ -975,6 +1040,20 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   // dialog is mounted here rather than inside a row so a row re-render can
   // never tear it down mid-interaction.
   const [declassifyTarget, setDeclassifyTarget] = useState<Session | null>(null);
+
+  const { visibleAcpGroups, nextAcpId } = useMemo(() => {
+    let remaining = debouncedFilter ? acpCount : visibleAcpCount;
+    let nextAcpId: string | undefined;
+    const visibleAcpGroups = acpGroups.flatMap((group) => {
+      if (nextAcpId) return [];
+      if (!isExpanded(group.key)) return [{ ...group, shown: [] }];
+      const shown = group.sessions.slice(0, remaining);
+      nextAcpId = group.sessions[shown.length]?.id;
+      remaining -= shown.length;
+      return shown.length ? [{ ...group, shown }] : [];
+    });
+    return { visibleAcpGroups, nextAcpId };
+  }, [acpGroups, acpCount, visibleAcpCount, debouncedFilter, isExpanded]);
 
   const visibleDateGroups = useMemo(() => {
     let remainingSessions = visibleSessionCount;
@@ -1044,11 +1123,10 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   // unfolds is the runs the list is showing right now, the held ones while the pointer is here
   // (`historyHold.ts`), so a run that started meanwhile still waits.
   const [expandedParents, setExpandedParents] = useState<ReadonlySet<string>>(() => new Set());
-  // The first run an unfold revealed. The "Show N more runs" row the person pressed is gone once
-  // it lands, which drops focus to the page; it goes to that run instead, where the row was.
-  const revealedRun = useRef<string | null>(null);
+  // When a Show more button disappears, give its focus to the first row revealed.
+  const revealedRow = useRef<string | null>(null);
   const expandRuns = useCallback((parentId: string, firstHiddenRunId: string | undefined) => {
-    revealedRun.current = firstHiddenRunId ?? null;
+    revealedRow.current = firstHiddenRunId ?? null;
     setExpandedParents((current) => {
       if (current.has(parentId)) return current;
       const next = new Set(current);
@@ -1057,13 +1135,13 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
     });
   }, []);
   useLayoutEffect(() => {
-    const id = revealedRun.current;
+    const id = revealedRow.current;
     if (!id) return;
-    revealedRun.current = null;
+    revealedRow.current = null;
     const content = contentRef.current;
     const row = content ? findHistoryRow(content, id) : null;
     if (row) refocusHistoryRow(row);
-  }, [expandedParents]);
+  }, [expandedParents, visibleAcpCount]);
 
   // A person's own rename, once the live list has caught up with it: the chat is at the top, so
   // bring it into view and give back the focus the move took (V1-R6-1, ruling 16). The entry
@@ -1105,7 +1183,7 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
       // `partial`: the cache was cold, so this is only the newest page and the full
       // read that fills the cache is on its way; `subscribeSessionList` below
       // swaps the rest in when it lands, under the same hold as any live change.
-      const { sessions: refreshedSessions } = await refreshSessionListHead(includeSubagents);
+      const head = await refreshSessionListHead(includeSubagents);
       // A later call owns the list now (the toggle pressed again, a delete, an
       // import). The cache hands a superseded read its own answer back, and reads
       // land in any order: the "off" read of an on-off-on burst, landing last,
@@ -1117,7 +1195,8 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
       // for the frames before the transition lands. `rowsReadWithSubagents`
       // with them, so a hold is taken again in the render that brings the rows.
       startTransition(() => {
-        setSessions(refreshedSessions);
+        setSessions(head.sessions);
+        setAcpTotal(head.acpTotal);
         setRowsReadWithSubagents(includeSubagents);
         setError(null);
         setIsLoading(false);
@@ -1148,7 +1227,12 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
   useEffect(() => {
     return subscribeSessionList(() => {
       const cached = getCachedSessionList();
-      if (cached) startTransition(() => setSessions(cached));
+      if (cached) {
+        startTransition(() => {
+          setSessions(cached);
+          setAcpTotal(undefined);
+        });
+      }
     });
   }, []);
 
@@ -1325,7 +1409,7 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
       );
     }
 
-    if (dateGroups.length === 0 && debouncedFilter) {
+    if (!dateGroups.length && !acpCount && debouncedFilter) {
       return (
         <EmptyState
           icon={ENTITY_ICONS.chat}
@@ -1338,31 +1422,69 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
 
     // Read once per render: the run that holds focus, which a fold must keep drawn.
     const focusedRunId = focusedNestedRunId();
+    const renderRows = (rows: Session[]) => (
+      <div className="session-grid biorouter-list-shell br-rows-flat">
+        {rows.map((session) => {
+          const children = childrenByParentId.get(session.id);
+          return (
+            <React.Fragment key={session.id}>
+              {renderRow(session)}
+              {/* One inset block for all of a parent's children, not
+                  one wrapper each: a lone row inside its own wrapper is
+                  `:last-child` and would otherwise lose its separator.
+                  Its tie to the parent is a 2px fill rail with an elbow
+                  to each run, not a line (`history.css`), and it is a
+                  filled box, so the controls in it step back a ground
+                  (`.br-fill-surface`). */}
+              {children && renderRuns(session, children, focusedRunId)}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    );
     return (
       <div className="flex flex-col">
+        {acpCount > 0 && (
+          <AcpDisclosure
+            label={ACP_CHATS}
+            count={debouncedFilter ? acpCount : (acpTotal ?? acpCount)}
+            expanded={isExpanded()}
+            onToggle={() => toggle()}
+          >
+            {isExpanded() &&
+              visibleAcpGroups.map((group) => (
+                <AcpDisclosure
+                  key={group.key}
+                  label={group.label}
+                  count={group.sessions.length}
+                  expanded={isExpanded(group.key)}
+                  onToggle={() => toggle(group.key)}
+                  nested
+                >
+                  {group.shown.length > 0 && renderRows(group.shown)}
+                </AcpDisclosure>
+              ))}
+            {nextAcpId && (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  revealedRow.current = nextAcpId;
+                  setVisibleAcpCount((count) => count + VISIBLE_SESSION_BATCH);
+                }}
+              >
+                <ChevronDown aria-hidden="true" />
+                {SHOW_MORE_ACP_CHATS}
+              </Button>
+            )}
+          </AcpDisclosure>
+        )}
         {visibleDateGroups.map((group) => (
           <section key={group.key} aria-label={group.label}>
             {/* Bucket labels are sentence case at 12px, the sidebar's, not caps:
                 caps are for page section labels only. */}
             <h2 className="br-history-bucket text-supporting text-text-subtle">{group.label}</h2>
-            <div className="session-grid biorouter-list-shell br-rows-flat">
-              {group.sessions.map((session) => {
-                const children = childrenByParentId.get(session.id);
-                return (
-                  <React.Fragment key={session.id}>
-                    {renderRow(session)}
-                    {/* One inset block for all of a parent's children, not
-                        one wrapper each: a lone row inside its own wrapper is
-                        `:last-child` and would otherwise lose its separator.
-                        Its tie to the parent is a 2px fill rail with an elbow
-                        to each run, not a line (`history.css`), and it is a
-                        filled box, so the controls in it step back a ground
-                        (`.br-fill-surface`). */}
-                    {children && renderRuns(session, children, focusedRunId)}
-                  </React.Fragment>
-                );
-              })}
-            </div>
+            {renderRows(group.sessions)}
           </section>
         ))}
 
