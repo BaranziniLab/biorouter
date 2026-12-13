@@ -8,7 +8,7 @@ use clap_complete::{generate, Shell as ClapShell};
 
 use crate::commands::apps::{handle_apps_list, handle_apps_open, handle_apps_serve};
 use crate::commands::bench::agent_generator;
-use crate::commands::configure::{handle_configure, handle_configure_command};
+use crate::commands::configure::{handle_configure, handle_configure_command, needs_initial_setup};
 use crate::commands::info::handle_info;
 use crate::commands::models::{
     handle_models_current, handle_models_list, handle_models_providers, handle_models_set,
@@ -4627,7 +4627,9 @@ async fn handle_doctor_fix(dep: String) -> Result<()> {
 }
 
 async fn handle_default_session() -> Result<()> {
-    if !Config::global().exists() {
+    let config = Config::global();
+    // An environment-selected provider can start a session without saved settings.
+    if config.get_biorouter_provider().is_err() && needs_initial_setup(config)? {
         return handle_configure().await;
     }
     // `biorouter` alone is a new `biorouter session`, and runs where that would (D4).
