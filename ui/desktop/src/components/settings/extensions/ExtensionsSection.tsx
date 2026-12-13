@@ -22,8 +22,7 @@ import { EXTENSION_MODAL_COPY, EXTENSION_ROW_COPY } from './copy';
 import { EXTENSIONS_COPY } from '../../extensions/copy';
 
 /**
- * The extensions this page lists: everything configured except the shipped capabilities, which
- * are managed in Settings → Chat → Capabilities. The page's band counts the same list.
+ * Shipped capabilities have their own settings, even when they are backed by extensions.
  */
 export function listedExtensions(list: FixedExtensionEntry[]): FixedExtensionEntry[] {
   return list.filter((ext) => !isCapabilityExtension(ext));
@@ -43,20 +42,24 @@ interface ExtensionSectionProps {
   searchTerm?: string;
 }
 
-/**
- * The extension list and the dialogs that edit one.
- *
- * The page's three ways to add an extension (marketplace, a file, a custom one) belong to the
- * page's band (`extensions/ExtensionsView.tsx`), which is the only mount; this section used to
- * carry a button strip and two modals of its own behind a `hideButtons` prop nobody left off,
- * and they are gone along with the props only they read.
- */
-export default function ExtensionsSection({
+export function installedBundleFolder(config?: FixedExtensionEntry) {
+  const args = config?.type === 'stdio' && Array.isArray(config.args) ? config.args : [];
+  const uvArgs =
+    config?.type === 'stdio' && config.cmd === 'uv' ? args : args[0] === 'uv' ? args.slice(1) : [];
+  const directory = uvArgs.indexOf('--directory');
+  const installDir = directory > 0 ? uvArgs[directory + 1]?.replace(/\\/g, '/') : undefined;
+  const folder = installDir?.match(/\/extensions\/([^/]+)\/?$/)?.[1];
+  return config && uvArgs[0] === 'run' && folder && sameExtension(config.name, folder)
+    ? folder
+    : undefined;
+}
+
+export function useManagedExtensions({
   deepLinkConfig,
   showEnvVars,
   onModalClose,
-  searchTerm = '',
-}: ExtensionSectionProps) {
+  catalog,
+}: Omit<ExtensionSectionProps, 'searchTerm'> & { catalog: RegistryLoad | null }) {
   const { getExtensions, addExtension, removeExtension, extensionsList, read, getProviders } =
     useConfig();
   const [defaultProvider, setDefaultProvider] = useState<DefaultProvider | null>(null);
@@ -102,32 +105,7 @@ export default function ExtensionsSection({
       cancelled = true;
     };
   }, [read, getProviders]);
-  /**
-   * The marketplace catalogue, resolved once for the whole screen (issue #56
-   * §13.5). Each card needs to say where it came from — marketplace or a file —
-   * and that is a question only the catalogue answers; resolving it per row
-   * would be one IPC round-trip per extension on a screen that routinely lists
-   * twenty, which is exactly why `defaultProvider` above is passed through too.
-   */
-  const [catalog, setCatalog] = useState<RegistryLoad | null>(null);
-  // The BAAM credit lines, once for the screen like the catalogue (`baam/credits.ts`).
   const credits = useMarketplaceCredits();
-  useEffect(() => {
-    let cancelled = false;
-    loadRegistry()
-      .then((load) => {
-        if (!cancelled) setCatalog(load);
-      })
-      // `loadRegistry` documents that it never rejects, and it is hardened so
-      // that stays true against a hostile document — but this screen is not the
-      // right place to find out it was wrong. Without a handler the failure is
-      // an unhandled rejection and every §13.5 provenance line silently
-      // vanishes, which looks exactly like a slow load and never resolves.
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const [selectedExtension, setSelectedExtension] = useState<FixedExtensionEntry | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -148,7 +126,8 @@ export default function ExtensionsSection({
     const row = document.getElementById(`extension-${kebabCase(name)}`);
     const target =
       row?.querySelector<HTMLElement>('[data-row-action]') ??
-      row?.querySelector<HTMLElement>('[role="switch"]');
+      row?.querySelector<HTMLElement>('[role="switch"]') ??
+      row?.querySelector<HTMLElement>('button');
     if (!target) return;
     event.preventDefault();
     target.focus();
@@ -330,7 +309,12 @@ export default function ExtensionsSection({
   };
 
   const handleDeleteExtension = async (name: string) => {
-    // The row is about to go; there is nothing to return to.
+    const rows = Array.from(
+      document.querySelectorAll<HTMLElement>('[data-library-id][data-extension-name]')
+    );
+    const index = rows.findIndex((row) => row.dataset.extensionName === name);
+    const next = index >= 0 ? (rows[index + 1] ?? rows[index - 1]) : undefined;
+    const scroller = rows[index]?.closest<HTMLElement>('[data-library-scroll]');
     openedFromRow.current = null;
     handleModalClose();
 
@@ -339,17 +323,7 @@ export default function ExtensionsSection({
       selectedExtension?.name === name
         ? selectedExtension
         : extensionsList.find((e) => e.name === name);
-    const args = config?.type === 'stdio' && Array.isArray(config.args) ? config.args : [];
-    const uvArgs =
-      config?.type === 'stdio' && config.cmd === 'uv'
-        ? args
-        : args[0] === 'uv'
-          ? args.slice(1)
-          : [];
-    const directory = uvArgs.indexOf('--directory');
-    const installDir = directory > 0 ? uvArgs[directory + 1]?.replace(/\\/g, '/') : undefined;
-    const folder = installDir?.match(/\/extensions\/([^/]+)\/?$/)?.[1];
-    const isBrxtInstalled = uvArgs[0] === 'run' && !!folder && sameExtension(name, folder);
+    const isBrxtInstalled = installedBundleFolder(config);
 
     try {
       await deleteExtension({
@@ -365,6 +339,18 @@ export default function ExtensionsSection({
         },
         extensionConfig: config,
       });
+      if (scroller)
+        requestAnimationFrame(() => {
+          if (
+            !scroller.isConnected ||
+            (document.activeElement !== document.body &&
+              !rows[index]?.contains(document.activeElement))
+          )
+            return;
+          const target =
+            next?.isConnected && next.querySelector<HTMLElement>('[data-library-open]');
+          (target || scroller).focus();
+        });
     } catch (error) {
       console.error('Failed to delete extension:', error);
     } finally {
@@ -386,23 +372,8 @@ export default function ExtensionsSection({
     }
   };
 
-  return (
-    <section id="extensions">
-      <ExtensionList
-        extensions={extensions}
-        onToggle={handleExtensionToggle}
-        onConfigure={handleConfigureClick}
-        onRemove={handleRemoveClick}
-        searchTerm={searchTerm}
-        defaultProvider={defaultProvider}
-        catalog={catalog}
-        credits={credits}
-        // §10.2's staleness line. The provenance under every row is only as good as the
-        // catalogue it was read from, so how old that catalogue is belongs on the same screen,
-        // once, in the first heading's help.
-        catalogFreshness={catalog ? catalogFreshnessLine(catalog) : null}
-      />
-
+  const dialogs = (
+    <>
       {/* Modal for updating an existing extension */}
       {isModalOpen && selectedExtension && (
         <ExtensionModal
@@ -433,6 +404,42 @@ export default function ExtensionsSection({
           modalType={'add'}
         />
       )}
+    </>
+  );
+  return {
+    extensions,
+    defaultProvider,
+    credits,
+    onToggle: handleExtensionToggle,
+    onConfigure: handleConfigureClick,
+    onRemove: handleRemoveClick,
+    dialogs,
+  };
+}
+
+export default function ExtensionsSection({ searchTerm, ...props }: ExtensionSectionProps) {
+  const [catalog, setCatalog] = useState<RegistryLoad | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    loadRegistry()
+      .then((load) => {
+        if (!cancelled) setCatalog(load);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const { dialogs, ...list } = useManagedExtensions({ ...props, catalog });
+  return (
+    <section id="extensions">
+      <ExtensionList
+        {...list}
+        searchTerm={searchTerm}
+        catalog={catalog}
+        catalogFreshness={catalog ? catalogFreshnessLine(catalog) : null}
+      />
+      {dialogs}
     </section>
   );
 }

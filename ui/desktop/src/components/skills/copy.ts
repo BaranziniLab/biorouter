@@ -15,12 +15,13 @@ export const SKILLS_COPY = {
   title: 'Skills',
   info: 'Reusable instructions Biorouter follows when a task calls for them.',
 
-  /** The band filter's name and the start of its tooltip ("Filter skills · ⌘F"). */
-  filterLabel: 'Filter skills',
+  /** The full name remains available even when the placeholder shortens. */
+  filterLabel: 'Search skills and the marketplace',
 
   /** The band's one primary: "Add <thing>", like Extensions' (`extensions/copy.ts`). */
   add: 'Add skill',
-  browse: 'Browse marketplace',
+  browse: 'Browse the marketplace',
+  bulk: 'Install multiple skills…',
   fromSource: 'From a repository or .zip…',
   write: 'Write a skill…',
 

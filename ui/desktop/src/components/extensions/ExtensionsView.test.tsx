@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FALLBACK_REGISTRY } from '../baam/registry';
 import { getExtensionScrollBehavior } from './ExtensionsView';
 import { EXTENSIONS_COPY } from './copy';
 import { isMacPlatform, uiCopy } from '../ui/copy';
@@ -9,8 +11,8 @@ const mocks = vi.hoisted(() => ({
   addExtension: vi.fn(async () => undefined),
   removeExtension: vi.fn(async () => undefined),
   getExtensions: vi.fn(async () => []),
-  read: vi.fn(async () => null),
-  getProviders: vi.fn(async () => []),
+  read: vi.fn<() => Promise<string | null>>(async () => null),
+  getProviders: vi.fn<() => Promise<unknown[]>>(async () => []),
   extensionsList: [] as Array<Record<string, unknown>>,
 }));
 
@@ -37,6 +39,7 @@ vi.mock('../ConfigContext', () => ({
     getProviders: mocks.getProviders,
   }),
   usePrivacyTiersEnabled: () => true,
+  useExtensionsListIfProvided: () => [],
 }));
 
 // `settings/extensions/index` re-exports the real extension-manager calls,
@@ -47,17 +50,8 @@ vi.mock('../settings/extensions', () => ({
   deleteExtension: vi.fn(async () => undefined),
 }));
 
-// Radix's ScrollArea needs a ResizeObserver jsdom does not have, and the view only needs the
-// children (the same stand-in the Skills, Workflows and Scheduler tests use).
-vi.mock('../ui/scroll-area', () => ({
-  ScrollArea: ({ children }: { children: React.ReactNode }) => (
-    <div data-testid="list-scroller">{children}</div>
-  ),
-}));
-// The Browse modal fetches the marketplace; its own suite covers it.
-vi.mock('../baam/BrowseExtensionsModal', () => ({
-  default: () => <div role="dialog" aria-label="Browse extensions" />,
-}));
+// Cross-page counts would load workflows and skills from the daemon.
+vi.mock('../library/CrossMatches', () => ({ CrossMatches: () => null }));
 
 import ExtensionsView from './ExtensionsView';
 
@@ -102,7 +96,19 @@ describe('ExtensionsView — the band', () => {
     // purpose instead of relying on jsdom happening to have no `window.electron` at all.
     Object.defineProperty(window, 'electron', {
       configurable: true,
-      value: { platform: 'linux', on: vi.fn(() => vi.fn()) },
+      value: {
+        platform: 'linux',
+        on: vi.fn(() => vi.fn()),
+        fetchRegistry: async () => ({
+          registry: {
+            ...FALLBACK_REGISTRY,
+            extensions: [FALLBACK_REGISTRY.extensions[0]],
+            skills: [],
+          },
+          fetchedAt: '2026-10-01T12:00:00Z',
+          stale: false,
+        }),
+      },
     });
   });
 
@@ -111,7 +117,11 @@ describe('ExtensionsView — the band', () => {
   });
 
   const renderView = () =>
-    render(<ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />);
+    render(
+      <MemoryRouter>
+        <ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />
+      </MemoryRouter>
+    );
   const filterField = () => screen.getByRole('searchbox', { name: EXTENSIONS_COPY.filterLabel });
 
   it('has exactly one page title, in the band', async () => {
@@ -156,15 +166,13 @@ describe('ExtensionsView — the band', () => {
     renderView();
     await screen.findByRole('heading', { level: 1, name: 'Extensions' });
 
-    // Skills and Workflows say "Filter skills" / "Filter workflows"; a bare "Filter" read the
-    // same on every page (vision round 1, V3-25).
-    expect(EXTENSIONS_COPY.filterLabel).toBe('Filter extensions');
-    expect(filterField()).toHaveAccessibleName('Filter extensions');
+    expect(EXTENSIONS_COPY.filterLabel).toBe('Search extensions and the marketplace');
+    expect(filterField()).toHaveAccessibleName('Search extensions and the marketplace');
 
     await user.hover(filterField());
     const tooltip = await screen.findByRole('tooltip');
     expect(tooltip).toHaveTextContent(uiCopy.filterTooltip(EXTENSIONS_COPY.filterLabel));
-    expect(tooltip.textContent).toMatch(/^Filter extensions · /);
+    expect(tooltip.textContent).toMatch(/^Search extensions and the marketplace · /);
   });
 
   it('puts one Add menu in the band instead of three buttons', async () => {
@@ -205,7 +213,7 @@ describe('ExtensionsView — the band', () => {
     expect(add.className.split(/\s+/)).not.toContain('flex');
   });
 
-  it('opens the custom, file and marketplace dialogs from the menu', async () => {
+  it('opens the custom and file dialogs from the menu', async () => {
     const user = userEvent.setup({ delay: null });
     renderView();
 
@@ -221,13 +229,18 @@ describe('ExtensionsView — the band', () => {
     expect(await screen.findByRole('dialog', { name: 'Add extension' })).toBeInTheDocument();
   });
 
-  it('opens the marketplace from the menu', async () => {
+  it('clears the search and focuses the first marketplace result from the menu', async () => {
     const user = userEvent.setup({ delay: null });
     renderView();
 
+    const listing = FALLBACK_REGISTRY.extensions[0];
+    await screen.findByText(listing.name);
+    fireEvent.change(filterField(), { target: { value: 'zzz' } });
     await user.click(await screen.findByRole('button', { name: EXTENSIONS_COPY.add }));
     await user.click(screen.getByRole('menuitem', { name: EXTENSIONS_COPY.browse }));
-    expect(await screen.findByRole('dialog', { name: 'Browse extensions' })).toBeInTheDocument();
+    await waitFor(() => expect(filterField()).toHaveValue(''));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toHaveAccessibleName(listing.name));
   });
 
   /**
@@ -240,13 +253,14 @@ describe('ExtensionsView — the band', () => {
     ];
     renderView();
 
-    const scroller = await screen.findByTestId('list-scroller');
+    const scroller = document.querySelector('[data-library-scroll]');
+    expect(scroller).toBeInTheDocument();
     const band = screen.getByTestId('page-header');
     expect(scroller).not.toContainElement(band);
     expect(scroller).toContainElement(await screen.findByText('Local MCP'));
   });
 
-  it('counts the listed extensions in the band, and leaves out the shipped capabilities', async () => {
+  it('lists personal extensions and leaves out shipped capabilities', async () => {
     mocks.extensionsList = [
       { type: 'stdio', name: 'medcp', description: 'Local MCP', enabled: true },
       { type: 'stdio', name: 'spokeagent', description: 'SPOKE graph', enabled: false },
@@ -256,8 +270,54 @@ describe('ExtensionsView — the band', () => {
     ];
     renderView();
 
-    const band = await screen.findByTestId('page-header');
-    expect(band.querySelector('.biorouter-page-header-adornment')).toHaveTextContent(/^2$/);
+    await screen.findByText('Local MCP');
+    expect(document.querySelectorAll('[data-extension-row]')).toHaveLength(2);
+    expect(document.querySelector('[data-extension-name="spokeagent"]')).toHaveTextContent(
+      'Off · SPOKE graph'
+    );
+    expect(screen.queryByText('Workspace Control')).toBeNull();
+    expect(document.querySelector('[data-extension-name="crew"]')).toBeNull();
+  });
+
+  it('opens the marketplace overview before downloading and returns there on Back', async () => {
+    const user = userEvent.setup({ delay: null });
+    const download = vi.fn(async () => ({ error: 'Download unavailable' }));
+    Object.assign(window.electron, { downloadRegistryAsset: download });
+    renderView();
+    const listing = FALLBACK_REGISTRY.extensions[0];
+    await user.click(await screen.findByRole('button', { name: 'Install ' + listing.name }));
+    const overview = await screen.findByRole('dialog');
+    const install = within(overview).getByRole('button', { name: 'Install' });
+    expect(download).not.toHaveBeenCalled();
+    await user.click(install);
+    expect(await screen.findByText('Download unavailable')).toBeInTheDocument();
+    expect(download).toHaveBeenCalledWith(listing.download);
+    await user.click(screen.getByRole('button', { name: 'Back to marketplace' }));
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('dialog')).getByRole('button', { name: 'Install' })
+      ).toHaveFocus()
+    );
+    expect(download).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the private badge, publication and provider refusal visible on the configured row', async () => {
+    mocks.extensionsList = [
+      { type: 'stdio', name: 'cdwagent', description: 'Configured extension', enabled: true },
+    ];
+    mocks.read.mockResolvedValueOnce('public-provider');
+    mocks.getProviders.mockResolvedValueOnce([
+      { name: 'public-provider', metadata: { display_name: 'Public Provider', tier: 'public' } },
+    ]);
+    renderView();
+    const row = (
+      await screen.findByText('Private: published on the Biorouter marketplace')
+    ).closest('[data-extension-row]');
+    expect(row?.querySelector('[data-privacy]')).toHaveAttribute('data-privacy', 'private');
+    await waitFor(() =>
+      expect(row).toHaveTextContent('Judged against your default provider, Public Provider.')
+    );
+    expect(row).toHaveTextContent('Enabled, but unavailable in new chats');
   });
 
   it('filters the rows from the band, and says so when nothing matches', async () => {
@@ -269,12 +329,14 @@ describe('ExtensionsView — the band', () => {
     await screen.findByText('Local MCP');
 
     fireEvent.change(filterField(), { target: { value: 'spoke' } });
-    expect(screen.getByText('SPOKE graph')).toBeInTheDocument();
+    expect(document.querySelector('[data-extension-name="spokeagent"]')).toHaveTextContent(
+      'SPOKE graph'
+    );
     expect(screen.queryByText('Local MCP')).toBeNull();
 
     fireEvent.change(filterField(), { target: { value: 'zzz' } });
-    expect(
-      await screen.findByRole('region', { name: 'No matching extensions' })
-    ).toBeInTheDocument();
+    const results = await screen.findByRole('region', { name: 'Search results' });
+    expect(await within(results).findByText(/Nothing matches “zzz”/)).toBeInTheDocument();
+    expect(within(results).getByRole('button', { name: EXTENSIONS_COPY.custom })).toBeEnabled();
   });
 });

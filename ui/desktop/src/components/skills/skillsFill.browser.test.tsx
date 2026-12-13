@@ -443,12 +443,14 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
               rowFill !== rowBeforeFocus &&
               buttonFill === page &&
               [rowElement, buttonElement].every((element) =>
-                element.getAnimations().every(
-                  (animation) =>
-                    !(animation instanceof CSSTransition) ||
-                    animation.transitionProperty !== 'background-color' ||
-                    animation.playState === 'finished'
-                )
+                element
+                  .getAnimations()
+                  .every(
+                    (animation) =>
+                      !(animation instanceof CSSTransition) ||
+                      animation.transitionProperty !== 'background-color' ||
+                      animation.playState === 'finished'
+                  )
               )
             );
           },
@@ -504,7 +506,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         // The edge stays a border, transparent: forced colours draw it, and nothing moves.
         expect(zone.edgeWidth).toBe('1px');
         expect(zone.edge).toBe(await paint(tab, 'transparent'));
-        expect(zone.radius).toBe('12px');
+        expect(zone.radius).toBe('6px');
         expect(zone.shadow).toBe('none');
         // 24px of air above and below a 32px plate and one 20px line, 8px apart, plus the edge.
         expect(zone.size[1]).toBe(24 + 32 + 8 + 20 + 24 + 2);
@@ -512,7 +514,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         // The plate is the page ground, one step back from the fill, and not an outlined box.
         const plate = await style(tab, '.br-skill-drop-plate');
         expect(plate.size).toEqual([32, 32]);
-        expect(plate.radius).toBe('8px');
+        expect(plate.radius).toBe('4px');
         expect(plate.ground).toBe(await paint(tab, 'var(--background-default)'));
         expect(plate.ground).not.toBe(zone.ground);
         expect(plate.edgeWidth).toBe('0px');
@@ -627,7 +629,7 @@ describe('Skills and BAAM on the fill rule (R-27)', { timeout: 90_000 }, () => {
         expect(well.ground, `${mode} well`).toBe(await paint(tab, 'var(--background-fill)'));
         expect(well.edgeWidth).toBe('1px');
         expect(well.edge).toBe(await paint(tab, 'transparent'));
-        expect(well.radius).toBe('8px');
+        expect(well.radius).toBe('6px');
         // Twelve skills overflow 140px, and the scroller says so with an edge to scroll inside.
         expect(well.overflowY).toBe('auto');
         expect(well.maxHeight).toBe('140px');

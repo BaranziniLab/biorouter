@@ -35,6 +35,7 @@ import AdmZip from 'adm-zip';
 import { createHash } from 'node:crypto';
 import { runProbe } from './dependencyChecker';
 import { readBoundedResponse } from './boundedDownload';
+import type { PackageUpdateHost } from './extensionUpdater';
 
 const immediateFilesystem = vi.hoisted(() => ({ enabled: false }));
 
@@ -1522,6 +1523,265 @@ describe('which release the updater installs, and what it checks first', () => {
     expect(requested).toEqual([]);
     expect(await packageFiles(installed.dir)).toEqual(before);
     expect(sentEvents).toEqual([{ type: 'all-done', updatedCount: 0 }]);
+  });
+
+  describe('extension page operations', () => {
+    function pageFixture() {
+      const installed = ['alpha', 'beta'].map((name) => ({
+        folderName: name,
+        manifest: {
+          name,
+          display_name: name,
+          description: 'private material',
+          version: '1.0.0',
+          entry_point: name,
+          repository: `https://unused:credential@github.com/fixture/${name}?secret=value`,
+          settings: { key: 'sensitive' },
+        },
+        hasRenamedSibling: false,
+        dependenciesPinned: false,
+      }));
+      const api: Record<string, unknown> = {};
+      const files: Record<string, Buffer> = {};
+      const latest = (name: string) =>
+        `https://api.github.com/repos/fixture/${name}/releases/latest`;
+      const download = (name: string) => `https://example.invalid/${name}.brxt`;
+      for (const { manifest } of installed) {
+        const { name } = manifest;
+        const bytes = bundleOf({ ...manifest, version: '1.1.0' }, name);
+        api[latest(name)] = {
+          tag_name: 'v1.1.0',
+          assets: [
+            { name: name + '.brxt', browser_download_url: download(name), digest: digestOf(bytes) },
+          ],
+        };
+        files[download(name)] = bytes;
+      }
+      const requested = github(api, files);
+      const host: PackageUpdateHost = {
+        id: 'sender',
+        inventory: async () => installed,
+        update: async (_bytes, input) => {
+          updateInputs.push({ ...input });
+        },
+        notify: (event) => sentEvents.push({ ...event }),
+      };
+      return { host, installed, api, files, latest, download, requested };
+    }
+
+    it('lists only public fields and checks without applying, then updates just the selection', async () => {
+      const updater = await loadUpdater();
+      const { host, requested, latest, download } = pageFixture();
+      const inventory = await updater.extensionUpdateInventory(host);
+      expect(requested).toEqual([]);
+      expect(inventory[0]).toEqual({
+        key: expect.stringMatching(/^[a-f0-9]{64}$/),
+        name: 'alpha',
+        folderName: 'alpha',
+        version: '1.0.0',
+        entryPoint: 'alpha',
+        repository: 'https://github.com/fixture/alpha',
+      });
+      const rows = await updater.checkExtensionUpdates(host);
+      expect(requested).toEqual([latest('alpha'), latest('beta')]);
+      expect(rows.map((row) => row.updateVersion)).toEqual(['1.1.0', '1.1.0']);
+      expect(await updater.extensionUpdateInventory(host)).toEqual(rows);
+      expect(JSON.stringify(rows)).not.toMatch(/sensitive|private material|credential|secret/);
+      expect(updateInputs).toEqual([]);
+      expect(sentEvents).toEqual([]);
+      await updater.applyExtensionUpdates(host, [rows[1].key]);
+      expect(requested.slice(2)).toEqual([latest('beta'), download('beta')]);
+      expect(updateInputs.map((input) => input.folderName)).toEqual(['beta']);
+      expect(updateInputs[0]).not.toHaveProperty('acceptUnpinned');
+      expect(sentEvents.at(-1)).toEqual({ type: 'all-done', updatedCount: 1 });
+      await expect(updater.applyExtensionUpdates(host, [rows[1].key])).rejects.toThrow(/changed/);
+      expect((await updater.extensionUpdateInventory(host))[0]).toEqual(rows[0]);
+    });
+
+    it('refuses malformed, foreign and stale keys before downloading anything', async () => {
+      const updater = await loadUpdater();
+      const { host, installed, requested } = pageFixture();
+      const [alpha, beta] = await updater.checkExtensionUpdates(host);
+      for (const keys of [
+        null,
+        [],
+        [alpha.key, alpha.key],
+        [{ acceptUnpinned: true }],
+        ['alpha'],
+      ]) {
+        await expect(updater.applyExtensionUpdates(host, keys)).rejects.toThrow(/Select/);
+      }
+      const other = { ...host, id: 'other' };
+      await updater.checkExtensionUpdates(other);
+      await expect(updater.applyExtensionUpdates(other, [alpha.key])).rejects.toThrow(/changed/);
+      installed[1].manifest.version = '1.0.1';
+      await expect(updater.applyExtensionUpdates(host, [alpha.key, beta.key])).rejects.toThrow(
+        /changed/
+      );
+      expect(requested).toHaveLength(4);
+      expect(updateInputs).toEqual([]);
+    });
+
+    it('rechecks the digest of every selected release before starting the first download', async () => {
+      const updater = await loadUpdater();
+      const { host, api, latest, download, requested } = pageFixture();
+      const rows = await updater.checkExtensionUpdates(host);
+      api[latest('beta')] = {
+        tag_name: 'v1.1.0',
+        assets: [
+          {
+            name: 'beta.brxt',
+            browser_download_url: download('beta'),
+            digest: digestOf(Buffer.from('replacement')),
+          },
+        ],
+      };
+      await expect(
+        updater.applyExtensionUpdates(
+          host,
+          rows.map((row) => row.key)
+        )
+      ).rejects.toThrow(/changed/);
+      expect(requested).toEqual([latest('alpha'), latest('beta'), latest('alpha'), latest('beta')]);
+      expect(updateInputs).toEqual([]);
+    });
+
+    it('requires a separate acceptance for a held release on the same daemon', async () => {
+      const updater = await loadUpdater();
+      const { host, installed } = pageFixture();
+      installed[0].dependenciesPinned = true;
+      const [alpha] = await updater.checkExtensionUpdates(host);
+      await expect(updater.applyExtensionUpdates(host, [alpha.key])).rejects.toThrow(
+        /not be applied/
+      );
+      const [held] = await updater.extensionUpdateInventory(host);
+      expect(held.held).toBe(true);
+      expect(held.heldId).toBe(sentEvents.find((event) => event.type === 'update-held')?.heldId);
+      await expect(updater.applyExtensionUpdates(host, [held.key])).rejects.toThrow(/changed/);
+      const other = { ...host, id: 'other' };
+      expect((await updater.extensionUpdateInventory(other))[0].heldId).toBeUndefined();
+      await expect(updater.acceptUnpinnedExtensionUpdate(held.heldId!, other)).resolves.toEqual({
+        error: expect.any(String),
+      });
+      expect(updateInputs).toEqual([]);
+      await expect(updater.acceptUnpinnedExtensionUpdate(held.heldId!, host)).resolves.toEqual({
+        ok: true,
+      });
+      expect(updateInputs).toEqual([
+        expect.objectContaining({ acceptUnpinned: true, folderName: 'alpha' }),
+      ]);
+      expect((await updater.extensionUpdateInventory(host))[0].held).toBeUndefined();
+    });
+
+    it('reports a failed approval once, keeps the hold and requires a new approval to retry', async () => {
+      const updater = await loadUpdater();
+      const { host, installed } = pageFixture();
+      installed[0].dependenciesPinned = true;
+      const [alpha] = await updater.checkExtensionUpdates(host);
+      await expect(updater.applyExtensionUpdates(host, [alpha.key])).rejects.toThrow();
+      const [held] = await updater.extensionUpdateInventory(host);
+      const heldId = held.heldId!;
+      sentEvents.length = 0;
+      const update = vi.fn(host.update).mockRejectedValueOnce(new Error('Setup failed.'));
+      host.update = update;
+      let reread: ReturnType<typeof updater.extensionUpdateInventory> | undefined;
+      const notify = host.notify;
+      host.notify = (event) => {
+        notify(event);
+        if (event.type === 'update-error') reread = updater.extensionUpdateInventory(host);
+      };
+
+      const first = updater.acceptUnpinnedExtensionUpdate(heldId, host);
+      await expect(updater.acceptUnpinnedExtensionUpdate(heldId, host)).resolves.toEqual({
+        error: expect.stringContaining('in progress'),
+      });
+      await expect(first).resolves.toEqual({ error: 'Setup failed.', reported: true });
+      expect(sentEvents.filter((event) => event.type === 'update-error')).toEqual([
+        { type: 'update-error', ext: 'alpha', error: 'Setup failed.' },
+      ]);
+      expect(sentEvents.map((event) => event.type)).not.toContain('update-done');
+      expect(sentEvents.map((event) => event.type)).not.toContain('all-done');
+      expect((await reread)?.[0]).toEqual(held);
+      await expect(updater.applyExtensionUpdates(host, [held.key])).rejects.toThrow();
+      expect(update).toHaveBeenCalledTimes(1);
+
+      await expect(updater.acceptUnpinnedExtensionUpdate(heldId, host)).resolves.toEqual({
+        ok: true,
+      });
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(updateInputs).toEqual([expect.objectContaining({ acceptUnpinned: true })]);
+      expect((await updater.extensionUpdateInventory(host))[0].held).toBeUndefined();
+    });
+
+    it('distinguishes a failed release lookup from a successful check', async () => {
+      const updater = await loadUpdater();
+      const { host, api, latest } = pageFixture();
+      delete api[latest('beta')];
+      const [alpha, beta] = await updater.checkExtensionUpdates(host);
+      expect(alpha.updateVersion).toBe('1.1.0');
+      expect(beta.checkFailed).toBe(true);
+      expect(beta.updateVersion).toBeUndefined();
+      expect(updateInputs).toEqual([]);
+    });
+
+    it('skips a hold when another window selects a batch before learning about it', async () => {
+      const updater = await loadUpdater();
+      const { host, installed } = pageFixture();
+      installed[0].dependenciesPinned = true;
+      const rows = await updater.checkExtensionUpdates(host);
+      await expect(updater.applyExtensionUpdates(host, [rows[0].key])).rejects.toThrow();
+      await updater.applyExtensionUpdates(
+        host,
+        rows.map((row) => row.key)
+      );
+      expect(updateInputs.map((input) => input.folderName)).toEqual(['beta']);
+      expect((await updater.extensionUpdateInventory(host))[0].held).toBe(true);
+    });
+
+    it('rejects changed bytes through the same checksum guard and reports the failed update', async () => {
+      const updater = await loadUpdater();
+      const { host, files, download } = pageFixture();
+      const [alpha] = await updater.checkExtensionUpdates(host);
+      files[download('alpha')] = Buffer.from('corrupt');
+      await expect(updater.applyExtensionUpdates(host, [alpha.key])).rejects.toThrow(
+        /not be applied/
+      );
+      expect(updateInputs).toEqual([]);
+      expect(sentEvents).toContainEqual(
+        expect.objectContaining({
+          type: 'update-error',
+          error: expect.stringMatching(/checksum/),
+        })
+      );
+      expect(sentEvents.at(-1)).toEqual({ type: 'all-done', updatedCount: 0 });
+    });
+
+    it('queues startup checks behind page reads without merging them into a read', async () => {
+      const updater = await loadUpdater();
+      const { host } = pageFixture();
+      const inventory = vi.fn(host.inventory);
+      host.inventory = inventory;
+      updater.setExtensionUpdateHost(() => host);
+      const read = updater.extensionUpdateInventory(host);
+      const startup = updater.runExtensionUpdateCheck();
+      expect(updater.runExtensionUpdateCheck()).toBe(startup);
+      await read;
+      await startup;
+      expect(inventory).toHaveBeenCalledTimes(2);
+      expect(updateInputs.map((input) => input.folderName)).toEqual(['alpha', 'beta']);
+    });
+
+    it('cancels queued page operations when quitting', async () => {
+      const updater = await loadUpdater();
+      const { host, requested } = pageFixture();
+      const check = updater.checkExtensionUpdates(host);
+      const read = updater.extensionUpdateInventory(host);
+      updater.abortExtensionUpdates();
+      await expect(check).rejects.toThrow(/quitting/);
+      await expect(read).rejects.toThrow(/quitting/);
+      expect(requested).toEqual([]);
+      expect(updateInputs).toEqual([]);
+    });
   });
 
   describe('stopping at quit, and a stalled download', () => {

@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { load } from 'js-yaml';
 import WorkflowsView from './WorkflowsView';
+import { workflowListing, workflowYaml } from './workflowListing';
 import { workflowsCopy as copy } from './copy';
 
 const mocks = vi.hoisted(() => ({
   listSavedWorkflows: vi.fn(),
+  saveWorkflow: vi.fn(),
+  parseWorkflowFromFile: vi.fn(),
   refreshConfig: vi.fn(),
   setWorkflowSlashCommand: vi.fn(),
   startAgent: vi.fn(),
@@ -21,12 +24,25 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../workflow/workflow_management', () => ({
   listSavedWorkflows: mocks.listSavedWorkflows,
+  saveWorkflow: mocks.saveWorkflow,
+  parseWorkflowFromFile: mocks.parseWorkflowFromFile,
   convertToLocaleDateString: () => 'Jul 11, 2026',
+}));
+
+vi.mock('../baam/registry', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../baam/registry')>()),
+  loadRegistry: vi
+    .fn()
+    .mockResolvedValue({ live: false, registry: { skills: [], extensions: [] } }),
 }));
 
 vi.mock('../../hooks/useNavigation', () => ({ useNavigation: () => mocks.setView }));
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
+  skillCatalogHandler: vi
+    .fn()
+    .mockResolvedValue({ data: { generation: 0, roots: [], skills: [], bundles: [] } }),
+  getExtensions: vi.fn().mockResolvedValue({ data: { extensions: [] } }),
   setWorkflowSlashCommand: mocks.setWorkflowSlashCommand,
   startAgent: mocks.startAgent,
   scheduleWorkflow: mocks.scheduleWorkflow,
@@ -48,10 +64,6 @@ vi.mock('./CreateEditWorkflowModal', () => ({
   default: ({ isOpen, isCreateMode }: { isOpen: boolean; isCreateMode?: boolean }) =>
     isOpen ? <div data-testid={isCreateMode ? 'workflow-creator' : 'workflow-editor'} /> : null,
 }));
-vi.mock('../ui/scroll-area', () => ({
-  ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-}));
-
 /** Radix opens a dropdown on pointerdown, not click. */
 async function openRowMenu(title: string) {
   fireEvent.pointerDown(await screen.findByRole('button', { name: copy.moreActionsNamed(title) }), {
@@ -66,7 +78,20 @@ async function chooseFromRowMenu(title: string, item: string) {
   fireEvent.click(await screen.findByRole('menuitem', { name: item }));
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+
   vi.clearAllMocks();
   mocks.refreshConfig.mockResolvedValue(undefined);
   mocks.setWorkflowSlashCommand.mockResolvedValue({ data: undefined });
@@ -105,7 +130,7 @@ describe('WorkflowsView scheduled deletion', () => {
       })
     );
     await waitFor(() => expect(mocks.listSavedWorkflows).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole('heading', { name: copy.emptyTitle })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Create a workflow' })).toBeInTheDocument();
     expect(mocks.toastSuccess).toHaveBeenCalledWith({
       title: copy.deleted('Scheduled cohort fixture'),
     });
@@ -113,7 +138,7 @@ describe('WorkflowsView scheduled deletion', () => {
 });
 
 describe('WorkflowsView loading transition', () => {
-  it('shows its skeleton immediately and reveals loaded workflows without a blank timer gap', async () => {
+  it('announces loading immediately and reveals loaded workflows without a blank timer gap', async () => {
     let finishLoad: ((value: unknown[]) => void) | undefined;
     mocks.listSavedWorkflows.mockReturnValueOnce(
       new Promise<unknown[]>((resolve) => {
@@ -121,13 +146,13 @@ describe('WorkflowsView loading transition', () => {
       })
     );
 
-    const { container } = render(
+    render(
       <MemoryRouter>
         <WorkflowsView />
       </MemoryRouter>
     );
 
-    expect(container.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
+    expect(screen.getByText('Loading workflows…')).toBeInTheDocument();
     finishLoad?.([
       {
         id: 'workflow-1',
@@ -139,7 +164,7 @@ describe('WorkflowsView loading transition', () => {
 
     expect(await screen.findByText('Cohort Review')).toBeInTheDocument();
     await waitFor(() => {
-      expect(container.querySelector('[data-slot="skeleton"]')).not.toBeInTheDocument();
+      expect(screen.queryByText('Loading workflows…')).not.toBeInTheDocument();
     });
   });
 
@@ -216,26 +241,17 @@ describe('WorkflowsView loading transition', () => {
     }
   );
 
-  it('presents a one-sentence empty state whose only action is a link', async () => {
+  it('offers creation in an empty personal section alongside the marketplace', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([]);
-
     render(
       <MemoryRouter>
         <WorkflowsView />
       </MemoryRouter>
     );
-
-    const title = await screen.findByRole('heading', { name: copy.emptyTitle });
-    const emptyState = title.closest('section');
-
-    expect(emptyState).toHaveAccessibleDescription(copy.emptyDescription);
-    // The band holds the view's one accent ("New workflow"); the empty state
-    // offers at most a link, never a second filled button.
-    const emptyActions = within(emptyState as HTMLElement);
-    const actions = emptyActions.getAllByRole('button');
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toHaveAccessibleName(copy.importWorkflow);
-    expect(actions[0].className).not.toContain('bg-background-accent');
+    const create = await screen.findByRole('button', { name: 'Create a workflow' });
+    expect(screen.getByText(workflowListing.name)).toBeInTheDocument();
+    fireEvent.click(create);
+    expect(screen.getByTestId('workflow-creator')).toBeInTheDocument();
   });
 
   it('proves that starting a workflow came from the renderer user', async () => {
@@ -256,7 +272,7 @@ describe('WorkflowsView loading transition', () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: copy.runNamed('Cohort Review') }));
+    await chooseFromRowMenu('Cohort Review', copy.run);
 
     await waitFor(() => {
       expect(mocks.startAgent).toHaveBeenCalledWith({
@@ -271,15 +287,36 @@ describe('WorkflowsView loading transition', () => {
     });
   });
 
+  it('cancels the export without writing or claiming success', async () => {
+    mocks.listSavedWorkflows.mockResolvedValueOnce([
+      {
+        id: 'a',
+        file_path: '/tmp/export.yaml',
+        workflow: { title: 'Export test', description: 'Test' },
+      },
+    ]);
+    mocks.workflowToYaml.mockResolvedValueOnce({ data: { yaml: 'title: Export test' } });
+    const original = window.electron;
+    const showSaveDialog = vi.fn().mockResolvedValue({ canceled: true });
+    const writeFile = vi.fn();
+    window.electron = { ...original, showSaveDialog, writeFile };
+    try {
+      render(
+        <MemoryRouter>
+          <WorkflowsView />
+        </MemoryRouter>
+      );
+      await chooseFromRowMenu('Export test', copy.exportToFile);
+      await waitFor(() => expect(showSaveDialog).toHaveBeenCalledOnce());
+      expect(writeFile).not.toHaveBeenCalled();
+      expect(mocks.toastSuccess).not.toHaveBeenCalled();
+      expect(mocks.toastError).not.toHaveBeenCalled();
+    } finally {
+      window.electron = original;
+    }
+  });
+
   it('reports a refused file write without saying the workflow was exported', async () => {
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-    );
     mocks.listSavedWorkflows.mockResolvedValueOnce([
       {
         id: 'workflow-1',
@@ -291,6 +328,7 @@ describe('WorkflowsView loading transition', () => {
     mocks.workflowToYaml.mockResolvedValueOnce({ data: { yaml: 'title: Cohort Review' } });
     const writeFile = vi.fn().mockResolvedValue(false);
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const original = window.electron;
     window.electron = {
       showSaveDialog: vi
         .fn()
@@ -313,8 +351,8 @@ describe('WorkflowsView loading transition', () => {
       expect(writeFile).toHaveBeenCalledWith('/Volumes/export.yaml', 'title: Cohort Review');
       expect(mocks.toastSuccess).not.toHaveBeenCalled();
     } finally {
+      window.electron = original;
       errorLog.mockRestore();
-      vi.unstubAllGlobals();
     }
   });
 });
@@ -451,16 +489,20 @@ describe('WorkflowsView dialogs and rows after vision round 1', () => {
     ]);
     renderView();
 
-    const rows = await screen.findAllByTestId('workflow-row');
-    expect(rows).toHaveLength(2);
-    const [builtIn, other] = rows;
-    expect(within(builtIn).getByText('Cohort Review')).toBeInTheDocument();
-    expect(builtIn.querySelector('time')).toBeNull();
-    expect(other.querySelector('time')).not.toBeNull();
+    expect(await screen.findByText('Other')).toBeInTheDocument();
+    expect(screen.queryByText('Cohort Review')).toBeNull();
+    fireEvent.change(screen.getByRole('searchbox', { name: copy.filterLabel }), {
+      target: { value: 'cohort' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: /^Cohort Review/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(/Recreated automatically if deleted/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
+    expect(dialog.querySelector('time')).toBeNull();
   });
 });
 
-describe('WorkflowsView on the settings visual vocabulary', () => {
+describe('WorkflowsView library controls', () => {
   const WORKFLOW = {
     id: 'workflow-1',
     file_path: '/tmp/workflow.yaml',
@@ -481,36 +523,24 @@ describe('WorkflowsView on the settings visual vocabulary', () => {
       </MemoryRouter>
     );
 
-  it('puts the title, its help, the filter, Import and one primary on the band', async () => {
+  it('groups creation, import and marketplace browsing under Add workflow', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([]);
     const { container } = renderView();
-
     expect(screen.getByRole('heading', { level: 1, name: copy.title })).toBeInTheDocument();
-    // The description is help behind an InfoTip, not a paragraph under the title.
     expect(screen.getByRole('button', { name: `About ${copy.title}` })).toHaveAccessibleDescription(
       copy.info
     );
-    expect(container.querySelector('.biorouter-page-header p')).toBeNull();
-
-    // The band (spec 3.10): the page's actions sit at its trailing edge, in
-    // PageHeader's own cluster, not in a hand-rolled `flex gap-3`.
-    const strip = container.querySelector('.biorouter-page-header-actions');
-    expect(strip).not.toBeNull();
-    const stripActions = within(strip as HTMLElement);
-    expect(stripActions.getByRole('searchbox', { name: copy.filterLabel })).toBeInTheDocument();
-    expect(stripActions.getByRole('button', { name: copy.importWorkflow })).toHaveClass(
-      'bg-transparent'
-    );
-    const primary = stripActions.getByRole('button', { name: copy.newWorkflow });
-    expect(primary).toHaveClass('bg-background-accent');
-    // One accent on the band, and none anywhere else on the page.
-    expect(container.querySelectorAll('button.bg-background-accent')).toHaveLength(1);
-
-    // `page-transition` matches no CSS rule in this repo and resolves to no
-    // animation in the running app. It was on this header; it does not come back.
-    expect(container.querySelector('.page-transition')).toBeNull();
-
-    await screen.findByRole('heading', { name: copy.emptyTitle });
+    const band = within(container.querySelector<HTMLElement>('.biorouter-page-header-actions')!);
+    expect(band.getByRole('searchbox', { name: copy.filterLabel })).toBeInTheDocument();
+    const add = band.getByRole('button', { name: 'Add workflow' });
+    expect(add).not.toHaveClass('bg-background-accent');
+    fireEvent.pointerDown(add, { button: 0, ctrlKey: false });
+    expect(await screen.findByRole('menuitem', { name: 'New workflow…' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Browse the marketplace' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import workflow…' }));
+    expect(
+      await screen.findByRole('dialog', { name: copy.importDialog.title })
+    ).toBeInTheDocument();
   });
 
   it('filters the rows from the band', async () => {
@@ -529,129 +559,64 @@ describe('WorkflowsView on the settings visual vocabulary', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: copy.filterLabel }), {
       target: { value: 'variant' },
     });
-    expect(screen.getByText('Variant calling')).toBeInTheDocument();
-    expect(screen.queryByText(WORKFLOW.workflow.title)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: copy.moreActionsNamed('Variant calling') })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: WORKFLOW.workflow.title })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByRole('searchbox', { name: copy.filterLabel }), {
       target: { value: 'nothing like it' },
     });
-    expect(screen.getByRole('heading', { name: copy.noMatchTitle })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: copy.moreActionsNamed('Variant calling') })
+    ).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: copy.filterLabel }), {
+      target: { value: '/cohort-review' },
+    });
+    expect(
+      screen.getByRole('button', { name: copy.moreActionsNamed(WORKFLOW.workflow.title) })
+    ).toBeInTheDocument();
   });
 
-  /**
-   * Both reading columns, not just the body's. The header's hairline is
-   * full-bleed, so a header on one measure and a body on another shows as a
-   * step in the left edge they share — which is invisible to jsdom and visible
-   * immediately in the app.
-   */
-  it('puts every reading column on the chat measure', async () => {
+  it('shows one library measure with the personal row and a real marketplace listing', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     const { container } = renderView();
-    await screen.findByRole('button', { name: copy.runNamed(WORKFLOW.workflow.title) });
-
-    const columns = container.querySelectorAll('.biorouter-readable-content');
-    // The vacuous pass: with no columns the loop below asserts nothing. The band
-    // sits in no column, so the body's is the one there is.
-    expect(columns.length).toBeGreaterThan(0);
-    for (const column of columns) expect(column).toHaveAttribute('data-size', 'chat');
+    const row = await screen.findByRole('button', { name: WORKFLOW.workflow.title });
+    const measures = container.querySelectorAll('.br-library-measure');
+    expect(measures).toHaveLength(1);
+    expect(measures[0]).toContainElement(row);
+    expect(measures[0]).toContainElement(
+      screen.getByRole('button', { name: workflowListing.name })
+    );
+    expect(row).toHaveAccessibleDescription(
+      'Daily 2 PM · /cohort-review · ' + WORKFLOW.workflow.description
+    );
+    expect(row).not.toHaveAttribute('title');
   });
 
-  /**
-   * The row has to survive ~704px of content box with seven actions in it. A
-   * flex item's `min-width: auto` is what let the title push its siblings out,
-   * and `truncate` makes that min-content width the WHOLE string — so the two
-   * classes are a pair and neither alone is the fix.
-   *
-   * The old cap this replaced was `max-w-[50vw]`: keyed to the viewport rather
-   * than to the pane, so at 1440px it resolved wider than the column it was
-   * supposed to fit inside. Asserted as "no `vw` cap anywhere in the row"
-   * rather than as the one spelling, because any viewport-keyed ceiling on a
-   * row inside a fixed measure is the same mistake.
-   */
-  it('lets a long row title shrink instead of pushing the actions out', async () => {
+  it('keeps a long title accessible with the actual schedule and slash command', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     renderView();
-
-    const title = await screen.findByRole('heading', { level: 3, name: WORKFLOW.workflow.title });
-    expect(title).toHaveClass('min-w-0');
-    expect(title).toHaveClass('truncate');
-
-    const row = title.closest('.biorouter-list-row');
-    expect(row).not.toBeNull();
-    // `getAttribute` rather than `.className`: on an SVG element the property
-    // is an `SVGAnimatedString`, which stringifies to `[object
-    // SVGAnimatedString]` and would make the regex below vacuously true there.
-    const viewportCapped = Array.from(row!.querySelectorAll('*'))
-      .map((element) => element.getAttribute('class') ?? '')
-      .filter((classes) => /max-w-\[[^\]]*vw\]/.test(classes));
-    expect(viewportCapped).toEqual([]);
-
-    // The action slot is the box that must NOT give ground (`.br-row-actions-slot` is
-    // `flex: none`, authored in main.css).
-    const run = screen.getByRole('button', { name: copy.runNamed(WORKFLOW.workflow.title) });
-    expect(run.closest('[data-slot="row-actions-slot"]')).toHaveClass('br-row-actions-slot');
+    await screen.findByRole('button', { name: copy.moreActionsNamed(WORKFLOW.workflow.title) });
+    expect(screen.getByText(/Daily 2 PM/)).toHaveTextContent('/cohort-review');
+    fireEvent.click(screen.getByText(WORKFLOW.workflow.title));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: copy.run })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
+    expect(dialog).toHaveTextContent('Every day at 2:00 PM');
+    expect(dialog).toHaveTextContent('/cohort-review');
+    expect(dialog.querySelector('time')).toHaveAttribute('datetime', WORKFLOW.last_modified);
+    expect(mocks.startAgent).not.toHaveBeenCalled();
   });
 
-  /**
-   * V3-R3-4: a `title` attribute on the row title is turned into a tooltip by AppTooltipLayer,
-   * and the tooltip said the name the row already shows (the title was whole, not cut). The
-   * Scheduler and Skills rows show none, so the three views answered a hover differently.
-   */
-  it('puts no tooltip on the row title, as the Scheduler and Skills rows have none', async () => {
-    mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
-    renderView();
-
-    const title = await screen.findByRole('heading', { level: 3, name: WORKFLOW.workflow.title });
-    expect(title).not.toHaveAttribute('title');
-    expect(title.closest('[data-testid="workflow-row"]')!.querySelector('h3[title]')).toBeNull();
-  });
-
-  /**
-   * Two lines and two actions (spec 3.10). Line 1 is the title and its state as neutral
-   * badges; line 2 the description. At rest the trailing edge shows only the modified time;
-   * on hover or focus Run and `⋯` replace it. The state the two tinted buttons used to carry
-   * (a slash command exists, a schedule exists) is the badges now.
-   */
-  it('says its state in badges on line 1, and keeps two ghost actions', async () => {
-    mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
-    renderView();
-
-    const run = await screen.findByRole('button', { name: copy.runNamed(WORKFLOW.workflow.title) });
-    const row = run.closest('[data-testid="workflow-row"]') as HTMLElement;
-    expect(row).toHaveClass('biorouter-list-row');
-
-    const badges = within(row);
-    expect(badges.getByText('/cohort-review')).toBeInTheDocument();
-    const cron = badges.getByText('Daily 2 PM');
-    // The whole rule is one hover or Tab away, on the badge itself.
-    expect(cron).toHaveAccessibleDescription('Every day at 2:00 PM');
-    expect(badges.getByText(WORKFLOW.workflow.description)).toHaveClass('truncate');
-
-    // The modified time sits in the sans face with tabular figures, never mono.
-    const time = row.querySelector('time');
-    expect(time).not.toBeNull();
-    expect(time).toHaveClass('tabular-nums');
-    expect(time!.className).not.toContain('font-mono');
-
-    // Run and `⋯`, both ghost on the 32px round rung; no other button in the row.
-    const more = badges.getByRole('button', {
-      name: copy.moreActionsNamed(WORKFLOW.workflow.title),
-    });
-    for (const action of [run, more]) {
-      expect(action).toHaveClass('bg-transparent');
-      expect(action).toHaveClass('w-control-md');
-      expect(action).toHaveClass('h-control-md');
-    }
-    expect(badges.getAllByRole('button')).toHaveLength(2);
-  });
-
-  it('holds every other verb in the row menu, Delete last and destructive', async () => {
+  it('offers Run first, preserves the destructive Delete item and adds Show details', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     renderView();
     await openRowMenu(WORKFLOW.workflow.title);
 
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
+      copy.run,
       copy.runInNewWindow,
       copy.edit,
       copy.slashCommandItem,
@@ -660,52 +625,61 @@ describe('WorkflowsView on the settings visual vocabulary', () => {
       copy.copyYaml,
       copy.exportToFile,
       copy.delete,
+      'Show details',
     ]);
-    expect(items[items.length - 1]).toHaveAttribute('data-variant', 'destructive');
+    expect(screen.getByRole('menuitem', { name: copy.delete })).toHaveAttribute(
+      'data-variant',
+      'destructive'
+    );
   });
 
   it('opens the same menu on a right-click of the row', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     renderView();
-    fireEvent.contextMenu(await screen.findByText(WORKFLOW.workflow.description));
+    fireEvent.contextMenu(await screen.findByText(WORKFLOW.workflow.title));
     expect(await screen.findByRole('menuitem', { name: copy.delete })).toBeInTheDocument();
   });
 
-  it('opens the editor on a row click, but not on a click of its own controls', async () => {
+  it('omits the unsupported second window in a served browser', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
-    mocks.startAgent.mockReturnValueOnce(new Promise(() => {}));
+    document.documentElement.dataset.biorouterSurface = 'headless';
+    try {
+      renderView();
+      await openRowMenu(WORKFLOW.workflow.title);
+      expect(await screen.findByRole('menuitem', { name: copy.run })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: copy.runInNewWindow })).toBeNull();
+    } finally {
+      delete document.documentElement.dataset.biorouterSurface;
+    }
+  });
+
+  it('keeps identically titled files distinct through confirmation and deletion', async () => {
+    const first = { ...WORKFLOW, workflow: { title: 'Review', description: 'One' } };
+    const second = { ...first, id: 'another', file_path: '/tmp/other.yaml' };
+    mocks.listSavedWorkflows.mockResolvedValueOnce([first, second]).mockResolvedValueOnce([first]);
     renderView();
-
-    fireEvent.click(
-      await screen.findByRole('button', { name: copy.runNamed(WORKFLOW.workflow.title) })
+    await chooseFromRowMenu('Review · other.yaml', copy.delete);
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Review · other.yaml');
+    fireEvent.click(within(dialog).getByRole('button', { name: copy.deleteConfirm }));
+    await waitFor(() =>
+      expect(mocks.deleteWorkflow).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { id: second.id } })
+      )
     );
-    expect(screen.queryByTestId('workflow-editor')).not.toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', { name: copy.moreActionsNamed('Review') })
+    ).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByText(WORKFLOW.workflow.description));
+  it('opens the editor only through Edit', async () => {
+    mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
+    renderView();
+    await chooseFromRowMenu(WORKFLOW.workflow.title, copy.edit);
     expect(screen.getByTestId('workflow-editor')).toBeInTheDocument();
+    expect(mocks.startAgent).not.toHaveBeenCalled();
   });
 
-  /**
-   * Loading is rows that are the shape of rows. The list shell is what makes
-   * them share the loaded list's hairlines rather than sitting in a second,
-   * differently-spaced stack.
-   */
-  it('loads as skeleton rows inside the list shell', () => {
-    mocks.listSavedWorkflows.mockReturnValueOnce(new Promise(() => {}));
-    const { container } = renderView();
-
-    const shell = container.querySelector('.biorouter-list-shell');
-    expect(shell).not.toBeNull();
-    expect(shell!.querySelectorAll('.biorouter-list-row').length).toBe(3);
-    expect(shell!.querySelectorAll('[data-slot="skeleton"]').length).toBeGreaterThan(0);
-  });
-
-  /**
-   * The error state fills the body, so it is the shared `EmptyState` — not a
-   * hand-rolled centred stack with its own icon size and its own type ramp.
-   * The daemon's message is the description, so a failure still says what
-   * failed.
-   */
   it('reports a failed load through the shared empty state, with a retry', async () => {
     mocks.listSavedWorkflows.mockRejectedValueOnce(new Error('the daemon is not reachable'));
     renderView();
@@ -716,7 +690,7 @@ describe('WorkflowsView on the settings visual vocabulary', () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     fireEvent.click(screen.getByRole('button', { name: copy.tryAgain }));
     expect(
-      await screen.findByRole('button', { name: copy.runNamed(WORKFLOW.workflow.title) })
+      await screen.findByRole('button', { name: copy.moreActionsNamed(WORKFLOW.workflow.title) })
     ).toBeInTheDocument();
   });
 });
@@ -866,5 +840,77 @@ describe("the Workflows page's schedule writes carry the proof and read the answ
     });
     expect(mocks.toastError).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+});
+
+describe('adding the bundled marketplace workflow', () => {
+  const workflow = load(workflowYaml) as import('../../api').Workflow;
+  const manifest = {
+    id: 'saved-copy',
+    file_path: '/tmp/dashboard.yaml',
+    last_modified: '2026-12-12',
+    workflow,
+  };
+
+  async function review() {
+    render(
+      <MemoryRouter>
+        <WorkflowsView />
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(screen.queryByText('Loading workflows…')).toBeNull());
+    fireEvent.click(await screen.findByRole('button', { name: 'Add ' + workflowListing.name }));
+    const dialog = await screen.findByRole('dialog');
+    expect(mocks.saveWorkflow).not.toHaveBeenCalled();
+    expect(mocks.parseWorkflowFromFile).not.toHaveBeenCalled();
+    const add = within(dialog).getByRole('button', { name: copy.addToMine });
+    expect(add).toBeEnabled();
+    return add;
+  }
+
+  it('saves a fresh copy alongside an edited namesake and never starts or schedules it', async () => {
+    const edited = {
+      ...manifest,
+      id: 'edited',
+      file_path: '/tmp/edited.yaml',
+      workflow: { ...workflow, prompt: 'Modified' },
+    };
+    mocks.listSavedWorkflows
+      .mockResolvedValueOnce([edited])
+      .mockResolvedValueOnce([edited, manifest]);
+    mocks.parseWorkflowFromFile.mockResolvedValueOnce(workflow);
+    mocks.saveWorkflow.mockResolvedValueOnce(manifest.id);
+    fireEvent.click(await review());
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith({
+        title: copy.importDialog.imported(workflow.title),
+      })
+    );
+    expect(mocks.parseWorkflowFromFile).toHaveBeenCalledWith(workflowYaml);
+    expect(mocks.saveWorkflow).toHaveBeenCalledExactlyOnceWith(workflow, null);
+    expect(mocks.listSavedWorkflows).toHaveBeenCalledTimes(2);
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+    expect(mocks.scheduleWorkflow).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: copy.addToMine })).toBeNull();
+  });
+
+  it('shows a daemon validation refusal and writes nothing', async () => {
+    mocks.listSavedWorkflows.mockResolvedValueOnce([]);
+    mocks.parseWorkflowFromFile.mockRejectedValueOnce(new Error('Invalid YAML'));
+    fireEvent.click(await review());
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent('Invalid YAML'));
+    expect(mocks.saveWorkflow).not.toHaveBeenCalled();
+    expect(mocks.startAgent).not.toHaveBeenCalled();
+  });
+
+  it('does not claim success until the returned id is in the reloaded list', async () => {
+    mocks.listSavedWorkflows.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    mocks.parseWorkflowFromFile.mockResolvedValueOnce(workflow);
+    mocks.saveWorkflow.mockResolvedValueOnce('missing');
+    fireEvent.click(await review());
+    await waitFor(() => expect(screen.getByRole('dialog')).toHaveTextContent(copy.unconfirmed));
+    expect(mocks.toastSuccess).not.toHaveBeenCalled();
+    expect(mocks.startAgent).not.toHaveBeenCalled();
   });
 });

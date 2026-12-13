@@ -24,8 +24,8 @@ const css = readFileSync(resolve(here, 'brxt-install.css'), 'utf8');
 /** `main.css`'s values for the tokens the recipe reads (light), and the dark overrides. */
 const TOKENS = `:root {
   --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, sans-serif;
-  --radius-container: 12px;
-  --radius-element: 8px;
+  --radius-container: 6px;
+  --radius-element: 4px;
   --background-default: #ffffff;
   --background-fill: #f4f4f2;
   --background-fill-strong: #eaeae6;
@@ -138,7 +138,7 @@ describe('The .brxt dialog on the fill recipe in a real layout engine', { timeou
         // The edge stays a border, transparent: forced colours draw it, and nothing moves.
         expect(zone.edgeWidth).toBe('1px');
         expect(zone.edgeColor).toBe('rgba(0, 0, 0, 0)');
-        expect(zone.radius).toBe('12px');
+        expect(zone.radius).toBe('6px');
         expect(zone.shadow).toBe('none');
         // One filled field the dialog's full width: 24px of air above and below the plate and line.
         expect(zone.width).toBe(448);
@@ -158,7 +158,7 @@ describe('The .brxt dialog on the fill recipe in a real layout engine', { timeou
         const zone = await paint(tab, 'zone');
         expect(plate.width).toBe(32);
         expect(plate.height).toBe(32);
-        expect(plate.radius).toBe('8px');
+        expect(plate.radius).toBe('4px');
         expect(plate.background).toBe(mode === 'dark' ? 'rgb(27, 27, 25)' : 'rgb(255, 255, 255)');
         // A fill never sits on a fill: the plate is not the zone's own colour.
         expect(plate.background).not.toBe(zone.background);

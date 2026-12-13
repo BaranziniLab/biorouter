@@ -106,6 +106,14 @@ const STUBS: Array<[string, string]> = [
     export const getSkillOverrides = () => new Map();
   `,
   ],
+  [
+    'components/ConfigContext',
+    'export const useConfig=()=>({config:{}, upsert:async()=>{}}); export const usePrivacyTiersEnabled=()=>false; export const usePrivacyTiersRecord=()=>null; export const useExtensionsListIfProvided=()=>[]; export const ConfigProvider=()=>null; export class MalformedConfigError extends Error{} export const CONFIG_READ_REUSE_MS=2000;',
+  ],
+  [
+    'components/settings/capabilities/CapabilitiesSection',
+    'export const CapabilityDefault=()=>null;',
+  ],
   ['utils/userAction', `export const userActionHeaders = async () => ({});`],
 ];
 
@@ -182,7 +190,7 @@ const launchChromium = async (): Promise<Browser | null> => {
 
 /** The three dialogs, by the menu row that opens them and the field that should take first focus. */
 const DIALOGS = [
-  { item: SKILLS_COPY.browse, field: 'input[type="text"]', title: 'Browse skills' },
+  { item: SKILLS_COPY.bulk, field: 'input[type="text"]', title: 'Browse skills' },
   { item: SKILLS_COPY.fromSource, field: '#skill-source-url', title: 'Add skill' },
   { item: SKILLS_COPY.write, field: 'textarea', title: 'Write a skill' },
 ] as const;

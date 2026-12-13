@@ -225,6 +225,16 @@ impl World {
             .unwrap()
     }
 
+    async fn selected(&self, ids: &[&str]) -> RunReport {
+        self.engine()
+            .check(
+                &self.load(MarketplaceCatalogSource::Live),
+                Check::Selected(&strings(ids)),
+            )
+            .await
+            .unwrap()
+    }
+
     /// Install a release the way Settings does: from its pinned address,
     /// checked against its published digest.
     fn install(&self, id: &str, bytes: &[u8], release: &SkillRelease) {
@@ -327,6 +337,113 @@ async fn an_older_release_is_updated_with_a_backup_and_one_history_line() {
         "an up-to-date skill was downloaded again"
     );
     assert_eq!(history(&world.env, Some("demo")).len(), 1);
+}
+
+async fn listed_skills(ids: &[&str]) -> World {
+    let world = World::new();
+    for &id in ids {
+        let old = single(id, "1.0.0", "old");
+        world.install(id, &old, &row(id, "1.0.0", &old, SkillReleaseKind::Skill));
+        let new = single(id, "1.1.0", "new");
+        world.publish(row(id, "1.1.0", &new, SkillReleaseKind::Skill), &new);
+    }
+    world.run(RunMode::DISPLAY).await;
+    world
+}
+
+#[tokio::test]
+async fn a_selected_check_never_becomes_a_full_run() {
+    let world = listed_skills(&["alpha", "beta", "gamma"]).await;
+    let load = world.load(MarketplaceCatalogSource::Live);
+    let before = read_state(&world.env);
+    assert!(world
+        .engine()
+        .check(&load, Check::Selected(&[]))
+        .await
+        .is_err());
+    let offline = world
+        .engine()
+        .check(
+            &world.load(MarketplaceCatalogSource::LastGood),
+            Check::Selected(&strings(&["alpha"])),
+        )
+        .await
+        .unwrap();
+    assert!(!offline.acted);
+    assert_eq!(item(&offline, "alpha").state, UpdateState::UpdateListed);
+    assert_eq!(world.asked(), 0);
+    let beta = tree(&world.folder("beta"));
+    let report = world.selected(&["gamma", "alpha", "alpha"]).await;
+    assert_eq!(report.changed, strings(&["alpha", "gamma"]));
+    assert_eq!(report.items.len(), 2);
+    assert_eq!(world.asked(), 2);
+    assert_eq!(tree(&world.folder("beta")), beta);
+    assert!(history(&world.env, Some("beta")).is_empty());
+    assert!(backup::list(&world.env.backup_root(), "beta").is_empty());
+    let after = read_state(&world.env);
+    assert_eq!(after.items["beta"], before.items["beta"]);
+    assert_eq!(after.last_run, before.last_run);
+    assert!(after.last_applying_run.is_none());
+
+    // An empty intersection (a stale page or a retry) must not widen either.
+    assert!(world.selected(&["alpha"]).await.items.is_empty());
+    assert_eq!(world.asked(), 2);
+    assert_eq!(world.run(RunMode::PERSON).await.changed, strings(&["beta"]));
+}
+
+#[tokio::test]
+async fn a_selected_check_holds_edits_and_respects_stops_before_and_during_download() {
+    let world = listed_skills(&["early", "late", "stopped", "stopping", "clean"]).await;
+    let early = world.folder("early").join("SKILL.md");
+    let late = world.folder("late").join("SKILL.md");
+    std::fs::write(&early, "person's edits").unwrap();
+    world
+        .engine()
+        .set_updates("stopped", UpdatesMode::Off, true)
+        .await
+        .unwrap();
+    world.on_fetch("late", {
+        let late = late.clone();
+        move || std::fs::write(late, "new edits").unwrap()
+    });
+    let env = world.env.clone();
+    world.on_fetch("stopping", move || {
+        meanwhile(env, |engine| {
+            block_on(engine.set_updates("stopping", UpdatesMode::Off, true)).unwrap();
+        });
+    });
+
+    let ids = ["early", "late", "stopped", "stopping", "clean"];
+    let report = world.selected(&ids).await;
+    assert_eq!(report.changed, strings(&["clean"]));
+    assert_eq!(read(&early), "person's edits");
+    assert_eq!(read(&late), "new edits");
+    for id in ["early", "late"] {
+        assert_eq!(item(&report, id).state, UpdateState::ChangedLocally);
+        assert!(backup::list(&world.env.backup_root(), id).is_empty());
+    }
+    for id in ["stopped", "stopping"] {
+        let row = row_in_state(&world, id);
+        assert_eq!(row.updates, Some(UpdatesMode::Off));
+        assert_eq!(row.state, UpdateState::Stopped);
+        assert!(read(&world.folder(id).join("SKILL.md")).contains("old"));
+    }
+    assert_eq!(world.asked(), 3);
+    assert!(world.selected(&ids).await.items.is_empty());
+    assert_eq!(pending_notices(&world.env, NoticeSurface::Desktop).len(), 2);
+}
+
+#[tokio::test]
+async fn a_selected_check_cannot_switch_or_adopt_a_changed_target() {
+    let world = listed_skills(&["old-skill", "unmanaged"]).await;
+    publish_switch(&world, "old-skill", "replacement");
+    std::fs::remove_file(world.folder("unmanaged").join(receipt::RECEIPT_FILE)).unwrap();
+    let report = world.selected(&["old-skill", "unmanaged"]).await;
+    assert!(report.changed.is_empty());
+    assert_eq!(item(&report, "old-skill").state, UpdateState::Superseded);
+    assert!(!world.folder("replacement").exists());
+    assert!(receipt::read(&world.folder("unmanaged")).valid().is_none());
+    assert_eq!(world.asked(), 0);
 }
 
 #[tokio::test]
@@ -716,6 +833,17 @@ async fn a_digest_that_does_not_match_waits_then_fails_after_seven_days() {
     assert!(report.failed);
     assert!(read(&world.folder("demo").join("SKILL.md")).contains("old"));
     assert_eq!(pending_notices(&world.env, NoticeSurface::Desktop).len(), 1);
+
+    // A retry of a failed download still cannot approve an intervening edit.
+    let fixed = single("demo", "1.1.0", "new");
+    world.publish(
+        row("demo", "1.1.0", &fixed, SkillReleaseKind::Skill),
+        &fixed,
+    );
+    std::fs::write(world.folder("demo").join("mine.md"), "mine").unwrap();
+    let retry = world.selected(&["demo"]).await;
+    assert_eq!(item(&retry, "demo").state, UpdateState::ChangedLocally);
+    assert_eq!(read(&world.folder("demo").join("mine.md")), "mine");
 }
 
 #[tokio::test]
@@ -1280,6 +1408,46 @@ fn install_components(world: &World, bytes: &[u8], release: &SkillRelease, keep:
         )
         .unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_selected_component_check_cannot_add_or_update_siblings() {
+    let world = World::new();
+    let v1 = bundle("pack", "1.0.0", &[("alpha", "a1"), ("beta", "b1")]);
+    let mut r1 = row("pack", "1.0.0", &v1, SkillReleaseKind::Bundle);
+    r1.components = strings(&["alpha", "beta"]);
+    install_components(&world, &v1, &r1, &["alpha", "beta"]);
+    let v2 = bundle("pack", "1.1.0", &[("alpha", "a2"), ("beta", "b2")]);
+    let mut r2 = row("pack", "1.1.0", &v2, SkillReleaseKind::Bundle);
+    r2.components = r1.components.clone();
+    world.publish(r2, &v2);
+    world.run(RunMode::DISPLAY).await;
+    let beta = tree(&world.folder("beta"));
+    let report = world.selected(&["alpha"]).await;
+    assert_eq!(report.changed, strings(&["alpha"]));
+    assert_eq!(tree(&world.folder("beta")), beta);
+    assert_eq!(
+        row_in_state(&world, "beta").state,
+        UpdateState::UpdateListed
+    );
+
+    let v3 = bundle(
+        "pack",
+        "1.2.0",
+        &[("alpha", "a3"), ("beta", "b3"), ("gamma", "g3")],
+    );
+    let mut r3 = row("pack", "1.2.0", &v3, SkillReleaseKind::Bundle);
+    r3.components = strings(&["alpha", "beta", "gamma"]);
+    world.publish(r3, &v3);
+    let report = world.selected(&["beta"]).await;
+    assert!(report.changed.is_empty());
+    assert_eq!(tree(&world.folder("beta")), beta);
+    assert!(!world.folder("gamma").exists());
+    world.run(RunMode::PERSON).await;
+    assert!(
+        world.folder("gamma").is_dir(),
+        "All still takes new members"
+    );
 }
 
 #[tokio::test]
@@ -2987,7 +3155,7 @@ fn only_folders_named_like_a_published_skill_are_read() {
         &row("kept", "1.0.0", &old, SkillReleaseKind::Skill),
     );
     let published: BTreeSet<String> = ["demo".to_owned()].into_iter().collect();
-    let names: Vec<String> = survey(&world.env.root, &published)
+    let names: Vec<String> = survey(&world.env.root, &published, None)
         .into_iter()
         .map(|(name, _)| name)
         .collect();

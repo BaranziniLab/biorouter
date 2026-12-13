@@ -4,6 +4,8 @@ import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
 import { updateMenuItems, type RowUpdateHandlers, type RowUpdates } from './SkillUpdateControls';
 import {
   backupText,
+  applyWaitingSkillUpdates,
+  checkSelectedUpdates,
   editedCopies,
   historyLineText,
   leftoverCopies,
@@ -41,6 +43,12 @@ const handlers: RowUpdateHandlers = {
 };
 
 describe('the update helpers', () => {
+  it('never submits an empty target list or bulk approval', async () => {
+    await expect(checkSelectedUpdates([])).rejects.toThrow('Choose at least one skill');
+    await expect(applyWaitingSkillUpdates([])).rejects.toThrow('Choose one skill');
+    await expect(applyWaitingSkillUpdates(['one', 'two'])).rejects.toThrow('Choose one skill');
+  });
+
   it('waits for a person only on a changed copy or a failure', () => {
     expect(needsPerson('changedLocally')).toBe(true);
     expect(needsPerson('failed')).toBe(true);

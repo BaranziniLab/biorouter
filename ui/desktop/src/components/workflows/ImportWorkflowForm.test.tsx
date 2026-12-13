@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ImportWorkflowForm from './ImportWorkflowForm';
 import { workflowsCopy } from './copy';
 
+const mocks = vi.hoisted(() => ({ parse: vi.fn(), save: vi.fn() }));
+
 vi.mock('../../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../api')>()),
-  parseWorkflow: vi.fn(),
+  parseWorkflow: mocks.parse,
+  saveWorkflow: mocks.save,
 }));
-vi.mock('../../workflow/workflow_management', () => ({ saveWorkflow: vi.fn() }));
 
 const copy = workflowsCopy.importDialog;
 const CSS = readFileSync(join(__dirname, 'workflows.css'), 'utf8');
@@ -20,6 +22,7 @@ const CSS = readFileSync(join(__dirname, 'workflows.css'), 'utf8');
  * fill ground with no resting outline.
  */
 describe('ImportWorkflowForm', () => {
+  beforeEach(() => vi.clearAllMocks());
   const renderForm = () =>
     render(<ImportWorkflowForm isOpen onClose={vi.fn()} onSuccess={vi.fn()} />);
 
@@ -33,6 +36,35 @@ describe('ImportWorkflowForm', () => {
     // One line: the old "or click to browse" second line is gone.
     expect(within(zone).queryByText(/click to browse/i)).toBeNull();
     expect(zone.querySelectorAll('p')).toHaveLength(0);
+  });
+
+  it('keeps the import dialog open on a parse refusal and does not save', async () => {
+    mocks.parse.mockRejectedValueOnce({ message: 'Invalid workflow format' });
+    renderForm();
+    const file = { name: 'invalid.yaml', text: async () => 'title: [' };
+    fireEvent.drop(screen.getByRole('button', { name: copy.drop }), {
+      dataTransfer: { files: [file] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid workflow format');
+    expect(mocks.parse).toHaveBeenCalledWith({ body: { content: 'title: [' }, throwOnError: true });
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('reports a read error before trying to parse the workflow', async () => {
+    renderForm();
+    const file = {
+      name: 'unavailable.yaml',
+      text: async () => {
+        throw new Error('Access refused');
+      },
+    };
+    fireEvent.drop(screen.getByRole('button', { name: copy.drop }), {
+      dataTransfer: { files: [file] },
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Access refused');
+    expect(mocks.parse).not.toHaveBeenCalled();
+    expect(mocks.save).not.toHaveBeenCalled();
   });
 
   it('rests on the fill, not on a dashed outline', () => {

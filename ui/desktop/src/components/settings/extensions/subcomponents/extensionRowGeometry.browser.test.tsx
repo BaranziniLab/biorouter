@@ -33,7 +33,7 @@ const main = readFileSync(resolve(here, '../../../../styles/main.css'), 'utf8');
 /** `main.css`'s values for the tokens the rows read, and the utilities the markup uses. */
 const TOKENS = `:root {
   --font-body: Arial, 'Helvetica Neue', Helvetica, ui-sans-serif, -apple-system, sans-serif;
-  --radius-md: 8px;
+  --radius-md: 4px;
   --radius-inner: 4px;
   --row-height: 40px;
   --icon-row: 16px;
@@ -64,9 +64,9 @@ h2, p { margin: 0; }
 .text-text-muted { color: var(--text-muted); } .text-text-default { color: var(--text-default); }
 .bg-background-medium { background: #ebe9e5; } .bg-background-muted { background: #f3f1ed; }
 .h-control-md { height: 32px; } .w-control-md { width: 32px; padding: 0; }
-.br-switch { flex: none; width: 32px; height: 20px; border: 0; border-radius: 10px; background: #bbb; padding: 0; }
-.br-info-tip { display: inline-flex; width: 24px; height: 24px; margin-block: -5px; margin-inline: -1px -5px; border: 0; padding: 0; background: none; }
-.br-info-tip > svg { width: 14px; height: 14px; }
+.br-switch { flex: none; width: 36px; height: 20px; border: 0; border-radius: 4px; background: #bbb; padding: 0; }
+.br-info-tip { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-block: -6px; margin-inline: -2px -6px; border: 0; padding: 0; background: none; }
+.br-info-tip > svg { width: 16px; height: 16px; }
 svg { flex: none; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }`;
 
@@ -328,7 +328,7 @@ describe('Extension rows in a real layout engine', { timeout: 90_000 }, () => {
       const glyph = await box(tab, '.br-ext-glyph', 0);
       const label = await box(tab, '#label', 0);
 
-      expect(toggle.width).toBe(32);
+      expect(toggle.width).toBe(36);
       expect(row.right - toggle.right).toBe(12);
       expect(Math.abs((toggle.top + toggle.bottom) / 2 - (row.top + row.bottom) / 2)).toBeLessThan(
         1
@@ -476,9 +476,9 @@ describe('Extension rows in a real layout engine', { timeout: 90_000 }, () => {
         };
       });
       expect(line.content).not.toBe('none');
-      // Inset by the row radius, so the line ends where the hover wash starts to curve.
+      // The straight line stays inset from the rounded hover corners.
       expect(line.inset).toBe('8px');
-      expect(line.radius).toBe('8px');
+      expect(line.radius).toBe('4px');
     } finally {
       await tab.close();
     }

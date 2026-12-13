@@ -10,20 +10,32 @@
 export const workflowsCopy = {
   title: 'Workflows',
   info: 'Reusable chat setups. Start one from here or with its slash command.',
-  filterLabel: 'Filter workflows',
+  filterLabel: 'Search workflows',
+  reviewData:
+    'Before running, review the instructions, your database access and your model’s data policy.',
+  fewer: 'Show fewer',
+  showAll: (count: number) => `Show all ${count}`,
+  remove: 'Remove…',
+  addToMine: 'Add to my workflows',
+  adding: 'Adding…',
+  marketNote: 'Bundled with Biorouter. Refresh checks your saved workflows.',
+  invalidTemplate: 'The parsed workflow differs from the bundled file.',
+  unconfirmed: 'Saved, but the new copy could not be verified. Refresh before adding again.',
+  unavailable: 'Reload your workflows to check for an existing copy.',
+  openFailed: 'Couldn’t open a new window',
+  addFailed: 'Couldn’t add this workflow.',
+  version: 'Version',
+  parameters: 'Parameters',
+  modifiedLabel: 'Modified',
+  file: 'File',
   importWorkflow: 'Import workflow',
   newWorkflow: 'New workflow',
 
-  emptyTitle: 'No workflows yet',
-  emptyDescription: 'Save a chat as a workflow, or start a new one.',
-  noMatchTitle: 'No matching workflows',
-  noMatchDescription: 'Try another search.',
   loadFailedTitle: 'Couldn’t load workflows',
   tryAgain: 'Try again',
 
   // Row. The action names carry the workflow, so ten rows' buttons can be told apart.
   run: 'Run',
-  runNamed: (title: string) => `Run ${title}`,
   moreActionsNamed: (title: string) => `More actions for ${title}`,
   runInNewWindow: 'Run in new window',
   edit: 'Edit',
@@ -35,7 +47,6 @@ export const workflowsCopy = {
   // A menu item that opens a confirmation takes the ellipsis, as Skills' Delete… does (V3-21).
   delete: 'Delete…',
   scheduleBadgeLabel: 'Schedule',
-  modified: (when: string) => `Modified ${when}`,
 
   deleteTitle: (title: string) => `Delete ${title}?`,
   // A destructive consequence: stays visible at the moment of decision (principle 2), as one

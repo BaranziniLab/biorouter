@@ -2,7 +2,7 @@ import { readBoundedResponse } from './boundedDownload';
 /** Select a published release for each package inventoried by the selected daemon.
  * The daemon owns its files, setup, rollback and enrollment throughout the update.
  */
-import { createHash } from 'crypto';
+import { createHash, createHmac, randomBytes } from 'crypto';
 import { readCheckedZip, type CheckedZip } from './safeZip';
 import log from './logger';
 import { isRegistryDocument, type RegistryFetchResult } from './registryCache';
@@ -10,6 +10,7 @@ import {
   checkBundleManifest,
   chooseExtensionRelease,
   cleanVersion,
+  parseGitHubRepo,
   type InstalledManifest,
 } from './extensionReleaseSource';
 import bundledRegistry from '../components/baam/registry.fallback.json';
@@ -40,6 +41,21 @@ interface ExtensionUpdateInfo {
    * pinned by the `uv.lock` its bundle shipped. True when it does not say.
    */
   installedPinned: boolean;
+}
+
+/** Renderer view of a daemon install. Package sources, credentials and install inputs stay in main. */
+export interface ExtensionUpdateRow {
+  key: string;
+  name: string;
+  folderName: string;
+  entryPoint?: string;
+  repository?: string;
+  registryId?: string;
+  version: string;
+  updateVersion?: string;
+  held?: boolean;
+  heldId?: string;
+  checkFailed?: boolean;
 }
 
 export interface ExtensionUpdateEvent {
@@ -331,6 +347,7 @@ const LOCK_FILE = 'uv.lock';
  * check, and the notice dedupes on its own text.
  */
 const heldUpdates = new Map<string, { hostId: string; info: ExtensionUpdateInfo }>();
+const accepting = new Set<string>();
 
 function heldIdFor(info: ExtensionUpdateInfo): string {
   return createHash('sha256').update(refusalKey(info.installKey, info.sha256)).digest('hex');
@@ -392,7 +409,8 @@ interface InstalledExtension {
 async function checkExtensionUpdate(
   { manifest, installKey, folderName, hasRenamedSibling, dependenciesPinned }: InstalledExtension,
   registry: unknown,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onFailure?: () => void
 ): Promise<ExtensionUpdateInfo | null> {
   let decision;
   try {
@@ -409,6 +427,7 @@ async function checkExtensionUpdate(
       `[ExtensionUpdater] Cannot fetch release for ${manifest.name}:`,
       (err as Error).message
     );
+    onFailure?.();
     return null;
   }
   signal.throwIfAborted();
@@ -420,6 +439,7 @@ async function checkExtensionUpdate(
       log.info(`[ExtensionUpdater] Not checking ${folderName}: ${decision.reason}.`);
       return null;
     case 'refuse':
+      onFailure?.();
       log.warn(`[ExtensionUpdater] Not updating ${manifest.name}: ${decision.reason}.`);
       return null;
     case 'update':
@@ -428,6 +448,7 @@ async function checkExtensionUpdate(
 
   const { release } = decision;
   if (refusedReleases.has(refusalKey(installKey, release.sha256))) {
+    onFailure?.();
     log.info(
       `[ExtensionUpdater] Not updating ${manifest.name}: ${release.tag}/${release.assetName} was refused earlier in this run.`
     );
@@ -457,8 +478,8 @@ async function checkExtensionUpdate(
 class HeldForUnpinning extends Error {}
 
 /**
- * Apply one update. Returns null when it failed or was held, or what the
- * daemon said about the committed update.
+ * Apply one update. Returns null for a hold, the reported error on failure,
+ * or what the daemon said about the committed update.
  *
  * OP-P0-11: unless `acceptUnpinned` (a person accepted it), a release whose
  * bundle ships no `uv.lock` is not applied over an install whose packages are
@@ -472,7 +493,7 @@ async function applyUpdate(
   host: PackageUpdateHost,
   signal: AbortSignal,
   acceptUnpinned = false
-): Promise<{ dependenciesUnpinned: boolean } | null> {
+): Promise<{ dependenciesUnpinned: boolean } | { error: string } | null> {
   let dependenciesUnpinned = false;
   try {
     send({
@@ -558,13 +579,19 @@ async function applyUpdate(
       });
       return null;
     }
-    if (err instanceof BundleRefusal) refusedReleases.add(refusalKey(info.installKey, info.sha256));
-    const error = (err as Error).message;
+    if (err instanceof BundleRefusal) {
+      refusedReleases.add(refusalKey(info.installKey, info.sha256));
+      heldUpdates.delete(heldIdFor(info));
+      pending.get(host.id)?.delete(info.installKey);
+    }
+    const error = (err instanceof Error && err.message) || 'The extension update failed.';
     log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, error);
     send({ type: 'update-error', ext: info.name, error });
-    return null;
+    return { error };
   }
 
+  pending.get(host.id)?.delete(info.installKey);
+  heldUpdates.delete(heldIdFor(info));
   send({
     type: 'update-done',
     ext: info.name,
@@ -584,7 +611,183 @@ async function applyUpdate(
 
 // ─── Public entry point ───────────────────────────────────────────────────────
 
-const checks = new Map<string, Promise<void>>();
+const checks = new Map<string, { work: Promise<void>; page?: boolean }>();
+
+// A page read must wait for an install in flight. A page check and a startup check
+// cannot satisfy one another: only the latter is allowed to apply updates as it goes.
+async function pageOperation<T>(
+  host: PackageUpdateHost,
+  operation: (installed: InstalledExtension[], signal: AbortSignal) => Promise<T>
+): Promise<T> {
+  const previous = checks.get(host.id)?.work;
+  const run = startRun();
+  const result = (async () => {
+    await previous?.catch(() => undefined);
+    run.signal.throwIfAborted();
+    const installed = await readInstalled(host, run.signal);
+    return operation(installed, run.signal);
+  })();
+  const work = result.then(
+    () => undefined,
+    () => undefined
+  );
+  checks.set(host.id, { work, page: true });
+  try {
+    return await result;
+  } finally {
+    run.finish();
+    if (checks.get(host.id)?.work === work) checks.delete(host.id);
+  }
+}
+
+interface PageOffer {
+  snapshot: string;
+  key: string;
+  version?: string;
+  checkFailed: boolean;
+}
+
+const pending = new Map<string, Map<string, PageOffer>>();
+
+// Bind the selection to the whole manifest without giving the renderer a
+// reproducible digest of any private fields it contains.
+const selectionSecret = randomBytes(32);
+
+function fingerprint(parts: unknown[]): string {
+  return createHmac('sha256', selectionSecret).update(JSON.stringify(parts)).digest('hex');
+}
+
+function snapshotOf(row: InstalledExtension): string {
+  return fingerprint([
+    row.installKey,
+    row.manifest,
+    row.hasRenamedSibling,
+    row.dependenciesPinned !== false,
+  ]);
+}
+
+function selectionKey(snapshot: string, info: ExtensionUpdateInfo): string {
+  return fingerprint([snapshot, info.latestVersion, info.sha256, info.downloadUrl]);
+}
+
+function inventoryRows(
+  host: PackageUpdateHost,
+  installed: InstalledExtension[]
+): ExtensionUpdateRow[] {
+  const offers = pending.get(host.id);
+  const holds = [...heldUpdates.values()].filter((held) => held.hostId === host.id).reverse();
+  return installed.map((row) => {
+    const { manifest, folderName, installKey } = row;
+    const snapshot = snapshotOf(row);
+    const offer = offers?.get(installKey);
+    const current = offer?.snapshot === snapshot ? offer : undefined;
+    const held = holds.find(
+      ({ info }) =>
+        info.installKey === installKey &&
+        !row.hasRenamedSibling &&
+        row.dependenciesPinned !== false &&
+        JSON.stringify(info.installed) === JSON.stringify(manifest) &&
+        (!current?.version || current.key === selectionKey(snapshot, info))
+    )?.info;
+    const repo = parseGitHubRepo(manifest.repository);
+    const entry = manifest.entry_point;
+    return {
+      key: current?.key ?? snapshot,
+      name: manifest.name,
+      folderName,
+      version: manifest.version,
+      ...(typeof entry === 'string' && !/^(?:[a-z]:|[/\\])|(?:^|[/\\])\.\.(?:[/\\]|$)/i.test(entry)
+        ? { entryPoint: entry }
+        : {}),
+      ...(repo ? { repository: `https://github.com/${repo.owner}/${repo.repo}` } : {}),
+      ...(current?.version ? { updateVersion: current.version } : {}),
+      ...(current?.checkFailed ? { checkFailed: true } : {}),
+      ...(held ? { updateVersion: held.latestVersion, held: true, heldId: heldIdFor(held) } : {}),
+    };
+  });
+}
+
+export function extensionUpdateInventory(host: PackageUpdateHost): Promise<ExtensionUpdateRow[]> {
+  return pageOperation(host, async (installed) => inventoryRows(host, installed));
+}
+
+export function checkExtensionUpdates(host: PackageUpdateHost): Promise<ExtensionUpdateRow[]> {
+  return pageOperation(host, async (installed, signal) => {
+    const offers = new Map<string, PageOffer>();
+    const registry = installed.length ? await loadUpdateRegistry(signal) : undefined;
+    for (const row of installed) {
+      signal.throwIfAborted();
+      const snapshot = snapshotOf(row);
+      let checkFailed = false;
+      const update = await checkExtensionUpdate(row, registry, signal, () => {
+        checkFailed = true;
+      });
+      offers.set(row.installKey, {
+        snapshot,
+        key: update ? selectionKey(snapshot, update) : snapshot,
+        version: update?.latestVersion,
+        checkFailed,
+      });
+    }
+    signal.throwIfAborted();
+    pending.set(host.id, offers);
+    return inventoryRows(host, installed);
+  });
+}
+
+export async function applyExtensionUpdates(host: PackageUpdateHost, keys: unknown): Promise<void> {
+  if (
+    !Array.isArray(keys) ||
+    !keys.length ||
+    keys.some((key) => typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key)) ||
+    new Set(keys).size !== keys.length
+  ) {
+    throw new Error('Select the extensions you want to update.');
+  }
+  const selected = new Set<string>(keys);
+  await pageOperation(host, async (installed, signal) => {
+    const rows = inventoryRows(host, installed);
+    const expired = 'The selected updates have changed. Check for updates again.';
+    const matched = new Set<string>();
+    const chosen = installed.filter((_, index) => {
+      const row = rows[index];
+      if (!selected.has(row.key)) return false;
+      if (!row.updateVersion || matched.has(row.key)) throw new Error(expired);
+      matched.add(row.key);
+      return !row.held;
+    });
+    if (!chosen.length || matched.size !== selected.size) throw new Error(expired);
+
+    // Revalidate the entire selection before the first download. A new release, a
+    // replacement asset or a different installed manifest requires another choice.
+    const registry = await loadUpdateRegistry(signal);
+    const updates: ExtensionUpdateInfo[] = [];
+    for (const row of chosen) {
+      signal.throwIfAborted();
+      const info = await checkExtensionUpdate(row, registry, signal);
+      if (!info || !selected.has(selectionKey(snapshotOf(row), info))) {
+        pending.get(host.id)?.delete(row.installKey);
+        throw new Error(expired);
+      }
+      updates.push(info);
+    }
+
+    let updatedCount = 0;
+    const unpinned: string[] = [];
+    for (const info of updates) {
+      signal.throwIfAborted();
+      const applied = await applyUpdate(info, host.notify, host, signal);
+      if (!applied || 'error' in applied) continue;
+      updatedCount++;
+      if (applied.dependenciesUnpinned) unpinned.push(info.displayName || info.name);
+    }
+    host.notify({ type: 'all-done', updatedCount, ...(unpinned.length ? { unpinned } : {}) });
+    if (updatedCount < updates.length) {
+      throw new Error('Some updates could not be applied. Review the extension notices.');
+    }
+  });
+}
+
 let selectedHost: (() => PackageUpdateHost | undefined) | undefined;
 
 export function setExtensionUpdateHost(resolve: () => PackageUpdateHost | undefined): void {
@@ -597,9 +800,13 @@ export function runExtensionUpdateCheck(): Promise<void> {
   if (!host) return Promise.resolve();
   const key = host.id;
   const underway = checks.get(key);
-  if (underway) return underway;
+  if (underway && !underway.page) return underway.work;
   const run = startRun();
-  const check: Promise<void> = checkInstalledExtensionUpdates(host, run.signal)
+  const begin = () => {
+    run.signal.throwIfAborted();
+    return checkInstalledExtensionUpdates(host, run.signal);
+  };
+  const check: Promise<void> = (underway ? underway.work.then(begin) : begin())
     .catch((err) => {
       // A run stopped at quit ends quietly, whatever ended it; the app is
       // closing, and `abortExtensionUpdates` said so once.
@@ -608,21 +815,29 @@ export function runExtensionUpdateCheck(): Promise<void> {
     .finally(() => {
       run.finish();
       // An acceptance that started meanwhile registered itself after this check.
-      if (checks.get(key) === check) checks.delete(key);
+      if (checks.get(key)?.work === check) checks.delete(key);
     });
-  checks.set(key, check);
+  checks.set(key, { work: check });
   return check;
+}
+
+async function readInstalled(
+  host: PackageUpdateHost,
+  signal: AbortSignal
+): Promise<InstalledExtension[]> {
+  const installed: InstalledExtension[] = (await host.inventory(signal)).map((row) => ({
+    ...row,
+    installKey: JSON.stringify([host.id, row.folderName]),
+  }));
+  signal.throwIfAborted();
+  return installed;
 }
 
 async function checkInstalledExtensionUpdates(
   host: PackageUpdateHost,
   signal: AbortSignal
 ): Promise<void> {
-  const installed: InstalledExtension[] = (await host.inventory(signal)).map((row) => ({
-    ...row,
-    installKey: JSON.stringify([host.id, row.folderName]),
-  }));
-  signal.throwIfAborted();
+  const installed = await readInstalled(host, signal);
   if (installed.length === 0) {
     log.info('[ExtensionUpdater] No installed extensions found.');
     return;
@@ -654,7 +869,7 @@ async function checkInstalledExtensionUpdates(
       to: updateInfo.latestVersion,
     });
     const applied = await applyUpdate(updateInfo, send, host, signal);
-    if (!applied) continue;
+    if (!applied || 'error' in applied) continue;
     updatedCount++;
     if (applied.dependenciesUnpinned) unpinned.push(updateInfo.displayName || updateInfo.name);
   }
@@ -666,9 +881,13 @@ async function checkInstalledExtensionUpdates(
 /**
  * The answer to an acceptance. `stopped`: the app is quitting, so nothing was
  * applied and the update is still held; it is neither a success nor an error,
- * and the window shows nothing for it.
+ * and the window shows nothing for it. A reported error already reached the
+ * window via update-error.
  */
-export type AcceptUnpinnedResult = { ok: true } | { stopped: true } | { error: string };
+export type AcceptUnpinnedResult =
+  | { ok: true }
+  | { stopped: true }
+  | { error: string; reported?: true };
 
 /**
  * OP-P0-11. A person accepted a held release (`update-held`): apply it, its
@@ -677,7 +896,10 @@ export type AcceptUnpinnedResult = { ok: true } | { stopped: true } | { error: s
  * bytes, by digest) and the install still the one it was held over, which the
  * daemon checks again.
  */
-export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<AcceptUnpinnedResult> {
+export async function acceptUnpinnedExtensionUpdate(
+  heldId: string,
+  host = selectedHost?.()
+): Promise<AcceptUnpinnedResult> {
   const held = heldUpdates.get(heldId);
   if (!held) {
     return {
@@ -685,7 +907,6 @@ export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<Acc
         'This update is no longer waiting. Choose Check for Extension and Skill Updates to look for it again.',
     };
   }
-  const host = selectedHost?.();
   if (!host) {
     return { error: 'The extension service is not available in this window.' };
   }
@@ -697,16 +918,30 @@ export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<Acc
   }
   // Quitting: nothing is applied and the update stays held.
   if (quitting) return { stopped: true };
-  heldUpdates.delete(heldId);
-  const underway = checks.get(host.id);
+  if (accepting.has(heldId)) return { error: 'This update is already in progress.' };
+  // Keep the hold until commit so a failed install needs a fresh explicit
+  // approval. A second click must not queue another attempt while we wait.
+  accepting.add(heldId);
+  const underway = checks.get(host.id)?.work;
   const run = startRun();
-  let stopped = false;
+  let answer: AcceptUnpinnedResult = { stopped: true };
   const accepted = (async () => {
     await underway?.catch(() => undefined);
     run.signal.throwIfAborted();
+    if (!heldUpdates.has(heldId)) {
+      answer = { error: 'This update is no longer waiting. Check for updates again.' };
+      return;
+    }
     const { info } = held;
     const applied = await applyUpdate(info, host.notify, host, run.signal, true);
-    if (!applied) return;
+    if (!applied || 'error' in applied) {
+      answer = {
+        error: applied?.error ?? 'The update is still waiting for approval.',
+        reported: true,
+      };
+      return;
+    }
+    answer = { ok: true };
     host.notify({
       type: 'all-done',
       updatedCount: 1,
@@ -715,21 +950,15 @@ export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<Acc
   })()
     .catch((err) => {
       if (!run.signal.aborted) throw err;
-      stopped = true;
     })
     .finally(() => {
       run.finish();
-      if (checks.get(host.id) === accepted) checks.delete(host.id);
+      accepting.delete(heldId);
+      if (checks.get(host.id)?.work === accepted) checks.delete(host.id);
     });
-  checks.set(host.id, accepted);
+  checks.set(host.id, { work: accepted });
   await accepted;
-  if (stopped) {
-    // Stopped by the quit before the daemon was asked: hold it again, and
-    // claim neither success nor an error.
-    if (!heldUpdates.has(heldId)) heldUpdates.set(heldId, held);
-    return { stopped: true };
-  }
-  return { ok: true };
+  return answer;
 }
 
 /**

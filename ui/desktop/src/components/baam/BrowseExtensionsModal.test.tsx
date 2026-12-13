@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BrowseExtensionsModal from './BrowseExtensionsModal';
@@ -404,6 +404,38 @@ describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByRole('button', { name: 'Install extension' });
     expect(electron.downloadRegistryAsset).toHaveBeenCalledTimes(2);
+  });
+
+  it('discards a late download after Back even if the same listing is open again', async () => {
+    const user = userEvent.setup();
+    function pendingDownload() {
+      let resolve!: (value: { path: string }) => void;
+      const promise = new Promise<{ path: string }>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    }
+    const first = pendingDownload();
+    const second = pendingDownload();
+    const electron = mockElectron({
+      download: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise),
+    });
+    renderModal();
+    await addAndWait(user);
+    await user.click(await screen.findByRole('button', { name: 'Back to marketplace' }));
+    await addAndWait(user);
+    await act(async () => {
+      first.resolve({ path: '/tmp/stale.brxt' });
+      await first.promise;
+    });
+    expect(electron.validateBrxtBundle).not.toHaveBeenCalled();
+    await act(async () => {
+      second.resolve({ path: '/tmp/current.brxt' });
+      await second.promise;
+    });
+    await screen.findByRole('button', { name: 'Install extension' });
+    expect(electron.validateBrxtBundle).toHaveBeenCalledTimes(1);
+    expect(electron.validateBrxtBundle).toHaveBeenCalledWith('/tmp/current.brxt');
   });
 
   it('returns to the marketplace list on Back, without installing and without closing it', async () => {
