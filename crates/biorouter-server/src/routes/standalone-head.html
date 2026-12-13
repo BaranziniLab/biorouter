@@ -1,0 +1,43 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<style>
+  :root {
+    --canvas: #ffffff;
+    --ink: #2a2520;
+    --muted: #635c54;
+    --fill: #f4f4f2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #131312;
+      --ink: #f4f0e6;
+      --muted: #b0a892;
+      --fill: #232320;
+    }
+  }
+  body {
+    max-width: 32rem;
+    margin: 3rem auto;
+    padding: 0 1rem;
+    background: var(--canvas);
+    color: var(--ink);
+    font: 0.9375rem/1.5rem system-ui, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  body.diagnostic { max-width: 46rem; }
+  h1 { margin: 0; font: 600 1.0625rem/1.5rem system-ui, sans-serif; }
+  p { margin: 0.75rem 0 0; }
+  .help { color: var(--muted); font-size: 0.875rem; line-height: 1.25rem; }
+  a { color: inherit; text-decoration: underline; text-underline-offset: 0.15em; }
+  a:focus-visible { outline: 2px solid; outline-offset: 3px; }
+  code, pre { font: 0.875rem/1.25rem ui-monospace, monospace; }
+  pre {
+    padding: 0.75rem;
+    background: var(--fill);
+    border: 1px solid transparent;
+    border-radius: 6px;
+    white-space: pre-wrap;
+    overflow: auto;
+  }
+</style>
