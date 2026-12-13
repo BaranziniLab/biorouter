@@ -131,6 +131,87 @@ describe('mergeSessionListHead', () => {
 });
 
 describe('refreshSessionListHead', () => {
+  it('keeps a full regular preview after a burst of ACP chats and fills a cold cache', async () => {
+    const regular = Array.from({ length: SESSION_LIST_HEAD_SIZE }, (_, i) => chat('r' + i, 40 - i));
+    const acp = Array.from({ length: 200 }, (_, i) =>
+      chat('a' + i, 300 - i, { acp: { client: 'Explorer' } })
+    );
+    mocks.listSessions
+      .mockResolvedValueOnce({ data: { sessions: regular, total: regular.length } })
+      .mockResolvedValueOnce({ data: { sessions: acp.slice(0, 40), total: 200, has_more: true } })
+      .mockResolvedValueOnce(page([...acp, ...regular], false));
+
+    const head = await refreshSessionListHead();
+    expect(mocks.listSessions).toHaveBeenNthCalledWith(2, {
+      headers: { 'X-User-Action': 'test-proof' },
+      query: { include_subagents: false, origin: 'acp', limit: SESSION_LIST_HEAD_SIZE },
+      throwOnError: true,
+    });
+    expect(head.partial).toBe(true);
+    expect(head.acpTotal).toBe(200);
+    expect(head.sessions.filter((row) => !row.acp)).toEqual(regular);
+    expect(getCachedSessionList()).toBeNull();
+    await vi.waitFor(() => expect(getCachedSessionList()).toEqual([...acp, ...regular]));
+  });
+
+  it.each([false, true])(
+    'keeps regular chats visible if the ACP preview fails (warm cache %s)',
+    async (warm) => {
+      const regular = chat('fresh', 20);
+      const acp = chat('client', 30, { acp: { client: 'Explorer' } });
+      const full = deferred<unknown>();
+      if (warm) {
+        mocks.listSessions.mockResolvedValueOnce(page([acp, chat('old', 10)], false));
+        await refreshSessionList();
+      }
+      mocks.listSessions
+        .mockResolvedValueOnce({ data: { sessions: [regular], total: 1 } })
+        .mockRejectedValueOnce(new Error('ACP page unavailable'))
+        .mockReturnValueOnce(full.promise);
+
+      const head = await refreshSessionListHead();
+      expect(head.partial).toBe(true);
+      expect(ids(head.sessions)).toEqual(warm ? ['client', 'fresh'] : ['fresh']);
+      expect(ids(getCachedSessionList())).toEqual(warm ? ['client', 'old'] : []);
+      full.resolve(page([acp, regular], false));
+      await vi.waitFor(() => expect(getCachedSessionList()).toEqual([acp, regular]));
+    }
+  );
+
+  it('merges each origin against its own boundary and drops deleted ACP rows', async () => {
+    const acp = (id: string, n: number) => chat(id, n, { acp: { client: 'Explorer' } });
+    mocks.listSessions
+      .mockResolvedValueOnce(page([acp('gone', 60), acp('older', 45), chat('tail', 10)], false))
+      .mockResolvedValueOnce({ data: { sessions: [chat('new', 30)], total: 2, has_more: true } })
+      .mockResolvedValueOnce({ data: { sessions: [acp('latest', 50)], total: 2, has_more: true } });
+    await refreshSessionList();
+    const head = await refreshSessionListHead();
+    expect(head.partial).toBe(false);
+    expect(ids(head.sessions)).toEqual(['latest', 'older', 'new', 'tail']);
+    expect(getCachedSessionList()).toBe(head.sessions);
+  });
+
+  it('repairs an incomplete warm ACP preview without replacing the shared cache', async () => {
+    const regular = chat('regular', 1);
+    const acp = (id: string, n: number) => chat(id, n, { acp: { client: 'Explorer' } });
+    const full = deferred<unknown>();
+    mocks.listSessions
+      .mockResolvedValueOnce(page([regular], false))
+      .mockResolvedValueOnce({ data: { sessions: [regular], total: 1 } })
+      .mockResolvedValueOnce({ data: { sessions: [acp('latest', 3)], total: 2, has_more: true } })
+      .mockReturnValueOnce(full.promise);
+    await refreshSessionList();
+    const head = await refreshSessionListHead();
+    expect(head.partial).toBe(true);
+    expect(head.acpTotal).toBe(2);
+    expect(ids(head.sessions)).toEqual(['latest', 'regular']);
+    expect(getCachedSessionList()).toEqual([regular]);
+    full.resolve(page([acp('latest', 3), acp('older', 2), regular], false));
+    await vi.waitFor(() =>
+      expect(ids(getCachedSessionList())).toEqual(['latest', 'older', 'regular'])
+    );
+  });
+
   it('asks for the newest page only, with the proof, and lays it over a warm cache', async () => {
     mocks.listSessions.mockResolvedValueOnce(
       page([chat('a', 50), chat('b', 40), chat('c', 30), chat('d', 20)], false)
@@ -149,7 +230,7 @@ describe('refreshSessionListHead', () => {
     expect(mocks.listSessions).toHaveBeenLastCalledWith(
       expect.objectContaining({
         headers: { 'X-User-Action': 'test-proof' },
-        query: { include_subagents: false, limit: SESSION_LIST_HEAD_SIZE },
+        query: { include_subagents: false, origin: 'regular', limit: SESSION_LIST_HEAD_SIZE },
       })
     );
     expect(head.partial).toBe(false);

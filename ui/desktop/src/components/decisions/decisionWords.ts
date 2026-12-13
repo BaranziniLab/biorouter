@@ -82,8 +82,8 @@ export const DECISION_PLACE_WORDS = {
  * Where a decision model runs, in words, or `null` when the provider is not one a
  * person knows by name (its key is never printed). A local model is "this computer"
  * ("the computer Biorouter runs on" in a `biorouter serve` browser); a hosted
- * Baseten one "Baseten"; an Ollama model that is not local (a remote host, which
- * reads as Public) "Ollama".
+ * Baseten one "Baseten"; a Llama Server one always "this computer"; an Ollama model
+ * that is not local (a remote host, which reads as Public) "Ollama".
  *
  * `local` wins when the caller knows it (the catalog says so); otherwise an Ollama
  * model is local unless its tier is `public`.
@@ -96,6 +96,8 @@ export function decisionModelPlace(
   const here = browser ? DECISION_PLACE_WORDS.hereInBrowser : DECISION_PLACE_WORDS.here;
   if (where.local === true) return here;
   if (provider === 'baseten_decision') return DECISION_PLACE_WORDS.baseten;
+  // The decision instance of Llama Server is always the bundled one on loopback.
+  if (provider === 'llamacpp_decision') return here;
   if (provider === 'ollama_decision') {
     if (where.local === false || where.tier === 'public') return DECISION_PLACE_WORDS.ollama;
     return here;

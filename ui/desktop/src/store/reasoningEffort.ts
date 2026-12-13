@@ -87,7 +87,9 @@ export function subscribeToReasoningEffort(scope: string, listener: () => void):
   };
 }
 
-window.addEventListener('storage', (event) => {
+// Another window's write. Registered only where there is a window, so a module that merely imports
+// this store (the settings appliers, which a server render or a node test can load) still loads.
+function onOtherWindowsWrite(event: StorageEvent): void {
   if (event.key !== null && !event.key.startsWith(STORAGE_PREFIX)) return;
   const scopes = event.key ? [event.key.slice(STORAGE_PREFIX.length)] : [...current.keys()];
   for (const scope of scopes) {
@@ -102,7 +104,8 @@ window.addEventListener('storage', (event) => {
       listeners.get(scope)?.forEach((listener) => listener());
     }
   }
-});
+}
+if (typeof window !== 'undefined') window.addEventListener('storage', onOtherWindowsWrite);
 
 /** Normal yields to the session's /effort setting, as it did before scoping. */
 export function reasoningEffortForRequest(effort: ReasoningEffort): ReasoningEffort | undefined {

@@ -1,10 +1,11 @@
 //! Where the master privacy switch is **recorded** (issue #56, DR-22).
 //!
 //! The value itself is [`biorouter_mcp::privacy_toggle`]'s process-global
-//! atomic, and it still has exactly two writers — start-up's
-//! [`super::load_privacy_tiers_from_config`] and `/config/upsert`'s gated arm.
-//! This module is only the disk half: what start-up reads, and what the gated
-//! arm writes.
+//! atomic, and it still has exactly two writers: start-up's
+//! [`super::load_privacy_tiers_from_config`] and [`apply`], which
+//! `/config/upsert`'s gated arm calls (agent settings S2 moved that arm's body
+//! here, unchanged). This module is the disk half, what start-up reads and what
+//! the gated arm writes, and since S2 also the confirmed change itself.
 //!
 //! ⚠ **Why not `config.yaml`, which is where it used to live.** Task 30 closed
 //! the HTTP channel — a bare `/config/upsert` of the key is refused, and the
@@ -307,8 +308,9 @@ impl SwitchReport {
 /// What the config surface reports beside the live switch, for this process.
 ///
 /// Written by exactly the two writers of the switch's atomic, each beside its
-/// own write — start-up's loader and `/config/upsert`'s gated arm — so the
-/// report and the value move together. Nothing else may call [`remember`].
+/// own write (start-up's loader, and [`apply`], the body of `/config/upsert`'s
+/// gated arm), so the report and the value move together. Nothing else may call
+/// [`remember`].
 static REPORTED: std::sync::RwLock<Option<SwitchReport>> = std::sync::RwLock::new(None);
 
 /// Replace the report the config surface serves. See [`REPORTED`] for who may.
@@ -399,9 +401,10 @@ pub fn exists_in(config_dir: &Path) -> bool {
 /// user turned off. A rename within one directory is atomic, so the record is
 /// only ever absent or complete.
 ///
-/// **This is the Settings door** — `/config/upsert`'s confirmed arm is its only
-/// caller — so it stamps [`ChangeDoor::Settings`] with what `confirmation`
-/// says, and returns the report the config surface should now serve.
+/// **This is the Settings door.** [`apply`], which `/config/upsert`'s confirmed
+/// arm calls, is its only caller (through [`write_for`]), so it stamps
+/// [`ChangeDoor::Settings`] with what `confirmation` says, and returns the report
+/// the config surface should now serve.
 pub fn write_in(
     config_dir: &Path,
     enabled: bool,
@@ -567,6 +570,117 @@ pub fn write_for(
     confirmation: Confirmation,
 ) -> std::io::Result<SwitchReport> {
     write_in(&dir_of(config), enabled, confirmation)
+}
+
+// ---------------------------------------------------------------------------
+// The confirmed change, and the one function that makes it (agent settings S2).
+// ---------------------------------------------------------------------------
+
+/// What the operating system shows above the password field when the user turns
+/// the tier system off (issue #56 DR-20 point 4, Task 55 Step 2).
+///
+/// It states the CONSEQUENCE, not the setting's name. "Change BIOROUTER_PRIVACY_TIERS"
+/// is a sentence only the person who wrote the code can act on; a user
+/// authorising a system-level change is owed the sentence that tells them what
+/// stops happening.
+const AUTH_REASON: &str =
+    "Turn off Biorouter's privacy tiers, so private chats stop being protected.";
+
+/// What the prompt names where a declassification would name its chats.
+///
+/// ⚠ **Not a session id, and never compared with one.** The master switch has no
+/// rows to name and mints no authorisation (the outcome is consumed in the same
+/// function that raises the prompt), so there is nothing for a stray id to be
+/// matched against. It exists because DR-20 point 4 requires the dialog to say
+/// what it authorises, and "the whole install" is a thing to say.
+const AUTH_SUBJECT: &str = "every private chat on this machine";
+
+/// What a caller is told when the system authentication for a disable did not
+/// happen. The prompter's own sentence is appended ([`ApplyError`]'s `Display`),
+/// because "you pressed Cancel" and "this machine has no way to raise the
+/// prompt" need different advice and only the prompter knows which it was.
+pub const AUTH_REFUSED: &str =
+    "Turning off Biorouter's privacy tiers needs your operating system to confirm it is you. \
+     That did not happen, and the setting was not changed.";
+
+/// Why a confirmed change of the switch did not happen. Nothing was written and
+/// nothing moved on either arm.
+#[derive(Debug)]
+pub enum ApplyError {
+    /// The operating system's sign-in for turning the tiers off did not approve.
+    Refused(super::system_auth::SystemAuthRefusal),
+    /// The record could not be written, so the live value was not moved either.
+    NotRecorded(std::io::Error),
+}
+
+impl std::fmt::Display for ApplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(refusal) => write!(f, "{AUTH_REFUSED} {refusal}"),
+            Self::NotRecorded(e) => write!(
+                f,
+                "Failed to record the master privacy switch: {e}. The setting was not changed."
+            ),
+        }
+    }
+}
+
+/// Turn the tier system on or off, for a request whose confirmation phrase the
+/// caller has already checked: the operating system's sign-in when turning it
+/// off, the record with its stamp, the live value and the report the config
+/// surface serves, in that order.
+///
+/// `/config/upsert`'s confirmed arm is the caller; agent settings S2 moved this
+/// body out of it, unchanged, so the settings capability can call the same
+/// owner. The stamp records `standing`'s proof of a person, never requires it
+/// (see note (c) in privacy-tiers.md §12.2 for why), so an audit can tell the
+/// app's own window from a caller holding only the daemon secret.
+///
+/// ⚠ **Only the OFF direction asks the operating system.** Re-enabling
+/// protection is the safe direction, and gating it would mean an `Unavailable`
+/// prompter (every headless host, and every Linux install until the packaging
+/// ships the polkit action) strands a machine with the feature disabled and no
+/// way to turn it back on. The prompt is raised here, after every refusal the
+/// caller can make, so the user is not asked for a password to be told
+/// afterwards that the request was malformed.
+pub async fn apply(
+    config: &Config,
+    on: bool,
+    standing: &crate::settings::write_gate::WriteStanding,
+) -> Result<(), ApplyError> {
+    let mut confirmation = Confirmation {
+        system_authenticated: false,
+        user_action: standing.is_user_action(),
+    };
+    if !on {
+        let prompter = super::system_auth::prompter();
+        let request = super::system_auth::AuthRequest::about(AUTH_REASON, AUTH_SUBJECT);
+        // Bounded (P-05). This `.await` used to be unbounded, and on macOS it
+        // never returned: the route sent no response at all and the panel's
+        // `busy` state was permanent.
+        if let Some(refusal) = super::system_auth::authenticate_or_refuse(prompter, &request).await
+        {
+            // Nothing has been written at this point (not the record, not the
+            // live atomic), so the feature is left exactly as it was, in the
+            // enforcing direction.
+            return Err(ApplyError::Refused(refusal));
+        }
+        confirmation.system_authenticated = true;
+    }
+    // The live value is deliberately NOT moved when the record could not be
+    // written: a switch that flips for this process and reverts at the next
+    // launch is the divergence Task 30's measure (3) exists to prevent, and the
+    // user would be told it worked.
+    let report = write_for(config, on, confirmation).map_err(ApplyError::NotRecorded)?;
+    // Hardening measure (3): the authoritative value lives in daemon memory, so
+    // the write to disk is not enough: this is the SECOND of the toggle's two
+    // writers (the first is start-up's `load_privacy_tiers_from_config`).
+    biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(on);
+    // H3: and the report moves with the value, by the same writer, so the
+    // surface says "Settings > Privacy" the moment it lands rather than
+    // repeating what the last launch loaded.
+    remember(report);
+    Ok(())
 }
 
 /// Resolve the switch from disk — the one-time migration, the read, the

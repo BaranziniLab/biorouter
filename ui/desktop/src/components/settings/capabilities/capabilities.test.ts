@@ -28,6 +28,7 @@ const expectedDefaults = {
   crew: true,
   decisions: true,
   models: true,
+  settings: true,
 };
 
 describe('capabilities', () => {
@@ -91,6 +92,17 @@ describe('capabilities', () => {
     }
   });
 
+  // `settings` is the same: an extension of the person's own under that name keeps it.
+  it('tells Settings from an extension of the person’s own named settings', () => {
+    const settings = CAPABILITIES.find((capability) => capability.key === 'settings')!;
+    expect(settings.defaultEnabled).toBe(true);
+    expect(isCapabilityExtension({ name: 'settings' })).toBe(true);
+    expect(isCapabilityExtension({ type: 'platform', name: 'settings' })).toBe(true);
+    expect(isCapabilityExtension({ type: 'stdio', name: 'settings' })).toBe(false);
+    expect(yieldsToPersonsOwn(settings, [{ type: 'stdio', name: 'settings' }])).toBe(true);
+    expect(yieldsToPersonsOwn(settings, [{ type: 'platform', name: 'settings' }])).toBe(false);
+  });
+
   // `models` is a word an extension may already be named. The daemon keeps such an entry as it is
   // and does not offer Model setup beside it (`inject_platform_extensions` in
   // config/extensions.rs), so the desktop tells the two apart by what the entry is.
@@ -108,8 +120,24 @@ describe('capabilities', () => {
     expect(yieldsToPersonsOwn(models, [{ type: 'platform', name: 'models' }])).toBe(false);
     expect(yieldsToPersonsOwn(models, [{ type: 'stdio', name: 'other' }])).toBe(false);
     expect(yieldsToPersonsOwn(models, [theirs])).toBe(true);
-    // The rest keep the rule they had: their key is theirs whatever the entry is.
-    for (const capability of CAPABILITIES.filter(({ key }) => key !== 'models')) {
+
+    // Theirs stored under the key with a name of its own shows no name that says the key. The
+    // daemon then leaves the capability's own entry out of the configuration, and that is read.
+    const configuration = [
+      { type: 'platform', name: 'developer' },
+      { type: 'stdio', name: 'My Models' },
+    ];
+    expect(yieldsToPersonsOwn(models, configuration)).toBe(false);
+    expect(yieldsToPersonsOwn(models, configuration, configuration)).toBe(true);
+    const offered = [...configuration, { type: 'platform', name: 'models' }];
+    expect(yieldsToPersonsOwn(models, offered, offered)).toBe(false);
+    // Nothing loaded yet is not a configuration without the capability.
+    expect(yieldsToPersonsOwn(models, [], [])).toBe(false);
+    // The rest keep the rule they had: their key is theirs whatever the entry is. Settings
+    // tells the two apart the way Model setup does (its own test above).
+    for (const capability of CAPABILITIES.filter(
+      ({ key }) => key !== 'models' && key !== 'settings'
+    )) {
       const entry = { type: 'stdio', name: capability.key };
       expect(isCapabilityExtension(entry), capability.key).toBe(true);
       expect(yieldsToPersonsOwn(capability, [entry]), capability.key).toBe(false);

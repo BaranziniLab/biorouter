@@ -1,7 +1,6 @@
 import { ContextsSection } from '../contexts/ContextsSection';
 import { AutoCompactionRow } from './AutoCompactionRow';
 import { ModeSection } from '../mode/ModeSection';
-import { ToolCallDetailsRow } from '../response_styles/ResponseStylesSection';
 import { CapabilitiesSection } from '../capabilities/CapabilitiesSection';
 import { BrsdkSection } from '../brsdk/BrsdkSection';
 import { ProjectHintsRow } from './BioRouterHintsSection';
@@ -27,7 +26,6 @@ export default function ChatSettingsSection() {
       <ModeSection />
 
       <SettingSection id={SETTINGS_SECTION_IDS.display} title={displayCopy.section}>
-        <ToolCallDetailsRow />
         <OpenLinksInRow />
         <SpellcheckRow />
       </SettingSection>

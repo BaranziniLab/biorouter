@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "agent-client-protocol-schema",
  "ahash",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-acp"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anyhow",
  "assert-json-diff",
@@ -1132,7 +1132,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-authprompt"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "block2",
  "objc2",
@@ -1140,7 +1140,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-bench"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-cli"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anstream",
  "anyhow",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-crew"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-dictation"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "aho-corasick",
  "cc",
@@ -1283,7 +1283,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-dictation-capture"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "biorouter-dictation",
  "cc",
@@ -1294,11 +1294,11 @@ dependencies = [
 
 [[package]]
 name = "biorouter-fnkey"
-version = "1.94.9"
+version = "1.95.0"
 
 [[package]]
 name = "biorouter-mcp"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "aes-gcm",
  "ammonia",
@@ -1392,7 +1392,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-sandbox"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1413,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-server"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-test"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "clap",
  "serde_json",
@@ -1482,7 +1482,7 @@ dependencies = [
 
 [[package]]
 name = "biorouter-textinsert"
-version = "1.94.9"
+version = "1.95.0"
 dependencies = [
  "dispatch2",
  "objc2",

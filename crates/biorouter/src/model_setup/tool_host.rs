@@ -32,7 +32,7 @@ use super::status::{ModelRow, RowState};
 use super::{CheckTarget, DetailStanding, KeyMap, TargetKind};
 
 /// What `models__read` does.
-pub const READ_ACTIONS: &[&str] = &["describe", "status", "models", "chat", "checks"];
+pub const READ_ACTIONS: &[&str] = &["describe", "status", "models", "chat", "checks", "accounts"];
 
 /// What `models__change` does. Every action but `describe` waits for the person's card.
 pub const CHANGE_ACTIONS: &[&str] = &[
@@ -44,6 +44,16 @@ pub const CHANGE_ACTIONS: &[&str] = &[
     "set_crew_task_model",
     "switch_chat",
     "remove_provider_key",
+    "install",
+    "sign_in",
+    "download_local",
+    "install_decision_model",
+    "install_speech_model",
+    "select_speech_model",
+    "add_account",
+    "rename_account",
+    "sign_out",
+    "remove_account",
 ];
 
 /// Said when `models__change` reaches a host that only reads.
@@ -275,6 +285,7 @@ pub async fn read(call: &ModelsToolCall) -> anyhow::Result<Value> {
             let job = call.params.get("job_id").and_then(Value::as_str);
             checks(job, standing).await
         }
+        "accounts" => accounts(call, standing).await,
         other => anyhow::bail!(
             "models__read has no action {other}. Its actions: {}.",
             READ_ACTIONS.join(", ")
@@ -335,7 +346,8 @@ fn action_params(tool: ModelsTool) -> Value {
             "status": {"include_unconfigured": "bool, optional: also list providers that are not set up"},
             "models": {"provider": "a provider id from status"},
             "chat": {},
-            "checks": {"job_id": "optional: one running check's progress"}
+            "checks": {"job_id": "optional: one running check's progress"},
+            "accounts": {"provider": "optional: one provider's accounts"}
         }),
         ModelsTool::Change => json!({
             "describe": {},
@@ -345,7 +357,17 @@ fn action_params(tool: ModelsTool) -> Value {
             "set_worker": {"provider": "a provider id", "model": "a model name", "clear": "true to use the chat's own model"},
             "set_crew_task_model": {"provider": "a provider id", "model": "a model name", "same_as_new_chats": "true to follow the new-chat model"},
             "switch_chat": {"provider": "a provider id", "model": "a model name"},
-            "remove_provider_key": {"provider": "a provider id"}
+            "remove_provider_key": {"provider": "a provider id"},
+            "install": {"target": "claude_code, codex, ollama or node"},
+            "sign_in": {"agent": "claude_code or codex, for the main account", "account": "or a Claude Code or Codex account id (claude_code@lab)"},
+            "download_local": {"runtime": "llama_server or ollama", "model": "a catalog model name from models__read models"},
+            "install_decision_model": {"name": "a decision model from the installable list"},
+            "install_speech_model": {"id": "a speech model id"},
+            "select_speech_model": {"id": "an installed speech model id"},
+            "add_account": {"provider": "a provider id", "name": "the name the person will see, such as Lab"},
+            "rename_account": {"account": "an account id from models__read accounts, or a provider id for its main account", "name": "the new name"},
+            "sign_out": {"account": "a stored Claude Code or Codex account id"},
+            "remove_account": {"account": "a stored account id"}
         }),
     }
 }
@@ -356,8 +378,8 @@ pub fn describe(tool: ModelsTool) -> Value {
         "tool": tool.name(),
         "actions": action_params(tool),
         "notes": match tool {
-            ModelsTool::Read => "No action sends a request to a provider. Provider ids come from status.",
-            ModelsTool::Change => "Every action except describe opens a card the person answers. Never ask for a key in the chat: set_up_provider opens a password box.",
+            ModelsTool::Read => "No action sends a request to a provider. Provider ids come from status; account ids (provider@name) come from accounts, which never runs a coding agent and reads not_checked for an account nothing has read yet.",
+            ModelsTool::Change => "Every action except describe opens a card the person answers. Never ask for a key in the chat: set_up_provider opens a password box. install shows the command and runs it only after the person's click; sign_in shows the vendor's own sign-in command for the person's terminal. A provider or model parameter may be an account id. add_account adds a second account of a provider; sign_out and remove_account take a stored account only, never a main account. To update an installed coding agent CLI, use extensionmanager__update_coding_agent_cli.",
         }
     })
 }
@@ -405,6 +427,113 @@ pub async fn models(provider: &str, standing: DetailStanding) -> anyhow::Result<
         "default_model": metadata.default_model,
         "models": names,
     }))
+}
+
+/// `accounts`: every stored account, and each main account that is set up, of a provider that
+/// can hold accounts. Never spawns anything: a Claude Code or Codex account's state, plan, hint
+/// and `same_account_as` come from the probe cache, and an account nothing has read yet reads
+/// `not_checked`. Never a folder or a full address; a private account is reduced to its id,
+/// provider and tier for a caller without private standing.
+pub async fn accounts(call: &ModelsToolCall, standing: DetailStanding) -> anyhow::Result<Value> {
+    use crate::agents::default_worker::WORKER_PROVIDER_KEY;
+    use crate::providers::coding_agent::accounts as agent_accounts;
+    use crate::providers::coding_agent::discovery::CodingAgentKind;
+    use crate::providers::provider_profiles::{self, parse_profile_selector};
+
+    let only = call
+        .params
+        .get("provider")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|provider| !provider.is_empty());
+    let names = provider_profiles::account_names();
+    let profiles = provider_profiles::list_profiles().unwrap_or_default();
+    let config = crate::config::Config::global();
+    let default = config.get_param::<String>("BIOROUTER_PROVIDER").ok();
+    let worker = config.get_param::<String>(WORKER_PROVIDER_KEY).ok();
+    let crew = config
+        .get_param::<Value>("CREW_TASK_MODEL")
+        .ok()
+        .and_then(|value| value["provider"].as_str().map(str::to_string));
+    let mut rows = Vec::new();
+    for row in super::status::rows().await {
+        if !matches!(row.target.kind, TargetKind::Chat | TargetKind::CodingAgent) {
+            continue;
+        }
+        let account = row.target.provider.clone();
+        let (provider, main) = match parse_profile_selector(&account) {
+            Ok(Some((provider, _))) => (provider.to_string(), false),
+            Ok(None) => (account.clone(), true),
+            Err(_) => continue,
+        };
+        if only.is_some_and(|only| only != provider && only != account) {
+            continue;
+        }
+        if main
+            && (row.state == RowState::NotSetUp
+                || crate::providers::provider_profile_metadata(&provider)
+                    .await
+                    .is_err())
+        {
+            continue;
+        }
+        if standing == DetailStanding::PublicOnly && row.tier == ProviderTier::Private {
+            rows.push(json!({
+                "account": account,
+                "provider": provider,
+                "tier": row.tier,
+                "reduced": true,
+            }));
+            continue;
+        }
+        let name = if main {
+            names.of_main(&provider).map(str::to_string)
+        } else {
+            profiles
+                .iter()
+                .find(|profile| profile.selector() == account)
+                .and_then(|profile| names.of(profile))
+                .map(str::to_string)
+        };
+        let sign_in = CodingAgentKind::from_provider_id(&provider).is_some();
+        let mut entry = json!({
+            "account": account,
+            "provider": provider,
+            "name": name,
+            "display_name": row.display_name,
+            "main": main,
+            "sign_in": sign_in,
+            "tier": row.tier,
+            "institutions": row.institutions,
+            "used_by": {
+                "default": default.as_deref() == Some(account.as_str()),
+                "worker": worker.as_deref() == Some(account.as_str()),
+                "crew_task_model": crew.as_deref() == Some(account.as_str()),
+                "chats": call.sessions.count_sessions_on_provider(&account).await.unwrap_or(0),
+            },
+        });
+        if sign_in {
+            match agent_accounts::cached_status(&account) {
+                Ok(status) => {
+                    let status = super::reduce_address(status, super::AddressStanding::Other);
+                    entry["state"] = json!(status.state);
+                    entry["checked_at"] = json!(status.checked_at);
+                    entry["plan"] = json!(status.plan);
+                    entry["account_hint"] = json!(status.hint);
+                    entry["same_account_as"] = json!(status.same_account_as);
+                }
+                Err(_) => entry["state"] = json!("unknown"),
+            }
+        } else {
+            entry["state"] = json!(if row.state == RowState::NotSetUp {
+                "needs_key"
+            } else {
+                "ready"
+            });
+        }
+        rows.push(entry);
+    }
+    Ok(json!({ "accounts": rows }))
 }
 
 /// `chat`: this chat's model, its classification, and the set-up models a switch may move to
@@ -717,5 +846,31 @@ mod tests {
             );
         }
         assert!(card_model_name(&"a".repeat(MODEL_NAME_LIMIT)).is_ok());
+    }
+
+    /// `accounts` reads only the probe cache: a Claude Code account nothing has read yet is
+    /// `not_checked`, and no row carries a folder or a full address.
+    #[tokio::test]
+    async fn reading_accounts_spawns_nothing() {
+        use crate::providers::provider_profiles::{delete_profile, save_profile};
+        let profile =
+            save_profile("claude_code", "reads-nothing", &[], Default::default()).unwrap();
+        let mut read_call = call(ModelsTool::Read, "accounts");
+        read_call.params = json!({"provider": "claude_code"});
+        let answer = read(&read_call).await;
+        delete_profile(&profile.selector()).unwrap();
+        let answer = answer.unwrap();
+        let rows = answer["accounts"].as_array().unwrap();
+        let row = rows
+            .iter()
+            .find(|row| row["account"] == profile.selector().as_str())
+            .unwrap_or_else(|| panic!("no row for the account: {answer}"));
+        assert_eq!(row["state"], "not_checked", "{row}");
+        assert_eq!(row["sign_in"], true, "{row}");
+        assert_eq!(row["used_by"]["chats"], 0, "{row}");
+        for row in rows {
+            assert!(row.get("folder").is_none(), "{row}");
+            assert!(row.get("address").is_none(), "{row}");
+        }
     }
 }

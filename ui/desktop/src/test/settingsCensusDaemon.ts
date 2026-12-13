@@ -198,6 +198,10 @@ const LLAMACPP = {
     },
   ],
   sidecar: { build: 'b12977', state: 'stopped' },
+  decision: {
+    catalog: [],
+    sidecar: { build: 'b12977', state: 'stopped', downloading: false },
+  },
   system: {
     accelerator_memory_kind: 'unified',
     default_context_size: 65_536,

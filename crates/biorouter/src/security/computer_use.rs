@@ -67,6 +67,45 @@ pub(crate) fn refuse_unless_a_window_holds(session_id: &str) -> Result<()> {
     }
 }
 
+/// SD-8 for Biorouter Copilot: whether anybody can ever answer Copilot's card in this process.
+///
+/// The card is answered with the person's own key (the desktop app, `biorouter crew`) or, in a
+/// `biorouter serve` page, the passphrase `serve --computer-use-approval` set at the terminal. A
+/// daemon holding neither refuses every answer (`NoKeyInstalled`), so offering Copilot there
+/// raised a card whose Allow could never work (preview 2, SV-2). `biorouterd agent` publishes it
+/// once at start; every other process (the CLI, which asks at its own prompt) keeps `true`.
+static CONSENT_AVAILABLE: AtomicBool = AtomicBool::new(true);
+
+/// Published once by the daemon at start, beside its key digests.
+pub fn set_consent_available(available: bool) {
+    CONSENT_AVAILABLE.store(available, Ordering::Relaxed);
+}
+
+/// Whether Copilot's card can be answered in this process. Sampled once per roster and per call.
+pub fn consent_available() -> bool {
+    CONSENT_AVAILABLE.load(Ordering::Relaxed)
+}
+
+/// Said where Copilot is called on a server where nobody can answer its card.
+pub const NO_APPROVER: &str = "Biorouter Copilot asks the person before it looks at or controls \
+the desktop, and this Biorouter server holds no Copilot approval key, so nobody can allow it here \
+(a `biorouter serve` page needs `serve --computer-use-approval`). Nothing was done. Answer \
+without Copilot, and tell the person if the task needs the desktop.";
+
+/// Refuse before a card is raised where nobody could ever answer it.
+pub(crate) fn refuse_without_an_approver(available: bool) -> Result<()> {
+    ensure!(available, NO_APPROVER);
+    Ok(())
+}
+
+/// The model's list without Copilot's tools where nobody can answer its card. The permission
+/// editor still lists them, and dispatch refuses a direct call with [`NO_APPROVER`].
+pub fn withhold_where_nobody_can_approve(available: bool, tools: &mut Vec<rmcp::model::Tool>) {
+    if !available {
+        tools.retain(|tool| !is_computer_use_tool(&tool.name));
+    }
+}
+
 /// Biorouter Copilot's thirteen tools (AD-08), defined once in `biorouter-mcp`.
 pub const TOOLS: &[&str] = &biorouter_mcp::computer_use::contract::TOOL_NAMES;
 
@@ -1272,6 +1311,33 @@ pub(crate) mod tests {
                 .is_err()
         );
     }
+    #[test]
+    fn where_nobody_can_answer_the_card_copilot_is_not_offered_and_no_card_is_raised() {
+        let names = |available: bool| {
+            let mut tools: Vec<rmcp::model::Tool> = [
+                "computercontroller__click",
+                "computercontroller__list_apps",
+                "developer__shell",
+            ]
+            .into_iter()
+            .map(|name| rmcp::model::Tool::new(name, "test tool", serde_json::Map::new()))
+            .collect();
+            withhold_where_nobody_can_approve(available, &mut tools);
+            tools
+                .into_iter()
+                .map(|tool| tool.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["developer__shell"]);
+        assert_eq!(names(true).len(), 3);
+        let refusal = refuse_without_an_approver(false).unwrap_err().to_string();
+        assert_eq!(refusal, NO_APPROVER);
+        assert!(refusal.contains("--computer-use-approval"));
+        assert!(refuse_without_an_approver(true).is_ok());
+        // A process that never publishes (the CLI, which asks at its own prompt) keeps Copilot.
+        assert!(consent_available());
+    }
+
     #[test]
     fn only_reviewed_builtin_identity_uses_computer_consent() {
         for name in TOOLS {

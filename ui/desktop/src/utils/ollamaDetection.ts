@@ -1,5 +1,6 @@
 import { ollamaRecommended, ollamaStatus, type OllamaRecommendationsResponse } from '../api';
 import { getApiUrl } from '../config';
+import { userActionHeaders } from './userAction';
 
 /**
  * Where Ollama listens when nothing says otherwise, written the one way the
@@ -254,13 +255,17 @@ export async function hasModel(
   );
 }
 
-/** Ollama's `{"error": "..."}` body, or the status text when there is none. */
+/**
+ * The words of a refused request: Ollama's `{"error": "..."}` or the daemon's `{"message": "..."}`
+ * body, or the status text when there is none.
+ */
 async function errorFromResponse(response: Response): Promise<string> {
   try {
     const text = await response.text();
     try {
-      const parsed = JSON.parse(text) as { error?: unknown };
+      const parsed = JSON.parse(text) as { error?: unknown; message?: unknown };
       if (typeof parsed.error === 'string' && parsed.error) return parsed.error;
+      if (typeof parsed.message === 'string' && parsed.message) return parsed.message;
     } catch {
       // Not JSON: the text itself is the best description there is.
     }
@@ -272,7 +277,7 @@ async function errorFromResponse(response: Response): Promise<string> {
 }
 
 /**
- * Pull a model into Ollama, reporting each progress line.
+ * Pull a model into Ollama through the daemon, reporting each progress line.
  *
  * A pull counts as done only when (1) the stream carried no `error` line,
  * (2) its last word was `status: "success"`, and (3) the model is then in
@@ -292,15 +297,18 @@ export async function pullOllamaModel(
   host: string = DEFAULT_OLLAMA_HOST
 ): Promise<PullResult> {
   try {
-    const response = await fetch(`${host}/api/pull`, {
+    // ⚠ The daemon's `POST /ollama/pull`, never Ollama's own `/api/pull`: it is the one pull
+    // path (models page design PR 5). It downloads only a model Biorouter's catalog names, only
+    // into an Ollama on the daemon's computer, and only with the person's proof, and streams
+    // Ollama's own progress lines back. `host` is where the result is checked afterwards.
+    const response = await fetch(getApiUrl('/ollama/pull'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Secret-Key': await window.electron.getSecretKey(),
+        ...(await userActionHeaders()),
       },
-      body: JSON.stringify({
-        model: modelName,
-        stream: true,
-      }),
+      body: JSON.stringify({ model: modelName }),
     });
 
     if (!response.ok) {

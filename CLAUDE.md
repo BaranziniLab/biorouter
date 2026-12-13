@@ -134,8 +134,9 @@ just check-everything               # Run all style/lint checks
 ```
 
 ⚠ **Frontend formatting is not enforced anywhere.** `lint:check` resolves to
-`typecheck && eslint && check:themes && check:contrast && check:tokens` — no
-Prettier — and no workflow under `.github/workflows/` invokes Prettier either.
+`typecheck && eslint && check:themes && check:contrast && check:tokens &&
+check:settings-registry`, with no Prettier, and no workflow under
+`.github/workflows/` invokes Prettier either.
 Two things look like they do and do not: `just check-everything` prints
 "Checking UI code formatting..." and then runs `lint:check`; and the
 `lint-staged` block in `ui/desktop/package.json` runs `prettier --write` but
@@ -628,7 +629,7 @@ prompt both catalog models made structured tool calls reliably.
   18 GB. Both dense, 262k native window, 32 GiB minimum / 48 GiB recommended.
   Each entry pins its GGUF file name, byte size and SHA-256 (Gemma 4 read
   2026-10-09, Qwen3.8 refreshed 2026-12-06 to ggml-org's 2026-12-01 upload;
-  only the size is checked, and a mismatch is logged, never refused), its
+  see the hash check below), its
   Ollama tags (the bare manifest-list tag plus the GGUF-only
   `qwen3.8:27b-q4_K_M` / `gemma4:31b-it-q4_K_M`), its thinking control, vendor
   sampling and `--spec-type`. Unlisted models are still accepted as raw
@@ -649,8 +650,8 @@ prompt both catalog models made structured tool calls reliably.
   binary discovery (`BIOROUTER_LLAMACPP_BIN` → `<exe dir>/llamacpp/` → dev
   repo path → PATH), `/health` readiness, status snapshots, restart on model
   switch. **Launch order** (`launch_source_in_dir`): the catalog's HF file
-  already in the cache, started with `-m` so a launch needs no network (its size
-  is checked against the pin, with a warning on a mismatch); then the GGUF
+  already in the cache, started with `-m` so a launch needs no network (checked
+  against its pinned SHA-256, below); then the GGUF
   `image.model` layer of an Ollama pull (GGUF magic checked, manifest lists
   followed — an Apple Silicon pull of the bare tag is MLX safetensors, which is
   not loadable and counts as not downloaded); only then `-hf`, which downloads
@@ -660,6 +661,39 @@ prompt both catalog models made structured tool calls reliably.
   whole token (#31620), so `:Q4_0` alone no longer finds Gemma 4's
   `gemma-4-31B_q4_0-it.gguf`. A raw spec still relies on the tag search.
   Port 11543, q8_0 KV cache.
+- **The hash check** (`llamacpp_verify.rs`, record `<data>/llamacpp/verified.json`):
+  every file a launch uses is hashed once and recorded with its size, mtime,
+  SHA-256 and origin (`downloaded` by Biorouter, or `found` on disk before the
+  record existed); a later launch trusts the record while size and mtime hold.
+  A `downloaded` file that does not match its pin is REFUSED with a sentence
+  naming it and **Download again**; a chat model's `-hf` download is hashed
+  once the server answers, before `wait_ready` hands it to anyone, and that
+  server is stopped on a mismatch. A chat model file that was `found` keeps
+  working while it is hashed once in the background, and a mismatch is a
+  warning on its Models page row (`file_warning` on `/llamacpp/status`), never a
+  refusal, so a person's chats never stop without notice. An Ollama blob is
+  checked against the digest in its own file name, never the HF pin.
+- **Local decision models: a second instance** (`llamacpp_decision_server.rs`,
+  `SidecarKind::Decision`, port 11544, its own `<pid>.decision.key` and
+  `.decision.pid`, reaped with the chat one). It serves `DECISION_MODEL_CATALOG`:
+  `clef-flash-9b` (Clef-Flash 9B, 7.4 GB) and `clef-27b` (Clef 27B, 20.2 GB),
+  `ggml-org` conversions pinned BY COMMIT with model + `--mmproj` projector, both
+  read images (at most 4 data URLs of 4 MiB each, 1,024 tokens each in the
+  window estimate; estimates until live run L17). Window 16,384 = batch =
+  micro-batch (a decision prompt must fit one micro-batch), `--parallel 1`.
+  It ignores `LLAMACPP_EXTERNAL_HOST` and `LLAMACPP_EXTRA_ARGS`, so provider
+  `llamacpp_decision` is Private and local from metadata alone. ⚠ It is added
+  wherever code matches `ollama_decision` by name; the pairing census
+  `every_decision_provider_id_is_matched_where_ollama_decision_is` (in
+  `providers/decision/llama_server.rs`) lists the Ollama-only files with their
+  reasons. The chat path refuses a decision name or repository
+  (`resolve_chat_model_source`), and a raw spec that loads as a decision model
+  is stopped. Installs go through `POST /decisions/models/install` (each entry
+  has a `runtime`), `biorouter models decision pull clef-flash-9b`, or the
+  Models page; `/llamacpp/delete` frees a Clef model's files. Timeouts (Clef 27B
+  120 s / first call 600 s, Clef-Flash 60 s / 300 s) are estimates until L21.
+  Live runs L16, L17 and L21: `--test llamacpp_decision_live -- --ignored`;
+  L18 to L20 by hand from the Llama Server QA checklist.
 - **Context window:** `default_context_size()` is 128k at ≥48 GiB of
   GPU-addressable memory (unified memory on Apple Silicon, VRAM on a discrete
   GPU, system RAM on a CPU-only machine), else 64k. **There is no 32k tier**:
@@ -941,7 +975,17 @@ prompt both catalog models made structured tool calls reliably.
   `BIOROUTER_MOIM_ANCHORED`), so each request is the previous one plus its new
   tail: re-inserting the block at the tail every request kept Versa's cache to
   the 35k system+tools prefix (2026-11). The minute clock refreshes when a block
-  is written anyway, or at most every 15 minutes.
+  is written anyway, or at most every 15 minutes. ⚠ **A new block goes after
+  the person's own words, never ahead of them**: it is anchored after the last
+  message of the request it is first sent with (the person's message, a steer,
+  or the newest tool result; `choose_anchor`), and the stateless and kill-switch
+  block goes at the end too. It used to be anchored ahead of the person's
+  message, so a merged first turn reached Chat Completions as the block, a
+  newline, then their words, and Baseten's gpt-oss-120b answered "How can I
+  help you today?"
+  (0 to 3 of 6 engaged with the block first, 6 of 6 with the words first,
+  2026-12-08). A block a chat already stored keeps its place, `Before` anchors
+  included, so its cached prefix holds; never re-anchor stored blocks.
 - **Tier: a cloud model is Public even on a loopback host.** `tier()` is
   `self_hosted_tier(base URL)` (loopback → Private) EXCEPT when the model is
   served remotely: a tag that is `cloud` or ends in `-cloud`
@@ -1095,6 +1139,27 @@ compliance page is required reading before research data goes near either.
   user-action proof; the tool parks a `requires_user_proof` card, so Auto mode, "Always allow" and
   a coding-agent child's bridge cannot grant it; `biorouter serve` withholds the tool and disables
   the button. Keep all three behind that proof.
+- ⚠ **Installing runs only after the person's click on a card or row that shows the command**
+  (models page design PR 5). The command is main's own entry (`ON_REQUEST_INSTALLS` in
+  `dependencyChecker.ts`, held equal to `system::on_request_install` by
+  `the_desktop_install_commands_match_these`), and **Install** runs that entry by name
+  (`dep:install`), so what is shown is what runs. The button exists only where main started the
+  daemon (`BIOROUTER_LOCAL_BACKEND`); a `sudo` command (Ollama on Linux) is never run from the
+  app. A chat asks through `models__change install` / `sign_in`, which park a `ModelStep` card
+  (`routes/models_tools/steps.rs`) that holds no input and can only be dismissed; the daemon
+  probes for the tool and withdraws the card. The sign-in stays the person's, in their terminal.
+- ⚠ **A stored account (`claude_code@lab`) signs in from the app; the main account never does**
+  (provider accounts, P-1). **Sign in** sends main ONLY the account id over `terminal:sign-in`
+  (`utils/accountSignIn.ts`); main checks it against the selector rule, builds the argv from its
+  own bundled `biorouter` (`models profile login <id>`, no `PATH` fallback) and starts it in a pty
+  with no shell, cwd the home folder. Never route it through `runInTerminal`, which types a string
+  into whatever a pane runs, and never let a step card or a daemon reply carry a command that
+  runs. Sign-out and removal go through `coding_agent/accounts.rs` alone (route, chat action and
+  CLI), refuse a bare `claude_code`/`codex` from every door, and prove the folder first (Claude's
+  `configDirectory`, Codex's empty-home `login status`) so a CLI that ignores the folder cannot
+  sign out the person's own login. A full address reaches only a caller with the user-action
+  proof (`reduce_address`); everyone else gets the hint. Guide:
+  [`docs/providers/several-accounts.md`](docs/providers/several-accounts.md).
 - **"Configured" means the key is saved AND the CLI resolves.** `check_provider_configured`
   (`routes/utils.rs`) asks `discovery::resolve_configured` — the lookup the status probe
   uses — so a command key naming a missing CLI is served `is_configured: false` with
@@ -1237,7 +1302,7 @@ was removed to make it true:
   Collection lives in `collectArtifactsFromMessages` in `components/BaseChat.tsx`.
 - **Three transcript surfaces mount it, from one hook.** `BaseChat.tsx`,
   `sessions/SessionHistoryView.tsx` (History + a schedule's run detail) and
-  `sessions/SharedSessionView.tsx`; Settings › Skills (`skills/SkillsView.tsx`)
+  `sessions/SharedSessionView.tsx`; the Skills page (`skills/SkillsView.tsx`)
   mounts it too, read-only, only for "Show provenance" (an item's `PROVENANCE.md`). ⚠ **`onOpenArtifact` is REQUIRED down the
   whole transcript chain** (`ProgressiveMessageList` → `BioRouterMessage` →
   `ToolCallWithResponse` → `MCPUIResourceRenderer`), so a transcript surface with
@@ -2392,6 +2457,135 @@ soft-interrupt queue and must always reach the loop or be stored as unanswered. 
 - Tests: `cargo test -p biorouter --test steer_always_lands`, the three stack-margin binaries
   (`soft_interrupt_agent_loop`, `turn_abort_tests`, `subagent_delegation`), and
   `ui/desktop/src/hooks/chatStreamStore.steerLands.test.tsx`.
+
+### Settings registry (changing settings from a chat)
+
+A chat reads and changes Biorouter's own settings with the default-on `settings` capability
+(`settings__read`, `settings__change`; `agents/settings_extension.rs`), all of it driven by one
+registry. User guide:
+[`docs/agent-loop/changing-settings-from-a-chat.md`](docs/agent-loop/changing-settings-from-a-chat.md);
+tool reference: [`docs/extensions/built-in/settings.md`](docs/extensions/built-in/settings.md).
+
+- **One hand-edited file.** `crates/biorouter/src/settings/registry.json` is compiled in
+  (`REGISTRY_JSON`, `include_str!`), every struct denies unknown fields, and `Registry::problems`
+  is census 1. 261 settings in 17 areas, measured 2026-12-08. `npm run settings-registry` in
+  `ui/desktop` (`scripts/generate-settings-registry.mjs`) writes
+  `ui/desktop/src/settings/registry.generated.ts` and `docs/configuration/settings-reference.md`;
+  `check:settings-registry`, inside `lint:check`, fails while either is stale. Never hand-edit
+  the two outputs. Every configuration key the code reads is an entry or a line with a reason in
+  `settings/unregistered.rs` (census 2).
+- **The tier is computed, never stored.** `settings/policy.rs` `tier_for` decides each move from
+  the entry's class (C, V, P, $, X, D), its rule and the live before and after, first match wins:
+  a pointer to another tool, then held, environment, refused, an environment shadow and a missing
+  store (all Refused), an administrator's lock, then the person's own (class D, actions, rule
+  `person`, and any capability or destination configuration key), then the rule by direction,
+  where a direct move of a record becomes a card wherever that record's own HTTP door would ask
+  the person (`door_asks_person`: a chat is never weaker than its door), and last ACP, which may
+  only make cosmetic changes or tighten (O-8; a capability switched off counts as tightening, and
+  an ACP host's reads say which way a change can go). Ranks: Direct 0, Card 1,
+  CardAndOsAuth 2, Delegated or Person 3, Refused 4. A card tier where no card can be shown (ACP,
+  a keyless `serve` page) or no OS sign-in exists is refused there, not downgraded. Undo and the
+  journal never feed it: an Undo is decided again from the live value.
+- **The golden table is the brake on a careless registry edit.**
+  `settings/golden_tiers_tests.rs` (census 5) is written by hand and never reads the JSON, so an
+  edit that inverts a direction or demotes a class fails it; a new P, $ or X entry needs a row
+  (`every_sensitive_entry_has_a_golden_row`). `.github/CODEOWNERS` asks the owner's review on
+  both files. P, $, X and D entries are never plainly `direct` (census 6) except the capability
+  defaults the owner made direct both ways (O-3, `DIRECT_BY_OWNER_DECISION`); turning the
+  dictionary capability on still asks.
+- **Three hosts, first install wins.** `SettingsHost` (`settings/host.rs`) is installed once per
+  process into a `OnceLock` (`host::install`; tests use the task-local `with_host_for_tests`,
+  never `install`): the daemon's (`routes/settings_tools/mod.rs` `host`, from
+  `commands/agent.rs`, with every record, chat store and the window channel; `main` is false on a
+  `serve` daemon), the terminal's in-process one (`settings::terminal::terminal_host`, only for
+  an interactive `biorouter session` on a tty that is not a scheduled run), and ACP's stdio one
+  (`acp_host`, cards off; the WebSocket transport installs none). A second `install` is silently
+  ignored, so a process that installs the wrong host first keeps it.
+- **The window channel** (`settings/window.rs`). Settings stored in the window (`app_window`) or
+  the desktop's main process (`main`) are applied by an open window through the control's own
+  function (`ui/desktop/src/settings/appliers.ts`, census 14), never by the daemon. A change goes
+  out as a `CatalogChanged.settings` delta carrying its change id, the before the card showed and
+  a 4 s expiry (`EXPIRY`); the host waits 5 s (`WAIT`) for the first applied answer, and a window
+  counts as open only with a snapshot under 60 s old (`FRESH`). With none, "No Biorouter window
+  answered; nothing changed." comes back before any card. Windows answer with
+  `PUT /settings/client-state` (`routes/settings.rs`), which needs the user-action proof or, on a
+  keyless `serve`, the served person (SD-23); a chat-scoped answer asks `reach_chat`, and
+  `check_report` refuses the whole report for a client id outside 8 to 64 characters, more than
+  32 answers or 64 snapshot values, or a snapshot naming an entry that is not `reportable`.
+- **The journal and Undo** (`settings/journal.rs`). `<state>/settings/changes.jsonl`, 0600,
+  newest 500 kept, written by every process that holds a host under an `fs2` lock on
+  `changes.jsonl.lock`; `claim_undo` makes one change's Undo single-shot across processes. The
+  tool row's Undo is `POST /sessions/{session_id}/settings/changes/{change_id}/undo`: the
+  user-action proof makes the click the approval (`UndoBy::ToolRow`), a keyless `serve` page may
+  only make a direct reverse (`ToolRowWithoutProof`), and the chat's own `undo` is
+  `UndoBy::Chat`, which raises a card like any change. History is the calling chat's lines only.
+  The menu bar icon a Dock hide turns back on (`keep_one_icon`) rides the hide's plan and card,
+  and its journal entry records `follows: <hide's change id>`, so the hide's Undo reverts both.
+- ⚠ **A window value is never written by the daemon.** It lives in the window's storage or the
+  main process's `settings.json`, and only its owner's function applies it with its side effects
+  (the theme provider writes both appearance axes and paints the document, main's IPC keeps the
+  menu bar and Dock pair from both going off), so a raw store write would leave open windows
+  drawing the old value. Appliers never broadcast: every window receives the delta and applies it
+  itself. `a_delta_no_window_owns_is_refused_unpublished` keeps the channel to window-owned
+  entries. A window that answers `already` for a main-owned value still re-reads its own
+  Settings rows, because another window's write through main is why it already holds it.
+- **Search ranks the default for every chat above this chat's own value** unless the query
+  names the chat ("this chat", "this conversation", "current chat"; `settings/search.rs`
+  `lift`, over the pairs in `CHAT_DEFAULTS`). With the chat named, this chat's value ranks
+  first. Nothing is removed, and this chat's line names its default (`scope: only this chat; for
+  every chat use ...`, `render::scope_text`). A new `this_chat` entry goes in `CHAT_DEFAULTS` or
+  the test's `CHAT_ONLY`, or `a_chats_own_value_ranks_below_the_default_unless_the_query_names_this_chat`
+  fails. Effort is thinking depth and reply speed only ("faster replies"); quiet, less output and
+  shorter replies are `terminal.tool_output`, and a query asking for less (`ASKS_FOR_LESS`) never
+  lists a `HIDES_NOTHING` entry (tool streaming, effort) unless it says that entry's own words.
+  An Advanced entry matched only by its id ranks below every other hit (preview 7, E27). Ties in
+  `rank` (shared with the marketplace, so never re-weighted for settings) break toward an entry
+  whose label, words or help matched over one matched only by its id, then toward one outside
+  Advanced. A keyed family is one hit with its matched keys best first (`Hit::keys`,
+  `key_score`; a key matched only by `GENERIC_KEY_WORDS` is dropped), and its line leads with
+  the best key's address and level, `id[key] | Label = level | also matches: ...`, or
+  `id[<tool>]` with no key: a bare family id read as one setting for every tool (preview 7,
+  E04). `MODE_ONLY` families (Smart approval tool permission) say their mode and rank below the
+  tool permission outside it, unless the query says their word ("smart"). `EVERY_TOOL` phrases
+  put `approvals.mode` first, and the keyed refusal in `host.rs` names it. A cut search ends with a line counting the rest and naming the
+  areas holding them (`total`, `more_in`), and a query that is only an area's name is that
+  area's listing (`area_named`), preview 6.
+- ⚠ **A snapshot never carries a sensitive value.** `reportable` excludes `sensitive_value`,
+  person and delegated entries, held entries and chat-scoped ones, and a daemon-owned delta
+  carries no value at all (a window re-reads it), so nothing secret rides the catalog feed
+  (`a_report_naming_what_a_window_may_not_report_is_refused`,
+  `the_client_snapshot_never_carries_a_sensitive_value` in `settings_window_channel.rs`).
+- ⚠ **Capability and destination keys are never written by settings.** They move a chat's
+  privacy tier or where a key is sent (`privacy::CAPABILITY_CONFIG_KEYS`), so both write gates
+  refuse them for the agent and for an approved card alike, and no entry may read one unless it
+  is the person's or refused (`capability_and_destination_keys_are_never_written_by_settings`,
+  in `census_tests.rs` and `floor_tests.rs`). Settings never calls the HTTP upsert route either
+  (`settings_never_calls_the_http_upsert`): it writes through the owners' own functions behind
+  the host's gate.
+- ⚠ **A new reader of the approval mode fails census 11** until it has a row saying what a
+  written mode does to it (`every_reader_of_the_approval_mode_is_classified`,
+  `config/biorouter_mode/reader_census_tests.rs`), because the approval card's reach ("this chat,
+  new chats, N scheduled runs") is built from that table. `Agent::set_mode` is the only door to a
+  chat's `ModeCell` (`only_agent_set_mode_changes_an_agents_mode`); the daemon's host calls it for
+  the calling chat only, so other open chats keep their mode (O-4), and the Settings page, which
+  writes `BIOROUTER_MODE` alone, moves no open chat.
+- **A row no reader honours is removed, not held.** `held` still exists for a row waiting on its
+  first live check, but none is held: Tool call details (`display.tool_call_details`,
+  `response_style`) was removed on 2026-12-08 (O-7) because nothing had read it since
+  `9dcee424f` (2026-09-21) made the transcript decide its own disclosure.
+- **Tests:** `cargo test -p biorouter --lib -- settings:: config::biorouter_mode
+  agents::settings_extension` (registry, policy, golden, census, window, journal, host, floor and
+  the approval-mode censuses; census 9 pins the two tool descriptions byte stable, and
+  `the_settings_tools_fit_in_613_tokens` holds the instructions plus both tools under 613
+  tokens, their measured size (612 without cards) since preview 7: DESIGN's 480 plus the 101
+  the instructions grew when they began to reach how the assistant works and resetting data,
+  5 more for the vague-request sentence and 41 for the quiet question and the advanced rule), `cargo test -p biorouter-server --test settings_tools --test settings_window_channel
+  --test settings_undo_route --test settings_privacy_card` and the keyless binaries
+  `settings_no_user_key`, `settings_undo_no_user_key`, `settings_client_state_no_user_key`,
+  `settings_records_no_user_key` (each its own binary: the user-action digest is a process-global
+  `OnceLock`), `cargo test -p biorouter-cli --test settings_in_process`, `cargo test -p
+  biorouter-acp --test settings_acp`, and in `ui/desktop` `npx vitest run src/settings` (census
+  12, 13, 14 and 16; `settingsLive.browser.test.tsx` runs in the browser project).
 
 ### Browser access (`biorouter serve`)
 

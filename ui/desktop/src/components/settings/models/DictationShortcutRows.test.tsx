@@ -20,6 +20,7 @@ import {
   dictationMessage,
 } from '../../dictation/copy';
 import { resetFnKeyStoreForTests } from '../../dictation/fnKeyStore';
+import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
 import {
   DictationShortcutRows,
   FnOtherAppsRow,
@@ -558,9 +559,14 @@ describe('Type into the app you are using', () => {
       screen.getByRole('button', { name: `About ${DICTATION_ACTIONS.typeIntoFrontApp}` })
     ).toHaveAccessibleDescription(DICTATION_MESSAGES['MSG-INSERT-HELP']);
     expect(screen.queryByTestId('dictation-insert-permission')).toBeNull();
+    // The window reports its settings to the daemon at once (agent-settings S4).
+    const changed = vi.fn();
+    window.addEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
     await user.click(control);
     expect(set).toHaveBeenCalledWith(false);
     await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'false'));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    window.removeEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
     expect(openSettings).not.toHaveBeenCalled();
   });
 

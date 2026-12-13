@@ -3,11 +3,13 @@ use std::sync::{Arc, RwLock};
 use super::{
     anthropic::AnthropicProvider,
     azure::AzureProvider,
-    base::{ConfigKey, Provider, ProviderMetadata},
+    base::{Provider, ProviderMetadata},
     claude_code::ClaudeCodeProvider,
     codex::CodexProvider,
     databricks::DatabricksProvider,
-    decision::chat::{BasetenDecisionChatProvider, OllamaDecisionChatProvider},
+    decision::chat::{
+        BasetenDecisionChatProvider, LlamaServerDecisionChatProvider, OllamaDecisionChatProvider,
+    },
     gcpvertexai::GcpVertexAIProvider,
     githubcopilot::GithubCopilotProvider,
     google::GoogleProvider,
@@ -38,6 +40,7 @@ use super::{
 };
 use crate::model::ModelConfig;
 use crate::providers::base::ProviderType;
+use crate::providers::errors::ProviderError;
 use crate::{
     config::declarative_providers::register_declarative_providers,
     providers::provider_registry::ProviderEntry,
@@ -117,6 +120,10 @@ fn register_builtin_providers(registry: &mut ProviderRegistry) {
         |m| Box::pin(OllamaDecisionChatProvider::from_env(m)),
         false,
     );
+    registry.register::<LlamaServerDecisionChatProvider, _>(
+        |m| Box::pin(LlamaServerDecisionChatProvider::from_env(m)),
+        false,
+    );
 }
 
 /// Every built-in provider's metadata from a fresh registry — no declarative or
@@ -139,6 +146,45 @@ async fn get_registry() -> &'static RwLock<ProviderRegistry> {
     REGISTRY.get_or_init(init_registry).await
 }
 
+/// A registered provider's display name, without waiting: `None` before the registry loads,
+/// which it has by the time any provider was built.
+fn registered_display_name(name: &str) -> Option<String> {
+    REGISTRY
+        .get()?
+        .read()
+        .ok()?
+        .all_metadata_with_types()
+        .into_iter()
+        .find(|(metadata, _)| metadata.name == name)
+        .map(|(metadata, _)| metadata.display_name)
+}
+
+/// The turn's stop notice for a provider error, with a named main account named in it as an
+/// account's error is (`ProfiledProvider`): "Claude Code (Home): You've hit your limit".
+/// Anything else, and an account (already named), is returned as it came.
+pub fn name_main_account_notice(provider: &str, error: &ProviderError, notice: String) -> String {
+    let details = match error {
+        ProviderError::Authentication(details)
+        | ProviderError::RateLimitExceeded { details, .. } => details,
+        _ => return notice,
+    };
+    if details.is_empty() || provider.contains('@') {
+        return notice;
+    }
+    let Some(name) = super::provider_profiles::main_account_name(provider) else {
+        return notice;
+    };
+    let Some(display) = registered_display_name(provider) else {
+        return notice;
+    };
+    let label = super::provider_profiles::account_display_name(&display, &name);
+    notice.replacen(
+        details.as_str(),
+        &super::profiled_provider::named_details(&label, details),
+        1,
+    )
+}
+
 pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
     let mut providers = get_registry()
         .await
@@ -149,9 +195,13 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
         Ok(profiles) => profiles,
         Err(error) => {
             tracing::warn!(%error, "Failed to read provider profiles");
+            for (metadata, _) in providers.iter_mut() {
+                super::setup_fields::annotate_first_setup(metadata);
+            }
             return providers;
         }
     };
+    let names = super::provider_profiles::account_names();
     let aliases: Vec<_> = profiles
         .into_iter()
         .filter_map(|profile| {
@@ -160,64 +210,35 @@ pub async fn providers() -> Vec<(ProviderMetadata, ProviderType)> {
                 .find(|(base, _)| base.name == profile.provider)?;
             let mut metadata = profile_metadata(base.clone(), *kind)?;
             metadata.name = profile.selector();
-            metadata.display_name = format!("{} ({})", metadata.display_name, profile.alias);
+            metadata.display_name = super::provider_profiles::account_display_name(
+                &metadata.display_name,
+                &names.label(&profile),
+            );
             Some((metadata, *kind))
         })
         .collect();
+    for (metadata, _) in providers.iter_mut() {
+        super::setup_fields::annotate_first_setup(metadata);
+        // Decision P-10: a named main account reads "Claude Code (Home)" in every picker.
+        if let Some(name) = names.of_main(&metadata.name) {
+            metadata.display_name =
+                super::provider_profiles::account_display_name(&metadata.display_name, name);
+        }
+    }
     providers.extend(aliases);
     providers
 }
 
+/// The metadata an account of `metadata`'s provider is built and sealed with: its key
+/// list is [`super::setup_fields::account_fields_for`], so an account asks, seals and
+/// shows exactly the fields its first setup does (Hidden ones sealed, never asked).
 fn profile_metadata(
     mut metadata: ProviderMetadata,
     provider_type: ProviderType,
 ) -> Option<ProviderMetadata> {
-    let kind = metadata.name.as_str();
-    if metadata.runs_locally || super::decision::chat::is_decision_chat_provider(kind) {
-        return None;
-    }
-    if matches!(
-        provider_type,
-        ProviderType::Custom | ProviderType::Declarative
-    ) {
-        metadata
-            .config_keys
-            .retain(|key| key.required && key.secret && !key.oauth_flow);
-        return (!metadata.config_keys.is_empty()).then_some(metadata);
-    }
-    if super::coding_agent::discovery::CodingAgentKind::from_provider_id(kind).is_some() {
-        metadata.config_keys.clear();
-        return Some(metadata);
-    }
-    match kind {
-        "aws_bedrock" => {
-            metadata.config_keys.retain(|key| key.name != "AWS_PROFILE");
-            metadata.config_keys.extend([
-                ConfigKey::new("AWS_BEARER_TOKEN_BEDROCK", true, true, None),
-                ConfigKey::new("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", false, false, None),
-            ]);
-        }
-        "versa_azure" => metadata.config_keys.extend([
-            ConfigKey::new("VERSA_AZURE_ENDPOINT", false, false, None),
-            ConfigKey::new("VERSA_AZURE_DEPLOYMENT_NAME", false, false, None),
-            ConfigKey::new("VERSA_AZURE_API_VERSION", false, false, None),
-        ]),
-        "versa_bedrock" => metadata.config_keys.extend([
-            ConfigKey::new("VERSA_BEDROCK_ENDPOINT", false, false, None),
-            ConfigKey::new("VERSA_BEDROCK_REGION", false, false, None),
-        ]),
-        "azure_openai" | "databricks" => {
-            let key = metadata.config_keys.iter_mut().find(|key| key.secret)?;
-            key.required = true;
-            key.default = None;
-        }
-        _ => {}
-    }
-    metadata
-        .config_keys
-        .iter()
-        .any(|key| key.secret && !key.oauth_flow)
-        .then_some(metadata)
+    let fields = super::setup_fields::account_fields_for(&metadata, provider_type)?;
+    metadata.config_keys = super::setup_fields::account_config_keys(&fields);
+    Some(metadata)
 }
 
 pub async fn provider_profile_metadata(name: &str) -> Result<ProviderMetadata> {
@@ -336,7 +357,11 @@ async fn create_unpersisted(name: &str, model: ModelConfig) -> Result<Arc<dyn Pr
         constructor(model).await
     })
     .await??;
-    Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
+    Ok(Arc::new(ProfiledProvider::new(
+        provider,
+        &profile,
+        &metadata.display_name,
+    )))
 }
 
 pub async fn create_with_default_model(name: impl AsRef<str>) -> Result<Arc<dyn Provider>> {
@@ -351,12 +376,112 @@ pub async fn create_with_default_model(name: impl AsRef<str>) -> Result<Arc<dyn 
         .await
 }
 
+/// A provider built for checking an account's values before they are saved: inside the
+/// sealed candidate scope (`provider_profiles::with_candidate_profile_config`), so a key
+/// is checked only against the address the account itself would use, never the first
+/// account's. `saved` names an existing account by its selector, or is `None` for a new
+/// one. Nothing is written.
+pub async fn create_account_candidate(
+    kind: &str,
+    saved: Option<&str>,
+    typed: std::collections::BTreeMap<String, String>,
+    read_saved_secrets: bool,
+) -> Result<Arc<dyn Provider>> {
+    if let Some(selector) = saved {
+        let (base, _) = parse_profile_selector(selector)?
+            .ok_or_else(|| anyhow::anyhow!("'{selector}' is not an account"))?;
+        anyhow::ensure!(base == kind, "'{selector}' is not a {kind} account");
+    }
+    let entry = get_from_registry(kind).await?;
+    let metadata = profile_metadata(entry.metadata.clone(), entry.provider_type)
+        .ok_or_else(|| anyhow::anyhow!("Provider '{kind}' does not support account profiles"))?;
+    let model = ModelConfig::new(&entry.metadata.default_model)?;
+    let constructor = entry.constructor;
+    super::provider_profiles::with_candidate_profile_config(
+        kind,
+        saved,
+        typed,
+        &metadata.config_keys,
+        read_saved_secrets,
+        async { constructor(model).await },
+    )
+    .await?
+}
+
 pub async fn create_with_named_model(
     provider_name: &str,
     model_name: &str,
 ) -> Result<Arc<dyn Provider>> {
     let config = ModelConfig::new(model_name)?;
     create(provider_name, config).await
+}
+
+fn switch_without_api_key(provider: &dyn Provider) -> bool {
+    let binding = provider.restore_binding();
+    let inner = match &binding {
+        ProviderRestoreBinding::Profile { provider, .. } => provider.as_ref(),
+        other => other,
+    };
+    // Coding agents own their sign-in. Their restore binding pins the executable
+    // and any named account. A local Llama Server has no API credential.
+    match inner {
+        ProviderRestoreBinding::ClaudeCode { .. } | ProviderRestoreBinding::Codex { .. } => true,
+        ProviderRestoreBinding::Registry { provider_name, .. } => {
+            provider_name == "llamacpp" && provider.tier().is_private()
+        }
+        _ => false,
+    }
+}
+
+pub fn supports_session_model_change(provider: &dyn Provider) -> bool {
+    provider.as_lead_worker().is_none()
+        && ((provider.session_account().is_some() && destination_digest(provider).is_some())
+            || switch_without_api_key(provider))
+}
+
+/// Reuse a trusted provider's account, route, and call settings for a model
+/// selected from its catalogue. The caller must still bind through Agent::update_provider.
+pub async fn create_with_session_model(
+    current: &dyn Provider,
+    model_name: &str,
+) -> Result<Arc<dyn Provider>> {
+    anyhow::ensure!(
+        supports_session_model_change(current),
+        "Provider does not support changing this session's model"
+    );
+    let mut binding = current.restore_binding();
+    anyhow::ensure!(
+        binding.provider_name() == current.get_name(),
+        "Provider binding changed"
+    );
+    // As in ModelConfig::use_fast_model, the new model supplies its own
+    // context window and any predefined request parameters.
+    let next = ModelConfig::new(model_name)?;
+    ensure_no_restore_marker(&next)?;
+    let model = binding.model_mut();
+    model.model_name = next.model_name;
+    model.context_limit = next.context_limit;
+    if next.request_params.is_some() {
+        model.request_params = next.request_params;
+    }
+
+    let candidate = create_provider_from_binding(binding, get_registry().await).await?;
+    let same_account = match (current.session_account(), candidate.session_account()) {
+        (Some(bound), Some(next)) => bound.matches(&next),
+        (None, None) => {
+            switch_without_api_key(current) && switch_without_api_key(candidate.as_ref())
+        }
+        _ => false,
+    };
+    anyhow::ensure!(
+        same_account
+            && candidate.get_active_model_name() == model_name
+            && candidate.get_name() == current.get_name()
+            && destination_digest(candidate.as_ref()) == destination_digest(current)
+            && (!current.tier().is_private() || candidate.tier().is_private()),
+        "Session model change would alter the provider binding"
+    );
+    Ok(candidate)
 }
 
 async fn create_lead_worker_from_persisted(
@@ -429,7 +554,11 @@ async fn create_provider_from_binding(
                 destination_digest(provider.as_ref()) == saved_destination,
                 "Provider profile '{selector}' has a different destination. Select an account for this chat again."
             );
-            Ok(Arc::new(ProfiledProvider::new(provider, &profile)))
+            Ok(Arc::new(ProfiledProvider::new(
+                provider,
+                &profile,
+                &metadata.display_name,
+            )))
         }
         ProviderRestoreBinding::Registry {
             provider_name,
@@ -637,6 +766,10 @@ pub(crate) mod tests {
                 "Local: `self_hosted_affiliation` on the resolved OLLAMA_HOST, or none for an Ollama cloud tag (decision::chat::declared_axes)",
             ),
             (
+                "llamacpp_decision",
+                "Local: always the bundled decision server on loopback, which ignores LLAMACPP_EXTERNAL_HOST (decision::chat::declared_axes)",
+            ),
+            (
                 "versa_azure",
                 "Institution(ucsf): `ucsf_gateway_affiliation` on the resolved VERSA_AZURE_ENDPOINT",
             ),
@@ -736,6 +869,13 @@ pub(crate) mod tests {
             (
                 "ollama_decision",
                 "private: a self-hosted server on this machine, as ollama; an OLLAMA_HOST off it, or an Ollama cloud tag, demotes the instance, and a remote_host model reads Public when opened, so Gate H refuses it to a private chat",
+            ),
+            // Follows the `llamacpp` ruling above, narrowed: the decision
+            // instance is always the bundled server on loopback and ignores
+            // LLAMACPP_EXTERNAL_HOST, so nothing demotes it.
+            (
+                "llamacpp_decision",
+                "private: the bundled decision server runs on this machine and ignores LLAMACPP_EXTERNAL_HOST, so no setting demotes it",
             ),
             (
                 "versa_azure",
@@ -1145,6 +1285,176 @@ pub(crate) mod tests {
             );
             assert_eq!(restored.get_settings(), (4, 3, 2));
         }
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_uses_the_bound_route_and_retains_call_settings() {
+        use crate::providers::provider_binding::{SecretFreeEndpoint, VersaAzureCredentialSource};
+        use crate::providers::versa_azure::VERSA_AZURE_DEPLOYMENTS;
+
+        let (initial, route) = VERSA_AZURE_DEPLOYMENTS[0];
+        let (next, next_route) = VERSA_AZURE_DEPLOYMENTS[1];
+        let endpoint = "https://fixture.invalid/locked";
+        crate::config::with_config_overrides(
+            std::collections::HashMap::from([
+                ("VERSA_AZURE_API_KEY".into(), "test-key".into()),
+                (
+                    "VERSA_AZURE_ENDPOINT".into(),
+                    "https://changed.invalid".into(),
+                ),
+            ]),
+            async {
+                let original = VersaAzureProvider::from_resolved(
+                    restore_test_model(initial)
+                        .with_temperature(Some(0.4))
+                        .with_max_tokens(Some(1024))
+                        .with_fast("fast-fixture".into()),
+                    SecretFreeEndpoint::new(endpoint.into()).unwrap(),
+                    route.into(),
+                    "2025-01-01-preview".into(),
+                    VersaAzureCredentialSource::ApiKey,
+                )
+                .unwrap();
+                let changed = crate::config::with_config_overrides(
+                    std::collections::HashMap::from([(
+                        "VERSA_AZURE_API_KEY".into(),
+                        "replacement-key".into(),
+                    )]),
+                    create_with_session_model(&original, next),
+                )
+                .await;
+                assert!(changed.is_err());
+                let switched = create_with_session_model(&original, next).await.unwrap();
+                let ProviderRestoreBinding::VersaAzure {
+                    model,
+                    endpoint: resolved,
+                    deployment,
+                    ..
+                } = switched.restore_binding()
+                else {
+                    panic!("lost exact route")
+                };
+                assert_eq!(resolved.as_str(), endpoint);
+                assert_eq!(deployment, next_route);
+                assert_eq!(model.model_name, next);
+                assert_eq!(model.temperature, Some(0.4));
+                assert_eq!(model.max_tokens, Some(1024));
+                assert_eq!(model.fast_model.as_deref(), Some("fast-fixture"));
+                assert_eq!(original.get_active_model_name(), initial);
+            },
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_allows_the_same_local_ollama_route_only() {
+        crate::config::with_config_overrides(
+            std::collections::HashMap::from([("OLLAMA_HOST".into(), "http://127.0.0.1:1".into())]),
+            async {
+                let original = create_with_named_model("ollama", "fixture-a")
+                    .await
+                    .unwrap();
+                let same = create_with_session_model(original.as_ref(), "fixture-b")
+                    .await
+                    .unwrap();
+                assert_eq!(same.get_active_model_name(), "fixture-b");
+                assert!(
+                    create_with_session_model(original.as_ref(), "gpt-oss:120b-cloud")
+                        .await
+                        .is_err()
+                );
+            },
+        )
+        .await;
+    }
+
+    #[cfg(feature = "aws-providers")]
+    #[tokio::test]
+    async fn session_model_switch_checks_both_versa_bedrock_keys() {
+        use crate::providers::versa_bedrock::VERSA_BEDROCK_KNOWN_MODELS;
+        let config = |id: &str, secret: &str| {
+            std::collections::HashMap::from([
+                ("VERSA_BEDROCK_ACCESS_KEY_ID".into(), id.to_owned()),
+                ("VERSA_BEDROCK_SECRET_ACCESS_KEY".into(), secret.to_owned()),
+                (
+                    "VERSA_BEDROCK_ENDPOINT".into(),
+                    "https://fixture.invalid".into(),
+                ),
+            ])
+        };
+        let initial = VERSA_BEDROCK_KNOWN_MODELS[0];
+        let next = VERSA_BEDROCK_KNOWN_MODELS[1];
+        let original = crate::config::with_config_overrides(
+            config("fixture-id", "fixture-secret"),
+            create_with_named_model("versa_bedrock", initial),
+        )
+        .await
+        .unwrap();
+        for (id, secret) in [("changed", "fixture-secret"), ("fixture-id", "changed")] {
+            let changed = crate::config::with_config_overrides(
+                config(id, secret),
+                create_with_session_model(original.as_ref(), next),
+            )
+            .await;
+            assert!(changed.is_err());
+            assert_eq!(original.get_active_model_name(), initial);
+        }
+        let same = crate::config::with_config_overrides(
+            config("fixture-id", "fixture-secret"),
+            create_with_session_model(original.as_ref(), next),
+        )
+        .await
+        .unwrap();
+        assert_eq!(same.get_active_model_name(), next);
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_refuses_a_different_key_at_the_same_endpoint() {
+        let config = |key: &str| {
+            std::collections::HashMap::from([
+                ("OPENAI_API_KEY".into(), key.to_owned()),
+                ("OPENAI_HOST".into(), "http://127.0.0.1:1".into()),
+            ])
+        };
+        let original = crate::config::with_config_overrides(
+            config("original-fixture"),
+            create_with_named_model("openai", "gpt-4.1"),
+        )
+        .await
+        .unwrap();
+        let switch = || create_with_session_model(original.as_ref(), "gpt-4.1-mini");
+        let changed =
+            crate::config::with_config_overrides(config("replacement-fixture"), switch()).await;
+        assert!(changed.is_err());
+        assert_eq!(original.get_active_model_name(), "gpt-4.1");
+        let same = crate::config::with_config_overrides(config("original-fixture"), switch())
+            .await
+            .unwrap();
+        assert_eq!(same.get_active_model_name(), "gpt-4.1-mini");
+    }
+
+    #[tokio::test]
+    async fn session_model_switch_refuses_a_changed_registry_destination() {
+        use crate::providers::api_client::{ApiClient, AuthMethod};
+
+        let original = OpenAiProvider::new(
+            ApiClient::new(
+                "https://original.invalid".into(),
+                AuthMethod::BearerToken("test-key".into()),
+            )
+            .unwrap(),
+            restore_test_model("gpt-4.1"),
+        );
+        let result = crate::config::with_config_overrides(
+            std::collections::HashMap::from([
+                ("OPENAI_API_KEY".into(), "test-key".into()),
+                ("OPENAI_HOST".into(), "https://changed.invalid".into()),
+            ]),
+            create_with_session_model(&original, "gpt-4.1-mini"),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(original.get_active_model_name(), "gpt-4.1");
     }
 
     #[tokio::test]
@@ -1653,5 +1963,67 @@ pub(crate) mod tests {
             .find("remove_custom_providers()")
             .expect("the refresh removes the old entries");
         assert!(loaded_at < locked_at && locked_at < removed_at, "{code}");
+    }
+
+    async fn registered_display(provider: &str) -> String {
+        providers()
+            .await
+            .into_iter()
+            .find(|(metadata, _)| metadata.name == provider)
+            .map(|(metadata, _)| metadata.display_name)
+            .expect("a registered provider")
+    }
+
+    #[tokio::test]
+    async fn display_name_uses_the_name() {
+        use crate::providers::provider_profiles::{create_account, delete_profile};
+        let base = registered_display("openai").await;
+        let metadata = provider_profile_metadata("openai").await.unwrap();
+        let profile = create_account(
+            "openai",
+            &base,
+            "Display Name Test",
+            &metadata.config_keys,
+            std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let shown = registered_display(&profile.selector()).await;
+        delete_profile(&profile.selector()).unwrap();
+        assert_eq!(shown, format!("{base} (Display Name Test)"));
+    }
+
+    #[tokio::test]
+    async fn a_named_main_accounts_limit_names_it() {
+        use crate::providers::provider_profiles::{clear_main_account_name, rename_account};
+        let base = registered_display("venice").await;
+        rename_account("venice", &base, "Notice Test").unwrap();
+        let shown = registered_display("venice").await;
+        let limit = ProviderError::RateLimitExceeded {
+            details: "You've hit your limit".to_string(),
+            retry_delay: None,
+        };
+        let notice = format!("Ran into this error: {limit}\n\nRetrying will not help.");
+        let named = name_main_account_notice("venice", &limit, notice.clone());
+        let server = name_main_account_notice(
+            "venice",
+            &ProviderError::ServerError("busy".to_string()),
+            notice.clone(),
+        );
+        let account = name_main_account_notice("venice@lab", &limit, notice.clone());
+        clear_main_account_name("venice").unwrap();
+        assert_eq!(shown, format!("{base} (Notice Test)"));
+        assert!(
+            named.contains(&format!("{base} (Notice Test): You've hit your limit")),
+            "{named}"
+        );
+        assert_eq!(
+            server, notice,
+            "an error about the request is not about the account"
+        );
+        assert_eq!(
+            account, notice,
+            "an account's error is named by ProfiledProvider"
+        );
+        assert_eq!(registered_display("venice").await, base);
     }
 }

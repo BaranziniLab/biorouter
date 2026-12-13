@@ -208,6 +208,9 @@ pub async fn update_cli_bounded(
 
     let before = discovery::version_line(kind, &exe, None, VERSION_BOUND).await;
     let ran = run_updater(kind, &exe, timeout, &cancel).await;
+    // Whatever the updater did, a version or sign-in kept from before it is
+    // about a CLI that may no longer be there.
+    discovery::forget_probes(kind);
     let after = discovery::version_line(kind, &exe, None, VERSION_BOUND).await;
     // Whatever the updater's own answer (a timeout can come after the new CLI
     // is in place), a different version is not the CLI a stored check read.

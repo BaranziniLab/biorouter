@@ -145,6 +145,9 @@ pub struct CatalogSearchHit<'a, T> {
     /// holds no word at all (`++`), so that nothing but the query as written
     /// could have found the entry.
     pub matched_terms: Vec<String>,
+    /// Whether the entry holds the query as written: the first rank in [`rank`]'s
+    /// order, given so a caller that breaks ties of its own keeps that rank first.
+    pub written: bool,
 }
 
 /// A ranked search: the terms the query was split into, and every entry that
@@ -344,6 +347,13 @@ fn term_strength(term: &str, word: &str) -> u32 {
     }
 }
 
+/// Does `term` match a word of `text` the way [`rank`] matches it: whole, at a
+/// word's start, inside a long enough word, or by its singular. For a caller that
+/// asks which of an entry's fields a matched term came from.
+pub(crate) fn term_matches(term: &str, text: &str) -> bool {
+    words(text).any(|word| term_strength(term, &word) > 0)
+}
+
 /// Does `text` hold `phrase` as written — starting and ending at a word
 /// boundary, not inside a longer word? `r scripting` is in "R scripting" but
 /// not in "for scripting", where its `r` is the tail of `for`. Both are
@@ -355,7 +365,7 @@ fn term_strength(term: &str, word: &str) -> u32 {
 /// Every character position is tried, not only the occurrences `find` would
 /// step through, because a refused occurrence can overlap an accepted one:
 /// `a a` in "ba a a" is written only from the second `a`.
-fn written_in(text: &str, phrase: &str) -> bool {
+pub(crate) fn written_in(text: &str, phrase: &str) -> bool {
     let starts_word = phrase.chars().next().is_some_and(char::is_alphanumeric);
     let ends_word = phrase
         .chars()
@@ -398,6 +408,7 @@ pub(crate) fn rank<'a, T>(
                 .map(|entry| CatalogSearchHit {
                     entry,
                     matched_terms: Vec::new(),
+                    written: false,
                 })
                 .collect(),
         };
@@ -434,6 +445,7 @@ pub(crate) fn rank<'a, T>(
                 CatalogSearchHit {
                     entry,
                     matched_terms,
+                    written,
                 },
             ));
         }

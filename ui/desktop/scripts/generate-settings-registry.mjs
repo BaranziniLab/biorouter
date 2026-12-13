@@ -70,6 +70,41 @@ const appWindow = byStore('app_window');
 const main = byStore('main');
 
 const json = (value) => JSON.stringify(value, null, 2);
+
+/**
+ * What a window checks before it applies a window-owned or main-owned delta (agent-settings S4):
+ * the value's type, the scope, whether a delta may set it at all, and whether a window reports it
+ * in its snapshot. `reportable` restates the daemon's `window::reportable` (not sensitive, no
+ * person or delegated rule, not held, not chat-scoped), which refuses a snapshot naming anything
+ * else.
+ */
+const windowType = (type) => {
+  if (!type) return null;
+  switch (type.kind) {
+    case 'enum':
+    case 'keyed':
+      return { kind: 'enum', values: type.values.map((value) => value.value) };
+    case 'bool':
+      return { kind: 'bool' };
+    case 'int':
+      return { kind: 'int', min: type.min, max: type.max };
+    case 'text':
+      return { kind: 'text', pattern: type.pattern };
+    case 'shortcut':
+      return { kind: 'shortcut' };
+    default:
+      problems.push(`window entries hold no ${type.kind} value yet; teach the generator one`);
+      return null;
+  }
+};
+const windowSpec = (entry) => {
+  const person = entry.rule.kind === 'person' || entry.rule.kind === 'delegated';
+  const out = { type: windowType(entry.type), scope: entry.scope };
+  if (entry.held) out.refuse = 'held';
+  else if (person) out.refuse = 'person';
+  out.reportable = !entry.sensitive_value && !person && !entry.held && entry.scope !== 'chat';
+  return out;
+};
 const union = (values) =>
   values.length ? values.map((value) => JSON.stringify(value)).join(' | ') : 'never';
 
@@ -136,6 +171,28 @@ export type AppWindowSettingId = ${union(appWindow.map((entry) => entry.id))};
 /** Entries the main process stores (\`settings.json\`, \`dictation/*.json\`). */
 export type MainSettingId = ${union(main.map((entry) => entry.id))};
 
+/** A window-owned or main-owned value's type, as a window checks it before applying a delta. */
+export type WindowValueType =
+  | { kind: 'enum'; values: readonly string[] }
+  | { kind: 'bool' }
+  | { kind: 'int'; min: number; max: number }
+  | { kind: 'text'; pattern: string }
+  | { kind: 'shortcut' };
+
+/** What a window checks before it applies a delta, and whether it reports the value. */
+export interface WindowSettingSpec {
+  type: WindowValueType | null;
+  scope: 'machine' | 'app_window' | 'chat';
+  /** Never applied from a delta: not settable yet (\`held\`), or only the person sets it. */
+  refuse?: 'held' | 'person';
+  /** A window reports it in its snapshot (the daemon refuses a snapshot naming anything else). */
+  reportable: boolean;
+}
+
+export const WINDOW_SETTINGS: Readonly<
+  Record<AppWindowSettingId | MainSettingId, WindowSettingSpec>
+> = ${json(Object.fromEntries([...appWindow, ...main].map((entry) => [entry.id, windowSpec(entry)])))};
+
 export function isSettingId(value: string): value is SettingId {
   return Object.prototype.hasOwnProperty.call(SETTINGS_REGISTRY, value);
 }
@@ -163,6 +220,11 @@ export function settingIdForCapability(key: string): SettingId | undefined {
 }
 `;
 
+if (problems.length) {
+  console.error(problems.join('\n'));
+  process.exit(1);
+}
+
 /* ── the reference page ── */
 const sectionPath = (entry) => (entry.ui ? registry.sections[entry.ui.section] : null);
 
@@ -175,7 +237,7 @@ function valuesText(entry) {
     case 'keyed':
       return type.values.map((value) => `\`${value.value}\``).join(', ');
     case 'bool':
-      return '`true`, `false`';
+      return type.note ? `\`true\`, \`false\` (${type.note})` : '`true`, `false`';
     case 'int':
     case 'number':
     case 'percent': {
@@ -187,6 +249,7 @@ function valuesText(entry) {
       else if (!open) parts.push(`up to ${type.max}`);
       if (type.unit) parts.push(type.unit);
       if (type.zero_means) parts.push(`0 means ${type.zero_means}`);
+      if (type.note) parts.push(type.note);
       return parts.join(', ');
     }
     case 'text':
@@ -199,8 +262,13 @@ function valuesText(entry) {
         return 'a list of checks, each `shell` or `output_contains` (a command), or `file_exists`, `file_non_empty` or `json_schema` (a path)';
       }
       return `a list of ${type.item.replace('_', ' ')}s`;
-    case 'limit':
-      return `a limit in ${type.units.join(' or ')}`;
+    case 'limit': {
+      // The shape `render.rs`'s `limit_shape` names: a bare number is no limit.
+      const examples = type.units
+        .map((unit) => (unit === 'dollars' ? '`{"dollars": 200}`' : '`{"tokens": 500000}`'))
+        .join(' or ');
+      return type.unlimited ? `${examples}, \`"unlimited"\`, or none` : `${examples}, or none`;
+    }
     default:
       return '';
   }
@@ -261,7 +329,10 @@ function approvalText(entry) {
     case 'delegated':
       return 'another tool';
     case 'refused':
-      return `refused: ${rule.reason}`;
+      // An environment read names its variable, as `policy.rs`'s `refusal_reason` does.
+      return entry.store.kind === 'env'
+        ? `refused: ${rule.reason} Set \`${entry.store.key}\` there.`
+        : `refused: ${rule.reason}`;
     case 'by_direction': {
       const loosen = rule.loosen === 'card_and_os_auth' ? 'approval and sign-in' : 'approval';
       const direction = rule.direction;
@@ -300,7 +371,7 @@ lines.push(
 );
 lines.push('');
 lines.push(
-  'Nothing in a chat writes a setting yet; the registry is read only. The **Approval** column says what a change made from a chat will need once it can: `direct` applies at once, `needs approval` shows a card the person accepts, and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive.'
+  "A chat reads and changes these settings with the [Settings capability](../extensions/built-in/settings.md); [changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md) explains what each kind of change needs and when it applies. The **Approval** column says what a change made from a chat needs: `direct` applies at once; `needs approval`, or a direction such as `raising needs approval`, shows a card the person accepts, and `and sign-in` adds the computer's own password prompt; `use` names the tool that makes the change instead; and `only the person` means a chat can point at the control but never change it. **Class** is the sensitivity class: C cosmetic, V convenience, P permission, $ spending, X core behaviour, D destructive."
 );
 lines.push('');
 lines.push('## Contents');
@@ -344,6 +415,9 @@ lines.push(
 );
 lines.push(
   '- [Managed policy](../security/managed-policy.md): what an administrator can lock, which no chat can change.'
+);
+lines.push(
+  '- [Changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md): asking a chat to change a setting, its card, and Undo.'
 );
 lines.push('');
 const doc = lines.join('\n');

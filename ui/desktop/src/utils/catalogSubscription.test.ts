@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CatalogDelta } from '../api';
 import {
   CATALOG_CHANGED_EVENT,
+  catalogDeltaParts,
   changedExtensionKeys,
   newlyInstalledExtensions,
   subscribeToCatalog,
@@ -269,5 +270,72 @@ describe('reading a delta', () => {
     const d = delta(1, ['bioroffice']);
     d.changes![0].extensions![0].change = 'enabled';
     expect(newlyInstalledExtensions(d)).toEqual([]);
+  });
+});
+
+/**
+ * The feed read field by field (agent-settings design, "Live propagation"): each handler sees
+ * only its own field, and a poll that cannot be read change by change refetches everything.
+ */
+describe('catalogDeltaParts', () => {
+  const change = (over: Record<string, unknown>) => ({
+    revision: 1,
+    reason: 'update' as const,
+    extensions: [],
+    skills: [],
+    ...over,
+  });
+
+  it('a settings-only change touches only settings', () => {
+    const parts = catalogDeltaParts({
+      revision: 1,
+      truncated: false,
+      changes: [
+        change({ reason: 'settings', settings: [{ id: 'approvals.mode', owner: 'daemon' }] }),
+      ],
+    } as CatalogDelta);
+    expect(parts).toEqual({
+      refetchAll: false,
+      extensions: false,
+      skills: false,
+      models: false,
+      settings: [{ id: 'approvals.mode', owner: 'daemon' }],
+    });
+  });
+
+  it('keeps each field to its own handler', () => {
+    const parts = catalogDeltaParts({
+      revision: 2,
+      truncated: false,
+      changes: [change({ models: true }), change({ skills: [{ id: 'x' }] })],
+    } as CatalogDelta);
+    expect(parts.models).toBe(true);
+    expect(parts.skills).toBe(true);
+    expect(parts.extensions).toBe(false);
+  });
+
+  it('reads a change that names no field as an inventory change, as before the split', () => {
+    const parts = catalogDeltaParts({
+      revision: 3,
+      truncated: false,
+      changes: [change({ sessionId: 's1' })],
+    } as CatalogDelta);
+    expect(parts.extensions).toBe(true);
+    expect(parts.refetchAll).toBe(false);
+  });
+
+  it('refetches everything after a restart or an overflow', () => {
+    for (const d of [
+      { revision: 0, truncated: false, changes: [] },
+      { revision: 9, truncated: true, changes: [] },
+    ] as CatalogDelta[]) {
+      const parts = catalogDeltaParts(d);
+      expect(parts).toMatchObject({
+        refetchAll: true,
+        extensions: true,
+        skills: true,
+        models: true,
+      });
+    }
   });
 });

@@ -355,6 +355,35 @@
   margin-block-start: 4px;
 }
 
+.br-sidebar-acp-project {
+  padding-inline-start: 12px;
+}
+
+.br-sidebar-acp-label {
+  display: flex;
+  gap: 4px;
+}
+
+.br-sidebar-acp-label bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Leave the distinguishing project visible when several share a long client name. */
+.br-sidebar-acp-label bdi:last-child {
+  flex-shrink: 0;
+  max-width: 63%;
+}
+
+.br-sidebar-acp-count {
+  flex: none;
+  white-space: nowrap;
+  margin-inline-start: auto;
+  color: var(--text-subtle);
+  font-size: var(--text-supporting);
+  font-variant-numeric: tabular-nums;
+}
+
 /* Date buckets: a quiet 12px label, 12px above and 4px below. */
 .br-sidebar-bucket {
   margin: 0;

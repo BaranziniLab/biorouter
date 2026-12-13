@@ -39,6 +39,33 @@ fn override_lookup(env_key: &str) -> Option<String> {
         .flatten()
 }
 
+/// A stored setting as the text its reader parses ([`Config::get_param_text`]): a string as
+/// it is, a number or a switch as written, a list's items joined with commas. Nothing for a
+/// null or a mapping, which no such reader understands.
+fn stored_setting_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(_) | Value::Number(_) => Some(value.to_string()),
+        Value::Array(items) => Some(
+            items
+                .iter()
+                .filter_map(stored_setting_text)
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        Value::Null | Value::Object(_) => None,
+    }
+}
+
+/// Lets the sandbox crate and the developer server read their settings through
+/// [`Config::get_param_text`]. They cannot depend on this crate, so this process hands them
+/// a reader. Installed when the global configuration is first read, and by every process
+/// that runs the developer server; until it is, they read the environment alone, as they
+/// always did.
+pub fn install_sandbox_settings() {
+    biorouter_sandbox::host_settings::install(|key| Config::global().get_param_text(key));
+}
+
 /// Run `fut` with the given config overrides active for the duration of its
 /// execution (and any synchronous `get_secret`/`get_param` calls it makes).
 ///
@@ -117,12 +144,17 @@ pub enum ConfigError {
     /// update and its commit, so the update was not written.
     #[error("The saved provider changed while its credentials were being checked")]
     StaleProviderState,
-    #[error("Change the default or worker provider before deleting this profile")]
+    #[error("Change the default, worker or Crew task model before deleting this profile")]
     ProviderProfileInUse,
     /// A save failed and what was saved before it could not be put back and
     /// confirmed. Says nothing about the values involved.
     #[error("The save failed and the previously saved state could not be confirmed")]
     IndeterminateSavedState,
+    /// An extension of the person's own was refused a key that the next read gives to one of
+    /// Biorouter's own capabilities (`config::extensions::reserved_extension_name_refusal`).
+    /// The text is the one sentence the person is shown, naming the capability.
+    #[error("{0}")]
+    ReservedExtensionName(String),
 }
 
 impl From<serde_json::Error> for ConfigError {
@@ -932,7 +964,10 @@ impl Config {
     /// This will initialize the configuration with the default path (~/.config/biorouter/config.yaml)
     /// if it hasn't been initialized yet.
     pub fn global() -> &'static Config {
-        GLOBAL_CONFIG.get_or_init(Config::default)
+        GLOBAL_CONFIG.get_or_init(|| {
+            install_sandbox_settings();
+            Config::default()
+        })
     }
 
     /// [`Config::global`] if something has already initialized it, and `None`
@@ -2195,6 +2230,31 @@ impl Config {
         None
     }
 
+    /// A setting's raw text, for a reader that parses the text itself: the environment
+    /// variable exactly as set, else a task-local override, else the value in `config.yaml`
+    /// written as text (`true`, `8`, a list joined with commas). `None` when none holds it,
+    /// or when the variable is set but is not valid text, which the old environment-only
+    /// readers also treated as unset.
+    ///
+    /// For the settings that were read only from the environment until the settings
+    /// registry made them settable (S6). The environment still wins over everything, and
+    /// each reader keeps its own parsing and default, so a process started with the variable
+    /// behaves exactly as it did. Unlike [`Self::get_param`], a provider profile's scoped
+    /// value never applies here, and an override never beats the environment.
+    pub fn get_param_text(&self, key: &str) -> Option<String> {
+        let env_key = key.to_uppercase();
+        match env::var(&env_key) {
+            Ok(text) => return Some(text),
+            Err(env::VarError::NotUnicode(_)) => return None,
+            Err(env::VarError::NotPresent) => {}
+        }
+        if let Some(text) = override_lookup(&env_key) {
+            return Some(text);
+        }
+        let stored = self.get_persisted_param::<Value>(key).ok()?;
+        stored_setting_text(&stored)
+    }
+
     /// Reads the file used by destructive changes and older processes.
     pub(crate) fn get_persisted_param<T: for<'de> Deserialize<'de>>(
         &self,
@@ -2206,7 +2266,15 @@ impl Config {
         let raw = values
             .get(key)
             .ok_or_else(|| ConfigError::NotFound(key.to_string()))?;
+        Self::from_stored_value(raw)
+    }
 
+    /// A value as [`Self::get_persisted_param`] reads it from `config.yaml`: as stored, or,
+    /// when that fails and it is text, as the text parses. A check that judges what a write
+    /// will do reads the written value through this, so it sees what the reader will see.
+    pub(crate) fn from_stored_value<T: for<'de> Deserialize<'de>>(
+        raw: &serde_yaml::Value,
+    ) -> Result<T, ConfigError> {
         match serde_yaml::from_value::<T>(raw.clone()) {
             Ok(parsed) => Ok(parsed),
             // The env branch above repairs `"11543"` into a number before
@@ -2539,14 +2607,14 @@ impl Config {
             .map_err(Into::into)
     }
 
-    fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
+    pub(crate) fn is_provider_default(&self, selector: &str) -> Result<bool, ConfigError> {
         let saved_file = SavedFile::read(&self.config_path)?;
         let saved: Option<Mapping> = saved_file
             .bytes()
             .map(serde_yaml::from_slice)
             .transpose()?
             .flatten();
-        Ok([
+        let named = [
             "BIOROUTER_PROVIDER",
             crate::agents::default_worker::WORKER_PROVIDER_KEY,
         ]
@@ -2561,7 +2629,22 @@ impl Config {
                     .ok()
                     .and_then(|value| Self::parse_env_value(&value).ok())
                     .is_some_and(|value| value.as_str() == Some(selector))
-        }))
+        });
+        // The Crew task model is an object, `{provider, model}`, so it has its own read: the
+        // saved file's, and the environment's, which `get_param` reads before the file.
+        let crew_task = saved
+            .as_ref()
+            .and_then(|saved| saved.get("CREW_TASK_MODEL"))
+            .and_then(|model| model.get("provider"))
+            .and_then(serde_yaml::Value::as_str)
+            == Some(selector)
+            || env::var("CREW_TASK_MODEL")
+                .ok()
+                .and_then(|value| Self::parse_env_value(&value).ok())
+                .is_some_and(|value| {
+                    value.get("provider").and_then(Value::as_str) == Some(selector)
+                });
+        Ok(named || crew_task)
     }
 
     pub(crate) fn commit_profile(
@@ -6514,6 +6597,58 @@ mod tests {
         // After the scope the override is gone and env is still untouched.
         assert!(config.get_secret::<String>(key).is_err());
         assert!(std::env::var(env_key).is_err());
+    }
+
+    /// The text readers of the settings that were environment only: the variable first,
+    /// verbatim, then a task-local override, then `config.yaml`, with a bool, a number or a
+    /// list read back as the text the environment would have held.
+    #[tokio::test]
+    #[serial]
+    async fn a_setting_read_as_text_prefers_the_environment_then_the_file() {
+        let config = new_test_config();
+        let key = "BIOROUTER_TEST_CONFIG_SETTING_TEXT";
+        assert_eq!(config.get_param_text(key), None);
+
+        config.set_param(key, serde_json::json!(8)).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("8"));
+        config.set_param(key, serde_json::json!(false)).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("false"));
+        config.set_param(key, serde_json::json!("strict")).unwrap();
+        assert_eq!(config.get_param_text(key).as_deref(), Some("strict"));
+        config
+            .set_param(key, serde_json::json!(["target/**", "*.log"]))
+            .unwrap();
+        assert_eq!(
+            config.get_param_text(key).as_deref(),
+            Some("target/**,*.log")
+        );
+
+        let overrides = HashMap::from([(key.to_string(), "from-override".to_string())]);
+        let inside =
+            with_config_overrides(overrides.clone(), async { config.get_param_text(key) }).await;
+        assert_eq!(inside.as_deref(), Some("from-override"));
+
+        // The environment wins over both, exactly as the old readers had it.
+        let _env = TestEnvVar::set(key, " off ");
+        assert_eq!(config.get_param_text(key).as_deref(), Some(" off "));
+        let inside = with_config_overrides(overrides, async { config.get_param_text(key) }).await;
+        assert_eq!(inside.as_deref(), Some(" off "));
+    }
+
+    /// The process-wide configuration hands the sandbox crate its reader, so the developer
+    /// server in this process reads its sandbox settings from `config.yaml` too.
+    #[test]
+    fn the_global_configuration_installs_the_sandbox_reader() {
+        let _ = Config::global();
+        assert!(biorouter_sandbox::host_settings::installed());
+        if std::env::var(biorouter_sandbox::shell_sandbox::MODE_KEY).is_err() {
+            assert_eq!(
+                biorouter_sandbox::host_settings::setting_text(
+                    biorouter_sandbox::shell_sandbox::MODE_KEY
+                ),
+                Config::global().get_param_text(biorouter_sandbox::shell_sandbox::MODE_KEY)
+            );
+        }
     }
 
     #[tokio::test]

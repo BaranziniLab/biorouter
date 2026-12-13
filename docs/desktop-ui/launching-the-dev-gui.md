@@ -103,25 +103,27 @@ show what you need. `AXRaise`/`frontmost` via System Events is unreliable here.
 Use the CDP screenshot: it captures the renderer only, needs no focus, and
 cannot pick up the user's other windows.
 
-**5. The standalone dev bundle hangs on an *invisible* modal dialog.**
-`scripts/build-main-dev.mjs` emits `electron-devtools-installer` as
-`const installExtension = require("electron-devtools-installer")` and then calls
-it, so `installExtension` is the module namespace rather than the function.
-`createChat` throws `TypeError: installExtension is not a function`, the
-`app.whenReady()` handler catches it, and `dialog.showErrorBox` opens an
-`NSAlert` — which nothing is there to dismiss. The main thread then blocks
-forever inside `-[NSAlert runModal]`.
+**5. The standalone dev bundle hung on an *invisible* modal dialog (fixed 2026-12-07).**
+The main process build binds a default import of `electron-devtools-installer` to
+the whole CommonJS module (`const installExtension = require("electron-devtools-installer")`),
+so calling it threw `TypeError: installExtension is not a function` when an
+unpackaged app created its first window. On the direct-Electron path that error
+reached `dialog.showErrorBox`, whose `NSAlert` nothing was there to dismiss, and
+the main thread blocked forever inside `-[NSAlert runModal]`.
 
-The symptom is the worst kind: a CDP page target *exists* but its `url` is `""`,
-nothing is written to stdout or stderr, and the process ignores `SIGTERM`
-(a modal run loop does not service it), so `pkill` appears to do nothing. It
-reads as a hung app or a wedged renderer; it is neither.
+`main.ts` now hands the module to `installReactDevTools`
+(`ui/desktop/src/utils/reactDevTools.ts`), which finds the installer whatever
+shape the build gives it (the module's `default`, a named `installExtension`, or
+the module itself), and turns any failure, a synchronous throw included, into one
+log line. A failed dev tools install never stops startup, and a packaged build
+never runs it. `utils/reactDevTools.test.ts` covers each shape and failure.
 
-Recognise it with `sample <pid>` — an `-[NSAlert runModal]` frame on the main
-thread is conclusive. `kill -9` is required to clear it. `electron-forge start`
-does **not** hit this, because it does not use the dev bundle; only the
-direct-Electron path above does. The fix is to patch the (gitignored)
-`.vite/build/main.dev.js` so `installExtension` is callable before launching.
+If a build from before the fix shows the old symptom, it reads as a hung app: a
+CDP page target *exists* but its `url` is `""`, nothing is written to stdout or
+stderr, and the process ignores `SIGTERM` (a modal run loop does not service it),
+so `pkill` appears to do nothing. Recognise it with `sample <pid>`: an
+`-[NSAlert runModal]` frame on the main thread is conclusive, and `kill -9` clears
+it. Rebuild rather than patching `.vite/build/main.dev.js` by hand.
 
 **6. The dev-server port is baked into the bundle, and it is not always 5173.**
 `MAIN_WINDOW_VITE_DEV_SERVER_URL` is a **build-time constant**: forge substitutes

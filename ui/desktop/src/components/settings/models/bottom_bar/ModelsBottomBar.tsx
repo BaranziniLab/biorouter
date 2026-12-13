@@ -15,7 +15,7 @@ import {
 } from '../../../ui/dropdown-menu';
 import { InfoTip, useInfoTipId } from '../../../ui/info-tip';
 import { MODEL_COPY } from '../../../bottom_menu/copy';
-import { modelDisplayName } from '../../../bottom_menu/modelLabel';
+import { accountLabel, modelDisplayName, withAccount } from '../../../bottom_menu/modelLabel';
 import { useReasoningEffortValue } from '../../../bottom_menu/BottomMenuReasoningEffort';
 import { EffortSection, moveFocusAcrossMenuStops } from '../../../bottom_menu/EffortSection';
 import {
@@ -623,6 +623,9 @@ export default function ModelsBottomBar({
       ? decisionModelLabel({ provider: effectiveProvider, model: displayModel })
       : null;
   const chipModelLabel = decisionAlias ?? shownDisplayName;
+  // The account the chat runs on ("Opus 5.5 · Lab"), so two accounts on one model read apart.
+  // An unnamed main account adds nothing; a decision model has no account.
+  const chipAccount = decisionChat ? null : accountLabel(effectiveProvider, providersList);
   // A decision model has no reasoning effort to set: it answers in one step.
   const showEffort = !decisionChat && effort !== null && effort !== DEFAULT_REASONING_EFFORT;
   // The InfoTip's notes: where a choice here reaches. At most one applies (Home
@@ -672,7 +675,7 @@ export default function ModelsBottomBar({
               // between the model's name and the model's affiliation, where the
               // only subject in reach was the model.
               aria-label={joinSentences([
-                `Current model: ${spokenModelLabel}${modelClause ? ` (${modelClause})` : ''}`,
+                `Current model: ${withAccount(spokenModelLabel, chipAccount)}${modelClause ? ` (${modelClause})` : ''}`,
                 privacyLine,
                 !decisionChat && effort !== null && `Effort: ${REASONING_EFFORT_LABELS[effort]}`,
                 // W2-5. The id the visible name stands for, in the tooltip's words.
@@ -687,6 +690,12 @@ export default function ModelsBottomBar({
                 {chipModelLabel}
                 {showEffort && ` · ${REASONING_EFFORT_LABELS[effort!]}`}
               </span>
+              {/* The account keeps its whole name: the model's name ellipsizes first. */}
+              {chipAccount && (
+                <span className="br-picker-chip__account" data-testid="model-chip-account">
+                  {` · ${chipAccount}`}
+                </span>
+              )}
               {/* The MODEL's tier, as the padlock every private thing in the app
                   carries (`PrivacyBadge`). The chat's own tier has its own
                   surface at the top of the chat. The affiliation is in the

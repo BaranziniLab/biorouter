@@ -10,7 +10,9 @@
 //!   counted site; a speech model's goes through the dictation service.
 //! - A result never holds a configuration value. Its sentences are Biorouter's
 //!   own and its class is a [`ProviderErrorKind`] wire code; a provider's
-//!   response body and error text are never copied.
+//!   response body and error text are never copied. The one thing read from
+//!   that text is when a plan's usage limit resets, kept only when it reads as
+//!   a time ([`UsageLimit`]).
 //! - [`CheckJobs`] runs checks in the daemon: at most four targets at once, a
 //!   second request for a target joins the one running, and a target is
 //!   cancelled when no caller is left waiting on it.
@@ -427,12 +429,123 @@ fn class_fix(class: ProviderErrorKind, display: &str, place: Place) -> String {
 }
 
 fn provider_failure<T>(error: &ProviderError, display: &str, place: Place) -> Answer<T> {
+    // A plan's usage limit has no class of its own: it is a limit that lifts
+    // with time, so it is a rate limit, but "wait a minute" would be wrong for
+    // a weekly one. Name the limit, and when it resets when the text says so.
+    if let Some(limit) = UsageLimit::read(&error.to_string()) {
+        return fail(
+            format!("The account hit its {}.", limit.limit),
+            Some(ProviderErrorKind::RateLimit),
+            Some(limit.fix(display)),
+        );
+    }
     let class = error.kind();
     fail(
         class_sentence(class),
         Some(class),
         Some(class_fix(class, display, place)),
     )
+}
+
+/// A plan's usage limit, as a coding agent's command line reports it: "You've
+/// hit your weekly limit, resets Dec 10 at 8am (America/Los_Angeles)" from
+/// Claude Code, "You've hit your usage limit ... try again at Dec 9th, 2026
+/// 11:26 PM" from Codex.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UsageLimit {
+    /// Biorouter's own name for the limit, never the vendor's words.
+    limit: &'static str,
+    /// When it resets: Biorouter's verb around the vendor's time, kept only
+    /// when that time reads as one ([`reset_time`]).
+    resets: Option<String>,
+}
+
+impl UsageLimit {
+    /// The plan limit `text` reports, or `None` when it reports none.
+    fn read(text: &str) -> Option<Self> {
+        // ASCII lowering keeps every byte where it was, so an offset found in
+        // `lower` is an offset in `text`.
+        let lower = text.to_ascii_lowercase();
+        for (at, word) in lower.match_indices(" limit") {
+            let before = lower.get(..at).unwrap_or_default();
+            let qualifier = before
+                .rsplit(char::is_whitespace)
+                .next()
+                .unwrap_or_default()
+                .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+            let limit = match qualifier {
+                "usage" => "usage limit",
+                "weekly" => "weekly limit",
+                "daily" => "daily limit",
+                "monthly" => "monthly limit",
+                "session" => "session limit",
+                "5-hour" | "five-hour" => "5-hour limit",
+                _ => continue,
+            };
+            let after = lower.get(at + word.len()..).unwrap_or_default();
+            let reported = before.contains("hit your")
+                || before.contains("reached your")
+                || after.starts_with(" reached")
+                || after.starts_with(" has been reached")
+                || after.starts_with(" was reached");
+            if !reported {
+                continue;
+            }
+            return Some(Self {
+                limit,
+                resets: text.get(at..).and_then(reset_time),
+            });
+        }
+        None
+    }
+
+    fn fix(&self, display: &str) -> String {
+        match &self.resets {
+            Some(resets) => format!("{display}'s {} {resets}. Check again then.", self.limit),
+            None => format!(
+                "{display}'s {} is reached. Check again once it resets.",
+                self.limit
+            ),
+        }
+    }
+}
+
+/// When a usage limit resets, read from the text after the limit's name:
+/// "resets Dec 10 at 8am (America/Los_Angeles)", "resets at Dec 9th, 2026
+/// 11:26 PM". The vendor's time is kept only when it reads as one: short,
+/// with a digit, in the characters a date and a time zone use, and with no
+/// word long enough to be a key, so nothing else in an error can ride along.
+fn reset_time(rest: &str) -> Option<String> {
+    const MARKERS: [(&str, &str); 6] = [
+        ("resets at ", "resets at"),
+        ("resets ", "resets"),
+        ("reset at ", "resets at"),
+        ("try again at ", "resets at"),
+        ("try again after ", "resets after"),
+        ("try again in ", "resets in"),
+    ];
+    let lower = rest.to_ascii_lowercase();
+    let (start, verb) = MARKERS
+        .iter()
+        .filter_map(|(marker, verb)| lower.find(marker).map(|at| (at, at + marker.len(), *verb)))
+        .min_by_key(|(at, ..)| *at)
+        .map(|(_, start, verb)| (start, verb))?;
+    let value = rest.get(start..)?;
+    let end = value
+        .find(['\n', '|', ';', '·', '∙'])
+        .into_iter()
+        .chain(value.find(". "))
+        .min()
+        .unwrap_or(value.len());
+    let time = value.get(..end)?.trim().trim_end_matches('.').trim();
+    let reads_as_a_time = !time.is_empty()
+        && time.len() <= 64
+        && time.chars().any(|c| c.is_ascii_digit())
+        && time
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || " ,:/()_+-".contains(c))
+        && time.split_whitespace().all(|word| word.len() <= 24);
+    reads_as_a_time.then(|| format!("{verb} {time}"))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,6 +718,8 @@ const AGENT_STEPS: &[&str] = &["Installed", "Signed in", "Reply", "Tool call"];
 const OLLAMA_STEPS: &[&str] = &["Ready", "Reply", "Tool call"];
 const LLAMA_STEPS: &[&str] = &["Downloaded", "Warm-up", "Reply", "Tool call"];
 const DECISION_STEPS: &[&str] = &["Decide"];
+/// A decision model that reads images is asked about a test image too.
+const DECISION_IMAGE_STEPS: &[&str] = &["Decide", "Image"];
 const SPEECH_STEPS: &[&str] = &["Installed", "Self-test"];
 
 /// The steps a check of `target` runs, in order.
@@ -614,6 +729,7 @@ pub fn step_names(target: &CheckTarget) -> &'static [&'static str] {
         (TargetKind::Chat, "llamacpp") => LLAMA_STEPS,
         (TargetKind::Chat, _) => API_STEPS,
         (TargetKind::CodingAgent, _) => AGENT_STEPS,
+        (TargetKind::Decision, _) if reads_images(target) => DECISION_IMAGE_STEPS,
         (TargetKind::Decision, _) => DECISION_STEPS,
         (TargetKind::Speech, _) => SPEECH_STEPS,
     }
@@ -1009,6 +1125,65 @@ async fn coding_agent(run: &mut Runner, target: &CheckTarget, model: Option<&str
     );
 }
 
+/// Whether a decision target reads images: a local Clef model with its
+/// projector.
+fn reads_images(target: &CheckTarget) -> bool {
+    target.provider == crate::providers::decision::LLAMACPP_DECISION_PROVIDER
+        && target
+            .model
+            .as_deref()
+            .and_then(crate::providers::llamacpp::decision_catalog_entry)
+            .is_some_and(|entry| entry.projector.is_some())
+}
+
+/// A local Clef model's step bounds (warm, first call), each its service
+/// deadline plus half a minute: a cold Clef 27B loads for minutes before it
+/// answers, which the 60 s request bound would call a failure.
+fn local_decision_timeouts(target: &CheckTarget) -> Option<(Duration, Duration)> {
+    if target.provider != crate::providers::decision::LLAMACPP_DECISION_PROVIDER {
+        return None;
+    }
+    let entry = crate::providers::llamacpp::decision_catalog_entry(target.model.as_deref()?)?;
+    let margin = Duration::from_secs(30);
+    Some((
+        Duration::from_secs(entry.call_timeout_secs) + margin,
+        Duration::from_secs(entry.first_call_timeout_secs) + margin,
+    ))
+}
+
+/// The Image step's test picture: a 32 by 32 square of solid red, compiled
+/// into the binary, so the check reads no file and fetches nothing.
+const CHECK_IMAGE_PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x20, 0x08, 0x02, 0x00, 0x00, 0x00, 0xfc, 0x18, 0xed,
+    0xa3, 0x00, 0x00, 0x00, 0x2a, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xb8, 0x23, 0x27, 0x47,
+    0x53, 0xc4, 0x30, 0x6a, 0xc1, 0xa8, 0x05, 0xa3, 0x16, 0x8c, 0x5a, 0x30, 0x6a, 0xc1, 0xa8, 0x05,
+    0xa3, 0x16, 0x8c, 0x5a, 0x30, 0x6a, 0xc1, 0xa8, 0x05, 0xa3, 0x16, 0x0c, 0x15, 0x0b, 0x00, 0x92,
+    0x36, 0x60, 0x3d, 0xf4, 0x3f, 0xfd, 0x0b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+    0x42, 0x60, 0x82,
+];
+
+fn check_image_request() -> crate::decision::types::DecisionRequest {
+    use base64::Engine as _;
+    let mut questions = indexmap::IndexMap::new();
+    questions.insert(
+        "red".to_string(),
+        crate::decision::types::Question {
+            instructions: "Is the attached image mostly red?".to_string(),
+            kind: crate::decision::types::DecisionKind::Binary {},
+            threshold: None,
+        },
+    );
+    crate::decision::types::DecisionRequest {
+        images: vec![format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(CHECK_IMAGE_PNG)
+        )],
+        questions,
+        context: crate::decision::types::DecisionContext::Text("A picture to look at.".to_string()),
+    }
+}
+
 fn check_decision_request() -> crate::decision::types::DecisionRequest {
     let mut questions = indexmap::IndexMap::new();
     questions.insert(
@@ -1020,6 +1195,7 @@ fn check_decision_request() -> crate::decision::types::DecisionRequest {
         },
     );
     crate::decision::types::DecisionRequest {
+        images: Vec::new(),
         questions,
         context: crate::decision::types::DecisionContext::Text(
             "Hello, how are you today?".to_string(),
@@ -1073,7 +1249,10 @@ async fn decision(run: &mut Runner, target: &CheckTarget) {
     let display = run.display.clone();
     let model = target.model.clone().unwrap_or_default();
     let reference = crate::decision::types::DecisionModelRef::new(&target.provider, &model);
-    run.step("Decide", REQUEST_TIMEOUT, async {
+    let local = local_decision_timeouts(target);
+    let decide_timeout = local.map_or(REQUEST_TIMEOUT, |(_, first)| first);
+    let image_timeout = local.map_or(REQUEST_TIMEOUT, |(warm, _)| warm);
+    run.step("Decide", decide_timeout, async {
         let request = check_decision_request();
         match crate::decision::service::global()
             .decide(None, Some(&reference), &request)
@@ -1087,6 +1266,39 @@ async fn decision(run: &mut Runner, target: &CheckTarget) {
                     "{display} returned no decision. Check it in Models > Decision models."
                 )),
             ),
+            Err(error) => decision_failure(&error, &display),
+        }
+    })
+    .await;
+    if !reads_images(target) {
+        return;
+    }
+    run.step("Image", image_timeout, async {
+        let request = check_image_request();
+        match crate::decision::service::global()
+            .decide(None, Some(&reference), &request)
+            .await
+        {
+            Ok(decisions) => match decisions.first().map(|decision| &decision.answer) {
+                Some(crate::decision::types::Answer::Binary { value: true }) => {
+                    pass("It answered a question about a test image.", ())
+                }
+                Some(_) => warn(
+                    "It reads text, but did not seem to see the image.",
+                    Some(format!(
+                        "{display} answered the image question wrongly. Use Download again in \
+                         Models > Decision models to replace its files."
+                    )),
+                    (),
+                ),
+                None => fail(
+                    "It returned no decision.",
+                    Some(ProviderErrorKind::Other),
+                    Some(format!(
+                        "{display} returned no decision. Check it in Models > Decision models."
+                    )),
+                ),
+            },
             Err(error) => decision_failure(&error, &display),
         }
     })
@@ -1733,6 +1945,21 @@ mod tests {
     use rmcp::model::{CallToolRequestParams, Tool};
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+    /// A decision model that reads images is checked on a test image too; the
+    /// others answer the one text decision.
+    #[test]
+    fn a_decision_model_that_reads_images_adds_the_image_step() {
+        let clef = CheckTarget::decision("llamacpp_decision", "clef-27b");
+        assert_eq!(step_names(&clef), &["Decide", "Image"]);
+        let tev = CheckTarget::decision("ollama_decision", "tev1:0.8b");
+        assert_eq!(step_names(&tev), &["Decide"]);
+        let request = check_image_request();
+        assert_eq!(request.images.len(), 1);
+        assert!(request.validate().is_ok());
+        let (warm, first) = local_decision_timeouts(&clef).expect("a local Clef model");
+        assert!(first > warm && warm > REQUEST_TIMEOUT, "{warm:?} {first:?}");
+    }
+
     /// One request a fake provider received.
     #[derive(Debug, Clone)]
     struct Seen {
@@ -2027,7 +2254,13 @@ mod tests {
             (
                 "biorouter/src/providers/decision/install.rs",
                 "a decision model installed into the Ollama on this computer, from the route or \
-                 `biorouter models decision pull`",
+                 `biorouter models decision pull`, or a catalog chat model pulled through \
+                 `POST /ollama/pull` or a chat's `download_local`",
+            ),
+            (
+                "biorouter-server/src/routes/models_tools/steps.rs",
+                "a coding agent CLI or Ollama installed, or a coding agent signed in, after a \
+                 chat's step card",
             ),
             (
                 "biorouter-server/src/routes/dictation.rs",
@@ -2327,5 +2560,113 @@ mod tests {
             super::super::status::state_for(true, false, Some(&check)),
             super::super::status::RowState::SignedOut
         );
+    }
+
+    /// Recorded 2026-12-06 from `claude -p` on an account at its weekly limit.
+    const CLAUDE_WEEKLY_LIMIT: &str =
+        "You've hit your weekly limit, resets Dec 10 at 8am (America/Los_Angeles)";
+    /// Recorded the same day from `codex exec`, as the receipt quotes it.
+    const CODEX_USAGE_LIMIT: &str =
+        "You've hit your usage limit ... try again at Dec 9th, 2026 11:26 PM";
+    /// The same Codex limit with the sentence in the middle that the receipt
+    /// elides: links and an upgrade offer, none of which may be repeated.
+    const CODEX_USAGE_LIMIT_WHOLE: &str = "You've hit your usage limit. Upgrade to Pro \
+         (https://chatgpt.com/explore/pro), visit https://chatgpt.com/codex/settings/usage to \
+         purchase more credits or try again at Dec 9th, 2026 11:26 PM.";
+
+    fn failed(error: ProviderError, display: &str) -> Fail {
+        match provider_failure::<()>(&error, display, Place::Chat) {
+            Err(fail) => fail,
+            Ok(_) => panic!("a provider error is a failed step"),
+        }
+    }
+
+    #[test]
+    fn a_usage_limit_names_the_limit_and_when_it_resets() {
+        assert_eq!(
+            UsageLimit::read(CLAUDE_WEEKLY_LIMIT),
+            Some(UsageLimit {
+                limit: "weekly limit",
+                resets: Some("resets Dec 10 at 8am (America/Los_Angeles)".into()),
+            })
+        );
+        for text in [CODEX_USAGE_LIMIT, CODEX_USAGE_LIMIT_WHOLE] {
+            assert_eq!(
+                UsageLimit::read(text),
+                Some(UsageLimit {
+                    limit: "usage limit",
+                    resets: Some("resets at Dec 9th, 2026 11:26 PM".into()),
+                }),
+                "{text}"
+            );
+        }
+
+        let claude = failed(
+            ProviderError::RequestFailed(CLAUDE_WEEKLY_LIMIT.into()),
+            "Claude Code",
+        );
+        assert_eq!(claude.sentence, "The account hit its weekly limit.");
+        assert_eq!(claude.class, Some(ProviderErrorKind::RateLimit));
+        assert_eq!(
+            claude.fix.as_deref(),
+            Some(
+                "Claude Code's weekly limit resets Dec 10 at 8am (America/Los_Angeles). Check \
+                 again then."
+            )
+        );
+
+        let codex = failed(
+            ProviderError::ExecutionError(CODEX_USAGE_LIMIT_WHOLE.into()),
+            "Codex",
+        );
+        assert_eq!(codex.sentence, "The account hit its usage limit.");
+        assert_eq!(
+            codex.fix.as_deref(),
+            Some("Codex's usage limit resets at Dec 9th, 2026 11:26 PM. Check again then.")
+        );
+        assert!(
+            !codex.fix.unwrap().contains("http"),
+            "nothing but the time is kept from the vendor's text"
+        );
+    }
+
+    #[test]
+    fn a_usage_limit_with_no_time_still_names_the_limit() {
+        let limit = UsageLimit::read("Claude AI usage limit reached|1787288400").unwrap();
+        assert_eq!(limit.limit, "usage limit");
+        assert_eq!(limit.resets, None);
+        assert_eq!(
+            limit.fix("Claude Code"),
+            "Claude Code's usage limit is reached. Check again once it resets."
+        );
+
+        // A "time" that does not read as one is left out rather than repeated.
+        let odd = UsageLimit::read(
+            "You've hit your weekly limit, resets sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        )
+        .unwrap();
+        assert_eq!(odd.limit, "weekly limit");
+        assert_eq!(odd.resets, None);
+    }
+
+    #[test]
+    fn other_errors_are_not_usage_limits() {
+        for text in [
+            "Rate limit exceeded",
+            "HTTP 429 Too Many Requests",
+            "The request exceeds the context limit of the model",
+            "Your credit balance is too low",
+            "the Codex turn failed",
+            "the usage limit for this chat is set in Settings",
+        ] {
+            assert_eq!(UsageLimit::read(text), None, "{text}");
+        }
+        // And they keep their own class and sentence.
+        let quota = failed(
+            ProviderError::RequestFailed("Your credit balance is too low".into()),
+            "Anthropic",
+        );
+        assert_eq!(quota.class, Some(ProviderErrorKind::Quota));
+        assert_eq!(quota.sentence, class_sentence(ProviderErrorKind::Quota));
     }
 }

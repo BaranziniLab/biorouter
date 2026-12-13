@@ -86,7 +86,7 @@ pub use watch::cancel_watches_for_session as cancel_job_watches_for_session;
 /// dispatched status result).
 pub use watch::retire_watches_seen_ending as retire_job_watches_seen_ending;
 pub(crate) use watch::watch_supplier_config;
-pub use watch::{restore_job_watches, restore_watch_agent, WatchAgentLoader};
+pub use watch::{restore_job_watches, restore_watch_agent, saved_watch_count, WatchAgentLoader};
 
 const MAX_JS_SOURCE_BYTES: usize = 256 * 1024;
 const MAX_JS_RESULT_BYTES: usize = 4 * 1024 * 1024;
@@ -350,15 +350,16 @@ fn person_tool_script_refusal(
 
 /// The person capability whose read or change tool `tool_name` (prefixed) is in the chat
 /// `extension_manager` serves (`ExtensionManager::person_tool`). With no manager there is no
-/// chat, nothing a script calls can be dispatched, and only Crew's tools, which go by name, are
-/// one.
+/// chat and nothing a script calls can be dispatched; Crew's two tools are then taken to be
+/// Crew's, as before, which only refuses.
 async fn person_tool_of(
     extension_manager: Option<&std::sync::Weak<crate::agents::ExtensionManager>>,
     tool_name: &str,
 ) -> Option<crate::agents::person_tools::PersonCapability> {
+    use crate::agents::person_tools::{tool_in_chat, PersonCapability};
     match extension_manager.and_then(std::sync::Weak::upgrade) {
         Some(manager) => manager.person_tool(tool_name).await,
-        None => crate::agents::person_tools::tool_in_chat(tool_name, &[]),
+        None => tool_in_chat(tool_name, &[PersonCapability::Crew]),
     }
 }
 
@@ -3382,6 +3383,7 @@ impl CodeExecutionClient {
             cancellation_token.clone(),
             Some(watch::host_for(session_id, &self.context.session_manager)),
         );
+        let handler = super::tool_progress::carry_script(handler);
         let tool_handler = tokio::spawn(crate::native_client::carry(async move {
             if no_human_surface {
                 crate::user_surface::without_human_surface(handler).await;
@@ -4010,8 +4012,12 @@ impl CodeExecutionClient {
         {
             // Awaited on this task, so the pacing mode scopes the dispatch's
             // own future (a task-local does not cross a spawn).
-            Ok(dispatch_result) => match poll_pacing::with_mode(pacing, dispatch_result.result)
-                .await
+            Ok(dispatch_result) => match super::tool_progress::nested(
+                session_id,
+                tool_name,
+                poll_pacing::with_mode(pacing, dispatch_result.result),
+            )
+            .await
             {
                 Ok(result) => {
                     let (operation, reading) = Self::read_sub_call_status(tool_name, &result);

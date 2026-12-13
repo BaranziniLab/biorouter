@@ -9,6 +9,7 @@ import {
 } from '../../../api';
 import { settingsLimitsCopy, settingsUsageCopy as copy } from '../../usage/copy';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
+import { announceSettingChanges } from '../../../settings/useSettingValue';
 import UsageSection from './UsageSection';
 import { DATA_RESET_EVENT, forgetUsageSnapshot, rememberUsageSnapshot } from './usageSnapshot';
 
@@ -322,6 +323,30 @@ describe('the Limits group under the month', () => {
     // The report's token budget gauge reads the same value.
     await user.click(screen.getByRole('button', { name: copy.detailsName }));
     expect(await screen.findByTestId('usage-gauge-tokens')).toBeInTheDocument();
+  });
+
+  it('reads the month again when a chat changes or removes a limit (L2)', async () => {
+    vi.mocked(getUsageSummary).mockResolvedValue({
+      data: { ...summaryBody(3), monthlyDollarLimit: 20 },
+    } as never);
+    render(<UsageSection />);
+    await screen.findByTestId('usage-panel');
+    const monthly = screen.getByTestId('usage-limit-row-monthly');
+    await waitFor(() => expect(monthly).not.toHaveTextContent(settingsLimitsCopy.noLimit));
+    expect(getUsageSummary).toHaveBeenCalledTimes(1);
+
+    // A chat removed the limit: the daemon announces the setting, and the rows read it again.
+    vi.mocked(getUsageSummary).mockResolvedValue({ data: summaryBody(3) } as never);
+    act(() => {
+      announceSettingChanges({
+        ids: ['usage.monthly_limit'],
+        changes: [{ id: 'usage.monthly_limit' }],
+      });
+    });
+    await waitFor(() => expect(getUsageSummary).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(monthly).toHaveTextContent(settingsLimitsCopy.noLimit));
+    // No status line moved anything while it read.
+    expect(screen.queryByTestId('usage-loading')).toBeNull();
   });
 
   /**

@@ -369,6 +369,12 @@ async fn install_user_action_proof() -> Option<[u8; 32]> {
         launcher_declared_a_key,
         biorouter_server::launch::operator_allowed_public_decision_models_in_env(),
     );
+    // SD-8 for Biorouter Copilot: with neither the person's key nor a `serve
+    // --computer-use-approval` passphrase, no answer to its card can land, so the
+    // model is not offered it and a direct call is refused before a card is raised.
+    biorouter::security::computer_use::set_consent_available(
+        biorouter_server::auth::computer_use_approval_possible(digest.is_some()),
+    );
     digest
 }
 
@@ -664,6 +670,10 @@ pub async fn run(exit_with_parent: Option<u32>) -> Result<()> {
     // Models PR 4: a chat's Model setup tools (`models__read`, `models__change`). Without
     // this the `models` extension offers neither.
     crate::routes::models_tools::install(app_state.clone());
+    // Agent settings S3: the settings host chats and the tool row's Undo share. It offers no
+    // tool by itself; the settings capability calls it. S4: its windows are the desktop app's
+    // (with main) unless this daemon serves the browser interface.
+    crate::routes::settings_tools::install(app_state.clone(), settings.serve_ui.is_none());
     crate::workspace::services::restore_job_watches(app_state.clone()).await;
 
     let cors = CorsLayer::new()
@@ -901,11 +911,18 @@ fn daemon_restores_job_observations_after_registering_services() {
     let workspace = startup.find("install_workspace_services(").unwrap();
     let crew = startup.find("crew_tools::install(").unwrap();
     let models = startup.find("models_tools::install(").unwrap();
+    let settings = startup.find("settings_tools::install(").unwrap();
     let restore = startup
         .find("restore_job_watches(app_state.clone()).await")
         .unwrap();
     let router = startup.find("let cors").unwrap();
-    assert!(workspace < restore && crew < restore && models < restore && restore < router);
+    assert!(
+        workspace < restore
+            && crew < restore
+            && models < restore
+            && settings < restore
+            && restore < router
+    );
 }
 
 /// The keyless-startup report, on every platform (unlike the `unix`-only module

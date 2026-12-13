@@ -2,7 +2,8 @@
 /**
  * The Models page's own parts, laid out by Chromium (models page design PR 2, "Browser test"):
  * the Decision models rows (each with its status chip, its Check and the line naming where its
- * key goes), the readout card a chip opens, and Check all's popover under a 44px page band.
+ * key goes, and from PR 6 the Clef rows: a Download row and a row whose files do not match), the
+ * readout card a chip opens, and Check all's popover under a 44px page band.
  *
  * jsdom lays nothing out and runs no CSS, so this bundles the REAL `DecisionModelsSection`,
  * `CheckAllPopover` and `ModelStatusChip` with esbuild (`models.css` and the footer card's
@@ -63,7 +64,9 @@ const stubDaemon: Plugin = {
 
 /**
  * Two installed decision models, one on its default address and one behind a long proxy address
- * that is not the default, and a chat provider row that is not set up; the band holds Check all.
+ * that is not the default, an installed Clef model whose files do not match their pins, a Clef
+ * model that is not downloaded and hardly fits (its Download row), and a chat provider row that
+ * is not set up; the band holds Check all.
  */
 const ENTRY = `
 import * as React from 'react';
@@ -71,6 +74,31 @@ import { createRoot } from 'react-dom/client';
 import { AppTooltipProvider } from '../ui/Tooltip';
 import DecisionModelsSection from './DecisionModelsSection';
 import { CheckAllPopover } from './CheckAllPopover';
+import { llamaServerStore } from '../settings/models/llamaServerStore';
+
+const clef = {
+  description: '', totalBytes: 1, downloadedBytes: 0, readsImages: true, maxImages: 4,
+  window: 16384, fileWarning: null,
+};
+llamaServerStore.applyStatus({
+  sidecar: {}, catalog: [], system: {},
+  decision: {
+    sidecar: { state: 'stopped', model: null, port: null, downloading: false, detail: null, build: 'b12977' },
+    catalog: [
+      {
+        ...clef, name: 'clef-27b', displayName: 'Clef 27B', downloadSize: '20.2 GB',
+        files: 'downloaded', suitabilityStatus: 'suitable', suitabilityMessage: 'Fits this computer.',
+        fileWarning:
+          'Clef-Q4_K_M.gguf does not match the published file, so Biorouter will not use it. Use Download again in Models › Decision models to replace it.',
+      },
+      {
+        ...clef, name: 'clef-flash-9b', displayName: 'Clef-Flash 9B', downloadSize: '7.4 GB',
+        files: 'not_downloaded', suitabilityStatus: 'below_minimum',
+        suitabilityMessage: 'Needs 48 GiB beside the local chat model; this computer has 16 GiB.',
+      },
+    ],
+  },
+});
 
 const checked = new Date(Date.now() - 5 * 60_000).toISOString();
 const rows = [
@@ -108,6 +136,14 @@ const rows = [
       note:
         'Sends your key to a-very-long-subdomain-of-a-research-proxy-for-a-laboratory-that-names-its-hosts-in-full.department.example-university.edu:8443, not inference.baseten.co.',
     },
+  },
+  {
+    id: 'decision/llamacpp_decision/clef-27b',
+    display_name: 'Clef 27B',
+    local: true,
+    state: 'not_checked',
+    tier: 'private',
+    target: { kind: 'decision', provider: 'llamacpp_decision', model: 'clef-27b' },
   },
 ];
 const chatRow = {
@@ -250,7 +286,8 @@ describe('the Models page parts in a real layout engine', () => {
           };
         })
       );
-      expect(rows).toHaveLength(2);
+      // The two Baseten rows, the installed Clef row and Clef-Flash's Download row.
+      expect(rows).toHaveLength(4);
       for (const row of rows) {
         expect(row.width).toBe('1px');
         expect(row.color).toBe('rgba(0, 0, 0, 0)');

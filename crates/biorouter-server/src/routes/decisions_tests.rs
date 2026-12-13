@@ -280,7 +280,9 @@ impl DecisionModel for FakeModel {
         self.entry.affiliation
     }
     fn caps(&self) -> DecisionCaps {
+        // A local fake reads images, as Clef does; a hosted one reads none.
         DecisionCaps {
+            max_images: if self.entry.local { 4 } else { 0 },
             kinds: self.entry.kinds.clone(),
             max_questions: 64,
             context_tokens: self.entry.context_tokens,
@@ -1386,6 +1388,7 @@ fn row(
         DecisionOutcome::Failed
     };
     DecisionLogEntry {
+        image_sizes: Vec::new(),
         session_id: Some(session_id.to_string()),
         origin,
         origin_id: Some(origin_id.to_string()),
@@ -1733,6 +1736,173 @@ async fn an_adhoc_decision_in_a_chat_is_gated_checked_against_its_tier_and_logge
         answer["note"].is_null(),
         "a private chat's log stays at private reach, and the model is local: {body}"
     );
+}
+
+/// Images take the decide route's gates as text does: a private chat's
+/// images are refused to an unreachable caller with the reach gate's text, and
+/// to a public model by Gate H, with nothing sent. The daemon never fetches an
+/// image, so a web address or a file path in `images` is refused, and images
+/// go with one state, never with chunks. The log keeps their sizes only.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn images_take_the_decide_routes_gates() {
+    install_test_user_action_key();
+    let state = AppState::new().await.unwrap();
+    let fake = fake();
+    let private = seed(&state, SessionClassification::Private).await;
+    // A 1 by 1 PNG.
+    let png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
+    let ask = |session_id: Option<&str>, model: Option<&str>, images: Value| {
+        let mut body = json!({
+            "questions": { "has_ms": yes_no(Some(0.75)) },
+            "context": { "text": "Neuro f/u." },
+            "images": images,
+        });
+        if let Some(session_id) = session_id {
+            body["sessionId"] = json!(session_id);
+        }
+        if let Some(model) = model {
+            body["model"] = json!({ "provider": "test_decision", "model": model });
+        }
+        body
+    };
+
+    // A private chat, a caller with no proof: the reach gate's text.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), None, json!([png]))),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body, SESSION_OUT_OF_REACH);
+
+    // A private chat, the person, a public model: Gate H.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), Some("cloud-checker"), json!([png]))),
+        &[PROOF],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_ne!(body, SESSION_OUT_OF_REACH, "this is Gate H: {body}");
+    assert!(body.contains("cloud-checker"), "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing was sent");
+
+    // Never fetched: a web address, a file path, and images with chunks.
+    for images in [
+        json!(["https://example.org/scan.png"]),
+        json!(["/etc/hosts"]),
+    ] {
+        let (status, body) = send(
+            fake.app(&state),
+            "POST",
+            "/decisions/decide",
+            Some(ask(None, Some("local-checker"), images)),
+            &[],
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(body.contains("data URL"), "{body}");
+    }
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(json!({
+            "questions": { "has_ms": yes_no(None) },
+            "chunks": [{ "id": "a", "context": { "text": "a" } }],
+            "images": [png],
+        })),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nothing was sent");
+
+    // The person, a local model that reads images: answered, and the log
+    // keeps the image's size, not its bytes.
+    let (status, body) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(ask(Some(&private.id), Some("local-checker"), json!([png]))),
+        &[PROOF],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+    let log = fake.log.0.lock().unwrap();
+    let last = log.last().expect("the decision was logged");
+    assert_eq!(last.image_sizes.len(), 1);
+    assert!(last.image_sizes[0] > 0);
+}
+
+/// The image limits the docs and the API state fit through the route: four
+/// images of the largest decoded size `validate_images` admits, as base64 data
+/// URLs (about 21 MiB of JSON), are read and answered. Under axum's 2 MiB
+/// default body limit one image over about 1.5 MiB was refused with a 413
+/// before the route read it. A body over the route's own limit is still
+/// refused unread.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn the_decide_route_reads_four_images_of_the_largest_size() {
+    install_test_user_action_key();
+    let state = AppState::new().await.unwrap();
+    // A window wide enough for four images at their token estimate.
+    let fake = fake_listing(vec![DecisionModelEntry {
+        context_tokens: 16_384,
+        ..entry("wide-local-checker", ProviderTier::Private, true)
+    }]);
+    // MAX_DECISION_IMAGE_BYTES zero bytes: "AAAA" for each whole group of
+    // three, and "AA==" for the one byte left over.
+    assert_eq!(MAX_DECISION_IMAGE_BYTES % 3, 1);
+    let largest = format!(
+        "data:image/png;base64,{}AA==",
+        "AAAA".repeat(MAX_DECISION_IMAGE_BYTES / 3)
+    );
+    let body = json!({
+        "model": { "provider": "test_decision", "model": "wide-local-checker" },
+        "questions": { "has_ms": yes_no(Some(0.75)) },
+        "context": { "text": "Neuro f/u." },
+        "images": vec![largest; MAX_DECISION_IMAGES],
+    });
+    let size = serde_json::to_vec(&body).unwrap().len();
+    assert!(
+        size > 16 * 1024 * 1024 && size <= DECIDE_BODY_LIMIT,
+        "{size}"
+    );
+
+    let (status, text) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(body),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
+
+    // Past the route's limit: refused unread, nothing sent.
+    let over = json!({
+        "questions": { "has_ms": yes_no(Some(0.75)) },
+        "context": { "text": "x".repeat(DECIDE_BODY_LIMIT) },
+    });
+    let (status, _) = send(
+        fake.app(&state),
+        "POST",
+        "/decisions/decide",
+        Some(over),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(fake.calls.load(Ordering::SeqCst), 1, "nothing was sent");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3081,10 +3251,44 @@ async fn mock_ollama(pull: wiremock::ResponseTemplate) -> wiremock::MockServer {
 }
 
 /// This module's routes with an installer for the Ollama at `base`.
+/// A llama-server binary that is part of this install and holds no Clef
+/// files, so the Clef offers do not depend on this computer's PATH. These
+/// tests install through Ollama only, so its install is never asked.
+struct LlamaServerHere;
+
+impl biorouter::providers::decision::install::LlamaServerInstalls for LlamaServerHere {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn downloaded(&self, _: &biorouter::providers::llamacpp::DecisionCatalogEntry) -> bool {
+        false
+    }
+
+    fn downloaded_bytes(&self, _: &biorouter::providers::llamacpp::DecisionCatalogEntry) -> u64 {
+        0
+    }
+
+    fn install(
+        &self,
+        catalog: &'static biorouter::providers::llamacpp::DecisionCatalogEntry,
+        _: std::time::Duration,
+        _: Box<dyn FnMut(biorouter::providers::decision::PullProgress) + Send>,
+    ) -> futures::future::BoxFuture<'static, DecisionResult<DecisionModelEntry>> {
+        Box::pin(async move {
+            Err(biorouter::decision::DecisionError::NoModel(format!(
+                "{} is not installed in this test.",
+                catalog.name
+            )))
+        })
+    }
+}
+
 fn install_app(state: &Arc<AppState>, fake: &Fake, base: &str) -> Router {
     let base = url::Url::parse(base).unwrap();
     let installer: &'static DecisionInstaller = Box::leak(Box::new(
         DecisionInstaller::new(move || Ok(base.clone()))
+            .with_llama_server(LlamaServerHere)
             .with_idle_timeout(std::time::Duration::from_secs(5)),
     ));
     routes_with_service(state.clone(), fake.service, installer)
@@ -3146,8 +3350,9 @@ async fn the_install_route_refuses_an_unlisted_model() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(
         body,
-        "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b and \
-         clef-flash:latest; pull any other with `ollama pull llama3.1:8b`."
+        "`llama3.1:8b` is not a decision model Biorouter installs. It installs tev1:0.8b, \
+         clef-flash:latest, clef-flash-9b and clef-27b; pull any other with `ollama pull \
+         llama3.1:8b`."
     );
     let (status, body) = send(
         app,
@@ -3305,8 +3510,14 @@ async fn the_install_route_starts_and_reports_progress() {
     assert_eq!(report["ollama"]["state"], "running", "{body}");
     assert_eq!(report["ollama"]["version"], "0.40.15", "{body}");
     assert!(report["ollama"]["message"].is_null(), "{body}");
+    let offers = report["offers"].as_array().expect("the offers").clone();
+    let ollama: Vec<Value> = offers
+        .iter()
+        .filter(|offer| offer["runtime"] == "ollama")
+        .cloned()
+        .collect();
     assert_eq!(
-        report["offers"],
+        Value::Array(ollama),
         json!([
             {
                 "model": "tev1:0.8b",
@@ -3314,7 +3525,10 @@ async fn the_install_route_starts_and_reports_progress() {
                 "approxSize": "about 1.5 GB",
                 "note": "small and fast",
                 "isDefault": true,
-                "installed": false
+                "installed": false,
+                "runtime": "ollama",
+                "suitability": null,
+                "readsImages": false
             },
             {
                 "model": "clef-flash:latest",
@@ -3322,11 +3536,33 @@ async fn the_install_route_starts_and_reports_progress() {
                 "approxSize": "about 12 GB",
                 "note": "larger, also reads images",
                 "isDefault": false,
-                "installed": false
+                "installed": false,
+                "runtime": "ollama",
+                "suitability": null,
+                "readsImages": false
             }
         ]),
         "{body}"
     );
+    // The Clef entries on Llama Server follow, each with its fit for this
+    // computer. Whether their files are on disk, and how well they fit, is
+    // this computer's own state, so only their shape is asserted.
+    let llama_server: Vec<&Value> = offers
+        .iter()
+        .filter(|offer| offer["runtime"] == "llama_server")
+        .collect();
+    let names: Vec<&str> = llama_server
+        .iter()
+        .filter_map(|offer| offer["model"].as_str())
+        .collect();
+    assert_eq!(names, ["clef-flash-9b", "clef-27b"], "{body}");
+    for offer in llama_server {
+        assert_eq!(offer["isDefault"], false, "{body}");
+        assert_eq!(offer["readsImages"], true, "{body}");
+        assert!(offer["installed"].is_boolean(), "{body}");
+        assert!(offer["suitability"]["status"].is_string(), "{body}");
+        assert!(offer["suitability"]["message"].is_string(), "{body}");
+    }
 
     // An empty body installs the default model.
     let (status, body) = send(app.clone(), "POST", "/decisions/models/install", None, &[]).await;

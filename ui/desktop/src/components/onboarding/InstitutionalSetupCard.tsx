@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useConfig } from '../ConfigContext';
-import { checkProvider } from '../../api';
+import { checkProvider, type ProviderDetails } from '../../api';
 import { checkCandidateCredentials } from '../settings/providers/modal/subcomponents/handlers/DefaultSubmitHandler';
 import { Button } from '../ui/button';
 import { Disclosure } from '../ui/disclosure';
@@ -14,33 +14,33 @@ import { useViewPrimaryVariant } from './viewPrimary';
 interface InstitutionalSetupCardProps {
   /** Which gateway the row that opened this form is. */
   flavor: VersaFlavor;
+  /** The row's provider, whose setup fields carry the endpoint and version defaults. */
+  provider?: ProviderDetails;
   onSuccess: (provider: string) => void;
   onStartTesting?: () => void;
 }
 
 export type VersaFlavor = 'azure' | 'bedrock';
 
-// Versa Bedrock's own keys, the only ones `versa_bedrock.rs` reads. This card
-// used to write `AWS_ENDPOINT_URL_BEDROCK` and `AWS_REGION`, which belong to the
-// PUBLIC Amazon Bedrock card: the write marked that card Configured and replaced
-// its region, and the public provider took UCSF's gateway as its endpoint.
-const VERSA_BEDROCK_DEFAULTS = {
-  VERSA_BEDROCK_ENDPOINT: 'https://unified-api.ucsf.edu/general/awsai',
-  VERSA_BEDROCK_REGION: 'us-west-2',
-};
+// Versa Bedrock's own keys are the only ones `versa_bedrock.rs` reads. This card used to write
+// `AWS_ENDPOINT_URL_BEDROCK` and `AWS_REGION`, which belong to the PUBLIC Amazon Bedrock card: the
+// write marked that card Configured and replaced its region, and the public provider took UCSF's
+// gateway as its endpoint.
+//
+// ⚠ No deployment, deliberately. `versa_azure` posts each model to its own deployment
+// (`VERSA_AZURE_DEPLOYMENTS` in versa_azure.rs), so the model a chat selects chooses it. A
+// `VERSA_AZURE_DEPLOYMENT_NAME` that names a catalog deployment is ignored, and any other value pins
+// EVERY model to that one deployment while the chat still shows the model it selected. The daemon
+// places that key Hidden, and this card offers no box for it.
+//
+// The endpoint and API version start from the defaults the daemon serves with the provider's setup
+// fields (`providers/setup_fields.rs`), which takes them from `versa_azure.rs` and
+// `versa_bedrock.rs` themselves. This card used to keep its own copy of each.
 
-// ⚠ No deployment, deliberately. `versa_azure` posts each model to its own
-// deployment (`VERSA_AZURE_DEPLOYMENTS` in versa_azure.rs), so the model a chat
-// selects chooses it. A `VERSA_AZURE_DEPLOYMENT_NAME` that names a catalog
-// deployment is ignored, and any other value pins EVERY model to that one
-// deployment while the chat still shows the model it selected. This card used
-// to write the shipped default on every connect (ignored) and offer a box for
-// any other value (that trap, in a first-run form). An operator who needs a
-// deployment the catalog does not list yet sets the key in config instead.
-const VERSA_AZURE_DEFAULTS = {
-  VERSA_AZURE_ENDPOINT: 'https://unified-api.ucsf.edu/general',
-  VERSA_AZURE_API_VERSION: '2025-01-01-preview',
-};
+/** The default the daemon serves for `key` in `provider`'s setup, or empty. */
+function servedDefault(provider: ProviderDetails | undefined, key: string): string {
+  return provider?.metadata.config_keys?.find((field) => field.name === key)?.default ?? '';
+}
 
 /**
  * The rows this form sets up, and which gateway each one is: the `BIOROUTER_PROVIDER` value each
@@ -67,6 +67,7 @@ export const INSTITUTIONAL_SETUP_PROVIDER_IDS: readonly string[] = Object.keys(
 
 export default function InstitutionalSetupCard({
   flavor,
+  provider,
   onSuccess,
   onStartTesting,
 }: InstitutionalSetupCardProps) {
@@ -74,13 +75,17 @@ export default function InstitutionalSetupCard({
   const [bedrockAccessKey, setBedrockAccessKey] = useState('');
   const [bedrockSecretKey, setBedrockSecretKey] = useState('');
   const [azureApiKey, setAzureApiKey] = useState('');
-  const [bedrockEndpoint, setBedrockEndpoint] = useState(
-    VERSA_BEDROCK_DEFAULTS.VERSA_BEDROCK_ENDPOINT
+  const [bedrockEndpoint, setBedrockEndpoint] = useState(() =>
+    servedDefault(provider, 'VERSA_BEDROCK_ENDPOINT')
   );
-  const [bedrockRegion, setBedrockRegion] = useState(VERSA_BEDROCK_DEFAULTS.VERSA_BEDROCK_REGION);
-  const [azureEndpoint, setAzureEndpoint] = useState(VERSA_AZURE_DEFAULTS.VERSA_AZURE_ENDPOINT);
-  const [azureApiVersion, setAzureApiVersion] = useState(
-    VERSA_AZURE_DEFAULTS.VERSA_AZURE_API_VERSION
+  const [bedrockRegion, setBedrockRegion] = useState(() =>
+    servedDefault(provider, 'VERSA_BEDROCK_REGION')
+  );
+  const [azureEndpoint, setAzureEndpoint] = useState(() =>
+    servedDefault(provider, 'VERSA_AZURE_ENDPOINT')
+  );
+  const [azureApiVersion, setAzureApiVersion] = useState(() =>
+    servedDefault(provider, 'VERSA_AZURE_API_VERSION')
   );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,8 +116,13 @@ export default function InstitutionalSetupCard({
         });
         // Settings before credentials: a daemon that cannot prove a person
         // refuses to move the endpoint, and a refusal then saves no key.
-        await upsert('VERSA_BEDROCK_ENDPOINT', bedrockEndpoint.trim(), false);
-        await upsert('VERSA_BEDROCK_REGION', bedrockRegion.trim(), false);
+        // A setting left empty is not written: the provider then uses its own default.
+        if (bedrockEndpoint.trim()) {
+          await upsert('VERSA_BEDROCK_ENDPOINT', bedrockEndpoint.trim(), false);
+        }
+        if (bedrockRegion.trim()) {
+          await upsert('VERSA_BEDROCK_REGION', bedrockRegion.trim(), false);
+        }
         await upsert('VERSA_BEDROCK_ACCESS_KEY_ID', bedrockAccessKey.trim(), true);
         await upsert('VERSA_BEDROCK_SECRET_ACCESS_KEY', bedrockSecretKey.trim(), true);
         await checkProvider({ body: { provider: 'versa_bedrock' }, throwOnError: true });
@@ -122,8 +132,12 @@ export default function InstitutionalSetupCard({
         await checkCandidateCredentials('versa_azure', {
           VERSA_AZURE_API_KEY: azureApiKey.trim(),
         });
-        await upsert('VERSA_AZURE_ENDPOINT', azureEndpoint.trim(), false);
-        await upsert('VERSA_AZURE_API_VERSION', azureApiVersion.trim(), false);
+        if (azureEndpoint.trim()) {
+          await upsert('VERSA_AZURE_ENDPOINT', azureEndpoint.trim(), false);
+        }
+        if (azureApiVersion.trim()) {
+          await upsert('VERSA_AZURE_API_VERSION', azureApiVersion.trim(), false);
+        }
         await upsert('VERSA_AZURE_API_KEY', azureApiKey.trim(), true);
         await checkProvider({ body: { provider: 'versa_azure' }, throwOnError: true });
         await upsert('BIOROUTER_PROVIDER', 'versa_azure', false);

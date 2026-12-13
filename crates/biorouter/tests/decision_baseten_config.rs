@@ -79,6 +79,7 @@ async fn the_baseten_key_and_host_come_from_config() {
 
     let verdicts = model
         .decide(&DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "has_ms".to_string(),
                 Question {

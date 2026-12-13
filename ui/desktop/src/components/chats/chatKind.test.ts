@@ -4,6 +4,7 @@ import { chatIconFor, chatKindOf, chatPrivacyMark, isCrewTask, type ChatKind } f
 
 const ALL_KINDS: ChatKind[] = [
   'chat',
+  'acp',
   'crew',
   'branch',
   'subagent',
@@ -15,6 +16,17 @@ const ALL_KINDS: ChatKind[] = [
 const NON_CHAT_KINDS = ALL_KINDS.filter((k) => k !== 'chat');
 
 describe('chatKindOf', () => {
+  it('uses ACP metadata even when a renamed chat resembles a legacy kind', () => {
+    const acp = { client: 'Explorer' };
+    expect(chatKindOf({ name: 'ACP Session' })).toBe('chat');
+    expect(chatKindOf({ name: 'Explorer' })).toBe('chat');
+    for (const name of ['Cohort', 'Crew task', 'app:topic', 'Notes (branch 2)']) {
+      expect(chatKindOf({ name, acp })).toBe('acp');
+    }
+    expect(chatKindOf({ acp, diverged_from: 'parent' })).toBe('branch');
+    expect(chatKindOf({ acp, parent_session_id: 'parent' })).toBe('subagent');
+  });
+
   it('reads the durable lineage fields, not the title', () => {
     expect(chatKindOf({ name: 'Cohort query', diverged_from: 'session-0' })).toBe('branch');
     expect(chatKindOf({ name: 'Cohort query', parent_session_id: 'session-0' })).toBe('subagent');

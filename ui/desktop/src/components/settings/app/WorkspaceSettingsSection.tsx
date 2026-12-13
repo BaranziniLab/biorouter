@@ -23,6 +23,7 @@
 import { useEffect } from 'react';
 import { StoredSwitch } from '../StoredSwitch';
 import { recall, useLastKnown } from '../lastKnown';
+import { useSettingRevision } from '../../../settings/useSettingValue';
 import { SettingRow } from '../../ui/setting-row';
 import { useConfig } from '../../ConfigContext';
 import { generalCopy } from './copy';
@@ -37,6 +38,8 @@ export function NeverOpenTabsRow() {
   // is known the switch holds its place unpainted (`StoredSwitch`): a placeholder `false` drew
   // the OFF knob for a person who had turned this on, and slid it across on every visit.
   const [announceOnly, setAnnounceOnly] = useLastKnown<boolean>('announceOnly');
+  // Read again when a chat or a hand edit changes it while the tab is open.
+  const revision = useSettingRevision('general.never_open_tabs');
 
   useEffect(() => {
     let cancelled = false;
@@ -50,7 +53,7 @@ export function NeverOpenTabsRow() {
     return () => {
       cancelled = true;
     };
-  }, [read, setAnnounceOnly]);
+  }, [read, setAnnounceOnly, revision]);
 
   const onToggle = async (next: boolean) => {
     setAnnounceOnly(next);
@@ -82,6 +85,7 @@ export function OpenSubagentTabsRow() {
   // `warmSettings.ts` asks while Settings opens. Never a guess: the switch holds its place
   // unpainted until it knows.
   const [openTabs, setOpenTabs] = useLastKnown<boolean>('openSubagentTabs');
+  const revision = useSettingRevision('general.open_subagent_tabs');
 
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +99,7 @@ export function OpenSubagentTabsRow() {
     return () => {
       cancelled = true;
     };
-  }, [read, setOpenTabs]);
+  }, [read, setOpenTabs, revision]);
 
   const onToggle = async (next: boolean) => {
     setOpenTabs(next);

@@ -1026,6 +1026,37 @@ pub async fn http_caller(headers: &HeaderMap) -> HttpCaller {
     }
 }
 
+/// The caller a settings change made from a chat is judged as, at the dictionary's and the
+/// dictation history's doors (agent settings S3, Part B), so those doors answer the chat as
+/// they answer a request over HTTP:
+///
+/// * **the chat's own request** ([`Standing::Agent`]) is a caller holding only the daemon
+///   secret: no user-action header, so the proof is what such a request gets from this
+///   daemon (`Unproven` on one that holds a key, `NoKeyInstalled` on one that holds none),
+///   and no stated capability, so it never carries a private standing it does not have;
+/// * **a change the person approved on a card** ([`Standing::PersonApproved`], minted only
+///   after a proven surface's allow) carries the proof, as the person's own request from the
+///   app does, and still states no private capability: a settings write never needs one.
+///
+/// Never the served person: SD-20 admits the page a `biorouter serve` daemon served, and a
+/// chat is not that page.
+///
+/// [`Standing::Agent`]: biorouter::settings::standing::Standing::Agent
+/// [`Standing::PersonApproved`]: biorouter::settings::standing::Standing::PersonApproved
+pub(crate) fn settings_caller(standing: biorouter::settings::standing::Standing) -> HttpCaller {
+    HttpCaller {
+        enforced: biorouter::privacy::privacy_tiers_enabled(),
+        stated: ProviderTier::Public,
+        served_operator: ProviderTier::Public,
+        proof: if standing.is_person() {
+            UserActionProof::Proven
+        } else {
+            user_action_proof(&HeaderMap::new())
+        },
+        served_person: false,
+    }
+}
+
 impl HttpCaller {
     /// Private if either capability input is: a program stating a private
     /// provider, or a serve daemon's own interface on a private one.

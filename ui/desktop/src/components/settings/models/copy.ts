@@ -103,6 +103,9 @@ export const localModelsCopy = {
   viewInfo: 'View info',
   warmUp: 'Warm up',
   delete: 'Delete',
+  /** A file found on disk that differs from the published one: it still works. */
+  fileMismatch: 'This file does not match the published one',
+  downloadAgain: 'Download again',
   retry: 'Retry',
   /** The one warning word a row shows, and only when the model is bigger than the machine's memory. */
   largeForThisMac: 'Large for this Mac',

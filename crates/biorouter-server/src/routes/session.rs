@@ -25,7 +25,9 @@ use biorouter::session::session_manager::{
     ActivityWindow, CrewContextRefusal, ModelUsageRow, PublicBecause, SessionInsights,
     SidebarCursor, SidebarRow, TruncateOutcome,
 };
-use biorouter::session::{EnabledExtensionsState, Session, SessionSummary, SessionType};
+use biorouter::session::{
+    EnabledExtensionsState, Session, SessionOrigin, SessionSummary, SessionType,
+};
 use biorouter::workflow::Workflow;
 use biorouter_server::auth::{is_user_action, user_action_proof, UserActionProof};
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,9 @@ pub struct SessionListResponse {
     /// /sessions/sidebar` issues. Absent on the last page.
     #[serde(rename = "next_cursor", skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
+    /// Visible chats across all pages, present for regular and ACP filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
 }
 
 const DEFAULT_SIDEBAR_SESSION_LIMIT: u32 = 10;
@@ -153,6 +158,8 @@ pub struct SidebarSessionsQuery {
     /// BR-71: include `sub_agent` sessions (grouped under `parent_session_id`).
     #[serde(default)]
     include_subagents: bool,
+    #[serde(default)]
+    origin: SessionOrigin,
 }
 
 /// What `next_cursor` carries on the wire.
@@ -193,6 +200,8 @@ pub struct ListSessionsQuery {
     /// BR-71: include `sub_agent` sessions (grouped under `parent_session_id`).
     #[serde(default)]
     pub include_subagents: bool,
+    #[serde(default)]
+    pub origin: SessionOrigin,
     /// Rows per page. Absent: the whole listing in one answer, as before.
     /// Present (clamped to 1..=2000): one keyset page, so a reader that paints
     /// the newest chats first does not wait for every row on the machine.
@@ -231,6 +240,9 @@ pub struct SidebarSessionListResponse {
     // Not a doc comment: utoipa publishes those as the schema's `description`,
     // and the reasoning belongs beside the codec. See `encode_sidebar_cursor`.
     next_cursor: Option<String>,
+    /// Visible chats across all pages, present for regular and ACP filters.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u64>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -406,6 +418,7 @@ pub(crate) fn is_valid_session_id(id: &str) -> bool {
     get,
     path = "/sessions",
     params(
+        ("origin" = Option<SessionOrigin>, Query, description = "Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total."),
         ("include_subagents" = Option<bool>, Query, description = "Include sub_agent sessions (grouped under parent_session_id); default false"),
         ("limit" = Option<u32>, Query, description = "Rows per page, clamped to 1..=2000. Omit for the whole listing in one answer; send it to read one keyset page, newest chats first"),
         ("cursor" = Option<String>, Query, description = "The previous page's `next_cursor`, passed back unchanged. Needs `limit`; an unrecognised value is answered 400")
@@ -458,10 +471,17 @@ async fn list_sessions(
             .await
     };
     sessions.retain(|session| {
-        caller.lists_session(session.privacy_tier) && !excluded_crew.contains(&session.id)
+        caller.lists_session(session.privacy_tier)
+            && !excluded_crew.contains(&session.id)
+            && match query.origin {
+                SessionOrigin::All => true,
+                SessionOrigin::Regular => session.acp.is_none(),
+                SessionOrigin::Acp => session.acp.is_some(),
+            }
     });
 
     Ok(Json(SessionListResponse {
+        total: (query.origin != SessionOrigin::All).then_some(sessions.len() as u64),
         sessions,
         has_more: None,
         next_cursor: None,
@@ -487,6 +507,30 @@ async fn keyset_listing_scope(
     Ok((public_only, excluded))
 }
 
+async fn filtered_total(
+    state: &AppState,
+    include_subagents: bool,
+    origin: SessionOrigin,
+    public_only: bool,
+    excluded: &[String],
+) -> Result<Option<u64>, StatusCode> {
+    if origin == SessionOrigin::All {
+        return Ok(None);
+    }
+    state
+        .session_manager()
+        .count_sessions_filtered(
+            listed_session_types(include_subagents),
+            false,
+            public_only,
+            excluded,
+            origin,
+        )
+        .await
+        .map(Some)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
+}
+
 /// `GET /sessions?limit=`: one keyset page of the full listing. The rows, their
 /// order and their counts are what the whole answer holds at that place; what
 /// differs is that the caller reads the first page now and the rest when it needs
@@ -506,12 +550,13 @@ async fn list_sessions_page(
 
     let mut rows = state
         .session_manager()
-        .list_sessions_page_excluding(
+        .list_sessions_page_filtered(
             listed_session_types(query.include_subagents),
             limit.saturating_add(1),
             after.as_ref(),
             public_only,
             &excluded,
+            query.origin,
         )
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -526,6 +571,14 @@ async fn list_sessions_page(
         sessions: rows.into_iter().map(|row| row.session).collect(),
         has_more: Some(has_more),
         next_cursor,
+        total: filtered_total(
+            state,
+            query.include_subagents,
+            query.origin,
+            public_only,
+            &excluded,
+        )
+        .await?,
     }))
 }
 
@@ -535,6 +588,7 @@ async fn list_sessions_page(
     params(
         ("limit" = Option<u32>, Query, description = "Session summaries per page (default 10, clamped to 1..=2000)"),
         ("cursor" = Option<String>, Query, description = "The previous page's `next_cursor`, passed back unchanged. Omit for the first page; an unrecognised value is answered 400"),
+        ("origin" = Option<SessionOrigin>, Query, description = "Filter by creation origin before paging. Omit for all chats. Regular and ACP filters include a visible total."),
         ("include_subagents" = Option<bool>, Query, description = "Include sub_agent sessions (grouped under parent_session_id); default false")
     ),
     responses(
@@ -590,13 +644,14 @@ async fn list_sidebar_sessions(
 
     let mut rows = state
         .session_manager()
-        .list_session_summaries_page_excluding(
+        .list_session_summaries_page_filtered(
             limit.saturating_add(1),
             after.as_ref(),
             query.include_subagents,
             false,
             public_only,
             &excluded,
+            query.origin,
         )
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
@@ -612,6 +667,14 @@ async fn list_sidebar_sessions(
         sessions: rows.into_iter().map(|row| row.summary).collect(),
         has_more,
         next_cursor,
+        total: filtered_total(
+            &state,
+            query.include_subagents,
+            query.origin,
+            public_only,
+            &excluded,
+        )
+        .await?,
     }))
 }
 

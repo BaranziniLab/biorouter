@@ -191,3 +191,26 @@ body:has(.br-provider-page) .titlebar-drag-region {
   gap: 12px;
   padding-inline: 12px;
 }
+
+/* A row's name while it is renamed in place (the `⋯` menu's Rename): the sidebar's rename field
+   (`.br-chat-row-rename-input`), a 1px `--border-focus` edge on the page ground, so it stays
+   outlined in forced colours. The border takes 1px of the padding, so the typed text starts on
+   the name's column. */
+.br-provider-rename-input {
+  min-width: 0;
+  width: 100%;
+  max-width: 320px;
+  height: 24px;
+  margin-inline-start: -4px;
+  padding: 0 3px;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-inner);
+  background-color: var(--background-default);
+  font: inherit;
+  color: var(--text-default);
+  outline: none;
+}
+
+.br-provider-rename-input[aria-invalid='true'] {
+  border-color: var(--border-danger);
+}

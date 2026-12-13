@@ -30,6 +30,7 @@ pub mod bounded_fs;
 pub mod console;
 pub mod docker;
 pub mod environment;
+pub mod host_settings;
 pub mod local;
 mod owner_private;
 pub mod seatbelt;

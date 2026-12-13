@@ -3,6 +3,7 @@ import { StoredSwitch } from '../StoredSwitch';
 import { recall, useLastKnown } from '../lastKnown';
 import { SettingRow } from '../../ui/setting-row';
 import { displayCopy } from './copy';
+import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
 
 /**
  * Settings > Chat > Display > Spellcheck. Electron applies the setting when a window opens, so
@@ -38,6 +39,7 @@ export const SpellcheckRow = () => {
   const handleToggle = async (checked: boolean) => {
     setEnabled(checked);
     await window.electron.setSpellcheck(checked);
+    noteWindowSettingChanged();
   };
 
   const needsRestart = startedWith !== null && enabled !== undefined && enabled !== startedWith;

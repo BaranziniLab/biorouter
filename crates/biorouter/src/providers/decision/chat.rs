@@ -28,7 +28,7 @@ use rmcp::model::Tool;
 use super::catalog::{
     baseten_entries, decision_model_short_name, discover_ollama, ollama_base_url,
     BASETEN_DECISION_CONTEXT, BASETEN_DECISION_MODELS, BASETEN_DECISION_PROVIDER,
-    OLLAMA_DECISION_PROVIDER, OLLAMA_DEFAULT_DECISION_CONTEXT,
+    LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER, OLLAMA_DEFAULT_DECISION_CONTEXT,
 };
 use super::system_one::{
     BASETEN_API_KEY, BASETEN_DECISION_HOST_KEY, DEFAULT_BASETEN_DECISION_HOST,
@@ -50,8 +50,11 @@ use crate::providers::errors::ProviderError;
 use crate::providers::ollama::OLLAMA_HOST;
 
 /// The provider ids a decision model is bound under.
-pub const DECISION_CHAT_PROVIDERS: [&str; 2] =
-    [BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER];
+pub const DECISION_CHAT_PROVIDERS: [&str; 3] = [
+    BASETEN_DECISION_PROVIDER,
+    OLLAMA_DECISION_PROVIDER,
+    LLAMACPP_DECISION_PROVIDER,
+];
 
 /// The default Ollama decision model: the one measured on this project's
 /// hardware (about 22 ms a question, warm).
@@ -65,11 +68,12 @@ pub fn is_decision_chat_provider(name: &str) -> bool {
     DECISION_CHAT_PROVIDERS.contains(&name)
 }
 
-/// Whether a decision provider has no meter. Ollama bills nothing per token,
-/// so an unpriced request there costs nothing; an unpriced Baseten request was
-/// billed at a rate Biorouter does not know.
+/// Whether a decision provider has no meter. Ollama and the bundled Llama
+/// Server bill nothing per token, so an unpriced request there costs nothing;
+/// an unpriced Baseten request was billed at a rate Biorouter does not know.
+/// Pricing only: no tier, gate or fold reads it.
 pub fn is_unmetered_decision_provider(name: &str) -> bool {
-    name == OLLAMA_DECISION_PROVIDER
+    name == OLLAMA_DECISION_PROVIDER || name == LLAMACPP_DECISION_PROVIDER
 }
 
 /// Which decision backend a [`DecisionChatProvider`] names.
@@ -77,6 +81,8 @@ pub fn is_unmetered_decision_provider(name: &str) -> bool {
 pub enum DecisionChatKind {
     Baseten,
     Ollama,
+    /// A local Clef model on the decision instance of the bundled Llama Server.
+    LlamaServer,
 }
 
 /// The type-level half of a [`DecisionChatProvider`]: which backend, so each
@@ -97,8 +103,15 @@ impl DecisionChatFlavor for OllamaFlavor {
     const KIND: DecisionChatKind = DecisionChatKind::Ollama;
 }
 
+#[derive(Debug)]
+pub struct LlamaServerFlavor;
+impl DecisionChatFlavor for LlamaServerFlavor {
+    const KIND: DecisionChatKind = DecisionChatKind::LlamaServer;
+}
+
 pub type BasetenDecisionChatProvider = DecisionChatProvider<BasetenFlavor>;
 pub type OllamaDecisionChatProvider = DecisionChatProvider<OllamaFlavor>;
+pub type LlamaServerDecisionChatProvider = DecisionChatProvider<LlamaServerFlavor>;
 
 /// A decision model as a chat's main model.
 pub struct DecisionChatProvider<F: DecisionChatFlavor> {
@@ -122,6 +135,7 @@ fn provider_id(kind: DecisionChatKind) -> &'static str {
     match kind {
         DecisionChatKind::Baseten => BASETEN_DECISION_PROVIDER,
         DecisionChatKind::Ollama => OLLAMA_DECISION_PROVIDER,
+        DecisionChatKind::LlamaServer => LLAMACPP_DECISION_PROVIDER,
     }
 }
 
@@ -137,6 +151,9 @@ pub fn declared_axes(
 ) -> (ProviderTier, Option<ModelAffiliation>) {
     match kind {
         DecisionChatKind::Baseten => (ProviderTier::Public, None),
+        // Always the bundled server on loopback: it ignores
+        // `LLAMACPP_EXTERNAL_HOST`, so no setting moves this.
+        DecisionChatKind::LlamaServer => (ProviderTier::Private, Some(ModelAffiliation::Local)),
         DecisionChatKind::Ollama => {
             if crate::providers::utils::is_ollama_cloud_model(model) {
                 return (ProviderTier::Public, None);
@@ -179,6 +196,10 @@ impl<F: DecisionChatFlavor> DecisionChatProvider<F> {
             match F::KIND {
                 DecisionChatKind::Baseten => BASETEN_DECISION_CONTEXT,
                 DecisionChatKind::Ollama => OLLAMA_DEFAULT_DECISION_CONTEXT,
+                DecisionChatKind::LlamaServer => {
+                    crate::providers::llamacpp::decision_catalog_entry(&model.model_name)
+                        .map_or(OLLAMA_DEFAULT_DECISION_CONTEXT, |entry| entry.window)
+                }
             }
         };
         let model = if model.context_limit.is_some() {
@@ -219,6 +240,10 @@ pub async fn listed_window(kind: DecisionChatKind, model: &str) -> Option<usize>
                 .find(|entry| entry.answers_to(&wanted))
                 .map(|entry| entry.context_tokens)
         }
+        DecisionChatKind::LlamaServer => crate::providers::llamacpp::DECISION_MODEL_CATALOG
+            .iter()
+            .find(|entry| entry.name == model || entry.display_name == model)
+            .map(|entry| entry.window),
     }
 }
 
@@ -288,6 +313,30 @@ fn metadata_for(kind: DecisionChatKind) -> ProviderMetadata {
         // or on a cloud tag, says Public itself (`declared_axes`).
         .with_tier(ProviderTier::Private)
         .with_local_compute(),
+        // A fixed catalog of two, on this computer's own server: Private from
+        // the metadata alone.
+        DecisionChatKind::LlamaServer => {
+            // Clef-Flash 9B, the smaller one, is the default, and is listed
+            // first: the desktop picker starts on the first model listed.
+            let default_model = crate::providers::llamacpp::DECISION_MODEL_CATALOG[1].name;
+            let mut models: Vec<ModelInfo> = crate::providers::llamacpp::DECISION_MODEL_CATALOG
+                .iter()
+                .map(|entry| ModelInfo::new(entry.name, entry.window))
+                .collect();
+            models.sort_by_key(|model| model.name != default_model);
+            ProviderMetadata::with_models(
+                LLAMACPP_DECISION_PROVIDER,
+                "Local decision models",
+                "Clef decision models on Biorouter's own Llama Server (System One): a typed \
+                 answer with probabilities, computed on this computer. Clef reads images.",
+                default_model,
+                models,
+                "https://huggingface.co/ggml-org/Clef-GGUF",
+                Vec::new(),
+            )
+            .with_tier(ProviderTier::Private)
+            .with_local_compute()
+        }
     }
 }
 
@@ -340,6 +389,10 @@ impl<F: DecisionChatFlavor> Provider for DecisionChatProvider<F> {
                 Ok(base) => ollama_decision_chat_models(&base).await,
                 Err(_) => Vec::new(),
             },
+            DecisionChatKind::LlamaServer => super::llama_server::downloaded_entries()
+                .into_iter()
+                .map(|entry| entry.model)
+                .collect(),
         };
         Ok(Some(names))
     }
@@ -556,6 +609,7 @@ pub async fn run_decision_chat(
         .with_origin(DecisionOrigin::Chat, None)
         .with_origin_label(Some("Decision chat".to_string()));
     let request = DecisionRequest {
+        images: Vec::new(),
         questions: IndexMap::from([(CHAT_QUESTION_NAME.to_string(), question)]),
         context: DecisionContext::Text(state),
     };

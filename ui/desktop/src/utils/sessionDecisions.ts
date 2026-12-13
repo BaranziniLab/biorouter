@@ -504,17 +504,39 @@ export const OLLAMA_PLACES = [
 ] as const;
 export type OllamaPlace = (typeof OLLAMA_PLACES)[number];
 
-/** One decision model Biorouter installs into the Ollama on this computer. */
+/** What an offered decision model runs on (`DecisionInstallRuntime`). */
+export const DECISION_INSTALL_RUNTIMES = ['ollama', 'llama_server'] as const;
+export type DecisionInstallRuntime = (typeof DECISION_INSTALL_RUNTIMES)[number];
+
+/** How a Llama Server decision model fits this computer (the chat catalog's states). */
+export const DECISION_SUITABILITIES = [
+  'suitable',
+  'above_recommendation',
+  'below_minimum',
+  'cpu_only',
+  'unknown_resources',
+] as const;
+export type DecisionSuitability = (typeof DECISION_SUITABILITIES)[number];
+
+/**
+ * One decision model Biorouter installs on this computer: into the Ollama there,
+ * or on the bundled Llama Server (Clef 27B, Clef-Flash 9B).
+ */
 export interface InstallableDecisionModel {
-  /** The name Ollama knows it by (`tev1:0.8b`). */
+  /** The name Ollama or the catalog knows it by (`tev1:0.8b`, `clef-flash-9b`). */
   model: string;
   displayName: string;
   /** The download, roughly (`about 1.5 GB`). */
   approxSize: string;
   note: string;
   isDefault: boolean;
-  /** Listed already by the Ollama on this computer as a decision model it loads. */
+  /** Installed already: listed by the Ollama here, or every Llama Server file on disk. */
   installed: boolean;
+  runtime: DecisionInstallRuntime;
+  /** For a Llama Server model, how it fits this computer; `null` for Ollama. */
+  suitability: { status: DecisionSuitability; message: string } | null;
+  /** It reads images (a Llama Server model with its image projector). */
+  readsImages: boolean;
 }
 
 /** The install that is running, or the last one (kept until the next one starts). */
@@ -1298,7 +1320,19 @@ function parseInstallableModel(value: unknown): InstallableDecisionModel | null 
     note: text(body.note) ?? '',
     isDefault: body.isDefault === true,
     installed: body.installed === true,
+    // An older daemon sends no runtime: everything it offers is Ollama's.
+    runtime: oneOf(DECISION_INSTALL_RUNTIMES, body.runtime, 'ollama'),
+    suitability: parseSuitability(body.suitability),
+    readsImages: body.readsImages === true,
   };
+}
+
+function parseSuitability(value: unknown): InstallableDecisionModel['suitability'] {
+  const body = record(value);
+  const message = text(body?.message);
+  if (!body || !message) return null;
+  // A state this build does not know reads as unknown, never as suitable.
+  return { status: oneOf(DECISION_SUITABILITIES, body.status, 'unknown_resources'), message };
 }
 
 function parseInstallJob(value: unknown): DecisionInstallJob | null {

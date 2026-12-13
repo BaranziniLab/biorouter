@@ -57,6 +57,8 @@ Any MCP server can be added as a Biorouter extension. Pick whichever of the thre
 2. Enter a name, choose **Command** or **HTTP**, and give the command (or the endpoint URL). Add any environment variables or request headers the server needs.
 3. Click **Add extension**.
 
+A name Biorouter uses for one of its own capabilities, such as `crew`, `skills` or `todo`, is refused with a sentence that names the capability, and the dialog stays open so you can choose another name. Every way of adding an extension refuses it the same way, because Biorouter would never load an extension of yours under that name. The one exception is `models`: an extension of your own may use it, and Model setup is then not offered.
+
 #### From the CLI
 
 ```bash

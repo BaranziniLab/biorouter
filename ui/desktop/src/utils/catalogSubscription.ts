@@ -1,5 +1,6 @@
 import { catalogChanges } from '../api';
-import type { CatalogChanged, CatalogDelta, CatalogExtensionChange } from '../api';
+import { userActionHeaders } from './userAction';
+import type { CatalogChanged, CatalogDelta, CatalogExtensionChange, SettingDelta } from '../api';
 
 /**
  * Issue #112. The renderer's ear on the extension catalogue.
@@ -30,6 +31,11 @@ export const CATALOG_CHANGED_EVENT = 'catalog:changed';
 export interface CatalogSubscriptionOptions {
   /** Called for every delta that reports a change. */
   onChange: (delta: CatalogDelta) => void;
+  /**
+   * Called for every poll that came back, changed or not: a heartbeat that keeps running while
+   * the window is hidden and its timers are throttled (the window's settings snapshot rides it).
+   */
+  onPoll?: (delta: CatalogDelta) => void;
   /** Injected in tests. Defaults to the generated client. */
   poll?: (since: number, signal?: AbortSignal) => Promise<CatalogDelta | undefined>;
   /** Injected in tests. */
@@ -70,7 +76,13 @@ const defaultPoll = async (
   since: number,
   signal?: AbortSignal
 ): Promise<CatalogDelta | undefined> => {
-  const response = await catalogChanges({ query: { since }, signal });
+  // The proof (or a browser's stated model) reaches a private chat's setting changes: the daemon
+  // shows a chat-scoped change only to a caller who reaches that chat (`routes/catalog.rs`).
+  const response = await catalogChanges({
+    query: { since },
+    signal,
+    headers: await userActionHeaders(),
+  });
   return response.data;
 };
 
@@ -122,6 +134,7 @@ export function subscribeToCatalog(options: CatalogSubscriptionOptions): () => v
       const moved = delta.revision !== since;
       since = delta.revision;
 
+      options.onPoll?.(delta);
       const changed = (delta.changes ?? []).length > 0 || delta.truncated === true;
       if (restarted || (moved && changed)) {
         options.onChange(delta);
@@ -147,6 +160,54 @@ export function subscribeToCatalog(options: CatalogSubscriptionOptions): () => v
 function dispatchCatalogChanged(delta: CatalogDelta) {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(new CustomEvent<CatalogDelta>(CATALOG_CHANGED_EVENT, { detail: delta }));
+}
+
+/**
+ * What one poll moved, field by field (agent-settings design, "Live propagation"). Each consumer
+ * handles its own field, so a design that extends the event adds a handler rather than editing
+ * one block.
+ */
+export interface CatalogDeltaParts {
+  /**
+   * The poll cannot be read change by change: the daemon restarted (no changes, a lower
+   * revision) or the buffer overflowed (`truncated`). Every consumer refetches.
+   */
+  refetchAll: boolean;
+  /**
+   * The extension inventory moved. Also true for a change that names no field this build reads
+   * (a chat's own inventory refresh), which is how every change was read before the split.
+   */
+  extensions: boolean;
+  skills: boolean;
+  /** Model setup moved (`CatalogChanged.models`). */
+  models: boolean;
+  /** Every setting delta, in order. */
+  settings: SettingDelta[];
+}
+
+export function catalogDeltaParts(delta: CatalogDelta): CatalogDeltaParts {
+  const changes = delta.changes ?? [];
+  const refetchAll = delta.truncated === true || changes.length === 0;
+  const parts: CatalogDeltaParts = {
+    refetchAll,
+    extensions: refetchAll,
+    skills: refetchAll,
+    models: refetchAll,
+    settings: [],
+  };
+  for (const change of changes) {
+    const extensions = (change.extensions ?? []).length > 0;
+    const skills = (change.skills ?? []).length > 0;
+    const settings = change.settings ?? [];
+    parts.extensions ||= extensions;
+    parts.skills ||= skills;
+    parts.models ||= change.models === true;
+    parts.settings.push(...settings);
+    if (!extensions && !skills && change.models !== true && settings.length === 0) {
+      parts.extensions = true;
+    }
+  }
+  return parts;
 }
 
 /**

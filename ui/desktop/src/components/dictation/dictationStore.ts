@@ -38,6 +38,7 @@ import type { MicAccessStatus } from '../../utils/micPermissionSettings';
 import { captureSupported, prewarmCapture } from './capture';
 import { dictationMessage, type DictationMessageId } from './copy';
 import { dictationApi, type DictationApi, type DictationStatus } from './dictationApi';
+import { readDictationViewer, writeDictationViewer } from './dictationViewer';
 import { ROSETTA_BEFORE_MACOS15_KEY } from './rosetta';
 
 /** `absent`: the daemon answered 404 or 405, a backend from before dictation (S17). */
@@ -243,7 +244,15 @@ export function noteDictationModelsChanged(): void {
 
 // ── per viewer conveniences ──────────────────────────────────────────────────
 
-export const DICTATION_VIEWER_KEY = 'biorouter:dictation-viewer';
+// The viewer settings live in `dictationViewer.ts`, a module with no daemon client, so the settings
+// appliers (`settings/appliers.ts`) can read and write them without loading this store.
+export {
+  DICTATION_VIEWER_KEY,
+  readDictationViewer,
+  subscribeDictationViewer,
+  writeDictationViewer,
+  type DictationViewerSettings,
+} from './dictationViewer';
 
 /** One confirmation belongs to the backend URL, including its path, not to every host. */
 export const normalizeRemoteHttpBackendUrl = remoteHttpBackendUrl;
@@ -277,60 +286,6 @@ export function acknowledgeRemoteHttp(key: string): void {
   writeDictationViewer({
     ackHosts: addRemoteHttpAcknowledgement(readDictationViewer().ackHosts, key),
   });
-}
-
-/**
- * Per viewer settings in `localStorage`, never state that must persist: the
- * device, noise reduction, whether the microphone shows, the hosts whose
- * disclosure was shown or whose plain `http:` address was confirmed, and whether
- * the last status said policy forbade dictation (`policyOffHint`). Nothing hides
- * the microphone on that hint: under policy it stays in place, disabled, with the
- * policy's sentence (`resolveDictationPhase`). Every read and write is wrapped,
- * so a blocked storage behaves as the defaults.
- */
-export interface DictationViewerSettings {
-  deviceId?: string;
-  deviceLabel?: string;
-  noiseReduction: boolean;
-  showButton: boolean;
-  ackHosts: string[];
-  policyOffHint: boolean;
-}
-
-const VIEWER_DEFAULTS: DictationViewerSettings = {
-  noiseReduction: false,
-  showButton: true,
-  ackHosts: [],
-  policyOffHint: false,
-};
-
-export function readDictationViewer(): DictationViewerSettings {
-  try {
-    const raw = window.localStorage.getItem(DICTATION_VIEWER_KEY);
-    if (!raw) return { ...VIEWER_DEFAULTS };
-    const parsed = JSON.parse(raw) as Partial<DictationViewerSettings>;
-    return {
-      ...(typeof parsed.deviceId === 'string' ? { deviceId: parsed.deviceId } : {}),
-      ...(typeof parsed.deviceLabel === 'string' ? { deviceLabel: parsed.deviceLabel } : {}),
-      noiseReduction: parsed.noiseReduction === true,
-      showButton: parsed.showButton !== false,
-      ackHosts: Array.isArray(parsed.ackHosts)
-        ? parsed.ackHosts.filter((host): host is string => typeof host === 'string').slice(0, 64)
-        : [],
-      policyOffHint: parsed.policyOffHint === true,
-    };
-  } catch {
-    return { ...VIEWER_DEFAULTS };
-  }
-}
-
-export function writeDictationViewer(patch: Partial<DictationViewerSettings>): void {
-  try {
-    const next = { ...readDictationViewer(), ...patch };
-    window.localStorage.setItem(DICTATION_VIEWER_KEY, JSON.stringify(next));
-  } catch {
-    // A private window or blocked storage: the setting lasts for this page only.
-  }
 }
 
 function rememberPolicyHint(status: DictationStatus): void {

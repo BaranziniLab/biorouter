@@ -611,7 +611,8 @@ export function useExtensionPicker(
     // A capability that gave its key up to the person's own extension has no row: theirs is
     // among their extensions, and a switch here would be that extension's.
     const offered = PER_CHAT_CAPABILITIES.filter(
-      (capability) => !yieldsToPersonsOwn(capability, [...allExtensions, ...sessionExtensions])
+      (capability) =>
+        !yieldsToPersonsOwn(capability, [...allExtensions, ...sessionExtensions], allExtensions)
     );
     return offered.map((capability) => {
       const entry = entries.get(capability.key);

@@ -85,6 +85,7 @@ async fn public_model_server() -> MockServer {
 
 fn request() -> DecisionRequest {
     DecisionRequest {
+        images: Vec::new(),
         questions: questions(),
         context: DecisionContext::Text("SYNTHETIC PRIVATE NOTE: 34F, RRMS dx 2019.".into()),
     }

@@ -2891,7 +2891,7 @@ impl SkillsClient {
             if !Self::is_skill_enabled_for_session(skill_name, skill, &composition) {
                 // ⚠ Name the control that can actually clear this. The block
                 // may be a per-chat revocation in `workspace_skills/v1`, which
-                // Skills settings cannot see — sending the model there produced
+                // the Skills page cannot see; sending the model there produced
                 // a loop: told the skill was usable, refused, then routed to a
                 // switch that would not move.
                 let session_scoped = composition
@@ -2907,7 +2907,7 @@ impl SkillsClient {
                     format!(
                         "{lead}Skill '{skill_name}' is disabled machine-wide. Turn it on for this \
                          conversation with setSkillEnabled {{ \"name\": \"{skill_name}\", \"enabled\": true }}, \
-                         or for every conversation in Biorouter's Skills settings."
+                         or for every conversation on Biorouter's Skills page."
                     )
                 });
             }
@@ -3756,7 +3756,7 @@ impl SkillsClient {
     /// `checkSkillUpdates` reads only and is always offered. `updateSkills`
     /// parks an approval with `requires_user_proof: true`, so a daemon that
     /// can never obtain that proof (`biorouter serve`, SD-8) does not offer it;
-    /// the person in the page uses Settings > Skills (SD-21).
+    /// the person in the page uses the Skills page (SD-21).
     fn update_management_tools(can_ask_a_person: bool) -> Vec<Tool> {
         let mut tools = vec![Tool::new(
             "checkSkillUpdates".to_string(),
@@ -3834,6 +3834,22 @@ impl SkillsClient {
             idempotent_hint: Some(true),
             open_world_hint: Some(false),
         })]
+    }
+
+    /// Every tool this capability lists, as the model calls it (`skills__loadSkill`), on a
+    /// daemon that can or cannot ask a person: what the settings registry's pointers are
+    /// checked against.
+    #[cfg(test)]
+    pub(crate) fn offered_tool_names(can_ask_a_person: bool) -> Vec<String> {
+        let mut tools = Self::get_tools();
+        tools.extend(Self::marketplace_management_tools(can_ask_a_person));
+        tools.extend(Self::package_management_tools(can_ask_a_person));
+        tools.extend(Self::session_management_tools());
+        tools.extend(Self::update_management_tools(can_ask_a_person));
+        tools
+            .into_iter()
+            .map(|tool| format!("{EXTENSION_NAME}__{}", tool.name))
+            .collect()
     }
 
     fn management_tools() -> Vec<Tool> {
@@ -6656,7 +6672,7 @@ Working dir biorouter content
             "a routine copy outlived its skill"
         );
 
-        let notice = "2 saved copies of your edits are kept; delete them in Settings > Skills.";
+        let notice = "2 earlier copies of your edits are kept; delete them on the Skills page.";
         let (question, payload) = remove(serde_json::json!(["edited"])).await;
         assert_eq!(
             question,
@@ -6923,7 +6939,7 @@ Working dir biorouter content
             "loadSkill must refuse a session-revoked skill: {refusal}"
         );
         // ⚠ And it must name the control that can clear THIS block. The block
-        // lives in `workspace_skills/v1`, which Biorouter's Skills settings
+        // lives in `workspace_skills/v1`, which Biorouter's Skills page
         // cannot see, so the old refusal sent the model to a switch that would
         // not move it.
         assert!(

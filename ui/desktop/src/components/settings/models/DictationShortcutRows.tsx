@@ -38,6 +38,7 @@ import {
 } from '../../../utils/fnGesture';
 import { getDictationShortcutText } from '../../../utils/keyboardShortcuts';
 import { isBrowserSurface } from '../../../utils/surface';
+import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
 import {
   DICTATION_ACTIONS,
   FN_KEY_LABELS,
@@ -316,7 +317,8 @@ export function TypeIntoFrontAppRow() {
     void Promise.resolve()
       .then(() => set(enabled))
       .then((value) => adopt(ticket, value))
-      .catch(() => read());
+      .catch(() => read())
+      .finally(noteWindowSettingChanged);
   };
 
   const openAccessibility = () => {

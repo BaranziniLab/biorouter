@@ -325,11 +325,12 @@ fn print_llama_status(status: &SidecarStatus, model_cache_dir: &str) {
 fn print_sandbox_status() {
     use biorouter_mcp::shell_sandbox::{self, SandboxMode, SandboxTier};
 
-    let mode = SandboxMode::from_env();
+    biorouter::config::install_sandbox_settings();
+    let mode = SandboxMode::from_settings();
     let report = shell_sandbox::detect().probe();
 
     let mode_label = match mode {
-        SandboxMode::Off => "off (opt in with BIOROUTER_SHELL_SANDBOX=auto|strict)",
+        SandboxMode::Off => "off (set BIOROUTER_SHELL_SANDBOX to auto or strict to turn it on)",
         SandboxMode::Auto => "auto",
         SandboxMode::Strict => "strict",
     };
@@ -360,7 +361,8 @@ fn print_sandbox_status() {
 fn sandbox_json() -> serde_json::Value {
     use biorouter_mcp::shell_sandbox::{self, SandboxMode};
 
-    let mode = SandboxMode::from_env();
+    biorouter::config::install_sandbox_settings();
+    let mode = SandboxMode::from_settings();
     let report = shell_sandbox::detect().probe();
     serde_json::json!({
         "mode": format!("{mode:?}").to_lowercase(),

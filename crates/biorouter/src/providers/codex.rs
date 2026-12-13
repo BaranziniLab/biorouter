@@ -101,8 +101,8 @@ enum StreamPumpEvent {
 /// anywhere on the host. Leaving either shell implementation enabled lets a
 /// prompt-injected child read `$CODEX_HOME/auth.json` (or the original file it
 /// links to) and place subscription credentials in model-visible tool output.
-/// Biorouter supplies the audited workspace/knowledge surface through its MCP
-/// bridge instead.
+/// Biorouter supplies its own tools through its MCP bridge instead, behind its
+/// inspectors, permission mode and privacy gates.
 const DISABLED_CHILD_FEATURES: &[&str] = &[
     "apps",
     "auth_elicitation",
@@ -129,7 +129,12 @@ const DISABLED_CHILD_FEATURES: &[&str] = &[
 /// where the platform permits it. Windows cannot hard-link across volumes, so
 /// that case uses the OS copy operation into the same ephemeral home; its
 /// contents still never pass through a Biorouter-owned buffer.
-pub(super) fn isolated_codex_home(source_home: &Path) -> Result<tempfile::TempDir, ProviderError> {
+///
+/// When the home is dropped, a token Codex refreshed inside it is copied back
+/// to the account's own file ([`copy_back_refreshed_auth`]), so a refresh that
+/// landed in the throwaway (always on Windows, and on Unix when Codex replaced
+/// the link with a file of its own) is not lost with it.
+pub(crate) fn isolated_codex_home(source_home: &Path) -> Result<IsolatedCodexHome, ProviderError> {
     let isolated = tempfile::Builder::new()
         .prefix("biorouter-codex-home-")
         .tempdir()
@@ -139,6 +144,7 @@ pub(super) fn isolated_codex_home(source_home: &Path) -> Result<tempfile::TempDi
             ))
         })?;
     let source_auth = source_home.join("auth.json");
+    let mut account_auth = None;
     if source_auth.try_exists().map_err(|error| {
         ProviderError::ExecutionError(format!(
             "could not inspect the Codex subscription credential: {error}"
@@ -155,8 +161,299 @@ pub(super) fn isolated_codex_home(source_home: &Path) -> Result<tempfile::TempDi
                 "could not link the Codex subscription credential into its isolated config home: {error}"
             ))
         })?;
+        account_auth = Some(source_auth);
     }
-    Ok(isolated)
+    Ok(IsolatedCodexHome {
+        dir: isolated,
+        account_folder: std::path::absolute(source_home).unwrap_or_else(|_| source_home.into()),
+        account_auth,
+    })
+}
+
+/// A Codex turn's or probe's throwaway `CODEX_HOME`. Removed when dropped,
+/// after any refreshed sign-in in it is copied back to the account's file.
+pub struct IsolatedCodexHome {
+    dir: tempfile::TempDir,
+    /// The account's folder: `~/.codex` for the main account, the account folder
+    /// for a profile. Its `.signed-out` marker stops every copy-back.
+    account_folder: std::path::PathBuf,
+    /// The account's `auth.json` (links resolved), when it existed at the start.
+    account_auth: Option<std::path::PathBuf>,
+}
+
+impl IsolatedCodexHome {
+    pub fn path(&self) -> &Path {
+        self.dir.path()
+    }
+}
+
+impl Drop for IsolatedCodexHome {
+    fn drop(&mut self) {
+        let Some(account_auth) = &self.account_auth else {
+            return;
+        };
+        let outcome = copy_back_refreshed_auth(
+            &self.dir.path().join("auth.json"),
+            account_auth,
+            &self.account_folder,
+        );
+        tracing::debug!(?outcome, "Codex sign-in copy-back");
+    }
+}
+
+/// The marker sign-out and removal write in an account folder before they
+/// change anything, so a turn that ends after them never copies a credential
+/// back into the folder.
+pub const SIGNED_OUT_MARKER: &str = ".signed-out";
+
+/// What [`copy_back_refreshed_auth`] did, for its tests and the debug log.
+/// Never carries a value from either file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyBack {
+    /// The throwaway's file is the account's file: nothing to copy.
+    SameFile,
+    /// No file in the throwaway, or none at the account.
+    Absent,
+    /// The account was signed out or removed.
+    SignedOut,
+    /// The throwaway's file is a link to somewhere else.
+    Link,
+    /// The throwaway's file does not parse, is not a ChatGPT sign-in, or has no tokens.
+    NotASignIn,
+    /// The two files name different accounts.
+    OtherAccount,
+    /// The throwaway's refresh is not newer than the account's.
+    NotNewer,
+    Copied,
+    /// A read or write failed; the account's file is unchanged.
+    Failed,
+}
+
+/// A per-account lock, held by the copy-back and by sign-out and removal, so a
+/// turn that ends during either cannot write the file they are removing.
+pub(crate) fn account_lock(folder: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<std::path::PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    let key = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
+    LOCKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(key)
+        .or_default()
+        .clone()
+}
+
+#[derive(serde::Deserialize)]
+struct StoredCodexAuth {
+    auth_mode: Option<String>,
+    tokens: Option<StoredCodexTokens>,
+    last_refresh: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct StoredCodexTokens {
+    id_token: Option<String>,
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+    account_id: Option<String>,
+}
+
+impl StoredCodexAuth {
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok()
+    }
+
+    /// A ChatGPT sign-in with its tokens.
+    fn is_chatgpt_sign_in(&self) -> bool {
+        let filled = |value: &Option<String>| value.as_deref().is_some_and(|v| !v.is_empty());
+        self.auth_mode.as_deref() == Some("chatgpt")
+            && self
+                .tokens
+                .as_ref()
+                .is_some_and(|t| filled(&t.access_token) && filled(&t.refresh_token))
+    }
+
+    /// The ChatGPT account id from the `id_token` claims, else its `sub`, else
+    /// the stored `account_id`.
+    fn identity(&self) -> Option<String> {
+        let tokens = self.tokens.as_ref()?;
+        let claims = tokens.id_token.as_deref().and_then(jwt_claims);
+        claims
+            .as_ref()
+            .and_then(|claims| {
+                claims
+                    .get("https://api.openai.com/auth")
+                    .and_then(|auth| auth.get("chatgpt_account_id"))
+                    .and_then(Value::as_str)
+                    .or_else(|| claims.get("sub").and_then(Value::as_str))
+                    .map(str::to_string)
+            })
+            .or_else(|| tokens.account_id.clone())
+            .filter(|id| !id.is_empty())
+    }
+
+    fn refreshed_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        chrono::DateTime::parse_from_rfc3339(self.last_refresh.as_deref()?)
+            .ok()
+            .map(|at| at.with_timezone(&chrono::Utc))
+    }
+}
+
+/// What a ChatGPT sign-in's `id_token` names, read in memory and never logged.
+pub(crate) struct SignInClaims {
+    /// `email`.
+    pub email: Option<String>,
+    /// `chatgpt_plan_type` of its OpenAI claims.
+    pub plan: Option<String>,
+    /// The ChatGPT workspace: `chatgpt_account_id` of its OpenAI claims, else
+    /// the stored `account_id`. One login's personal and team workspaces have
+    /// different ids; `sub` names the login and is never used here.
+    pub workspace: Option<String>,
+}
+
+/// The address, plan and workspace a ChatGPT sign-in's `id_token` names, read
+/// in memory and never logged. `None` for a file that does not parse, is not a
+/// ChatGPT sign-in with tokens, or has no readable `id_token`. The account
+/// probe's fallback when Codex's `account/read` cannot answer, and the only
+/// source of a Codex workspace, for the main account and a stored one alike.
+pub(crate) fn sign_in_claims(bytes: &[u8]) -> Option<SignInClaims> {
+    let stored = StoredCodexAuth::parse(bytes)?;
+    if !stored.is_chatgpt_sign_in() {
+        return None;
+    }
+    let tokens = stored.tokens.as_ref()?;
+    let claims = tokens.id_token.as_deref().and_then(jwt_claims)?;
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+    };
+    let openai = claims.get("https://api.openai.com/auth");
+    Some(SignInClaims {
+        email: text(claims.get("email")),
+        plan: text(openai.and_then(|auth| auth.get("chatgpt_plan_type"))),
+        workspace: text(openai.and_then(|auth| auth.get("chatgpt_account_id"))).or_else(|| {
+            tokens
+                .account_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_string)
+        }),
+    })
+}
+
+/// The claims of a JWT, read in memory and never logged.
+fn jwt_claims(token: &str) -> Option<Value> {
+    use base64::Engine;
+    let payload = token.split('.').nth(1)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Copy a sign-in Codex refreshed inside a throwaway home back to the
+/// account's `auth.json`, under the account's lock.
+///
+/// Nothing is written unless every rule holds: the throwaway's file is not the
+/// account's file and not a link; the account's file exists and the folder has
+/// no `.signed-out` marker; the throwaway's file parses as a ChatGPT sign-in
+/// with tokens, names the same account as the account's file, and has a
+/// strictly newer `last_refresh`. The new file is written beside the old one
+/// with owner-only permissions and renamed over it.
+pub fn copy_back_refreshed_auth(
+    throwaway: &Path,
+    account_file: &Path,
+    account_folder: &Path,
+) -> CopyBack {
+    let lock = account_lock(account_folder);
+    let _held = lock
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    if account_folder.join(SIGNED_OUT_MARKER).exists() {
+        return CopyBack::SignedOut;
+    }
+    let Ok(local) = std::fs::symlink_metadata(throwaway) else {
+        return CopyBack::Absent;
+    };
+    let Ok(account) = std::fs::metadata(account_file) else {
+        return CopyBack::Absent;
+    };
+    if local.file_type().is_symlink() {
+        // A link still in place is the account's own file; one that points
+        // anywhere else is not something to install.
+        return match (
+            std::fs::canonicalize(throwaway),
+            std::fs::canonicalize(account_file),
+        ) {
+            (Ok(target), Ok(own)) if target == own => CopyBack::SameFile,
+            _ => CopyBack::Link,
+        };
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if local.dev() == account.dev() && local.ino() == account.ino() {
+            return CopyBack::SameFile;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = &account;
+
+    let (Ok(new_bytes), Ok(old_bytes)) = (std::fs::read(throwaway), std::fs::read(account_file))
+    else {
+        return CopyBack::Failed;
+    };
+    let Some(new) = StoredCodexAuth::parse(&new_bytes).filter(StoredCodexAuth::is_chatgpt_sign_in)
+    else {
+        return CopyBack::NotASignIn;
+    };
+    let Some(old) = StoredCodexAuth::parse(&old_bytes) else {
+        return CopyBack::NotASignIn;
+    };
+    match (new.identity(), old.identity()) {
+        (Some(new_id), Some(old_id)) if new_id == old_id => {}
+        _ => return CopyBack::OtherAccount,
+    }
+    match (new.refreshed_at(), old.refreshed_at()) {
+        (Some(new_at), Some(old_at)) if new_at > old_at => {}
+        _ => return CopyBack::NotNewer,
+    }
+    match write_owner_only_beside(account_file, &new_bytes) {
+        Ok(()) => CopyBack::Copied,
+        Err(error) => {
+            tracing::warn!(%error, "could not copy a refreshed Codex sign-in back");
+            CopyBack::Failed
+        }
+    }
+}
+
+/// Write `bytes` to a new owner-only file beside `target`, then rename it over
+/// `target`.
+fn write_owner_only_beside(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let folder = target
+        .parent()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let mut file = tempfile::Builder::new()
+        .prefix(".auth.json.")
+        .tempfile_in(folder)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(target).map_err(|error| error.error)?;
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -636,7 +933,7 @@ impl CodexProvider {
                         Some(&self.command),
                         None,
                         auth,
-                        self.profile_home.is_some(),
+                        self.profile_home.as_deref(),
                     ),
                 );
                 return ReaderOutcome::Refused(refusal_text(refusal));
@@ -707,7 +1004,7 @@ impl CodexProvider {
             if self.profile_home.is_some() {
                 agent_env::select_native_profile(&mut cmd, KIND, home);
             } else {
-                cmd.env("CODEX_HOME", home);
+                agent_env::select_main_codex_throwaway(&mut cmd, home);
             }
         }
         cmd.arg("app-server");
@@ -748,7 +1045,7 @@ impl CodexProvider {
         cmd
     }
 
-    fn isolated_home(&self) -> Result<tempfile::TempDir, ProviderError> {
+    fn isolated_home(&self) -> Result<IsolatedCodexHome, ProviderError> {
         match &self.profile_home {
             Some(source_home) => {
                 let home = isolated_codex_home(source_home)?;
@@ -2291,7 +2588,7 @@ impl Provider for CodexProvider {
                 Some(&self.command),
                 None,
                 auth,
-                self.profile_home.is_some(),
+                self.profile_home.as_deref(),
             ),
         ))
     }
@@ -4715,6 +5012,249 @@ for line in sys.stdin:
             "the app server survived the stream being dropped. The pump's own \
              server.shutdown() never runs on an abort, so this relies entirely \
              on AppServer::spawn setting kill_on_drop(true) before spawning"
+        );
+    }
+}
+
+#[cfg(test)]
+mod copy_back_tests {
+    use super::*;
+    use base64::Engine;
+
+    fn jwt(account: &str) -> String {
+        let encode = |value: Value| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string())
+        };
+        format!(
+            "{}.{}.{}",
+            encode(json!({"alg": "none"})),
+            encode(json!({
+                "sub": format!("sub-{account}"),
+                "https://api.openai.com/auth": {"chatgpt_account_id": account},
+            })),
+            "signature"
+        )
+    }
+
+    fn auth(account: &str, refreshed: &str, access: &str) -> String {
+        json!({
+            "auth_mode": "chatgpt",
+            "OPENAI_API_KEY": null,
+            "tokens": {
+                "id_token": jwt(account),
+                "access_token": access,
+                "refresh_token": format!("refresh-{access}"),
+                "account_id": account,
+            },
+            "last_refresh": refreshed,
+        })
+        .to_string()
+    }
+
+    const OLD: &str = "2026-12-01T00:00:00Z";
+    const NEW: &str = "2026-12-09T00:00:00Z";
+
+    struct Account {
+        _dir: tempfile::TempDir,
+        folder: PathBuf,
+    }
+
+    impl Account {
+        fn signed_in(contents: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = std::fs::canonicalize(dir.path()).unwrap().join("account");
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("auth.json"), contents).unwrap();
+            Self { _dir: dir, folder }
+        }
+
+        fn file(&self) -> PathBuf {
+            self.folder.join("auth.json")
+        }
+
+        fn read(&self) -> String {
+            std::fs::read_to_string(self.file()).unwrap()
+        }
+    }
+
+    /// Codex's own way of saving a refresh: a new file renamed over the old one,
+    /// which replaces a link with a file of its own.
+    fn refresh_in_throwaway(home: &IsolatedCodexHome, contents: &str) {
+        let tmp = home.path().join("auth.json.tmp");
+        std::fs::write(&tmp, contents).unwrap();
+        std::fs::rename(&tmp, home.path().join("auth.json")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_still_in_place_writes_nothing() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let home = isolated_codex_home(&account.folder).unwrap();
+        let outcome = copy_back_refreshed_auth(
+            &home.path().join("auth.json"),
+            &account.file(),
+            &account.folder,
+        );
+        assert_eq!(outcome, CopyBack::SameFile);
+        assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
+    }
+
+    /// A refresh that replaced the link (or landed in a Windows copy) is copied
+    /// back when the home is dropped, for an account and for the main account.
+    #[test]
+    fn a_newer_refresh_is_copied_back_when_the_home_is_dropped() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let home = isolated_codex_home(&account.folder).unwrap();
+        refresh_in_throwaway(&home, &auth("acct-1", NEW, "a2"));
+        drop(home);
+        assert_eq!(account.read(), auth("acct-1", NEW, "a2"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(account.file())
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0, "the copied file is owner only");
+        }
+    }
+
+    #[test]
+    fn an_older_or_equal_refresh_is_not_copied() {
+        for refreshed in [OLD, "2026-11-01T00:00:00Z"] {
+            let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+            let home = isolated_codex_home(&account.folder).unwrap();
+            refresh_in_throwaway(&home, &auth("acct-1", refreshed, "a2"));
+            let outcome = copy_back_refreshed_auth(
+                &home.path().join("auth.json"),
+                &account.file(),
+                &account.folder,
+            );
+            assert_eq!(outcome, CopyBack::NotNewer, "{refreshed}");
+            drop(home);
+            assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
+        }
+    }
+
+    /// After a sign-out or removal nothing is written, and no folder is made.
+    #[test]
+    fn a_signed_out_or_removed_account_is_never_written() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let home = isolated_codex_home(&account.folder).unwrap();
+        refresh_in_throwaway(&home, &auth("acct-1", NEW, "a2"));
+        std::fs::write(account.folder.join(SIGNED_OUT_MARKER), "").unwrap();
+        assert_eq!(
+            copy_back_refreshed_auth(
+                &home.path().join("auth.json"),
+                &account.file(),
+                &account.folder
+            ),
+            CopyBack::SignedOut
+        );
+        assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
+
+        // Removed: the folder is gone, and the copy-back does not make it again.
+        std::fs::remove_dir_all(&account.folder).unwrap();
+        drop(home);
+        assert!(!account.folder.exists(), "no folder is created");
+    }
+
+    #[test]
+    fn an_absent_account_file_is_never_created() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let home = isolated_codex_home(&account.folder).unwrap();
+        refresh_in_throwaway(&home, &auth("acct-1", NEW, "a2"));
+        std::fs::remove_file(account.file()).unwrap();
+        drop(home);
+        assert!(!account.file().exists());
+    }
+
+    #[test]
+    fn a_file_that_is_not_the_same_chatgpt_sign_in_is_refused() {
+        let cases: [(&str, String, CopyBack); 3] = [
+            ("does not parse", "{not json".to_string(), CopyBack::NotASignIn),
+            (
+                "an API key sign-in",
+                json!({"auth_mode": "apikey", "OPENAI_API_KEY": "not-a-real-key", "last_refresh": NEW})
+                    .to_string(),
+                CopyBack::NotASignIn,
+            ),
+            ("another account", auth("acct-2", NEW, "b1"), CopyBack::OtherAccount),
+        ];
+        for (case, contents, expected) in cases {
+            let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+            let home = isolated_codex_home(&account.folder).unwrap();
+            refresh_in_throwaway(&home, &contents);
+            assert_eq!(
+                copy_back_refreshed_auth(
+                    &home.path().join("auth.json"),
+                    &account.file(),
+                    &account.folder
+                ),
+                expected,
+                "{case}"
+            );
+            drop(home);
+            assert_eq!(account.read(), auth("acct-1", OLD, "a1"), "{case}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_another_file_is_never_installed() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let elsewhere = tempfile::tempdir().unwrap();
+        let forged = elsewhere.path().join("auth.json");
+        std::fs::write(&forged, auth("acct-1", NEW, "forged")).unwrap();
+        let home = isolated_codex_home(&account.folder).unwrap();
+        std::fs::remove_file(home.path().join("auth.json")).unwrap();
+        std::os::unix::fs::symlink(&forged, home.path().join("auth.json")).unwrap();
+        assert_eq!(
+            copy_back_refreshed_auth(
+                &home.path().join("auth.json"),
+                &account.file(),
+                &account.folder
+            ),
+            CopyBack::Link
+        );
+        drop(home);
+        assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
+    }
+
+    /// The copy-back holds the account's lock, so sign-out and removal, which
+    /// take the same lock, never interleave with it.
+    #[test]
+    fn the_copy_back_holds_the_account_lock() {
+        let account = Account::signed_in(&auth("acct-1", OLD, "a1"));
+        let home = isolated_codex_home(&account.folder).unwrap();
+        refresh_in_throwaway(&home, &auth("acct-1", NEW, "a2"));
+        let lock = account_lock(&account.folder);
+        let held = lock.lock().unwrap();
+        let throwaway = home.path().join("auth.json");
+        let (file, folder) = (account.file(), account.folder.clone());
+        let worker =
+            std::thread::spawn(move || copy_back_refreshed_auth(&throwaway, &file, &folder));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!worker.is_finished(), "the copy-back waits for the lock");
+        assert_eq!(account.read(), auth("acct-1", OLD, "a1"));
+        drop(held);
+        assert_eq!(worker.join().unwrap(), CopyBack::Copied);
+        drop(home);
+    }
+
+    /// The identity comes from the `id_token` claims; a missing claim falls
+    /// back to `sub`.
+    #[test]
+    fn identity_reads_the_chatgpt_account_id_then_sub() {
+        let parsed = StoredCodexAuth::parse(auth("acct-9", NEW, "x").as_bytes()).unwrap();
+        assert_eq!(parsed.identity().as_deref(), Some("acct-9"));
+        let only_sub = format!(
+            "x.{}.y",
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"sub":"user-1"}"#)
+        );
+        assert_eq!(
+            jwt_claims(&only_sub).and_then(|c| c.get("sub").cloned()),
+            Some(json!("user-1"))
         );
     }
 }

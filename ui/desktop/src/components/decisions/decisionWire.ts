@@ -52,6 +52,7 @@ const count = (value: unknown): number => {
 export const DECISION_PROVIDER_IDS: ReadonlySet<string> = new Set([
   'baseten_decision',
   'ollama_decision',
+  'llamacpp_decision',
 ]);
 
 export function isDecisionProvider(provider: string | null | undefined): boolean {
@@ -59,13 +60,13 @@ export function isDecisionProvider(provider: string | null | undefined): boolean
 }
 
 /**
- * The decision provider with no meter: Ollama bills nothing per token, so an
- * unpriced request there costs nothing. An unpriced Baseten request was billed
- * at a rate Biorouter does not know. `is_unmetered_decision_provider` in
- * `providers/decision/chat.rs` makes the same call for the usage report.
+ * The decision providers with no meter: Ollama and Llama Server bill nothing per
+ * token, so an unpriced request there costs nothing. An unpriced Baseten request
+ * was billed at a rate Biorouter does not know. `is_unmetered_decision_provider`
+ * in `providers/decision/chat.rs` makes the same call for the usage report.
  */
 export function isUnmeteredDecisionProvider(provider: string | null | undefined): boolean {
-  return provider === 'ollama_decision';
+  return provider === 'ollama_decision' || provider === 'llamacpp_decision';
 }
 
 // ---------------------------------------------------------------------------

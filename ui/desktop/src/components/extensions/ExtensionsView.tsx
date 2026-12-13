@@ -12,6 +12,7 @@ import {
   nameToKey,
 } from '../settings/extensions/utils';
 import { activateExtensionDefault } from '../settings/extensions';
+import { ExtensionWriteRefused } from '../settings/extensions/extensionWriteRefusal';
 import { useConfig } from '../ConfigContext';
 import { BrxtInstallModal } from '../BrxtInstallModal';
 import BrowseExtensionsModal from '../baam/BrowseExtensionsModal';
@@ -135,10 +136,13 @@ export default function ExtensionsView({
     setIsAddModalOpen(false);
   };
 
+  /**
+   * The dialog stays open while the daemon is asked, and closes itself when this resolves. A
+   * refusal the person can act on (a name Biorouter keeps for one of its own capabilities) is
+   * rethrown, so the dialog shows the sentence and keeps what was typed; any other failure has
+   * raised its toast in `activateExtensionDefault`, and the dialog closes as it always did.
+   */
   const handleAddExtension = async (formData: ExtensionFormData) => {
-    // Close the modal immediately
-    handleModalClose();
-
     const extensionConfig = createExtensionConfig(formData);
 
     try {
@@ -146,12 +150,12 @@ export default function ExtensionsView({
         addToConfig: addExtension,
         extensionConfig: extensionConfig,
       });
-      // Trigger a refresh of the extensions list
-      setRefreshKey((prevKey) => prevKey + 1);
     } catch (error) {
+      if (error instanceof ExtensionWriteRefused) throw error;
       console.error('Failed to activate extension:', error);
-      setRefreshKey((prevKey) => prevKey + 1);
     }
+    // Trigger a refresh of the extensions list
+    setRefreshKey((prevKey) => prevKey + 1);
   };
 
   return (

@@ -79,6 +79,7 @@ describe('ChatKindIcon — a tier nobody has read is not Public', () => {
     tiersEnabled = true;
     const sessions = [
       { name: 'Cohort query' },
+      { name: 'Renamed', acp: { client: 'Explorer' } },
       { name: 'Crew · #methods · Plot the counts' },
       { name: 'Worker', session_type: 'sub_agent' },
       { name: 'Nightly', session_type: 'scheduled' },

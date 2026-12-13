@@ -89,7 +89,7 @@ use uuid::Uuid;
 use rmcp::model::JsonObject;
 
 use crate::conversation::message::{
-    ActionRequired, ActionRequiredData, CrewStepRequest, Message, MessageContent,
+    ActionRequired, ActionRequiredData, CrewStepRequest, Message, MessageContent, ModelStepRequest,
     SecretDestination, SecretKeyRequest,
 };
 use crate::conversation::tool_preview::ToolPreview;
@@ -177,12 +177,17 @@ pub enum UserActionRequest {
     /// what happened by reading the daemon (the job left `needs_sign_in`, the vault is
     /// unlocked, the key is in `known_hosts`) and withdraws the card itself.
     CrewStep(CrewStepRequest),
+    /// A model setup step only the person can take: an install the person starts with a click
+    /// in a card that shows the command, or a sign-in in the person's own terminal. Held to
+    /// [`Self::CrewStep`]'s rule: nothing can resolve it as a success, and the host that parked
+    /// it learns the result by probing for the tool, then withdraws the card itself.
+    ModelStep(ModelStepRequest),
 }
 
 impl UserActionRequest {
     fn requires_user_proof(&self) -> bool {
         match self {
-            Self::FolderAccess(_) | Self::CrewStep(_) => true,
+            Self::FolderAccess(_) | Self::CrewStep(_) | Self::ModelStep(_) => true,
             Self::ToolApproval(request) => request.requires_user_proof,
             Self::Elicitation(_) | Self::Secrets(_) => false,
         }
@@ -208,6 +213,11 @@ impl UserActionRequest {
                 CrewStepRequest::HostKey { .. } => "a server's host key",
             }
             .to_string(),
+            Self::ModelStep(step) => match step {
+                ModelStepRequest::Install { .. } => "an install",
+                ModelStepRequest::SignIn { .. } => "a coding agent sign-in",
+            }
+            .to_string(),
         }
     }
 
@@ -221,8 +231,9 @@ impl UserActionRequest {
     /// transcript. Refusing it here means the guarantee holds for surfaces this
     /// module has never heard of.
     ///
-    /// [`UserActionRequest::CrewStep`] has no arm of its own on purpose: it accepts
-    /// only the three endings every request accepts, so no answer can mean "done".
+    /// [`UserActionRequest::CrewStep`] and [`UserActionRequest::ModelStep`] have no arm of
+    /// their own on purpose: they accept only the three endings every request accepts, so no
+    /// answer can mean "done".
     fn accepts(&self, outcome: &UserActionOutcome) -> bool {
         matches!(
             (self, outcome),
@@ -902,6 +913,21 @@ impl PendingUserActions {
         )
     }
 
+    /// Dismiss a model step card from a session that shows it, as [`Self::dismiss_crew_step`]
+    /// dismisses a Crew step: released as Cancelled, granting nothing, and touching no card of
+    /// another kind or another session.
+    pub fn dismiss_model_step(&self, session_id: &str, id: &str) -> ResolveOutcome {
+        self.resolve_matching(
+            id,
+            UserActionOutcome::Cancelled,
+            DecisionAuthority::unproven(),
+            |entry| {
+                entry.answerable_in(session_id)
+                    && matches!(entry.request, UserActionRequest::ModelStep(_))
+            },
+        )
+    }
+
     fn resolve_matching(
         &self,
         id: &str,
@@ -1459,7 +1485,8 @@ fn expiry_subject(request: &UserActionRequest) -> Option<String> {
         // A Crew step is not an approval: its end reaches a surface as `ActionRequiredEnded`.
         UserActionRequest::Elicitation(_)
         | UserActionRequest::Secrets(_)
-        | UserActionRequest::CrewStep(_) => None,
+        | UserActionRequest::CrewStep(_)
+        | UserActionRequest::ModelStep(_) => None,
     }
 }
 
@@ -1581,6 +1608,9 @@ fn request_message(id: &str, request: &UserActionRequest, requested_by: Option<&
         UserActionRequest::CrewStep(step) => {
             MessageContent::action_required_crew_step(id, step.clone())
         }
+        UserActionRequest::ModelStep(step) => {
+            MessageContent::action_required_model_step(id, step.clone())
+        }
     };
     // `user_only` for the same reason `handle_approval_tool_requests` marks its
     // card: a decision prompt is for the person, and a model that read one would
@@ -1625,6 +1655,8 @@ pub fn ephemeral_card_id(message: &Message) -> Option<&str> {
             ActionRequiredData::CrewStep { id, step } if !crew_step_is_a_notice(step) => {
                 Some(id.as_str())
             }
+            // An install or sign-in card exists only while its call waits.
+            ActionRequiredData::ModelStep { id, .. } => Some(id.as_str()),
             _ => None,
         },
         _ => None,
@@ -1649,7 +1681,8 @@ fn request_is_ephemeral(request: &UserActionRequest) -> bool {
         UserActionRequest::CrewStep(step) => !crew_step_is_a_notice(step),
         UserActionRequest::ToolApproval(_)
         | UserActionRequest::FolderAccess(_)
-        | UserActionRequest::Secrets(_) => true,
+        | UserActionRequest::Secrets(_)
+        | UserActionRequest::ModelStep(_) => true,
     }
 }
 
@@ -2210,6 +2243,70 @@ mod tests {
         assert!(card.is_user_visible());
         assert!(!card.is_agent_visible());
         assert!(is_ephemeral_card(&card));
+    }
+
+    fn model_install() -> UserActionRequest {
+        use crate::conversation::message::ModelInstallTarget;
+        UserActionRequest::ModelStep(ModelStepRequest::Install {
+            target: ModelInstallTarget::Codex,
+            display_name: "Codex".to_string(),
+            requires_sudo: false,
+            download_url: None,
+            command_for_server: Some("npm install -g @openai/codex@latest".to_string()),
+        })
+    }
+
+    /// An install or sign-in card is the ask, never the answer: no surface, proven or not,
+    /// can answer it as done, only dismiss it; it is the person's alone and never stored; and
+    /// the dismiss door reaches only a model step in its own session.
+    #[tokio::test]
+    async fn a_model_step_ends_only_without_an_answer_and_only_in_its_session() {
+        let request = model_install();
+        assert!(request.requires_user_proof());
+        assert_eq!(request.describe(), "an install");
+        let card = request_message("req-1", &request, None);
+        assert!(card.is_user_visible());
+        assert!(!card.is_agent_visible());
+        assert!(is_ephemeral_card(&card));
+
+        let registry = Arc::new(PendingUserActions::default());
+        let crew = registry.park(Some("sess-1"), None, crew_sign_in());
+        assert_eq!(
+            registry.dismiss_model_step("sess-1", crew.id()),
+            ResolveOutcome::Unknown
+        );
+        let parked = registry.park(Some("sess-1"), None, model_install());
+        let id = parked.id().to_string();
+        assert_eq!(
+            registry.dismiss_crew_step("sess-1", &id),
+            ResolveOutcome::Unknown
+        );
+        for authority in [
+            DecisionAuthority::unproven(),
+            DecisionAuthority::for_test_proven(),
+        ] {
+            assert_eq!(
+                registry.resolve_in_session(
+                    "sess-1",
+                    &id,
+                    UserActionOutcome::Approved {
+                        permission: Permission::AllowOnce,
+                    },
+                    authority
+                ),
+                ResolveOutcome::Rejected
+            );
+        }
+        assert_eq!(
+            registry.dismiss_model_step("sess-other", &id),
+            ResolveOutcome::Unknown
+        );
+        assert_eq!(
+            registry.dismiss_model_step("sess-1", &id),
+            ResolveOutcome::Delivered
+        );
+        let outcome = parked.wait(Duration::from_secs(5), None).await;
+        assert_eq!(outcome, UserActionOutcome::Cancelled);
     }
 
     /// Dismissing is the one answer, and only for a Crew step this session shows: it cannot

@@ -250,7 +250,8 @@ type ProviderOption = {
   label: string;
   unavailableReason?: string;
   /**
-   * Set for a decision-model provider (`baseten_decision`, `ollama_decision`): the menu lists it
+   * Set for a decision-model provider (`baseten_decision`, `ollama_decision`,
+   * `llamacpp_decision`): the menu lists it
    * under its own "Decision models" heading, with its instance-resolved tier (`resolved_tier`,
    * never the type-level `metadata.tier`) and what such a model does.
    */
@@ -259,10 +260,16 @@ type ProviderOption = {
 };
 
 /**
- * The decision provider whose models a person can install from here (`DecisionModelInstall`):
- * Ollama's, into the Ollama on this computer. Baseten's are hosted and need only a key.
+ * The decision providers whose models a person can install from here (`DecisionModelInstall`):
+ * Ollama's, into the Ollama on this computer, and the Clef models on the bundled Llama Server.
+ * Baseten's are hosted and need only a key.
  */
 const OLLAMA_DECISION_PROVIDER = 'ollama_decision';
+const LLAMACPP_DECISION_PROVIDER = 'llamacpp_decision';
+const INSTALLABLE_DECISION_PROVIDERS: readonly string[] = [
+  OLLAMA_DECISION_PROVIDER,
+  LLAMACPP_DECISION_PROVIDER,
+];
 
 /** A decision provider's detail line: its tier when the daemon resolved one, then what it does. */
 function decisionProviderDetail(tier: 'private' | 'public' | undefined): string {
@@ -1647,17 +1654,21 @@ export const SwitchModelModal = ({
                     {modelMessageNode}
                   </div>
                 )}
-                {/* Ollama's decision models, with none installed on this computer: the
+                {/* Local decision models, with none installed on this computer: the
                     install is offered beside the list, never started for the person.
                     `quiet` says nothing while one is installed or none can be. */}
-                {provider === OLLAMA_DECISION_PROVIDER && !isCustomModel && (
+                {INSTALLABLE_DECISION_PROVIDERS.includes(provider) && !isCustomModel && (
                   <DecisionModelInstall
                     quiet
                     reason={chatTier === 'private' ? 'private' : null}
-                    // Read Ollama's decision models again, with the one just installed.
+                    // Read the local decision models again, with the one just installed.
                     onInstalled={() =>
                       setModelOptionsByProvider(
-                        ({ [OLLAMA_DECISION_PROVIDER]: _installed, ...rest }) => rest
+                        ({
+                          [OLLAMA_DECISION_PROVIDER]: _ollama,
+                          [LLAMACPP_DECISION_PROVIDER]: _llamaServer,
+                          ...rest
+                        }) => rest
                       )
                     }
                   />

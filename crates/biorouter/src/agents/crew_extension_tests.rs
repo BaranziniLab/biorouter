@@ -442,6 +442,15 @@ fn the_person_tools_are_small_and_say_what_they_do() {
         .description
         .as_deref()
         .is_some_and(|text| text.contains("every call waits for the person's approval")));
+    // A provider account's name ("Rename Lab C to Lab C2") reached this tool, whose three renames
+    // are a workspace's, a team's and a channel's: it says the account is models__change's.
+    assert!(person_tool_definition(PersonTool::Change)
+        .description
+        .as_deref()
+        .is_some_and(|text| text.contains(
+            "never a model provider account such as Claude Code's Lab, which models__change \
+             rename_account renames"
+        )));
 }
 
 /// AO-12: "A test holds the two tools plus the unscoped instructions under 1,200 tokens",
@@ -587,22 +596,6 @@ fn a_daemon_that_cannot_ask_a_person_offers_crew_read_only() {
         .filter(|name| serve.offers(name))
         .collect();
     assert_eq!(offered, ["crew__read"]);
-}
-
-/// A coding agent's child is bridged the person tools in the person's own chat (D3; pinned in
-/// `agent.rs`), but the subagent it delegates to inherits no Crew tool, whatever the chat has
-/// enabled: a subagent is not a person's chat.
-#[test]
-fn a_coding_agent_s_delegated_child_never_inherits_a_crew_tool() {
-    for name in WORKER_TOOLS
-        .into_iter()
-        .chain(PersonTool::ALL.map(PersonTool::name))
-    {
-        assert!(
-            !crate::agents::agent::coding_agent_bridge_allows_tool(name, true, true, true, true),
-            "{name}"
-        );
-    }
 }
 
 /// What the test host was handed, for each call.

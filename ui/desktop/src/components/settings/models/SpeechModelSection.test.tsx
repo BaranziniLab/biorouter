@@ -22,6 +22,7 @@ import { answer, listing, scan, settings } from '../../dictionary/dictionaryTest
 import { resetDictionaryStoreForTests } from '../../dictionary/useDictionary';
 import { resetSuggestionScanForTests } from '../../dictionary/useSuggestionScan';
 import { SETTINGS_GROUP_IDS, SETTINGS_SECTION_IDS } from '../settingsSections';
+import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
 import { speechModelsCopy as copy } from './copy';
 
 const activation = vi.hoisted(() => ({
@@ -1290,6 +1291,24 @@ describe('Dictate into other apps', () => {
       expect(set).toHaveBeenCalledWith({ enabled: true, shortcut: null, disclosureShown: true })
     );
     await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'true'));
+  });
+
+  it('tells the window to report its settings when the switch changes', async () => {
+    bridge(anywhere({ disclosureShown: true }));
+    const user = userEvent.setup();
+    await renderSection();
+    const control = await screen.findByRole('switch', {
+      name: DICTATION_ACTIONS.dictateIntoOtherApps,
+    });
+    const changed = vi.fn();
+    window.addEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
+    try {
+      await user.click(control);
+      await waitFor(() => expect(control).toHaveAttribute('aria-checked', 'true'));
+      expect(changed).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
+    }
   });
 
   it('stays off when the first question is cancelled', async () => {

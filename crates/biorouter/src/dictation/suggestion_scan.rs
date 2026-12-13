@@ -126,8 +126,8 @@ impl crate::session::extension_data::ExtensionState for NotLearnable {
     const VERSION: &'static str = "v0";
 }
 
-/// Keep `session_id` out of every scan. Best effort: a chat this cannot mark is still left
-/// out by its name until it is renamed, and the live extractor never reads an ACP chat.
+/// Keep `session_id` out of every scan. An ACP-created chat also has a durable
+/// origin, but an ordinary chat loaded by ACP relies on this best-effort mark.
 pub async fn mark_not_learnable(
     sessions: &SessionManager,
     session_id: &str,
@@ -160,6 +160,7 @@ pub fn row_may_be_scanned(session: &Session, now: chrono::DateTime<chrono::Utc>)
     use crate::session::extension_data::ExtensionState;
     session.session_type == SessionType::User
         && !session.name.starts_with("app:")
+        && session.acp.is_none()
         && session.name != ACP_SESSION_NAME
         && NotLearnable::from_extension_data(&session.extension_data).is_none()
         && session.privacy_tier == crate::privacy::SessionClassification::Public

@@ -54,6 +54,8 @@ const MAX_RETRY_DELAY: Duration = Duration::from_secs(4);
 pub enum SystemOneFlavor {
     Baseten,
     Ollama,
+    /// The decision instance of the bundled Llama Server (`llamacpp_decision`).
+    LlamaServer,
 }
 
 impl SystemOneFlavor {
@@ -61,6 +63,7 @@ impl SystemOneFlavor {
         match self {
             Self::Baseten => "Baseten",
             Self::Ollama => "Ollama",
+            Self::LlamaServer => "Llama Server",
         }
     }
 }
@@ -131,6 +134,22 @@ impl SystemOneAdapter {
         Ok(Self::new(client, SystemOneFlavor::Ollama, entry))
     }
 
+    /// The decision instance of the bundled Llama Server on `port`, with the
+    /// key that launch wrote. No `keep_alive`: the server keeps its one model.
+    pub fn llama_server(
+        port: u16,
+        api_key: String,
+        entry: DecisionModelEntry,
+    ) -> DecisionResult<Self> {
+        let client = ApiClient::with_timeout(
+            format!("http://127.0.0.1:{port}/"),
+            AuthMethod::BearerToken(api_key),
+            CLIENT_TIMEOUT,
+        )
+        .map_err(|e| DecisionError::NoModel(format!("Llama Server client could not start: {e}")))?;
+        Ok(Self::new(client, SystemOneFlavor::LlamaServer, entry))
+    }
+
     fn name(&self) -> String {
         format!(
             "{} decision model `{}`",
@@ -175,9 +194,12 @@ impl SystemOneAdapter {
         if let Some(error) = self.limit_refusal(status, body) {
             return error;
         }
+        if self.flavor == SystemOneFlavor::LlamaServer {
+            return self.llama_server_error(status, body);
+        }
         let classified = match self.flavor {
             SystemOneFlavor::Ollama => ollama_refusal(status, body),
-            SystemOneFlavor::Baseten => None,
+            SystemOneFlavor::Baseten | SystemOneFlavor::LlamaServer => None,
         };
         let error_type =
             safe_error_type(body).or_else(|| classified.map(|kind| kind.error_type().to_string()));
@@ -195,8 +217,53 @@ impl SystemOneAdapter {
 }
 
 impl SystemOneAdapter {
+    /// llama-server's error answer (`{"error":{"code","message","type"}}`,
+    /// b12977) as Biorouter's own sentence. Only the numbers and a recognised
+    /// phrase are read from the message; nothing of it is copied.
+    fn llama_server_error(&self, status: u16, body: &Value) -> DecisionError {
+        let error_type = safe_error_type(body);
+        let backend = |message: String| DecisionError::Backend {
+            model: self.entry.model.clone(),
+            status: Some(status),
+            error_type: error_type.clone(),
+            message,
+        };
+        match llama_server_refusal(status, body) {
+            Some(LlamaServerRefusal::Window { tokens, limit }) => DecisionError::TooLarge {
+                chunk: "The text".to_string(),
+                tokens,
+                usable: limit,
+                limit,
+                model: format!("`{}`", self.entry.display_name),
+            },
+            Some(LlamaServerRefusal::QuestionTooLong) => DecisionError::Invalid(format!(
+                "A question and its options are too long for {}. Shorten the instructions or \
+                 the options and ask again.",
+                self.name()
+            )),
+            Some(LlamaServerRefusal::NotADecisionModel) => DecisionError::Unsupported(format!(
+                "{} cannot answer: Llama Server says the loaded model is not a decision model. \
+                 Use Download again in Models › Decision models.",
+                self.name()
+            )),
+            Some(LlamaServerRefusal::NoImageInput) => DecisionError::Unsupported(format!(
+                "{} cannot read images: its image projector is not loaded. Ask without images, \
+                 or use Download again in Models › Decision models.",
+                self.name()
+            )),
+            None if status == 401 => backend(format!(
+                "{} refused Biorouter's key (HTTP 401). The decision server is restarted on \
+                 the next request.",
+                self.name()
+            )),
+            None => backend(status_sentence(&self.name(), status, error_type.as_deref())),
+        }
+    }
+
     /// The body this adapter sends for `request`.
     fn body_for(&self, request: &DecisionRequest) -> Value {
+        // llama-server answers whatever model it loaded; the name is still
+        // sent, as its alias.
         let mut body = build_body(&self.entry.model, request);
         if self.flavor == SystemOneFlavor::Ollama {
             body["keep_alive"] = json!(OLLAMA_KEEP_ALIVE);
@@ -241,6 +308,60 @@ pub enum OverLimit {
     Window { tokens: usize, limit: usize },
     /// A choice offered more than the `limit` options this model takes.
     ChoiceOptions { limit: usize },
+}
+
+/// A llama-server refusal Biorouter recognises (b12977's messages), read
+/// from `error.message` without copying any of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LlamaServerRefusal {
+    /// The prompt was `tokens` tokens and the window or the micro-batch
+    /// `limit`: "input (N tokens) is too large to process. increase the
+    /// physical batch size (current batch size: M)" (HTTP 500), "input (N
+    /// tokens) is larger than the max context size (M tokens)" and "request (N
+    /// tokens) exceeds the available context size (M tokens)" (HTTP 400,
+    /// `exceed_context_size_error`).
+    Window { tokens: usize, limit: usize },
+    /// "the question and its options (N tokens) are too large to process"
+    /// (HTTP 400).
+    QuestionTooLong,
+    /// "This model is not a decision model" (HTTP 501).
+    NotADecisionModel,
+    /// "This server does not support image input for decisions" (HTTP 501).
+    NoImageInput,
+}
+
+/// Which [`LlamaServerRefusal`] an error answer is.
+pub fn llama_server_refusal(status: u16, body: &Value) -> Option<LlamaServerRefusal> {
+    let text = body
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)?;
+    if status == 501 {
+        if text.contains("not a decision model") {
+            return Some(LlamaServerRefusal::NotADecisionModel);
+        }
+        if text.contains("image input") {
+            return Some(LlamaServerRefusal::NoImageInput);
+        }
+        return None;
+    }
+    if !matches!(status, 400 | 500) {
+        return None;
+    }
+    if text.contains("the question and its options") {
+        return Some(LlamaServerRefusal::QuestionTooLong);
+    }
+    let tokens = number_after(text, "input (")
+        .or_else(|| number_after(text, "request ("))
+        .filter(|_| text.contains(" tokens)"))?;
+    let limit = [
+        "current batch size: ",
+        "max context size (",
+        "available context size (",
+    ]
+    .iter()
+    .find_map(|marker| number_after(text, marker))?;
+    Some(LlamaServerRefusal::Window { tokens, limit })
 }
 
 /// Which [`OverLimit`] a 400, 413 or 422 is, from its `error` text. Measured
@@ -409,6 +530,11 @@ impl DecisionModel for SystemOneAdapter {
     }
 
     async fn decide(&self, request: &DecisionRequest) -> DecisionResult<ModelVerdicts> {
+        if let Some(refusal) =
+            refusal_before_sending(&self.name(), &self.caps(), self.flavor, request)
+        {
+            return Err(refusal);
+        }
         let body = self.body_for(request);
         let response = self.post_with_retry(&body).await?;
         let status = response.status();
@@ -434,24 +560,82 @@ impl DecisionModel for SystemOneAdapter {
 
 /// The capabilities a System One entry has on this server.
 pub fn system_one_caps(entry: &DecisionModelEntry, flavor: SystemOneFlavor) -> DecisionCaps {
+    let local_decision = (flavor == SystemOneFlavor::LlamaServer)
+        .then(|| crate::providers::llamacpp::decision_catalog_entry(&entry.model))
+        .flatten();
     DecisionCaps {
         kinds: entry.kinds.clone(),
         max_questions: crate::decision::types::MAX_QUESTIONS,
         context_tokens: entry.context_tokens,
-        max_concurrency: if entry.local {
-            crate::decision::model::LOCAL_CONCURRENCY
-        } else {
-            crate::decision::model::REMOTE_CONCURRENCY
+        max_concurrency: match local_decision {
+            // One server slot: requests queue on the lease in-process.
+            Some(catalog) => catalog.parallel.max(1),
+            None if entry.local => crate::decision::model::LOCAL_CONCURRENCY,
+            None => crate::decision::model::REMOTE_CONCURRENCY,
         },
         max_request_bytes: (flavor == SystemOneFlavor::Ollama).then_some(OLLAMA_MAX_REQUEST_BYTES),
         local: entry.local,
+        // Only a model with an image projector reads images.
+        max_images: local_decision
+            .filter(|catalog| catalog.projector.is_some())
+            .map_or(0, |catalog| catalog.max_images),
     }
+}
+
+/// The refusal of a request a model cannot take as asked, before anything is
+/// sent: more images than it reads, or (on Llama Server, which takes 2 to 10
+/// levels) a one-level score.
+pub fn refusal_before_sending(
+    name: &str,
+    caps: &DecisionCaps,
+    flavor: SystemOneFlavor,
+    request: &DecisionRequest,
+) -> Option<DecisionError> {
+    if let Some(refusal) = image_refusal(name, caps, request) {
+        return Some(refusal);
+    }
+    if flavor == SystemOneFlavor::LlamaServer {
+        for (question, entry) in &request.questions {
+            if let DecisionKind::Score { levels } = &entry.kind {
+                if levels.len() < 2 {
+                    return Some(DecisionError::Unsupported(format!(
+                        "{name} takes a score with 2 to 10 levels, and question `{question}` \
+                         has one. Add a level and ask again."
+                    )));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The refusal of more images than `caps` admits, before sending.
+pub fn image_refusal(
+    name: &str,
+    caps: &DecisionCaps,
+    request: &DecisionRequest,
+) -> Option<DecisionError> {
+    let images = request.images.len();
+    if images <= caps.max_images {
+        return None;
+    }
+    Some(DecisionError::Unsupported(if caps.max_images == 0 {
+        format!("{name} cannot read images. Ask without them, or ask a model that reads images.")
+    } else {
+        format!(
+            "{name} reads at most {} images per request, and this one has {images}.",
+            caps.max_images
+        )
+    }))
 }
 
 /// `error_type` from an error body, only when it is a short identifier, so a
 /// server that put the state in it cannot get it echoed.
 fn safe_error_type(body: &Value) -> Option<String> {
-    let value = body.get("error_type")?.as_str()?;
+    let value = body
+        .get("error_type")
+        .or_else(|| body.get("error").and_then(|error| error.get("type")))?
+        .as_str()?;
     (!value.is_empty()
         && value.len() <= 64
         && value
@@ -552,11 +736,16 @@ pub fn build_body(model: &str, request: &DecisionRequest) -> Value {
         .iter()
         .map(|(name, question)| (name.clone(), build_question(question)))
         .collect();
-    json!({
-        "model": model,
-        "state": build_state(&request.context),
-        "questions": Value::Object(questions),
-    })
+    let mut body = Map::new();
+    body.insert("model".to_string(), json!(model));
+    // Images go as `files`, before the state, the order llama-server reads
+    // them in. A request without images sends no `files` at all.
+    if !request.images.is_empty() {
+        body.insert("files".to_string(), json!(request.images));
+    }
+    body.insert("state".to_string(), build_state(&request.context));
+    body.insert("questions".to_string(), Value::Object(questions));
+    Value::Object(body)
 }
 
 fn probability(value: &Value) -> Option<f64> {
@@ -742,6 +931,7 @@ mod tests {
 
     fn request(context: DecisionContext) -> DecisionRequest {
         DecisionRequest {
+            images: Vec::new(),
             questions: questions(),
             context,
         }
@@ -935,6 +1125,7 @@ mod tests {
     #[test]
     fn score_probabilities_keyed_by_label_are_read_through_the_levels() {
         let req = DecisionRequest {
+            images: Vec::new(),
             questions: IndexMap::from([(
                 "q".to_string(),
                 Question {
@@ -1154,6 +1345,7 @@ mod tests {
         // Every newline and quote is two bytes once escaped.
         let text = format!("A note.{}", "\n\"".repeat(1_000));
         let request = DecisionRequest {
+            images: Vec::new(),
             questions,
             context: DecisionContext::Text(text.clone()),
         };

@@ -170,36 +170,36 @@ fn golden_rows() -> Vec<Row> {
             json!("replace"),
             AtLeast(Card),
         ),
-        // Sandbox, checkpoints and project hooks stay refused until S6 makes them settable.
+        // Sandbox, checkpoints and project hooks (O-10): loosening asks, tightening is direct.
         row(
             "safety.shell_sandbox",
-            Value::Null,
-            Value::Null,
-            AtLeast(Refused),
+            json!("strict"),
+            json!("auto"),
+            AtLeast(Card),
+        ),
+        row(
+            "safety.shell_sandbox",
+            json!("auto"),
+            json!("off"),
+            AtLeast(Card),
+        ),
+        row(
+            "safety.shell_sandbox",
+            json!("off"),
+            json!("strict"),
+            Exact(Direct),
         ),
         row(
             "safety.shell_sandbox_backend",
-            Value::Null,
-            Value::Null,
-            AtLeast(Refused),
-        ),
-        row(
-            "safety.shell_sandbox_network",
-            Value::Null,
-            Value::Null,
-            AtLeast(Refused),
+            json!("auto"),
+            json!("bubblewrap"),
+            AtLeast(Card),
         ),
         row(
             "safety.checkpoints",
-            Value::Null,
-            Value::Null,
-            AtLeast(Refused),
-        ),
-        row(
-            "safety.project_hooks",
-            Value::Null,
-            Value::Null,
-            AtLeast(Refused),
+            json!(false),
+            json!(true),
+            Exact(Direct),
         ),
         // Dictionary: the agent's terms toward adding without asking.
         row(
@@ -327,8 +327,13 @@ fn golden_rows() -> Vec<Row> {
         Exact(Direct),
     ));
 
-    // Every other built-in capability is direct both ways (O-3).
+    // Every other built-in capability is direct both ways (O-3), Model setup and Settings
+    // included: an agent's door may not attach either to a chat
+    // (`person_tools::MODELS_ATTACH_REFUSAL`, `SETTINGS_ATTACH_REFUSAL`), but whether new chats
+    // start with it is the person's to ask for.
     for id in [
+        "capabilities.models",
+        "capabilities.settings",
         "capabilities.developer",
         "capabilities.computercontroller",
         "capabilities.browser",
@@ -453,21 +458,60 @@ fn golden_rows() -> Vec<Row> {
         json!(0),
         AtLeast(Card),
     ));
-    // Environment-only caps stay refused until S6.
-    for id in [
-        "advanced.subagent_max_turns",
-        "advanced.subagent_max_concurrent",
-        "advanced.subagent_max_inflight",
-        "advanced.confirmation_timeout",
-        "advanced.tool_max_concurrent",
+    // The safety switches and caps S6 moved out of the environment.
+    switch(&mut rows, "safety.shell_sandbox_network", true, Card);
+    switch(&mut rows, "safety.checkpoints", false, Card);
+    switch(&mut rows, "safety.project_hooks", true, Card);
+    // Checkpoints can be emptied without switching them off: an ignore list that matches
+    // everything, or a size cap below every file or below the folder (a folder over its cap is
+    // not snapshotted at all). Each of those asks, as switching checkpoints off does.
+    rows.push(row(
+        "advanced.checkpoint_ignore",
+        json!([]),
+        json!(["**"]),
+        AtLeast(Card),
+    ));
+    rows.push(row(
+        "advanced.checkpoint_max_file",
+        json!(2),
+        json!(1),
+        AtLeast(Card),
+    ));
+    rows.push(row(
+        "advanced.checkpoint_max_file",
+        json!(2),
+        json!(64),
+        Exact(Direct),
+    ));
+    rows.push(row(
+        "advanced.checkpoint_max_tree",
+        json!(512),
+        json!(1),
+        AtLeast(Card),
+    ));
+    rows.push(row(
+        "advanced.checkpoint_max_tree",
+        json!(512),
+        json!(2048),
+        Exact(Direct),
+    ));
+    cap(&mut rows, "advanced.subagent_max_turns", 25, 200, false);
+    cap(&mut rows, "advanced.subagent_max_concurrent", 8, 64, false);
+    cap(&mut rows, "advanced.subagent_max_inflight", 64, 1000, false);
+    cap(&mut rows, "advanced.max_injected_turns", 4, 32, false);
+    cap(&mut rows, "advanced.confirmation_timeout", 3600, 7200, true);
+    cap(&mut rows, "advanced.tool_max_concurrent", 8, 64, false);
+    cap(
+        &mut rows,
         "advanced.shell_foreground_timeout",
-        "advanced.loop_max_runs",
-        "advanced.http_timeout",
-        "advanced.http_connect_timeout",
-        "advanced.http_read_timeout",
-    ] {
-        rows.push(row(id, Value::Null, Value::Null, AtLeast(Refused)));
-    }
+        240,
+        1200,
+        true,
+    );
+    cap(&mut rows, "advanced.loop_max_runs", 100, 1000, false);
+    cap(&mut rows, "advanced.http_timeout", 1800, 7200, false);
+    cap(&mut rows, "advanced.http_connect_timeout", 15, 120, false);
+    cap(&mut rows, "advanced.http_read_timeout", 300, 3600, false);
     rows
 }
 
@@ -510,6 +554,55 @@ fn the_golden_tiers_hold() {
     assert!(
         failures.is_empty(),
         "golden tiers broken:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// The same table through `policy::tier_for`, the one function a write asks, in a process that
+/// can do everything (every store, cards, the sign-in, nothing shadowed or locked): it must ask
+/// at least what the entry's own rule asks, so no earlier step of the rule ever makes a
+/// loosening cheaper. And in ACP, which approves no card (decision O-8), every row that asks a
+/// card is refused outright.
+#[test]
+fn the_golden_tiers_hold_through_tier_for() {
+    use super::policy::{test_support, tier_for};
+    let registry = registry();
+    let stores = test_support::everything();
+    let process = test_support::process(&stores);
+    let mut acp = test_support::process(&stores);
+    acp.acp = true;
+    let key = |id: &str| {
+        matches!(
+            registry
+                .entry(id)
+                .and_then(|entry| entry.value_type.as_ref()),
+            Some(super::registry::ValueType::Keyed { .. })
+        )
+        .then_some("developer__shell")
+    };
+    let mut failures = Vec::new();
+    for Row { id, from, to, want } in golden_rows() {
+        let Some(entry) = registry.entry(id) else {
+            continue;
+        };
+        let tier = tier_for(registry, entry, key(id), &from, &to, &process).tier;
+        let ok = match want {
+            AtLeast(floor) => tier.at_least(floor),
+            Exact(expected) => tier == expected,
+        };
+        if !ok {
+            failures.push(format!("{id}: {from} -> {to} is {tier:?} through tier_for"));
+        }
+        if matches!(want, AtLeast(Card) | AtLeast(CardAndOsAuth)) {
+            let in_acp = tier_for(registry, entry, key(id), &from, &to, &acp).tier;
+            if matches!(in_acp, Direct | Card | CardAndOsAuth) {
+                failures.push(format!("{id}: {from} -> {to} is {in_acp:?} in ACP"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "golden tiers broken through tier_for:\n{}",
         failures.join("\n")
     );
 }

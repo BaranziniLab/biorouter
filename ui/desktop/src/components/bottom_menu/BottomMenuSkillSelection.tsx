@@ -145,7 +145,7 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
     [applyToggle]
   );
 
-  // One matcher, shared with Settings -> Skills, the Browse modals and the
+  // One matcher, shared with the Skills page, the Browse modals and the
   // model's own search — see `skills/searchCatalog.ts`. This filter used to ask
   // whether the WHOLE query occurred inside one field (QA finding F5), so a
   // phrase naming two installed skills found neither. The list is flat, so the

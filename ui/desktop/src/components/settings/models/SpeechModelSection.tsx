@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { isBrowserSurface } from '../../../utils/surface';
+import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
 import { AlertTriangle } from '../../icons/app-icons';
 import { ManagedPolicyNote } from '../../privacy/ManagedPolicyNote';
 import { Button } from '../../ui/button';
@@ -1088,6 +1089,7 @@ function AnywhereSettingsRows({
       setSnapshot(next);
       setShortcut(next.shortcut ?? '');
     }
+    noteWindowSettingChanged();
   };
   const enable = async () => {
     if (!available || !modelReady || snapshot.captureAllowed === false) return;

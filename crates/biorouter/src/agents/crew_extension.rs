@@ -404,7 +404,7 @@ fn person_tool(tool: PersonTool) -> Tool {
             true,
         ),
         PersonTool::Change => (
-            "Change Crew as the person, as the Crew view does; every call waits for the person's approval.",
+            "Change Crew as the person, as the Crew view does (its workspaces, teams, channels, members and files, never a model provider account such as Claude Code's Lab, which models__change rename_account renames); every call waits for the person's approval.",
             "Change Crew",
             false,
         ),

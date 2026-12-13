@@ -2,12 +2,13 @@
 //!
 //! A sibling of `extension_install::transaction::acquire_package_lease`, with a
 //! lock root of its own (`<config>/skill-install-locks/`), so skills and
-//! extensions never share a lock. Exactly three functions take it:
-//! `install::install_in` (installs, updates, switches, restores and in-place
-//! receipt writes), `install::remove_in` and `install::repair_leftovers` (the
-//! start sweep). `only_install_in_remove_in_and_the_sweep_take_the_lease`
-//! (`update_tests.rs`) counts them. Nothing holds the lease while calling one
-//! of them, so a try-lock never meets its own holder.
+//! extensions never share a lock. Exactly four functions take it, all in
+//! `install.rs`: `install_in` (installs, updates, switches, restores and
+//! in-place receipt writes), `remove_in`, `delete_backups_in` (deleting saved
+//! copies) and `repair_leftovers` (the start sweep).
+//! `only_the_installer_takes_the_lease` (`update_tests.rs`) counts them.
+//! Nothing holds the lease while calling one of them, so a try-lock never
+//! meets its own holder.
 //!
 //! The key is the install id within one canonical skills root, so a test's
 //! temporary root, or another skills root, never contends with Biorouter's.

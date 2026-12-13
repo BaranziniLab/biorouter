@@ -96,13 +96,16 @@ pub const CANCELLED_RESPONSE: &str = "The user cancelled this turn before decidi
 /// session's turn lock) forever.
 const DEFAULT_CONFIRMATION_TIMEOUT_SECS: u64 = 3600;
 
-/// Resolve the permission-prompt TTL, honoring `BIOROUTER_CONFIRMATION_TIMEOUT_SECS`.
+/// Resolve the permission-prompt TTL, honoring `BIOROUTER_CONFIRMATION_TIMEOUT_SECS` in the
+/// environment or in `config.yaml`.
 ///
 /// `pub(crate)` for [`crate::agents::script_call_gate`]: a card raised for a
 /// call inside a Code Execution script is the same question as the card for a
 /// direct call, so it stays answerable for exactly as long.
 pub(crate) fn confirmation_timeout() -> Option<Duration> {
-    parse_confirmation_timeout(std::env::var("BIOROUTER_CONFIRMATION_TIMEOUT_SECS").ok())
+    parse_confirmation_timeout(
+        crate::config::Config::global().get_param_text("BIOROUTER_CONFIRMATION_TIMEOUT_SECS"),
+    )
 }
 
 /// What a denied tool call is answered with, chosen by which inspector denied it.

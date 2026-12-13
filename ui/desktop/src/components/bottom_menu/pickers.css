@@ -82,6 +82,12 @@
   text-overflow: ellipsis;
 }
 
+/* The account after the model's name keeps its words; the name gives way first. */
+.br-picker-chip__account {
+  flex: none;
+  white-space: pre;
+}
+
 .br-picker-chip__count {
   font-variant-numeric: tabular-nums;
 }

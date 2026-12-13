@@ -50,7 +50,9 @@ use crate::decision::settings::{
     DecisionSettings, DECISION_SETTINGS_STATE, DECISION_SETTINGS_VERSION,
 };
 use crate::decision::DecisionModelRef;
-use crate::providers::decision::catalog::{BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER};
+use crate::providers::decision::catalog::{
+    BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+};
 use crate::session::extension_data::ExtensionData;
 use crate::session::session_manager::{Session, SessionType};
 
@@ -709,6 +711,16 @@ pub fn declared_name(model: &DecisionModelRef) -> Option<DeclaredName> {
                 tier,
                 affiliation,
                 host,
+            })
+        }
+        // The bundled decision server on loopback, whatever the settings say:
+        // Private from the provider alone.
+        LLAMACPP_DECISION_PROVIDER => {
+            let (tier, affiliation) = declared_axes(DecisionChatKind::LlamaServer, &model.model);
+            Some(DeclaredName {
+                tier,
+                affiliation,
+                host: HostLabel::ThisComputer,
             })
         }
         _ => None,

@@ -1105,6 +1105,19 @@ pub async fn build_session(session_config: SessionBuilderConfig) -> CliSession {
     biorouter::model_setup::tool_host::install(std::sync::Arc::new(
         biorouter::model_setup::tool_host::ReadOnlyHost,
     ));
+    // Settings in a terminal chat (agent-settings S5): only an interactive chat whose stdin is a
+    // terminal holds the host, so its cards have a person to answer them at the prompt.
+    // `biorouter run`, a scheduled run and a pipe install none, and their chats are offered no
+    // settings tool.
+    if biorouter::settings::terminal::installs_terminal_host(
+        session_config.interactive,
+        std::io::IsTerminal::is_terminal(&std::io::stdin()),
+        session_config.scheduled_job_id.is_some(),
+    ) {
+        biorouter::settings::host::install(
+            Arc::new(biorouter::settings::terminal::terminal_host()),
+        );
+    }
     // #31: `--no-session` gets a private per-run store so it can never write
     // to — or contend on — the shared sessions.db.
     let mut ephemeral_store_dir: Option<tempfile::TempDir> = None;
@@ -2009,6 +2022,7 @@ mod tests {
             }
             fn caps(&self) -> biorouter::decision::DecisionCaps {
                 biorouter::decision::DecisionCaps {
+                    max_images: 0,
                     kinds: vec![biorouter::decision::types::DecisionKindTag::Binary],
                     max_questions: 64,
                     context_tokens: 4_096,

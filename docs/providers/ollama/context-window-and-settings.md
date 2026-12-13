@@ -263,8 +263,9 @@ through the daemon:
 - A failed pull is reported with Ollama's own error.
 - Readiness checks run in the daemon and can check its configured Ollama server on this
   computer or another machine. The renderer's content security policy still limits direct
-  browser requests. In-app model downloads require both the Biorouter daemon and its Ollama
-  server to be local; for another server, run `ollama pull <tag>` there. Local renderer
+  browser requests. In-app model downloads go through the daemon (`POST /ollama/pull`), which
+  downloads only a model Biorouter's catalog names, only into an Ollama on this computer, and only
+  for the person at the app; for another server, run `ollama pull <tag>` there. Local renderer
   requests map `0.0.0.0` and `[::]` to `127.0.0.1`.
 
 A readiness check sends no inference prompt. A successful check does not guarantee that

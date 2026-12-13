@@ -11,6 +11,7 @@ import { InfoTip } from '../ui/info-tip';
 import { homeFolder, tildePath } from '../../utils/folderPath';
 import { isBrowserSurface } from '../../utils/surface';
 import { userActionHeaders } from '../../utils/userAction';
+import { installsOnTheDaemonsComputer, useOnRequestInstall } from '../../utils/onRequestInstall';
 import { codingAgentUpdate } from '../../api';
 import { agentCopy } from './copy';
 import {
@@ -22,6 +23,12 @@ import {
   type CodingAgentKind,
   type CodingAgentStatusResponse,
 } from './codingAgentStatus';
+import {
+  resetSharedCodingAgentStatusForTests,
+  shareCodingAgentStatus,
+  sharedCodingAgentStatus,
+  type SharedCodingAgentStatus,
+} from './sharedCodingAgentStatus';
 import './onboarding.css';
 import { StatusPill, type PillTone } from './StatusPill';
 import { useViewPrimaryVariant } from './viewPrimary';
@@ -29,28 +36,71 @@ import { useViewPrimaryVariant } from './viewPrimary';
 /**
  * The last coding-agent status this renderer probed, shared by every surface.
  *
- * ⚠ Each probe spawns both vendor CLIs, so nothing may poll it. The catalog and
- * onboarding probe on mount and on an explicit re-check (`useCodingAgents`), and
- * record what they learned here; the model picker reads it through
- * {@link codingAgentStatusOnce}, which probes only if nothing has yet, so opening
- * Switch models never re-spawns what the catalog already asked (W2-PRV-5).
+ * ⚠ A probe can spawn both vendor CLIs (the daemon keeps their answers only a few
+ * seconds), so nothing may poll it. The catalog and onboarding probe on mount (unless
+ * a probe started within {@link CODING_AGENT_STATUS_REUSE_MS}) and on an explicit
+ * re-check (`useCodingAgents`), and record what they learned here; the model picker
+ * reads it through {@link codingAgentStatusOnce}, which probes only if nothing has
+ * yet, so opening Switch models never re-spawns what the catalog already asked
+ * (W2-PRV-5). The status itself is kept in `sharedCodingAgentStatus.ts`.
+ *
+ * {@link CODING_AGENT_STATUS_REUSE_MS} is how old a shared status may be and still
+ * answer a surface's mount probe. Every visit to the Models page mounts the catalog's
+ * agent rows, and each mount probed again (2026-12-07: 316 to 445 ms per probe, four
+ * CLI processes each, two per visit under StrictMode). A catalog mount inside this
+ * window reads the shared status, or the probe already out. An explicit re-check
+ * always probes, and asks the daemon to probe the CLIs now (`refresh`).
  */
-let lastCodingAgentStatus: Promise<CodingAgentStatusResponse> | null = null;
+export const CODING_AGENT_STATUS_REUSE_MS = 30_000;
+
+/**
+ * Start a probe and share it. A failed probe is not kept: the status it replaced is shared
+ * again when that one had answered, and otherwise nothing is, so the next reader probes.
+ * `refresh` is passed to {@link fetchCodingAgentStatus}: a person's explicit check asks
+ * the CLIs now, any other probe may take the daemon's answer of the last few seconds.
+ */
+function probeCodingAgentStatus(
+  options: { refresh?: boolean } = {}
+): Promise<CodingAgentStatusResponse> {
+  const previous = sharedCodingAgentStatus();
+  const entry: SharedCodingAgentStatus = {
+    status: fetchCodingAgentStatus(options).then(
+      (status) => {
+        entry.answered = true;
+        return status;
+      },
+      (error: unknown) => {
+        if (sharedCodingAgentStatus() === entry) {
+          shareCodingAgentStatus(previous?.answered ? previous : null);
+        }
+        throw error;
+      }
+    ),
+    startedAt: Date.now(),
+    answered: false,
+  };
+  shareCodingAgentStatus(entry);
+  return entry.status;
+}
 
 /** The shared status, probing once if no surface has probed yet. A failed probe is not kept. */
 export function codingAgentStatusOnce(): Promise<CodingAgentStatusResponse> {
-  if (!lastCodingAgentStatus) {
-    lastCodingAgentStatus = fetchCodingAgentStatus().catch((error: unknown) => {
-      lastCodingAgentStatus = null;
-      throw error;
-    });
-  }
-  return lastCodingAgentStatus;
+  return sharedCodingAgentStatus()?.status ?? probeCodingAgentStatus();
+}
+
+/**
+ * The shared status when its probe started within {@link CODING_AGENT_STATUS_REUSE_MS},
+ * else a new probe.
+ */
+function recentCodingAgentStatus(): Promise<CodingAgentStatusResponse> {
+  const known = sharedCodingAgentStatus();
+  if (known && Date.now() - known.startedAt < CODING_AGENT_STATUS_REUSE_MS) return known.status;
+  return probeCodingAgentStatus();
 }
 
 /** Test-only: forget the shared status. */
 export function __resetCodingAgentStatusForTests(): void {
-  lastCodingAgentStatus = null;
+  resetSharedCodingAgentStatusForTests();
 }
 
 /**
@@ -205,6 +255,12 @@ export interface CodingAgentControls {
  * A recovery dialog can supply the status just read by Save as `initialAgents`
  * to avoid spawning the same probes again on mount.
  *
+ * `mountProbe` is `'recent'` only for the provider catalog: a Models page visit
+ * then reads a status probed within
+ * {@link CODING_AGENT_STATUS_REUSE_MS} rather than spawning the CLIs again. A setup
+ * recovery panel keeps `'fresh'`: it is remounted after a failed retry exactly to
+ * learn what changed.
+ *
  * `onRechecked` runs after an explicit re-check settles (never after the mount
  * probe). The catalog passes its provider-list refresh: the row's "Configured"
  * check comes from `GET /config/providers`, which requires the CLI to resolve,
@@ -216,7 +272,8 @@ export interface CodingAgentControls {
 export function useCodingAgents(
   onSuccess: (providerId: string) => void,
   onRechecked?: () => void,
-  initialAgents?: CodingAgentAvailability[]
+  initialAgents?: CodingAgentAvailability[],
+  mountProbe: 'fresh' | 'recent' = 'fresh'
 ): CodingAgentControls {
   const { upsert } = useConfig();
   const [agents, setAgents] = useState<CodingAgentAvailability[] | null>(initialAgents ?? null);
@@ -250,6 +307,9 @@ export function useCodingAgents(
     onRecheckedRef.current = onRechecked;
   }, [onRechecked]);
 
+  // Read once: whether a mount may take a recent shared status never changes for a surface.
+  const reuseRecentOnMount = useRef(mountProbe === 'recent');
+
   const refresh = useCallback(async (initial: boolean) => {
     if (initial) {
       setIsChecking(true);
@@ -257,8 +317,12 @@ export function useCodingAgents(
       setIsRechecking(true);
     }
     try {
-      const status = await fetchCodingAgentStatus();
-      lastCodingAgentStatus = Promise.resolve(status);
+      // The catalog's mount reads a recent shared status; a re-check the person asked for,
+      // and every other surface's mount, probes. A person's re-check asks the CLIs now;
+      // a mount read may take the daemon's answer of the last few seconds.
+      const status = await (initial && reuseRecentOnMount.current
+        ? recentCodingAgentStatus()
+        : probeCodingAgentStatus({ refresh: !initial }));
       if (!mountedRef.current) return;
       setAgents(status.agents);
       setLoadError(null);
@@ -494,6 +558,49 @@ function UpdateButton({
   );
 }
 
+/**
+ * Install the CLI on a row whose CLI was not found, after the person's click (models page design
+ * PR 5). ⚠ The button runs main's own entry for the CLI (`dep:install`), and it is drawn only when
+ * that entry's command is the one the row shows, so what the row shows is what runs. Main installs
+ * on the computer it runs on, so the button is drawn only where main started the daemon itself;
+ * in a `biorouter serve` browser or with an external backend the row shows the command alone.
+ */
+function InstallButton({
+  agent,
+  controls,
+}: {
+  agent: CodingAgentAvailability;
+  controls: CodingAgentControls;
+}) {
+  const here = installsOnTheDaemonsComputer();
+  const dep = agent.kind === 'codex' ? 'codex' : 'claude';
+  const { info, run, start } = useOnRequestInstall(dep, here);
+  const { refresh } = controls;
+  useEffect(() => {
+    // The row's state moved, or did not: read it again once the installer ends.
+    if (run.state === 'done' || run.state === 'failed') void refresh(false);
+  }, [run.state, refresh]);
+  if (!here || !info || !info.installCmd || info.requiresSudo) return null;
+  if (info.installCmd !== agent.installHint) return null;
+  return (
+    <>
+      <Button
+        type="button"
+        onClick={() => void start()}
+        disabled={run.state === 'running' || controls.isRechecking}
+        data-testid={`coding-agent-install-${agent.providerId}`}
+      >
+        {run.state === 'running' ? agentCopy.installing : agentCopy.install}
+      </Button>
+      {run.state === 'failed' ? (
+        <span role="status" className="text-supporting text-text-muted">
+          {agentCopy.installFailed}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** What the last update did, in the daemon's one sentence. */
 function UpdateOutcome({
   agent,
@@ -536,10 +643,12 @@ export function CodingAgentBody({
   // "Use <agent>" is coral unless another open panel in the tab holds the view's primary (FR-R5-2).
   const primaryVariant = useViewPrimaryVariant();
   switch (agent.auth.state) {
-    // 1. Nothing installed. The install command is SHOWN, never run: installing
-    //    another vendor's toolchain is the user's decision, and Anthropic's
-    //    installer is a piped shell script. There is deliberately no
-    //    "Install for me" button anywhere here.
+    // 1. Nothing installed. The install command is shown, and it runs only after
+    //    the person's click on Install, which runs main's own entry for the CLI:
+    //    the same command the row shows, on this computer (models page design
+    //    PR 5). Installing another vendor's toolchain stays the person's
+    //    decision, so nothing installs it unasked, and a chat asks through a
+    //    card that shows the command the same way.
     case 'not_installed':
       return (
         <div className="space-y-2">
@@ -551,9 +660,10 @@ export function CodingAgentBody({
           </Instruction>
           <CommandBlock command={agent.installHint} />
           <Actions>
+            <InstallButton agent={agent} controls={controls} />
             <RecheckButton agent={agent} controls={controls} />
-            {/* A shell the user types the install line into is still the user
-                installing it. What is prohibited is Biorouter running it. */}
+            {/* A shell the person types the install line into is still the
+                person installing it. */}
             <TerminalOption agent={agent} controls={controls} />
           </Actions>
           <EmbeddedTerminal agent={agent} controls={controls} />

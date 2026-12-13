@@ -441,7 +441,14 @@ const azure = {
     known_models: [],
     model_doc_link: '',
     config_keys: [
-      { name: 'AZURE_OPENAI_ENDPOINT', required: true, secret: false, default: null },
+      {
+        name: 'AZURE_OPENAI_ENDPOINT',
+        required: true,
+        secret: false,
+        default: null,
+        // Served by the daemon's setup fields (`setup_fields.rs`), never a renderer table.
+        placeholder: 'https://<your-resource>.openai.azure.com',
+      },
       { name: 'AZURE_OPENAI_DEPLOYMENT_NAME', required: true, secret: false, default: null },
       {
         name: 'AZURE_OPENAI_API_VERSION',
@@ -496,7 +503,13 @@ describe('DefaultProviderSetupForm — provider-appropriate copy', () => {
       known_models: [],
       model_doc_link: '',
       config_keys: [
-        { name: 'LLAMACPP_EXTERNAL_HOST', required: false, secret: false, default: null },
+        {
+          name: 'LLAMACPP_EXTERNAL_HOST',
+          required: false,
+          secret: false,
+          default: null,
+          placeholder: 'http://127.0.0.1:8080',
+        },
       ],
     },
   } as unknown as ProviderDetails;
@@ -969,5 +982,52 @@ describe('CustomProviderForm when the save is refused', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled());
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+/**
+ * Decision P-7: a required key with a default sits under Advanced, prefilled, as the daemon places
+ * it, so the first setup asks for the key only, as a second account does.
+ */
+describe('DefaultProviderSetupForm: the daemon places every field', () => {
+  const openai = {
+    name: 'openai',
+    is_configured: false,
+    provider_type: 'Preferred',
+    metadata: {
+      name: 'openai',
+      display_name: 'OpenAI',
+      description: '',
+      default_model: '',
+      known_models: [],
+      model_doc_link: '',
+      config_keys: [
+        { name: 'OPENAI_API_KEY', required: true, secret: true, default: null, place: 'main' },
+        {
+          name: 'OPENAI_HOST',
+          required: true,
+          secret: false,
+          default: 'https://api.openai.com',
+          place: 'advanced',
+        },
+        {
+          name: 'OPENAI_BASE_PATH',
+          required: true,
+          secret: false,
+          default: 'v1/chat/completions',
+          place: 'advanced',
+        },
+      ],
+    },
+  } as unknown as ProviderDetails;
+
+  it('asks for the key above the fold and keeps the prefilled host behind Advanced', async () => {
+    render(<Harness provider={openai} />);
+    expect(await screen.findByLabelText(/API key/i, { selector: 'input' })).toBeTruthy();
+    expect(screen.queryByDisplayValue('https://api.openai.com')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: providerSetupCopy.advanced }));
+    expect(screen.getByDisplayValue('https://api.openai.com')).toBeTruthy();
+    expect(screen.getByDisplayValue('v1/chat/completions')).toBeTruthy();
   });
 });

@@ -113,3 +113,25 @@ describe('removing a built-in provider', () => {
     expect(screen.queryByTestId('provider-still-set-from-environment')).toBeNull();
   });
 });
+
+/**
+ * PA-14: the provider's own dialog offered "Add profile" while the row's menu and the dialog it
+ * opens say "Add another account". It now names the action as the add dialog is titled.
+ */
+describe('adding another account from a provider dialog', () => {
+  it('says Add another Anthropic account, never Add profile', async () => {
+    environmentHolds(['ANTHROPIC_API_KEY']);
+    const onAddProfile = vi.fn();
+    render(
+      <ProviderConfigurationModal
+        provider={anthropic(true)}
+        onClose={mocks.onClose}
+        onAddProfile={onAddProfile}
+      />
+    );
+    const add = await screen.findByRole('button', { name: 'Add another Anthropic account' });
+    expect(screen.queryByText(/Add profile/)).toBeNull();
+    fireEvent.click(add);
+    expect(onAddProfile).toHaveBeenCalledTimes(1);
+  });
+});

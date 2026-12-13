@@ -2958,6 +2958,10 @@ struct NoAuth;
 
 #[async_trait]
 impl super::api_client::AuthProvider for NoAuth {
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        Some(super::api_client::SessionAccount::no_auth())
+    }
+
     async fn get_auth_header(&self) -> Result<(String, String)> {
         Ok(("X-No-Auth".to_string(), "true".to_string()))
     }
@@ -3054,6 +3058,10 @@ impl Provider for OllamaProvider {
             }),
             None => server,
         }
+    }
+
+    fn session_account(&self) -> Option<super::api_client::SessionAccount<'_>> {
+        self.api_client.session_account()
     }
 
     /// The consent binding: the server endpoint, plus where the model runs

@@ -1,6 +1,6 @@
 /**
  * Free-text search over the INSTALLED skill catalog — the matcher behind
- * Settings → Skills and the composer's skill picker.
+ * the Skills page and the composer's skill picker.
  *
  * It is not a matcher. The rules all live in `baam/search.ts`, the port of
  * `crates/biorouter/src/catalog_search.rs`, and this file says only what text of

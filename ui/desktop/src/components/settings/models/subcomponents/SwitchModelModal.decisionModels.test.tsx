@@ -39,6 +39,9 @@ function installStatus(installed: boolean): { data: DecisionInstallStatus; missi
           note: 'small and fast',
           isDefault: true,
           installed,
+          runtime: 'ollama',
+          suitability: null,
+          readsImages: false,
         },
       ],
       ollama: {
@@ -230,6 +233,53 @@ describe('decision models in the model picker', () => {
     expect(await screen.findByText('tev1:0.8b is installed.')).toBeInTheDocument();
     // The list is read again, with the model just installed in it.
     await waitFor(() => expect(mocks.getProviderModels.mock.calls.length).toBeGreaterThan(calls));
+  });
+
+  /** The Clef models on the bundled Llama Server: listed with the decision models, and installable. */
+  it('lists Llama Server decision models under "Decision models" and offers their download', async () => {
+    mocks.getProviders.mockResolvedValue([
+      ROWS[0],
+      provider('llamacpp_decision', 'Llama Server decision models', 'private'),
+    ]);
+    mocks.getProviderModels.mockImplementation(async (name: string) =>
+      name === 'llamacpp_decision' ? [] : ['gpt-5.5-2026-04-24']
+    );
+    const status = installStatus(true).data;
+    mocks.install.mockResolvedValue({
+      data: {
+        ...status,
+        offers: [
+          ...status.offers,
+          {
+            model: 'clef-flash-9b',
+            displayName: 'Clef-Flash 9B',
+            approxSize: '7.4 GB',
+            note: 'reads images',
+            isDefault: false,
+            installed: false,
+            runtime: 'llama_server',
+            suitability: { status: 'suitable', message: 'Fits this computer.' },
+            readsImages: true,
+          },
+        ],
+      },
+      missing: false,
+    });
+    render(<SwitchModelModal sessionId="s1" onClose={vi.fn()} setView={vi.fn()} />);
+    await openProviderMenu();
+    const heading = await screen.findByText(switchModelCopy.decisionGroup);
+    const option = within(heading.parentElement!).getByRole('option', {
+      name: /Llama Server decision models/,
+    });
+    expect(within(option).getByTestId('decision-provider-lock')).toBeInTheDocument();
+    fireEvent.click(option);
+    const panel = await screen.findByTestId('decision-model-install');
+    expect(
+      within(panel).getByRole('button', { name: 'Download Clef-Flash 9B' })
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId('switch-model-decision-place')).toHaveTextContent(
+      'Runs on this computer.'
+    );
   });
 
   it('says nothing about installing when the decision model is there, or for Baseten', async () => {

@@ -80,6 +80,8 @@ With each request the model also gets a block of automatic context: the time, th
 
 Now each block stays where it was first sent, and a new block is added at the end of a request only when what it says changed, holding only the parts that changed, under a first line saying the rest still holds. So when a request only adds messages, the previous request is a byte-identical prefix of it, and a change still reaches the model at the end of the request it happened in. The blocks' places and exact text are stored with the chat (`moim_anchors.v1` in its extension data), so a restarted app sends the same bytes.
 
+A new block goes after the person's own words, never ahead of them. It is anchored after the last message of the request it is first sent with: the person's message on a turn's first request, a steer that arrived mid-turn, or the newest tool result. It never separates a tool call from its result, which always comes before it. Until 2026-12-08 a new block was anchored after the model's last reply and its tool results, which is ahead of anything the person wrote after that reply. The block and the person's message are both user turns, so they were merged into one, block first, and Chat Completions sends such a turn as one string. Baseten's `openai/gpt-oss-120b` read a first turn built that way as empty ("How can I help you today?"): in a direct probe it engaged with the request 0 to 3 times in 6 with the block first, and 6 times in 6 with the person's words first. A block a chat already stored keeps its place, including one anchored before the chat's first message, so that chat's cached prefix is unchanged.
+
 How often each part is sent again:
 
 | Part | Sent again |
@@ -89,9 +91,9 @@ How often each part is sent again:
 | The workspace map | Only on the time's 15-minute schedule, because it changes whenever the agent writes a file. |
 | The planning gate's "write the checklist first" | Never kept: it rides at the very end of each request it is raised on, and the next request carries no trace of it. |
 
-Old blocks are dropped once a later block has restated everything they said: at the next elision batch, which changes the request there anyway, or once they add up to 20,000 tokens. A compaction, an edit or a rewind that removes a block's place in the history starts over with one full block. `BIOROUTER_MOIM_ANCHORED=false` restores the old block at the end of every request.
+Old blocks are dropped once a later block has restated everything they said: at the next elision batch, which changes the request there anyway, or once they add up to 20,000 tokens. A compaction, an edit or a rewind that removes a block's place in the history starts over with one full block. `BIOROUTER_MOIM_ANCHORED=false` restores the old single block, rebuilt for every request and sent at its end, after the person's words.
 
-A test builds several turns of requests (tool calls, checklist changes, time passing, a restart, an elision batch and a compaction) and checks, in the Responses, Anthropic and Chat Completions wire formats, that each request is the previous one plus its new tail except at the batch and the compaction.
+A test builds several turns of requests (tool calls, checklist changes, time passing, a restart, an elision batch and a compaction) and checks, in the Responses, Anthropic and Chat Completions wire formats, that each request is the previous one plus its new tail except at the batch and the compaction. Others in `agents/moim.rs` send a first turn, a later turn, a steer and a tool round through the same formatters and require the person's words before the block, and keep the blocks an earlier build stored where they were.
 
 ## Settings
 

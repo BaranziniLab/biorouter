@@ -21,6 +21,7 @@ vi.mock('../../ConfigContext', () => ({
 }));
 
 import AppSettingsSection from './AppSettingsSection';
+import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
 
 beforeEach(() => {
   Object.assign(window, {
@@ -228,8 +229,13 @@ describe('a later visit to the App tab', () => {
   it('starts from a change the person made, not the answer before it', async () => {
     await firstVisit();
     const first = render(<AppSettingsSection />);
+    // The window reports its settings to the daemon at once (agent-settings S4).
+    const changed = vi.fn();
+    window.addEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
     fireEvent.click(await screen.findByRole('switch', { name: generalCopy.preventSleep }));
     await waitFor(() => expect(window.electron.setWakelock).toHaveBeenCalledWith(true));
+    await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+    window.removeEventListener(WINDOW_SETTING_CHANGED_EVENT, changed);
     first.unmount();
 
     hangIpc();

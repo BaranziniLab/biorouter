@@ -310,18 +310,59 @@ export async function refreshDictionary(): Promise<void> {
 /** Settings-only reads issued; a read that lands after a newer one started is dropped. */
 let settingsGeneration = 0;
 
+/** One settings-only read: the generations it was issued under, and its answer. */
+interface SettingsRead {
+  issued: number;
+  listing: number;
+  read: Promise<Outcome<DictionarySettings>>;
+}
+
+/**
+ * The first settings read, while the store holds no settings yet. The Models page asks for the
+ * settings from two places as it mounts (the Speech models rows and the first install's choice),
+ * and React's development double effect doubles each, so four requests went out for one answer.
+ * Only a read with no settings known is shared, and only while nothing has overtaken it: a later
+ * read follows a write or a focus and must overtake one sent before it.
+ */
+let firstSettingsRead: SettingsRead | null = null;
+
+function readSettings(): SettingsRead {
+  const pending = firstSettingsRead;
+  if (
+    snapshot.settings === null &&
+    pending &&
+    pending.issued === settingsGeneration &&
+    pending.listing === generation
+  ) {
+    return pending;
+  }
+  const issued: SettingsRead = {
+    issued: ++settingsGeneration,
+    listing: generation,
+    read: (async () =>
+      settle<DictionarySettings>(
+        getDictionarySettings({ headers: await userActionHeaders() }) as Promise<RawResult>
+      ))(),
+  };
+  if (snapshot.settings === null) {
+    firstSettingsRead = issued;
+    const settled = () => {
+      if (firstSettingsRead === issued) firstSettingsRead = null;
+    };
+    void issued.read.then(settled, settled);
+  }
+  return issued;
+}
+
 /**
  * Read the settings answer alone, for a surface that shows a setting but not the rows (the
  * Speech models section in Settings). It publishes into the same snapshot the page reads, so the
  * two views show one value. Dropped when a newer settings read, or a full read, started after it.
  */
 export async function refreshDictionarySettings(): Promise<void> {
-  const issued = ++settingsGeneration;
-  const listingAtIssue = generation;
-  const read = await settle<DictionarySettings>(
-    getDictionarySettings({ headers: await userActionHeaders() }) as Promise<RawResult>
-  );
-  if (issued !== settingsGeneration || listingAtIssue !== generation || !read.ok) return;
+  const { issued, listing, read: answer } = readSettings();
+  const read = await answer;
+  if (issued !== settingsGeneration || listing !== generation || !read.ok) return;
   if (JSON.stringify(read.data) === JSON.stringify(snapshot.settings)) return;
   publish({ settings: read.data });
 }
@@ -329,9 +370,7 @@ export async function refreshDictionarySettings(): Promise<void> {
 /** The settings answer, read once when nothing has read it yet (the context menu's door). */
 export async function loadDictionarySettings(): Promise<DictionarySettings | null> {
   if (snapshot.settings) return snapshot.settings;
-  const settings = await settle<DictionarySettings>(
-    getDictionarySettings({ headers: await userActionHeaders() }) as Promise<RawResult>
-  );
+  const settings = await readSettings().read;
   if (settings.ok) publish({ settings: settings.data });
   return settings.ok ? settings.data : null;
 }
@@ -725,6 +764,7 @@ export function resetDictionaryStoreForTests(): void {
   pageCache = new Map();
   generation += 1;
   settingsGeneration += 1;
+  firstSettingsRead = null;
   rereading = Promise.resolve();
   waiting = 0;
   waitingAgentRows = 0;

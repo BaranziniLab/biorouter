@@ -1,4 +1,8 @@
 import { applicationUserDataDirectory } from './applicationDataProfile';
+// Second, right after the user data folder is chosen and before any module registers an IPC
+// handler: record which channels run, so a main-thread stall can say what was running
+// (utils/ipcActivity.ts). utils/workflowHash.ts registers its handlers at import time.
+import './utils/ipcActivityInstall';
 import { developmentProfileRoot } from './developmentProfile';
 import {
   createCrewDaemonTerminal,
@@ -157,7 +161,12 @@ import {
 import { createCachingCdnFetcher, inlineArtifactCdnAssets } from './utils/artifactCdnAssets';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
-import { isFilePathAllowedForPreview, previewFileRoots } from './utils/pathContainment';
+import {
+  createPreviewAllowlist,
+  isFilePathAllowedForPreview,
+  previewFileRoots,
+} from './utils/pathContainment';
+import { mapWithConcurrency } from './utils/mapWithConcurrency';
 import { writeFileWithinRoots } from './utils/writeFileWithinRoots';
 import { NativeSaveFileGrants } from './utils/nativeSaveFileGrants';
 import { attachedDaemonKey } from './utils/attachedDaemonKey';
@@ -225,6 +234,7 @@ import { readLaptopDictationPolicy } from './utils/managedDictationPolicy';
 import { effectiveBackendUrl, remoteHttpBackendUrl } from './utils/remoteDictationHttp';
 import { dictationMessage } from './components/dictation/copy';
 import { parseThemeAppearance, resolveAppearance } from './utils/themeAppearance';
+import { SettingChangeLedger } from './settings/mainSettingChanges';
 import type { ThemeAppearance, ThemeAppearanceView } from './utils/themeAppearance';
 import {
   ARTIFACT_WRAPPER_CSP,
@@ -389,13 +399,15 @@ import { fetchRegistryWithLastGood } from './utils/registryCache';
 import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
+import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
 import {
   diagnosticsArchiveBytes,
   diagnosticsArchiveFilename,
   type DiagnosticsArchivePayload,
 } from './utils/diagnosticsExport';
 import { Client, createClient, createConfig, formDataBodySerializer } from './api/client';
-import installExtension, { REACT_DEVELOPER_TOOLS } from 'electron-devtools-installer';
+import * as devtoolsInstaller from 'electron-devtools-installer';
+import { installReactDevTools } from './utils/reactDevTools';
 import {
   adoptBiorouterVersion,
   biorouterVersion,
@@ -525,6 +537,22 @@ export function isAllowedFilePath(resolvedPath: string, sessionWorkingDir?: stri
   // first, in every mode, before any `realpath` or `lstat` could connect to the
   // host it names (`reachesUnchosenNetworkHost`; OP-P0-09 review).
   return isFilePathAllowedForPreview(resolvedPath, allowedFileRoots(sessionWorkingDir), {
+    fullyAutomatic: isFullyAutomaticMode(),
+  });
+}
+
+/**
+ * {@link isAllowedFilePath} for a batch of paths from one window: the same
+ * roots, the same mode and the same rules, answered without blocking the main
+ * thread (`createPreviewAllowlist`). `check-file-paths` asks about up to 512
+ * paths at once, on every transcript mount and again every 2 s for each path
+ * still missing; answered one `isAllowedFilePath` at a time, that was about 11
+ * `fs.realpathSync` walks a path before the handler's first await.
+ */
+function previewAllowlistForBatch(
+  sessionWorkingDir?: string
+): (resolvedPath: string) => Promise<boolean> {
+  return createPreviewAllowlist(allowedFileRoots(sessionWorkingDir), {
     fullyAutomatic: isFullyAutomaticMode(),
   });
 }
@@ -2207,12 +2235,9 @@ const createChat = async (
   }
 
   if (!app.isPackaged) {
-    installExtension(REACT_DEVELOPER_TOOLS, {
-      loadExtensionOptions: { allowFileAccess: true },
-      session: mainWindow.webContents.session,
-    })
-      .then(() => log.info('added react dev tools'))
-      .catch((err) => log.info('failed to install react dev tools:', err));
+    // Resolved from whatever shape the bundler gives the CommonJS module, and never able to
+    // throw: a failed dev tools install is one log line, not a window that never opens.
+    void installReactDevTools(devtoolsInstaller, mainWindow.webContents.session, log);
   }
 
   const biorouterdClient = createClient(
@@ -3690,8 +3715,26 @@ ipcMain.handle('get-biorouterd-host-port', async (event) => {
   return client.getConfig().baseUrl || null;
 });
 
+/**
+ * Main's one-write-per-change rule for a chat's change to a main-owned setting
+ * (`settings/mainSettingChanges.ts`): every window applies it with the change id and main carries
+ * it out once, recording it only after the write succeeded.
+ */
+const settingChanges = new SettingChangeLedger();
+
 // Handle menu bar icon visibility
-ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean) => {
+ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-menu-bar-icon',
+    changeId,
+    show,
+    () => setMenuBarIconNow(show),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setMenuBarIconNow(show: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.showMenuBarIcon = show;
@@ -3707,7 +3750,7 @@ ipcMain.handle('set-menu-bar-icon', async (_event, show: boolean) => {
     console.error('Error setting menu bar icon:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-menu-bar-icon-state', () => {
   try {
@@ -3720,7 +3763,18 @@ ipcMain.handle('get-menu-bar-icon-state', () => {
 });
 
 // Handle dock icon visibility (macOS only)
-ipcMain.handle('set-dock-icon', async (_event, show: boolean) => {
+ipcMain.handle('set-dock-icon', async (_event, show: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-dock-icon',
+    changeId,
+    show,
+    () => setDockIconNow(show),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setDockIconNow(show: boolean): boolean {
   try {
     if (process.platform !== 'darwin') return false;
 
@@ -3744,7 +3798,7 @@ ipcMain.handle('set-dock-icon', async (_event, show: boolean) => {
     console.error('Error setting dock icon:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-dock-icon-state', () => {
   try {
@@ -5042,8 +5096,19 @@ ipcMain.handle('dictation:anywhere:get', async (event) => {
   return anywhereSnapshot();
 });
 
-ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown) => {
+ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
+  return await settingChanges.once(
+    'dictation:anywhere:set',
+    changeId,
+    raw,
+    () => setAnywhereSettingsNow(raw),
+    (view) => view.enabled === parseAnywhereSettings(raw).enabled,
+    () => anywhereSnapshot()
+  );
+});
+
+async function setAnywhereSettingsNow(raw: unknown) {
   const requestRevision = ++anywhereSettingsRevision;
   const next = parseAnywhereSettings(raw);
   if (!next.enabled) {
@@ -5133,7 +5198,7 @@ ipcMain.handle('dictation:anywhere:set', async (event, raw: unknown) => {
   const answer = await pending;
   syncDictationHelpers();
   return answer;
-});
+}
 
 // ── The fn key shortcut and the dictation indicator (macOS) ───────────────────
 // Hold fn to talk, double-tap fn for hands-free (`utils/fnGesture.ts`), read by the
@@ -5609,8 +5674,20 @@ ipcMain.handle('dictation:fn:get', (event) => {
   return fnKeyView();
 });
 
-ipcMain.handle('dictation:fn:set', async (event, raw: unknown) => {
+ipcMain.handle('dictation:fn:set', async (event, raw: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
+  const wanted = JSON.stringify(parseFnKeySettings(raw, process.platform));
+  return await settingChanges.once(
+    'dictation:fn:set',
+    changeId,
+    raw,
+    () => setFnKeySettingsNow(raw),
+    (view) => JSON.stringify(view.settings) === wanted,
+    () => fnKeyView()
+  );
+});
+
+async function setFnKeySettingsNow(raw: unknown): Promise<FnKeyView> {
   const next = parseFnKeySettings(raw, process.platform);
   const apply = async () => {
     const previous = fnKeySettings;
@@ -5633,7 +5710,7 @@ ipcMain.handle('dictation:fn:set', async (event, raw: unknown) => {
   const pending = fnSettingsQueue.then(apply);
   fnSettingsQueue = pending.catch(() => undefined);
   return await pending;
-});
+}
 
 ipcMain.handle('dictation:fn:open-settings', async (event, pane: unknown) => {
   if (!isDictationSender(event)) return false;
@@ -5759,9 +5836,23 @@ ipcMain.handle('dictation:insert:get', async (event) => {
   return await insertView();
 });
 
-ipcMain.handle('dictation:insert:set', async (event, enabled: unknown) => {
+ipcMain.handle('dictation:insert:set', async (event, enabled: unknown, changeId?: unknown) => {
   if (!isDictationSender(event)) return null;
   if (typeof enabled !== 'boolean') return await insertView();
+  const wanted = parseInsertSettings({ enabled }, process.platform).enabled;
+  return await settingChanges.once(
+    'dictation:insert:set',
+    changeId,
+    enabled,
+    () => setInsertSettingsNow(enabled),
+    (view) => view.enabled === wanted,
+    () => insertView()
+  );
+});
+
+async function setInsertSettingsNow(
+  enabled: boolean
+): Promise<{ supported: boolean; enabled: boolean; allowed: boolean }> {
   const next = parseInsertSettings({ enabled }, process.platform);
   const apply = async () => {
     const previous = insertSettings;
@@ -5779,7 +5870,7 @@ ipcMain.handle('dictation:insert:set', async (event, enabled: unknown) => {
   const pending = insertSettingsQueue.then(apply);
   insertSettingsQueue = pending.catch(() => undefined);
   return await pending;
-});
+}
 
 ipcMain.handle('dictation:insert:open-settings', async (event) => {
   if (!isDictationSender(event)) return;
@@ -6089,7 +6180,18 @@ ipcMain.handle('open-notifications-settings', async () => {
 });
 
 // Handle wakelock setting
-ipcMain.handle('set-wakelock', async (_event, enable: boolean) => {
+ipcMain.handle('set-wakelock', async (_event, enable: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-wakelock',
+    changeId,
+    enable,
+    () => setWakelockNow(enable),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setWakelockNow(enable: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.enableWakelock = enable;
@@ -6118,7 +6220,7 @@ ipcMain.handle('set-wakelock', async (_event, enable: boolean) => {
     console.error('Error setting wakelock:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-wakelock-state', () => {
   try {
@@ -6130,7 +6232,18 @@ ipcMain.handle('get-wakelock-state', () => {
   }
 });
 
-ipcMain.handle('set-spellcheck', async (_event, enable: boolean) => {
+ipcMain.handle('set-spellcheck', async (_event, enable: boolean, changeId?: unknown) =>
+  settingChanges.once(
+    'set-spellcheck',
+    changeId,
+    enable,
+    () => setSpellcheckNow(enable),
+    (ok) => ok === true,
+    () => true
+  )
+);
+
+function setSpellcheckNow(enable: boolean): boolean {
   try {
     const settings = loadSettings();
     settings.spellcheckEnabled = enable;
@@ -6140,7 +6253,7 @@ ipcMain.handle('set-spellcheck', async (_event, enable: boolean) => {
     console.error('Error setting spellcheck:', error);
     return false;
   }
-});
+}
 
 ipcMain.handle('get-spellcheck-state', () => {
   try {
@@ -7296,6 +7409,8 @@ function resolveCheckedFilePath(rawPath: unknown, rawWorkingDir: unknown): strin
 
 /** A message can name a lot of paths; it cannot name an unbounded number. */
 const MAX_FILE_PATH_CHECKS = 512;
+/** Paths of one batch checked at a time, so the batch never floods the fs thread pool. */
+const FILE_PATH_CHECK_CONCURRENCY = 16;
 const FILE_PATH_CHECK_MISS = { exists: false, isDirectory: false };
 
 /**
@@ -7311,13 +7426,18 @@ const FILE_PATH_CHECK_MISS = { exists: false, isDirectory: false };
  */
 ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
   if (!Array.isArray(requests)) return [];
-  const sessionWorkingDir = workingDirForSender(event);
-  return Promise.all(
-    requests.slice(0, MAX_FILE_PATH_CHECKS).map(async (request) => {
+  // The allowlist for this batch, without blocking the main thread: the same
+  // decision `isAllowedFilePath` makes, with every realpath in the fs thread
+  // pool and the roots canonicalized once for the batch, not once a path.
+  const isAllowed = previewAllowlistForBatch(workingDirForSender(event));
+  return mapWithConcurrency(
+    requests.slice(0, MAX_FILE_PATH_CHECKS),
+    FILE_PATH_CHECK_CONCURRENCY,
+    async (request) => {
       const entry = (request ?? {}) as { path?: unknown; workingDir?: unknown };
       const resolvedPath = resolveCheckedFilePath(entry.path, entry.workingDir);
       if (!resolvedPath) return FILE_PATH_CHECK_MISS;
-      if (!isAllowedFilePath(resolvedPath, sessionWorkingDir)) return FILE_PATH_CHECK_MISS;
+      if (!(await isAllowed(resolvedPath))) return FILE_PATH_CHECK_MISS;
       try {
         const stats = await fs.lstat(resolvedPath);
         if (stats.isSymbolicLink()) return FILE_PATH_CHECK_MISS;
@@ -7325,7 +7445,7 @@ ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
       } catch {
         return FILE_PATH_CHECK_MISS;
       }
-    })
+    }
   );
 });
 
@@ -8147,6 +8267,136 @@ function disposeTerminalSession(sessionId: string) {
   return terminalSessions.release(sessionId);
 }
 
+/** What a terminal pane runs: the program, its argv under node-pty and piped, where, how big. */
+type TerminalPaneProgram = {
+  file: string;
+  ptyArgs: string[];
+  processArgs: string[];
+  cwd: string;
+  env: Record<string, string | undefined>;
+  cols: number;
+  rows: number;
+};
+
+/**
+ * Start a terminal pane's program and register it as `sessionId` for `owner`. This is the one
+ * place a pane's process starts: `terminal:create` runs the person's shell through it, and
+ * `terminal:sign-in` a Claude Code or Codex account's sign-in argv. node-pty when it loaded, else
+ * a piped child. `scripts/console-window-census.test.mjs` pins node-pty to this one call. Throws
+ * what the spawn throws, for the caller to answer.
+ */
+function startTerminalPane(
+  owner: Electron.WebContents,
+  sessionId: string,
+  pty: NodePtyModule | null,
+  program: TerminalPaneProgram
+): TerminalBackend {
+  const { cols, rows, cwd } = program;
+  let didExit = false;
+
+  const registerSession = (session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>) => {
+    const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
+    owner.once('destroyed', handleOwnerDestroyed);
+    terminalSessions.add(sessionId, {
+      ...session,
+      removeOwnerDestroyedListener: () => {
+        owner.removeListener('destroyed', handleOwnerDestroyed);
+      },
+    });
+  };
+  const sendData = (data: string) => {
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:data', { sessionId, data });
+    }
+  };
+  const sendExit = (exitCode: number | null, signal?: string | number | null) => {
+    if (didExit) return;
+    didExit = true;
+    const session = terminalSessions.forget(sessionId);
+    session?.removeOwnerDestroyedListener();
+    if (!owner.isDestroyed()) {
+      owner.send('terminal:exit', {
+        sessionId,
+        exitCode,
+        signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
+      });
+    }
+  };
+
+  if (pty) {
+    const ptyProcess = pty.spawn(program.file, program.ptyArgs, {
+      cols,
+      cwd,
+      env: program.env,
+      name: 'xterm-256color',
+      rows,
+    });
+    const dataDisposer = ptyProcess.onData(sendData);
+    const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
+      dataDisposer.dispose();
+      exitDisposer.dispose();
+      sendExit(exitCode, signal);
+    });
+    registerSession({
+      backend: 'pty',
+      cwd,
+      ownerId: owner.id,
+      write: (data) => ptyProcess.write(data),
+      resize: (nextCols, nextRows) => {
+        ptyProcess.resize(
+          terminalSize(nextCols, cols, 24, 500),
+          terminalSize(nextRows, rows, 8, 200)
+        );
+      },
+      dispose: () => {
+        didExit = true;
+        dataDisposer.dispose();
+        exitDisposer.dispose();
+        ptyProcess.kill();
+      },
+    });
+    return 'pty';
+  }
+
+  const child = spawn(program.file, program.processArgs, {
+    cwd,
+    env: program.env,
+    stdio: 'pipe',
+    windowsHide: true,
+  });
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  const handleStdout = (data: string) => sendData(data);
+  const handleStderr = (data: string) => sendData(data);
+  const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
+  const handleError = (error: Error) => {
+    sendData(`\r\n${error.message}\r\n`);
+    sendExit(1, null);
+  };
+  child.stdout.on('data', handleStdout);
+  child.stderr.on('data', handleStderr);
+  child.on('close', handleClose);
+  child.on('error', handleError);
+  registerSession({
+    backend: 'process',
+    cwd,
+    ownerId: owner.id,
+    write: (data) => {
+      child.stdin.write(data);
+    },
+    resize: () => {},
+    dispose: () => {
+      didExit = true;
+      child.stdout.removeListener('data', handleStdout);
+      child.stderr.removeListener('data', handleStderr);
+      child.removeListener('close', handleClose);
+      child.removeListener('error', handleError);
+      child.kill();
+    },
+  });
+  return 'process';
+}
+
 // D-DROP: a file dropped or pasted into Crew is shared after ONE confirmation in a
 // native dialog. The rules (what is refused, what the dialog says, the re-checks)
 // live in `utils/crewSharePath.ts`; this is only the Electron and daemon wiring.
@@ -8482,7 +8732,6 @@ function registerCliInstallHandlers() {
     const { shellPath, ptyArgs, processArgs } = terminalShell();
     const sessionId = crypto.randomUUID();
     const owner = event.sender;
-    let didExit = false;
 
     // Loaded BEFORE the teardown registration, not inside the try below, so the
     // span from "this window's shells can be released" to "this session is in
@@ -8497,115 +8746,21 @@ function registerCliInstallHandlers() {
     // webContents, idempotently, so it survives the renderer being replaced.
     registerTerminalOwnerTeardown(owner);
 
-    const registerSession = (
-      session: Omit<TerminalSession, 'removeOwnerDestroyedListener'>
-    ): void => {
-      const handleOwnerDestroyed = () => disposeTerminalSession(sessionId);
-      owner.once('destroyed', handleOwnerDestroyed);
-      terminalSessions.add(sessionId, {
-        ...session,
-        removeOwnerDestroyedListener: () => {
-          owner.removeListener('destroyed', handleOwnerDestroyed);
-        },
-      });
-    };
-
-    const sendData = (data: string) => {
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:data', { sessionId, data });
-      }
-    };
-    const sendExit = (exitCode: number | null, signal?: string | number | null) => {
-      if (didExit) return;
-      didExit = true;
-      const session = terminalSessions.forget(sessionId);
-      session?.removeOwnerDestroyedListener();
-      if (!owner.isDestroyed()) {
-        owner.send('terminal:exit', {
-          sessionId,
-          exitCode,
-          signal: signal === null || typeof signal === 'undefined' ? null : String(signal),
-        });
-      }
-    };
-
     try {
       const sessionLimit = maxTerminalSessionsPerOwner();
       if (terminalSessions.countForOwner(owner.id) >= sessionLimit) {
         return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
       }
-      if (pty) {
-        const ptyProcess = pty.spawn(shellPath, ptyArgs, {
-          cols,
-          cwd,
-          env: terminalEnv(),
-          name: 'xterm-256color',
-          rows,
-        });
-        const dataDisposer = ptyProcess.onData(sendData);
-        const exitDisposer = ptyProcess.onExit(({ exitCode, signal }) => {
-          dataDisposer.dispose();
-          exitDisposer.dispose();
-          sendExit(exitCode, signal);
-        });
-        registerSession({
-          backend: 'pty',
-          cwd,
-          ownerId: owner.id,
-          write: (data) => ptyProcess.write(data),
-          resize: (nextCols, nextRows) => {
-            ptyProcess.resize(
-              terminalSize(nextCols, cols, 24, 500),
-              terminalSize(nextRows, rows, 8, 200)
-            );
-          },
-          dispose: () => {
-            didExit = true;
-            dataDisposer.dispose();
-            exitDisposer.dispose();
-            ptyProcess.kill();
-          },
-        });
-        return { success: true, sessionId, cwd, backend: 'pty' as const };
-      }
-
-      const child = spawn(shellPath, processArgs, {
+      const backend = startTerminalPane(owner, sessionId, pty, {
+        file: shellPath,
+        ptyArgs,
+        processArgs,
         cwd,
         env: terminalEnv(),
-        stdio: 'pipe',
-        windowsHide: true,
+        cols,
+        rows,
       });
-      child.stdout.setEncoding('utf8');
-      child.stderr.setEncoding('utf8');
-      const handleStdout = (data: string) => sendData(data);
-      const handleStderr = (data: string) => sendData(data);
-      const handleClose = (code: number | null, signal: string | null) => sendExit(code, signal);
-      const handleError = (error: Error) => {
-        sendData(`\r\n${error.message}\r\n`);
-        sendExit(1, null);
-      };
-      child.stdout.on('data', handleStdout);
-      child.stderr.on('data', handleStderr);
-      child.on('close', handleClose);
-      child.on('error', handleError);
-      registerSession({
-        backend: 'process',
-        cwd,
-        ownerId: owner.id,
-        write: (data) => {
-          child.stdin.write(data);
-        },
-        resize: () => {},
-        dispose: () => {
-          didExit = true;
-          child.stdout.removeListener('data', handleStdout);
-          child.stderr.removeListener('data', handleStderr);
-          child.removeListener('close', handleClose);
-          child.removeListener('error', handleError);
-          child.kill();
-        },
-      });
-      return { success: true, sessionId, cwd, backend: 'process' as const };
+      return { success: true, sessionId, cwd, backend };
     } catch (error) {
       return { success: false, error: (error as Error).message };
     }
@@ -8641,6 +8796,71 @@ function registerCliInstallHandlers() {
     disposeTerminalSession(sessionId);
     return { success: true };
   });
+
+  // Provider accounts: sign a Claude Code or Codex account in. The renderer sends the account id
+  // and nothing else. Main checks it against the selector rule, builds the argv from its own
+  // bundled `biorouter` (never one on PATH), and starts a pane whose program is that argv, with no
+  // shell, in the home folder. `utils/accountSignIn.ts` holds the rules.
+  const accountSignInLaunch = (account: unknown) => {
+    if (!isSignInAccount(account)) return null;
+    let cli: string;
+    try {
+      cli = getBiorouterCliBinaryPath(app);
+    } catch {
+      return null;
+    }
+    return signInLaunch(cli, account, {
+      home: os.homedir(),
+      terminalEnv: terminalEnv(),
+      pathRoot: process.env.BIOROUTER_PATH_ROOT,
+      platform: process.platform,
+    });
+  };
+
+  // The line the card shows before the click, and whether Sign in can work in this copy.
+  ipcMain.handle('terminal:sign-in-line', async (_event, account: unknown) => {
+    const launch = accountSignInLaunch(account);
+    return launch ? { available: true, line: launch.line } : { available: false };
+  });
+
+  ipcMain.handle(
+    'terminal:sign-in',
+    async (event, account: unknown, options?: { cols?: number; rows?: number }) => {
+      if (!isSignInAccount(account))
+        return { success: false, error: 'That is not a Claude Code or Codex account.' };
+      const launch = accountSignInLaunch(account);
+      if (!launch)
+        return {
+          success: false,
+          error: 'This copy of Biorouter has no command-line app to sign in with.',
+        };
+      const owner = event.sender;
+      const cols = terminalSize(options?.cols, 80, 24, 500);
+      const rows = terminalSize(options?.rows, 18, 8, 200);
+      const sessionId = crypto.randomUUID();
+      // Loaded before the teardown registration, as `terminal:create` does, so nothing awaits
+      // between "this window's panes can be released" and "this pane is registered".
+      const pty = await loadNodePty();
+      registerTerminalOwnerTeardown(owner);
+      const sessionLimit = maxTerminalSessionsPerOwner();
+      if (terminalSessions.countForOwner(owner.id) >= sessionLimit)
+        return { success: false, error: terminalSessionLimitMessage(sessionLimit) };
+      try {
+        const backend = startTerminalPane(owner, sessionId, pty, {
+          file: launch.file,
+          ptyArgs: launch.args,
+          processArgs: launch.args,
+          cwd: launch.cwd,
+          env: launch.env,
+          cols,
+          rows,
+        });
+        return { success: true, sessionId, cwd: launch.cwd, backend, line: launch.line };
+      } catch (error) {
+        return { success: false, error: (error as Error).message };
+      }
+    }
+  );
 
   // Launch the installed CLI in the user's terminal app. Assumes `biorouter`
   // is already on PATH (the renderer checks `cli:status` first and offers the
@@ -9475,6 +9695,10 @@ function installDefaultSessionOnlyHooks(): void {
 }
 
 async function appMain() {
+  // Watch for the class of bug #88 was (anything that blocks the main thread says so in the
+  // log instead of being visible only as "the app feels stuck"), from before the first window,
+  // so a stall while the app starts is seen too. Each line names the IPC channels that ran.
+  startMainThreadWatchdog();
   // The development auto-confirm for a dropped Crew file: an unpackaged app, a validated
   // development profile, ENABLE_PLAYWRIGHT, shared daemon mode, and its own explicit switch. It
   // fails closed (the native dialog stays on) and never throws, and says why when a set switch
@@ -9594,11 +9818,6 @@ async function appMain() {
   }
 
   void noticeHiddenLegacyFolder();
-
-  // Watch for the class of bug this whole area was fixed for (#88): anything
-  // that blocks the main thread now says so in the log instead of being visible
-  // only as "the app feels stuck".
-  startMainThreadWatchdog();
 
   // Background startup work — deliberately staggered.
   //

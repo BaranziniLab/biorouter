@@ -1,11 +1,12 @@
 //! The text the model reads: one line per setting, pages of 25, one setting in full.
 //!
-//! Every list uses one line per setting:
+//! Every list uses one line per setting, each field after the value named, so a tier word is
+//! never read as a value:
 //!
 //! ```text
-//! appearance.theme | Theme = system | light, dark, system | direct
-//! approvals.mode | Approval mode = auto | chat, approve, smart_approve, auto | looser (toward auto) needs approval; this chat and new chats
-//! elsewhere.default_model | Default model | use models__change set_default
+//! appearance.theme | Theme = system | values: light, dark, system | change: direct
+//! approvals.mode | Approval mode = auto | values: chat, approve, smart_approve, auto | change: looser (toward auto) needs approval; this chat and new chats
+//! elsewhere.default_model | Default model | change: use models__change set_default
 //! ```
 //!
 //! The budgets the tests hold: a page under 700 tokens, `describe {id}` under 260,
@@ -15,17 +16,85 @@
 use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
-use super::registry::{Area, Direction, Entry, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE};
-use super::search::{nearest_ids, SearchResult};
+use super::registry::{
+    Area, Class, Direction, Entry, LimitUnit, Registry, Rule, Store, Tier, ValueType, PAGE_SIZE,
+    UNLIMITED,
+};
+use super::search::{nearest_ids, SearchResult, CHAT_DEFAULTS, MODE_ONLY};
 
 /// How a value is read for rendering: the daemon passes its effective reader, tests pass a
 /// fixed table.
 pub type Reader<'r> = dyn Fn(&Entry) -> Effective + 'r;
 
+/// How one key of a keyed family is read for a line: its level, or `None` where it is unset or
+/// not read here.
+pub type KeyReader<'r> = dyn Fn(&Entry, &str) -> Option<String> + 'r;
+
+/// No key read: every key's line says `not set`.
+pub fn no_key_levels(_entry: &Entry, _key: &str) -> Option<String> {
+    None
+}
+
+/// The key a keyed family's line puts in its address when no key matched: the family is set
+/// one tool at a time, never as a whole (preview 7, strong E04).
+pub const ANY_TOOL: &str = "<tool>";
+
+/// Whether a tool (prefixed, `models__change`) is offered in the calling chat: a setting owned
+/// by another capability names its tool only where the chat has it, and the person's place
+/// otherwise, as its tier does (E17).
+pub type Offered<'r> = dyn Fn(&str) -> bool + Sync + 'r;
+
+/// Every tool offered: the text a pointer reads wherever its tool exists.
+pub fn every_tool(_tool: &str) -> bool {
+    true
+}
+
+/// The calling chat, as its answers are written for it: the tools it is offered, and whether it
+/// runs over ACP, which takes cosmetic changes and tightening only (decision O-8), so a line
+/// says what a change can do there (L6).
+#[derive(Clone, Copy)]
+pub struct Reach<'r> {
+    pub offered: &'r Offered<'r>,
+    pub acp: bool,
+}
+
+impl<'r> Reach<'r> {
+    /// A chat offered the tools `offered` says, not over ACP.
+    pub fn offered(offered: &'r Offered<'r>) -> Self {
+        Self {
+            offered,
+            acp: false,
+        }
+    }
+}
+
+/// Every tool offered, not over ACP.
+pub fn everywhere() -> Reach<'static> {
+    Reach::offered(&every_tool)
+}
+
+/// Why a value is not shown: the sentence for a source that carries none. A chat's own value
+/// that the window with the chat open holds reads the sentence a change gets where no window
+/// has the chat open (L2), so the model neither guesses it nor gives up on it.
+pub fn unread_text(entry: &Entry, source: Source) -> String {
+    match source {
+        Source::NoWindow => "no Biorouter window reported it in the last minute".into(),
+        Source::DesktopApp => super::policy::DESKTOP_APP_SETTING.into(),
+        Source::ChatWindow => format!(
+            "held by the window that has this chat open; if no window has it open, open this \
+             chat to change its {}",
+            entry.label.to_lowercase()
+        ),
+        _ => "not read in this process".into(),
+    }
+}
+
 /// A value as the model reads it, or `None` when this process cannot read it.
 pub fn value_text(entry: &Entry, effective: &Effective) -> Option<String> {
     let value = match (&effective.value, effective.source) {
-        (_, Source::NoValue) => return None,
+        (_, Source::NoValue | Source::NoWindow | Source::DesktopApp | Source::ChatWindow) => {
+            return None
+        }
         (None, Source::NotReadHere) => return None,
         (None, _) => Value::Null,
         (Some(value), _) => value.clone(),
@@ -42,10 +111,17 @@ pub fn value_text(entry: &Entry, effective: &Effective) -> Option<String> {
     Some(format_value(entry, &value))
 }
 
-fn format_value(entry: &Entry, value: &Value) -> String {
+pub(crate) fn format_value(entry: &Entry, value: &Value) -> String {
     match (&entry.value_type, value) {
         (Some(ValueType::Bool { .. }), Value::Bool(on)) => if *on { "on" } else { "off" }.into(),
         (Some(ValueType::Percent { .. }), Value::Number(number)) => format!("{number}%"),
+        // Where `unlimited` is its own value, `null` follows the default rather than lifting it.
+        (
+            Some(ValueType::Limit {
+                unlimited: true, ..
+            }),
+            Value::Null,
+        ) => "the default".into(),
         (Some(ValueType::Limit { .. }), Value::Null) => "none".into(),
         (Some(ValueType::Limit { .. }), Value::Object(object)) => object
             .iter()
@@ -97,7 +173,10 @@ pub fn values_text(entry: &Entry) -> Option<String> {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        ValueType::Bool { .. } => "on, off".into(),
+        ValueType::Bool { note: None, .. } => "on, off".into(),
+        ValueType::Bool {
+            note: Some(note), ..
+        } => format!("on, off ({note})"),
         ValueType::Int {
             min,
             max,
@@ -109,18 +188,21 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             &max.to_string(),
             unit,
             zero_means.as_deref(),
+            None,
         ),
         ValueType::Number {
             min,
             max,
             unit,
             zero_means,
+            note,
             ..
         } => range_text(
             &min.to_string(),
             &max.to_string(),
             unit,
             zero_means.as_deref(),
+            note.as_deref(),
         ),
         ValueType::Percent {
             min,
@@ -132,6 +214,7 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             &format!("{max}%"),
             "",
             zero_means.as_deref(),
+            None,
         ),
         ValueType::Text { example, .. } => format!("text like {example}"),
         ValueType::Shortcut => "a key combination, or none".into(),
@@ -148,28 +231,60 @@ pub fn values_text(entry: &Entry) -> Option<String> {
             )
             .into(),
         },
-        ValueType::Limit { units } => format!(
-            "{} or none",
-            units
-                .iter()
-                .map(|unit| unit.as_str())
-                .collect::<Vec<_>>()
-                .join(" or ")
-        ),
+        ValueType::Limit { units, unlimited } => limit_shape(units, *unlimited),
     };
     Some(text)
 }
 
-fn range_text(min: &str, max: &str, unit: &str, zero_means: Option<&str>) -> String {
+/// The shape a limit takes, with an example per unit: `{"dollars": 200} or
+/// {"tokens": 500000}, or none`, and `"unlimited"` where the limit takes it. One text for the
+/// search and describe lines, the refusal and each owner's own refusal (E16): a bare number
+/// names no unit, so only the shape says what to send.
+pub fn limit_shape(units: &[LimitUnit], unlimited: bool) -> String {
+    let examples = units
+        .iter()
+        .map(|unit| match unit {
+            LimitUnit::Dollars => r#"{"dollars": 200}"#,
+            LimitUnit::Tokens => r#"{"tokens": 500000}"#,
+        })
+        .collect::<Vec<_>>()
+        .join(" or ");
+    if unlimited {
+        format!("{examples}, \"{UNLIMITED}\", or none to follow the default")
+    } else {
+        format!("{examples}, or none")
+    }
+}
+
+/// [`limit_shape`] for a limit entry; every limit takes dollars and tokens unless it says.
+pub fn limit_shape_of(entry: &Entry) -> String {
+    match &entry.value_type {
+        Some(ValueType::Limit { units, unlimited }) => limit_shape(units, *unlimited),
+        _ => limit_shape(&[LimitUnit::Dollars, LimitUnit::Tokens], false),
+    }
+}
+
+/// `0 to 1 priority, higher hides more`: the range, what 0 means, and which way it runs.
+fn range_text(
+    min: &str,
+    max: &str,
+    unit: &str,
+    zero_means: Option<&str>,
+    note: Option<&str>,
+) -> String {
     let unit = if unit.is_empty() {
         String::new()
     } else {
         format!(" {unit}")
     };
-    match zero_means {
-        Some(meaning) => format!("{min} to {max}{unit}, 0 {meaning}"),
-        None => format!("{min} to {max}{unit}"),
+    let mut text = format!("{min} to {max}{unit}");
+    if let Some(meaning) = zero_means {
+        text.push_str(&format!(", 0 {meaning}"));
     }
+    if let Some(note) = note {
+        text.push_str(&format!(", {note}"));
+    }
+    text
 }
 
 /// The words for a value on a direction: `on`, `off`, or the value itself.
@@ -191,8 +306,45 @@ fn tier_phrase(tier: Tier) -> &'static str {
     }
 }
 
-/// How a change is approved, as one clause.
+/// How a change is approved, as one clause, where every tool is offered.
 pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
+    approval_text_in(registry, entry, everywhere())
+}
+
+/// Where an ACP chat changes what it may not: the app or a desktop chat (`ACP_REFUSAL`).
+const ACP_ELSEWHERE: &str = "only in the Biorouter app or a desktop chat";
+
+/// What an ACP chat may change of a setting that is not cosmetic: the tightening direction at
+/// once, nothing else (decision O-8). A capability switched off is a tightening.
+fn acp_clause(entry: &Entry) -> String {
+    let tighter = match (&entry.store, &entry.rule) {
+        (Store::ExtensionDefault { .. }, _) => Some("off".to_string()),
+        (
+            _,
+            Rule::ByDirection {
+                direction, tighten, ..
+            },
+        ) if tighten.unwrap_or(Tier::Direct) == Tier::Direct => Some(match direction {
+            Direction::Looser(value) => direction_value(!*value).to_string(),
+            Direction::Order(order) => match order.first() {
+                Some(first) => format!("tighter (toward {first})"),
+                None => "tighter".into(),
+            },
+            Direction::Higher if entry.zero_means().is_some() => "lowering, not to 0".into(),
+            Direction::Higher => "lowering".into(),
+            Direction::Lower => "raising".into(),
+        }),
+        _ => None,
+    };
+    match tighter {
+        Some(tighter) => format!("{tighter} is direct; the other way {ACP_ELSEWHERE}"),
+        None => ACP_ELSEWHERE.to_string(),
+    }
+}
+
+/// How a change is approved, as one clause, in the chat `reach` describes: a pointer whose tool
+/// the chat lacks is the person's, at its place, and an ACP chat reads what ACP takes.
+pub fn approval_text_in(registry: &Registry, entry: &Entry, reach: Reach<'_>) -> String {
     if entry.held.is_some() {
         return "not settable yet".into();
     }
@@ -204,17 +356,28 @@ pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
                 action,
             },
             _,
-        ) => {
+        ) if (reach.offered)(tool) => {
             return match action {
                 Some(action) => format!("use {tool} {action}"),
                 None => format!("use {tool}"),
             };
         }
-        (Store::Pointer { tool: None, .. }, _) | (_, Rule::Person) => {
-            return format!("only the person: {place}");
+        // A pointer with no tool, or one whose tool this chat is not offered, is the person's.
+        (Store::Pointer { .. }, _) | (_, Rule::Person) => {
+            return format!("only the person, in {place}");
         }
-        (_, Rule::Refused { reason }) => return format!("refused: {reason}"),
+        (_, Rule::Refused { .. }) | (Store::Env { .. }, _) => {
+            return format!(
+                "refused: {}",
+                super::policy::refusal_reason(entry).unwrap_or_default()
+            );
+        }
         (_, Rule::Delegated) => return "owned by another tool".into(),
+        _ if reach.acp
+            && (entry.class != Class::Cosmetic || !matches!(entry.rule, Rule::Direct)) =>
+        {
+            acp_clause(entry)
+        }
         (_, Rule::Direct) => "direct".to_string(),
         (_, Rule::Card) => "needs approval".to_string(),
         (_, Rule::AnyChange) => "any change needs approval".to_string(),
@@ -263,32 +426,90 @@ pub fn approval_text(registry: &Registry, entry: &Entry) -> String {
 
 /// One line for one setting.
 pub fn line(registry: &Registry, entry: &Entry, effective: &Effective) -> String {
-    line_for(registry, entry, None, effective)
+    line_for(
+        registry,
+        entry,
+        &[],
+        effective,
+        &no_key_levels,
+        everywhere(),
+    )
 }
 
+/// The most keys a keyed family's search line names, its best key included; the rest are
+/// counted.
+const KEYS_NAMED: usize = 4;
+
+/// Where a setting applies, when its id alone does not say: a [`MODE_ONLY`] family's mode, and
+/// this chat's own value with the default every chat starts from ([`CHAT_DEFAULTS`]), which a
+/// model set for "compact chats" with the default listed first (preview 7, weak E06).
+pub fn scope_text(entry: &Entry) -> Option<String> {
+    if let Some(family) = MODE_ONLY.iter().find(|family| family.id == entry.id) {
+        return Some(family.scope.to_string());
+    }
+    CHAT_DEFAULTS
+        .iter()
+        .find(|(chat, _)| *chat == entry.id)
+        .map(|(_, default)| format!("only this chat; for every chat use {default}"))
+}
+
+/// The values field of a line: `values: a, b`, or `values per key: a, b` for a keyed family.
+fn values_field(values: &str) -> String {
+    match values.strip_prefix("per key: ") {
+        Some(levels) => format!("values per key: {levels}"),
+        None => format!("values: {values}"),
+    }
+}
+
+/// One line for `entry`. A keyed family is one line however many of the chat's tools a search
+/// matched (preview 6, E11), led by its best key's address and level, `id[key] | Label = level`,
+/// with the other keys after it; with no key matched its address is `id[<tool>]`. A family line
+/// that showed only its id read as one setting for every tool, and a retry wrote both families
+/// (preview 7, strong E04).
 fn line_for(
     registry: &Registry,
     entry: &Entry,
-    key: Option<&str>,
+    keys: &[String],
     effective: &Effective,
+    key_level: &KeyReader<'_>,
+    reach: Reach<'_>,
 ) -> String {
-    let address = match key {
-        Some(key) => format!("{}[{key}]", entry.id),
-        None => entry.id.clone(),
+    let keyed = entry.is_keyed();
+    let (address, value) = match (keyed, keys.first()) {
+        (true, Some(key)) => (
+            format!("{}[{key}]", entry.id),
+            Some(key_level(entry, key).unwrap_or_else(|| "not set".into())),
+        ),
+        (true, None) => (format!("{}[{ANY_TOOL}]", entry.id), None),
+        (false, _) => (entry.id.clone(), value_text(entry, effective)),
     };
-    let mut parts = Vec::with_capacity(4);
-    match value_text(entry, effective) {
-        Some(value) if key.is_none() => {
-            parts.push(format!("{address} | {} = {value}", entry.label))
+    let mut parts = Vec::with_capacity(6);
+    match value {
+        Some(value) => parts.push(format!("{address} | {} = {value}", entry.label)),
+        None => parts.push(format!("{address} | {}", entry.label)),
+    }
+    if let Some(scope) = scope_text(entry) {
+        parts.push(format!("scope: {scope}"));
+    }
+    if let [_, others @ ..] = keys {
+        if !others.is_empty() {
+            let shown = others.len().min(KEYS_NAMED - 1);
+            let named = others[..shown].join(", ");
+            parts.push(match others.len() - shown {
+                0 => format!("also matches: {named}"),
+                more => format!("also matches: {named} and {more} more"),
+            });
         }
-        _ => parts.push(format!("{address} | {}", entry.label)),
     }
     if entry.is_settable() || entry.held.is_some() {
         if let Some(values) = values_text(entry) {
-            parts.push(values);
+            parts.push(values_field(&values));
         }
     }
-    parts.push(approval_text(registry, entry));
+    parts.push(format!(
+        "change: {}",
+        approval_text_in(registry, entry, reach)
+    ));
     parts.join(" | ")
 }
 
@@ -308,13 +529,25 @@ pub fn describe_root(registry: &Registry) -> String {
     out.join("\n")
 }
 
-/// `describe {area}`, `{area, group}` and `{area, page}`.
+/// `describe {area}`, `{area, group}` and `{area, page}`, where every tool is offered.
 pub fn describe_area(
     registry: &Registry,
     area: Area,
     group: Option<&str>,
     page: usize,
     read: &Reader<'_>,
+) -> Result<String, String> {
+    describe_area_in(registry, area, group, page, read, everywhere())
+}
+
+/// [`describe_area`] in the chat `reach` describes.
+pub fn describe_area_in(
+    registry: &Registry,
+    area: Area,
+    group: Option<&str>,
+    page: usize,
+    read: &Reader<'_>,
+    reach: Reach<'_>,
 ) -> Result<String, String> {
     let info = registry
         .area_info(area)
@@ -401,7 +634,14 @@ pub fn describe_area(
         format!("{title}:")
     }];
     for entry in selected.iter().skip((page - 1) * PAGE_SIZE).take(PAGE_SIZE) {
-        out.push(line(registry, entry, &read(entry)));
+        out.push(line_for(
+            registry,
+            entry,
+            &[],
+            &read(entry),
+            &no_key_levels,
+            reach,
+        ));
     }
     Ok(out.join("\n"))
 }
@@ -446,12 +686,23 @@ pub fn example_payload(entry: &Entry) -> Option<String> {
 }
 
 /// `describe {id}`: everything about one setting. `keys` are a keyed family's valid keys with
-/// their current level, as the caller read them.
+/// their current level, as the caller read them. Every tool is offered.
 pub fn describe_entry(
     registry: &Registry,
     entry: &Entry,
     effective: &Effective,
     keys: &[(String, Option<String>)],
+) -> String {
+    describe_entry_in(registry, entry, effective, keys, everywhere())
+}
+
+/// [`describe_entry`] in the chat `reach` describes.
+pub fn describe_entry_in(
+    registry: &Registry,
+    entry: &Entry,
+    effective: &Effective,
+    keys: &[(String, Option<String>)],
+    reach: Reach<'_>,
 ) -> String {
     let place = registry
         .place_of(entry)
@@ -461,8 +712,13 @@ pub fn describe_entry(
 
     if entry.is_settable() || entry.held.is_some() {
         let now = match value_text(entry, effective) {
+            // A keyed family holds a level per tool, listed under Keys.
+            _ if entry.is_keyed() => "Now: one level per tool, under Keys.".to_string(),
             Some(value) => format!("Now: {value} ({}).", effective.source.as_str()),
-            None => "Now: not read in this process.".to_string(),
+            None => format!(
+                "Now: {}.",
+                unread_text(entry, effective.source).trim_end_matches('.')
+            ),
         };
         let default = entry
             .default
@@ -502,7 +758,10 @@ pub fn describe_entry(
         out.push(format!("Now: {value} ({}).", effective.source.as_str()));
     }
 
-    out.push(format!("Approval: {}.", approval_text(registry, entry)));
+    out.push(format!(
+        "Change: {}.",
+        approval_text_in(registry, entry, reach)
+    ));
     if !entry.reaches.is_empty() {
         let reaches: Vec<&str> = entry.reaches.iter().map(|reach| reach.phrase()).collect();
         out.push(format!("Also reaches: {}.", reaches.join(", ")));
@@ -536,17 +795,23 @@ pub fn describe_entry(
     out.join("\n")
 }
 
-/// `get {ids}`: one line per id, unknown ids answered with the nearest.
+/// `get {ids}`: one line per id, unknown ids answered with the nearest. Every tool is offered.
 pub fn get(registry: &Registry, ids: &[&str], read: &Reader<'_>) -> String {
+    get_in(registry, ids, read, everywhere())
+}
+
+/// [`get`] in the chat `reach` describes. A setting with no value (a pointer, an act) reads
+/// as its line does.
+pub fn get_in(registry: &Registry, ids: &[&str], read: &Reader<'_>, reach: Reach<'_>) -> String {
     ids.iter()
         .map(|id| match registry.entry(id) {
             Some(entry) => match value_text(entry, &read(entry)) {
                 Some(value) => format!("{id} = {value} ({})", read(entry).source.as_str()),
                 None => match &entry.store {
                     Store::Pointer { .. } | Store::Action => {
-                        format!("{id}: {}", approval_text(registry, entry))
+                        line_for(registry, entry, &[], &read(entry), &no_key_levels, reach)
                     }
-                    _ => format!("{id}: not read in this process"),
+                    _ => format!("{id}: {}", unread_text(entry, read(entry).source)),
                 },
             },
             None => unknown_id(registry, id),
@@ -566,12 +831,25 @@ pub fn unknown_id(registry: &Registry, id: &str) -> String {
     }
 }
 
-/// The answer to a search.
+/// The answer to a search, where every tool is offered and no key is read.
 pub fn search_answer(
     registry: &Registry,
     query: &str,
     result: &SearchResult<'_>,
     read: &Reader<'_>,
+) -> String {
+    search_answer_in(registry, query, result, read, &no_key_levels, everywhere())
+}
+
+/// [`search_answer`] in the chat `reach` describes, each keyed family's best key read through
+/// `key_level`.
+pub fn search_answer_in(
+    registry: &Registry,
+    query: &str,
+    result: &SearchResult<'_>,
+    read: &Reader<'_>,
+    key_level: &KeyReader<'_>,
+    reach: Reach<'_>,
 ) -> String {
     if result.hits.is_empty() {
         let areas: Vec<&str> = result
@@ -585,16 +863,50 @@ pub fn search_answer(
             areas.join(", ")
         );
     }
-    result
+    let mut lines: Vec<String> = result
         .hits
         .iter()
         .map(|hit| {
-            let mut text = line_for(registry, hit.entry, hit.key.as_deref(), &read(hit.entry));
+            let mut text = line_for(
+                registry,
+                hit.entry,
+                &hit.keys,
+                &read(hit.entry),
+                key_level,
+                reach,
+            );
             if let Some(value) = hit.value {
                 text.push_str(&format!(" | matches {value}"));
             }
             text
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect();
+    if let Some(more) = more_line(result) {
+        lines.push(more);
+    }
+    lines.join("\n")
+}
+
+/// The line after a search that cut at eight: how many more settings matched and how to list
+/// them. Without it a bare "terminal" read as the whole area, eight of its thirteen settings
+/// (preview 6, E19).
+fn more_line(result: &SearchResult<'_>) -> Option<String> {
+    let more = result
+        .total
+        .checked_sub(result.hits.len())
+        .filter(|&more| more > 0)?;
+    let counted = if more == 1 {
+        "1 more setting matches".to_string()
+    } else {
+        format!("{more} more settings match")
+    };
+    let areas: Vec<&str> = result.more_in.iter().map(|area| area.as_str()).collect();
+    Some(match areas.as_slice() {
+        [] => format!("{counted}; a longer query narrows the search."),
+        [area] => format!("{counted} in {area}; describe {{\"area\": \"{area}\"}} lists them."),
+        [rest @ .., last] => format!(
+            "{counted} in {} and {last}; describe {{area}} lists one.",
+            rest.join(", ")
+        ),
+    })
 }

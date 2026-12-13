@@ -56,8 +56,8 @@ const DEFAULT_MAX_CONCURRENT_TOOLS: usize = 8;
 /// value falls back to the default. Set it very high to effectively disable the
 /// cap.
 pub fn max_concurrent_tools() -> usize {
-    std::env::var("BIOROUTER_TOOL_MAX_CONCURRENT")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_TOOL_MAX_CONCURRENT")
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0)
         .unwrap_or(DEFAULT_MAX_CONCURRENT_TOOLS)
@@ -67,12 +67,18 @@ pub fn max_concurrent_tools() -> usize {
 /// explicit `0`/`false`/`no`/`off` disables it (an escape hatch — leaving it on
 /// is strictly safer).
 fn write_ordering_enabled() -> bool {
-    match std::env::var("BIOROUTER_TOOL_WRITE_ORDERING") {
-        Ok(v) => !matches!(
+    switch_on_unless_off("BIOROUTER_TOOL_WRITE_ORDERING")
+}
+
+/// A switch that is on unless its setting, in the environment or else in `config.yaml`,
+/// is an explicit `0`, `false`, `no` or `off`.
+pub(crate) fn switch_on_unless_off(key: &str) -> bool {
+    match crate::config::Config::global().get_param_text(key) {
+        Some(v) => !matches!(
             v.trim().to_ascii_lowercase().as_str(),
             "0" | "false" | "no" | "off"
         ),
-        Err(_) => true,
+        None => true,
     }
 }
 
@@ -87,13 +93,7 @@ fn write_ordering_enabled() -> bool {
 /// `messages_to_add` is built in request order either way (invariant §6.5-2), so
 /// SQLite session history and every provider replay are identical regardless.
 pub fn tool_response_streaming_enabled() -> bool {
-    match std::env::var("BIOROUTER_TOOL_RESPONSE_STREAMING") {
-        Ok(v) => !matches!(
-            v.trim().to_ascii_lowercase().as_str(),
-            "0" | "false" | "no" | "off"
-        ),
-        Err(_) => true,
-    }
+    switch_on_unless_off("BIOROUTER_TOOL_RESPONSE_STREAMING")
 }
 
 static TOOL_SEMAPHORE: LazyLock<Arc<Semaphore>> =

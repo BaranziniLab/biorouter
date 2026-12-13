@@ -118,7 +118,7 @@ impl ListingTarget {
                         Some(&self.command),
                         None,
                         auth,
-                        self.profile_home.is_some(),
+                        self.profile_home.as_deref(),
                     ),
                 );
                 return ReaderOutcome::Refused(super::refusal_text(refusal));

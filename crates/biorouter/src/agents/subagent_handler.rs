@@ -971,7 +971,6 @@ fn get_agent_messages(
             );
         }
 
-        let uses_coding_agent_bridge = task_config.provider.uses_tool_bridge();
         agent
             .update_provider(task_config.provider, &session_id)
             .await
@@ -1022,40 +1021,21 @@ fn get_agent_messages(
         // into `task_instructions`.
         let task_instructions_for_record = system_instructions.clone();
 
-        let mut tools = agent.list_tools(&session_id, None).await;
-        if uses_coding_agent_bridge {
-            let knowledge_target =
-                crate::agents::extension_manager::resolve_bundled_extension("knowledge");
-            let trusted_knowledge = knowledge_target.as_ref().is_some_and(|target| {
-                loaded
-                    .iter()
-                    .any(|extension| target.matches_config(extension))
-            });
-            let skills_target =
-                crate::agents::extension_manager::resolve_bundled_extension("skills");
-            let trusted_skills = skills_target.as_ref().is_some_and(|target| {
-                loaded
-                    .iter()
-                    .any(|extension| target.matches_config(extension))
-            });
-            let extension_manager_target =
-                crate::agents::extension_manager::resolve_bundled_extension("Extension Manager");
-            let trusted_extension_manager =
-                extension_manager_target.as_ref().is_some_and(|target| {
-                    loaded
-                        .iter()
-                        .any(|extension| target.matches_config(extension))
-                });
-            tools.retain(|tool| {
-                crate::agents::agent::coding_agent_bridge_allows_tool(
-                    tool.name.as_ref(),
-                    false,
-                    trusted_knowledge,
-                    trusted_skills,
-                    trusted_extension_manager,
-                )
-            });
-        }
+        // One roster for a child on any model: what it is granted, persisted for a cold restore
+        // and shown in its tab, is the whole of what it loaded, whether the model calls it
+        // directly or over the coding-agent bridge. Claude Code and Codex reach these tools
+        // over the bridge each turn, through the same policies and gates as a chat of their
+        // own; a child of theirs used to be granted Knowledge, Skills and Extension Manager
+        // alone, and told it had nothing else.
+        let tools = agent.list_tools(&session_id, None).await;
+        // The prompt names what the model can call: over the bridge, the bridge's own list.
+        let prompt_tools: Vec<String> = match agent
+            .coding_agent_bridge_tool_names(&session_id, &tools)
+            .await
+        {
+            Some(bridged) => bridged,
+            None => tools.iter().map(|tool| tool.name.to_string()).collect(),
+        };
         let subagent_prompt = render_global_file(
             "subagent_system.md",
             &SubagentPromptContext {
@@ -1064,12 +1044,8 @@ fn get_agent_messages(
                     .expect("TaskConfig always sets max_turns"),
                 subagent_id: session_id.clone(),
                 task_instructions: system_instructions,
-                tool_count: tools.len(),
-                available_tools: tools
-                    .iter()
-                    .map(|t| t.name.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                tool_count: prompt_tools.len(),
+                available_tools: prompt_tools.join(", "),
                 preset_note: task_config
                     .preset
                     .map(|preset| preset.child_note().to_string()),
@@ -3826,3 +3802,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "subagent_handler_coding_agent_tests.rs"]
+mod coding_agent_tests;

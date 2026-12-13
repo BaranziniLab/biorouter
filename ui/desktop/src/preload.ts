@@ -346,9 +346,13 @@ type ElectronAPI = {
   /** The installed SF Mono's bytes on macOS, else null (`utils/systemMonoFont.ts`). */
   getSystemMonoFont?: () => Promise<SystemMonoFont | null>;
   getPathForFile: (file: File) => string;
-  setMenuBarIcon: (show: boolean) => Promise<boolean>;
+  /**
+   * The optional change id is a chat's change a window applies (agent-settings S4): main carries
+   * out each change once, however many windows ask. Same for the setters below that take one.
+   */
+  setMenuBarIcon: (show: boolean, changeId?: string) => Promise<boolean>;
   getMenuBarIconState: () => Promise<boolean>;
-  setDockIcon: (show: boolean) => Promise<boolean>;
+  setDockIcon: (show: boolean, changeId?: string) => Promise<boolean>;
   getDockIconState: () => Promise<boolean>;
   getSettings: () => Promise<unknown | null>;
   saveSettings: (settings: unknown) => Promise<boolean>;
@@ -360,9 +364,9 @@ type ElectronAPI = {
    */
   getUserActionKey: () => Promise<string>;
   getBiorouterdHostPort: () => Promise<string | null>;
-  setWakelock: (enable: boolean) => Promise<boolean>;
+  setWakelock: (enable: boolean, changeId?: string) => Promise<boolean>;
   getWakelockState: () => Promise<boolean>;
-  setSpellcheck: (enable: boolean) => Promise<boolean>;
+  setSpellcheck: (enable: boolean, changeId?: string) => Promise<boolean>;
   getSpellcheckState: () => Promise<boolean>;
   openNotificationsSettings: () => Promise<boolean>;
   /**
@@ -400,11 +404,14 @@ type ElectronAPI = {
     captureAllowed: boolean;
     capturePolicyReason: 'MSG-POLICY' | 'MSG-POLICY-CAPTURE';
   }>;
-  dictationAnywhereSet?: (value: {
-    enabled: boolean;
-    shortcut: string | null;
-    disclosureShown: boolean;
-  }) => Promise<{
+  dictationAnywhereSet?: (
+    value: {
+      enabled: boolean;
+      shortcut: string | null;
+      disclosureShown: boolean;
+    },
+    changeId?: string
+  ) => Promise<{
     enabled: boolean;
     shortcut: string | null;
     disclosureShown: boolean;
@@ -467,7 +474,7 @@ type ElectronAPI = {
    *   indicator (`utils/dictationIndicator.ts`).
    */
   dictationFnGet?: () => Promise<FnKeyView | null>;
-  dictationFnSet?: (value: FnKeySettings) => Promise<FnKeyView | null>;
+  dictationFnSet?: (value: FnKeySettings, changeId?: string) => Promise<FnKeyView | null>;
   dictationFnOpenSettings?: (pane: 'input-monitoring' | 'keyboard') => Promise<boolean>;
   onDictationFnState?: (callback: (view: FnKeyView) => void) => () => void;
   onDictationFnIntent?: (callback: (intent: FnIntent) => void) => () => void;
@@ -495,7 +502,7 @@ type ElectronAPI = {
    *   make macOS ask.
    */
   dictationInsertGet?: () => Promise<DictationInsertView>;
-  dictationInsertSet?: (enabled: boolean) => Promise<DictationInsertView>;
+  dictationInsertSet?: (enabled: boolean, changeId?: string) => Promise<DictationInsertView>;
   dictationInsertOpenSettings?: () => Promise<void>;
   /**
    * The context menu's **Add to Biorouter dictionary…** (DD-68): the word or
@@ -807,8 +814,13 @@ type ElectronAPI = {
   >;
   downloadRegistryAsset: (url: string) => Promise<{ path: string } | { error: string }>;
   // Dependency checker
+  /**
+   * The startup list, plus the on-request tools named in `names` (`claude`, `codex`, `ollama`),
+   * probed now: what a Models row or a chat's install card shows and runs.
+   */
   checkDependencies: (opts?: {
     force?: boolean;
+    names?: string[];
   }) => Promise<import('./utils/dependencyChecker').DependencyInfo[]>;
   installDependency: (dep: string) => Promise<{ started: boolean } | { error: string }>;
   /**
@@ -877,6 +889,20 @@ type ElectronAPI = {
     | { success: false; canceled: true }
     | { success: false; error: string }
   >;
+  /**
+   * Sign a Claude Code or Codex account in (provider accounts). Only the account id crosses: main
+   * checks it, builds the argv from its own bundled CLI and starts a pane whose program is that
+   * argv, with no shell. `line` is the same argv as one line, for display only.
+   */
+  startAccountSignIn?: (
+    account: string,
+    options?: { cols?: number; rows?: number }
+  ) => Promise<
+    | (TerminalCreateResult & { success: false })
+    | (TerminalCreateResult & { success: true; line: string })
+  >;
+  /** The line the sign-in would run, and whether this copy can run it. */
+  accountSignInLine?: (account: string) => Promise<{ available: boolean; line?: string }>;
   createTerminalSession: (options?: {
     workingDir?: string;
     cols?: number;
@@ -1051,18 +1077,22 @@ const electronAPI: ElectronAPI = {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   getAllowedExtensions: () => ipcRenderer.invoke('get-allowed-extensions'),
   getSystemMonoFont: () => ipcRenderer.invoke('get-system-mono-font'),
-  setMenuBarIcon: (show: boolean) => ipcRenderer.invoke('set-menu-bar-icon', show),
+  setMenuBarIcon: (show: boolean, changeId?: string) =>
+    ipcRenderer.invoke('set-menu-bar-icon', show, changeId),
   getMenuBarIconState: () => ipcRenderer.invoke('get-menu-bar-icon-state'),
-  setDockIcon: (show: boolean) => ipcRenderer.invoke('set-dock-icon', show),
+  setDockIcon: (show: boolean, changeId?: string) =>
+    ipcRenderer.invoke('set-dock-icon', show, changeId),
   getDockIconState: () => ipcRenderer.invoke('get-dock-icon-state'),
   getSettings: () => ipcRenderer.invoke('get-settings'),
   saveSettings: (settings: unknown) => ipcRenderer.invoke('save-settings', settings),
   getSecretKey: () => ipcRenderer.invoke('get-secret-key'),
   getUserActionKey: () => ipcRenderer.invoke('get-user-action-key'),
   getBiorouterdHostPort: () => ipcRenderer.invoke('get-biorouterd-host-port'),
-  setWakelock: (enable: boolean) => ipcRenderer.invoke('set-wakelock', enable),
+  setWakelock: (enable: boolean, changeId?: string) =>
+    ipcRenderer.invoke('set-wakelock', enable, changeId),
   getWakelockState: () => ipcRenderer.invoke('get-wakelock-state'),
-  setSpellcheck: (enable: boolean) => ipcRenderer.invoke('set-spellcheck', enable),
+  setSpellcheck: (enable: boolean, changeId?: string) =>
+    ipcRenderer.invoke('set-spellcheck', enable, changeId),
   getSpellcheckState: () => ipcRenderer.invoke('get-spellcheck-state'),
   openNotificationsSettings: () => ipcRenderer.invoke('open-notifications-settings'),
   dictationMicStatus: () => ipcRenderer.invoke('dictation:mic-status'),
@@ -1072,7 +1102,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('dictation:show-models-folder', folder),
   dictationAnywhereSettingsReady: () => ipcRenderer.send('dictation:anywhere:settings-ready'),
   dictationAnywhereGet: () => ipcRenderer.invoke('dictation:anywhere:get'),
-  dictationAnywhereSet: (value) => ipcRenderer.invoke('dictation:anywhere:set', value),
+  dictationAnywhereSet: (value, changeId) =>
+    ipcRenderer.invoke('dictation:anywhere:set', value, changeId),
   dictationAnywhereStartPreview: (viewId, privateConfirmed) =>
     ipcRenderer.invoke('dictation:anywhere:preview-start', { viewId, privateConfirmed }),
   dictationAnywherePreviewFocused: (viewId) =>
@@ -1101,7 +1132,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('dictation:anywhere:private-choice', include),
   setDictationBusy: (busy: boolean) => ipcRenderer.send('dictation:busy', busy === true),
   dictationFnGet: () => ipcRenderer.invoke('dictation:fn:get'),
-  dictationFnSet: (value: FnKeySettings) => ipcRenderer.invoke('dictation:fn:set', value),
+  dictationFnSet: (value: FnKeySettings, changeId?: string) =>
+    ipcRenderer.invoke('dictation:fn:set', value, changeId),
   dictationFnOpenSettings: (pane: 'input-monitoring' | 'keyboard') =>
     ipcRenderer.invoke('dictation:fn:open-settings', pane),
   onDictationFnState: (callback: (view: FnKeyView) => void) => {
@@ -1140,8 +1172,8 @@ const electronAPI: ElectronAPI = {
     return () => ipcRenderer.removeListener('dictation:history:changed', listener);
   },
   dictationInsertGet: () => ipcRenderer.invoke('dictation:insert:get'),
-  dictationInsertSet: (enabled: boolean) =>
-    ipcRenderer.invoke('dictation:insert:set', enabled === true),
+  dictationInsertSet: (enabled: boolean, changeId?: string) =>
+    ipcRenderer.invoke('dictation:insert:set', enabled === true, changeId),
   dictationInsertOpenSettings: () => ipcRenderer.invoke('dictation:insert:open-settings'),
   onDictationLockScreen: (callback: () => void) => {
     const listener = () => callback();
@@ -1409,7 +1441,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('brxt:uninstall', { extensionName }),
   fetchRegistry: () => ipcRenderer.invoke('registry:fetch'),
   downloadRegistryAsset: (url: string) => ipcRenderer.invoke('registry:download', { url }),
-  checkDependencies: (opts?: { force?: boolean }) => ipcRenderer.invoke('dep:check', opts),
+  checkDependencies: (opts?: { force?: boolean; names?: string[] }) =>
+    ipcRenderer.invoke('dep:check', opts),
   installDependency: (dep: string) => ipcRenderer.invoke('dep:install', dep),
   dependencyEnvironment: () => ipcRenderer.invoke('dep:environment'),
   cliStatus: () => ipcRenderer.invoke('cli:status'),
@@ -1424,6 +1457,9 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.invoke('crew:authenticate-setup', jobId),
   crewSaveBroker: (expected: { version: string; sha256: string }) =>
     ipcRenderer.invoke('crew:save-broker', expected),
+  startAccountSignIn: (account: string, options?: { cols?: number; rows?: number }) =>
+    ipcRenderer.invoke('terminal:sign-in', account, options),
+  accountSignInLine: (account: string) => ipcRenderer.invoke('terminal:sign-in-line', account),
   createTerminalSession: (options?: { workingDir?: string; cols?: number; rows?: number }) =>
     ipcRenderer.invoke('terminal:create', options),
   writeTerminalSession: (sessionId: string, data: string) =>

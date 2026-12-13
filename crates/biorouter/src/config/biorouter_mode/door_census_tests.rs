@@ -49,7 +49,7 @@ const MODE_DOORS: &[Site] = &[
     },
     Site {
         file: "crates/biorouter/src/agents/agent.rs",
-        function: "with_config",
+        function: "with_extension_policy",
         why: "a new agent tells its own Copilot and Browser the mode it was built with; no \
               running chat changes",
     },
@@ -57,6 +57,18 @@ const MODE_DOORS: &[Site] = &[
         file: "crates/biorouter-cli/src/session/mod.rs",
         function: "handle_biorouter_mode",
         why: "the classic terminal's `/mode` applies to its own session through the door",
+    },
+    Site {
+        file: "crates/biorouter-cli/src/session/mod.rs",
+        function: "follow_settings_mode",
+        why: "an approval mode the settings capability applied in this terminal chat moves \
+              the chat at its next prompt or event (decision O-4); other sessions keep theirs",
+    },
+    Site {
+        file: "crates/biorouter-server/src/routes/settings_tools/mod.rs",
+        function: "set_chat_mode",
+        why: "an approval mode the settings capability applied moves the calling chat at once \
+              (decision O-4); other open chats keep theirs",
     },
 ];
 

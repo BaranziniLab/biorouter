@@ -274,7 +274,7 @@ describe('every stored preference is registered or exempt', () => {
 
   it('every field of the dictation viewer record', () => {
     const fields = interfaceFields(
-      'components/dictation/dictationStore.ts',
+      'components/dictation/dictationViewer.ts',
       'DictationViewerSettings'
     );
     const registeredFields = new Set(

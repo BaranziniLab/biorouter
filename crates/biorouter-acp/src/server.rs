@@ -1,39 +1,42 @@
 use anyhow::Result;
 use biorouter::agents::extension::{Envs, PLATFORM_EXTENSIONS};
-use biorouter::agents::{Agent, AgentConfig, ExtensionConfig, SessionConfig};
+use biorouter::agents::{normalize, Agent, AgentConfig, ExtensionConfig, SessionConfig};
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::Config;
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
-use biorouter::conversation::Conversation;
+use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent, ToolRequest};
 use biorouter::mcp_utils::ToolResult;
 use biorouter::permission::permission_confirmation::PrincipalType;
 use biorouter::permission::{Permission, PermissionConfirmation};
 use biorouter::providers::create;
-use biorouter::session::session_manager::SessionType;
 use biorouter::session::{Session, SessionManager, WorkingDirUpdate};
 use fs_err as fs;
 use rmcp::model::{CallToolResult, RawContent, ResourceContents, Role};
 use sacp::schema::{
-    AgentCapabilities, AuthenticateRequest, AuthenticateResponse, AvailableCommand,
-    AvailableCommandsUpdate, BlobResourceContents, CancelNotification, Content, ContentBlock,
-    ContentChunk, EmbeddedResource, EmbeddedResourceResource, ImageContent, Implementation,
-    InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse,
-    McpCapabilities, McpServer, NewSessionRequest, NewSessionResponse, PermissionOption,
-    PermissionOptionKind, PromptCapabilities, PromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, ResourceLink, SessionId,
-    SessionNotification, SessionUpdate, StopReason, TextContent, TextResourceContents, ToolCall,
+    AgentCapabilities, AvailableCommand, AvailableCommandsUpdate, BlobResourceContents,
+    CancelNotification, Content, ContentBlock, ContentChunk, EmbeddedResource,
+    EmbeddedResourceResource, ImageContent, Implementation, InitializeRequest, InitializeResponse,
+    LoadSessionRequest, LoadSessionResponse, McpCapabilities, McpServer, NewSessionRequest,
+    NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities, PromptRequest,
+    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, ResourceLink, SessionId,
+    SessionNotification, SessionUpdate, StopReason, TextContent, TextResourceContents,
     ToolCallContent, ToolCallId, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
     ToolCallUpdateFields, ToolKind,
 };
-use sacp::{AgentToClient, ByteStreams, Handled, JrConnectionCx, JrMessageHandler, MessageCx};
-use std::collections::HashMap;
+use sacp::{AgentToClient, Handled, JrConnectionCx, JrMessageHandler, MessageCx};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 use url::Url;
+
+#[path = "protocol.rs"]
+mod protocol;
+#[path = "transport.rs"]
+mod transport;
 
 const ACP_CLIENT_ENV: &str = "BIOROUTER_ACP_CLIENT";
 const JUPYTER_AI_CLIENT: &str = "jupyter-ai";
@@ -77,14 +80,81 @@ fn new_session_dir(requested: &std::path::Path) -> std::path::PathBuf {
 }
 
 struct BioRouterAcpSession {
-    messages: Conversation,
-    tool_requests: HashMap<String, biorouter::conversation::message::ToolRequest>,
-    cancel_token: Option<CancellationToken>,
+    agent: Arc<Agent>,
+    turn: Arc<Mutex<()>>,
+    cancel: std::sync::Mutex<Option<CancellationToken>>,
+    options: Mutex<serde_json::Value>,
+    suggest_title: AtomicBool,
+}
+
+impl BioRouterAcpSession {
+    fn new(
+        agent: Arc<Agent>,
+        options: serde_json::Value,
+        suggest_title: bool,
+        turn: Arc<Mutex<()>>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            agent,
+            turn,
+            cancel: std::sync::Mutex::new(None),
+            options: Mutex::new(options),
+            suggest_title: AtomicBool::new(suggest_title),
+        })
+    }
+}
+
+// Reserve before spawning the prompt so even an immediately following cancel
+// reaches the correct turn. Releasing the guard also releases the model switch.
+struct PromptTurn {
+    session: Arc<BioRouterAcpSession>,
+    _guard: OwnedMutexGuard<()>,
+    cancel: CancellationToken,
+}
+
+impl Drop for PromptTurn {
+    fn drop(&mut self) {
+        self.session.cancel.lock().unwrap().take();
+    }
+}
+
+// A saved chat can be opened on more than one WebSocket connection. Serialize
+// writes to that chat without sharing either connection's tools or provider.
+#[derive(Default)]
+struct TurnLocks(std::sync::Mutex<HashMap<String, std::sync::Weak<Mutex<()>>>>);
+
+impl TurnLocks {
+    fn for_session(&self, id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self.0.lock().unwrap();
+        if let Some(turn) = locks.get(id).and_then(std::sync::Weak::upgrade) {
+            return turn;
+        }
+        locks.retain(|_, lock| lock.strong_count() != 0);
+        let turn = Arc::new(Mutex::new(()));
+        locks.insert(id.to_owned(), Arc::downgrade(&turn));
+        turn
+    }
+
+    fn reserve(&self, id: &str) -> Result<OwnedMutexGuard<()>, sacp::Error> {
+        self.for_session(id)
+            .try_lock_owned()
+            .map_err(|_| sacp::Error::invalid_params().data("Session busy"))
+    }
+}
+
+#[derive(Clone)]
+struct AgentFactory {
+    turns: Arc<TurnLocks>,
+    config: AgentConfig,
+    builtins: Vec<String>,
+    extensions: Vec<ExtensionConfig>,
+    work_dir: std::path::PathBuf,
+    client_only: bool,
 }
 
 pub struct BioRouterAcpAgent {
-    sessions: Arc<Mutex<HashMap<String, BioRouterAcpSession>>>,
-    agent: Arc<Agent>,
+    sessions: Mutex<HashMap<String, Arc<BioRouterAcpSession>>>,
+    factory: AgentFactory,
     provider: Arc<dyn biorouter::providers::base::Provider>,
     /// Whether a client may register `McpServer::Stdio` extensions, which spawn
     /// an arbitrary command. True over stdio, where the client is the process
@@ -101,7 +171,7 @@ pub struct BioRouterAcpConfig {
     pub data_dir: std::path::PathBuf,
     pub config_dir: std::path::PathBuf,
     pub biorouter_mode: biorouter::config::BioRouterMode,
-    /// Extensions resolved from the user's config to load onto the shared agent,
+    /// Extensions resolved from the user's config to load for each session,
     /// so an ACP session exposes the same tools as the CLI/GUI. Resolved by the
     /// caller (`new`): populated from `get_enabled_extensions()` for the trusted
     /// stdio transport, left empty for the untrusted WebSocket transport.
@@ -263,7 +333,7 @@ fn read_resource_link(link: ResourceLink) -> Option<String> {
     }
 }
 
-fn format_tool_name(tool_name: &str) -> String {
+pub(crate) fn format_tool_name(tool_name: &str) -> String {
     if let Some((extension, tool)) = tool_name.split_once("__") {
         let formatted_extension = extension.replace('_', " ");
         let formatted_tool = tool.replace('_', " ");
@@ -342,7 +412,7 @@ impl BioRouterAcpAgent {
     ///
     /// When `load_config_extensions` is true, the extensions the user has
     /// enabled in `config.yaml` (via `get_enabled_extensions`) are loaded onto
-    /// the shared agent, so an ACP session exposes the same tools — and the
+    /// each agent, so an ACP session exposes the same tools — and the
     /// runtime extension-manager — as the CLI/GUI. It is set false for the
     /// WebSocket transport, whose peer is untrusted artifact content that must
     /// never be handed the user's (possibly process-spawning) stdio MCP tools.
@@ -410,39 +480,101 @@ impl BioRouterAcpAgent {
         biorouter::decision::log::install_global_sink(Arc::clone(&session_manager));
         let permission_manager = Arc::new(PermissionManager::new(config.config_dir));
 
-        let agent = Agent::with_config(AgentConfig::new(
-            Arc::clone(&session_manager),
-            permission_manager,
-            None,
-            config.biorouter_mode,
-        ));
-
-        let agent_ptr = Arc::new(agent);
-
-        add_builtins(&agent_ptr, config.builtins).await;
-
-        // Load the user's configured extensions onto the shared agent (loaded
-        // once; the Agent/ExtensionManager is shared across all ACP sessions,
-        // so new and resumed sessions both see these tools). `builtins` are
-        // loaded first, so an explicit `--with-builtin` wins on any name clash
-        // (`add_extension` dedups by normalized key). A single broken extension
-        // is logged and skipped rather than aborting the agent, matching the
-        // CLI/web loader.
-        for extension in config.extensions {
-            let name = extension.name();
-            match agent_ptr.add_extension(extension).await {
-                Ok(_) => info!(extension = %name, "config extension loaded"),
-                Err(e) => warn!(extension = %name, error = %e, "config extension load failed"),
-            }
-        }
-
         Ok(Self {
-            provider: config.provider.clone(),
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            agent: agent_ptr,
+            provider: config.provider,
+            sessions: Mutex::new(HashMap::new()),
+            factory: AgentFactory {
+                turns: Arc::default(),
+                config: AgentConfig::new(
+                    session_manager,
+                    permission_manager,
+                    None,
+                    config.biorouter_mode,
+                ),
+                extensions: config.extensions,
+                builtins: config.builtins,
+                work_dir: config.work_dir,
+                client_only: false,
+            },
             allow_stdio_mcp: true,
             dictate_available: true,
         })
+    }
+
+    async fn profile_agent(&self, cwd: &std::path::Path) -> Arc<Agent> {
+        let config = self.factory.config.clone();
+        let agent = Arc::new(if self.factory.client_only {
+            Agent::with_client_extensions_only(config)
+        } else {
+            Agent::with_config(config)
+        });
+        if !self.allow_stdio_mcp {
+            agent.set_dictionary_learning(false);
+        }
+        agent
+            .extension_manager
+            .set_working_dir(cwd.to_owned())
+            .await;
+        if !self.factory.client_only {
+            add_builtins(&agent, self.factory.builtins.clone()).await;
+            for extension in &self.factory.extensions {
+                if let Err(e) = agent.add_extension(extension.clone()).await {
+                    warn!(extension = %extension.name(), error = %e, "config extension load failed");
+                }
+            }
+        }
+        agent
+    }
+
+    async fn session_agent(
+        &self,
+        cwd: &std::path::Path,
+        servers: Vec<McpServer>,
+    ) -> Result<Arc<Agent>, sacp::Error> {
+        let configs = servers
+            .into_iter()
+            .map(|server| {
+                if !self.allow_stdio_mcp && matches!(server, McpServer::Stdio(_)) {
+                    return Err(sacp::Error::invalid_params()
+                        .data("stdio MCP servers are not permitted over this transport"));
+                }
+                mcp_server_to_extension_config(server)
+                    .map_err(|reason| sacp::Error::invalid_params().data(reason))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        // A broken profile connection still owns its name. Validate the whole
+        // roster before starting any processes for an ambiguous request.
+        let mut names: HashSet<_> = self
+            .factory
+            .extensions
+            .iter()
+            .map(|extension| normalize(&extension.key()))
+            .chain(
+                self.factory
+                    .builtins
+                    .iter()
+                    .map(|name| normalize(&builtin_config(name).key())),
+            )
+            .collect();
+        for (index, config) in configs.iter().enumerate() {
+            if !names.insert(normalize(&config.key())) {
+                return Err(sacp::Error::invalid_params().data(format!(
+                    "mcpServers[{index}].name conflicts with another server"
+                )));
+            }
+        }
+        // Publish only after all connections succeed. A failed setup drops its
+        // entire registry, including any client processes already started.
+        let agent = self.profile_agent(cwd).await;
+        for (index, config) in configs.into_iter().enumerate() {
+            agent.add_client_extension(config).await.map_err(|_| {
+                sacp::Error::invalid_params().data(format!(
+                    "mcpServers[{index}]: invalid, conflicting or unavailable server"
+                ))
+            })?;
+        }
+        Ok(agent)
     }
 
     /// Deny client-registered stdio MCP servers and the dictate command on this
@@ -451,7 +583,6 @@ impl BioRouterAcpAgent {
     pub fn deny_stdio_mcp(mut self) -> Self {
         self.allow_stdio_mcp = false;
         self.dictate_available = false;
-        self.agent.set_dictionary_learning(false);
         self
     }
 
@@ -476,16 +607,21 @@ impl BioRouterAcpAgent {
         Ok(())
     }
 
-    /// Names of all extensions registered on the shared agent. Exposed for
-    /// diagnostics and tests.
+    /// Profile diagnostics are independent of client-owned connections.
     pub async fn list_extensions(&self) -> Vec<String> {
-        self.agent.list_extensions().await
+        self.profile_agent(&self.factory.work_dir)
+            .await
+            .list_extensions()
+            .await
     }
 
-    /// Names of the tools the model is offered in `session_id`, by the same rule
-    /// a turn lists them with. Exposed for diagnostics and tests.
     pub async fn list_tool_names(&self, session_id: &str) -> Vec<String> {
-        self.agent
+        let session = self.sessions.lock().await.get(session_id).cloned();
+        let agent = match session {
+            Some(session) => session.agent.clone(),
+            None => self.profile_agent(&self.factory.work_dir).await,
+        };
+        agent
             .list_tools(session_id, None)
             .await
             .into_iter()
@@ -539,9 +675,10 @@ impl BioRouterAcpAgent {
 
     async fn handle_message_content(
         &self,
+        agent: &Arc<Agent>,
         content_item: &MessageContent,
         session_id: &SessionId,
-        session: &mut BioRouterAcpSession,
+        requests: &mut HashMap<String, ToolRequest>,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
         match content_item {
@@ -555,11 +692,11 @@ impl BioRouterAcpAgent {
                 ))?;
             }
             MessageContent::ToolRequest(tool_request) => {
-                self.handle_tool_request(tool_request, session_id, session, cx)
+                self.handle_tool_request(tool_request, session_id, requests, cx)
                     .await?;
             }
             MessageContent::ToolResponse(tool_response) => {
-                self.handle_tool_response(tool_response, session_id, session, cx)
+                self.handle_tool_response(tool_response, session_id, requests, cx)
                     .await?;
             }
             MessageContent::Thinking(thinking) => {
@@ -580,7 +717,8 @@ impl BioRouterAcpAgent {
                     ..
                 } = &action_required.data
                 {
-                    self.handle_tool_permission_request(
+                    Self::handle_tool_permission_request(
+                        agent.clone(),
                         id.clone(),
                         tool_name.clone(),
                         arguments.clone(),
@@ -601,40 +739,21 @@ impl BioRouterAcpAgent {
         &self,
         tool_request: &biorouter::conversation::message::ToolRequest,
         session_id: &SessionId,
-        session: &mut BioRouterAcpSession,
+        requests: &mut HashMap<String, ToolRequest>,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
-        // Store the tool request for later use in response handling
-        session
-            .tool_requests
-            .insert(tool_request.id.clone(), tool_request.clone());
-
-        // Extract tool name from the ToolCall if successful
-        let tool_name = match &tool_request.tool_call {
-            Ok(tool_call) => tool_call.name.to_string(),
-            Err(_) => "error".to_string(),
-        };
-
-        // Send tool call notification using the provider's tool call ID directly
+        requests.insert(tool_request.id.clone(), tool_request.clone());
         cx.send_notification(SessionNotification::new(
             session_id.clone(),
-            SessionUpdate::ToolCall(
-                ToolCall::new(
-                    ToolCallId::new(tool_request.id.clone()),
-                    format_tool_name(&tool_name),
-                )
-                .status(ToolCallStatus::Pending),
-            ),
-        ))?;
-
-        Ok(())
+            SessionUpdate::ToolCall(crate::progress::pending(tool_request)),
+        ))
     }
 
     async fn handle_tool_response(
         &self,
         tool_response: &biorouter::conversation::message::ToolResponse,
         session_id: &SessionId,
-        session: &mut BioRouterAcpSession,
+        requests: &mut HashMap<String, ToolRequest>,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
         let status = match &tool_response.tool_result {
@@ -646,8 +765,8 @@ impl BioRouterAcpAgent {
         let content = build_tool_call_content(&tool_response.tool_result);
 
         // Extract locations from the tool request and response
-        let locations = if let Some(tool_request) = session.tool_requests.get(&tool_response.id) {
-            extract_tool_locations(tool_request, tool_response)
+        let locations = if let Some(tool_request) = requests.remove(&tool_response.id) {
+            extract_tool_locations(&tool_request, tool_response)
         } else {
             Vec::new()
         };
@@ -669,7 +788,7 @@ impl BioRouterAcpAgent {
     }
 
     fn handle_tool_permission_request(
-        &self,
+        agent: Arc<Agent>,
         request_id: String,
         tool_name: String,
         arguments: serde_json::Map<String, serde_json::Value>,
@@ -678,7 +797,6 @@ impl BioRouterAcpAgent {
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<(), sacp::Error> {
         let cx = cx.clone();
-        let agent = self.agent.clone();
         let session_id = session_id.clone();
         let biorouter_session_id = session_id.to_string();
 
@@ -848,8 +966,6 @@ impl BioRouterAcpAgent {
         &self,
         args: InitializeRequest,
     ) -> Result<InitializeResponse, sacp::Error> {
-        debug!(?args, "initialize request");
-
         // Advertise Biorouter's capabilities
         let capabilities = AgentCapabilities::new()
             .load_session(true)
@@ -865,91 +981,110 @@ impl BioRouterAcpAgent {
             .agent_info(acp_agent_info()))
     }
 
+    async fn bind_provider(
+        &self,
+        agent: &Agent,
+        chat: &Session,
+    ) -> Result<serde_json::Value, sacp::Error> {
+        if self.allow_stdio_mcp {
+            return crate::models::bind(agent, chat, self.provider.clone()).await;
+        }
+        // An artifact cannot select a different provider by naming a saved chat.
+        biorouter::session::activity::opening(
+            agent.update_provider(self.provider.clone(), &chat.id),
+        )
+        .await
+        .map_err(|_| sacp::Error::internal_error().data("Could not bind session provider"))?;
+        Ok(serde_json::Value::Null)
+    }
+
     async fn on_new_session(
         &self,
         args: NewSessionRequest,
+        client: Option<&str>,
     ) -> Result<NewSessionResponse, sacp::Error> {
-        debug!(?args, "new session request");
-
-        let manager = self.agent.config.session_manager.clone();
-        let biorouter_session = manager
-            .create_session(
-                new_session_dir(&args.cwd),
-                "ACP Session".to_string(), // just an initial name - may be replaced by maybe_update_name
-                SessionType::User,
+        let client = client.unwrap_or("ACP");
+        let origin = crate::naming::origin(client, &args);
+        let topic = crate::naming::new_topic(&args);
+        let cwd = new_session_dir(&args.cwd);
+        let agent = self.session_agent(&cwd, args.mcp_servers).await?;
+        let manager = &self.factory.config.session_manager;
+        let chat = manager
+            .create_acp_session(
+                cwd,
+                topic.clone().unwrap_or_else(|| client.to_owned()),
+                origin,
             )
             .await
-            .map_err(|e| {
-                sacp::Error::internal_error().data(format!("Failed to create session: {}", e))
-            })?;
-        // An ACP client can deliver other people's words as user messages (DD-57), so
-        // **Find words in my recent chats** never reads this chat.
+            .map_err(|_| sacp::Error::internal_error().data("Failed to create ACP session"))?;
+        if topic.is_none() {
+            manager
+                .suggest_acp_title(&chat.id, &crate::naming::fallback_title(client, &chat))
+                .await
+                .map_err(|_| sacp::Error::internal_error().data("Failed to name ACP session"))?;
+        }
         biorouter::dictation::suggestion_scan::mark_not_learnable(
-            &manager,
-            &biorouter_session.id,
+            manager,
+            &chat.id,
             biorouter::dictation::suggestion_scan::NotLearnableReason::Acp,
         )
         .await;
-        self.update_session_with_provider(&biorouter_session)
-            .await?;
-
-        // Add MCP servers specified in the session request
-        for mcp_server in args.mcp_servers {
-            if !self.allow_stdio_mcp && matches!(mcp_server, McpServer::Stdio(_)) {
-                return Err(sacp::Error::invalid_params()
-                    .data("stdio MCP servers are not permitted over this transport".to_string()));
-            }
-            let config = match mcp_server_to_extension_config(mcp_server) {
-                Ok(c) => c,
-                Err(msg) => {
-                    return Err(sacp::Error::invalid_params().data(msg));
-                }
-            };
-            let name = config.name().to_string();
-            if let Err(e) = self.agent.add_extension(config).await {
-                return Err(sacp::Error::internal_error()
-                    .data(format!("Failed to add MCP server '{}': {}", name, e)));
-            }
-        }
-
-        let session = BioRouterAcpSession {
-            messages: Conversation::new_unvalidated(Vec::new()),
-            tool_requests: HashMap::new(),
-            cancel_token: None,
-        };
-
-        let mut sessions = self.sessions.lock().await;
-        sessions.insert(biorouter_session.id.clone(), session);
-
-        info!(
-            session_id = %biorouter_session.id,
-            session_type = "acp",
-            "Session started"
+        let options = self.bind_provider(&agent, &chat).await?;
+        let session = BioRouterAcpSession::new(
+            agent,
+            options,
+            topic.is_none(),
+            self.factory.turns.for_session(&chat.id),
         );
-
-        Ok(NewSessionResponse::new(SessionId::new(
-            biorouter_session.id,
-        )))
+        self.sessions.lock().await.insert(chat.id.clone(), session);
+        Ok(NewSessionResponse::new(SessionId::new(chat.id)))
     }
 
-    /// Bind this server's provider to a chat it is creating or loading.
-    ///
-    /// R-30: that bind is part of opening the chat, never activity in it, so it
-    /// leaves the chat's activity time (and its place in every list sorted by
-    /// it) alone. The turns the client sends move it.
-    async fn update_session_with_provider(
+    async fn session(&self, id: &SessionId) -> Result<Arc<BioRouterAcpSession>, sacp::Error> {
+        self.sessions
+            .lock()
+            .await
+            .get(id.0.as_ref())
+            .cloned()
+            .ok_or_else(|| sacp::Error::invalid_params().data("Session not found"))
+    }
+
+    async fn config_options(&self, id: &SessionId) -> serde_json::Value {
+        match self.session(id).await {
+            Ok(session) => session.options.lock().await.clone(),
+            Err(_) => serde_json::Value::Null,
+        }
+    }
+
+    async fn on_set_model(
         &self,
-        biorouter_session: &Session,
-    ) -> Result<(), sacp::Error> {
-        biorouter::session::activity::opening(
-            self.agent
-                .update_provider(self.provider.clone(), &biorouter_session.id),
-        )
-        .await
-        .map_err(|e| {
-            sacp::Error::internal_error().data(format!("Failed to set provider: {}", e))
-        })?;
-        Ok(())
+        id: &SessionId,
+        key: &str,
+        value: &str,
+    ) -> Result<serde_json::Value, sacp::Error> {
+        let session = self.session(id).await?;
+        let _turn = session.turn.lock().await;
+        if !Arc::ptr_eq(&session, &self.session(id).await?) {
+            return Err(sacp::Error::invalid_params().data("Session has been reloaded"));
+        }
+        let options = crate::models::select(&session.agent, &id.0, key, value).await?;
+        *session.options.lock().await = options.clone();
+        Ok(options)
+    }
+
+    async fn on_set_title(&self, id: &SessionId, title: &str) -> Result<String, sacp::Error> {
+        let session = self.session(id).await?;
+        let title = crate::naming::explicit_title(title)
+            .ok_or_else(|| sacp::Error::invalid_params().data("title"))?;
+        let stored = self
+            .factory
+            .config
+            .session_manager
+            .set_acp_title(&id.0, &title)
+            .await
+            .map_err(|_| sacp::Error::invalid_params().data("Cannot rename this session"))?;
+        session.suggest_title.store(false, Ordering::Release);
+        Ok(stored)
     }
 
     /// The setup writes `load_session` makes before it replays a chat, inside one
@@ -1002,32 +1137,42 @@ impl BioRouterAcpAgent {
     async fn on_load_session(
         &self,
         args: LoadSessionRequest,
+        _turn: OwnedMutexGuard<()>,
         cx: &JrConnectionCx<AgentToClient>,
     ) -> Result<LoadSessionResponse, sacp::Error> {
-        debug!(?args, "load session request");
-
-        let session_id = args.session_id.0.to_string();
-
-        let manager = self.agent.config.session_manager.clone();
-        let biorouter_session = manager.get_session(&session_id, true).await.map_err(|e| {
-            sacp::Error::invalid_params()
-                .data(format!("Failed to load session {}: {}", session_id, e))
+        let session_id = args.session_id.to_string();
+        let manager = &self.factory.config.session_manager;
+        let chat = manager.get_session(&session_id, true).await.map_err(|_| {
+            let error = sacp::Error::invalid_params();
+            if crate::naming::displayable_session_id(&session_id) {
+                error.data(format!("Failed to load session {session_id}"))
+            } else {
+                error.data("Failed to load session")
+            }
         })?;
-        self.update_session_with_provider(&biorouter_session)
-            .await?;
-
-        let conversation = biorouter_session.conversation.ok_or_else(|| {
-            sacp::Error::internal_error()
-                .data(format!("Session {} has no conversation data", session_id))
-        })?;
-
-        Self::open_loaded_session(&manager, &session_id, &args.cwd).await?;
-
-        let mut session = BioRouterAcpSession {
-            messages: conversation.clone(),
-            tool_requests: HashMap::new(),
-            cancel_token: None,
+        let cwd = if chat.message_count == 0 {
+            &args.cwd
+        } else {
+            &chat.working_dir
         };
+        let agent = self.session_agent(cwd, args.mcp_servers).await?;
+        let options = self.bind_provider(&agent, &chat).await?;
+        let suggest = chat.message_count == 0
+            && !chat.user_set_name
+            && chat.acp.as_ref().is_some_and(|origin| {
+                chat.name == crate::naming::fallback_title(&origin.client, &chat)
+            });
+        let session = BioRouterAcpSession::new(
+            agent,
+            options,
+            suggest,
+            self.factory.turns.for_session(&chat.id),
+        );
+        let conversation = chat.conversation.ok_or_else(|| {
+            sacp::Error::internal_error().data("Session has no conversation data")
+        })?;
+        Self::open_loaded_session(manager, &session_id, &args.cwd).await?;
+        let mut requests = HashMap::new();
 
         // Replay conversation history to client
         for message in conversation.messages() {
@@ -1052,14 +1197,14 @@ impl BioRouterAcpAgent {
                         ))?;
                     }
                     MessageContent::ToolRequest(tool_request) => {
-                        self.handle_tool_request(tool_request, &args.session_id, &mut session, cx)
+                        self.handle_tool_request(tool_request, &args.session_id, &mut requests, cx)
                             .await?;
                     }
                     MessageContent::ToolResponse(tool_response) => {
                         self.handle_tool_response(
                             tool_response,
                             &args.session_id,
-                            &mut session,
+                            &mut requests,
                             cx,
                         )
                         .await?;
@@ -1137,32 +1282,50 @@ impl BioRouterAcpAgent {
         Ok(None)
     }
 
+    async fn reserve_prompt(&self, id: &SessionId) -> Result<PromptTurn, sacp::Error> {
+        let guard = self.factory.turns.reserve(&id.0)?;
+        let session = self.session(id).await?;
+        let cancel = CancellationToken::new();
+        *session.cancel.lock().unwrap() = Some(cancel.clone());
+        Ok(PromptTurn {
+            session,
+            _guard: guard,
+            cancel,
+        })
+    }
+
     async fn on_prompt(
         &self,
         args: PromptRequest,
         cx: &JrConnectionCx<AgentToClient>,
+        auto_title_updates: bool,
+        turn: PromptTurn,
     ) -> Result<PromptResponse, sacp::Error> {
-        let session_id = args.session_id.0.to_string();
-        if !self.sessions.lock().await.contains_key(&session_id) {
-            return Err(
-                sacp::Error::invalid_params().data(format!("Session not found: {}", session_id))
-            );
-        }
-
+        let session_id = args.session_id.to_string();
         if let Some(response) = self.answer_dictation_in_prompt(&args, cx)? {
             return Ok(response);
         }
-
-        let cancel_token = CancellationToken::new();
-
-        {
-            let mut sessions = self.sessions.lock().await;
-            let session = sessions.get_mut(&session_id).ok_or_else(|| {
-                sacp::Error::invalid_params().data(format!("Session not found: {}", session_id))
-            })?;
-            session.cancel_token = Some(cancel_token.clone());
+        let agent = &turn.session.agent;
+        let cancel_token = &turn.cancel;
+        let title = turn
+            .session
+            .suggest_title
+            .swap(false, Ordering::AcqRel)
+            .then(|| crate::naming::prompt_title(&args))
+            .flatten();
+        if let Some(title) = title {
+            if let Ok(Some(stored)) = self
+                .factory
+                .config
+                .session_manager
+                .suggest_acp_title(&session_id, &title)
+                .await
+            {
+                if auto_title_updates {
+                    protocol::notify_title(cx, &args.session_id, &stored)?;
+                }
+            }
         }
-
         let user_message = Self::convert_acp_prompt_to_message(args.prompt);
 
         let session_config = SessionConfig {
@@ -1175,8 +1338,7 @@ impl BioRouterAcpAgent {
             reasoning_effort: None,
         };
 
-        let mut stream = self
-            .agent
+        let mut stream = agent
             .reply(user_message, session_config, Some(cancel_token.clone()))
             .await
             .map_err(|e| {
@@ -1185,7 +1347,9 @@ impl BioRouterAcpAgent {
 
         use futures::StreamExt;
 
-        while let Some(event) = stream.next().await {
+        let progress = crate::progress::Progress::new(args.session_id.clone(), cx.clone());
+        let mut requests = HashMap::new();
+        while let Some(event) = progress.scope(stream.next()).await {
             // Nothing that arrives after a cancel reaches the client.
             if cancel_token.is_cancelled() {
                 break;
@@ -1193,23 +1357,23 @@ impl BioRouterAcpAgent {
 
             match event {
                 Ok(biorouter::agents::AgentEvent::Message(message)) => {
-                    let mut sessions = self.sessions.lock().await;
-                    let session = sessions.get_mut(&session_id).ok_or_else(|| {
-                        sacp::Error::invalid_params()
-                            .data(format!("Session not found: {}", session_id))
-                    })?;
-
-                    session.messages.push(message.clone());
-
                     for content_item in &message.content {
-                        self.handle_message_content(content_item, &args.session_id, session, cx)
-                            .await?;
+                        progress.observe(content_item);
+                        self.handle_message_content(
+                            agent,
+                            content_item,
+                            &args.session_id,
+                            &mut requests,
+                            cx,
+                        )
+                        .await?;
                     }
                 }
                 Ok(_) => {}
                 Err(e) => {
                     drop(stream);
-                    self.agent.retire_unanswered_retry_note(&session_id).await;
+                    drop(progress);
+                    agent.retire_unanswered_retry_note(&session_id).await;
                     return Err(sacp::Error::internal_error()
                         .data(format!("Error in agent response stream: {}", e)));
                 }
@@ -1224,12 +1388,8 @@ impl BioRouterAcpAgent {
         // The token is taken out of the session before it is read, so a cancel
         // that arrives after this prompt ended finds nothing to cancel.
         drop(stream);
-        {
-            let mut sessions = self.sessions.lock().await;
-            if let Some(session) = sessions.get_mut(&session_id) {
-                session.cancel_token = None;
-            }
-        }
+        drop(progress);
+        turn.session.cancel.lock().unwrap().take();
         let cancelled = cancel_token.is_cancelled();
         if cancelled {
             // The one cancel note every surface leaves (owner ruling
@@ -1238,7 +1398,7 @@ impl BioRouterAcpAgent {
             // retires a provider retry's note the cancel left the last row
             // the model reads, which the next prompt would otherwise be sent
             // behind.
-            self.agent.record_turn_stopped(&session_id).await;
+            agent.record_turn_stopped(&session_id).await;
         }
 
         // ACP: a prompt the client cancelled answers `cancelled`.
@@ -1250,18 +1410,10 @@ impl BioRouterAcpAgent {
     }
 
     async fn on_cancel(&self, args: CancelNotification) -> Result<(), sacp::Error> {
-        debug!(?args, "cancel request");
-
-        let session_id = args.session_id.0.to_string();
-        let mut sessions = self.sessions.lock().await;
-
-        if let Some(session) = sessions.get_mut(&session_id) {
-            if let Some(ref token) = session.cancel_token {
-                info!(session_id = %session_id, "prompt cancelled");
+        if let Ok(session) = self.session(&args.session_id).await {
+            if let Some(token) = session.cancel.lock().unwrap().as_ref() {
                 token.cancel();
             }
-        } else {
-            warn!(session_id = %session_id, "cancel request for unknown session");
         }
 
         Ok(())
@@ -1270,6 +1422,8 @@ impl BioRouterAcpAgent {
 
 pub struct BioRouterAcpHandler {
     pub agent: Arc<BioRouterAcpAgent>,
+    client_name: Option<String>,
+    auto_title_updates: bool,
 }
 
 impl JrMessageHandler for BioRouterAcpHandler {
@@ -1284,86 +1438,7 @@ impl JrMessageHandler for BioRouterAcpHandler {
         message: MessageCx,
         cx: JrConnectionCx<AgentToClient>,
     ) -> Result<Handled<MessageCx>, sacp::Error> {
-        use sacp::util::MatchMessageFrom;
-        use sacp::JrRequestCx;
-
-        // A request the agent cannot complete is ANSWERED with its error. An
-        // error returned from this handler instead makes sacp close the whole
-        // connection without responding, and the client then waits forever for
-        // the answer: a `session/load` of a deleted chat took the connection
-        // down with it, and an in-process test client hung with nothing in the
-        // log. Only a failure to write to the client itself is returned.
-        MatchMessageFrom::new(message, &cx)
-            .if_request(
-                |req: InitializeRequest, req_cx: JrRequestCx<InitializeResponse>| async {
-                    req_cx.respond_with_result(self.agent.on_initialize(req).await)
-                },
-            )
-            .await
-            .if_request(
-                |_req: AuthenticateRequest, req_cx: JrRequestCx<AuthenticateResponse>| async {
-                    req_cx.respond(AuthenticateResponse::new())
-                },
-            )
-            .await
-            .if_request(
-                |req: NewSessionRequest, req_cx: JrRequestCx<NewSessionResponse>| async {
-                    match self.agent.on_new_session(req).await {
-                        Ok(response) => {
-                            let session_id = response.session_id.clone();
-                            req_cx.respond(response)?;
-                            self.agent.announce_dictate_command(session_id, &cx)
-                        }
-                        Err(error) => {
-                            warn!(%error, "session/new failed");
-                            req_cx.respond_with_error(error)
-                        }
-                    }
-                },
-            )
-            .await
-            .if_request(
-                |req: LoadSessionRequest, req_cx: JrRequestCx<LoadSessionResponse>| async {
-                    let session_id = req.session_id.clone();
-                    match self.agent.on_load_session(req, &cx).await {
-                        Ok(response) => {
-                            req_cx.respond(response)?;
-                            self.agent.announce_dictate_command(session_id, &cx)
-                        }
-                        Err(error) => {
-                            warn!(%session_id, %error, "session/load failed");
-                            req_cx.respond_with_error(error)
-                        }
-                    }
-                },
-            )
-            .await
-            .if_request(
-                |req: PromptRequest, req_cx: JrRequestCx<PromptResponse>| async {
-                    // Spawn the prompt processing in a task so we don't block the event loop.
-                    // This allows permission responses to be processed while the agent is working.
-                    let agent = self.agent.clone();
-                    let cx_clone = cx.clone();
-                    cx.spawn(async move {
-                        match agent.on_prompt(req, &cx_clone).await {
-                            Ok(response) => {
-                                req_cx.respond(response)?;
-                            }
-                            Err(e) => {
-                                req_cx.respond_with_error(e)?;
-                            }
-                        }
-                        Ok(())
-                    })?;
-                    Ok(())
-                },
-            )
-            .await
-            .if_notification(|notif: CancelNotification| async {
-                self.agent.on_cancel(notif).await
-            })
-            .await
-            .done()
+        protocol::dispatch(self, message, cx).await
     }
 }
 
@@ -1373,18 +1448,23 @@ where
     R: futures::AsyncRead + Unpin + Send + 'static,
     W: futures::AsyncWrite + Unpin + Send + 'static,
 {
-    let handler = BioRouterAcpHandler { agent };
-
-    AgentToClient::builder()
-        .name("biorouter-acp")
-        .with_handler(handler)
-        .serve(ByteStreams::new(write, read))
-        .await?;
-
-    Ok(())
+    let handler = BioRouterAcpHandler {
+        agent,
+        client_name: None,
+        auto_title_updates: false,
+    };
+    transport::serve(handler, read, write).await
 }
 
 pub async fn run(builtins: Vec<String>) -> Result<()> {
+    run_stdio(builtins, false).await
+}
+
+pub async fn run_client_only() -> Result<()> {
+    run_stdio(Vec::new(), true).await
+}
+
+async fn run_stdio(builtins: Vec<String>, client_only: bool) -> Result<()> {
     biorouter::dictation::activation::set_process_surface(
         biorouter::dictation::activation::Surface::Acp,
     );
@@ -1396,7 +1476,14 @@ pub async fn run(builtins: Vec<String>) -> Result<()> {
     // stdio transport: the peer is the local process that launched us (an
     // editor / Jupyter AI), running with the user's own privileges, so load the
     // user's enabled config extensions — matching the CLI and GUI.
-    let mut agent = BioRouterAcpAgent::new(builtins, true).await?;
+    //
+    // Settings over stdio (agent-settings S5, decision O-8): the core host, raising no card,
+    // because an ACP client cannot prove a person answered one. A cosmetic change and a
+    // tightening apply; every change that needs the person answers where to make it. The
+    // WebSocket transport serves no Settings at all (`run_ws`).
+    biorouter::settings::host::install(Arc::new(biorouter::settings::terminal::acp_host()));
+    let mut agent = BioRouterAcpAgent::new(builtins, !client_only).await?;
+    agent.factory.client_only = client_only;
     if client_hides_dictate(std::env::var(ACP_CLIENT_ENV).ok().as_deref()) {
         agent = agent.without_dictate_command();
     }
@@ -1416,51 +1503,24 @@ fn client_hides_dictate(client: Option<&str>) -> bool {
 /// artifacts connect with zero configuration.
 pub const DEFAULT_WS_ADDR: &str = "127.0.0.1:11577";
 
-/// Map a tungstenite error into `std::io::Error` for sacp's `Lines` transport.
-fn ws_io_err(e: tokio_tungstenite::tungstenite::Error) -> std::io::Error {
-    std::io::Error::other(e)
-}
-
-/// Serve ACP over a single WebSocket connection.
-///
-/// Over stdio, ACP frames are newline-delimited JSON-RPC messages. A WebSocket
-/// already delivers discrete frames, so each text frame carries exactly one
-/// JSON-RPC message and we use sacp's message-based `Lines` transport rather
-/// than re-framing a byte stream.
+/// Artifact connections may share configuration, never another connection's live sessions.
 pub async fn serve_ws(
     agent: Arc<BioRouterAcpAgent>,
     ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
 ) -> Result<()> {
-    use futures::{SinkExt, StreamExt};
-    use tokio_tungstenite::tungstenite::Message;
-
-    let handler = BioRouterAcpHandler { agent };
-    let (ws_sink, ws_stream) = ws.split();
-
-    // Outgoing: one serialized JSON-RPC message -> one WS text frame.
-    let outgoing = ws_sink
-        .sink_map_err(ws_io_err)
-        .with(|line: String| async move { Ok::<Message, std::io::Error>(Message::text(line)) });
-
-    // Incoming: WS frames -> JSON-RPC message strings. Control frames (ping/
-    // pong) are dropped; a close frame ends the stream.
-    let incoming = ws_stream.filter_map(|msg| async move {
-        match msg {
-            Ok(Message::Text(t)) => Some(Ok(t.to_string())),
-            Ok(Message::Binary(b)) => Some(Ok(String::from_utf8_lossy(b.as_ref()).into_owned())),
-            Ok(Message::Close(_)) => None,
-            Ok(_) => None,
-            Err(e) => Some(Err(ws_io_err(e))),
-        }
-    });
-
-    AgentToClient::builder()
-        .name("biorouter-acp")
-        .with_handler(handler)
-        .serve(sacp::Lines::new(outgoing, incoming))
-        .await?;
-
-    Ok(())
+    let connection = BioRouterAcpAgent {
+        factory: agent.factory.clone(),
+        provider: agent.provider.clone(),
+        sessions: Mutex::new(HashMap::new()),
+        allow_stdio_mcp: false,
+        dictate_available: false,
+    };
+    let handler = BioRouterAcpHandler {
+        agent: Arc::new(connection),
+        client_name: None,
+        auto_title_updates: false,
+    };
+    transport::serve_ws(handler, ws).await
 }
 
 /// Name of the environment variable carrying the WebSocket bearer token.
@@ -1512,7 +1572,7 @@ fn resolve_ws_token() -> String {
 }
 
 /// Run the ACP agent as a WebSocket server, accepting many client connections.
-/// Each connection is served by the shared agent over its own ACP session.
+/// Each connection has a separate set of ACP sessions.
 ///
 /// The transport is authenticated. Anything that can open a TCP socket to this
 /// port -- any local process, and any web page the user happens to be visiting,
@@ -1629,6 +1689,21 @@ mod tests {
     use std::io::Write;
     use tempfile::NamedTempFile;
     use test_case::test_case;
+
+    #[test]
+    fn saved_chats_serialize_turns_across_connections_but_other_chats_keep_running() {
+        let first = Arc::new(TurnLocks::default());
+        let second = first.clone();
+        let chat = first.for_session("saved");
+        let prompt = first.reserve("saved").unwrap();
+        assert!(second.reserve("saved").is_err());
+        assert!(second.reserve("other").is_ok());
+        drop(prompt);
+        let reload = second.reserve("saved").unwrap();
+        assert!(chat.try_lock().is_err());
+        drop(reload);
+        assert!(chat.try_lock().is_ok());
+    }
 
     #[test]
     fn audio_content_becomes_the_catalog_note_in_the_turn() {
@@ -1989,7 +2064,7 @@ print(\"hello, world\")
 
     async fn open_acp_session(agent: &BioRouterAcpAgent, dir: &std::path::Path) -> String {
         agent
-            .on_new_session(NewSessionRequest::new(dir))
+            .on_new_session(NewSessionRequest::new(dir), None)
             .await
             .expect("the ACP new session handler opens a chat")
             .session_id
@@ -2087,9 +2162,10 @@ print(\"hello, world\")
         let stdio_dir = tempfile::tempdir().unwrap();
         let stdio = acp_agent_with_the_dictionary_loaded(stdio_dir.path()).await;
         let stdio_session = open_acp_session(&stdio, stdio_dir.path()).await;
-        assert!(stdio.agent.dictionary_learning_enabled());
+        let stdio_agent = stdio.sessions.lock().await[&stdio_session].agent.clone();
+        assert!(stdio_agent.dictionary_learning_enabled());
         assert_eq!(
-            dictionary_tool_names(stdio.agent.list_tools(&stdio_session, None).await),
+            dictionary_tool_names(stdio_agent.list_tools(&stdio_session, None).await),
             expected,
             "control: an ACP stdio agent with the Dictionary loaded offers its tools"
         );
@@ -2099,17 +2175,18 @@ print(\"hello, world\")
             .await
             .deny_stdio_mcp();
         let ws_session = open_acp_session(&ws, ws_dir.path()).await;
-        assert!(!ws.agent.dictionary_learning_enabled());
+        let ws_agent = ws.sessions.lock().await[&ws_session].agent.clone();
+        assert!(!ws_agent.dictionary_learning_enabled());
         assert_eq!(
             dictionary_tool_names(
-                ws.agent
+                ws_agent
                     .list_tools_for_permission_settings(&ws_session, None)
                     .await
             ),
             expected,
             "premise: the Dictionary extension is installed on the WebSocket agent"
         );
-        let offered = dictionary_tool_names(ws.agent.list_tools(&ws_session, None).await);
+        let offered = dictionary_tool_names(ws_agent.list_tools(&ws_session, None).await);
         assert!(
             offered.is_empty(),
             "an ACP WebSocket chat offered the model dictionary tools: {offered:?}"
@@ -2223,7 +2300,7 @@ mod decision_log_tests {
                 })
                 .await
                 .unwrap();
-                let manager = agent.agent.config.session_manager.clone();
+                let manager = agent.factory.config.session_manager.clone();
                 let chat = manager
                     .create_session(
                         temp_dir.path().to_path_buf(),

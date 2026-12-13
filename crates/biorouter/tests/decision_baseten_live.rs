@@ -144,6 +144,7 @@ fn three_questions() -> IndexMap<String, Question> {
 
 fn ask(questions: IndexMap<String, Question>, note: &str) -> DecisionRequest {
     DecisionRequest {
+        images: Vec::new(),
         questions,
         context: DecisionContext::Text(note.into()),
     }

@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::privacy::{ModelAffiliation, ProviderTier};
 use crate::providers::base::{ProviderMetadata, ProviderType};
 use crate::providers::decision::chat::{declared_axes, DecisionChatKind};
-use crate::providers::decision::OLLAMA_DECISION_PROVIDER;
+use crate::providers::decision::{LLAMACPP_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER};
 use crate::providers::{
     self_hosted_affiliation, self_hosted_tier, ucsf_gateway_affiliation, ucsf_gateway_tier,
 };
@@ -135,6 +135,17 @@ pub fn preview_axes(
                 cloud_model,
                 moved_address: axes.moved_address && !cloud_model,
                 ..axes
+            }
+        }
+        // The bundled decision server is always on this computer: it never reads
+        // `LLAMACPP_EXTERNAL_HOST`, so no address can move it.
+        LLAMACPP_DECISION_PROVIDER => {
+            let (tier, affiliation) = declared_axes(DecisionChatKind::LlamaServer, model);
+            PreviewAxes {
+                tier,
+                affiliation,
+                moved_address: false,
+                cloud_model: false,
             }
         }
         // A private provider this does not know how to place: the stricter answer.
@@ -435,6 +446,7 @@ mod tests {
                 let mut expected = vec![
                     "custom_ollama_here",
                     "llamacpp",
+                    "llamacpp_decision",
                     "ollama",
                     "ollama_decision",
                     "versa_azure",
@@ -485,6 +497,13 @@ mod tests {
                         "qwen3.8-27b",
                         Some(("LLAMACPP_EXTERNAL_HOST", ELSEWHERE)),
                         Public,
+                    ),
+                    // The decision instance never reads the chat server's external host.
+                    (
+                        "llamacpp_decision",
+                        "clef-27b",
+                        Some(("LLAMACPP_EXTERNAL_HOST", ELSEWHERE)),
+                        Private,
                     ),
                     (
                         "versa_azure",

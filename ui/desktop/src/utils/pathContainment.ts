@@ -26,13 +26,93 @@ export function canonicalizeForContainment(p: string): string {
   }
 }
 
+/** One `fs.realpath` walk, with a synchronous throw (a bad argument) reported as a failure. */
+function realpathWalk(p: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    try {
+      fsSync.realpath(p, (error, resolved) => (error ? reject(error) : resolve(resolved)));
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
+/**
+ * {@link canonicalizeForContainment} without blocking the main thread: the same
+ * walk and the same fallback, answered by the callback `fs.realpath`, whose
+ * `lstat` of each component runs in libuv's thread pool.
+ *
+ * ⚠ Deliberately NOT `fs.promises.realpath` or `fs.realpath.native`. Those ask
+ * the C library's `realpath(3)`, which on macOS also folds each name to its
+ * letter case on disk: `/users/ada/x` comes back as `/Users/ada/x`, where
+ * `fs.realpathSync` keeps `/users/ada/x` (measured on macOS, December 2026).
+ * Containment compares case-sensitively, so the native call would admit
+ * spellings the synchronous check refuses; on Windows its counterpart also turns
+ * a mapped drive into its network share. Both checks must give one answer, so
+ * both walk the path the way `fs.realpathSync` does.
+ *
+ * `memo` shares canonical forms within one batch of decisions (see
+ * {@link createPreviewAllowlist}), including the ancestors a missing path
+ * falls back to, so siblings in one missing folder walk it once.
+ */
+export function canonicalizeForContainmentAsync(
+  p: string,
+  memo?: Map<string, Promise<string>>
+): Promise<string> {
+  const known = memo?.get(p);
+  if (known) return known;
+  const canonical = (async () => {
+    try {
+      return await realpathWalk(p);
+    } catch {
+      const parent = path.dirname(p);
+      if (parent === p) return p;
+      return path.join(await canonicalizeForContainmentAsync(parent, memo), path.basename(p));
+    }
+  })();
+  memo?.set(p, canonical);
+  return canonical;
+}
+
+// --- Each rule written once ----------------------------------------------------
+//
+// The allowlist rules below are generators: each yields every path it needs
+// canonicalized, in the order it needs them, and is handed back the canonical
+// form. `runNow` answers with `fs.realpathSync` (the synchronous exports, used by
+// the single-file readers); `runOffThread` answers with the walk above (the
+// batched existence check, `createPreviewAllowlist`). So the two can never apply
+// different rules, or the same rules in a different order.
+
+/** A rule that needs paths canonicalized: yields a path, receives its canonical form. */
+type Canonicalizing<T> = Generator<string, T, string>;
+
+function runNow<T>(steps: Canonicalizing<T>): T {
+  let step = steps.next();
+  while (!step.done) step = steps.next(canonicalizeForContainment(step.value));
+  return step.value;
+}
+
+async function runOffThread<T>(
+  steps: Canonicalizing<T>,
+  memo: Map<string, Promise<string>>
+): Promise<T> {
+  let step = steps.next();
+  while (!step.done) step = steps.next(await canonicalizeForContainmentAsync(step.value, memo));
+  return step.value;
+}
+
+function* pathContained(candidate: string, roots: string[]): Canonicalizing<boolean> {
+  const canonical = yield candidate;
+  for (const root of roots) {
+    const canonicalRoot = yield root;
+    if (canonical.startsWith(canonicalRoot + path.sep) || canonical === canonicalRoot) return true;
+  }
+  return false;
+}
+
 /** True iff `candidate` (already path.resolve'd) lives under one of `roots`. */
 export function isPathContained(candidate: string, roots: string[]): boolean {
-  const canonical = canonicalizeForContainment(candidate);
-  return roots.some((root) => {
-    const canonicalRoot = canonicalizeForContainment(root);
-    return canonical.startsWith(canonicalRoot + path.sep) || canonical === canonicalRoot;
-  });
+  return runNow(pathContained(candidate, roots));
 }
 
 // --- Directive 2: sensitive-path denial + mode-aware preview scope ----------
@@ -63,11 +143,12 @@ const SENSITIVE_ABSOLUTE_PREFIXES = [
   '/lib64',
 ];
 
-function comparisonPath(p: string): string {
-  return canonicalizeForContainment(p).toLowerCase().split(path.sep).join('/');
+function* comparisonPath(p: string): Canonicalizing<string> {
+  const canonical = yield p;
+  return canonical.toLowerCase().split(path.sep).join('/');
 }
 
-function windowsSensitivePrefixes(): string[] {
+function* windowsSensitivePrefixes(): Canonicalizing<string[]> {
   if (process.platform !== 'win32') return [];
 
   const systemDrive = process.env.SystemDrive || path.parse(process.cwd()).root.slice(0, 2) || 'C:';
@@ -82,7 +163,11 @@ function windowsSensitivePrefixes(): string[] {
     `${systemDrive}\\Program Files (x86)`,
     `${systemDrive}\\ProgramData`,
   ];
-  return [...new Set(roots.filter((root): root is string => !!root).map(comparisonPath))];
+  const prefixes: string[] = [];
+  for (const root of roots.filter((root): root is string => !!root)) {
+    prefixes.push(yield* comparisonPath(root));
+  }
+  return [...new Set(prefixes)];
 }
 
 /** Credential / persistence directories under $HOME, `/`-separated + lowercased
@@ -109,8 +194,8 @@ const SENSITIVE_HOME_SUBPATHS = [
 
 /** True for an OS temp tree (`/tmp`, `$TMPDIR`, `/var/folders/**`), which is
  *  ordinary scratch space and must never be treated as sensitive. */
-function isTempPreviewPath(canonicalLower: string): boolean {
-  const tempRoots = [comparisonPath('/tmp'), comparisonPath(os.tmpdir())];
+function* isTempPreviewPath(canonicalLower: string): Canonicalizing<boolean> {
+  const tempRoots = [yield* comparisonPath('/tmp'), yield* comparisonPath(os.tmpdir())];
   if (tempRoots.some((r) => canonicalLower === r || canonicalLower.startsWith(r + '/'))) {
     return true;
   }
@@ -138,8 +223,8 @@ function isSensitiveHomeSubpath(candidate: string, home: string): boolean {
 /**
  * Whether previewing `candidate` would expose an extremely-sensitive location
  * (system directory, SSH keys, keychains, launchd, cloud creds, browser
- * credential stores). Denied in EVERY mode. Symlink-aware: the path is
- * canonicalized first so a symlink cannot dodge the check.
+ * credential stores). Denied in EVERY mode. Symlink-aware: the canonical path
+ * is checked as well as the spelling, so a symlink cannot dodge the check.
  *
  * ⚠ The home-folder deny runs BEFORE the temp-tree exemption, and is asked of
  * the canonical home and of HOME as given. The exemption used to come first,
@@ -149,11 +234,20 @@ function isSensitiveHomeSubpath(candidate: string, home: string): boolean {
  * folder is one wherever the home happens to live.
  */
 export function isSensitivePreviewPath(candidate: string): boolean {
-  const canonical = comparisonPath(candidate);
+  return runNow(sensitivePreviewPath(candidate));
+}
+
+function* sensitivePreviewPath(candidate: string): Canonicalizing<boolean> {
   const spelled = spelledPath(candidate);
   const homeGiven = os.homedir();
+  // Spelled inside a credential folder of the home as given: denied before
+  // anything touches the disk. Only an earlier exit, never a new rule: the same
+  // comparison is one of the four in the loop below.
+  if (homeGiven && isSensitiveHomeSubpath(spelled, spelledPath(homeGiven))) return true;
+
+  const canonical = yield* comparisonPath(candidate);
   if (homeGiven) {
-    const homes = [comparisonPath(homeGiven), spelledPath(homeGiven)];
+    const homes = [yield* comparisonPath(homeGiven), spelledPath(homeGiven)];
     for (const home of homes) {
       if (isSensitiveHomeSubpath(canonical, home) || isSensitiveHomeSubpath(spelled, home)) {
         return true;
@@ -161,9 +255,9 @@ export function isSensitivePreviewPath(candidate: string): boolean {
     }
   }
 
-  if (isTempPreviewPath(canonical)) return false;
+  if (yield* isTempPreviewPath(canonical)) return false;
 
-  for (const prefix of [...SENSITIVE_ABSOLUTE_PREFIXES, ...windowsSensitivePrefixes()]) {
+  for (const prefix of [...SENSITIVE_ABSOLUTE_PREFIXES, ...(yield* windowsSensitivePrefixes())]) {
     if (canonical === prefix || canonical.startsWith(prefix + '/')) return true;
   }
   return false;
@@ -204,6 +298,8 @@ export function reachesUnchosenNetworkHost(
   });
 }
 
+type PreviewAllowlistOptions = { fullyAutomatic: boolean; platform?: typeof process.platform };
+
 /**
  * The preview allowlist decision, factoring in the permission mode.
  *   - A Windows network path outside `roots` is denied in EVERY mode, before
@@ -216,12 +312,45 @@ export function reachesUnchosenNetworkHost(
 export function isFilePathAllowedForPreview(
   candidate: string,
   roots: string[],
-  opts: { fullyAutomatic: boolean; platform?: typeof process.platform }
+  opts: PreviewAllowlistOptions
 ): boolean {
+  return runNow(filePathAllowedForPreview(candidate, roots, opts));
+}
+
+function* filePathAllowedForPreview(
+  candidate: string,
+  roots: string[],
+  opts: PreviewAllowlistOptions
+): Canonicalizing<boolean> {
   if (reachesUnchosenNetworkHost(candidate, roots, opts.platform)) return false;
-  if (isSensitivePreviewPath(candidate)) return false;
+  if (yield* sensitivePreviewPath(candidate)) return false;
   if (opts.fullyAutomatic) return true;
-  return isPathContained(candidate, roots);
+  return yield* pathContained(candidate, roots);
+}
+
+/**
+ * {@link isFilePathAllowedForPreview} for a batch of candidates checked against
+ * ONE set of roots and ONE mode, without blocking the main thread.
+ *
+ * The same rules in the same order (the generators above), differing only in
+ * cost:
+ *   - every canonicalization is {@link canonicalizeForContainmentAsync}, so the
+ *     disk is read in libuv's thread pool, never on the main thread;
+ *   - each path is canonicalized at most once per batch. The synchronous check
+ *     canonicalized the home folder, `/tmp`, the OS temp folder and each root
+ *     again for every candidate, about 11 walks a path, which made the 512-path
+ *     existence check of a transcript cost 35 ms (all present) to 120 ms (all
+ *     missing) of main-thread time on a warm local disk.
+ *
+ * Nothing is remembered between batches: a new batch canonicalizes everything
+ * again, so a folder created or relinked since the last one is seen.
+ */
+export function createPreviewAllowlist(
+  roots: string[],
+  opts: PreviewAllowlistOptions
+): (candidate: string) => Promise<boolean> {
+  const memo = new Map<string, Promise<string>>();
+  return (candidate) => runOffThread(filePathAllowedForPreview(candidate, roots, opts), memo);
 }
 
 /**

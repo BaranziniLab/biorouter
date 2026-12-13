@@ -1867,3 +1867,56 @@ async fn observation_learner_checks_golden_pairs_and_message_volume() {
         .await
         .unwrap();
 }
+
+/// Agent settings S2, written before the settings write was lifted out of the route: the body
+/// is read before the caller is asked about, a caller without the proof is refused with the
+/// agent sentence and changes nothing, and the person's change answers with the settings
+/// after it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn s2_a_settings_change_reads_its_body_then_asks_who_is_asking() {
+    let (_state, app) = daemon().await;
+    let before = get(&app, "/dictionary/settings", Caller::Proof).await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+    for caller in [Caller::SecretOnly, Caller::StatedPrivate, Caller::Proof] {
+        let malformed = post(
+            &app,
+            "/dictionary/settings",
+            caller,
+            json!("raise everything"),
+        )
+        .await;
+        assert_eq!(
+            malformed.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{caller:?}: {}",
+            malformed.body
+        );
+        assert_eq!(malformed.body["code"], "bad_request", "{caller:?}");
+    }
+    let raise = json!({"agent_writes": "add", "learn_from_chats": true});
+    for caller in [Caller::SecretOnly, Caller::StatedPrivate] {
+        let refused = post(&app, "/dictionary/settings", caller, raise.clone()).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{caller:?}");
+        assert_eq!(refused.body["code"], "agent", "{caller:?}");
+        assert_eq!(refused.body["message"], MSG_DICTIONARY_AGENT, "{caller:?}");
+    }
+    let still = get(&app, "/dictionary/settings", Caller::Proof).await;
+    assert_eq!(still.body["agent_writes"], before.body["agent_writes"]);
+    assert_eq!(
+        still.body["learn_from_chats"],
+        before.body["learn_from_chats"]
+    );
+    let changed = post(&app, "/dictionary/settings", Caller::Proof, raise).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(changed.body["agent_writes"], "add");
+    assert_eq!(changed.body["learn_from_chats"], true);
+    let lowered = post(
+        &app,
+        "/dictionary/settings",
+        Caller::Proof,
+        json!({"agent_writes": "suggest", "learn_from_chats": false}),
+    )
+    .await;
+    assert_eq!(lowered.status, StatusCode::OK, "{}", lowered.body);
+}

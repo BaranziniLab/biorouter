@@ -29,9 +29,20 @@ import { SKILL_UPDATES_COPY } from './copy';
  * The daemon owns every decision: which folder is a BAAM skill, whether an update applies, what
  * a row says. This module reads its answers (`GET /skills/updates`) and sends a person's
  * choices, each with the user-action proof, because the person routes refuse without it
- * (`package_removal_allowed`, SD-21 on a keyless `biorouter serve`). A served page sends the
- * same headers; its person is proved by the document's cookie and Fetch Metadata.
+ * (`package_removal_allowed`, SD-21 on a keyless `biorouter serve`). A served page sends no
+ * headers of its own: its person is proved by the document's cookie and Fetch Metadata.
  */
+
+/**
+ * The headers for a route only a person may use. The desktop proves the person with
+ * `X-User-Action`. A served page sends nothing: `userActionHeaders` names the host's provider
+ * in a browser (`X-Caller-Provider`), and a request naming a provider is a model, which these
+ * routes refuse on every daemon. Sending it refused the page's person whenever the host had a
+ * provider configured.
+ */
+export async function personHeaders(): Promise<Record<string, string>> {
+  return isBrowserSurface() ? {} : userActionHeaders();
+}
 
 /** The states that wait for a person: the daemon's `UpdateState::needs_person`. */
 export function needsPerson(state: UpdateState | null | undefined): boolean {
@@ -99,7 +110,7 @@ export function errorText(error: unknown): string {
 
 export async function checkForSkillUpdates(): Promise<SkillUpdateCheckResponse> {
   const response = await checkSkillUpdates<true>({
-    headers: await userActionHeaders(),
+    headers: await personHeaders(),
     throwOnError: true,
   });
   return response.data;
@@ -108,7 +119,7 @@ export async function checkForSkillUpdates(): Promise<SkillUpdateCheckResponse> 
 export async function applyWaitingSkillUpdates(ids: string[]): Promise<SkillUpdatesOverview> {
   const response = await applySkillUpdates<true>({
     body: { ids },
-    headers: await userActionHeaders(),
+    headers: await personHeaders(),
     throwOnError: true,
   });
   return response.data.overview;
@@ -121,7 +132,7 @@ export async function setSkillUpdates(
 ): Promise<SkillUpdatesOverview> {
   const response = await setSkillUpdateSettings<true>({
     body: { id, updates, keep },
-    headers: await userActionHeaders(),
+    headers: await personHeaders(),
     throwOnError: true,
   });
   return response.data.overview;
@@ -130,7 +141,7 @@ export async function setSkillUpdates(
 export async function restoreSkill(id: string, backup?: string): Promise<SkillUpdatesOverview> {
   const response = await restoreSkillBackup<true>({
     body: { id, backup: backup ?? null },
-    headers: await userActionHeaders(),
+    headers: await personHeaders(),
     throwOnError: true,
   });
   return response.data.overview;
@@ -143,7 +154,7 @@ export async function deleteSavedCopies(
 ): Promise<SkillUpdatesOverview> {
   const response = await deleteSkillBackups<true>({
     body: { id, backup: backup ?? null },
-    headers: await userActionHeaders(),
+    headers: await personHeaders(),
     throwOnError: true,
   });
   return response.data.overview;
@@ -188,7 +199,7 @@ export async function claimSkillNotices(): Promise<SkillNotice[]> {
   try {
     const response = await claimSkillUpdateNotices<true>({
       body: { surface: noticeSurface() },
-      headers: await userActionHeaders(),
+      headers: await personHeaders(),
       throwOnError: true,
     });
     return response.data ?? [];
@@ -208,7 +219,7 @@ export interface SkillUpdates {
 }
 
 /**
- * The update status for Settings > Skills. Read again whenever `revision` moves: the catalog's
+ * The update status for the Skills page. Read again whenever `revision` moves: the catalog's
  * generation, which a run moves through its catalog event, so a row's state follows a run
  * another window or the schedule made without a refresh.
  */

@@ -50,6 +50,10 @@ const ALLOWED_FIELDS: &[(&str, &str)] = &[
     ("elapsed_ms", "a model install's time"),
     ("ready_ms", "a warm up's load"),
     ("decode_ms", "a warm up's decode"),
+    (
+        "card",
+        "the id of the ended chat card a person allowed a speech model change on",
+    ),
 ];
 
 /// Files whose names match but that hold no dictation data, each with the reason.

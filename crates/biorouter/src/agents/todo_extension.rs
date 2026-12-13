@@ -547,15 +547,15 @@ impl TodoClient {
     }
 
     fn max_items() -> usize {
-        std::env::var("BIOROUTER_TODO_MAX_ITEMS")
-            .ok()
+        crate::config::Config::global()
+            .get_param_text("BIOROUTER_TODO_MAX_ITEMS")
             .and_then(|s| s.parse().ok())
             .unwrap_or(DEFAULT_MAX_ITEMS)
     }
 
     fn max_chars() -> usize {
-        std::env::var("BIOROUTER_TODO_MAX_CHARS")
-            .ok()
+        crate::config::Config::global()
+            .get_param_text("BIOROUTER_TODO_MAX_CHARS")
             .and_then(|s| s.parse().ok())
             .unwrap_or(50_000)
     }

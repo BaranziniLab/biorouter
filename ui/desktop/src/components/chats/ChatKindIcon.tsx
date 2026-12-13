@@ -24,8 +24,7 @@ interface ChatKindIconProps {
 }
 
 /**
- * The one glyph that says what a chat IS (a chat, a Crew task, a branch, a
- * sub-agent, an app, a scheduled run, a terminal) and whether it is private.
+ * The shared glyph for a chat's kind and privacy mark.
  *
  * ⚠ **This replaced the dense privacy dot on every chat list.** The dot was a
  * second mark sitting beside an icon that was identical for all six kinds, so a

@@ -336,11 +336,15 @@ fn private_history_path(path: &Path) -> std::io::Result<BoundedPath> {
     Ok(bound)
 }
 
+/// The setting that keeps the undo history across restarts: on unless its environment
+/// variable, or else its value in `config.yaml`, says `0`, `false`, `no` or `off`.
+pub const PERSIST_UNDO_KEY: &str = "BIOROUTER_PERSIST_UNDO";
+
 /// `<config>/developer_undo/<hash-of-working-dir>.json`, honoring the
 /// `BIOROUTER_PATH_ROOT` test override the rest of the app uses. Returns `None`
 /// (in-memory only) when persistence is opted out or no config dir resolves.
 fn persist_path_for(working_dir: &Path) -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("BIOROUTER_PERSIST_UNDO") {
+    if let Some(v) = biorouter_sandbox::host_settings::setting_text(PERSIST_UNDO_KEY) {
         let v = v.trim().to_ascii_lowercase();
         if matches!(v.as_str(), "0" | "false" | "no" | "off") {
             return None;

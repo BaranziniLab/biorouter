@@ -33,6 +33,21 @@ permissions:
   contents: read
 
 jobs:
+  jupyter-adapter:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Jupyter AI persona compatibility
+        run: |
+          python3 -m venv "$RUNNER_TEMP/jupyter"
+          python="$RUNNER_TEMP/jupyter/bin/python"
+          "$python" -m pip install ./integrations/jupyter-ai
+          # The adapter unit tests mock process launch. The Windows job exercises the release binary.
+          BIOROUTER_EXECUTABLE="$python" "$python" -m unittest discover -s integrations/jupyter-ai/tests
+
   windows-runtime:
     # contents: write only because GitHub lists a DRAFT release to a token that
     # can write, and the draft is what the publish gate asks about (62aa38428).
@@ -52,6 +67,9 @@ jobs:
             throw 'Release version must be stable major.minor.patch without a v prefix'
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - name: Parse the installed application smoke helper
         shell: pwsh
         run: |
@@ -233,6 +251,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $cliVersion -notmatch [regex]::Escape($env:VERSION)) {
             throw "Packaged CLI did not report $env:VERSION"
           }
+          python -I scripts/check-acp-compat.py $cli
+          if ($LASTEXITCODE -ne 0) { throw "ACP Explorer and Jupyter stdio compatibility failed" }
           $daemonVersion = & $daemon --version
           if ($LASTEXITCODE -ne 0 -or $daemonVersion -notmatch [regex]::Escape($env:VERSION)) {
             throw "Packaged daemon did not report $env:VERSION"

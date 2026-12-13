@@ -410,6 +410,34 @@ async fn issue545_an_unoffered_prefixed_name_lists_only_the_offered_tools() {
     );
 }
 
+/// Preview 6, L2: a name no extension lists, under the prefix of an extension this turn
+/// offered, is refused at admission in approve mode: no card is raised, nothing runs, and the
+/// answer names that extension's offered tool and no private one. A real tool of that
+/// extension still raises its card in the same mode.
+#[tokio::test]
+async fn issue545_an_unknown_name_of_an_offered_extension_is_refused_without_a_card() {
+    let ask = "permissions:\n  ask: [\"code_execution__.*\"]\n";
+    let fixture = Fixture::new("code_execution__nope", ask, HooksConfig::default()).await;
+    let (cards, transcript) = fixture.run().await;
+    let text = transcript.to_string();
+    assert!(cards.is_empty(), "{cards:?}");
+    assert!(fixture.public_calls.lock().unwrap().is_empty());
+    assert!(
+        text.contains("No tool named `code_execution__nope` is offered for this turn"),
+        "{text}"
+    );
+    assert!(text.contains(&format!("`{CANONICAL}`")), "{text}");
+    assert!(
+        !text.contains(HIDDEN),
+        "the refusal named a withheld private tool"
+    );
+
+    let fixture = Fixture::new(CANONICAL, ask, HooksConfig::default()).await;
+    let (cards, _) = fixture.run().await;
+    assert_eq!(cards, vec![CANONICAL.to_string()]);
+    assert!(fixture.public_calls.lock().unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn issue545_canonical_managed_deny_also_blocks_the_bare_alias_before_dispatch() {
     for pattern in [CANONICAL, "code_execution__.*"] {

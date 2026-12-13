@@ -22,6 +22,50 @@ pub struct ApiClient {
     tls_config: Option<TlsConfig>,
 }
 
+/// Opaque, borrowed account check for a live model change. Never persist or log
+/// credentials or their fingerprints alongside a provider restore binding.
+pub struct SessionAccount<'a> {
+    auth: AccountAuth<'a>,
+    default_headers: Option<&'a HeaderMap>,
+}
+
+#[derive(PartialEq)]
+enum AccountAuth<'a> {
+    Bearer(&'a str),
+    ApiKey(&'a str, &'a str),
+    #[cfg(feature = "aws-providers")]
+    Bedrock(&'a str, &'a str),
+    NoAuth,
+}
+
+impl<'a> SessionAccount<'a> {
+    pub(super) fn matches(&self, other: &Self) -> bool {
+        self.auth == other.auth && self.default_headers == other.default_headers
+    }
+
+    pub(super) fn api_key(header: &'a str, key: &'a str) -> Self {
+        Self {
+            auth: AccountAuth::ApiKey(header, key),
+            default_headers: None,
+        }
+    }
+
+    pub(super) fn no_auth() -> Self {
+        Self {
+            auth: AccountAuth::NoAuth,
+            default_headers: None,
+        }
+    }
+
+    #[cfg(feature = "aws-providers")]
+    pub(super) fn bedrock(id: &'a str, secret: &'a str) -> Self {
+        Self {
+            auth: AccountAuth::Bedrock(id, secret),
+            default_headers: None,
+        }
+    }
+}
+
 pub(crate) fn is_loopback_host(host: &str) -> bool {
     url::Url::parse(host)
         .ok()
@@ -62,8 +106,8 @@ enum TimeoutMode {
 /// long generation is not killed mid-stream — per-read inactivity is bounded
 /// separately by the read timeout below. Override: `BIOROUTER_HTTP_TIMEOUT_SECS`.
 fn default_overall_timeout_secs() -> u64 {
-    std::env::var("BIOROUTER_HTTP_TIMEOUT_SECS")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(1800)
 }
@@ -94,14 +138,15 @@ fn same_origin_redirect_policy() -> reqwest::redirect::Policy {
 /// - `tcp_keepalive` + `pool_idle_timeout`: keep warm HTTP/1.1 keep-alive
 ///   connections in the pool so successive turns reuse them (SW3).
 ///
-/// All four are env-overridable; defaults are safe for slow local models.
+/// The three timeouts are settable, in the environment or in `config.yaml`; defaults are safe
+/// for slow local models.
 fn tune_client_builder(
     builder: reqwest::ClientBuilder,
     timeout: Duration,
     mode: TimeoutMode,
 ) -> reqwest::ClientBuilder {
-    let connect = std::env::var("BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS")
-        .ok()
+    let connect = crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_CONNECT_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or(15);
     // The read timeout is a STALL detector, so it must never be tighter than the
@@ -124,8 +169,8 @@ fn tune_client_builder(
     // `timeout` IS the stall bound — it is the only bound such a client has —
     // so a floor under it silently overrode the provider's own setting: an
     // `OLLAMA_TIMEOUT` of 60 s still waited five minutes on a hung server.
-    let read = std::env::var("BIOROUTER_HTTP_READ_TIMEOUT_SECS")
-        .ok()
+    let read = crate::config::Config::global()
+        .get_param_text("BIOROUTER_HTTP_READ_TIMEOUT_SECS")
         .and_then(|v| v.parse().ok())
         .unwrap_or_else(|| match mode {
             TimeoutMode::Overall => 300.max(timeout.as_secs()),
@@ -286,6 +331,10 @@ pub struct OAuthConfig {
 
 #[async_trait]
 pub trait AuthProvider: Send + Sync {
+    fn session_account(&self) -> Option<SessionAccount<'_>> {
+        None
+    }
+
     async fn get_auth_header(&self) -> Result<(String, String)>;
 }
 
@@ -447,6 +496,27 @@ impl ApiClient {
 
     pub async fn response_get(&self, path: &str) -> Result<Response> {
         self.request(path).response_get().await
+    }
+
+    pub(super) fn session_account(&self) -> Option<SessionAccount<'_>> {
+        // A certificate file can change without its path changing.
+        if self
+            .tls_config
+            .as_ref()
+            .is_some_and(|tls| tls.client_identity.is_some())
+        {
+            return None;
+        }
+        let auth = match &self.auth {
+            AuthMethod::BearerToken(token) => AccountAuth::Bearer(token),
+            AuthMethod::ApiKey { header_name, key } => AccountAuth::ApiKey(header_name, key),
+            AuthMethod::Custom(provider) => provider.session_account()?.auth,
+            AuthMethod::OAuth(_) => return None,
+        };
+        Some(SessionAccount {
+            auth,
+            default_headers: Some(&self.default_headers),
+        })
     }
 
     pub(super) fn computer_use_destination(&self, path: &str) -> Option<String> {

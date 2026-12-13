@@ -142,7 +142,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::{
     body::Bytes,
-    extract::{Path, Query, State},
+    extract::{DefaultBodyLimit, Path, Query, State},
     http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post, put},
@@ -164,7 +164,10 @@ use biorouter::decision::save::{
 use biorouter::decision::settings::{
     self as decision_settings, DecisionChatSettings, DecisionSettings, InvalidDecisionSettings,
 };
-use biorouter::decision::types::{validate_questions, DecisionKindTag};
+use biorouter::decision::types::{
+    validate_images, validate_questions, DecisionKindTag, MAX_DECISION_IMAGES,
+    MAX_DECISION_IMAGE_BYTES,
+};
 use biorouter::decision::{
     ChatEffect, ChunkOutcome, Decision, DecisionAdapter, DecisionChunk, DecisionContext,
     DecisionError, DecisionModelRef, DecisionOrigin, DecisionRequest, DecisionService,
@@ -173,8 +176,10 @@ use biorouter::decision::{
 use biorouter::privacy::decision_axes::{Eligibility, TierEffect};
 use biorouter::privacy::{ProviderTier, SessionClassification};
 use biorouter::providers::decision::install::{
-    DecisionInstallSnapshot, DecisionInstaller, InstallState, OllamaPlace, DEFAULT_INSTALL_MODEL,
+    DecisionInstallSnapshot, DecisionInstaller, InstallRuntime, InstallState, OllamaPlace,
+    DEFAULT_INSTALL_MODEL,
 };
+use biorouter::providers::llamacpp_decision_server::DecisionSuitability;
 use biorouter::session::session_manager::SessionType;
 use biorouter::session::session_manager::{BasisWrite, BasisWriteOutcome};
 use biorouter::session::Session;
@@ -187,6 +192,15 @@ use crate::state::AppState;
 
 /// The label an ad hoc decision is logged under.
 const ADHOC_LABEL: &str = "Ad hoc";
+
+/// The largest `POST /decisions/decide` body: axum's own 2 MiB default for the
+/// questions and the states, plus room for the most images a request may carry
+/// ([`MAX_DECISION_IMAGES`] of [`MAX_DECISION_IMAGE_BYTES`] each, decoded), as
+/// base64 data URLs with their `data:image/...;base64,` prefix. Under the 2 MiB
+/// default alone, axum refused with a 413 any request carrying one image over
+/// about 1.5 MiB, before `validate_images` had read it.
+pub const DECIDE_BODY_LIMIT: usize =
+    2 * 1024 * 1024 + MAX_DECISION_IMAGES * (MAX_DECISION_IMAGE_BYTES.div_ceil(3) * 4 + 64);
 
 /// What an ad hoc decision with no chat says about itself.
 const NO_CHAT_CONTEXT: &str = "No chat was named, so this decision ran without a chat's \
@@ -283,7 +297,7 @@ pub struct DecisionRoutes {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionModelInfo {
-    /// `baseten_decision` or `ollama_decision`.
+    /// `baseten_decision`, `ollama_decision` or `llamacpp_decision`.
     pub provider: String,
     pub model: String,
     pub display_name: String,
@@ -423,6 +437,12 @@ pub struct DecideRequest {
     /// Many states, one request each, answered in order (1 to 1,000).
     #[serde(default)]
     pub chunks: Option<Vec<DecisionChunk>>,
+    /// Images the questions are about, with `context` only: `data:` URLs
+    /// (PNG, JPEG or WebP), at most 4, each at most 4 MiB decoded. The daemon
+    /// never fetches an image, so a web address or a file path is refused. A
+    /// model without an image projector refuses them before anything is sent.
+    #[serde(default)]
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
@@ -485,7 +505,27 @@ pub struct PhaseGateDecisionRequest {
     pub decision: PersonGateChoice,
 }
 
-/// One decision model Biorouter installs into the Ollama on this computer.
+/// What an offered decision model runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionInstallRuntime {
+    /// The Ollama `OLLAMA_HOST` names, on this computer.
+    Ollama,
+    /// The decision instance of the bundled Llama Server.
+    LlamaServer,
+}
+
+/// How a Llama Server decision model fits this computer, beside the local
+/// chat model it runs with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionInstallSuitability {
+    pub status: DecisionSuitability,
+    /// One sentence to show on the row.
+    pub message: String,
+}
+
+/// One decision model Biorouter installs on this computer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallableDecisionModelInfo {
@@ -499,8 +539,15 @@ pub struct InstallableDecisionModelInfo {
     /// The one installed when a request names none.
     pub is_default: bool,
     /// Listed already by the configured Ollama on this computer as a
-    /// decision model it loads. Never asked of an Ollama elsewhere.
+    /// decision model it loads, or for a Llama Server entry, every file on
+    /// disk. Never asked of an Ollama elsewhere.
     pub installed: bool,
+    /// What it runs on.
+    pub runtime: DecisionInstallRuntime,
+    /// For a Llama Server entry, how it fits this computer; `null` for Ollama.
+    pub suitability: Option<DecisionInstallSuitability>,
+    /// Whether it reads images (a Llama Server entry with its projector).
+    pub reads_images: bool,
 }
 
 /// Where the configured Ollama (`OLLAMA_HOST`) is, as far as installing into
@@ -617,6 +664,16 @@ impl From<DecisionInstallSnapshot> for DecisionInstallStatus {
                     note: offer.model.note.to_string(),
                     is_default: offer.model.is_default(),
                     installed: offer.installed,
+                    runtime: match offer.model.runtime {
+                        InstallRuntime::Ollama => DecisionInstallRuntime::Ollama,
+                        InstallRuntime::LlamaServer => DecisionInstallRuntime::LlamaServer,
+                    },
+                    reads_images: offer.model.runtime == InstallRuntime::LlamaServer
+                        && biorouter::providers::llamacpp::decision_catalog_entry(offer.model.name)
+                            .is_some_and(|catalog| catalog.projector.is_some()),
+                    suitability: offer
+                        .suitability
+                        .map(|(status, message)| DecisionInstallSuitability { status, message }),
                 })
                 .collect(),
             ollama: OllamaPlaceInfo {
@@ -642,8 +699,8 @@ impl From<DecisionInstallSnapshot> for DecisionInstallStatus {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DecisionInstallRequest {
-    /// One of the offered models (`tev1:0.8b`, `clef-flash:latest`); left out,
-    /// `tev1:0.8b`.
+    /// One of the offered models (`tev1:0.8b`, `clef-flash:latest`,
+    /// `clef-flash-9b`, `clef-27b`); left out, `tev1:0.8b`.
     #[serde(default)]
     pub model: Option<String>,
 }
@@ -1547,6 +1604,43 @@ async fn draft_session(provider: &str, model: &str, enforced: bool) -> DecisionS
     draft
 }
 
+/// A decide request's questions and its one state, plus its batch of states
+/// when it sent `chunks`, or why the request is refused with a 400. The
+/// refusal is a sentence, not a `Response`: a `Response` is 128 bytes, which
+/// `clippy::result_large_err` refuses in a synchronous function.
+fn decide_parts(
+    questions: serde_json::Map<String, Value>,
+    context: Option<DecisionContext>,
+    chunks: Option<Vec<DecisionChunk>>,
+    images: Vec<String>,
+) -> Result<(DecisionRequest, Option<Vec<DecisionChunk>>), String> {
+    let questions = serde_json::from_value(Value::Object(questions))
+        .map_err(|error| format!("The questions could not be read: {error}"))?;
+    let (context, chunks) = match (context, chunks) {
+        (Some(context), None) => (context, None),
+        (None, Some(chunks)) => (DecisionContext::Text(String::new()), Some(chunks)),
+        _ => {
+            return Err(String::from(
+                "Send either `context` (one state) or `chunks` (a batch of states), not both \
+                 and not neither.",
+            ))
+        }
+    };
+    if !images.is_empty() && chunks.is_some() {
+        return Err(String::from(
+            "Images go with `context` (one state), not with `chunks`.",
+        ));
+    }
+    let request = DecisionRequest {
+        questions,
+        context,
+        images,
+    };
+    validate_questions(&request.questions)?;
+    validate_images(&request.images)?;
+    Ok((request, chunks))
+}
+
 #[utoipa::path(
     post,
     path = "/decisions/decide",
@@ -1611,30 +1705,11 @@ pub async fn decide(
         None => None,
     };
 
-    let questions = match serde_json::from_value(Value::Object(body.questions)) {
-        Ok(questions) => questions,
-        Err(error) => {
-            return plain(
-                StatusCode::BAD_REQUEST,
-                format!("The questions could not be read: {error}"),
-            )
-        }
-    };
-    let (context, chunks) = match (body.context, body.chunks) {
-        (Some(context), None) => (context, None),
-        (None, Some(chunks)) => (DecisionContext::Text(String::new()), Some(chunks)),
-        _ => {
-            return plain(
-                StatusCode::BAD_REQUEST,
-                "Send either `context` (one state) or `chunks` (a batch of states), not both \
-                 and not neither.",
-            )
-        }
-    };
-    let request = DecisionRequest { questions, context };
-    if let Err(error) = validate_questions(&request.questions) {
-        return plain(StatusCode::BAD_REQUEST, error);
-    }
+    let (request, chunks) =
+        match decide_parts(body.questions, body.context, body.chunks, body.images) {
+            Ok(parts) => parts,
+            Err(refusal) => return plain(StatusCode::BAD_REQUEST, refusal),
+        };
 
     let model = body.model.as_ref();
     let response = match chunks {
@@ -2472,7 +2547,10 @@ pub fn routes_with_service(
             "/decisions/models/install",
             get(get_decision_install).post(post_decision_install),
         )
-        .route("/decisions/decide", post(decide))
+        .route(
+            "/decisions/decide",
+            post(decide).layer(DefaultBodyLimit::max(DECIDE_BODY_LIMIT)),
+        )
         .route(
             "/sessions/{session_id}/decisions",
             get(list_session_decisions),

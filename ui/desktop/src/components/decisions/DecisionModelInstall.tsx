@@ -55,6 +55,14 @@ export const DECISION_INSTALL_COPY = {
   downloaded: (model: string, done: string, total: string) =>
     `Downloading ${model}… ${done} of ${total}`,
   verifying: 'Checking that Ollama answers decisions with it…',
+  /** A Llama Server install: the files are hashed and the decision server starts on them. */
+  verifyingLocal: (model: string) => `Checking ${model} and starting it…`,
+  /** A Clef model on the bundled Llama Server: one button and its InfoTip. */
+  download: (model: string) => `Download ${model}`,
+  aboutLocal: (size: string, here: string, readsImages: boolean, fit: string | null) =>
+    [`About ${size}, runs in Llama Server on ${here}.`, readsImages ? 'Reads images.' : null, fit]
+      .filter(Boolean)
+      .join(' '),
   installed: (model: string) => `${model} is installed.`,
   retry: 'Retry',
   getOllama: 'Get Ollama',
@@ -78,10 +86,26 @@ export function formatInstallBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
-/** The model an Install press installs: the daemon's default offer, else the first. */
+/** The Ollama model an Install press installs: the daemon's default offer, else the first. */
 function defaultOffer(status: DecisionInstallStatus | null): InstallableDecisionModel | null {
   if (!status) return null;
-  return status.offers.find((offer) => offer.isDefault) ?? status.offers[0] ?? null;
+  const ollama = status.offers.filter((offer) => offer.runtime === 'ollama');
+  return ollama.find((offer) => offer.isDefault) ?? ollama[0] ?? null;
+}
+
+/** The Clef models on the bundled Llama Server that are not on disk yet. */
+function llamaServerOffers(status: DecisionInstallStatus | null): InstallableDecisionModel[] {
+  return (status?.offers ?? []).filter(
+    (offer) => offer.runtime === 'llama_server' && !offer.installed
+  );
+}
+
+/** A fit worth a visible line: under the minimum, or no GPU. The rest sits in the InfoTip. */
+function fitWarning(offer: InstallableDecisionModel): string | null {
+  const status = offer.suitability?.status;
+  return status === 'below_minimum' || status === 'cpu_only'
+    ? (offer.suitability?.message ?? null)
+    : null;
 }
 
 export interface DecisionModelInstallProps {
@@ -106,10 +130,11 @@ export interface DecisionModelInstallProps {
 }
 
 /**
- * Installs a local decision model (`tev1:0.8b`) into the Ollama on this computer,
- * through the daemon (`POST /decisions/models/install`), so it works the same in
- * a `biorouter serve` browser, whose page cannot reach that Ollama. Offered,
- * never automatic: the download is the person's to start.
+ * Installs a local decision model through the daemon (`POST /decisions/models/install`):
+ * `tev1:0.8b` into the Ollama on this computer, or a Clef model (Clef 27B, Clef-Flash 9B)
+ * on the bundled Llama Server, so it works the same in a `biorouter serve` browser,
+ * whose page cannot reach that Ollama. Offered, never automatic: the download is the
+ * person's to start.
  *
  * It reads `GET /decisions/models/install` once, and every `pollIntervalMs`
  * while an install runs, showing its progress, the check that Ollama answers
@@ -129,6 +154,8 @@ export function DecisionModelInstall({
   // A refused start whose sentence the status does not explain (a model it does not install).
   const [startError, setStartError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  // The model the last press asked for, so Retry asks for it again.
+  const [lastWanted, setLastWanted] = useState<string | null>(null);
   // Whether this panel saw an install run, so its end can be told from an old one.
   const [watched, setWatched] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -206,12 +233,19 @@ export function DecisionModelInstall({
 
   const here = isBrowserSurface() ? copy.hereInBrowser : copy.here;
   const model = offer?.model ?? DEFAULT_MODEL;
+  const localOffers = llamaServerOffers(status);
+  /** How a model the daemon names reads: its display name when it is one of the offers. */
+  const named = (name: string) =>
+    status?.offers.find((entry) => entry.model === name)?.displayName ?? name;
+  const runtimeOf = (name: string) =>
+    status?.offers.find((entry) => entry.model === name)?.runtime ?? 'ollama';
 
-  const start = async () => {
+  const start = async (wanted: string = model) => {
     setStarting(true);
     setStartError(null);
+    setLastWanted(wanted);
     try {
-      take(await startDecisionInstall(model));
+      take(await startDecisionInstall(wanted));
       setWatched(true);
     } catch (error) {
       const sentence =
@@ -243,6 +277,9 @@ export function DecisionModelInstall({
   const failed = job?.state === 'failed' && (watched || offer?.installed !== true);
 
   let body: ReactNode = null;
+  // The Ollama default's Install, when that is what the panel offers: it sits in one row
+  // with the Clef downloads below.
+  let install: ReactNode = null;
   let actionable = true;
   if (phase === 'loading' || phase === 'missing') {
     actionable = false;
@@ -266,22 +303,25 @@ export function DecisionModelInstall({
   } else if (job && installRunning(job)) {
     const verifying = job.state === 'verifying';
     const sized = !verifying && job.totalBytes > 0;
+    const jobName = named(job.model);
     body = (
       <>
         <p data-testid="decision-install-progress-text">
           {verifying
-            ? copy.verifying
+            ? runtimeOf(job.model) === 'llama_server'
+              ? copy.verifyingLocal(jobName)
+              : copy.verifying
             : sized
               ? copy.downloaded(
-                  job.model,
+                  jobName,
                   formatInstallBytes(job.completedBytes),
                   formatInstallBytes(job.totalBytes)
                 )
-              : copy.downloading(job.model)}
+              : copy.downloading(jobName)}
         </p>
         <Progress
           size="thin"
-          label={copy.installing(job.model)}
+          label={copy.installing(jobName)}
           indeterminate={!sized}
           value={sized ? job.completedBytes : 0}
           max={sized ? job.totalBytes : 100}
@@ -336,7 +376,7 @@ export function DecisionModelInstall({
             size="sm"
             disabled={starting}
             data-testid="decision-install-retry"
-            onClick={() => void start()}
+            onClick={() => void start(startError ? (lastWanted ?? model) : (job?.model ?? model))}
           >
             {copy.retry}
           </Button>
@@ -347,13 +387,13 @@ export function DecisionModelInstall({
     actionable = justInstalled;
     body = (
       <p data-testid="decision-install-done">
-        {copy.installed(justInstalled && job ? job.model : model)}
+        {copy.installed(justInstalled && job ? named(job.model) : model)}
       </p>
     );
   } else {
     // One primary action and one quiet glyph beside it: what the model is moves into
     // the InfoTip, after the button (never inside it).
-    body = (
+    install = (
       <div className="flex items-center">
         <Button
           type="button"
@@ -362,7 +402,7 @@ export function DecisionModelInstall({
           disabled={starting}
           aria-busy={starting || undefined}
           data-testid="decision-install-start"
-          onClick={() => void start()}
+          onClick={() => void start(model)}
         >
           {copy.install(model)}
         </Button>
@@ -375,7 +415,65 @@ export function DecisionModelInstall({
     );
   }
 
-  if (quiet && !actionable) return null;
+  // The Clef models on the bundled Llama Server, whatever Ollama's state: one Download each,
+  // with what it is in the InfoTip and a visible line only when it hardly fits this computer.
+  const showLocal = phase === 'ready' && !installRunning(job) && localOffers.length > 0;
+  const local = showLocal ? (
+    <ul className="flex flex-wrap items-start gap-x-3 gap-y-2" data-testid="decision-install-local">
+      {localOffers.map((entry) => {
+        const fit = fitWarning(entry);
+        return (
+          <li key={entry.model} className="flex flex-col gap-1">
+            <div className="flex items-center">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={starting}
+                data-testid={`decision-install-local-${entry.model}`}
+                onClick={() => void start(entry.model)}
+              >
+                {copy.download(entry.displayName)}
+              </Button>
+              <InfoTip
+                label={entry.displayName}
+                help={copy.aboutLocal(
+                  bareSize(entry.approxSize),
+                  here,
+                  entry.readsImages,
+                  fit ? null : (entry.suitability?.message ?? null)
+                )}
+                data-testid={`decision-install-local-about-${entry.model}`}
+              />
+            </div>
+            {fit ? (
+              <p
+                className="text-text-warning"
+                data-testid={`decision-install-local-fit-${entry.model}`}
+              >
+                {fit}
+              </p>
+            ) : null}
+          </li>
+        );
+      })}
+    </ul>
+  ) : null;
+
+  // Every install the panel offers, in one row that wraps: the Ollama default first, then
+  // each Clef download, so no offer sits below the others (M6-8b).
+  const offers =
+    install || local ? (
+      <div
+        className="flex flex-wrap items-start gap-x-3 gap-y-2"
+        data-testid="decision-install-offers"
+      >
+        {install}
+        {local}
+      </div>
+    ) : null;
+
+  if (quiet && !actionable && !local) return null;
   const why =
     reason === 'private'
       ? copy.why.private(here)
@@ -384,13 +482,17 @@ export function DecisionModelInstall({
         : reason === 'none'
           ? copy.why.none
           : null;
-  if (!why && !body) return null;
+  if (!why && !body && !offers) return null;
 
+  // `unclamped`: the panel is one sentence and its install buttons, never prose, and the
+  // notice ceiling folded the Clef downloads behind "Show more" in the Monitors dialog, so
+  // only the Ollama default could be seen (M6-8b). A fold may hide words, never the offers.
   return (
-    <Note tone="neutral" role="status" testId="decision-model-install">
+    <Note tone="neutral" role="status" testId="decision-model-install" unclamped>
       <div className="flex flex-col gap-2">
         {why ? <p data-testid="decision-install-why">{why}</p> : null}
         {body}
+        {offers}
       </div>
     </Note>
   );

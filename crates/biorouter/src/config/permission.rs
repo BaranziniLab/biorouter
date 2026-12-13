@@ -269,6 +269,33 @@ impl PermissionManager {
         self.update_permission(SMART_APPROVE_PERMISSION, principal_name, level)
     }
 
+    /// Forget the user's choice for one tool, under every spelling, so the tool is judged by
+    /// the approval mode again. The settings capability's Undo of a first choice calls it.
+    pub fn clear_user_permission(&self, principal_name: &str) -> Result<(), ConfigError> {
+        self.clear_permission(USER_PERMISSION, principal_name)
+    }
+
+    /// [`Self::clear_user_permission`] for the Smart approval list.
+    pub fn clear_smart_approve_permission(&self, principal_name: &str) -> Result<(), ConfigError> {
+        self.clear_permission(SMART_APPROVE_PERMISSION, principal_name)
+    }
+
+    fn clear_permission(&self, name: &str, principal_name: &str) -> Result<(), ConfigError> {
+        let spellings: Vec<String> =
+            crate::config::extension_renames::tool_name_spellings(principal_name)
+                .into_iter()
+                .map(|alias| alias.into_owned())
+                .collect();
+        self.change_map(|map| {
+            if let Some(config) = map.get_mut(name) {
+                let other = |p: &String| p != principal_name && !spellings.contains(p);
+                config.always_allow.retain(other);
+                config.ask_before.retain(other);
+                config.never_allow.retain(other);
+            }
+        })
+    }
+
     /// Helper function to update a permission level for a specific tool in a given permission category.
     ///
     /// The choice is stored under the tool's current name and replaces every

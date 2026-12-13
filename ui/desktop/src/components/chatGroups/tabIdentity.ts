@@ -10,12 +10,14 @@ import type { SessionType } from '../../api';
  * be undefined in all of them.
  */
 
+export type TabLineage = Pick<ChatKindSource, 'acp' | 'diverged_from'>;
+
 /**
  * A tab is not a session row — it persists `{tabId, sessionId, title}` and
  * nothing about lineage — so the kind has to be assembled from what the strip
  * actually holds: the title (which still catches `app:` and legacy branch
  * names), the annotation the workspace planner recorded when a sub-agent
- * opened a tab, and the session type the tab's own row reported.
+ * opened a tab, and the session type, folder and lineage the row reported.
  *
  * ⚠ **Two sources for "sub-agent", ORed, because neither survives alone.** The
  * annotation is there from the moment the daemon opens the tab, but it is React
@@ -37,7 +39,8 @@ export function tabKindSource(
   tab: { title: string },
   annotation?: { badge?: string; parentSessionId?: string },
   rowSessionType?: SessionType,
-  rowWorkingDir?: string
+  rowWorkingDir?: string,
+  lineage?: TabLineage
 ): ChatKindSource {
   // ⚠ Only `badge === 'subagent'` or a row that says `sub_agent` marks a
   // sub-agent here — deliberately NOT `parentSessionId`, from either source.
@@ -52,6 +55,7 @@ export function tabKindSource(
   const subagent = annotation?.badge === 'subagent' || rowSessionType === 'sub_agent';
   return {
     name: tab.title,
+    ...lineage,
     session_type: subagent ? 'sub_agent' : null,
     // Read only by the Crew test (`isCrewTask`): a Crew task's folder survives
     // a rename that its title prefix does not.

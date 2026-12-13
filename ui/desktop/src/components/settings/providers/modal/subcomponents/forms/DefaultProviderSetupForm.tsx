@@ -3,16 +3,10 @@ import { Input } from '../../../../../ui/input';
 import { SecretInput } from '../../../../../ui/secret-input';
 import { useConfig } from '../../../../../ConfigContext';
 import { ProviderDetails, ConfigKey } from '../../../../../../api';
-import { Disclosure } from '../../../../../ui/disclosure';
 import { Field } from '../../../../../ui/field';
 import { configLabels } from '../../../../../../utils/configUtils';
-import { isHostManagedConfigKey } from '../../../../../../utils/surface';
-import {
-  providersAreHostManaged,
-  useProvidersAreHostManaged,
-} from '../../../../../../utils/providerSetupAccess';
+import { useProvidersAreHostManaged } from '../../../../../../utils/providerSetupAccess';
 import { HostManagedModelNote } from '../../../../../privacy/HostManagedModelNote';
-import { isDestinationConfigKey } from '../../../../destinationConfigKeys';
 import { sentenceCase } from '../../../../config/configLabels';
 import { machineStringProps } from '../../../../config/machineString';
 import { providerSetupCopy } from '../../../copy';
@@ -21,6 +15,12 @@ import { SavedProviderSecret } from './SavedProviderSecret';
 import { SECRET_MASK } from '../../../../../../utils/providerSecret';
 import { ProviderLine } from '../../../../../models/ProviderLine';
 import { addressLine, namesAHost } from '../../../../../models/addressLine';
+import {
+  ProviderSetupFields,
+  fieldDefault,
+  fieldPlaceholder,
+  isHostOwnedProviderField,
+} from './ProviderSetupFields';
 
 type ValidationErrors = Record<string, string>;
 
@@ -39,55 +39,22 @@ interface DefaultProviderSetupFormProps {
   onSecretDraftCancel?: (key: string) => void;
 }
 
-// Frontend-side defaults per provider — ensures defaults show up immediately
-// without requiring a backend recompile. The backend also declares these defaults
-// in Rust (azure.rs, bedrock.rs) for CLI consistency.
-//
-// ⚠ An entry only reaches a key the provider DECLARES in `metadata.config_keys`:
-// both readers below look a default up per declared parameter, so one for any
-// other key is never read. `versa_azure` and `versa_bedrock` declare only their
-// credentials, which is why neither has an entry.
-//
-// ⚠ A default here is a VALUE, not a hint: `loadConfigValues` fills the field
-// with it and the submit handler saves it if the user leaves the field alone.
-// So only a value that is right for every user belongs here. Anything that
-// names one user's resource goes in PROVIDER_KEY_PLACEHOLDERS instead. The
-// Azure endpoint used to default to UCSF's Versa gateway, which sent a
-// non-UCSF user's Azure key and transcript to UCSF.
-const PROVIDER_KEY_DEFAULTS: Record<string, Record<string, string>> = {
-  azure_openai: {
-    AZURE_OPENAI_API_VERSION: '2025-01-01-preview',
-  },
-  aws_bedrock: {
-    AWS_REGION: 'us-west-2',
-  },
-};
-
-// Placeholder text for a key the user must fill in with their own value. Shown
-// in the empty field and never saved.
-const PROVIDER_KEY_PLACEHOLDERS: Record<string, Record<string, string>> = {
-  azure_openai: {
-    AZURE_OPENAI_ENDPOINT: 'https://<your-resource>.openai.azure.com',
-  },
-  // A llama-server Biorouter does not manage, which stays private only on this
-  // machine: `llamacpp`'s tier demotes a non-loopback host to Public. The
-  // generic `https://api.example.com` suggested exactly the host that does it
-  // (W2-PRV-13).
-  llamacpp: {
-    LLAMACPP_EXTERNAL_HOST: 'http://127.0.0.1:8080',
-  },
-};
-
 /**
- * The value a field starts with when nothing is saved for it: the key's declared default, else the
- * table above. `null` when the field starts empty. The form fills fields with it, and the Configure
- * dialog reads it to know, before the saved values arrive, whether Save can act (FR-R3-3).
+ * The value a field starts with when nothing is saved for it: the default the daemon serves with
+ * the key (`providers/setup_fields.rs`, the one list of setup fields), or `null` when the field
+ * starts empty. The form fills fields with it, and the Configure dialog reads it to know, before
+ * the saved values arrive, whether Save can act (FR-R3-3).
+ *
+ * ⚠ A default is a VALUE, not a hint: the form fills the field with it and the submit handler
+ * saves it if the person leaves it alone. A value that names one person's resource is a
+ * placeholder instead, served beside the key and never saved. The renderer keeps no table of
+ * either: the daemon's list is the one source.
  */
 export function providerKeyDefault(
-  providerName: string,
+  _providerName: string,
   parameter: { name: string; default?: string | null }
 ): string | null {
-  return parameter.default ?? (PROVIDER_KEY_DEFAULTS[providerName] ?? {})[parameter.name] ?? null;
+  return fieldDefault(parameter);
 }
 
 /** The note every host-owned field points its `aria-describedby` at. */
@@ -144,21 +111,7 @@ function titleCaseFieldName(providerName: string, parameterName: string): string
   return envToPrettyName(parameter_name);
 }
 
-/**
- * W2-PRV-2, round 4. Is this field the host computer's in this renderer? In a
- * browser served by `biorouter serve` that the daemon has not admitted to
- * provider setup (SD-18), a setting that decides where the provider sends its
- * requests and key cannot be changed: the daemon asks for a proof of a person
- * that such a browser cannot give. The field shows its value and is not
- * editable, and the submit handler leaves it out.
- */
-export function isHostOwnedProviderField(parameter: { name: string; secret?: boolean }): boolean {
-  return (
-    !parameter.secret &&
-    providersAreHostManaged() &&
-    (isDestinationConfigKey(parameter.name) || isHostManagedConfigKey(parameter.name))
-  );
-}
+export { isHostOwnedProviderField };
 
 export default function DefaultProviderSetupForm({
   configValues,
@@ -247,7 +200,7 @@ export default function DefaultProviderSetupForm({
       }
     }
 
-    const hint = (PROVIDER_KEY_PLACEHOLDERS[provider.name] ?? {})[parameter.name];
+    const hint = fieldPlaceholder(parameter);
     if (hint) {
       return hint;
     }
@@ -375,21 +328,6 @@ export default function DefaultProviderSetupForm({
 
   const hasHostOwnedField = parameters.some(isHostOwnedProviderField);
 
-  let aboveFoldParameters = parameters.filter((p) => p.required);
-  let belowFoldParameters = parameters.filter((p) => !p.required);
-  if (aboveFoldParameters.length === 0) {
-    aboveFoldParameters = belowFoldParameters;
-    belowFoldParameters = [];
-  }
-
-  // The optional fields sit behind "Advanced", with their labels as the closed summary ("Organization
-  // · Project · Custom headers · Timeout"): the one disclosure word and summary shape of the
-  // first-run path, Llama Server's and Versa's included (vision FR-R4-5). It read "Show 4 options"
-  // and "Hide 4 options" here alone.
-  const advancedSummary = providerSetupCopy.advancedSummary(
-    belowFoldParameters.map((parameter) => getFieldName(parameter))
-  );
-
   return (
     <div ref={fieldsRef} className="flex flex-col gap-4 py-1">
       {hasHostOwnedField && (
@@ -397,25 +335,18 @@ export default function DefaultProviderSetupForm({
           <HostManagedModelNote topic="destination" testId="host-managed-destination-note" />
         </div>
       )}
-      {aboveFoldParameters.length === 0 && belowFoldParameters.length === 0 ? (
-        <div className="py-2 text-center text-secondary text-text-muted">
-          {providerSetupCopy.noParameters}
-        </div>
-      ) : (
-        <>
-          {renderParametersList(aboveFoldParameters)}
-          {belowFoldParameters.length > 0 && (
-            <Disclosure
-              label={providerSetupCopy.advanced}
-              summary={advancedSummary}
-              open={optionalExpanded}
-              onOpenChange={setOptionalExpanded}
-            >
-              <div className="flex flex-col gap-4">{renderParametersList(belowFoldParameters)}</div>
-            </Disclosure>
-          )}
-        </>
-      )}
+      <ProviderSetupFields
+        keys={parameters}
+        renderField={(parameter) => renderParametersList([parameter])}
+        fieldName={getFieldName}
+        advancedOpen={optionalExpanded}
+        onAdvancedOpenChange={setOptionalExpanded}
+        empty={
+          <div className="py-2 text-center text-secondary text-text-muted">
+            {providerSetupCopy.noParameters}
+          </div>
+        }
+      />
     </div>
   );
 }

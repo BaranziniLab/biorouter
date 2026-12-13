@@ -653,8 +653,11 @@ fn blocks_fallback_pricing(provider: &str) -> bool {
             // `ollama`: a local model has no meter and a cloud tag bills an
             // ollama.com subscription, so a tag shaped like a catalog model
             // (`qwen-2.5-0.5b`) must not be given that model's list price.
+            // `llamacpp_decision` is the bundled Llama Server on this
+            // computer, unmetered like `llamacpp`.
             | "baseten_decision"
             | "ollama_decision"
+            | "llamacpp_decision"
     )
 }
 

@@ -15,6 +15,7 @@ pub mod extension;
 pub mod info;
 pub mod knowledge;
 pub mod model_checks;
+pub(crate) mod model_step;
 pub mod models;
 pub mod needs_terminal;
 pub mod project;

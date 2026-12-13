@@ -49,6 +49,7 @@ use crate::pending_user_action::{
     UserActionRequest,
 };
 use crate::providers::base::{ConfigKey, ProviderMetadata, ProviderType};
+use crate::providers::provider_profiles::{self, ProfileError, ProviderProfile};
 
 /// Keys a card never carries: a path that names a program or a certificate is set on the
 /// page, where the person types it, never in a card a model asked for.
@@ -68,6 +69,38 @@ pub const CARD_TTL: Duration = Duration::from_secs(15 * 60);
 pub const ADDRESS_CHANGED: &str =
     "The address changed after this card opened. Ask again to see the new one.";
 
+/// The reserved field a new account's card carries for its name. Lower case, so it can never
+/// meet a provider's own key, all of which are upper case; taken out of the typed values and
+/// checked before the candidate check, and never saved as a setting.
+pub const ACCOUNT_NAME_FIELD: &str = "account_name";
+
+/// What a provider card writes, recorded when it is parked (fix H1). The card's wire
+/// destination stays [`SecretDestination::Provider`]; only the daemon's registry knows this.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CardTarget {
+    /// A provider's own setup: the configuration and the credential store.
+    Main,
+    /// A stored account, as it was read when the card was drawn. Saved only through the
+    /// account store, and refused if the account changed since.
+    Account(ProviderProfile),
+    /// An account that does not exist yet: its id is minted at the submit, from the name the
+    /// person typed in [`ACCOUNT_NAME_FIELD`], which starts with `suggested_name`.
+    NewAccount {
+        provider: String,
+        suggested_name: String,
+    },
+}
+
+impl CardTarget {
+    /// The target for a provider id (its main setup) or a stored account's selector.
+    pub fn for_provider(provider: &str) -> Result<Self, ProfileError> {
+        match provider_profiles::parse_profile_selector(provider)? {
+            Some(_) => Ok(Self::Account(provider_profiles::get_profile(provider)?)),
+            None => Ok(Self::Main),
+        }
+    }
+}
+
 /// One field a provider card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CardField {
@@ -86,7 +119,11 @@ impl CardField {
     fn as_key_request(&self) -> SecretKeyRequest {
         SecretKeyRequest {
             key: self.key.clone(),
-            label: self.key.clone(),
+            label: if self.key == ACCOUNT_NAME_FIELD {
+                "Name".to_string()
+            } else {
+                self.key.clone()
+            },
             description: None,
             required: self.required && self.default_value.is_none(),
             hint: Some(SecretFieldHint {
@@ -139,9 +176,29 @@ fn configured(config: &Config, key: &str) -> Option<String> {
 
 /// The fields a card for `metadata` shows: every declared key but [`NEVER_CARD_FIELDS`] and
 /// the capability keys, each prefilled (never a secret) with its configured value or default.
+/// An account's card reads the account's own settings, never the first setup's.
 pub fn card_fields(metadata: &ProviderMetadata) -> Vec<CardField> {
+    card_fields_for(metadata, &CardTarget::Main)
+}
+
+/// [`card_fields`] for `target`. A new account's card starts with its Name field, then the
+/// account's fields prefilled with their defaults only: nothing is read from the first setup
+/// or another account.
+pub fn card_fields_for(metadata: &ProviderMetadata, target: &CardTarget) -> Vec<CardField> {
     let config = Config::global();
-    metadata
+    let new_account = matches!(target, CardTarget::NewAccount { .. });
+    let name = match target {
+        CardTarget::NewAccount { suggested_name, .. } => Some(CardField {
+            key: ACCOUNT_NAME_FIELD.to_string(),
+            required: true,
+            secret: false,
+            kind: SecretFieldKind::Setting,
+            value: Some(suggested_name.clone()),
+            default_value: None,
+        }),
+        _ => None,
+    };
+    let fields = metadata
         .config_keys
         .iter()
         .filter(|key| !is_never_a_card_field(&key.name))
@@ -153,12 +210,15 @@ pub fn card_fields(metadata: &ProviderMetadata) -> Vec<CardField> {
             kind: kind_of(key),
             value: if key.secret {
                 None
+            } else if new_account {
+                key.default.clone()
             } else {
-                configured(config, &key.name).or_else(|| key.default.clone())
+                destinations::target_value(config, &metadata.name, &key.name)
+                    .or_else(|| key.default.clone())
             },
             default_value: key.default.clone(),
-        })
-        .collect()
+        });
+    name.into_iter().chain(fields).collect()
 }
 
 /// Everything that decides where `metadata`'s key goes, read now: every destination key, the
@@ -188,7 +248,9 @@ impl DestinationSnapshot {
     }
 }
 
-/// Read [`DestinationSnapshot`] for `metadata` now.
+/// Read [`DestinationSnapshot`] for `metadata` now. An account's snapshot reads the
+/// account's own settings, so its guard moves with the account's address and never with
+/// the first setup's.
 pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> DestinationSnapshot {
     let config = Config::global();
     let mut keys = BTreeMap::new();
@@ -200,16 +262,25 @@ pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> Des
     };
     for key in &metadata.config_keys {
         if crate::providers::is_destination_key(&key.name) || names_an_address(&key.name) {
-            keys.insert(key.name.clone(), configured(config, &key.name));
+            keys.insert(
+                key.name.clone(),
+                destinations::target_value(config, &metadata.name, &key.name),
+            );
         }
     }
     if let Some(versa) = destinations::versa_address(&metadata.name) {
         keys.insert(versa.key.to_string(), Some(versa.current));
     }
-    let aws = matches!(metadata.name.as_str(), "aws_bedrock" | "sagemaker_tgi");
+    let aws = matches!(
+        crate::providers::provider_profiles::canonical_provider_name(&metadata.name),
+        "aws_bedrock" | "sagemaker_tgi"
+    );
     for name in ["AWS_PROFILE", "AWS_REGION"] {
         if aws || declares(name) {
-            keys.insert(name.to_string(), configured(config, name));
+            keys.insert(
+                name.to_string(),
+                destinations::target_value(config, &metadata.name, name),
+            );
         }
     }
     if matches!(
@@ -241,6 +312,9 @@ pub fn snapshot(metadata: &ProviderMetadata, provider_type: ProviderType) -> Des
 struct Card {
     session_id: String,
     provider: String,
+    target: CardTarget,
+    /// The account a new account's card created, once saved.
+    created: Option<String>,
     display_name: String,
     provider_type: ProviderType,
     host: Option<String>,
@@ -278,6 +352,8 @@ pub enum CardOutcome {
     Saved {
         configured_keys: Vec<String>,
         unchecked: bool,
+        /// The account a new account's card created.
+        account: Option<String>,
     },
     /// Nothing was saved. `rejected` is the fixed sentence of the provider's last rejection,
     /// when there was one.
@@ -306,7 +382,8 @@ impl ParkedProviderCard {
         match outcome {
             UserActionOutcome::SecretsConfigured { configured_keys } => CardOutcome::Saved {
                 configured_keys,
-                unchecked: card.is_some_and(|card| card.saved_unchecked),
+                unchecked: card.as_ref().is_some_and(|card| card.saved_unchecked),
+                account: card.and_then(|card| card.created),
             },
             outcome => CardOutcome::NotSaved {
                 outcome,
@@ -320,16 +397,22 @@ impl ParkedProviderCard {
 /// provider, its tier and institution, and the address its key goes to) in its title.
 ///
 /// ⚠ **The one constructor of [`SecretDestination::Provider`]**; the card is recorded, bound
-/// to this chat and this provider, before anyone can answer it.
+/// to this chat and this provider, before anyone can answer it. `target` says what a submit
+/// writes: the provider's own setup, one stored account, or a new account (fix H1).
 pub fn park_provider_card(
     session_id: &str,
     metadata: &ProviderMetadata,
     provider_type: ProviderType,
     line: ProviderCardLine,
+    target: CardTarget,
 ) -> ParkedProviderCard {
-    let fields = card_fields(metadata);
+    let fields = card_fields_for(metadata, &target);
+    let prompt = match &target {
+        CardTarget::NewAccount { .. } => format!("Add a {} account", metadata.display_name),
+        _ => format!("Set up {}", metadata.display_name),
+    };
     let request = UserActionRequest::Secrets(SecretsRequest {
-        prompt: format!("Set up {}", metadata.display_name),
+        prompt,
         keys: fields.iter().map(CardField::as_key_request).collect(),
         destination: SecretDestination::Provider {
             provider: metadata.name.clone(),
@@ -343,6 +426,8 @@ pub fn park_provider_card(
         Card {
             session_id: session_id.to_string(),
             provider: metadata.name.clone(),
+            target,
+            created: None,
             display_name: metadata.display_name.clone(),
             provider_type,
             host: line.host,
@@ -387,9 +472,37 @@ enum Answer {
 /// the store, as it would be once saved.
 async fn candidate_with(
     provider: &str,
+    target: &CardTarget,
     fields: &[CardField],
     typed: &BTreeMap<String, String>,
 ) -> Answer {
+    // An account is built only inside its sealed candidate scope, so a key goes only to the
+    // address the account itself would use, never the first setup's or another account's.
+    let account = match target {
+        CardTarget::Main => None,
+        CardTarget::Account(profile) => Some((profile.provider.clone(), Some(profile.selector()))),
+        CardTarget::NewAccount { provider, .. } => Some((provider.clone(), None)),
+    };
+    if let Some((kind, saved)) = account {
+        let values: BTreeMap<String, String> = typed
+            .iter()
+            .filter(|(key, value)| key.as_str() != ACCOUNT_NAME_FIELD && !value.trim().is_empty())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        return match crate::providers::create_account_candidate(
+            &kind,
+            saved.as_deref(),
+            values,
+            true,
+        )
+        .await
+        {
+            Ok(provider) => Answer::Checked(
+                checks::candidate(provider.as_ref(), checks::CREDENTIALS_TIMEOUT).await,
+            ),
+            Err(error) => Answer::NotBuilt(error.to_string()),
+        };
+    }
     let mut overrides = HashMap::new();
     for field in fields {
         let Some(value) = typed
@@ -420,6 +533,7 @@ async fn candidate_with(
 /// What a submit reads from the registry: the card as drawn, with no lock held.
 struct HeldCard {
     provider: String,
+    target: CardTarget,
     display_name: String,
     provider_type: ProviderType,
     host: Option<String>,
@@ -437,6 +551,7 @@ fn bound_card(pending: &PendingUserActions, id: &str) -> Option<HeldCard> {
             card.session_id.clone(),
             HeldCard {
                 provider: card.provider.clone(),
+                target: card.target.clone(),
                 display_name: card.display_name.clone(),
                 provider_type: card.provider_type,
                 host: card.host.clone(),
@@ -476,6 +591,7 @@ fn typed_values(fields: &[CardField], values: HashMap<String, String>) -> BTreeM
 /// The required fields the person left blank that have no saved value and no default.
 fn missing_fields(
     config: &Config,
+    target: &CardTarget,
     fields: &[CardField],
     typed: &BTreeMap<String, String>,
 ) -> Vec<String> {
@@ -483,12 +599,16 @@ fn missing_fields(
         .iter()
         .filter(|field| field.required && field.default_value.is_none())
         .filter(|field| typed.get(&field.key).is_none_or(|v| v.trim().is_empty()))
-        .filter(|field| {
-            if field.secret {
-                config.get_secret::<Value>(&field.key).is_err()
-            } else {
-                configured(config, &field.key).is_none()
+        .filter(|field| match target {
+            // A saved value counts only where the card writes: an account's own, never the
+            // first setup's.
+            CardTarget::Main if field.secret => config.get_secret::<Value>(&field.key).is_err(),
+            CardTarget::Main => configured(config, &field.key).is_none(),
+            CardTarget::Account(profile) if field.secret => {
+                !profile.configured_secrets.contains(&field.key)
             }
+            CardTarget::Account(profile) => !profile.settings.contains_key(&field.key),
+            CardTarget::NewAccount { .. } => true,
         })
         .map(|field| field.key.clone())
         .collect()
@@ -513,7 +633,7 @@ async fn check_typed(
             detail: Some(detail),
         }
     };
-    match candidate_with(&card.provider, &card.fields, typed).await {
+    match candidate_with(&card.provider, &card.target, &card.fields, typed).await {
         Answer::Checked(Candidate::Accepted) => Ok(false),
         Answer::Checked(Candidate::Rejected { class, message }) => {
             Err(rejected(rejected_sentence(display_name, class), message))
@@ -583,6 +703,55 @@ fn save_typed(
     Ok(configured_keys)
 }
 
+/// The typed values a save writes, blanks left out, and the keys it reports.
+fn non_blank(typed: &BTreeMap<String, String>) -> (BTreeMap<String, String>, Vec<String>) {
+    let values: BTreeMap<String, String> = typed
+        .iter()
+        .filter(|(key, value)| key.as_str() != ACCOUNT_NAME_FIELD && !value.trim().is_empty())
+        .map(|(key, value)| (key.clone(), value.trim().to_string()))
+        .collect();
+    let keys = values.keys().cloned().collect();
+    (values, keys)
+}
+
+/// The key list an account of `provider` is saved with.
+async fn account_keys(provider: &str) -> Result<Vec<ConfigKey>, String> {
+    crate::providers::provider_profile_metadata(provider)
+        .await
+        .map(|metadata| metadata.config_keys)
+        .map_err(|error| error.to_string())
+}
+
+/// Save a stored account's card: through the account store only, and only if the account is
+/// still the one the card was drawn for.
+async fn save_account(
+    drawn: &ProviderProfile,
+    typed: &BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let keys = account_keys(&drawn.provider).await?;
+    let (values, configured_keys) = non_blank(typed);
+    match provider_profiles::save_account_unchanged(drawn, &keys, values) {
+        Ok(_) => Ok(configured_keys),
+        Err(ProfileError::Changed | ProfileError::NotFound) => Err(ADDRESS_CHANGED.to_string()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Create the account a new account's card names: its slug from the typed name, its values,
+/// and its name, under the store's lock. Answers its id.
+async fn save_new_account(
+    provider: &str,
+    provider_display: &str,
+    name: &str,
+    typed: &BTreeMap<String, String>,
+) -> Result<(Vec<String>, String), String> {
+    let keys = account_keys(provider).await?;
+    let (values, configured_keys) = non_blank(typed);
+    provider_profiles::create_account(provider, provider_display, name, &keys, values)
+        .map(|profile| (configured_keys, profile.selector()))
+        .map_err(|error| error.to_string())
+}
+
 /// End the card `id` as failed with `reason`, for the call that parked it.
 fn fail_card(pending: &PendingUserActions, id: &str, reason: String) -> SubmitOutcome {
     forget_card(id);
@@ -607,37 +776,75 @@ pub async fn submit_provider_card(
     let Some(card) = bound_card(pending, id) else {
         return SubmitOutcome::Unknown;
     };
-    let typed = typed_values(&card.fields, values);
+    let mut typed = typed_values(&card.fields, values);
 
     let config = Config::global();
-    let missing = missing_fields(config, &card.fields, &typed);
+    let missing = missing_fields(config, &card.target, &card.fields, &typed);
     if !missing.is_empty() {
         return SubmitOutcome::Incomplete { missing };
     }
 
-    // What the card drew still holds for everything its own fields do not carry.
-    let metadata = crate::providers::providers()
-        .await
-        .into_iter()
-        .find(|(metadata, _)| metadata.name == card.provider);
-    let still = metadata.as_ref().is_some_and(|(metadata, _)| {
-        snapshot(metadata, card.provider_type).outside(&card.fields)
-            == card.drawn.outside(&card.fields)
-    });
-    if !still {
-        return fail_card(pending, id, ADDRESS_CHANGED.to_string());
+    // A new account's name is taken out of the typed values and checked first: it never
+    // reaches the candidate check or the store as a setting.
+    let account_name = match &card.target {
+        CardTarget::NewAccount { provider, .. } => {
+            let typed_name = typed.remove(ACCOUNT_NAME_FIELD).unwrap_or_default();
+            match provider_profiles::available_account_name(
+                provider,
+                &card.display_name,
+                &typed_name,
+            ) {
+                Ok(name) => Some(name),
+                Err(error) => {
+                    return SubmitOutcome::Rejected {
+                        sentence: error.to_string(),
+                        detail: None,
+                    }
+                }
+            }
+        }
+        _ => None,
+    };
+
+    // What the card drew still holds for everything its own fields do not carry. A new
+    // account reads nothing outside its card, so it has nothing to compare.
+    if !matches!(card.target, CardTarget::NewAccount { .. }) {
+        let metadata = crate::providers::providers()
+            .await
+            .into_iter()
+            .find(|(metadata, _)| metadata.name == card.provider);
+        let still = metadata.as_ref().is_some_and(|(metadata, _)| {
+            snapshot(metadata, card.provider_type).outside(&card.fields)
+                == card.drawn.outside(&card.fields)
+        });
+        if !still {
+            return fail_card(pending, id, ADDRESS_CHANGED.to_string());
+        }
     }
 
     let unchecked = match check_typed(id, &card, &typed, save_anyway).await {
         Ok(unchecked) => unchecked,
         Err(outcome) => return outcome,
     };
-    let configured_keys = match save_typed(config, &card.fields, &typed) {
-        Ok(keys) => keys,
+    let saved = match &card.target {
+        CardTarget::Main => save_typed(config, &card.fields, &typed).map(|keys| (keys, None)),
+        CardTarget::Account(drawn) => save_account(drawn, &typed).await.map(|keys| (keys, None)),
+        CardTarget::NewAccount { provider, .. } => save_new_account(
+            provider,
+            &card.display_name,
+            account_name.as_deref().unwrap_or_default(),
+            &typed,
+        )
+        .await
+        .map(|(keys, account)| (keys, Some(account))),
+    };
+    let (configured_keys, created) = match saved {
+        Ok(saved) => saved,
         Err(reason) => return fail_card(pending, id, reason),
     };
     if let Some(card) = cards().get_mut(id) {
         card.saved_unchecked = unchecked;
+        card.created = created;
     }
     match pending.resolve_trusted_sessionless_secret(
         id,
@@ -665,6 +872,44 @@ mod tests {
         metadata.display_name = "Card Test".to_string();
         metadata.config_keys = keys;
         metadata
+    }
+
+    /// An account's card, snapshot and destination read the account's own settings and
+    /// never the first setup's (change 2 of the provider accounts design).
+    #[test]
+    fn an_account_reads_its_own_settings() {
+        use crate::providers::provider_profiles::{delete_profile, save_profile};
+        let keys = vec![
+            ConfigKey::new("OPENAI_API_KEY", true, true, None),
+            ConfigKey::new("OPENAI_HOST", true, false, Some("https://api.openai.com")),
+        ];
+        let profile = save_profile(
+            "openai",
+            "own-settings-test",
+            &keys,
+            [(
+                "OPENAI_HOST".to_string(),
+                "https://work.example.test".to_string(),
+            )]
+            .into(),
+        )
+        .unwrap();
+        let mut account = metadata(keys);
+        account.name = profile.selector();
+        let fields = card_fields(&account);
+        let host = fields.iter().find(|field| field.key == "OPENAI_HOST");
+        assert_eq!(
+            host.and_then(|field| field.value.as_deref()),
+            Some("https://work.example.test")
+        );
+        let snapshot = snapshot(&account, ProviderType::Preferred);
+        assert_eq!(
+            snapshot.0.get("OPENAI_HOST").cloned().flatten().as_deref(),
+            Some("https://work.example.test")
+        );
+        let destination = destinations::describe_among(&account, ProviderType::Preferred, &[]);
+        assert_eq!(destination.host.as_deref(), Some("work.example.test"));
+        delete_profile(&profile.selector()).unwrap();
     }
 
     #[test]
@@ -813,7 +1058,13 @@ mod tests {
             note: None,
         };
         let metadata = metadata(vec![ConfigKey::new("CARD_TEST_API_KEY", true, true, None)]);
-        let parked = park_provider_card("chat-a", &metadata, ProviderType::Builtin, line);
+        let parked = park_provider_card(
+            "chat-a",
+            &metadata,
+            ProviderType::Builtin,
+            line,
+            CardTarget::Main,
+        );
         let id = parked.id().to_string();
         // Rebind the record to another chat: the parked request still lives in chat-a.
         cards().get_mut(&id).expect("recorded").session_id = "chat-b".to_string();
@@ -828,5 +1079,84 @@ mod tests {
         );
         assert!(!is_provider_card(&id), "the record is dropped");
         drop(parked);
+    }
+
+    /// A new account's card asks its name first and starts every other field at its default,
+    /// never at the first setup's value; the name never reaches a save as a setting.
+    #[test]
+    fn a_new_account_card_asks_its_name_first_and_reads_only_defaults() {
+        let metadata = metadata(vec![
+            ConfigKey::new("CARD_NEW_API_KEY", true, true, None),
+            ConfigKey::new(
+                "CARD_NEW_HOST",
+                true,
+                false,
+                Some("https://api.example.com"),
+            ),
+        ]);
+        let target = CardTarget::NewAccount {
+            provider: metadata.name.clone(),
+            suggested_name: "Lab".to_string(),
+        };
+        let fields = card_fields_for(&metadata, &target);
+        assert_eq!(fields[0].key, ACCOUNT_NAME_FIELD);
+        assert_eq!(fields[0].value.as_deref(), Some("Lab"));
+        assert_eq!(fields[0].as_key_request().label, "Name");
+        assert!(!fields[0].secret);
+        let host = fields
+            .iter()
+            .find(|field| field.key == "CARD_NEW_HOST")
+            .expect("host field");
+        assert_eq!(host.value.as_deref(), Some("https://api.example.com"));
+        assert!(card_fields(&metadata)
+            .iter()
+            .all(|field| field.key != ACCOUNT_NAME_FIELD));
+
+        let typed = BTreeMap::from([
+            (ACCOUNT_NAME_FIELD.to_string(), "Lab".to_string()),
+            ("CARD_NEW_API_KEY".to_string(), "k".to_string()),
+            ("CARD_NEW_HOST".to_string(), "  ".to_string()),
+        ]);
+        let (values, keys) = non_blank(&typed);
+        assert_eq!(keys, vec!["CARD_NEW_API_KEY".to_string()]);
+        assert!(!values.contains_key(ACCOUNT_NAME_FIELD));
+    }
+
+    #[test]
+    fn a_provider_id_is_its_main_setup() {
+        assert_eq!(
+            CardTarget::for_provider("openai").unwrap(),
+            CardTarget::Main
+        );
+        assert!(CardTarget::for_provider("openai@no-such-account").is_err());
+    }
+
+    /// Fix H1: an account's card writes the account and nothing in the global store, and a
+    /// card drawn before the account changed is refused rather than written over it.
+    #[tokio::test]
+    async fn an_account_card_writes_only_the_account() {
+        use crate::providers::provider_profiles::{delete_profile, get_profile, save_profile};
+        let keys = crate::providers::provider_profile_metadata("openai")
+            .await
+            .unwrap()
+            .config_keys;
+        let drawn = save_profile("openai", "h1-card", &keys, BTreeMap::new()).unwrap();
+        let config = Config::global();
+        let before = config.get_param::<Value>("OPENAI_HOST").ok();
+        let typed = BTreeMap::from([(
+            "OPENAI_HOST".to_string(),
+            "https://h1.example.com".to_string(),
+        )]);
+        let saved = save_account(&drawn, &typed).await;
+        let after = get_profile("openai@h1-card").unwrap();
+        let again = save_account(&drawn, &typed).await;
+        delete_profile("openai@h1-card").unwrap();
+        assert_eq!(saved.unwrap(), vec!["OPENAI_HOST".to_string()]);
+        assert_eq!(
+            after.settings.get("OPENAI_HOST").map(String::as_str),
+            Some("https://h1.example.com")
+        );
+        assert_eq!(config.get_param::<Value>("OPENAI_HOST").ok(), before);
+        assert_eq!(again.unwrap_err(), ADDRESS_CHANGED);
     }
 }

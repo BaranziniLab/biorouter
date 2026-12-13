@@ -66,6 +66,9 @@ const INSTALL_STATUS: DecisionInstallStatus = {
       note: 'small and fast',
       isDefault: true,
       installed: false,
+      runtime: 'ollama',
+      suitability: null,
+      readsImages: false,
     },
   ],
   ollama: {

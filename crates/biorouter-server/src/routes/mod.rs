@@ -1035,7 +1035,10 @@ pub mod session_events;
 pub mod session_meta;
 pub mod session_reach;
 pub mod session_subagents;
+pub mod settings;
+pub mod settings_tools;
 pub mod setup;
+pub mod setup_fields;
 pub mod shell;
 pub mod skills;
 pub mod status;
@@ -1071,12 +1074,14 @@ pub fn configure(state: Arc<crate::state::AppState>, secret_key: String) -> Rout
         .merge(apps::routes(state.clone()))
         .merge(config_management::routes(state.clone()))
         .merge(provider_profiles::routes())
+        .merge(setup_fields::routes())
         .merge(workflow::routes(state.clone()))
         .merge(session::routes(state.clone()))
         .merge(session_subagents::routes(state.clone()))
         .merge(decisions::routes(state.clone()))
         .merge(usage::routes(state.clone()))
         .merge(usage_limit::routes(state.clone()))
+        .merge(settings::routes(state.clone()))
         .merge(schedule::routes(state.clone()))
         .merge(setup::routes(state.clone()))
         .merge(coding_agents::routes(state.clone()))

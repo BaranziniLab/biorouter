@@ -52,7 +52,8 @@ use biorouter::decision::{
 use biorouter::privacy::alt_provider::{refusal_for, RefusalAudience};
 use biorouter::privacy::ProviderTier;
 use biorouter::providers::decision::catalog::{
-    baseten_display_name, ollama_base_url, BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER,
+    baseten_display_name, ollama_base_url, BASETEN_DECISION_PROVIDER, LLAMACPP_DECISION_PROVIDER,
+    OLLAMA_DECISION_PROVIDER,
 };
 use biorouter::session::SessionManager;
 
@@ -120,6 +121,12 @@ pub struct DecideOptions {
     /// The text to decide on, instead of reading it from stdin.
     #[arg(long, value_name = "TEXT", conflicts_with = "batch")]
     pub text: Option<String>,
+
+    /// An image the model reads with the text (PNG, JPEG or WebP, at most
+    /// 4 MiB). Repeat it for more, up to 4. Only a model that reads images
+    /// takes one: Clef 27B or Clef-Flash 9B on Llama Server.
+    #[arg(long = "image", value_name = "FILE", conflicts_with = "batch")]
+    pub images: Vec<PathBuf>,
 
     /// Decide once per file in this directory (not recursive), several at a
     /// time, and print a summary table.
@@ -392,6 +399,8 @@ pub fn model_place(provider: &str, model: &str) -> Option<&'static str> {
     match provider {
         BASETEN_DECISION_PROVIDER => Some("Baseten"),
         OLLAMA_DECISION_PROVIDER => Some(ollama_place(model, ollama_is_this_computer())),
+        // The bundled decision server never runs anywhere else.
+        LLAMACPP_DECISION_PROVIDER => Some("this computer"),
         _ => None,
     }
 }
@@ -508,14 +517,18 @@ fn replace_model_ids_in(text: &str, name: impl Fn(&DecisionModelRef) -> String) 
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     loop {
-        let next = [BASETEN_DECISION_PROVIDER, OLLAMA_DECISION_PROVIDER]
-            .iter()
-            .filter_map(|provider| {
-                let prefix = format!("{provider}/");
-                rest.split_once(&prefix)
-                    .map(|(before, after)| (before, *provider, prefix, after))
-            })
-            .min_by_key(|(before, ..)| before.len());
+        let next = [
+            BASETEN_DECISION_PROVIDER,
+            OLLAMA_DECISION_PROVIDER,
+            LLAMACPP_DECISION_PROVIDER,
+        ]
+        .iter()
+        .filter_map(|provider| {
+            let prefix = format!("{provider}/");
+            rest.split_once(&prefix)
+                .map(|(before, after)| (before, *provider, prefix, after))
+        })
+        .min_by_key(|(before, ..)| before.len());
         let Some((before, provider, prefix, after)) = next else {
             break;
         };
@@ -880,10 +893,13 @@ fn group_thousands(n: usize) -> String {
     out
 }
 
-/// `biorouter models decision list` as text.
+/// `biorouter models decision list` as text. With nothing installed it says so, and still
+/// names the local Clef models with the command that installs each.
 pub fn render_model_list(entries: &[DecisionModelEntry]) -> Vec<String> {
     if entries.is_empty() {
-        return vec![NO_MODEL_HELP.to_string()];
+        let mut out = vec![NO_MODEL_HELP.to_string()];
+        out.extend(not_installed_lines(entries));
+        return out;
     }
     // A Baseten model by its alias, as `--model` takes it; `--format json`
     // keeps the slug.
@@ -944,6 +960,41 @@ pub fn render_model_list(entries: &[DecisionModelEntry]) -> Vec<String> {
         if let Some(refusal) = &entry.load_refusal {
             out.push(format!("    {}", terminal_text(refusal)));
         }
+        if reads_images(entry) {
+            out.push("    reads images (--image)".to_string());
+        }
+    }
+    out.extend(not_installed_lines(entries));
+    out
+}
+
+/// Whether `entry` takes images: a local Clef model with its projector.
+fn reads_images(entry: &DecisionModelEntry) -> bool {
+    entry.provider == LLAMACPP_DECISION_PROVIDER
+        && biorouter::providers::llamacpp::decision_catalog_entry(&entry.model)
+            .is_some_and(|catalog| catalog.projector.is_some())
+}
+
+/// The local Clef models not listed above, with the command that installs
+/// each: `list` names every model Biorouter offers on Llama Server.
+fn not_installed_lines(entries: &[DecisionModelEntry]) -> Vec<String> {
+    let missing: Vec<_> = biorouter::providers::llamacpp::DECISION_MODEL_CATALOG
+        .iter()
+        .filter(|catalog| {
+            !entries.iter().any(|entry| {
+                entry.provider == LLAMACPP_DECISION_PROVIDER && entry.model == catalog.name
+            })
+        })
+        .collect();
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec!["Not installed (Llama Server, reads images):".to_string()];
+    for catalog in missing {
+        out.push(format!(
+            "  {}  {}, {} · biorouter models decision pull {}",
+            catalog.name, catalog.display_name, catalog.download_size, catalog.name
+        ));
     }
     out
 }
@@ -1391,6 +1442,7 @@ pub async fn handle_decide(options: DecideOptions) -> Result<()> {
         session: session.as_ref(),
         model: &model,
         template: &DecisionRequest {
+            images: Vec::new(),
             questions: std::iter::once((options.name.clone(), question.clone())).collect(),
             context: DecisionContext::Text(String::new()),
         },
@@ -1488,8 +1540,10 @@ async fn run_model_for_chat(
 
 /// One state, from `--text` or stdin.
 async fn decide_text(options: &DecideOptions, target: &Target<'_>) -> Result<()> {
+    let images = read_images(&options.images)?;
     let state = read_state(options.text.as_deref())?;
     let request = DecisionRequest {
+        images,
         questions: target.template.questions.clone(),
         context: DecisionContext::Text(state),
     };
@@ -1615,6 +1669,44 @@ async fn decide_directory(options: &DecideOptions, target: &Target<'_>, dir: &Pa
     }
     report_unrecorded_usage(target, run_usage(&rows));
     Ok(())
+}
+
+/// Each `--image` file as a data URL, checked as the daemon checks one: a
+/// PNG, JPEG or WebP (told by its first bytes, never its name), at most
+/// 4 MiB, at most 4 of them. The image is read here and sent; nothing else
+/// reads a path.
+pub fn read_images(paths: &[PathBuf]) -> Result<Vec<String>> {
+    use base64::Engine as _;
+    let mut images = Vec::with_capacity(paths.len());
+    for path in paths {
+        let bytes = std::fs::read(path)
+            .map_err(|error| anyhow!("Could not read the image {}: {error}.", path.display()))?;
+        let Some(media_type) = image_media_type(&bytes) else {
+            bail!(
+                "{} is not a PNG, JPEG or WebP image, the kinds a decision model reads.",
+                path.display()
+            );
+        };
+        images.push(format!(
+            "data:{media_type};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&bytes)
+        ));
+    }
+    biorouter::decision::types::validate_images(&images).map_err(|error| anyhow!("{error}"))?;
+    Ok(images)
+}
+
+/// The media type an image's first bytes say it is.
+fn image_media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
 }
 
 /// `biorouter models decision list`.
@@ -2049,7 +2141,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_model_list_names_tier_context_kinds_and_adapter() {
-        assert_eq!(render_model_list(&[]), vec![NO_MODEL_HELP.to_string()]);
+        assert_eq!(render_model_list(&[])[0], NO_MODEL_HELP);
         let entries = vec![
             DecisionModelEntry {
                 provider: "ollama_decision".into(),
@@ -2280,7 +2372,10 @@ pub(crate) mod tests {
             local: true,
             load_refusal: Some(refusal.clone()),
         };
-        let lines = render_model_list(&[entry]);
+        let lines: Vec<String> = render_model_list(&[entry])
+            .into_iter()
+            .take_while(|line| !line.starts_with("Not installed"))
+            .collect();
         assert_eq!(lines.len(), 3, "{lines:?}");
         assert!(
             lines[1].ends_with("system_one · cannot be loaded"),
@@ -2289,6 +2384,87 @@ pub(crate) mod tests {
         );
         assert_eq!(lines[2], format!("    {refusal}"));
         assert!(lines[2].contains("ollama pull clef-flash:latest"));
+    }
+
+    /// `list` names a local Clef model that reads images, and every Clef entry
+    /// not installed with the command that installs it.
+    #[test]
+    fn the_list_names_local_clef_models_and_how_to_install_them() {
+        let entry = DecisionModelEntry {
+            provider: "llamacpp_decision".into(),
+            model: "clef-flash-9b".into(),
+            display_name: "Clef-Flash 9B".into(),
+            context_tokens: 16_384,
+            kinds: vec![DecisionKindTag::Binary],
+            tier: ProviderTier::Private,
+            affiliation: None,
+            adapter: DecisionAdapter::SystemOne,
+            local: true,
+            load_refusal: None,
+        };
+        let lines = render_model_list(&[entry]);
+        assert!(
+            lines[1].contains("private · this computer · 16,384 tokens"),
+            "{}",
+            lines[1]
+        );
+        assert_eq!(lines[2], "    reads images (--image)");
+        assert_eq!(lines[3], "Not installed (Llama Server, reads images):");
+        assert!(
+            lines[4].contains("biorouter models decision pull clef-27b"),
+            "{}",
+            lines[4]
+        );
+        assert_eq!(lines.len(), 5, "{lines:?}");
+        assert_eq!(
+            model_place("llamacpp_decision", "clef-27b"),
+            Some("this computer")
+        );
+    }
+
+    /// With nothing installed, `list` says no model is available and still
+    /// names both local Clef models with the command that installs each.
+    #[test]
+    fn an_empty_list_still_names_the_clef_models_to_install() {
+        let lines = render_model_list(&[]);
+        assert_eq!(
+            lines,
+            [
+                NO_MODEL_HELP.to_string(),
+                "Not installed (Llama Server, reads images):".to_string(),
+                "  clef-27b  Clef 27B, 20.2 GB · biorouter models decision pull clef-27b"
+                    .to_string(),
+                "  clef-flash-9b  Clef-Flash 9B, 7.4 GB · biorouter models decision pull \
+                 clef-flash-9b"
+                    .to_string(),
+            ]
+        );
+    }
+
+    /// `--image` reads a file into a data URL by its first bytes, and refuses
+    /// anything else before a model is chosen.
+    #[test]
+    fn an_image_file_becomes_a_data_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("shot.png");
+        std::fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        let images = read_images(std::slice::from_ref(&png)).unwrap();
+        assert!(
+            images[0].starts_with("data:image/png;base64,"),
+            "{}",
+            images[0]
+        );
+        let text = dir.path().join("notes.png");
+        std::fs::write(&text, b"not an image").unwrap();
+        let refused = read_images(&[text]).unwrap_err().to_string();
+        assert!(
+            refused.contains("is not a PNG, JPEG or WebP image"),
+            "{refused}"
+        );
+        let five = vec![png; 5];
+        let refused = read_images(&five).unwrap_err().to_string();
+        assert!(refused.contains("at most 4 images"), "{refused}");
+        assert!(parse(&["--ask", "q", "--image", "a.png", "--batch", "dir"]).is_err());
     }
 
     /// A run with no chat is billed by the provider and recorded nowhere, so
@@ -2621,6 +2797,7 @@ pub(crate) mod tests {
             }
             fn caps(&self) -> DecisionCaps {
                 DecisionCaps {
+                    max_images: 0,
                     kinds: self.0.kinds.clone(),
                     max_questions: 64,
                     context_tokens: self.0.context_tokens,
@@ -2734,6 +2911,7 @@ pub(crate) mod tests {
             assert_eq!(lines, vec![PUBLIC_CHAT_LOG_NOTE.to_string()]);
 
             let questions = DecisionRequest {
+                images: Vec::new(),
                 questions: std::iter::once((
                     "q".to_string(),
                     Question {
@@ -2824,6 +3002,7 @@ pub(crate) mod tests {
                 threshold: None,
                 threshold_on: None,
                 text: text.map(str::to_string),
+                images: Vec::new(),
                 batch,
                 session: Some("p".into()),
                 json: true,
@@ -2860,6 +3039,7 @@ pub(crate) mod tests {
                 session: Some(&private),
                 model: &model,
                 template: &DecisionRequest {
+                    images: Vec::new(),
                     questions: std::iter::once((single.name.clone(), question.clone())).collect(),
                     context: DecisionContext::Text(String::new()),
                 },
@@ -2922,6 +3102,7 @@ pub(crate) mod tests {
             let single = options(Some("SYNTHETIC NOTE"), None);
             let question = build_question(&single).unwrap();
             let template = DecisionRequest {
+                images: Vec::new(),
                 questions: std::iter::once((single.name.clone(), question.clone())).collect(),
                 context: DecisionContext::Text(String::new()),
             };

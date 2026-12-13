@@ -9,8 +9,9 @@
 
 BioRouter's permissions determine how much autonomy it has when modifying files, using
 extensions, and performing automated actions. By selecting a permission mode you control how
-BioRouter interacts with your development environment. The mode applies to the whole session
-and takes effect immediately — you can change it before or during a session.
+BioRouter interacts with your development environment. You can change the mode before or during
+a session. What a change reaches depends on where you make it: see
+[where a mode change applies](#where-a-mode-change-applies).
 
 > **Note.** A permission mode is the *user-owned* tier. An administrator can deploy a
 > [managed policy](managed-policy.md) that overrides every mode described here, including
@@ -176,18 +177,31 @@ also never a default: the entry exists in your `permission.yaml` only if you add
 [the Code Execution guide](../extensions/built-in/code-execution.md#permissions-every-call-a-script-makes-is-decided-on-its-own)
 for the full table, including what **Always allow** on a script's card records.
 
+## Where a mode change applies
+
+Each chat keeps its own mode, taken from the saved mode when the chat starts. A change of the
+saved mode reaches new chats and unattended work, and a chat that already runs follows it only
+when the change is made from inside that chat:
+
+| Where you change it | The chat you are in | Other open chats | New chats | Scheduled runs and background watches |
+|---|---|---|---|---|
+| Settings > Chat > Approvals | Keeps its mode | Keep their mode | Use the new mode | Use it from their next run or check |
+| Asking a chat (the [Settings capability](../extensions/built-in/settings.md)) | From its next tool call | Keep their mode | Use the new mode | Use it from their next run or check |
+| `/mode` in `biorouter session` | From its next tool call | Keep their mode | Use the new mode | Use it from their next run or check |
+
+A chat Biorouter loads again later (after a restart, or after it was set aside to make room for
+others) starts from the saved mode. Two things read the saved mode directly rather than a
+chat's own: a chat on Ollama or the Llama Server sends its model no tools while the saved mode
+is Chat only, and the desktop app's file previews admit any non-sensitive path while the saved
+mode is Completely Autonomous. Both follow a change at once, in every open chat.
+
+When a chat changes the mode for you, the card it shows names each of these, with how many
+scheduled runs and background watches the change reaches. See
+[changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md#the-approval-mode).
+
 ## Changing the mode in the desktop app
 
-You can change modes before or during a session, and the change takes effect immediately.
-
-From the chat window, click the mode button in the bottom menu and pick a mode.
-
-Or, from Settings:
-
-1. Click the sidebar button in the top-left to open the sidebar.
-2. Click the `Settings` button on the sidebar.
-3. Click `Chat`.
-4. Under `Mode`, choose the mode you'd like.
+Open **Settings**, choose the **Chat** tab, and pick a mode in **Approvals > Approval mode**.
 
 ## Changing the mode in the CLI
 
@@ -274,6 +288,8 @@ To set the default mode, use `biorouter configure`:
   persisted mode and `permission.yaml` live.
 - [Hooks reference](../agent-loop/hooks/hooks-reference.md) — lifecycle hooks, which gate tool
   calls independently of the permission mode.
+- [Changing settings from a chat](../agent-loop/changing-settings-from-a-chat.md): asking a chat
+  to change the mode, and the card that says what the change reaches.
 - [Code Execution capability](../extensions/built-in/code-execution.md) — scripts, and how each
   call inside one is decided.
 - [Data privacy and patient data](data-privacy-and-phi.md) — the other decision that matters

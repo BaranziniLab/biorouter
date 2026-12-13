@@ -34,10 +34,11 @@ pub(crate) const SCHEDULE_ID_PREFIX: &str = "task-";
 /// long-lived recurrence; `/loop` is bounded quick polling.)
 const LOOP_DEFAULT_MAX_RUNS: u32 = 100;
 
-/// Resolve the `/loop` firing cap, honoring `BIOROUTER_LOOP_MAX_RUNS`.
+/// Resolve the `/loop` firing cap, honoring `BIOROUTER_LOOP_MAX_RUNS` in the environment or
+/// in `config.yaml`.
 fn loop_max_runs() -> u32 {
-    std::env::var("BIOROUTER_LOOP_MAX_RUNS")
-        .ok()
+    crate::config::Config::global()
+        .get_param_text("BIOROUTER_LOOP_MAX_RUNS")
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|n| *n > 0)
         .unwrap_or(LOOP_DEFAULT_MAX_RUNS)

@@ -24,6 +24,12 @@ vi.mock('../api', () => ({
   ollamaRecommended: (...args: unknown[]) => mockOllamaRecommended(...args),
   ollamaStatus: (...args: unknown[]) => mockOllamaStatus(...args),
 }));
+vi.mock('./userAction', () => ({
+  userActionHeaders: async () => ({ 'X-User-Action': 'the-person' }),
+}));
+
+/** The daemon's pull route, as `getApiUrl` builds it from the stubbed `appConfig` below. */
+const PULL_ROUTE = 'http://127.0.0.1:3000/ollama/pull';
 
 // Mock fetch globally
 globalThis.fetch = vi.fn();
@@ -85,6 +91,7 @@ describe('ollamaDetection', () => {
       get: () => 'http://127.0.0.1:3000',
       getAll: () => ({}),
     });
+    vi.stubGlobal('electron', { getSecretKey: async () => 'the-secret' });
   });
 
   afterEach(() => {
@@ -276,11 +283,16 @@ describe('ollamaDetection', () => {
       const result = await pullOllamaModel('qwen3.8:27b', onProgress);
 
       expect(result).toEqual({ ok: true });
+      // The daemon's route, with the secret and the person's proof: never Ollama's `/api/pull`.
       expect(globalThis.fetch).toHaveBeenCalledWith(
-        'http://127.0.0.1:11434/api/pull',
+        PULL_ROUTE,
         expect.objectContaining({
           method: 'POST',
-          body: JSON.stringify({ model: 'qwen3.8:27b', stream: true }),
+          headers: expect.objectContaining({
+            'X-Secret-Key': 'the-secret',
+            'X-User-Action': 'the-person',
+          }),
+          body: JSON.stringify({ model: 'qwen3.8:27b' }),
         })
       );
       // Verified against the model list afterwards, not taken on trust.
@@ -390,6 +402,23 @@ describe('ollamaDetection', () => {
       });
     });
 
+    it("reports the daemon's refusal sentence", async () => {
+      (globalThis.fetch as any).mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        statusText: 'Bad Request',
+        text: async () =>
+          JSON.stringify({
+            message: '`x:1b` is not a model Biorouter downloads. Pull it with `ollama pull x:1b`.',
+          }),
+      });
+
+      expect(await pullOllamaModel('x:1b')).toEqual({
+        ok: false,
+        error: '`x:1b` is not a model Biorouter downloads. Pull it with `ollama pull x:1b`.',
+      });
+    });
+
     it('should fail on API error', async () => {
       (globalThis.fetch as any).mockResolvedValueOnce({
         ok: false,
@@ -403,7 +432,7 @@ describe('ollamaDetection', () => {
       expect(result).toEqual({ ok: false, error: 'HTTP 404 Model not found' });
     });
 
-    it('pulls from and verifies against the host it is given', async () => {
+    it('pulls through the daemon and verifies against the host it is given', async () => {
       (globalThis.fetch as any)
         .mockResolvedValueOnce(streamResponse([line({ status: 'success' })]))
         .mockResolvedValueOnce(tagsResponse(['gemma4:31b']));
@@ -411,11 +440,7 @@ describe('ollamaDetection', () => {
       const result = await pullOllamaModel('gemma4:31b', undefined, 'http://127.0.0.1:11500');
 
       expect(result).toEqual({ ok: true });
-      expect(globalThis.fetch).toHaveBeenNthCalledWith(
-        1,
-        'http://127.0.0.1:11500/api/pull',
-        expect.anything()
-      );
+      expect(globalThis.fetch).toHaveBeenNthCalledWith(1, PULL_ROUTE, expect.anything());
       expect(globalThis.fetch).toHaveBeenNthCalledWith(
         2,
         'http://127.0.0.1:11500/api/tags',

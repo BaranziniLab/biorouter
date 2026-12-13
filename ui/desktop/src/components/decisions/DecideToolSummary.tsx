@@ -123,6 +123,7 @@ const n = (value: number) => value.toLocaleString('en-US');
 const LABEL_PLACES: Readonly<Record<string, string>> = {
   baseten_decision: DECISION_PLACE_WORDS.baseten,
   ollama_decision: DECISION_PLACE_WORDS.ollama,
+  llamacpp_decision: DECISION_PLACE_WORDS.here,
 };
 
 /**

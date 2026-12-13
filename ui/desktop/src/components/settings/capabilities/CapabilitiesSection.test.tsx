@@ -40,7 +40,7 @@ describe('CapabilitiesSection', () => {
   it('shows all capabilities and uses their declared defaults while config loads', () => {
     render(<CapabilitiesSection />);
 
-    expect(screen.getAllByRole('switch')).toHaveLength(18);
+    expect(screen.getAllByRole('switch')).toHaveLength(19);
     expect(screen.getByRole('switch', { name: 'Auto Visualiser' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Code Execution' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Biorouter Copilot' })).toBeChecked();
@@ -48,6 +48,7 @@ describe('CapabilitiesSection', () => {
     expect(screen.getByRole('switch', { name: 'Chat Recall' })).not.toBeChecked();
     expect(screen.getByRole('switch', { name: 'Crew' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Decisions' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Settings' })).toBeChecked();
   });
 
   it('has no Model setup switch while the person’s own extension is named models', () => {
@@ -60,6 +61,8 @@ describe('CapabilitiesSection', () => {
         args: ['server.js'],
         enabled: true,
       },
+      // Settings keeps its own entry, so only Model setup's row is given up.
+      { type: 'platform', name: 'settings', description: '', bundled: true, enabled: true },
     ];
     const { unmount } = render(<CapabilitiesSection />);
     expect(screen.getAllByRole('switch')).toHaveLength(CAPABILITIES.length - 1);
@@ -71,6 +74,18 @@ describe('CapabilitiesSection', () => {
     ];
     render(<CapabilitiesSection />);
     expect(screen.getByRole('switch', { name: labelOf('models') })).toBeEnabled();
+  });
+
+  // Theirs may be stored under the key with a name of its own, which no name in the list shows.
+  // The daemon then leaves Model setup's own entry out, so its absence is what gives the row up.
+  it('has no Model setup switch while theirs holds the key under a name of its own', () => {
+    mocks.extensionsList = [
+      { type: 'platform', name: 'developer', description: '', bundled: true, enabled: true },
+      { type: 'stdio', name: 'My Models', description: 'Their own', cmd: 'node', enabled: true },
+    ];
+    render(<CapabilitiesSection />);
+    expect(screen.queryByRole('switch', { name: labelOf('models') })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: labelOf('developer') })).toBeEnabled();
   });
 
   // Spec 2.6: a switch is named by its row's visible label, never by "Toggle …" and never by its
@@ -89,7 +104,7 @@ describe('CapabilitiesSection', () => {
   it('prints one line per row: the description is help, not a paragraph', () => {
     const { container } = render(<CapabilitiesSection />);
 
-    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(18);
+    expect(container.querySelectorAll('.biorouter-settings-row')).toHaveLength(19);
     expect(container.querySelectorAll('p')).toHaveLength(0);
     // Each row carries its explanation as an InfoTip, named after the row.
     expect(screen.getByRole('button', { name: 'About Developer' })).toBeInTheDocument();

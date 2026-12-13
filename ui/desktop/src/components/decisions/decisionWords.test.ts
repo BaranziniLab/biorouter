@@ -182,6 +182,11 @@ describe('decisionModelDisplay (R3)', () => {
     );
     expect(decisionModelPlace('ollama_decision', { local: false, browser: false })).toBe('Ollama');
     expect(decisionModelPlace('unknown', { browser: false })).toBeNull();
+    // The decision instance of Llama Server is always the bundled one, here.
+    expect(decisionModelPlace('llamacpp_decision', { browser: false })).toBe('this computer');
+    expect(decisionModelPlace('llamacpp_decision', { tier: 'public', browser: true })).toBe(
+      'the computer Biorouter runs on'
+    );
   });
 });
 

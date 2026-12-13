@@ -52,7 +52,7 @@ System instructions, agent-visible messages, and tool schemas are prepared on se
 
 **Selected knowledge.** Biorouter searches the exact selected knowledge base with the user's whole message and injects up to five primary results, or an explicit retrieval failure. Selected-resource material is wrapped in an agent-only `<explicit-resource-context>` message.
 
-**MOIM.** The model-oriented information message is rebuilt on a conversation clone for every provider call. A stale standalone MOIM is removed, then the fresh one is placed after the last assistant message and any trailing tool results so tool pairs stay valid. It is never persisted.
+**MOIM.** The model-oriented information message is placed on a conversation clone for every provider call and never written into the transcript. Each block stays where it was first sent (its place and text are stored as the chat's `moim_anchors.v1`, so the provider's prompt cache reaches the whole conversation), and a new block, holding only what changed, goes after the last message of the request: after the person's own words, a steer, or the newest tool results. So it never precedes the person's words and never separates a tool call from its result. `BIOROUTER_MOIM_ANCHORED=false` rebuilds one block for every request, also at its end.
 
 **Selected extensions.** Aliases are canonicalized. A known built-in extension selected by the user can be enabled and persisted, then its mandatory guidance and tools join the stable prompt assembly.
 

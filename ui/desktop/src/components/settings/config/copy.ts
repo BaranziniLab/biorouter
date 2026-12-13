@@ -6,9 +6,9 @@
  * that used to sit under the header ("Edit your Biorouter configuration settings (current settings
  * for X)") is the row's InfoTip plus that value.
  *
- * ⚠ Locked, and not in this file: the privacy summary's sentence ("These are changed in …", with
- * the "Go to Privacy" link) is the W2-PRV-8 copy and stays in `ConfigSettings.tsx` beside the
- * constant it quotes.
+ * ⚠ Locked, and not in this file: the privacy summary's sentences ("Privacy tiers are changed in
+ * …", with the "Go to Privacy" link, and `MIXING_HAS_NO_CONTROL`) are the W2-PRV-8 copy and stay
+ * in `ConfigSettings.tsx` beside the constant they quote.
  */
 export const configCopy = {
   section: 'Configuration',

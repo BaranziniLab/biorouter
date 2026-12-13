@@ -164,8 +164,11 @@ export default function ProgressiveMessageList({
       ),
     [storedMessages, steerRecoveries]
   );
+  // Only an interactive chat supplies `chatState`. History and a run's detail are records and
+  // pass the chat's real id, so the id cannot tell them from a live chat; this can.
+  const liveChat = chatState !== undefined;
   // A live chat reads bottom up; a saved transcript top down.
-  const holdsEnd = (opensAt ?? (chatState !== undefined ? 'end' : 'start')) === 'end';
+  const holdsEnd = (opensAt ?? (liveChat ? 'end' : 'start')) === 'end';
 
   // How many messages are not drawn yet: the OLDEST ones when the chat opens at
   // its end, the NEWEST ones when it opens at its start. A message appended
@@ -498,6 +501,7 @@ export default function ProgressiveMessageList({
                 onRunInTerminal={onRunInTerminal}
                 workingDir={workingDir}
                 live={live}
+                liveChat={liveChat}
               />
             )}
           </div>
@@ -524,6 +528,7 @@ export default function ProgressiveMessageList({
     gaps,
     underActions,
     liveRows,
+    liveChat,
   ]);
 
   // While a long chat renders in batches: one quiet line, where the batches

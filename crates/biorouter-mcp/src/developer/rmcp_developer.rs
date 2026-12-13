@@ -1331,6 +1331,10 @@ impl DeveloperServer {
         // Initialize editor model for AI-powered code editing
         let editor_model = create_editor_model();
 
+        // Pin the shell sandbox's `config.yaml` settings before any tool can write that
+        // file, so a later write can tighten the sandbox but not loosen it.
+        super::shell::sandbox_in_force();
+
         Self {
             tool_router: Self::tool_router(),
             file_history: Arc::new(FileHistory::in_memory()),
@@ -1351,7 +1355,7 @@ impl DeveloperServer {
             #[cfg(test)]
             skill_read_root: Self::bind_skill_read_root(&crate::paths::in_config_dir("skills")),
             skill_anchor: Self::bind_skill_anchor(&crate::paths::in_config_dir("skills")),
-            foreground_timeout: super::shell::foreground_timeout_from_env(),
+            foreground_timeout: super::shell::foreground_timeout_from_settings(),
             foreground_drains: Arc::default(),
         }
     }

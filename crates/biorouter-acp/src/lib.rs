@@ -1,5 +1,8 @@
 #![recursion_limit = "256"]
 
+mod models;
+mod naming;
+mod progress;
 pub mod server;
 
 // Every `keyring::Entry` the lib test binary builds uses process memory, never the

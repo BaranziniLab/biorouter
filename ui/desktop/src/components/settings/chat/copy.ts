@@ -48,13 +48,6 @@ export type ApprovalModeKey = (typeof approvalsCopy.modes)[number]['key'];
 
 export const displayCopy = {
   section: 'Display',
-  toolCallDetails: 'Tool call details',
-  toolCallDetailsHelp: 'Whether tool calls in a chat start open or closed.',
-  /** The keys are stored in `localStorage.response_style`; never rename. */
-  toolCallOptions: [
-    { key: 'detailed', label: 'Expanded' },
-    { key: 'concise', label: 'Collapsed' },
-  ],
   /** BB-02: where a link clicked in a message opens. The keys are stored; never rename. */
   openLinksIn: 'Open links in',
   openLinksInHelp:

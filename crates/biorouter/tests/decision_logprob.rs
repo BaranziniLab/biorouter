@@ -75,6 +75,7 @@ async fn decide(
             None,
             Some(&wanted),
             &DecisionRequest {
+                images: Vec::new(),
                 questions,
                 context: DecisionContext::Text(
                     "Document: The patient was diagnosed with MS in 2019.".into(),
@@ -293,6 +294,7 @@ async fn a_malformed_reply_partway_keeps_the_usage_of_questions_already_asked() 
             None,
             Some(&wanted),
             &DecisionRequest {
+                images: Vec::new(),
                 questions,
                 context: DecisionContext::Text(
                     "Document: The patient was diagnosed with MS in 2019.".into(),

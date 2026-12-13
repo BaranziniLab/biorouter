@@ -1,4 +1,5 @@
 import { useEffect, useSyncExternalStore } from 'react';
+import { noteWindowSettingChanged } from '../settings/windowSettingChanged';
 
 /**
  * Settings > App > Appearance > Text size: Small, Standard and Large, with Standard, the middle
@@ -127,6 +128,7 @@ export function setFontSize(size: FontSize): void {
   }
   applyFontSize(size);
   window.dispatchEvent(new Event(CHANGE_EVENT));
+  noteWindowSettingChanged();
 }
 
 function subscribe(onChange: () => void): () => void {
@@ -149,7 +151,9 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-const readFontSize = () => unsavedFontSize ?? loadFontSize();
+/** The size this window shows now, a choice storage would not keep included. */
+export const currentFontSize = (): FontSize => unsavedFontSize ?? loadFontSize();
+const readFontSize = currentFontSize;
 
 export function useFontSize() {
   const fontSize = useSyncExternalStore(subscribe, readFontSize);

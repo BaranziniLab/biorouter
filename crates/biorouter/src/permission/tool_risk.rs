@@ -243,9 +243,9 @@ impl ToolRiskRegistry {
     }
 
     /// The person capability whose read or change tool `tool_name` is on the surface the last
-    /// refresh graded (`person_tools::tool_in_chat`): Model setup's and Settings' only where
-    /// that refresh recorded the capability's own client, Crew's by name. No record, or a
-    /// poisoned lock, is nobody: fail closed.
+    /// refresh graded (`person_tools::tool_in_chat`): a capability's, Crew's included, only
+    /// where that refresh recorded the capability's own client. No record, or a poisoned lock,
+    /// is nobody: fail closed.
     pub fn person_tool(&self, tool_name: &str) -> Option<PersonCapability> {
         let own = self
             .table

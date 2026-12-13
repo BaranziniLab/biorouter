@@ -52,7 +52,7 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
   <li><strong><code>config.yaml</code></strong>.</li>
   <li><strong>Defaults.</strong></li>
 </ol>
-<p>For example, <code>BIOROUTER_MODE=chat biorouter</code> starts a terminal chat in Chat only mode and leaves the file alone. Most settings in <code>config.yaml</code>, such as those in the first table under <a href="#config-env">Environment variables</a>, can also be set as a variable of the same name. The variables in the second table work only from the environment.</p>
+<p>For example, <code>BIOROUTER_MODE=chat biorouter</code> starts a terminal chat in Chat only mode and leaves the file alone. Most settings in <code>config.yaml</code>, such as those in the first table under <a href="#config-env">Environment variables</a>, can also be set as a variable of the same name. The variables in the second table work only from the environment, apart from the two it marks.</p>
 
 <h2 id="config-reload">When a change takes effect</h2>
 <ul>
@@ -82,15 +82,15 @@ BIOROUTER_MAX_TOOL_CALLS: 0</code></pre>
     <tr><td><code class="code-token">BIOROUTER_DICTATION_IDLE_UNLOAD_SECS</code></td><td>Seconds without dictation before the speech worker stops and frees its memory. Default <code>300</code>.</td></tr>
   </tbody>
 </table></div>
-<p>These work only as environment variables. Written in <code>config.yaml</code>, they have no effect.</p>
+<p>These work only as environment variables: written in <code>config.yaml</code>, they have no effect. After v1.94.9, the two rows marked so are read from <code>config.yaml</code> too, and the variable still wins.</p>
 <div class="doc-table-scroll"><table class="doc-options">
   <thead><tr><th>Variable</th><th>What it does</th></tr></thead>
   <tbody>
-    <tr><td><code class="code-token">BIOROUTER_SUBAGENT_MAX_TURNS</code></td><td>The turn limit for a subagent. Default <code>25</code>.</td></tr>
+    <tr><td><code class="code-token">BIOROUTER_SUBAGENT_MAX_TURNS</code></td><td>The turn limit for a subagent. Default <code>25</code>. After v1.94.9, also read from <code>config.yaml</code>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_CONTEXT_LIMIT</code></td><td>Overrides the model's context window, in tokens. Useful for a model Biorouter does not know.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_DISABLE_KEYRING</code></td><td>Any value keeps secrets in <code>secrets.yaml</code> instead of the credential store.</td></tr>
     <tr><td>A key's own name, such as <code>OPENAI_API_KEY</code></td><td>Supplies that secret, ahead of the stored one.</td></tr>
-    <tr><td><code class="code-token">BIOROUTER_SHELL_SANDBOX</code></td><td><code>off</code> (the default), <code>auto</code> or <code>strict</code>. See <a href="#vaulting-sandbox">Shell sandbox</a>.</td></tr>
+    <tr><td><code class="code-token">BIOROUTER_SHELL_SANDBOX</code></td><td><code>off</code> (the default), <code>auto</code> or <code>strict</code>. See <a href="#vaulting-sandbox">Shell sandbox</a>. After v1.94.9, also read from <code>config.yaml</code>.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_WORKFLOW_PATH</code></td><td>More folders to search for workflows, separated by <code>:</code> on macOS and Linux and by <code>;</code> on Windows.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_WORKFLOW_SCAN_WORKING_DIR</code></td><td><code>1</code> also lists workflows found loose in the working folder. Off by default.</td></tr>
     <tr><td><code class="code-token">BIOROUTER_PORT</code></td><td>The port of the <code>biorouterd</code> that live <code>session</code> commands reach. Default <code>3000</code>.</td></tr>

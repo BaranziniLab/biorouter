@@ -30,6 +30,18 @@ pub enum Source {
     NotReadHere,
     /// A pointer or a person act: there is no value.
     NoValue,
+    /// Read through the settings host from the store that owns it: a record another service
+    /// owns, the calling chat's own state, or `permission.yaml`.
+    Stored,
+    /// The freshest report of an open Biorouter window.
+    Window,
+    /// No Biorouter window reported within a minute, so the value is not known here.
+    NoWindow,
+    /// Asked of a `biorouter serve` daemon for a setting only the desktop app holds.
+    DesktopApp,
+    /// One chat's own window value (its effort): the window that has the chat open holds it,
+    /// and no snapshot carries it.
+    ChatWindow,
 }
 
 impl Source {
@@ -42,6 +54,11 @@ impl Source {
             Source::Default => "default",
             Source::NotReadHere => "not read here",
             Source::NoValue => "no value",
+            Source::Stored => "stored",
+            Source::Window => "window",
+            Source::NoWindow => "no_window",
+            Source::DesktopApp => "desktop app",
+            Source::ChatWindow => "chat window",
         }
     }
 
@@ -73,7 +90,7 @@ pub struct Effective {
 }
 
 impl Effective {
-    fn of(value: Option<Value>, source: Source) -> Self {
+    pub fn of(value: Option<Value>, source: Source) -> Self {
         Self { value, source }
     }
 }
@@ -85,7 +102,7 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
             let source = Config::env_shadow(key).map(Source::from);
             match config.get_param::<Value>(key) {
                 Ok(raw) => Effective::of(Some(shown(entry, raw)), source.unwrap_or(Source::Config)),
-                Err(_) => Effective::of(entry.default.clone(), Source::Default),
+                Err(_) => unset(entry, config),
             }
         }
         Store::ExtensionDefault { key } => {
@@ -115,6 +132,28 @@ pub fn effective(entry: &Entry, config: &Config) -> Effective {
         | Store::AppWindow { .. }
         | Store::Main { .. } => Effective::of(None, Source::NotReadHere),
     }
+}
+
+/// What a `config` setting holds when it is set nowhere: its registry default, except for the
+/// two switches whose reader falls back to something else. Checkpoints are on in an `ALPHA`
+/// build, and project hooks follow the `hooks` section's own switch.
+fn unset(entry: &Entry, config: &Config) -> Effective {
+    let key = entry.store.config_key();
+    if key == Some(crate::checkpoint::CHECKPOINTS_KEY) && crate::checkpoint::enabled_when_unset() {
+        return Effective::of(Some(Value::Bool(true)), Source::Environment);
+    }
+    if key == Some(crate::hooks::PROJECT_HOOKS_KEY)
+        && crate::hooks::project_hooks_when_unset(config)
+    {
+        return Effective::of(Some(Value::Bool(true)), Source::Config);
+    }
+    Effective::of(entry.default.clone(), Source::Default)
+}
+
+/// The value a `config` setting falls back to when `config.yaml` and the environment both
+/// leave it unset, as [`effective`] reports it.
+pub fn unset_value(entry: &Entry, config: &Config) -> Option<Value> {
+    unset(entry, config).value
 }
 
 /// Whether the stored extension `row` under a person capability's `key` is an extension of the
@@ -166,8 +205,9 @@ mod tests {
     use super::*;
     use crate::settings::registry::registry;
 
-    /// A capability default is read from its own entry. Under Model setup's key, an extension of
-    /// the person's own is not its switch: the capability is off there, whatever theirs says.
+    /// A capability default is read from its own entry. Under Model setup's or Settings' key, an
+    /// extension of the person's own is not its switch: the capability is off there, whatever
+    /// theirs says.
     #[test]
     fn a_capability_default_is_never_read_from_a_persons_own_extension() {
         let read = |id: &str, yaml: &str| {
@@ -180,17 +220,21 @@ mod tests {
         };
         let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
 
-        let id = "capabilities.models";
-        assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
-        for enabled in [true, false] {
-            let row = |kind: &str| {
-                format!(
-                    "extensions:\n  models:\n    enabled: {enabled}\n    type: {kind}\n    \
-                     name: models\n"
-                )
-            };
-            assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
-            assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+        for (id, key) in [
+            ("capabilities.models", "models"),
+            ("capabilities.settings", "settings"),
+        ] {
+            assert_eq!(read(id, "extensions: {}\n"), is(true, Source::Default));
+            for enabled in [true, false] {
+                let row = |kind: &str| {
+                    format!(
+                        "extensions:\n  {key}:\n    enabled: {enabled}\n    type: {kind}\n    \
+                         name: {key}\n"
+                    )
+                };
+                assert_eq!(read(id, &row("platform")), is(enabled, Source::Config));
+                assert_eq!(read(id, &row("stdio")), is(false, Source::Config));
+            }
         }
         // Every other capability's key is reserved, so its row is its switch whatever it is.
         assert_eq!(
@@ -199,6 +243,33 @@ mod tests {
                 "extensions:\n  developer:\n    enabled: true\n    type: stdio\n"
             ),
             is(true, Source::Config)
+        );
+    }
+
+    /// Project hooks set nowhere follow the `hooks` section's own switch, as the hooks reader
+    /// does, and a value in `config.yaml` is read as it is stored.
+    #[test]
+    fn project_hooks_set_nowhere_follow_the_hooks_section() {
+        let read = |yaml: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.yaml");
+            std::fs::write(&path, yaml).unwrap();
+            let config =
+                Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+            effective(registry().entry("safety.project_hooks").unwrap(), &config)
+        };
+        if std::env::var(crate::hooks::PROJECT_HOOKS_KEY).is_ok() {
+            return;
+        }
+        let is = |value: bool, source| Effective::of(Some(Value::Bool(value)), source);
+        assert_eq!(read("{}\n"), is(false, Source::Default));
+        assert_eq!(
+            read("hooks:\n  allow_project_hooks: true\n"),
+            is(true, Source::Config)
+        );
+        assert_eq!(
+            read("BIOROUTER_ALLOW_PROJECT_HOOKS: false\nhooks:\n  allow_project_hooks: true\n"),
+            is(false, Source::Config)
         );
     }
 }

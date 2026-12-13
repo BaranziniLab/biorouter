@@ -682,7 +682,7 @@ export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<Acc
   if (!held) {
     return {
       error:
-        'This update is no longer waiting. Choose Check for Extension Updates to look for it again.',
+        'This update is no longer waiting. Choose Check for Extension and Skill Updates to look for it again.',
     };
   }
   const host = selectedHost?.();
@@ -692,7 +692,7 @@ export async function acceptUnpinnedExtensionUpdate(heldId: string): Promise<Acc
   if (host.id !== held.hostId) {
     return {
       error:
-        'The window that found this update is not the one in front. Open it and choose Check for Extension Updates.',
+        'The window that found this update is not the one in front. Open it and choose Check for Extension and Skill Updates.',
     };
   }
   // Quitting: nothing is applied and the update stays held.

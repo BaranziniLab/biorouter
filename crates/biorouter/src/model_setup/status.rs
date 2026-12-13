@@ -122,18 +122,28 @@ pub fn state_for(set_up: bool, checking: bool, last: Option<&ModelCheck>) -> Row
 }
 
 /// The required keys of `metadata` that have no saved value.
+/// An account (`openai@work`) is judged by its own saved values only.
 fn missing_keys(metadata: &ProviderMetadata) -> Vec<String> {
+    use crate::providers::provider_profiles::{get_profile, parse_profile_selector};
     let config = Config::global();
+    let account = match parse_profile_selector(&metadata.name) {
+        Ok(Some(_)) => Some(get_profile(&metadata.name).ok()),
+        _ => None,
+    };
     metadata
         .config_keys
         .iter()
         .filter(|key| key.required && key.default.is_none())
-        .filter(|key| {
-            if key.secret {
-                config.get_secret::<serde_json::Value>(&key.name).is_err()
-            } else {
-                config.get_param::<serde_json::Value>(&key.name).is_err()
-            }
+        .filter(|key| match &account {
+            Some(profile) => !profile.as_ref().is_some_and(|profile| {
+                if key.secret {
+                    profile.configured_secrets.contains(&key.name)
+                } else {
+                    profile.settings.contains_key(&key.name)
+                }
+            }),
+            None if key.secret => config.get_secret::<serde_json::Value>(&key.name).is_err(),
+            None => config.get_param::<serde_json::Value>(&key.name).is_err(),
         })
         .map(|key| key.name.clone())
         .collect()

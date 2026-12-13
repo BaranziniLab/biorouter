@@ -1465,3 +1465,62 @@ async fn every_write_needs_the_proof() {
         );
     }
 }
+
+/// Agent settings S2, written before the settings write was lifted out of the route: the body
+/// is read before the caller is asked about, a caller without the proof is refused with the
+/// agent sentence and changes nothing, and the person's change answers with the switches
+/// after it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn s2_a_settings_change_reads_its_body_then_asks_who_is_asking() {
+    empty_history();
+    let state = AppState::new().await.expect("app state");
+    install_the_desktop_key();
+    let app = app(&state);
+    let before = get(&app, "/dictation/history/settings", Caller::Proof).await;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+    for caller in CALLERS {
+        let malformed = post(
+            &app,
+            "/dictation/history/settings",
+            caller,
+            json!("keep everything"),
+        )
+        .await;
+        assert_eq!(
+            malformed.status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{caller:?}: {}",
+            malformed.body
+        );
+        assert_eq!(malformed.body["code"], "bad_request", "{caller:?}");
+    }
+    let raise = json!({"keep_history": !before.body["keep_history"].as_bool().unwrap()});
+    for caller in [Caller::SecretOnly, Caller::StatedPrivate] {
+        let refused = post(&app, "/dictation/history/settings", caller, raise.clone()).await;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{caller:?}");
+        assert_eq!(refused.body["code"], "agent", "{caller:?}");
+        assert_eq!(
+            refused.body["message"],
+            dictation_history::MSG_HISTORY_AGENT,
+            "{caller:?}"
+        );
+    }
+    let still = get(&app, "/dictation/history/settings", Caller::Proof).await;
+    assert_eq!(still.body["keep_history"], before.body["keep_history"]);
+    assert_eq!(
+        still.body["public_by_default"],
+        before.body["public_by_default"]
+    );
+    let changed = post(&app, "/dictation/history/settings", Caller::Proof, raise).await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.body);
+    assert_eq!(
+        changed.body["keep_history"],
+        json!(!before.body["keep_history"].as_bool().unwrap())
+    );
+    assert_eq!(
+        changed.body["public_by_default"],
+        before.body["public_by_default"]
+    );
+    empty_history();
+}

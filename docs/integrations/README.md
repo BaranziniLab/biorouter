@@ -24,6 +24,7 @@ and version in `agentInfo`.
 
 | Document | What it covers |
 |---|---|
+| [ACP v1 stdio contract](acp.md) | Launch modes, session setup, tool progress, project metadata, model and title changes, and migration notices. |
 | [Biorouter persona for Jupyter AI](jupyter-ai-persona.md) | The `@Biorouter` persona for JupyterLab's Jupyter AI chat: how it launches `biorouter acp` over stdio, the pinned JupyterLab 4.5.9 / Jupyter AI 3.0.1 stack and why it is pinned, the acceptance-test suite, and the dated records of the runs that verified it. |
 
 ## Related documentation

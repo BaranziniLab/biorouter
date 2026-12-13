@@ -310,6 +310,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
     contents: `
       export const checkOllamaStatus = async () => ({ isRunning: false });
       export const deleteOllamaModel = async () => false;
+      export const getOllamaSetup = async () => ({ host: 'http://127.0.0.1:11434', reachable: false });
       export const ollamaTagsForModelFile = async () => [];
       export const pullOllamaModel = async () => ({ ok: false, error: 'stub' });
     `,

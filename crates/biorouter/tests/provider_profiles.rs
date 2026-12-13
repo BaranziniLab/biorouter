@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use biorouter::conversation::message::Message;
 use biorouter::providers::{
-    create_with_named_model, provider_profile_metadata,
+    create_with_named_model, create_with_session_model, provider_profile_metadata,
     provider_profiles::{delete_profile, save_profile},
 };
 use serde_json::json;
@@ -76,8 +76,34 @@ async fn two_openai_profiles_use_their_own_credentials_and_destination() {
     first.verify().await;
     second.verify().await;
 
+    let bound = create_with_named_model("openai@lab", "gpt-4o-mini")
+        .await
+        .unwrap();
+    let switched = create_with_session_model(bound.as_ref(), "gpt-4.1-mini")
+        .await
+        .unwrap();
+    assert_eq!(switched.get_name(), "openai@lab");
+    assert_eq!(switched.get_active_model_name(), "gpt-4.1-mini");
+
     delete_profile("openai@lab").unwrap();
     assert!(create_with_named_model("openai@lab", "gpt-4o-mini")
         .await
         .is_err());
+
+    // Same selector and route, different account. A destination-only comparison
+    // would silently adopt this replacement account on the next model change.
+    save_profile(
+        "openai",
+        "lab",
+        &metadata.config_keys,
+        BTreeMap::from([
+            ("OPENAI_API_KEY".into(), "replacement-fixture-key".into()),
+            ("OPENAI_HOST".into(), first.uri()),
+        ]),
+    )
+    .unwrap();
+    assert!(create_with_session_model(switched.as_ref(), "gpt-4.1")
+        .await
+        .is_err());
+    assert_eq!(switched.get_active_model_name(), "gpt-4.1-mini");
 }

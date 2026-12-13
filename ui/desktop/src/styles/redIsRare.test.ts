@@ -107,6 +107,7 @@ const INVALID_EDGE_FILES = new Set([
   'components/workflows/shared/WorkflowFormFields.tsx',
   'components/SecretRequestCard.tsx',
   'components/crew/pane/CrewModelPicker.tsx',
+  'components/settings/providers/providers.css', // an account name the rule or the provider refused
   'components/composer/composer.css', // an attachment thumbnail that failed to load
   'components/workflows/workflows.css', // drop zone that refused a file
   'components/sessions/history.css', // drop zone that refused a file

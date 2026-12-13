@@ -112,6 +112,14 @@ let currentOpId = 0;
 let tickInFlightFor = 0;
 /** Whether `snapshot.lastError` has been claimed for toasting. */
 let lastErrorClaimed = false;
+/**
+ * The first status read, while no status is known yet. Every section of the
+ * Models page asks for the status as it mounts, in the same commit and all
+ * seeing none, so each used to send its own request (four on the first open).
+ * Only that first read is shared: a later refresh follows a change (an install,
+ * a delete) and must not take an answer sent before it.
+ */
+let firstRefresh: Promise<LlamaCppStatusResponse> | null = null;
 
 function emit() {
   for (const listener of [...listeners]) listener();
@@ -233,11 +241,24 @@ export const llamaServerStore = {
     return snapshot;
   },
 
-  /** One-shot status refresh (no polling). Throws on transport failure. */
+  /**
+   * One-shot status refresh (no polling). Throws on transport failure. While no
+   * status is known, callers share the read already in flight.
+   */
   async refresh(): Promise<LlamaCppStatusResponse> {
-    const res = await llamacppStatus({ throwOnError: true });
-    setSnapshot({ ...snapshot, status: res.data });
-    return res.data;
+    if (snapshot.status === null && firstRefresh) return firstRefresh;
+    const request = llamacppStatus({ throwOnError: true }).then((res) => {
+      setSnapshot({ ...snapshot, status: res.data });
+      return res.data;
+    });
+    if (snapshot.status === null) {
+      firstRefresh = request;
+      const settled = () => {
+        if (firstRefresh === request) firstRefresh = null;
+      };
+      request.then(settled, settled);
+    }
+    return request;
   },
 
   /**
@@ -366,6 +387,7 @@ export function resetLlamaServerStoreForTests() {
   currentOpId = 0;
   tickInFlightFor = 0;
   lastErrorClaimed = false;
+  firstRefresh = null;
   snapshot = { status: null, operation: null, lastError: null };
 }
 

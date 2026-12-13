@@ -275,6 +275,12 @@ static MODEL_CONTEXT_WINDOWS: Lazy<HashMap<&'static str, usize>> = Lazy::new(|| 
         // server does not answer.
         ("tev1:0.8b", 2_048),
         ("clef-flash:latest", 16_384),
+        // The two Clef models on Llama Server's decision instance
+        // (`llamacpp::DECISION_MODEL_CATALOG`), at the window that instance
+        // starts with (`--ctx-size`, the batch and the micro-batch), not the
+        // 262,144 they were trained to.
+        ("clef-27b", 16_384),
+        ("clef-flash-9b", 16_384),
         // ── DeepSeek ──
         ("deepseek-chat", 1_000_000),
         // DeepSeek-V4.1-Flash (2026-09-10); DeepSeek tells users to call it

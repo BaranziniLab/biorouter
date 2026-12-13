@@ -37,7 +37,7 @@ import { ChatTab, ChatTabId, ChatGroupId } from './chatGroupsTypes';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
 import type { ChatKindSource } from '../chats/chatKind';
 import type { SessionClassification, SessionType } from '../../api';
-import { tabKindSource, tabShownTitle, tabTooltip } from './tabIdentity';
+import { type TabLineage, tabKindSource, tabShownTitle, tabTooltip } from './tabIdentity';
 import { useTabDragReorder } from './useTabDragReorder';
 import { useTabBandWindowGesture } from './useTabBandWindowGesture';
 import { useChatTabDrag } from './ChatTabDragContext';
@@ -215,6 +215,7 @@ export interface ChatTabStripProps {
    * before the title). Optional with a `{}` default, like `sessionTypes`.
    */
   sessionWorkingDirs?: Record<string, string>;
+  sessionLineage?: Record<string, TabLineage>;
   /**
    * Each held subagent chat's role, from its row's spawn record, per SESSION id,
    * so its tab shows the role (F-15). Optional with a `{}` default, like
@@ -271,6 +272,7 @@ export function ChatTabStrip({
   privacyTiers = {},
   sessionTypes = {},
   sessionWorkingDirs = {},
+  sessionLineage = {},
   sessionRoles = {},
   onSelect,
   onClose,
@@ -299,7 +301,8 @@ export function ChatTabStrip({
       tab,
       tabAnnotations[tab.sessionId],
       sessionTypes[tab.sessionId],
-      sessionWorkingDirs[tab.sessionId]
+      sessionWorkingDirs[tab.sessionId],
+      sessionLineage[tab.sessionId]
     );
 
   // The empty part of the band is a titlebar: drag moves the window,

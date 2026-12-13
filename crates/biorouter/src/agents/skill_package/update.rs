@@ -262,7 +262,7 @@ pub struct SkillNotice {
     pub shown: NoticeShown,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ItemRecord {
     item: Option<SkillUpdateItem>,
@@ -713,15 +713,32 @@ pub fn repair_at_start(env: &UpdateEnv) {
 // State, history and notices.
 // ---------------------------------------------------------------------------
 
-fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result<T> {
+/// The held lock on `state.json`, let go when dropped, as [`RunLock`] is: an
+/// early return or a panic between taking it and writing the file must not
+/// leave it held for as long as this process keeps the file open.
+#[derive(Debug)]
+struct StateLock(std::fs::File);
+
+impl Drop for StateLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+fn lock_state(env: &UpdateEnv) -> Result<StateLock> {
     std::fs::create_dir_all(&env.state_dir)?;
-    let lock = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .open(env.state_dir.join("state.json.lock"))?;
-    fs2::FileExt::lock_exclusive(&lock)?;
+    fs2::FileExt::lock_exclusive(&file)?;
+    Ok(StateLock(file))
+}
+
+fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result<T> {
+    let _lock = lock_state(env)?;
     let mut state: StateFile = std::fs::read(env.state_path())
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
@@ -730,10 +747,17 @@ fn with_state<T>(env: &UpdateEnv, f: impl FnOnce(&mut StateFile) -> T) -> Result
     let temporary = env
         .state_dir
         .join(format!(".state-{}.json", super::install::nonce()));
-    std::fs::write(&temporary, serde_json::to_vec_pretty(&state)?)?;
-    std::fs::rename(&temporary, env.state_path())?;
-    let _ = fs2::FileExt::unlock(&lock);
-    Ok(out)
+    let written = write_state(&state, &temporary, &env.state_path());
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written.map(|()| out)
+}
+
+fn write_state(state: &StateFile, temporary: &Path, path: &Path) -> Result<()> {
+    std::fs::write(temporary, serde_json::to_vec_pretty(state)?)?;
+    std::fs::rename(temporary, path)?;
+    Ok(())
 }
 
 fn read_state(env: &UpdateEnv) -> StateFile {
@@ -913,7 +937,50 @@ struct RunCtx<'d> {
     history: Vec<HistoryLine>,
     notices: Vec<SkillNotice>,
     records: BTreeMap<String, ItemRecord>,
+    /// The rows as `state.json` held them when the run started, to tell the
+    /// rows this run changed from the ones a person changed meanwhile.
+    before: BTreeMap<String, ItemRecord>,
     now: chrono::DateTime<chrono::Utc>,
+}
+
+/// A person may stop, resume or restore a skill while a run is going: those
+/// doors take the folder's lease, not the run lock. The receipt on disk then
+/// says what they did, and the row this run decided earlier must not undo it in
+/// `state.json`. `person_wrote` says the row changed under the run. Returns
+/// whether the row was corrected.
+fn keep_what_the_person_did(root: &Path, item: &mut SkillUpdateItem, person_wrote: bool) -> bool {
+    let Some(receipt) = receipt::read(&root.join(&item.install_id)).valid() else {
+        return false;
+    };
+    if !person_wrote && item.updates == Some(receipt.updates) {
+        return false;
+    }
+    let before = item.clone();
+    item.managed = true;
+    item.updates = Some(receipt.updates);
+    item.installed_version = receipt.installed_version().map(|v| v.to_string());
+    if receipt.updates == UpdatesMode::Off {
+        item.state = UpdateState::Stopped;
+        item.action = None;
+        item.reason = None;
+    } else if item.state == UpdateState::Stopped {
+        // Resumed after this run decided the row: it must not say Stopped beside
+        // automatic updates until the next run looks again.
+        item.state = resumed_state(item, receipt.archive_sha256.as_deref());
+    }
+    *item != before
+}
+
+/// What a row a person resumed says until the next run decides it again, so it never reads
+/// Stopped beside automatic updates. The row keeps what its last run saw: the published
+/// digest it was decided against is the installed copy's (up to date), another one (a release
+/// the next run brings in), or none (BAAM did not list the skill).
+fn resumed_state(item: &SkillUpdateItem, installed_sha256: Option<&str>) -> UpdateState {
+    match item.digest.as_deref() {
+        Some(published) if Some(published) == installed_sha256 => UpdateState::UpToDate,
+        Some(_) => UpdateState::UpdateListed,
+        None => UpdateState::NotListed,
+    }
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T> {
@@ -945,6 +1012,7 @@ impl Engine<'_> {
             history: Vec::new(),
             notices: Vec::new(),
             records: previous.items.clone(),
+            before: previous.items,
             now: chrono::Utc::now(),
         };
 
@@ -989,6 +1057,7 @@ impl Engine<'_> {
             records,
             notices,
             mut report,
+            before,
             ..
         } = ctx;
         let seen: BTreeSet<String> = report.items.iter().map(|i| i.install_id.clone()).collect();
@@ -996,12 +1065,24 @@ impl Engine<'_> {
         let source = source.map(str::to_owned);
         let full = source.is_some();
         let mut fresh = Vec::new();
+        let mut corrected = Vec::new();
         with_state(&self.env, |state| {
-            for (id, record) in records {
+            for (id, mut record) in records {
                 if full && !seen.contains(&id) {
                     // A folder that is gone keeps no state.
                     state.items.remove(&id);
                     continue;
+                }
+                let earlier = before.get(&id);
+                if !full && earlier == Some(&record) {
+                    // This run did not touch the row, so what is there now stands.
+                    continue;
+                }
+                let person_wrote = state.items.get(&id) != earlier;
+                if let Some(item) = record.item.as_mut() {
+                    if keep_what_the_person_did(&self.env.root, item, person_wrote) {
+                        corrected.push(item.clone());
+                    }
                 }
                 state.items.insert(id, record);
             }
@@ -1031,7 +1112,17 @@ impl Engine<'_> {
                 .map(|(id, _)| id.clone())
                 .collect();
             state.notices.retain(|n| waiting.contains(&n.install_id));
+            fresh.retain(|n| waiting.contains(&n.install_id));
         })?;
+        for item in corrected {
+            if let Some(reported) = report
+                .items
+                .iter_mut()
+                .find(|i| i.install_id == item.install_id)
+            {
+                *reported = item;
+            }
+        }
         report.items.sort_by(|a, b| a.install_id.cmp(&b.install_id));
         report.notices = fresh;
         // The catalog's rows carry each install's update state, so the next
@@ -1412,18 +1503,23 @@ impl Engine<'_> {
             }
         };
         item.reason = Some(text.clone());
-        let line = self.line(
-            &id,
-            item.registry_id.as_deref(),
-            item_from(&item),
-            Some(release),
-            HistoryResult::HeldChanged,
-            None,
-            None,
-            None,
-        );
-        self.log_once(ctx, line);
-        self.notice(ctx, NoticeKind::Changed, &id, Some(&release.sha256), text);
+        // A run that cannot act (a check that only looks, or no live copy)
+        // says the same, and leaves the history line and the notice to the
+        // run that holds the copy.
+        if ctx.live && ctx.mode.apply {
+            let line = self.line(
+                &id,
+                item.registry_id.as_deref(),
+                item_from(&item),
+                Some(release),
+                HistoryResult::HeldChanged,
+                None,
+                None,
+                None,
+            );
+            self.log_once(ctx, line);
+            self.notice(ctx, NoticeKind::Changed, &id, Some(&release.sha256), text);
+        }
         self.record(ctx, item);
     }
 
@@ -1515,6 +1611,19 @@ impl Engine<'_> {
                 return;
             };
             if !(ctx.live && ctx.mode.apply) {
+                // A copy the person changed is held as a run that acts would
+                // hold it, and nothing is changed.
+                let dir = self.env.root.join(id);
+                let edits = !state.scan.edits(&receipt.files).is_empty();
+                if folder_is_stub_for(&dir, &replacement) {
+                    if edits {
+                        self.held_changed(ctx, item, &release, PersonAction::Update);
+                        return;
+                    }
+                } else if receipt.archive_sha256.is_none() || edits {
+                    self.held_changed(ctx, item, &release, PersonAction::Switch);
+                    return;
+                }
                 item.state = UpdateState::Superseded;
                 item.reason = Some(format!(
                     "Replaced in BAAM by {}.",
@@ -1565,14 +1674,15 @@ impl Engine<'_> {
             .await;
             return;
         }
-        // 4. An update exists, equal versions included.
+        // 4. An update exists, equal versions included. A copy the person
+        // changed is held whether or not this run may act.
+        if receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty() {
+            self.held_changed(ctx, item, &release, PersonAction::Update);
+            return;
+        }
         if !(ctx.live && ctx.mode.apply) {
             item.state = UpdateState::UpdateListed;
             self.record(ctx, item);
-            return;
-        }
-        if receipt.archive_sha256.is_none() || !state.scan.edits(&receipt.files).is_empty() {
-            self.held_changed(ctx, item, &release, PersonAction::Update);
             return;
         }
         self.apply_update(
@@ -1676,6 +1786,16 @@ impl Engine<'_> {
         action: PersonAction,
     ) {
         match error.downcast_ref::<InstallRefusal>() {
+            Some(InstallRefusal::Changed(_)) if self.stopped_meanwhile(&item) => {
+                // The person stopped it, or restored a copy, while this run was
+                // at it: the receipt changed, not their files.
+                let mut item = item;
+                item.state = UpdateState::Stopped;
+                item.updates = Some(UpdatesMode::Off);
+                item.action = None;
+                item.reason = None;
+                self.record(ctx, item);
+            }
             Some(InstallRefusal::Changed(_)) => self.held_changed(ctx, item, release, action),
             Some(InstallRefusal::Gone(_)) => {
                 ctx.records.remove(&item.install_id);
@@ -1692,6 +1812,15 @@ impl Engine<'_> {
             }
             _ => self.transient_failure(ctx, item, Some(release), format!("{error:#}")),
         }
+    }
+
+    /// The item was decided with automatic updates on, and its receipt now
+    /// says off: a person's stop or restore landed during the run.
+    fn stopped_meanwhile(&self, item: &SkillUpdateItem) -> bool {
+        item.updates != Some(UpdatesMode::Off)
+            && receipt::read(&self.env.root.join(&item.install_id))
+                .valid()
+                .is_some_and(|r| r.updates == UpdatesMode::Off)
     }
 
     fn contention(&self, mode: RunMode) -> Contention {
@@ -2062,15 +2191,19 @@ impl Engine<'_> {
             let Some(replacement) = release.replacement.clone() else {
                 return;
             };
-            if !(ctx.live && ctx.mode.apply) {
-                item.state = UpdateState::Superseded;
-                self.record(ctx, item);
-                return;
-            }
             // A copy that states the release's own version (or a later one)
             // but is not it may hold a person's edits: only their approval
-            // switches it.
+            // switches it, and a run that cannot act says the same.
             let may_be_edited = !evidence.older_than(&release.version);
+            if !(ctx.live && ctx.mode.apply) {
+                if may_be_edited && !ctx.approved {
+                    self.held_changed(ctx, item, &release, PersonAction::Switch);
+                } else {
+                    item.state = UpdateState::Superseded;
+                    self.record(ctx, item);
+                }
+                return;
+            }
             if may_be_edited && !ctx.approved {
                 self.held_changed(ctx, item, &release, PersonAction::Switch);
                 return;
@@ -2307,7 +2440,25 @@ impl Engine<'_> {
                 continue;
             }
             if !(ctx.live && ctx.mode.apply) {
-                self.listed(ctx, item, release);
+                // A component the person changed, that its bundle's release
+                // still carries, is held as a run that acts would hold it.
+                let edited = receipt.archive_sha256.is_none()
+                    || !state.scan.edits(&receipt.files).is_empty();
+                let carried = release.components.is_empty()
+                    || receipt
+                        .component
+                        .as_ref()
+                        .is_some_and(|c| release.components.contains(c));
+                if edited && carried {
+                    let action = if effective_status(release) == SkillReleaseStatus::Superseded {
+                        PersonAction::Switch
+                    } else {
+                        PersonAction::Update
+                    };
+                    self.held_changed(ctx, item, release, action);
+                } else {
+                    self.listed(ctx, item, release);
+                }
                 continue;
             }
             due.push((id, receipt, state, item));
@@ -2950,6 +3101,7 @@ impl Engine<'_> {
             history: Vec::new(),
             notices: Vec::new(),
             records: previous.items.clone(),
+            before: previous.items,
             now: chrono::Utc::now(),
         };
         for id in waiting {
@@ -3112,6 +3264,7 @@ impl Engine<'_> {
             None => bail!("no skill named `{id}` is installed in Biorouter's skills folder"),
         };
         let registry_id = receipt.registry_id.clone();
+        let installed_sha256 = receipt.archive_sha256.clone();
         self.write_receipt(receipt, expect, RunMode::PERSON).await?;
         let result = match (mode, kept) {
             (UpdatesMode::Off, true) => HistoryResult::Kept,
@@ -3141,6 +3294,10 @@ impl Engine<'_> {
                     item.state = UpdateState::Stopped;
                     item.action = None;
                     item.reason = None;
+                } else if item.state == UpdateState::Stopped {
+                    // Resumed: the row no longer says Stopped, whether or not a check
+                    // follows (the agent tool's resume runs none, and a check can fail).
+                    item.state = resumed_state(item, installed_sha256.as_deref());
                 }
             }
             if mode == UpdatesMode::Off {
