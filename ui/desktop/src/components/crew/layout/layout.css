@@ -87,4 +87,5 @@
   text-align: center;
   color: var(--text-muted);
   font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
 }
