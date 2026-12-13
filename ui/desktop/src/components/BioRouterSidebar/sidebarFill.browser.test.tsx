@@ -398,6 +398,92 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
     }
   }, 120_000);
 
+  it('keeps every rail target clickable across simultaneous width and height changes', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open('light', false, 'attached', { width: 1200, height: 800 });
+    const rail = tab.locator('nav.shell-rail');
+    try {
+      // Re-render the rail after the provider installs its width listener.
+      // The next resize changes the width limit and folds the rail together.
+      await tab.getByTestId('titlebar-sidebar-toggle').click();
+      for (const [width, height, mode] of [
+        [1024, 700, 'folded'],
+        [1280, 800, 'normal'],
+        [1024, 700, 'folded'],
+        [815, 770, 'normal'],
+        [815, 769, 'compact'],
+        [815, 706, 'compact'],
+        [815, 705, 'folded'],
+        [815, 700, 'folded'],
+        [814, 700, 'hidden'],
+        [800, 700, 'hidden'],
+        [815, 800, 'normal'],
+      ] as const) {
+        await tab.setViewportSize({ width, height });
+        await tab.evaluate(
+          () =>
+            new Promise<void>((done) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => done()))
+            )
+        );
+        const size = width + '×' + height;
+        if (mode === 'hidden') {
+          expect(await rail.count(), size).toBe(0);
+          expect(await tab.getByTestId('titlebar-sidebar-toggle').isVisible(), size).toBe(true);
+          continue;
+        }
+        expect(await rail.getAttribute('data-mode'), size).toBe(mode);
+        const buttons = await rail.locator('button.shell-btn').evaluateAll((items) =>
+          items.map((button) => {
+            const box = button.getBoundingClientRect();
+            const hits = [box.left + 5, box.left + box.width / 2, box.right - 5].every((x) =>
+              [box.top + 5, box.top + box.height / 2, box.bottom - 5].every((y) =>
+                button.contains(document.elementFromPoint(x, y))
+              )
+            );
+            return {
+              label: button.getAttribute('aria-label'),
+              group: button.getAttribute('data-group'),
+              hits,
+            };
+          })
+        );
+        expect(
+          buttons.filter((button) => !button.hits),
+          size
+        ).toEqual([]);
+        expect(
+          buttons.map((button) => button.group),
+          size
+        ).toEqual([
+          ...Array(4).fill('primary'),
+          ...Array(mode === 'folded' ? 1 : 8).fill('components'),
+          'settings',
+          'toggle',
+        ]);
+        if (mode === 'folded') {
+          await rail.getByRole('button', { name: /^Components/ }).click();
+          const destinations = tab.getByRole('menuitem');
+          await destinations.last().hover();
+          expect(await destinations.count(), size).toBe(8);
+          expect(
+            await destinations.evaluateAll((items) =>
+              items.every((item) => {
+                const { x, y, width, height } = item.getBoundingClientRect();
+                return item.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+              })
+            ),
+            size
+          ).toBe(true);
+        }
+        await tab.getByTestId('sidebar-models-button').click({ timeout: 3000 });
+        await tab.getByRole('menu').waitFor({ state: 'hidden', timeout: 3000 });
+      }
+    } finally {
+      await tab.close();
+    }
+  }, 60_000);
+
   it('keeps the docked column free of additional lines', async (ctx) => {
     if (!browser) return ctx.skip();
     for (const mode of ['light', 'dark'] as const) {
