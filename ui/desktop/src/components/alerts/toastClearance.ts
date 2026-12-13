@@ -54,8 +54,9 @@
  * beside it the watcher writes how far it moves left (`--toast-aside`: out from under the stack
  * and 16px clear of it, but never closer than 8px to the element before it, the title its row
  * names). main.css "toast clears the corner" turns that into a `translate`, so nothing else on the
- * page moves or rewraps. It snaps, and it never goes back from under a pointer resting on it: it
- * returns once the pointer leaves.
+ * page moves or rewraps when that row fits. A notice can also use the space left of the stack
+ * for wrapping text and, when the title and actions cannot fit together, a second row. It never
+ * goes back from under a pointer resting on it: it returns once the pointer leaves.
  */
 
 /** The gap under a surface the stack moves below: the find bar's own gap under the band. */
@@ -86,6 +87,8 @@ export const TOAST_ASIDE = '--toast-aside';
 /** A group stepping aside stops this far short of the element before it on its row. */
 export const TOAST_ASIDE_SIBLING_GAP = 8;
 
+const ASIDE_AVAILABLE = '--toast-aside-available';
+const ASIDE_STACKED = 'data-toast-stacked';
 const CONTAINER = '.Toastify__toast-container';
 
 /**
@@ -238,9 +241,26 @@ export function watchToastClearance(doc: Document = document): () => void {
       const before = prev
         ? { left: prev.left, top: prev.top, right: prev.right, bottom: prev.bottom }
         : null;
-      const next = toastAside(at, rest, before);
-      if (Math.abs(next - now) < 0.5) continue;
-      if (next < now && group.matches(':hover')) {
+      // Measure from the full-width grid, which never shrinks. Measuring from
+      // the wrapped text or translated controls would feed the move back into
+      // the next observer frame.
+      const grid = group.parentElement;
+      const bounds = grid?.getBoundingClientRect();
+      const room =
+        at && bounds && hasArea(bounds) && overlaps(at, bounds)
+          ? Math.max(0, at.left - bounds.left - TOAST_CLEAR_BESIDE_GAP)
+          : undefined;
+      const available = room === undefined ? '' : `${room}px`;
+      const stacked =
+        room !== undefined &&
+        prev !== undefined &&
+        prev.width + TOAST_ASIDE_SIBLING_GAP + r.width > room;
+      const next = stacked ? 0 : toastAside(at, rest, before);
+      const previousRoom = grid?.style.getPropertyValue(ASIDE_AVAILABLE) ?? '';
+      const wasStacked = grid?.hasAttribute(ASIDE_STACKED) ?? false;
+      if (Math.abs(next - now) < 0.5 && previousRoom === available && stacked === wasStacked)
+        continue;
+      if (!stacked && (next < now || wasStacked) && group.matches(':hover')) {
         if (!held.has(group)) {
           held.add(group);
           group.addEventListener(
@@ -254,6 +274,8 @@ export function watchToastClearance(doc: Document = document): () => void {
         }
         continue;
       }
+      if (previousRoom !== available) grid?.style.setProperty(ASIDE_AVAILABLE, available);
+      if (stacked !== wasStacked) grid?.toggleAttribute(ASIDE_STACKED, stacked);
       if (next > 0) group.style.setProperty(TOAST_ASIDE, `${next}px`);
       else group.style.removeProperty(TOAST_ASIDE);
     }
@@ -374,6 +396,8 @@ export function watchToastClearance(doc: Document = document): () => void {
     frame = 0;
     for (const group of doc.querySelectorAll<HTMLElement>(`[${TOAST_ASIDE_ATTRIBUTE}]`)) {
       group.style.removeProperty(TOAST_ASIDE);
+      group.parentElement?.style.removeProperty(ASIDE_AVAILABLE);
+      group.parentElement?.removeAttribute(ASIDE_STACKED);
     }
   };
 }

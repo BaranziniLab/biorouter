@@ -20,7 +20,14 @@ describe('the single Settings page', () => {
   });
 
   it('honours the OS and application reduced motion preferences', () => {
-    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
-    expect(css).toContain('[data-reduce-motion] .br-settings-page');
+    const rules = css.replace(/\s+/g, ' ');
+    for (const scope of ['@media (prefers-reduced-motion: reduce) {', '[data-reduce-motion]']) {
+      const rule = rules.split(`${scope} .br-settings-page `)[1]?.split('}')[0];
+      expect(rule, scope).toContain('.br-settings-collapse');
+      expect(rule, scope).toContain('.br-theme-tile');
+      expect(rule, scope).toContain('.br-settings-disclosure svg');
+      expect(rule, scope).toContain('transition: none');
+      expect(rule, scope).toContain('scale: none');
+    }
   });
 });

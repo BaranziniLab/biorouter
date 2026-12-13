@@ -162,7 +162,11 @@ export function extensionLibrary(
           <>
             {provenance && <span>{provenance}</span>}
             {registry && affiliation(registry, entry)}
-            {refused && <strong>{copy.unavailableHelp(ext.enabled, defaultProvider.name)}</strong>}
+            {refused && (
+              <strong className="font-semibold">
+                {copy.unavailableHelp(ext.enabled, defaultProvider.name)}
+              </strong>
+            )}
             {inventory?.held && (
               <span>
                 Update held. This release has no lock file. Review the update notice before changing
@@ -244,7 +248,11 @@ export function extensionLibrary(
           conflict || unavailable || !asset.download || entry.affiliation?.length ? (
             <>
               {affiliation(registry, entry)}
-              {unavailable && <strong>{copy.unavailableHelp(false, defaultProvider.name)}</strong>}
+              {unavailable && (
+                <strong className="font-semibold">
+                  {copy.unavailableHelp(false, defaultProvider.name)}
+                </strong>
+              )}
               {conflict && (
                 <span>
                   A configured extension already uses this name. Check its source in Yours before

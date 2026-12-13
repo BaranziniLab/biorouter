@@ -82,10 +82,15 @@
 .br-library-status,
 .br-library-notice,
 .br-library-error {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
   color: var(--text-muted);
-  font-weight: 400;
+  font-weight: var(--text-secondary--font-weight);
+}
+.br-library-help,
+.br-library-status {
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
 }
 .br-library-note {
   margin-top: 4px;
@@ -153,7 +158,7 @@
 .br-library-local h4 .br-library-count {
   font-size: var(--text-supporting);
   line-height: var(--text-supporting--line-height);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--text-muted);
 }
 .br-library-local h4 .br-library-count {
@@ -272,7 +277,7 @@
 .br-library-copy mark {
   background: transparent;
   color: inherit;
-  font-weight: 700;
+  font-weight: 600;
 }
 .br-library-badges {
   display: flex;

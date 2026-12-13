@@ -406,7 +406,7 @@ describe('Single-page Settings', () => {
 
 /**
  * Report a bug and Request a feature send the person to GitHub in their default browser, so they
- * say so the way every other exit in Settings does (vision V4-R6-2): the 14px external-link glyph
+ * say so the way every other exit in Settings does (vision V4-R6-2): the 16px external-link glyph
  * after the label, and the description "Opens in your browser" for a person who cannot see it.
  * jsdom lays nothing out, so the glyph's size, place and ink are read in Chromium by
  * `FeedbackLinks.browser.test.tsx`.
@@ -428,8 +428,7 @@ describe('Feedback exits', () => {
     expect(glyph).toHaveAttribute('aria-hidden', 'true');
     // After the label, not before it.
     expect(exit.lastElementChild).toBe(glyph);
-    // `size-` keeps the button primitive from drawing it at 16px.
-    expect(glyph!.getAttribute('class')).toMatch(/\bsize-3\.5\b/);
+    expect(glyph).toHaveClass('size-4');
   });
 
   it.each(exits)('still opens the right GitHub form from "%s"', async (name, template) => {

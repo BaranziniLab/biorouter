@@ -72,6 +72,7 @@ interface MaxTurnsControlsProps {
   draft: string;
   invalid: boolean;
   onModeChange: (mode: string) => void;
+  onMenuOpenChange: (open: boolean) => void;
   onDraftChange: (text: string) => void;
   onBlur: () => void;
 }
@@ -85,6 +86,7 @@ function MaxTurnsControls({
   draft,
   invalid,
   onModeChange,
+  onMenuOpenChange,
   onDraftChange,
   onBlur,
 }: MaxTurnsControlsProps) {
@@ -106,6 +108,7 @@ function MaxTurnsControls({
         value={disabled ? null : mode}
         disabled={disabled}
         onValueChange={onModeChange}
+        onOpenChange={onMenuOpenChange}
         triggerClassName="w-64 max-w-full"
         data-testid="max-turns-trigger"
       />
@@ -264,6 +267,17 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
     }
   };
 
+  // A pointer can take longer than the debounce to reach a preset. Keep the
+  // pending value for dismissal or unmount, without saving it mid-selection.
+  const handleMenuOpenChange = (open: boolean) => {
+    if (open && saveTimer.current !== null) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    } else if (!open && pendingSave.current !== null && saveTimer.current === null) {
+      saveTimer.current = setTimeout(flushSave, MAX_TURNS_SAVE_DELAY_MS);
+    }
+  };
+
   const handleModeChange = (mode: string) => {
     setMode(mode);
     if (mode === 'custom') {
@@ -299,6 +313,7 @@ export const MaxTurnsRow = ({ maxTurns, onMaxTurnsChange, loaded = true }: MaxTu
         draft={draft}
         invalid={message !== null}
         onModeChange={handleModeChange}
+        onMenuOpenChange={handleMenuOpenChange}
         onDraftChange={handleChange}
         onBlur={flushSave}
       />

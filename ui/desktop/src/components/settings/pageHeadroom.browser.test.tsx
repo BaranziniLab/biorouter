@@ -391,12 +391,24 @@ const settle = (tab: Page) =>
   );
 
 async function pointAtScroller(tab: Page) {
-  const box = await tab
+  // With both guards removed, the root clips the top of the viewport. Its
+  // geometric centre can then be above the band, outside the wheel target.
+  const { x, y } = await tab
     .locator('.br-scroll-root > [data-radix-scroll-area-viewport]')
     .first()
-    .boundingBox();
-  if (!box) throw new Error('the scroller has no box');
-  await tab.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    .evaluate((viewport) => {
+      const box = viewport.getBoundingClientRect();
+      const root = viewport.parentElement!.getBoundingClientRect();
+      const top = Math.max(0, root.top, box.top);
+      const bottom = Math.min(window.innerHeight, root.bottom, box.bottom);
+      const x = box.left + box.width / 2;
+      const y = (top + bottom) / 2;
+      if (bottom <= top || !viewport.contains(document.elementFromPoint(x, y))) {
+        throw new Error('the scroller has no visible wheel target');
+      }
+      return { x, y };
+    });
+  await tab.mouse.move(x, y);
 }
 
 /** The wheel, as a mouse sends it: notched steps. */

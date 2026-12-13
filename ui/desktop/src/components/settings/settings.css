@@ -34,17 +34,11 @@
   background-color: var(--background-fill);
 }
 
-/*
- * Reset data's rows: a 24px checkbox target before the label, which the standard row's 10px
- * padding wrapped into a 45px line (24 + 20 + the 1px transparent edge), against the 40px every
- * other row in Settings is (vision V4-22). 24 + 8 + 7 + the 1px edge is 40 again, and the box
- * still sits on the row's centre line. Authored here, not as a utility, because a newly written
- * Tailwind class can silently fail to generate under `BIOROUTER_NO_HMR` (CLAUDE.md, "Desktop
- * shell geometry"); the 12px side padding is the row recipe's own, so the checkbox's box lands
- * 16px in from the dialog body, where the count above and the permanence line below start.
- */
+/* The visible box sits 6px into a 28px target. Ten more pixels align it with
+   the count and warning at 16px. The shared 40px row centres the full target
+   above its 1px bottom edge and can grow with larger text. */
 .br-reset-option {
-  padding: 8px 12px 7px;
+  padding: 5px 10px;
 }
 
 .br-settings-page {
@@ -316,10 +310,15 @@
       .br-segmented,
       [aria-haspopup='menu'],
       .br-field,
+      .br-feedback-links,
       .br-max-turns-controls
     ) {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 8px;
+  }
+
+  .br-settings-page .br-feedback-links button {
+    padding-inline: 4px;
   }
 
   .br-settings-page

@@ -169,7 +169,7 @@ export function LibraryRow({ kind, item, query, open, selected, progress, run }:
           <TooltipTrigger asChild>{opener}</TooltipTrigger>
           {(labels[0] !== name || labels[1] !== description) && (
             <TooltipContent>
-              <strong>{name}</strong>
+              <strong className="font-semibold">{name}</strong>
               <br />
               {description}
             </TooltipContent>

@@ -15,9 +15,9 @@
  *     handed, so the trigger is still a `[data-slot='button']` and takes the shared edge in
  *     `main.css` (WS-PRIMITIVES-3).
  *
- * The real `PermissionRulesModal`, `ResetPanel`, `ModalShell` and `SettingSelect` are bundled with
- * esbuild (the daemon client, toasts and extension helpers stubbed), rendered by React in
- * Chromium and styled by the authored `@ws WS-PRIMITIVES` blocks of `styles/main.css`, then
+ * The fixture bundles the real `PermissionRulesModal`, `ResetPanel`, `ModalShell`, `PageHeader`
+ * and `SettingSelect` with esbuild. It stubs the daemon client, toasts and extension helpers.
+ * React renders the components in Chromium with the `@ws WS-PRIMITIVES` blocks of `styles/main.css`, then
  * `settings.css`, with token values read from `main.css`. Tailwind is not run, so only the
  * utilities a measured box depends on are written out below.
  */
@@ -194,6 +194,8 @@ import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import PermissionRulesModal from './permission/PermissionRulesModal';
 import ResetPanel from './app/ResetPanel';
+import { settingsShellCopy } from './app/copy';
+import { PageHeader } from '../Layout/PageHeader';
 import { SettingSelect } from './SettingSelect';
 import { SettingRow, SettingSection } from '../ui/setting-row';
 
@@ -202,6 +204,13 @@ const root = createRoot(document.getElementById('root')!);
 
 if (scenario === 'rules') {
   root.render(<PermissionRulesModal isOpen onClose={() => {}} />);
+} else if (scenario === 'band') {
+  root.render(
+    <div className="text-text-muted" data-ink="muted">
+      <PageHeader title={settingsShellCopy.title} />
+      <span className="text-text-default" data-ink="default">Default</span>
+    </div>
+  );
 } else if (scenario === 'reset') {
   root.render(<div style={{ width: 712, padding: 16 }}><ResetPanel /></div>);
 } else {
@@ -295,7 +304,10 @@ describe('Settings dialog rows and the settings select in a real layout engine',
       Promise.all(document.getAnimations().map((animation) => animation.finished))
     );
 
-  async function open(scenario: 'rules' | 'reset' | 'select', stylesheet = css): Promise<Page> {
+  async function open(
+    scenario: 'rules' | 'reset' | 'select' | 'band',
+    stylesheet = css
+  ): Promise<Page> {
     const tab = await browser!.newPage({ viewport: { width: 900, height: 900 } });
     await tab.setContent(
       `<!doctype html><html><head><style>${stylesheet}</style></head><body><div id="root"></div></body></html>`
@@ -356,6 +368,15 @@ describe('Settings dialog rows and the settings select in a real layout engine',
         );
         return {
           rowHeights: rows.map((row) => row.getBoundingClientRect().height),
+          targets: rows.map((row) => {
+            const input = row.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+            const box = input.getBoundingClientRect();
+            return {
+              width: box.width,
+              height: box.height,
+              labelled: input.labels?.[0] === row.querySelector('label'),
+            };
+          }),
           boxLeft: rect(rows[0].querySelector('.br-checkbox-box')).left,
           countLeft: textLeft(count!),
           permanenceLeft: textLeft(permanence!),
@@ -368,6 +389,11 @@ describe('Settings dialog rows and the settings select in a real layout engine',
       });
       expect(m.rowHeights).toHaveLength(7);
       for (const height of m.rowHeights) near(height, 40, 'reset option row');
+      for (const target of m.targets) {
+        near(target.width, 28, 'checkbox hit width');
+        near(target.height, 28, 'checkbox hit height');
+        expect(target.labelled).toBe(true);
+      }
       near(m.countLeft, m.boxLeft, 'the count against the checkbox box');
       near(m.permanenceLeft, m.boxLeft, 'the permanence line against the checkbox box');
       // The box still sits on the row's centre line; the 1px transparent edge is the bottom.
@@ -417,50 +443,25 @@ describe('Settings dialog rows and the settings select in a real layout engine',
     }
   });
 
-  /**
-   * The band's title shares an ancestor with the tabs, and the Tabs root paints its text muted.
-   * jsdom sees neither the cascade nor `:has()`, so the ink is read in Chromium (V4-06).
-   */
-  it('draws the band title in the default ink, not the muted ink of the inactive tabs (V4-06)', async (ctx) => {
+  it('keeps the Settings heading in default ink inside a muted parent (V4-06)', async (ctx) => {
     if (!browser) return ctx.skip();
-    const tab = await browser.newPage({ viewport: { width: 900, height: 300 } });
+    const tab = await open(
+      'band',
+      `${css}
+      .text-text-muted { color: var(--text-muted); }
+      .text-text-default { color: var(--text-default); }`
+    );
     try {
-      await tab.setContent(`<!doctype html><html><head><style>${css}
-        .text-text-muted { color: var(--text-muted); } .text-text-default { color: var(--text-default); }
-      </style></head><body>
-        <div class="text-text-muted">
-          <header class="biorouter-page-header">
-            <div class="biorouter-page-header-bar">
-              <div class="biorouter-page-header-title"><h1 class="text-label">Settings</h1></div>
-              <div class="biorouter-page-header-tabs">
-                <div role="tablist" class="biorouter-settings-tabs">
-                  <button role="tab" data-state="active" class="text-label text-text-default">Models</button>
-                  <button role="tab" data-state="inactive" class="text-label text-text-muted">Chat</button>
-                </div>
-              </div>
-            </div>
-          </header>
-          <header class="biorouter-page-header">
-            <div class="biorouter-page-header-bar">
-              <div class="biorouter-page-header-title"><h1 class="text-label">Workflows</h1></div>
-            </div>
-          </header>
-        </div>
-      </body></html>`);
-      const ink = await tab.evaluate(() => {
-        const color = (el: Element | null) => getComputedStyle(el!).color;
-        const [settings, other] = [...document.querySelectorAll('h1')];
-        return {
-          title: color(settings),
-          activeTab: color(document.querySelector('[data-state="active"]')),
-          inactiveTab: color(document.querySelector('[data-state="inactive"]')),
-          otherTitle: color(other),
-        };
-      });
-      expect(ink.title, 'the title is not the inactive tabs’ ink').not.toBe(ink.inactiveTab);
-      expect(ink.title, 'the title wears the active tab’s ink').toBe(ink.activeTab);
-      // Scoped to Settings: a page header with no settings tab list keeps what it inherits.
-      expect(ink.otherTitle).toBe(ink.inactiveTab);
+      const title = tab.getByRole('heading', { name: 'Settings', level: 1, exact: true });
+      await title.waitFor();
+      expect(await tab.getByRole('tablist').count()).toBe(0);
+      const ink = await title.evaluate((el) => ({
+        title: getComputedStyle(el).color,
+        muted: getComputedStyle(document.querySelector('[data-ink="muted"]')!).color,
+        normal: getComputedStyle(document.querySelector('[data-ink="default"]')!).color,
+      }));
+      expect(ink.title).not.toBe(ink.muted);
+      expect(ink.title).toBe(ink.normal);
     } finally {
       await tab.close();
     }
