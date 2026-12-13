@@ -328,6 +328,7 @@ test('rustStrConst reads a Rust string constant as rustc would', () => {
 // The page a `biorouter serve` browser shows in place of Crew (CROSSCUT-5), and
 // the sentence its daemon refuses a Crew request with.
 const TROUBLE = 'docs/crew/connections-and-troubleshooting.md';
+const CREW_APP = 'ui/desktop/src/components/crew/CrewApp.tsx';
 const NEEDS_DESKTOP = 'ui/desktop/src/components/crew/CrewNeedsDesktop.tsx';
 const AUTHENTICATION = 'crates/biorouter-server/src/routes/crew_authentication.rs';
 const ROUND_ONE_BROWSER_ACCESS =
@@ -450,17 +451,30 @@ test('needs-desktop: the page title and the manual cannot drift in either direct
     'needs-desktop',
     /found no crewNeedsDesktopCopy\.title/
   );
-  // CrewApp stops showing the page in a browser: the manual's account of it is then unfounded.
+  // Keeping the copy constant while displaying another title must fail too.
   assertCaught(
-    {
-      'ui/desktop/src/components/crew/CrewApp.tsx': swap(
-        'if (isBrowserSurface()) return <CrewNeedsDesktop />;',
-        ''
-      ),
-    },
+    { [NEEDS_DESKTOP]: swap('title={crewNeedsDesktopCopy.title}', 'title="Please sign in"') },
     'needs-desktop',
-    /no longer returns <CrewNeedsDesktop \/> on the browser surface/
+    /no longer shows crewNeedsDesktopCopy\.title/
   );
+});
+
+test('needs-desktop: the served route must open the page before mounting desktop Crew', () => {
+  const branch =
+    'if (isBrowserSurface())\n    return <CrewNeedsDesktop action={<CapabilityDefault capability="crew" />} />;';
+  for (const replacement of [
+    '',
+    '/* ' + branch + ' */',
+    branch.replace('isBrowserSurface()', '!isBrowserSurface()'),
+    branch.replace('<CapabilityDefault capability="crew" />', '<CrewDesktopApp />'),
+    'useCrewController(CREW_APP_OPTIONS);\n  ' + branch,
+  ]) {
+    assertCaught(
+      { [CREW_APP]: swap(branch, replacement) },
+      'needs-desktop',
+      /no longer returns CrewNeedsDesktop .* on the browser surface/
+    );
+  }
 });
 
 test("needs-desktop: the daemon's serve sentence is quoted as it begins, and only while it exists", () => {

@@ -644,7 +644,7 @@ export function checkCrewManual(tree = repoTree()) {
 
   // ── needs-desktop ────────────────────────────────────────────────────────
   // In a `biorouter serve` browser CrewApp shows CrewNeedsDesktop and mounts
-  // nothing that asks the daemon (CROSSCUT-5), so that page's title is what a
+  // nothing that calls the Crew API (CROSSCUT-5), so that page's title is what a
   // browser reader meets. Every place the manual sends such a reader quotes it
   // exactly: getting-started, the manual's index, a troubleshooting row, and
   // both browser capability tables, whose Crew rows open as SD-8's rows do,
@@ -653,27 +653,42 @@ export function checkCrewManual(tree = repoTree()) {
   // troubleshooting page quotes its opening words: every quote of it must be
   // the start of that sentence, and no quote of it may outlive the constant.
   const crewApp = need(CREW_APP, 'needs-desktop');
+  // The browser must return before the desktop controller mounts. The only
+  // action on the page is the new-chat setting, which uses app configuration.
+  const crewAppBody =
+    withoutLineComments(crewApp ?? '').split(/^export default function CrewApp\(\)\s*\{/m)[1] ?? '';
   const showsNeedsDesktop =
-    crewApp !== null &&
-    /if\s*\(\s*isBrowserSurface\(\)\s*\)\s*return\s*<CrewNeedsDesktop\s*\/>/.test(crewApp);
+    /^\s*if\s*\(\s*isBrowserSurface\(\)\s*\)\s*return[ \t]+<CrewNeedsDesktop\s+action=\{\s*<CapabilityDefault\s+capability="crew"\s*\/>\s*\}\s*\/>;/.test(
+      crewAppBody
+    );
   if (crewApp !== null && !showsNeedsDesktop) {
     fail(
       'needs-desktop',
-      `${CREW_APP} no longer returns <CrewNeedsDesktop /> on the browser surface; ` +
-        're-read it, and rewrite what the manual says a biorouter serve browser shows'
+      `${CREW_APP} no longer returns CrewNeedsDesktop with the Crew new-chat setting on the browser surface. ` +
+        'Check the early return and what the manual says a biorouter serve browser shows'
     );
   }
   const needsDesktopSource = need(NEEDS_DESKTOP, 'needs-desktop');
+  const needsDesktopPage = withoutLineComments(needsDesktopSource ?? '');
   const pageTitle =
     needsDesktopSource === null
       ? null
       : (/crewNeedsDesktopCopy\s*=\s*\{[\s\S]*?\btitle:\s*(['"])((?:(?!\1)[^\\\n])+)\1/.exec(
-          needsDesktopSource
+          needsDesktopPage
         )?.[2] ?? null);
   if (needsDesktopSource !== null && pageTitle === null) {
     fail(
       'needs-desktop',
       `found no crewNeedsDesktopCopy.title in ${NEEDS_DESKTOP}; update this reader`
+    );
+  }
+  if (
+    pageTitle !== null &&
+    !/<EmptyState\b[^>]*\stitle=\{crewNeedsDesktopCopy\.title\}/.test(needsDesktopPage)
+  ) {
+    fail(
+      'needs-desktop',
+      NEEDS_DESKTOP + ' no longer shows crewNeedsDesktopCopy.title as its page title'
     );
   }
   const browserAccessCrewRow =
@@ -711,7 +726,7 @@ export function checkCrewManual(tree = repoTree()) {
       sameApostrophes(phrase).startsWith(
         sameApostrophes(serveRefusal).split(/\s+/).slice(0, 4).join(' ')
       ));
-  if (showsNeedsDesktop && pageTitle !== null) {
+  if (pageTitle !== null) {
     const quote = `"${pageTitle}"`;
     for (const path of [`${MANUAL_DIR}/getting-started.md`, `${MANUAL_DIR}/README.md`]) {
       if (!(tree.read(path) || '').includes(quote)) {
