@@ -1182,15 +1182,17 @@ const CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS: &[&str] = &[
     "agent_drafter__update_app",
 ];
 
-const CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS: &[&str] = &[
+const CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS: &[&str] = &[
     // The 32 single-figure tools are no longer declared — they are reached
     // through `render_figure`'s `kind`, and their schemas through
     // `describe_figure`. An allowlist that still named them would have let the
     // capability through this bridge as a set of tools the model is never
     // offered, while omitting the one door it is.
-    "autovisualiser__describe_figure",
-    "autovisualiser__render_dashboard",
-    "autovisualiser__render_figure",
+    "a2ui__describe_catalog",
+    "a2ui__describe_figure",
+    "a2ui__present_surface",
+    "a2ui__render_dashboard",
+    "a2ui__render_figure",
 ];
 
 const CODING_AGENT_BRIDGE_ALLOWED_MEMORY_TOOLS: &[&str] = &[
@@ -1430,9 +1432,9 @@ const CODING_AGENT_BRIDGE_POLICIES: &[CodingAgentBridgePolicy] = &[
         tools: CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS,
     },
     CodingAgentBridgePolicy {
-        capability_name: "Auto Visualiser",
-        target_name: "autovisualiser",
-        tools: CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS,
+        capability_name: "A2UI",
+        target_name: "a2ui",
+        tools: CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS,
     },
     CodingAgentBridgePolicy {
         capability_name: "Memory",
@@ -24636,10 +24638,10 @@ mod tests {
             "knowledge__kb_write_page",
             "extensionmanager__read_resource",
             "extensionmanager__list_resources",
-            // Retired with the Auto Visualiser consolidation: reachable as
+            // Retired with the A2UI consolidation: reachable as
             // `render_figure{kind:"volcano"}`, never as a tool of its own.
-            "autovisualiser__render_volcano",
-            "autovisualiser__show_chart",
+            "a2ui__render_volcano",
+            "a2ui__show_chart",
         ] {
             assert!(
                 !coding_agent_bridge_policy_allows_tool(blocked),
@@ -24652,9 +24654,11 @@ mod tests {
             "developer__image_processor",
             "computercontroller__get_app_state",
             "agent_drafter__create_app",
-            "autovisualiser__render_dashboard",
-            "autovisualiser__render_figure",
-            "autovisualiser__describe_figure",
+            "a2ui__describe_catalog",
+            "a2ui__present_surface",
+            "a2ui__render_dashboard",
+            "a2ui__render_figure",
+            "a2ui__describe_figure",
             "memory__retrieve_memories",
             "todo__todo_update",
             "chatrecall__chatrecall",
@@ -24705,7 +24709,7 @@ mod tests {
         let (agent, session_id) = agent_with_one_extension_for_tests().await;
         for name in [
             "agent_drafter",
-            "autovisualiser",
+            "a2ui",
             "memory",
             "developer",
             "computercontroller",
@@ -24742,8 +24746,8 @@ mod tests {
             expected(CODING_AGENT_BRIDGE_ALLOWED_AGENT_DRAFTER_TOOLS)
         );
         assert_eq!(
-            prefixed("autovisualiser"),
-            expected(CODING_AGENT_BRIDGE_ALLOWED_AUTOVISUALISER_TOOLS)
+            prefixed("a2ui"),
+            expected(CODING_AGENT_BRIDGE_ALLOWED_A2UI_TOOLS)
         );
         assert_eq!(
             prefixed("memory"),
@@ -24801,7 +24805,7 @@ mod tests {
     }
 
     /// #150.3. `coding_agent_bridge_policy_matches_the_reviewed_builtin_router_rosters`
-    /// compares three routers — agent_drafter, autovisualiser and memory —
+    /// compares three routers — agent_drafter, a2ui and memory —
     /// because those are the three whose extensions a unit test can stand up
     /// cheaply. The doc block above the allowlists claims something broader:
     /// that no RETIRED name is in any of them. Nothing checked that, and one

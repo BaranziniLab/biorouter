@@ -47,7 +47,7 @@ directly. Sessions are persisted in the **data** directory, not the config one:
 
 ### Capabilities and extensions
 
-Capabilities are the tools compiled into Biorouter. **Developer**, **Biorouter Copilot**, **Biorouter Browser** (desktop app only), **Web & Documents**, **Auto Visualiser**, **Code Execution**, **Extension Manager**,
+Capabilities are the tools compiled into Biorouter. **Developer**, **Biorouter Copilot**, **Biorouter Browser** (desktop app only), **Web & Documents**, **A2UI**, **Code Execution**, **Extension Manager**,
 **Skills**, **Todo**, **Memory**, **Knowledge**, **Workspace Control**, and
 **Application Drafter** are enabled by default. **Chat Recall** is disabled by default.
 For new chats, open **Settings → Advanced → New chats start with**. Follow the links there for capabilities controlled on their own pages. For example, use **New chats** on the **Crew** page to set the Crew default. Changing the default leaves existing access grants in place.
@@ -273,9 +273,17 @@ in a narrow window. The next column shows chats, or workspace navigation in Crew
 On Skills, Extensions and Workflows, look under **Yours** for local items and
 **Marketplace** for published entries. The Add menu holds import and creation options.
 
-Chat renders markdown, syntax-highlighted code and expandable tool-call
-messages; figures, reports and other artifacts the agent creates open in the
-**artifact side panel** on the right, never inline.
+Chat renders markdown, syntax-highlighted code and expandable tool calls.
+With **A2UI**, ask “Compare these totals by month and let me choose a month
+to explore.” Desktop and browser chat can show a chart, table or form in the
+answer. A follow-up button prepares an editable draft. Review and send it
+yourself, or reply in words. Permission requests use Biorouter’s own controls.
+CLI and TUI readers get text summaries. Saved HTML figures and reports still
+open in the **artifact side panel**. A2UI replaces Auto Visualiser and keeps
+its saved enablement setting. If asked how to author a view, prefer a
+self-contained A2UI Express block in assistant prose. Place `<a2ui>` and
+`</a2ui>` on separate lines around `root = Text("Available desks")`.
+Biorouter compiles it locally. JSON messages remain compatible.
 
 ### CLI
 

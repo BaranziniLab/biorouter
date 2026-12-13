@@ -61,6 +61,110 @@ pub fn name_to_key(name: &str) -> String {
         .to_lowercase()
 }
 
+/// Only built-in identities may use the figure server's historical names. An installed
+/// stdio or HTTP extension with a similar name keeps its own identity and permissions.
+pub fn builtin_name(name: &str) -> &str {
+    if name.eq_ignore_ascii_case("a2ui") {
+        return "a2ui";
+    }
+    if name.len() >= "autovisualiser".len() || name.contains([' ', '-', '_']) {
+        let compact = name.replace([' ', '-', '_'], "").to_ascii_lowercase();
+        if biorouter_mcp::canonical_builtin_name(&compact) == "a2ui" {
+            return "a2ui";
+        }
+    }
+    name
+}
+
+pub(crate) const LEGACY_FIGURE_TOOLS: &[&str] =
+    &["render_figure", "render_dashboard", "describe_figure"];
+
+const A2UI_DESCRIPTION: &str = "Show interactive answers, scientific charts, and figures in chat.";
+
+pub(crate) fn project_builtin(config: &mut ExtensionConfig) {
+    let ExtensionConfig::Builtin {
+        name,
+        display_name,
+        description,
+        ..
+    } = config
+    else {
+        return;
+    };
+    if builtin_name(name) != "a2ui" {
+        return;
+    }
+    *name = "a2ui".to_owned();
+    *display_name = Some("A2UI".to_owned());
+    const PREVIOUS_DESCRIPTION: &str = "Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.";
+    if description.is_empty() || description == PREVIOUS_DESCRIPTION {
+        *description = A2UI_DESCRIPTION.to_owned();
+    }
+}
+
+/// Project before filling defaults, including for environment overrides and read-only
+/// profiles. The next successful extension write persists the projected key and metadata.
+/// Two copies must never turn a disabled switch on or widen a tool list.
+fn project_a2ui(entries: &mut IndexMap<String, ExtensionEntry>) {
+    let is_own = |entry: &ExtensionEntry| is_own_capability(entry, "a2ui");
+    let keys = entries
+        .iter()
+        .filter(|(_, e)| is_own(e))
+        .map(|(key, _)| key.clone())
+        .collect::<Vec<_>>();
+    if keys.is_empty() {
+        return;
+    }
+    if entries
+        .iter()
+        .any(|(key, e)| !is_own(e) && (key == "a2ui" || e.config.key() == "a2ui"))
+    {
+        for key in keys {
+            entries[&key].enabled = false;
+        }
+        return;
+    }
+    if keys.len() == 1 && keys[0] == "a2ui" {
+        project_builtin(&mut entries["a2ui"].config);
+        return;
+    }
+    let mut selected = entries.shift_remove("a2ui").unwrap_or_else(|| {
+        entries
+            .shift_remove(&keys[0])
+            .expect("an A2UI builtin is present")
+    });
+    project_builtin(&mut selected.config);
+    for key in keys {
+        let Some(other) = entries.shift_remove(&key) else {
+            continue;
+        };
+        selected.enabled &= other.enabled;
+        if let (
+            ExtensionConfig::Builtin {
+                available_tools: tools,
+                ..
+            },
+            ExtensionConfig::Builtin {
+                available_tools: other_tools,
+                ..
+            },
+        ) = (&mut selected.config, other.config)
+        {
+            if tools.is_empty() {
+                *tools = other_tools;
+            } else if !other_tools.is_empty() {
+                tools.retain(|tool| other_tools.contains(tool));
+                if tools.is_empty() {
+                    // An empty list means unrestricted. No common tool must stay unavailable.
+                    selected.enabled = false;
+                    tools.push("__no_common_tools__".to_string());
+                }
+            }
+        }
+    }
+    entries.insert("a2ui".to_owned(), selected);
+}
+
 fn parsed_extensions_map(raw: Mapping) -> IndexMap<String, ExtensionEntry> {
     let mut extensions_map = IndexMap::with_capacity(raw.len());
     for (k, v) in raw {
@@ -124,7 +228,19 @@ fn extensions_map_of(raw: Mapping, project_renames: bool) -> IndexMap<String, Ex
                 .is_some_and(|row| serde_yaml::from_value::<ExtensionEntry>(row.clone()).is_err())
         })
         .collect();
+    let unknown_a2ui = raw.iter().any(|(key, row)| {
+        key.as_str().is_some_and(|key| builtin_name(key) == "a2ui")
+            && serde_yaml::from_value::<ExtensionEntry>(row.clone()).is_err()
+    });
     let mut extensions = projected_extensions_map(parsed_extensions_map(raw), project_renames);
+    if unknown_a2ui {
+        if let Some(entry) = extensions
+            .get_mut("a2ui")
+            .filter(|entry| is_own_capability(entry, "a2ui"))
+        {
+            entry.enabled = false;
+        }
+    }
     for key in unreadable {
         if extensions
             .get(key)
@@ -171,6 +287,7 @@ fn projected_extensions_map(
 ) -> IndexMap<String, ExtensionEntry> {
     // Also project the idempotent split on reads, including a concurrent pre-migration snapshot.
     migrate_computer_use_capabilities(&mut extensions_map);
+    project_a2ui(&mut extensions_map);
     rename_application_drafter(&mut extensions_map);
     if project_renames {
         project_renamed_extensions(
@@ -264,11 +381,7 @@ const BUILTIN_EXTENSION_METADATA: &[(&str, &str, &str)] = &[
         "Web & Documents",
         "Fetch web pages and read spreadsheets, documents, and PDFs.",
     ),
-    (
-        "autovisualiser",
-        "Auto Visualiser",
-        "Interactive charts, diagrams, networks, maps and scientific plots, shown in the side panel.",
-    ),
+    ("a2ui", "A2UI", A2UI_DESCRIPTION),
     (
         "memory",
         "Memory",
@@ -407,7 +520,8 @@ fn project_renamed_extensions(
 }
 
 pub fn bundled_extension_display_name(name: &str) -> Option<&'static str> {
-    match name {
+    match builtin_name(name) {
+        "a2ui" => return Some("A2UI"),
         "Workspace" | "workspace" => return Some("Workspace Control"),
         "code_execution" => return Some("Code Execution"),
         "skills" => return Some("Skills"),
@@ -813,6 +927,11 @@ fn persisted_names_from_raw(raw: &Mapping) -> std::collections::HashSet<String> 
             (k, serde_yaml::from_value::<ExtensionEntry>(v.clone()))
         {
             let name = entry.config.name().to_string();
+            if matches!(entry.config, ExtensionConfig::Builtin { .. })
+                && builtin_name(&name) == "a2ui"
+            {
+                names.insert("a2ui".to_owned());
+            }
             let key = name_to_key(&name);
             let current = current_key(&key);
             if current != key {
@@ -832,7 +951,7 @@ pub fn extension_entry_is_persisted(name: &str) -> bool {
 }
 
 fn extension_names_contain(names: &std::collections::HashSet<String>, name: &str) -> bool {
-    if names.contains(name) {
+    if names.contains(name) || names.contains(builtin_name(name)) {
         return true;
     }
     let key = name_to_key(name);
@@ -854,6 +973,12 @@ fn find_entry_by_name<'a>(
         .values()
         .find(|entry| entry.config.name() == name)
         .or_else(|| {
+            (builtin_name(name) == "a2ui")
+                .then(|| extensions.get("a2ui"))
+                .flatten()
+                .filter(|entry| is_own_capability(entry, "a2ui"))
+        })
+        .or_else(|| {
             // An old id of a renamed extension finds its current entry.
             let key = name_to_key(name);
             let current = current_key(&key);
@@ -872,6 +997,13 @@ fn find_entry_by_name<'a>(
 fn resolve_map_key<'a>(extensions: &IndexMap<String, ExtensionEntry>, key: &'a str) -> &'a str {
     if extensions.contains_key(key) {
         return key;
+    }
+    if builtin_name(key) == "a2ui"
+        && extensions
+            .get("a2ui")
+            .is_some_and(|entry| is_own_capability(entry, "a2ui"))
+    {
+        return "a2ui";
     }
     match rename_of(&name_to_key(key)) {
         Some(rename) if extensions.contains_key(&rename.to) => rename.to.as_str(),
@@ -981,8 +1113,18 @@ fn write_target(
     extensions: &IndexMap<String, ExtensionEntry>,
     entry: ExtensionEntry,
 ) -> Result<(String, ExtensionEntry), super::ConfigError> {
-    let entry = current_entry_in(extensions, entry);
+    let mut entry = current_entry_in(extensions, entry);
+    project_builtin(&mut entry.config);
     let key = stored_write_key(extensions, &entry.config.key())?;
+    if key == "a2ui"
+        && extensions.get(&key).is_some_and(|existing| {
+            is_own_capability(existing, "a2ui") != is_own_capability(&entry, "a2ui")
+        })
+    {
+        return Err(super::ConfigError::ReservedExtensionName(
+            "A2UI cannot replace a separate extension of the same name.".to_owned(),
+        ));
+    }
     if let Some(refusal) = reserved_key_refusal(extensions, &key, &entry) {
         return Err(super::ConfigError::ReservedExtensionName(refusal));
     }
@@ -1388,6 +1530,9 @@ pub fn set_extension_enabled(key: &str, enabled: bool) {
 /// shares the name or the map key, of any other kind, is not, so a settings write never
 /// switches it.
 pub(crate) fn is_own_capability(entry: &ExtensionEntry, key: &str) -> bool {
+    if key == "a2ui" {
+        return matches!(&entry.config, ExtensionConfig::Builtin { name, .. } if builtin_name(name) == "a2ui");
+    }
     match &entry.config {
         ExtensionConfig::Builtin { name, .. } | ExtensionConfig::Platform { name, .. } => {
             name_to_key(name) == key
@@ -3002,6 +3147,114 @@ mod computer_use_migration_tests {
 }
 
 #[cfg(test)]
+mod a2ui_migration_tests {
+    use super::*;
+
+    #[test]
+    fn the_next_settings_write_persists_the_same_restricted_renderer() {
+        for enabled in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("config.yaml");
+            let original = format!(
+                r#"extensions:
+  autovisualiser:
+    type: builtin
+    name: autovisualiser
+    display_name: Auto Visualiser
+    enabled: {enabled}
+    available_tools: [describe_figure]
+    timeout: 42
+"#
+            );
+            std::fs::write(&path, original).unwrap();
+            let config =
+                Config::new_with_file_secrets(path, dir.path().join("secrets.yaml")).unwrap();
+            let entries = configured_extensions_map_in(&config, true);
+            assert_eq!(entries["a2ui"].enabled, enabled);
+            assert!(!entries.contains_key("autovisualiser"));
+            assert_eq!(resolve_map_key(&entries, "autovisualiser"), "a2ui");
+            let entry = find_entry_by_name(&entries, "Auto Visualizer").unwrap();
+            assert!(entry.config.is_tool_available("describe_figure"));
+            assert!(!entry.config.is_tool_available("present_surface"));
+            assert!(
+                matches!(&entry.config, ExtensionConfig::Builtin { timeout: Some(42), display_name: Some(label), .. } if label == "A2UI")
+            );
+            assert!(matches!(
+                set_own_capability_enabled_in(&config, "a2ui", !enabled).unwrap(),
+                OwnCapabilitySwitch::Moved(_)
+            ));
+            let saved: IndexMap<String, ExtensionEntry> =
+                config.get_persisted_param(EXTENSIONS_CONFIG_KEY).unwrap();
+            assert!(!saved.contains_key("autovisualiser"));
+            assert_eq!(saved["a2ui"].enabled, !enabled);
+            assert_eq!(saved["a2ui"].config, entry.config);
+        }
+    }
+
+    #[test]
+    fn disabled_and_restricted_win_when_both_names_are_stored() {
+        let raw: Mapping = serde_yaml::from_str(
+            r#"
+a2ui: {type: builtin, name: a2ui, enabled: true, available_tools: [render_figure, describe_figure]}
+autovisualiser: {type: builtin, name: autovisualiser, enabled: false, available_tools: [describe_figure]}
+"#,
+        ).unwrap();
+        let entries = extensions_map_of(raw, false);
+        let entry = &entries["a2ui"];
+        assert!(!entry.enabled);
+        assert!(!entry.config.is_tool_available("render_figure"));
+        assert!(entry.config.is_tool_available("describe_figure"));
+        assert!(!entries.contains_key("autovisualiser"));
+    }
+
+    #[test]
+    fn disjoint_tool_grants_do_not_become_unrestricted_after_serializing() {
+        let raw: Mapping = serde_yaml::from_str(
+            r#"
+a2ui: {type: builtin, name: a2ui, enabled: true, available_tools: [present_surface]}
+autovisualiser: {type: builtin, name: autovisualiser, enabled: true, available_tools: [describe_figure]}
+"#,
+        ).unwrap();
+        let entries = extensions_map_of(raw, false);
+        let restored: ExtensionEntry =
+            serde_yaml::from_value(serde_yaml::to_value(&entries["a2ui"]).unwrap()).unwrap();
+        assert!(!restored.enabled);
+        for tool in [
+            "present_surface",
+            "describe_catalog",
+            "render_figure",
+            "render_dashboard",
+            "describe_figure",
+        ] {
+            assert!(!restored.config.is_tool_available(tool));
+        }
+    }
+
+    #[test]
+    fn unknown_renderer_configuration_cannot_inject_an_enabled_default() {
+        let entries = extensions_map_of(
+            serde_yaml::from_str("autovisualiser: {enabled: false}").unwrap(),
+            false,
+        );
+        assert!(!entries["a2ui"].enabled);
+    }
+
+    #[test]
+    fn a_persons_own_client_is_never_renamed_or_switched_as_a_builtin() {
+        let raw: Mapping = serde_yaml::from_str(
+            r#"
+a2ui: {type: stdio, name: a2ui, enabled: false, cmd: custom, args: []}
+"#,
+        )
+        .unwrap();
+        let entries = extensions_map_of(raw, false);
+        assert!(!is_own_capability(&entries["a2ui"], "a2ui"));
+        assert!(find_entry_by_name(&entries, "autovisualiser").is_none());
+        assert!(write_target(&entries, builtin_entry("autovisualiser", "Legacy", "")).is_err());
+    }
+}
+
+#[cfg(test)]
 mod builtin_description_copy_tests {
     use super::BUILTIN_EXTENSION_METADATA;
     use std::path::Path;
@@ -3014,15 +3267,10 @@ mod builtin_description_copy_tests {
             .unwrap_or_else(|| panic!("{name} is a built-in extension"))
     }
 
-    /// Auto Visualiser figures open only in the artifact side panel; the
-    /// transcript holds a click-to-open card and nothing else. Its description
-    /// said "rendered inline" in five places, so the one sentence is pinned in
-    /// every surface that repeats it.
     #[test]
-    fn the_auto_visualiser_description_says_the_side_panel_everywhere() {
-        let description = description_of("autovisualiser");
-        assert!(description.contains("side panel"), "{description}");
-        assert!(!description.contains("inline"), "{description}");
+    fn a2ui_description_matches_all_builtin_surfaces() {
+        let description = description_of("a2ui");
+        assert!(description.contains("interactive answers"));
 
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for relative in [
@@ -3035,7 +3283,7 @@ mod builtin_description_copy_tests {
                 .unwrap_or_else(|error| panic!("read {relative}: {error}"));
             assert!(
                 source.contains(description),
-                "{relative} no longer carries the Auto Visualiser description {description:?}"
+                "{relative} no longer carries the A2UI description {description:?}"
             );
             assert!(
                 !source.contains("scientific plots, rendered inline"),

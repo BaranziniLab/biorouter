@@ -31,6 +31,35 @@ async fn counter() -> crate::token_counter::TokenCounter {
 }
 
 #[test]
+fn a2ui_legacy_setting_ids_resolve_to_one_new_chat_default() {
+    let registry = registry();
+    for id in [
+        "capabilities.autovisualiser",
+        "capabilities.autovisualizer",
+        "capabilities.a2ui",
+    ] {
+        let entry = registry.entry(id).unwrap();
+        assert_eq!(entry.id, "capabilities.a2ui");
+        assert_eq!(entry.label, "A2UI");
+    }
+    for phrase in [
+        "a2ui",
+        "auto visualiser",
+        "auto visualizer",
+        "no more charts",
+    ] {
+        assert!(
+            search(registry, phrase, &[])
+                .hits
+                .iter()
+                .take(3)
+                .any(|hit| hit.entry.id == "capabilities.a2ui"),
+            "{phrase}"
+        );
+    }
+}
+
+#[test]
 fn the_design_lines_render_as_written() {
     let registry = registry();
     let theme = registry.entry("appearance.theme").unwrap();

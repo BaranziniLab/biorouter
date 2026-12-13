@@ -553,6 +553,17 @@ pub(crate) fn same_installation(left: &ExtensionConfig, right: &ExtensionConfig)
 /// its exact name.
 pub fn tool_name_spellings(name: &str) -> Vec<Cow<'_, str>> {
     let mut spellings = vec![Cow::Borrowed(name)];
+    // A2UI replaced a bundled renderer, not an installed package. A restriction must
+    // follow the renderer across that boundary, but never transfer an affirmative grant.
+    let prefix = split_tool_name(name).map_or(name, |(id, _)| id);
+    if biorouter_mcp::canonical_builtin_name(prefix) == "a2ui" {
+        let suffix = &name[prefix.len()..];
+        for id in ["a2ui", "autovisualiser", "autovisualizer"] {
+            if prefix != id {
+                spellings.push(Cow::Owned(format!("{id}{suffix}")));
+            }
+        }
+    }
     if let Some((prefix, rest)) = split_tool_name(name) {
         if let Some(rename) = rename_touching(prefix) {
             for id in rename.ids() {

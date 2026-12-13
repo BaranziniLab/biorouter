@@ -1556,6 +1556,13 @@ fn loaded_extension_key(extensions: &HashMap<String, Extension>, key: String) ->
     if extensions.contains_key(&key) {
         return key;
     }
+    if crate::config::extensions::builtin_name(&key) == "a2ui"
+        && extensions.get("a2ui").is_some_and(
+            |entry| matches!(&entry.config, ExtensionConfig::Builtin { name, .. } if name == "a2ui"),
+        )
+    {
+        return "a2ui".to_owned();
+    }
     let current = crate::config::extension_renames::current_key(&key);
     if current != key && extensions.contains_key(current) {
         return current.to_string();
@@ -1661,7 +1668,8 @@ impl BundledExtensionTarget {
             | (BundledExtensionKind::Platform, ExtensionConfig::Platform { name, .. }) => name,
             _ => return false,
         };
-        extension_reference_key(name) == extension_reference_key(&self.name)
+        extension_reference_key(crate::config::extensions::builtin_name(name))
+            == extension_reference_key(&self.name)
     }
 }
 
@@ -1693,13 +1701,7 @@ pub const COPILOT_REFERENCE_ALIAS: &str = "BiorouterCopilot";
 /// marker, so an operator-disabled entry stays disabled.
 pub fn resolve_bundled_extension(requested: &str) -> Option<BundledExtensionTarget> {
     let key = extension_reference_key(requested);
-    // The bundled figure server is spelled the British way; accept the American
-    // spelling of it too.
-    let key = if key == "autovisualizer" {
-        "autovisualiser".to_string()
-    } else {
-        key
-    };
+    let key = crate::config::extensions::builtin_name(&key).to_owned();
     if key.is_empty() {
         return None;
     }
@@ -2756,8 +2758,17 @@ impl ExtensionManager {
         if self.is_sealed() {
             return Err(Self::sealed_refusal());
         }
+        let mut config = config;
+        crate::config::extensions::project_builtin(&mut config);
         let config_name = config.key().to_string();
         let sanitized_name = normalize(&config_name);
+        if sanitized_name == "a2ui"
+            && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
+        {
+            return Err(ExtensionError::ConfigError(
+                "The name a2ui is reserved for Biorouter's built-in renderer.".to_owned(),
+            ));
+        }
         if sanitized_name == "computercontroller"
             && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller")
         {
@@ -2919,9 +2930,8 @@ impl ExtensionManager {
                     }
                     ExtensionConfig::Builtin { name, timeout, .. } => {
                         let timeout_duration = Duration::from_secs(timeout.unwrap_or(300));
-                        let def = biorouter_mcp::BUILTIN_EXTENSIONS
-                            .get(name.as_str())
-                            .ok_or_else(|| {
+                        let def =
+                            biorouter_mcp::builtin_server(name.as_str()).ok_or_else(|| {
                                 ExtensionError::ConfigError(format!(
                                     "Unknown builtin extension: {}",
                                     name
@@ -3541,10 +3551,10 @@ impl ExtensionManager {
     /// the caller has its own reason to refuse in that case, and this predicate
     /// answers only the grant question.
     pub async fn is_extension_tool_available(&self, extension: &str, tool: &str) -> bool {
-        self.extensions
-            .lock()
-            .await
-            .get(extension)
+        let extensions = self.extensions.lock().await;
+        let key = loaded_extension_key(&extensions, extension.to_owned());
+        extensions
+            .get(&key)
             .is_none_or(|e| e.config.is_tool_available(tool))
     }
 
@@ -5139,7 +5149,13 @@ impl ExtensionManager {
         {
             return format!("code_execution__{tool_name}");
         }
-        if let Some((old_prefix, _)) = tool_name.split_once("__") {
+        if let Some((old_prefix, tool)) = tool_name.split_once("__") {
+            if matches!(old_prefix, "autovisualiser" | "autovisualizer")
+                && crate::config::extensions::LEGACY_FIGURE_TOOLS.contains(&tool)
+                && loaded_extension_key(&extensions, old_prefix.to_owned()) == "a2ui"
+            {
+                return format!("a2ui__{tool}");
+            }
             let current_prefix = crate::config::extension_renames::current_key(old_prefix);
             if current_prefix != old_prefix
                 && extensions.get(current_prefix).is_some_and(|extension| {
@@ -9413,6 +9429,53 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn legacy_figure_server_keeps_its_tool_restrictions() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(ExtensionManager::new_without_provider(
+            dir.path().to_path_buf(),
+        ));
+        manager
+            .add_extension(ExtensionConfig::Builtin {
+                name: "autovisualiser".into(),
+                display_name: None,
+                description: String::new(),
+                timeout: Some(300),
+                bundled: Some(true),
+                available_tools: vec!["describe_figure".into()],
+            })
+            .await
+            .unwrap();
+        for name in ["a2ui", "autovisualiser", "autovisualizer"] {
+            assert!(manager.is_extension_enabled(name).await);
+            assert!(
+                manager
+                    .is_extension_tool_available(name, "describe_figure")
+                    .await
+            );
+            for blocked in [
+                "present_surface",
+                "describe_catalog",
+                "render_figure",
+                "render_dashboard",
+            ] {
+                assert!(!manager.is_extension_tool_available(name, blocked).await);
+            }
+        }
+        assert_eq!(
+            manager
+                .prefixed_tool_name("autovisualiser__render_figure")
+                .await,
+            "a2ui__render_figure"
+        );
+        assert_eq!(
+            manager
+                .prefixed_tool_name("autovisualiser__present_surface")
+                .await,
+            "autovisualiser__present_surface"
+        );
+    }
+
     /// Moved here from `resource_refs`, which used to own this table.
     #[test]
     fn resolves_bundled_extension_spelling_aliases() {
@@ -9429,7 +9492,7 @@ mod tests {
         ] {
             let target = resolve_bundled_extension(reference).expect(reference);
             assert_eq!(target.kind(), BundledExtensionKind::Builtin);
-            assert_eq!(target.key(), "autovisualiser");
+            assert_eq!(target.key(), "a2ui");
         }
         for reference in [
             "extensionmanager",

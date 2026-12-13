@@ -875,8 +875,8 @@ async fn parse_hint_not_added_for_unrelated_error_despite_valid_string_raw() {
 }
 
 #[tokio::test]
-async fn case22_autovisualiser_blob_resource_is_collected_and_rendered_inline() {
-    // A tool (autovisualiser) that returns a ui:// blob resource for the User
+async fn case22_a2ui_blob_resource_is_collected_and_rendered_inline() {
+    // A tool (a2ui) that returns a ui:// blob resource for the User
     // plus an Assistant-audience text label. The blob must be collected and
     // appended to the execute_code result as a Resource (for inline UI render),
     // while the JS script sees the Assistant text label as its result.
@@ -887,15 +887,15 @@ async fn case22_autovisualiser_blob_resource_is_collected_and_rendered_inline() 
         session_manager,
     ));
     m.add_extension(ExtensionConfig::Builtin {
-        name: "autovisualiser".to_string(),
+        name: "a2ui".to_string(),
         description: "autovis".to_string(),
-        display_name: Some("Auto Visualiser".to_string()),
+        display_name: Some("A2UI".to_string()),
         timeout: Some(300),
         bundled: Some(true),
         available_tools: vec![],
     })
     .await
-    .expect("add autovisualiser");
+    .expect("add a2ui");
     m.add_extension(ExtensionConfig::Platform {
         name: "code_execution".to_string(),
         description: "Execute JavaScript code in a sandboxed environment".to_string(),

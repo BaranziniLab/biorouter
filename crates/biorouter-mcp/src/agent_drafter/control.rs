@@ -2637,7 +2637,7 @@ pub struct HtmlParams {
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 pub struct FigureParams {
-    /// The Auto Visualiser tool to call, e.g. "render_volcano",
+    /// The local figure renderer to call, e.g. "render_volcano",
     /// "render_kaplan_meier", "render_sankey", "render_dashboard".
     pub tool: String,
     /// That tool's exact arguments object.
@@ -3740,7 +3740,7 @@ impl AppControlServer {
 
     #[tool(
         name = "ui_figure",
-        description = "Render a publication-grade Auto Visualiser figure into the app. Pass the \
+        description = "Render a local figure in the app. Pass the \
                        tool name (e.g. \"render_volcano\", \"render_manhattan\", \
                        \"render_kaplan_meier\", \"render_forest\", \"render_sankey\", \
                        \"render_chord\", \"render_heatmap\", \"render_choropleth\", \
@@ -3755,7 +3755,7 @@ impl AppControlServer {
         let tool = p.tool.trim();
         if tool.is_empty() {
             return Err(invalid(
-                "\"tool\" must name an Auto Visualiser tool, e.g. \"render_volcano\"",
+                "\"tool\" must name a figure renderer, e.g. \"render_volcano\"",
             ));
         }
         let args = unstringify(&p.args);
@@ -4427,7 +4427,7 @@ impl ServerHandler for AppControlServer {
                  (add / replace / set_props / remove) instead of re-rendering: it preserves \
                  scroll, focus, and input state. For publication-grade figures (volcano, \
                  Kaplan-Meier, Sankey, forest, heatmap, maps, Mermaid diagrams, multi-figure \
-                 dashboards) call ui_figure with the Auto Visualiser tool name and its args. \
+                 dashboards) call ui_figure with the figure renderer name and its args. \
                  ui_html renders sanitized rich HTML, but only when the app grants it. Call \
                  app_call to invoke a function the app author declared (its verbs live in the \
                  declared surface, so call ui_describe to see the app's declared actions and their \
@@ -4480,7 +4480,7 @@ pub fn ui_system_prompt(cap: &UiCapability) -> String {
          tool result and in `ui_describe`); target those.\n\n\
          **4. Reach for real figures.** For anything publication-grade (volcano, Manhattan, \
          Kaplan-Meier, forest, Sankey, chord, heatmap, maps, Mermaid diagrams, or a multi-figure \
-         dashboard), call `ui_figure` with the Auto Visualiser tool name and its arguments \
+         dashboard), call `ui_figure` with the figure renderer name and its arguments \
          instead of hand-building a chart. It is richer and more correct than `ui_chart`.\n\n\
          **5. Call into the app's own logic.** Some apps declare *actions* (verbs the author \
          wired to real handlers) and *signals* (notifications the app can push you). Use \
@@ -6840,7 +6840,7 @@ mod tests {
         assert!(!html.contains("script"), "{html}");
     }
 
-    // ── Apps SDK v2: ui_figure (trusted Auto Visualiser output) ─────────────
+    // ── Apps SDK v2: ui_figure (trusted local output) ─────────────
 
     #[tokio::test]
     async fn ui_figure_renders_autovis_into_a_dock_panel() {
@@ -6886,6 +6886,35 @@ mod tests {
         assert_eq!(cmd["cmd"], "render");
         assert_eq!(cmd["target"], "@region:results");
         assert_eq!(cmd["body"][0]["t"], "figure");
+    }
+
+    #[tokio::test]
+    async fn ui_figure_does_not_grant_a2ui_tools() {
+        let (s, mut rx) = server();
+        let surface = json!({"messages": [{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "sample",
+                "catalogId": crate::a2ui::CATALOG_ID,
+                "components": [{"id":"root","component":"Text","text":"Example"}]
+            }
+        }]});
+        for (tool, args) in [
+            ("present_surface", surface.clone()),
+            ("a2ui__present_surface", surface),
+            ("describe_catalog", json!({})),
+        ] {
+            let result = s
+                .ui_figure(Parameters(FigureParams {
+                    tool: tool.into(),
+                    args,
+                    target: None,
+                    title: None,
+                }))
+                .await;
+            assert!(result.is_err());
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]

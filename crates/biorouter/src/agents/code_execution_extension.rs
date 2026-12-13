@@ -618,11 +618,11 @@ impl ToolInfo {
             server_name: server_name.to_string(),
             tool_name: tool_name.to_string(),
             full_name: tool.name.as_ref().to_string(),
-            description: tool
-                .description
-                .as_ref()
-                .map(|d| d.as_ref().to_string())
-                .unwrap_or_default(),
+            description: if tool.name.as_ref() == "a2ui__present_surface" {
+                "Returns a text summary in scripts. Call a2ui__present_surface directly to display the interactive view.".to_owned()
+            } else {
+                tool.description.as_deref().unwrap_or_default().to_owned()
+            },
             params,
             return_type,
             param_docs,
@@ -2403,6 +2403,23 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
         by_server.entry(&tool.server_name).or_default().push(tool);
     }
 
+    // Saved scripts can import the former figure server. Export only its original
+    // tools, already filtered by this chat's grants, and dispatch by canonical name.
+    if let Some(renderer) = by_server.get("a2ui") {
+        let legacy = renderer
+            .iter()
+            .copied()
+            .filter(|tool| {
+                crate::config::extensions::LEGACY_FIGURE_TOOLS.contains(&tool.tool_name.as_str())
+            })
+            .collect::<Vec<_>>();
+        if !legacy.is_empty() {
+            for alias in ["autovisualiser", "autovisualizer"] {
+                by_server.entry(alias).or_insert_with(|| legacy.clone());
+            }
+        }
+    }
+
     for (server_name, server_tools) in &by_server {
         let module = create_server_module(server_name, server_tools, &mut ctx);
         loader.insert(*server_name, module);
@@ -3451,6 +3468,16 @@ impl CodeExecutionClient {
 
         let tools = self.get_tool_infos(Some(cap), session_id).await;
         let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        let matches_module = |server: &str, tool: &ToolInfo| {
+            tool.server_name == server
+                || (matches!(server, "autovisualiser" | "autovisualizer")
+                    && tool.server_name == "a2ui"
+                    && crate::config::extensions::LEGACY_FIGURE_TOOLS
+                        .contains(&tool.tool_name.as_str())
+                    && !tools
+                        .iter()
+                        .any(|candidate| candidate.server_name == server))
+        };
 
         // Issue #141: `platform` is *permanently* absent from this catalogue,
         // not merely unknown, so "Module not found" sent the model looking for
@@ -3510,7 +3537,7 @@ impl CodeExecutionClient {
         match parts.as_slice() {
             [server] => {
                 let server_tools: Vec<_> =
-                    tools.iter().filter(|t| t.server_name == *server).collect();
+                    tools.iter().filter(|t| matches_module(server, t)).collect();
                 if server_tools.is_empty() {
                     return Err(explain_platform(&format!("Module not found: {server}")));
                 }
@@ -3523,7 +3550,7 @@ impl CodeExecutionClient {
             [server, tool] => {
                 let t = tools
                     .iter()
-                    .find(|t| t.server_name == *server && t.tool_name == *tool)
+                    .find(|t| matches_module(server, t) && t.tool_name == *tool)
                     .ok_or_else(|| explain_platform(&format!("Tool not found: {server}/{tool}")))?;
                 Ok(vec![Content::text(format!(
                     "// import * as {server} from \"{server}\";\n\n{}\n\n{}",
@@ -3724,7 +3751,7 @@ impl CodeExecutionClient {
             // otherwise hand the script "40\n40" for `echo 40` — and (b)
             // unwraps embedded text resources (developer/text_editor returns
             // file contents as an Assistant-audience text resource).
-            // When a tool (e.g. autovisualiser) returns only resource
+            // When a tool returns only resource
             // content and no text, JS would receive an empty string and
             // the model would see `Result: ""` and loop retrying. Return
             // a terse confirmation so the model knows it succeeded.
@@ -5966,6 +5993,26 @@ mod tests {
         assert!(!is_artifact_content(&local_file_link));
         assert!(!is_artifact_content(&credential_link));
         assert!(!is_artifact_content(&oversized_link));
+    }
+
+    #[tokio::test]
+    async fn a_script_returns_the_summary_without_republishing_a_renderer_resource() {
+        // At the outer tool boundary the publisher is the script, with no reliable
+        // provenance linking individual resources back to their original extension.
+        let surface = Content::resource(ResourceContents::TextResourceContents {
+            uri: format!("ui://biorouter/a2ui/{}", uuid::Uuid::new_v4()),
+            mime_type: Some(crate::a2ui::MIME.to_owned()),
+            text: r#"[{"version":"1.0","createSurface":{"surfaceId":"local","catalogId":"biorouter:science:v1","components":[{"id":"root","component":"Text","text":"Example"}]}}]"#.to_owned(),
+            meta: None,
+        }).with_audience(vec![Role::User]).with_priority(0.0);
+        let result = CallToolResult::success(vec![surface, Content::text("Example")]);
+        for name in ["a2ui__present_surface", "custom__present_surface"] {
+            let collected = Mutex::new(CollectedArtifacts::default());
+            let (value, _, _) =
+                CodeExecutionClient::completed_sub_call_outcome(name, &result, &collected).await;
+            assert_eq!(value.unwrap(), "Example");
+            assert!(collected.lock().await.content.is_empty());
+        }
     }
 
     #[tokio::test]

@@ -2014,6 +2014,54 @@ mod tests {
     }
 
     #[test]
+    fn interactive_examples_require_an_effective_builtin_surface_tool() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let example = "<a2ui>\nroot =";
+        assert!(!manager.builder().build().contains(example));
+
+        for name in ["a2ui", "autovisualiser", "autovisualizer"] {
+            let prompt = manager
+                .builder()
+                .with_extension(capability_with_tools(name, &["present_surface"]))
+                .build();
+            assert_eq!(prompt.matches(example).count(), 1);
+            assert!(!prompt.contains("describe_catalog"));
+            assert!(!prompt.contains("```a2ui"));
+        }
+
+        let mut withheld = capability_with_tools("a2ui", &["present_surface"]);
+        withheld.withheld_note = Some("Unavailable".into());
+        let mut indirect = capability_with_tools("a2ui", &["present_surface"]);
+        indirect.directly_callable_tools.clear();
+        let code_mode = manager
+            .builder()
+            .with_extension(indirect.clone())
+            .with_extension(capability_with_tools("code_execution", &["execute_code"]))
+            .with_code_execution_mode(true)
+            .with_prompt_variant(PromptVariant::SmallLocal)
+            .build();
+        assert_eq!(code_mode.matches(example).count(), 1);
+
+        let mut external = ExtensionInfo::new("a2ui", "external", false);
+        external.tool_roster_known = true;
+        external.available_tools = vec!["present_surface".into()];
+        external
+            .directly_callable_tools
+            .clone_from(&external.available_tools);
+        for extension in [
+            withheld,
+            indirect,
+            external,
+            capability_with_tools("a2ui", &[]),
+            capability_with_tools("a2ui", &["render_figure"]),
+            ExtensionInfo::capability("a2ui", "", false),
+        ] {
+            let prompt = manager.builder().with_extension(extension).build();
+            assert!(!prompt.contains(example));
+        }
+    }
+
+    #[test]
     fn test_code_execution_mode_keeps_authoritative_tool_state() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
         let prompt = manager

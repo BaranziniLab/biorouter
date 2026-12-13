@@ -622,6 +622,36 @@ pub fn guard_tool_result(
     guard_result(output, tool, mode, SpecialTokenPolicy::Preserve)
 }
 
+/// Integration stores the same result used for the chat. A display-only
+/// resource has already crossed the secret guard and is excluded by provider
+/// formatters. Request-time neutralization still scans every stored resource.
+fn is_a2ui_display(content: &rmcp::model::Content) -> bool {
+    if crate::providers::formats::audience::is_for_model(content)
+        || !matches!(
+            content.audience().map(Vec::as_slice),
+            Some([rmcp::model::Role::User])
+        )
+    {
+        return false;
+    }
+    let RawContent::Resource(resource) = &content.raw else {
+        return false;
+    };
+    matches!(
+        &resource.resource,
+        ResourceContents::TextResourceContents { uri, mime_type, text, .. }
+            if mime_type.as_deref() == Some(crate::a2ui::MIME)
+                && uri.strip_prefix("ui://biorouter/a2ui/")
+                    .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|parsed| {
+                        parsed.get_version_num() == 4
+                            && parsed.get_variant() == uuid::Variant::RFC4122
+                            && parsed.to_string() == id
+                    }))
+                && special_tokens::holds_special_token(text)
+                && crate::a2ui::parse_messages(text).is_ok()
+    )
+}
+
 /// The guard behind [`guard_tool_result`] and
 /// [`project_tool_result_for_model`], with the chat-template special tokens in
 /// every text a model reads neutralised under `special_tokens`.
@@ -631,8 +661,9 @@ fn guard_result(
     mode: ToolOutputGuardrailMode,
     special_tokens: SpecialTokenPolicy,
 ) -> (ToolResult<CallToolResult>, Option<String>) {
-    if mode == ToolOutputGuardrailMode::Off {
-        return (neutralize_result(output, special_tokens), None);
+    let framing = mode != ToolOutputGuardrailMode::Off;
+    if !framing && special_tokens == SpecialTokenPolicy::Preserve {
+        return (output, None);
     }
     match output {
         Ok(mut result) => {
@@ -641,9 +672,29 @@ fn guard_result(
             // result (`secret_output`). Say so in the guardrail's own voice,
             // above the frame, so a model does not read `[REDACTED:…]` as a
             // puzzle to solve with another spelling.
-            let withheld = super::secret_output::redaction_of(&result);
+            let withheld = if framing {
+                super::secret_output::redaction_of(&result)
+            } else {
+                None
+            };
+            let display_tool = special_tokens != SpecialTokenPolicy::Preserve
+                && result.is_error != Some(true)
+                && matches!(
+                    tool.and_then(|name| name.split_once("__")),
+                    Some(("a2ui", "present_surface"))
+                        | Some((
+                            "a2ui" | "autovisualiser" | "autovisualizer",
+                            "render_figure" | "render_dashboard"
+                        ))
+                );
             for content in result.content.iter_mut() {
+                if display_tool && is_a2ui_display(content) {
+                    continue;
+                }
                 match &mut content.raw {
+                    RawContent::Text(raw) if !framing => {
+                        neutralize_in_place(&mut raw.text, special_tokens)
+                    }
                     RawContent::Text(raw) => {
                         if let ToolOutputVerdict::Framed { text, summary } =
                             apply_with_policy(tool, &raw.text, mode, special_tokens)
@@ -693,15 +744,6 @@ fn guard_result(
 /// neutralised under `policy`: text blocks, the text of embedded text
 /// resources, and a transport error's message. Nothing else changes, and
 /// under [`SpecialTokenPolicy::Preserve`] nothing changes at all.
-fn neutralize_result(
-    mut output: ToolResult<CallToolResult>,
-    policy: SpecialTokenPolicy,
-) -> ToolResult<CallToolResult> {
-    neutralize_result_in_place(&mut output, policy);
-    output
-}
-
-/// [`neutralize_result`], on a result the caller already owns.
 fn neutralize_result_in_place(output: &mut ToolResult<CallToolResult>, policy: SpecialTokenPolicy) {
     if policy == SpecialTokenPolicy::Preserve {
         return;
@@ -2441,6 +2483,103 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a2ui_preserves_user_display_tokens_only_until_the_model_request() {
+        use crate::providers::formats::audience::is_for_model;
+        let body = serde_json::json!([{
+            "version": "1.0",
+            "createSurface": {
+                "surfaceId": "test",
+                "catalogId": crate::a2ui::CATALOG_ID,
+                "components": [{"id":"root", "component":"Text", "text":"Example [gMASK]"}]
+            }
+        }])
+        .to_string();
+        crate::a2ui::parse_messages(&body).unwrap();
+        let uri = "ui://biorouter/a2ui/58b6597b-e600-4eff-b7c1-a981b4cc5883";
+        let resource = |uri: &str, mime: &str| {
+            Content::resource(ResourceContents::TextResourceContents {
+                uri: uri.into(),
+                mime_type: Some(mime.into()),
+                text: body.clone(),
+                meta: None,
+            })
+        };
+        let display = resource(uri, crate::a2ui::MIME).with_audience(vec![Role::User]);
+        let malformed = Content::resource(ResourceContents::TextResourceContents {
+            uri: uri.into(),
+            mime_type: Some(crate::a2ui::MIME.into()),
+            text: "invalid [gMASK]".to_owned(),
+            meta: None,
+        })
+        .with_audience(vec![Role::User]);
+        for mode in [
+            ToolOutputGuardrailMode::Off,
+            ToolOutputGuardrailMode::Annotate,
+            ToolOutputGuardrailMode::Mask,
+        ] {
+            let blocks = vec![
+                display.clone(),
+                malformed.clone(),
+                resource(uri, crate::a2ui::MIME),
+                resource(uri, crate::a2ui::MIME).with_audience(vec![Role::Assistant]),
+                resource(uri, crate::a2ui::MIME).with_audience(vec![Role::User, Role::Assistant]),
+                resource(uri, "text/plain").with_audience(vec![Role::User]),
+                resource("memo://note", crate::a2ui::MIME).with_audience(vec![Role::User]),
+                resource("ui://biorouter/a2ui/example", crate::a2ui::MIME)
+                    .with_audience(vec![Role::User]),
+                Content::text("Summary [gMASK]"),
+            ];
+            let local = SpecialTokenPolicy::NeutralizeForLocalModel;
+            let output = project_tool_result_for_model(
+                Ok(CallToolResult::success(blocks)),
+                Some("a2ui__present_surface"),
+                ProjectionPolicy {
+                    special_tokens: local,
+                    ..policy(mode)
+                },
+            )
+            .output;
+            let stored = output.as_ref().unwrap();
+            assert_eq!(stored.content[0], display);
+            assert!(!is_for_model(&stored.content[0]));
+            for content in &stored.content[1..] {
+                assert!(block_text(content).contains(SPECIAL_TOKEN_REPLACEMENT));
+            }
+            for (tool, result) in [
+                (
+                    "other__present_surface",
+                    CallToolResult::success(vec![display.clone()]),
+                ),
+                (
+                    "a2ui__present_surface",
+                    CallToolResult::error(vec![display.clone()]),
+                ),
+            ] {
+                let rejected = project_tool_result_for_model(
+                    Ok(result),
+                    Some(tool),
+                    ProjectionPolicy {
+                        special_tokens: local,
+                        ..policy(mode)
+                    },
+                );
+                let at = rejected.projected_index(0).unwrap();
+                assert!(block_text(&rejected.output.unwrap().content[at])
+                    .contains(SPECIAL_TOKEN_REPLACEMENT));
+            }
+            let messages = [Message::user().with_tool_response("turn", output)];
+            let request = neutralize_tool_responses(&messages, local);
+            assert!(!model_texts(&tool_results(&request)[0])
+                .iter()
+                .any(|s| s.contains("[gMASK]")));
+            assert_eq!(
+                block_text(&tool_results(&messages)[0].as_ref().unwrap().content[0]),
+                body
+            );
+        }
+    }
+
     /// A conversation stored under `Preserve`: the person's words, then two
     /// tool results (a text block with an embedded text resource, and a
     /// transport error).
@@ -2488,8 +2627,9 @@ mod tests {
         );
         let (before, after) = (tool_results(&stored), tool_results(&sent));
         assert_eq!(after.len(), 2);
-        for (before, after) in before.into_iter().zip(after) {
-            assert_eq!(after, neutralize_result(before, local));
+        for (mut before, after) in before.into_iter().zip(after) {
+            neutralize_result_in_place(&mut before, local);
+            assert_eq!(after, before);
             let texts = model_texts(&after);
             assert!(!texts.is_empty());
             for text in texts {

@@ -300,7 +300,9 @@ mod tests {
         let catalog = Catalog::discover(&KbCaller::restricted());
         let exts = vec![
             "developer".to_string(),
+            "a2ui".to_string(),
             "autovisualiser".to_string(),
+            "autovisualizer".to_string(),
             "knowledge".to_string(),
         ];
         assert!(check_extensions(&exts, &catalog).is_ok());

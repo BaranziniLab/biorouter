@@ -1220,7 +1220,7 @@ pub fn create_subagent_tool(sub_workflows: &[SubWorkflow]) -> Tool {
             "add_extensions": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Optional. Capabilities or extensions to give this subagent on top of what it inherits from this chat, by the name a person sees (\"Auto Visualiser\") or by key (\"autovisualiser\"): for example one this chat has switched off. It must be installed and not turned off in Settings, and a private extension is never given to a public chat's subagent. Workspace Control and Crew cannot be added. An unknown name refuses the spawn and lists the names you can use."
+                "description": "Optional. Capabilities or extensions to give this subagent on top of what it inherits from this chat, by the name a person sees (\"A2UI\") or by key (\"a2ui\"): for example one this chat has switched off. It must be installed and not turned off in Settings, and a private extension is never given to a public chat's subagent. Workspace Control and Crew cannot be added. An unknown name refuses the spawn and lists the names you can use."
             },
             "remove_extensions": {
                 "type": "array",
@@ -3563,7 +3563,7 @@ async fn default_model_for_provider(provider_name: &str) -> Result<String> {
 /// a capability Biorouter ships, by the label a person sees, the rule
 /// `add_extensions` and `remove_extensions` use ([`names_extension`]). It used
 /// to compare normalised keys alone, which matched a label that normalises to
-/// the key ("Auto Visualiser", "Chat Recall") but silently matched nothing
+/// the key ("A2UI", "Chat Recall") but silently matched nothing
 /// for one that does not ("Biorouter Copilot" for `computercontroller`,
 /// "Web & Documents" for `webdocuments`, "Application Drafter" for
 /// `agent_drafter`, "Code Execution" for `code_execution`).
@@ -3701,7 +3701,7 @@ fn apply_preset_to_extensions(task_config: &mut TaskConfig, preset: Option<Spawn
 /// `held` ([`held_keys`]): by its manager key, the rule `extensions` uses
 /// ([`extension_request_key`]), or, for a capability Biorouter ships, by any
 /// spelling [`crate::agents::extension_manager::resolve_bundled_extension`]
-/// accepts, the label a person sees included ("Auto Visualiser", "Biorouter
+/// accepts, the label a person sees included ("A2UI", "Biorouter
 /// Copilot").
 fn names_extension(
     requested: &str,
@@ -11480,10 +11480,16 @@ decision_settings:
 
         #[tokio::test]
         async fn remove_extensions_takes_a_capability_away_by_label_or_key() {
-            for spelling in ["Auto Visualiser", "autovisualiser", "AUTOVISUALIZER"] {
+            for spelling in [
+                "A2UI",
+                "a2ui",
+                "Auto Visualiser",
+                "autovisualiser",
+                "AUTOVISUALIZER",
+            ] {
                 let child = resolve_spawn(
                     ProviderTier::Public,
-                    vec![builtin_extension("developer"), bundled("autovisualiser")],
+                    vec![builtin_extension("developer"), bundled("a2ui")],
                     json!({ "instructions": "x", "remove_extensions": [spelling] }),
                     public_call(),
                     &[],
@@ -11510,20 +11516,20 @@ decision_settings:
             assert_eq!(names(&child.extensions), ["developer"]);
         }
 
-        /// The chat switched Auto Visualiser off; its agent gives one child
-        /// Auto Visualiser back. Installed and on in Settings, so the agent may.
+        /// The chat switched A2UI off; its agent gives one child
+        /// A2UI back. Installed and on in Settings, so the agent may.
         #[tokio::test]
         async fn add_extensions_gives_a_child_a_capability_its_chat_switched_off() {
             let child = resolve_spawn(
                 ProviderTier::Public,
                 vec![builtin_extension("developer")],
-                json!({ "instructions": "x", "add_extensions": ["Auto Visualiser"] }),
+                json!({ "instructions": "x", "add_extensions": ["A2UI"] }),
                 public_call(),
-                &[installed(bundled("autovisualiser"), true)],
+                &[installed(bundled("a2ui"), true)],
             )
             .await
             .unwrap();
-            assert_eq!(names(&child.extensions), ["autovisualiser", "developer"]);
+            assert_eq!(names(&child.extensions), ["a2ui", "developer"]);
         }
 
         /// An add survives an `extensions` list (it is applied after the
@@ -11533,33 +11539,33 @@ decision_settings:
         async fn an_add_survives_an_extensions_list_and_beats_a_remove() {
             let child = resolve_spawn(
                 ProviderTier::Public,
-                vec![builtin_extension("developer"), bundled("autovisualiser")],
+                vec![builtin_extension("developer"), bundled("a2ui")],
                 json!({
                     "instructions": "x",
                     "extensions": ["developer"],
-                    "add_extensions": ["autovisualiser"],
+                    "add_extensions": ["a2ui"],
                 }),
                 public_call(),
                 &[],
             )
             .await
             .unwrap();
-            assert_eq!(names(&child.extensions), ["autovisualiser", "developer"]);
+            assert_eq!(names(&child.extensions), ["a2ui", "developer"]);
 
             let child = resolve_spawn(
                 ProviderTier::Public,
-                vec![bundled("autovisualiser")],
+                vec![bundled("a2ui")],
                 json!({
                     "instructions": "x",
-                    "remove_extensions": ["autovisualiser"],
-                    "add_extensions": ["autovisualiser"],
+                    "remove_extensions": ["a2ui"],
+                    "add_extensions": ["a2ui"],
                 }),
                 public_call(),
                 &[],
             )
             .await
             .unwrap();
-            assert_eq!(names(&child.extensions), ["autovisualiser"]);
+            assert_eq!(names(&child.extensions), ["a2ui"]);
         }
 
         /// An unknown name is a plain refusal that says what is valid.
@@ -11584,7 +11590,7 @@ decision_settings:
                 json!({ "instructions": "x", "add_extensions": ["nonesuch"] }),
                 public_call(),
                 &[
-                    installed(bundled("autovisualiser"), true),
+                    installed(bundled("a2ui"), true),
                     installed(builtin_extension("ucsfomopagent"), true),
                 ],
             )
@@ -11592,7 +11598,7 @@ decision_settings:
             .unwrap_err();
             assert!(refused.contains("'nonesuch'"), "{refused}");
             assert!(
-                refused.contains("autovisualiser (Auto Visualiser)"),
+                refused.contains("a2ui"),
                 "an installed capability the chat may add is listed: {refused}"
             );
             assert!(refused.contains("developer"), "{refused}");
@@ -11779,30 +11785,32 @@ decision_settings:
         /// and a spawn is an agent door.
         #[test]
         fn an_extension_turned_off_in_settings_is_not_added_by_the_agent() {
-            let refused = resolve_child_extension_changes(
-                &params(json!({ "instructions": "x", "add_extensions": ["autovisualiser"] })),
-                &[builtin_extension("developer")],
-                public_call(),
-                &[installed(bundled("autovisualiser"), false)],
-                &HashSet::from(["autovisualiser".to_string()]),
-            )
-            .unwrap_err();
-            assert!(
-                refused.message.contains("enabled: false"),
-                "{}",
-                refused.message
-            );
+            for alias in ["a2ui", "Auto Visualiser", "autovisualizer"] {
+                let refused = resolve_child_extension_changes(
+                    &params(json!({ "instructions": "x", "add_extensions": [alias] })),
+                    &[builtin_extension("developer")],
+                    public_call(),
+                    &[installed(bundled("a2ui"), false)],
+                    &HashSet::from(["a2ui".to_string()]),
+                )
+                .unwrap_err();
+                assert!(
+                    refused.message.contains("enabled: false"),
+                    "{alias}: {}",
+                    refused.message
+                );
+            }
 
             // A default-off entry the operator never wrote stays addable.
             let added = resolve_child_extension_changes(
-                &params(json!({ "instructions": "x", "add_extensions": ["autovisualiser"] })),
+                &params(json!({ "instructions": "x", "add_extensions": ["a2ui"] })),
                 &[builtin_extension("developer")],
                 public_call(),
-                &[installed(bundled("autovisualiser"), false)],
+                &[installed(bundled("a2ui"), false)],
                 &HashSet::new(),
             )
             .unwrap();
-            assert_eq!(names(&added.add), ["autovisualiser"]);
+            assert_eq!(names(&added.add), ["a2ui"]);
         }
 
         /// The gptr rename: a spawn that names gptr Agent by its old id (a
@@ -11902,17 +11910,17 @@ decision_settings:
                 &params(json!({ "instructions": "x", "add_extensions": ["developer"] })),
                 &[builtin_extension("developer")],
                 None,
-                &[installed(bundled("autovisualiser"), true)],
+                &[installed(bundled("a2ui"), true)],
                 &HashSet::new(),
             )
             .unwrap();
             assert_eq!(names(&held.add), ["developer"]);
 
             let refused = resolve_child_extension_changes(
-                &params(json!({ "instructions": "x", "add_extensions": ["autovisualiser"] })),
+                &params(json!({ "instructions": "x", "add_extensions": ["a2ui"] })),
                 &[builtin_extension("developer")],
                 None,
-                &[installed(bundled("autovisualiser"), true)],
+                &[installed(bundled("a2ui"), true)],
                 &HashSet::new(),
             )
             .unwrap_err();
